@@ -92,6 +92,8 @@ jobs:
           python experiments/moe_expert_v1/benchmark_unified_fabric_schedules.py --shape 2,2 --width 128 --levels 2 --tile-in 16 --rank 4 --experts 4 --top-k 2 --cell-selector weight --active-fraction 0.5 --sketch-dim 4 --threshold 0.0005 --max-events 10000 --max-sweeps 100 --threads 1
           python experiments/moe_expert_v1/benchmark_unified_fabric_schedules.py --shape 2,2 --width 128 --levels 2 --tile-in 16 --rank 4 --experts 4 --top-k 2 --cell-selector weight --active-fraction 0.75 --sketch-dim 4 --threshold 0.0005 --max-events 10000 --max-sweeps 100 --threads 1
           python experiments/moe_expert_v1/benchmark_unified_fabric_schedules.py --shape 2,2 --width 128 --levels 2 --tile-in 16 --rank 4 --experts 4 --top-k 2 --cell-selector weight --active-fraction 0.875 --sketch-dim 4 --threshold 0.0005 --max-events 10000 --max-sweeps 100 --threads 1
+          python experiments/moe_expert_v1/benchmark_unified_fabric_schedules.py --shape 2,2 --width 128 --levels 2 --tile-in 16 --rank 4 --experts 4 --top-k 2 --cell-selector column_energy --active-fraction 0.5 --threshold 0.0005 --max-events 10000 --max-sweeps 100 --threads 1
+          python experiments/moe_expert_v1/benchmark_unified_fabric_schedules.py --shape 2,2 --width 128 --levels 2 --tile-in 16 --rank 4 --experts 4 --top-k 2 --cell-selector column_energy --active-fraction 0.75 --threshold 0.0005 --max-events 10000 --max-sweeps 100 --threads 1
       - name: Run nonlinear lattice teacher-student training demo
         run: |
           python experiments/moe_expert_v1/train_tensor_lattice_demo.py --steps 80 --samples 128 --threads 2
