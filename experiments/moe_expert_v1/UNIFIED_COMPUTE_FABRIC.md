@@ -93,6 +93,8 @@ unifies the adaptive-lattice, weight-aware and interaction-aware research at
 the message level. It is still a Python reference: the selectors and cell
 loops are not a fused low-level kernel. The interaction sketch has a metadata
 and scoring cost that must be included in any eventual hardware comparison.
+The per-expert nonlinear latent gate is an additional feature-cell operation
+and its evaluation count is reported separately.
 
 Set the constructor options:
 
@@ -106,6 +108,32 @@ reference. Lower fractions trade output fidelity for fewer exact cell
 contractions. The result reports cells_executed and cells_skipped so this
 trade-off can be measured separately from event scheduling.
 
+
+### Nonlinear expert-specific feature-cell gates
+
+The numeric path now also carries the nonlinear cell-gating mechanism from
+the trainable neural-MoE experiments. For expert e, relation r and input cell
+c, the low-rank latent is:
+
+    z_(e,r,c) = R_(e,r,c) x_c
+    q_(e,r,c) = SiLU(z) * sigmoid(z * slope_(e,r,c) + bias_(e,r,c))
+    expert_message = L_(e,r) q_(e,r,c)
+
+The shared relation projection is still evaluated once. The expert-specific
+latent gate changes each selected correction before it is expanded into the
+node feature space. This creates a nonlinear computation at the feature-cell
+level in addition to the node-level tanh/gate update.
+
+For interaction-aware selection, the small output sketch uses P @ L and the
+same gated latent, so its estimated per-cell contribution corresponds to the
+nonlinear exact message path. The sketch residual is reconstructed with
+P.T @ residual only when residual correction is enabled. Projection rows are
+orthonormal, making this the least-squares projection of the omitted output
+onto the sketch subspace.
+
+The weight-energy selector remains a static linear-energy proxy; it does not
+fully model the nonlinear gate. It may rank cells imperfectly. The benchmark
+reports gate evaluations separately from multiply-accumulate estimates.
 ### Scheduling
 
 The event scheduler evaluates seeded nodes, then schedules downstream nodes
