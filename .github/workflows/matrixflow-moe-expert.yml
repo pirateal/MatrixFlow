@@ -42,12 +42,14 @@ jobs:
           python -m py_compile experiments/moe_expert_v1/matrixflow_neural_moe.py
           python -m py_compile experiments/moe_expert_v1/benchmark_moe_lattice.py
           python -m py_compile experiments/moe_expert_v1/analyze_olmoe_expert_bank.py
+          python -m py_compile experiments/moe_expert_v1/matrixflow_moe_sparse_residual.py
       - name: Run CPU unit tests
         working-directory: experiments/moe_expert_v1
         run: |
           python -m unittest -v test_matrixflow_int4.py test_matrixflow_int4_cuda.py
           python -m unittest -v test_matrixflow_tensor_lattice.py test_matrixflow_neural_lattice.py
           python -m unittest -v test_matrixflow_moe_lattice.py test_matrixflow_neural_moe.py
+          python -m unittest -v test_matrixflow_moe_sparse_residual.py
       - name: Run CPU expert smoke test
         run: |
           python experiments/moe_expert_v1/run_olmoe_expert.py --smoke --device cpu --iterations 2
