@@ -1,0 +1,115 @@
+"""Compare event-driven and synchronous MatrixFlow unified-fabric schedules.
+
+Both runs start from identical seeded weights and injected signals. This
+reports work counters, final-state difference and wall time; it does not
+assume that fewer scheduled updates automatically means faster execution.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import time
+import torch
+
+from matrixflow_unified_fabric import MatrixFlowUnifiedFabric
+
+
+def build(args):
+    shape = tuple(int(v) for v in args.shape.split(","))
+    net = MatrixFlowUnifiedFabric(
+        shape, width=args.width, levels=args.levels, arithmetic=args.arithmetic,
+        experts=args.experts, top_k=args.top_k, rank=args.rank,
+        seed=args.seed, threshold=args.threshold,
+    )
+    coord = tuple(n // 2 for n in shape)
+    if args.arithmetic == "int4":
+        signal = torch.linspace(-0.8, 0.8, args.width)
+    else:
+        signal = torch.linspace(-0.8, 0.8, args.width)
+    net.inject(0, coord, signal)
+    return net
+
+
+def flatten_states(result):
+    return torch.cat([level.reshape(-1).to(torch.float32) for level in result.states])
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--shape", default="4,4,4")
+    p.add_argument("--width", type=int, default=4)
+    p.add_argument("--levels", type=int, default=3)
+    p.add_argument("--arithmetic", choices=("float32", "int4"), default="float32")
+    p.add_argument("--experts", type=int, default=4)
+    p.add_argument("--top-k", type=int, default=2)
+    p.add_argument("--rank", type=int, default=2)
+    p.add_argument("--seed", type=int, default=41)
+    p.add_argument("--threshold", type=float, default=1e-4)
+    p.add_argument("--max-events", type=int, default=100000)
+    p.add_argument("--max-sweeps", type=int, default=1000)
+    p.add_argument("--threads", type=int, default=1)
+    p.add_argument("--output", default="")
+    args = p.parse_args()
+    torch.set_num_threads(args.threads)
+
+    event_net = build(args)
+    sync_net = build(args)
+    topology = event_net.topology_summary()
+
+    start = time.perf_counter()
+    event_result = event_net.run(max_events=args.max_events)
+    event_ms = (time.perf_counter() - start) * 1000.0
+
+    start = time.perf_counter()
+    sync_result = sync_net.run_synchronous(max_sweeps=args.max_sweeps)
+    sync_ms = (time.perf_counter() - start) * 1000.0
+
+    event_state = flatten_states(event_result)
+    sync_state = flatten_states(sync_result)
+    difference = event_state - sync_state
+    denominator = torch.linalg.vector_norm(sync_state).clamp_min(1e-12)
+    report = {
+        "topology": topology,
+        "event": {
+            "node_updates": event_result.node_updates,
+            "changed_nodes": event_result.changed_nodes,
+            "events": event_result.events,
+            "queue_high_water": event_result.queue_high_water,
+            "converged": event_result.converged,
+            "elapsed_ms": event_ms,
+            "expert_uses": event_result.expert_uses,
+        },
+        "synchronous": {
+            "node_updates": sync_result.node_updates,
+            "sweeps": sync_result.events,
+            "changed_nodes": sync_result.changed_nodes,
+            "converged": sync_result.converged,
+            "elapsed_ms": sync_ms,
+            "expert_uses": sync_result.expert_uses,
+        },
+        "comparison": {
+            "event_to_synchronous_update_ratio": (
+                event_result.node_updates / max(sync_result.node_updates, 1)
+            ),
+            "final_state_max_abs_difference": float(difference.abs().max()),
+            "final_state_relative_l2_difference": float(
+                torch.linalg.vector_norm(difference) / denominator
+            ),
+            "event_to_synchronous_wall_time_ratio": event_ms / max(sync_ms, 1e-12),
+        },
+        "warning": (
+            "Python/PyTorch CPU reference. Async and Jacobi schedules can "
+            "follow different numerical trajectories; inspect convergence "
+            "and final-state error before interpreting work ratios."
+        ),
+    }
+    rendered = json.dumps(report, indent=2)
+    print(rendered)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as f:
+            f.write(rendered + "\n")
+
+
+if __name__ == "__main__":
+    main()
