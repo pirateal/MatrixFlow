@@ -143,12 +143,9 @@ class MatrixFlowCrossLatticeMoEBank(nn.Module):
         selected_cores, selected_bias, slope, gate_bias = self._expand_selected(indices, batch)
 
         if indices.ndim == 1:
-            edge = torch.einsum("bci,krc oi->bkrco", z, selected_cores)
+            edge = torch.einsum("bci,krcoi->bkrco", z, selected_cores)
         else:
             edge = torch.einsum("bci,bkrcoi->bkrco", z, selected_cores)
-        # The first expression is replaced below to keep einsum labels explicit.
-        if indices.ndim == 1:
-            edge = torch.einsum("bci,krcoi->bkrco", z, selected_cores)
         edge = edge + selected_bias
         if self.nonlinear_cells:
             edge = F.silu(edge) * torch.sigmoid(edge * slope + gate_bias)
