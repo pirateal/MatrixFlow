@@ -212,3 +212,28 @@ For one real OLMoE expert, install safetensors and huggingface_hub, then run:
 The central hypothesis is that some neural weight tensors have reusable
 structure across more than one axis. MCLP gives us a concrete CPU-testable
 mechanism to discover and exploit that structure rather than assuming it.
+
+
+## 9. Nonlinear layer training check
+
+The trainable cell-gated module was also tested with a CPU teacher/student
+experiment. A fixed teacher and an independently initialised student shared the
+same 4D architecture; the student learned the teacher's outputs from 256 input
+vectors using Adam and ordinary PyTorch backpropagation.
+
+Configuration: 32 input features, 16 output features, input tile 8, output
+tile 4, latent ranks 3 × 2, nonlinear cell gates enabled, 300 optimisation
+steps, learning rate 0.02.
+
+| Metric | Result |
+|---|---:|
+| Initial MSE | 0.1535608 |
+| Final MSE | 0.00014184 |
+| MSE reduction | approximately 1,083× |
+| Student parameters | 336 |
+
+This validates that the new nonlinear parameterisation can learn a mapping
+within its own architecture. It does not test generalisation, language modelling,
+or parity with a dense transformer layer. The repeatable demonstration is
+train_tensor_lattice_demo.py; the CPU CI runs a shorter 80-step version and
+checks that the loss falls by at least 5×.
