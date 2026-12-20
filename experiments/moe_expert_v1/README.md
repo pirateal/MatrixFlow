@@ -278,3 +278,11 @@ This first real-bank analysis reports weight-space structure only. It does not
 measure router-selected activations or language-model perplexity. A good
 weight reconstruction score is a necessary diagnostic, not sufficient proof
 of inference quality.
+
+
+The 5D weight bank also supports the sequence dimension at runtime. Activations
+may be shaped [batch, sequence, hidden], with per-token expert indices shaped
+[batch, sequence, top_k]. This creates a six-axis intermediate lattice message
+field and allows every token to select its own experts. The CPU tests cover
+that route through both the decomposed-weight reference and trainable
+gate/up/down MoE block.
