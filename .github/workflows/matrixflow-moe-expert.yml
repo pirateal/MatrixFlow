@@ -44,6 +44,7 @@ jobs:
           python -m py_compile experiments/moe_expert_v1/benchmark_moe_lattice.py
           python -m py_compile experiments/moe_expert_v1/analyze_olmoe_expert_bank.py
           python -m py_compile experiments/moe_expert_v1/matrixflow_moe_sparse_residual.py
+          python -m py_compile experiments/moe_expert_v1/test_calibrated_sparse_residual.py
           python -m py_compile experiments/moe_expert_v1/benchmark_sparse_moe_residual.py
           python -m py_compile experiments/moe_expert_v1/activation_aware_residual.py
           python -m py_compile experiments/moe_expert_v1/benchmark_activation_aware_residual.py
@@ -69,6 +70,7 @@ jobs:
           python -m unittest -v test_matrixflow_tensor_lattice.py test_matrixflow_neural_lattice.py
           python -m unittest -v test_matrixflow_moe_lattice.py test_matrixflow_neural_moe.py
           python -m unittest -v test_matrixflow_moe_sparse_residual.py
+          python -m unittest -v test_calibrated_sparse_residual.py
           python -m unittest -v test_activation_aware_residual.py
           python -m unittest -v test_quantization_aware_residual.py
           python -m unittest -v test_adaptive_lattice.py
