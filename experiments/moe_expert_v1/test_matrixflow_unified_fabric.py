@@ -57,16 +57,23 @@ class MatrixFlowUnifiedFabricTests(unittest.TestCase):
         self.assertEqual(net.topology_summary()["cell_selector"], "interaction")
 
     def test_full_cell_budget_preserves_all_cells(self):
-        net = MatrixFlowUnifiedFabric(
+        selected_net = MatrixFlowUnifiedFabric(
             (2, 2), width=8, levels=2, arithmetic="float32",
             tile_in=2, cell_selector="interaction", active_fraction=1.0, seed=23,
         )
+        dense_net = MatrixFlowUnifiedFabric(
+            (2, 2), width=8, levels=2, arithmetic="float32",
+            tile_in=2, cell_selector="all", active_fraction=1.0, seed=23,
+        )
         source = torch.linspace(-0.5, 0.5, 8)
-        expert_ids, route_weights = net._route_numeric(torch.ones(8))
-        message = net._numeric_message(source, 0, expert_ids, route_weights)
-        self.assertEqual(net.cells_executed, net.cell_count)
-        self.assertEqual(net.cells_skipped, 0)
-        self.assertEqual(tuple(message.shape), (8,))
+        ids, weights = selected_net._route_numeric(torch.ones(8))
+        dense_ids, dense_weights = dense_net._route_numeric(torch.ones(8))
+        selected_message = selected_net._numeric_message(source, 0, ids, weights)
+        dense_message = dense_net._numeric_message(source, 0, dense_ids, dense_weights)
+        torch.testing.assert_close(selected_message, dense_message)
+        self.assertEqual(selected_net.cells_executed, selected_net.cell_count)
+        self.assertEqual(selected_net.cells_skipped, 0)
+        self.assertEqual(tuple(selected_message.shape), (8,))
 
     def test_gf16_feedback_and_reversible_packed_snapshot(self):
         net = MatrixFlowUnifiedFabric((2, 2, 2), width=4, levels=2,
