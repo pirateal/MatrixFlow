@@ -47,6 +47,10 @@ class SparseResidualPlan:
     int4_baseline_relative_error: float
     storage_nbytes: int
     fallback_weights: object | None = None
+    selection_metric: str = "energy"
+    calibration_relative_output_error: float | None = None
+    int4_calibration_relative_output_error: float | None = None
+    selected_score_fraction: float | None = None
 
 
 def _relative_error(reference: torch.Tensor, candidate: torch.Tensor) -> float:
@@ -77,8 +81,9 @@ def pack_sparse_block_residual(
     tile_out: int,
     tile_in: int,
     keep_fraction: float,
+    selection_scores: torch.Tensor | None = None,
 ) -> tuple[SparseBlockResidual, torch.Tensor]:
-    """Retain the highest-energy residual tiles and quantise each tile to INT4."""
+    """Retain top residual tiles by energy or caller-supplied utility scores."""
     from matrixflow_int4 import pack_signed_int4, dequantize
     if residual.ndim != 3 or not residual.is_floating_point():
         raise ValueError("residual must be floating-point [experts,out,in]")
@@ -96,6 +101,16 @@ def pack_sparse_block_residual(
         raise ValueError("int16 residual coordinates would overflow")
 
     source = residual.detach().to(device="cpu", dtype=torch.float32).contiguous()
+    if selection_scores is not None:
+        scores = torch.as_tensor(selection_scores, dtype=torch.float64, device="cpu")
+        expected = (experts, n_rows, n_cols)
+        if tuple(scores.shape) != expected:
+            raise ValueError(f"selection_scores must have shape {expected}")
+        if not torch.isfinite(scores).all():
+            raise ValueError("selection_scores must be finite")
+    else:
+        scores = None
+
     ranked = []
     for expert in range(experts):
         for row in range(n_rows):
@@ -105,11 +120,13 @@ def pack_sparse_block_residual(
                     row*tile_out:(row+1)*tile_out,
                     col*tile_in:(col+1)*tile_in,
                 ]
-                ranked.append((
-                    float(torch.linalg.vector_norm(block).item()),
-                    expert, row, col, block,
-                ))
-    ranked.sort(key=lambda entry: entry[0], reverse=True)
+                score = (
+                    float(scores[expert, row, col])
+                    if scores is not None
+                    else float(torch.linalg.vector_norm(block).item())
+                )
+                ranked.append((score, expert, row, col, block))
+    ranked.sort(key=lambda entry: (entry[0], -entry[1], -entry[2], -entry[3]), reverse=True)
     count = max(1, min(total_blocks, int(round(total_blocks * keep_fraction))))
 
     coordinates, packed_blocks, scale_blocks = [], [], []
@@ -134,6 +151,206 @@ def pack_sparse_block_residual(
         total_blocks=total_blocks,
     )
     return sparse, reconstruction
+
+
+def _calibrated_output_relative_error(
+    reference_weights: torch.Tensor,
+    candidate_weights: torch.Tensor,
+    calibration_inputs: torch.Tensor,
+    sample_weights: torch.Tensor | None = None,
+) -> float:
+    """Relative output L2 error over expert-specific calibration activations."""
+    experts, out_features, in_features = reference_weights.shape
+    x = torch.as_tensor(calibration_inputs, dtype=torch.float32, device="cpu")
+    if x.ndim == 2:
+        if x.shape[1] != in_features:
+            raise ValueError("calibration input feature width mismatch")
+        x = x.unsqueeze(0).expand(experts, -1, -1)
+    elif x.ndim == 3:
+        if tuple(x.shape[::2]) != (experts, in_features):
+            # Explicit check below keeps the error easy to diagnose.
+            if x.shape[0] != experts or x.shape[2] != in_features:
+                raise ValueError("expert calibration inputs must be [experts,samples,in]")
+    else:
+        raise ValueError("calibration inputs must be [samples,in] or [experts,samples,in]")
+    if x.shape[1] == 0:
+        raise ValueError("at least one calibration sample is required")
+    if sample_weights is None:
+        weights = torch.ones(experts, x.shape[1], dtype=torch.float64)
+    else:
+        weights = torch.as_tensor(sample_weights, dtype=torch.float64, device="cpu")
+        if weights.ndim == 1:
+            if weights.numel() != x.shape[1]:
+                raise ValueError("sample_weights length mismatch")
+            weights = weights.unsqueeze(0).expand(experts, -1)
+        if tuple(weights.shape) != (experts, x.shape[1]):
+            raise ValueError("sample_weights must be [samples] or [experts,samples]")
+        if torch.any(weights < 0) or not torch.isfinite(weights).all() or torch.any(weights.sum(1) <= 0):
+            raise ValueError("sample_weights must be finite, non-negative and nonzero per expert")
+
+    reference = reference_weights.detach().to(device="cpu", dtype=torch.float32)
+    candidate = candidate_weights.detach().to(device="cpu", dtype=torch.float32)
+    numerator = torch.zeros((), dtype=torch.float64)
+    denominator = torch.zeros((), dtype=torch.float64)
+    for expert in range(experts):
+        ref_output = x[expert] @ reference[expert].T
+        candidate_output = x[expert] @ candidate[expert].T
+        w = weights[expert].unsqueeze(1)
+        numerator += ((ref_output - candidate_output).double().square() * w).sum()
+        denominator += (ref_output.double().square() * w).sum()
+    return float(torch.sqrt(numerator / denominator.clamp_min(1e-24)))
+
+
+def build_calibrated_sparse_residual_plan(
+    weights: torch.Tensor,
+    lattice: MultiExpertLatticeWeights,
+    calibration_inputs: torch.Tensor,
+    selection_metric: str = "quantization",
+    sample_weights: torch.Tensor | None = None,
+    max_relative_error: float = 0.10,
+    max_calibration_output_error: float = 0.05,
+    min_calibration_improvement_vs_int4: float = 0.05,
+    max_storage_fraction_of_fp16: float = 0.75,
+    keep_fractions=(0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0),
+) -> SparseResidualPlan:
+    """Build a sparse INT4 residual using calibration-aware tile importance.
+
+    The shared 5D lattice is the base. Residual tiles are ranked by one of:
+      energy       - coefficient norm (baseline);
+      activation   - expected ||R_tile x_cell||^2;
+      quantization - expected error reduction from storing Q4(R_tile).
+
+    Candidate plans are checked against both weight-space error and actual
+    calibration-output error. This is offline planning; inference remains the
+    existing multi_expert_sparse_residual_forward path.
+    """
+    if weights.ndim != 3 or tuple(weights.shape) != tuple(lattice.shape):
+        raise ValueError("weights must match lattice [experts,out,in] shape")
+    if selection_metric not in ("energy", "activation", "quantization"):
+        raise ValueError("selection_metric must be energy, activation or quantization")
+    if not 0 <= max_relative_error < 1:
+        raise ValueError("max_relative_error must be in [0,1)")
+    if not 0 <= max_calibration_output_error < 1:
+        raise ValueError("max_calibration_output_error must be in [0,1)")
+    if not 0 <= min_calibration_improvement_vs_int4 < 1:
+        raise ValueError("min_calibration_improvement_vs_int4 must be in [0,1)")
+    if not 0 < max_storage_fraction_of_fp16 <= 1:
+        raise ValueError("max_storage_fraction_of_fp16 must be in (0,1]")
+    if not keep_fractions or any(not 0 < float(f) <= 1 for f in keep_fractions):
+        raise ValueError("keep_fractions must contain values in (0,1]")
+
+    from matrixflow_int4 import pack_signed_int4, dequantize
+    from activation_aware_residual import activation_block_scores
+    from quantization_aware_residual import quantization_aware_block_scores
+
+    original = weights.detach().to(device="cpu", dtype=torch.float32).contiguous()
+    if lattice.mode == "int4_fallback":
+        # The supplied lattice has already selected the format fallback.
+        fallback_error = _calibrated_output_relative_error(
+            original, dequantize(lattice.residual).reshape_as(original),
+            calibration_inputs, sample_weights,
+        )
+        return SparseResidualPlan(
+            "int4_fallback", lattice, None, lattice.base_relative_error,
+            lattice.int4_baseline_relative_error, lattice.int4_baseline_relative_error,
+            lattice.residual.storage_nbytes, lattice.residual,
+            selection_metric, fallback_error, fallback_error, None,
+        )
+
+    base = reconstruct_lattice_base(lattice)
+    residual_float = original - base
+    tile_out, tile_in = lattice.tile_shape
+    experts, out_features, in_features = original.shape
+    n_rows, n_cols = out_features // tile_out, in_features // tile_in
+    base_error = _relative_error(original, base)
+    base_output_error = _calibrated_output_relative_error(
+        original, base, calibration_inputs, sample_weights
+    )
+
+    int4 = pack_signed_int4(
+        original.reshape(experts * out_features, in_features), group_size=tile_in
+    )
+    int4_reconstruction = dequantize(int4).reshape_as(original)
+    int4_output_error = _calibrated_output_relative_error(
+        original, int4_reconstruction, calibration_inputs, sample_weights
+    )
+
+    if selection_metric == "energy":
+        scores = torch.empty(experts, n_rows, n_cols, dtype=torch.float64)
+        for e in range(experts):
+            for row in range(n_rows):
+                for col in range(n_cols):
+                    tile = residual_float[
+                        e, row*tile_out:(row+1)*tile_out,
+                        col*tile_in:(col+1)*tile_in
+                    ]
+                    scores[e, row, col] = tile.square().sum()
+    elif selection_metric == "activation":
+        scores = activation_block_scores(
+            residual_float, calibration_inputs, tile_out, tile_in, sample_weights
+        )
+    else:
+        scores = quantization_aware_block_scores(
+            residual_float, calibration_inputs, tile_out, tile_in, sample_weights
+        )
+
+    dense_fp16_bytes = original.numel() * 2
+    best = None
+    if (
+        base_error <= max_relative_error
+        and base_output_error <= max_calibration_output_error
+        and base_output_error <= int4_output_error * (1.0 - min_calibration_improvement_vs_int4)
+        and lattice.base_storage_bytes <= dense_fp16_bytes * max_storage_fraction_of_fp16
+    ):
+        best = (
+            lattice.base_storage_bytes, None, base_error, base_output_error, 0.0,
+            "shared_lattice_base_only",
+        )
+
+    for fraction in keep_fractions:
+        sparse, reconstruction = pack_sparse_block_residual(
+            residual_float, tile_out, tile_in, float(fraction), selection_scores=scores
+        )
+        candidate = base + reconstruction
+        weight_error = _relative_error(original, candidate)
+        output_error = _calibrated_output_relative_error(
+            original, candidate, calibration_inputs, sample_weights
+        )
+        total_bytes = lattice.base_storage_bytes + sparse.storage_nbytes
+        score_total = float(scores.clamp_min(0).sum())
+        chosen_coords = sparse.coordinates.long()
+        chosen_scores = scores[
+            chosen_coords[:, 0], chosen_coords[:, 1], chosen_coords[:, 2]
+        ].clamp_min(0)
+        score_fraction = (
+            float(chosen_scores.sum()) / score_total if score_total > 0 else 0.0
+        )
+        quality_ok = (
+            weight_error <= max_relative_error
+            and output_error <= max_calibration_output_error
+            and output_error <= int4_output_error * (1.0 - min_calibration_improvement_vs_int4)
+        )
+        storage_ok = total_bytes <= dense_fp16_bytes * max_storage_fraction_of_fp16
+        if quality_ok and storage_ok and (best is None or total_bytes < best[0]):
+            best = (
+                total_bytes, sparse, weight_error, output_error, score_fraction,
+                "shared_lattice_plus_sparse_block_int4",
+            )
+
+    if best is not None:
+        total_bytes, sparse, weight_error, output_error, score_fraction, mode = best
+        return SparseResidualPlan(
+            mode, lattice, sparse, base_error, weight_error,
+            lattice.int4_baseline_relative_error, total_bytes, None,
+            selection_metric, output_error, int4_output_error, score_fraction,
+        )
+
+    return SparseResidualPlan(
+        "int4_fallback", lattice, None, base_error,
+        lattice.int4_baseline_relative_error, lattice.int4_baseline_relative_error,
+        int4.storage_nbytes, int4, selection_metric, int4_output_error,
+        int4_output_error, None,
+    )
 
 
 def apply_sparse_block_residual(
