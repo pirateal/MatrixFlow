@@ -90,7 +90,10 @@ Suggested elements:
 - packed INT4 weight read path with per-row/per-group scale metadata;
 - FP16/FP32 accumulation for ordinary numeric neural operations;
 - low-rank expert core lanes that reuse the shared input projection;
-- a small sketch projection unit for interaction-aware cell selection;
+- a feature-cell scoring unit supporting scalar weight-energy and
+  per-feature column-energy scores;
+- an optional sketch projection/reduction unit for interaction-aware
+  cell selection;
 - a vector activation/gate unit;
 - an optional GF(16) symbol ALU with XOR add and polynomial multiply;
 - local state registers and change detection.
@@ -99,6 +102,32 @@ The first implementation should use small tiles (for example 8 x 8 subtiles)
 to validate data reuse and event fan-out before scaling to the 32 x 32
 boundary.
 
+
+
+### Feature-cell selection datapath
+
+The software reference currently compares three selector families:
+
+- **Weight-energy:** low-cost activation norm multiplied by precomputed matrix
+  Frobenius energy for a cell.
+- **Column-energy:** activation squared per input feature weighted by the
+  corresponding precomputed column energy, then reduced across the cell.
+- **Interaction sketch:** estimates each cell's output contribution in a
+  compact output space and greedily accounts for reinforcement/cancellation.
+
+A 128-feature synthetic projection test found the scalar weight-energy score
+was the better starting point. At a 50% cell budget, weight-energy and
+column-energy both produced about 9.45% relative output error, while the
+column score used more estimated work. At a 75% budget, column-energy reduced
+error only from 4.326% to 4.266% but increased the total MAC ratio from 0.833
+to 0.924. These measurements are synthetic and include recurrent feedback;
+they do not establish real model accuracy.
+
+The hardware should therefore support the selector interface as a pluggable
+unit, but keep scalar weight-energy as the initial low-cost policy. Column
+energy and interaction sketches should be enabled only when a calibrated
+workload demonstrates a quality benefit large enough to pay for their score
+calculation, metadata and additional event propagation.
 
 ### Per-expert feature-cell gate
 
@@ -121,8 +150,10 @@ alter recurrent stability and require training/calibration before deployment.
 1. **Cell state store:** current and next state vectors for active local cells.
 2. **Shared weight store:** shared relation matrices, packed by feature cell.
 3. **Expert core store:** low-rank expert factors and router metadata.
-4. **Sketch metadata store:** precomputed projected cell weights and energy
-   scores, reused across tokens/updates.
+4. **Selector metadata store:** precomputed cell weight energies, per-input
+   feature column energies, and optional projected interaction sketches.
+   These are reused across tokens/updates; each selector has a distinct compute
+   and storage cost.
 5. **Event buffer:** compact destination IDs with duplicate suppression.
 6. **Coarse-state store:** parent-level summaries and feedback vectors.
 
@@ -222,6 +253,9 @@ effects with cache/bandwidth counters and RTL power/timing reports.
 - Check exact full-cell execution against a dense reference.
 - Bound finite-state event execution and report possible cycles.
 - Compare event and synchronous final-state error.
+- Compare weight-energy, column-energy and interaction selectors with
+  selector arithmetic included in the cost model.
+- Verify packed INT4 cell execution against the floating reference.
 
 **Gate B — software kernel**
 - Replace Python edge lists with contiguous CSR-like incoming/outgoing arrays.
