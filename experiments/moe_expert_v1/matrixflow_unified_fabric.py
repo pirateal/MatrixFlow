@@ -19,11 +19,11 @@ from typing import Any
 import torch
 
 try:
-    from matrixflow_int4 import pack_signed_int4, packed_int4_linear, unpack_group
+    from matrixflow_int4 import pack_signed_int4, unpack_group
     from fp4_gf16_lattice import gf16_matvec_streaming, apply_symbol_lut
     from fp4_reversible_lattice import transform_lattice, inverse_lattice, pack_nibbles, unpack_nibbles
 except ImportError:
-    from .matrixflow_int4 import pack_signed_int4, packed_int4_linear, unpack_group
+    from .matrixflow_int4 import pack_signed_int4, unpack_group
     from .fp4_gf16_lattice import gf16_matvec_streaming, apply_symbol_lut
     from .fp4_reversible_lattice import transform_lattice, inverse_lattice, pack_nibbles, unpack_nibbles
 
@@ -70,6 +70,8 @@ class MatrixFlowUnifiedFabric:
             raise ValueError("width >= 2, levels >= 1 and experts >= 1 are required")
         if arithmetic not in ("float32", "int4", "gf16"):
             raise ValueError("arithmetic must be float32, int4 or gf16")
+        if arithmetic == "gf16" and experts > 16:
+            raise ValueError("GF(16) symbol routing supports at most 16 experts")
         if arithmetic == "int4" and width % 2:
             raise ValueError("signed INT4 requires an even feature width")
         if tile_in < 1 or width % tile_in:
@@ -181,14 +183,17 @@ class MatrixFlowUnifiedFabric:
             self.symbol_transforms = torch.randint(
                 0, 16, (experts, 4, width, width), generator=gen, dtype=torch.uint8
             )
-            self.symbol_lut = (
-                symbol_lut.to(dtype=torch.uint8).clone() if symbol_lut is not None
-                else ((torch.arange(16, dtype=torch.int64) * 5 + 3) & 0xF).to(torch.uint8)
-            )
-            if self.symbol_lut.ndim != 1 or self.symbol_lut.numel() != 16:
-                raise ValueError("symbol_lut must contain exactly 16 entries")
-            if int(self.symbol_lut.min()) < 0 or int(self.symbol_lut.max()) > 15:
-                raise ValueError("symbol_lut values must lie in 0..15")
+            if symbol_lut is None:
+                self.symbol_lut = ((torch.arange(16, dtype=torch.int64) * 5 + 3) & 0xF).to(torch.uint8)
+            else:
+                raw_lut = torch.as_tensor(symbol_lut)
+                if raw_lut.dtype not in (torch.uint8, torch.int8, torch.int16, torch.int32, torch.int64):
+                    raise ValueError("symbol_lut must use an integer dtype")
+                if raw_lut.ndim != 1 or raw_lut.numel() != 16:
+                    raise ValueError("symbol_lut must contain exactly 16 entries")
+                if int(raw_lut.min()) < 0 or int(raw_lut.max()) > 15:
+                    raise ValueError("symbol_lut values must lie in 0..15")
+                self.symbol_lut = raw_lut.to(device="cpu", dtype=torch.uint8).clone()
             self.bias = torch.randint(0, 16, (self.node_count, width), generator=gen, dtype=torch.uint8)
             self.drive = torch.zeros(self.node_count, width, dtype=torch.uint8)
             self.state = torch.zeros_like(self.drive)
@@ -267,15 +272,20 @@ class MatrixFlowUnifiedFabric:
         key = (int(level), tuple(int(v) for v in coord))
         if key not in self.node_ids:
             raise ValueError("unknown lattice coordinate")
-        dtype = torch.uint8 if self.arithmetic == "gf16" else torch.float32
-        signal = torch.as_tensor(value, dtype=dtype).reshape(-1)
-        if signal.numel() != self.width:
-            raise ValueError(f"signal must contain exactly {self.width} values")
         if self.arithmetic == "gf16":
-            if signal.numel() and (int(signal.min()) < 0 or int(signal.max()) > 15):
+            raw_signal = torch.as_tensor(value).reshape(-1)
+            if raw_signal.dtype not in (torch.uint8, torch.int8, torch.int16, torch.int32, torch.int64):
+                raise ValueError("GF(16) drive must use integer symbols")
+            if raw_signal.numel() and (int(raw_signal.min()) < 0 or int(raw_signal.max()) > 15):
                 raise ValueError("GF(16) symbols must lie in 0..15")
+            signal = raw_signal.to(device="cpu", dtype=torch.uint8)
+            if signal.numel() != self.width:
+                raise ValueError(f"signal must contain exactly {self.width} values")
             self.drive[self.node_ids[key]] ^= signal
         else:
+            signal = torch.as_tensor(value, dtype=torch.float32).reshape(-1)
+            if signal.numel() != self.width:
+                raise ValueError(f"signal must contain exactly {self.width} values")
             self.drive[self.node_ids[key]] += signal
 
     def _route_numeric(self, old: torch.Tensor):
