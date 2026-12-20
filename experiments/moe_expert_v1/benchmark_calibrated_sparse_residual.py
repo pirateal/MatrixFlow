@@ -12,6 +12,7 @@ import json
 import torch
 
 from matrixflow_moe_lattice import MultiExpertLatticeWeights
+from matrixflow_int4 import pack_signed_int4
 from matrixflow_moe_sparse_residual import build_calibrated_sparse_residual_plan
 
 
@@ -63,6 +64,9 @@ def main():
         parser.error("--experts and --samples must be positive")
 
     weights, lattice, calibration = make_fixture(args.experts, args.samples, args.seed)
+    int4_baseline = pack_signed_int4(
+        weights.reshape(args.experts * 64, 64), group_size=16
+    )
     reports = []
     for metric in ("energy", "activation", "quantization"):
         plan = build_calibrated_sparse_residual_plan(
@@ -84,7 +88,9 @@ def main():
             "int4_calibration_relative_output_error": plan.int4_calibration_relative_output_error,
             "storage_bytes": plan.storage_nbytes,
             "dense_fp16_bytes": weights.numel() * 2,
+            "full_int4_baseline_bytes": int4_baseline.storage_nbytes,
             "storage_fraction_of_fp16": plan.storage_nbytes / (weights.numel() * 2),
+            "storage_fraction_of_full_int4": plan.storage_nbytes / int4_baseline.storage_nbytes,
             "selected_residual_block_fraction": (
                 plan.residual.active_fraction if plan.residual is not None else 0.0
             ),
