@@ -213,45 +213,42 @@ def multi_expert_lattice_forward(
     lattice: MultiExpertLatticeWeights,
     routing_weights: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Compute selected experts with shared input projection and per-token routing.
+    """Compute selected experts for batches or token sequences.
 
-    Inputs may be [in] or [batch,in]. Expert indices may be [top_k] (same
-    expert selection for every token) or [batch,top_k] (router-specific
-    selection for each token). Router weights may be [top_k] or [batch,top_k].
+    Inputs may be [in], [batch,in], or [...,sequence/in dimensions,in].
+    Expert indices may be [top_k], [...,top_k], or [flattened_tokens,top_k].
+    Routing weights may be [top_k], [...,top_k], or [flattened_tokens,top_k].
     """
-    if inputs.ndim == 1:
-        x = inputs.unsqueeze(0)
-        squeeze = True
-    elif inputs.ndim == 2:
-        x = inputs
-        squeeze = False
-    else:
-        raise ValueError("inputs must be [in] or [batch,in]")
+    if inputs.ndim < 1:
+        raise ValueError("inputs must have at least one dimension")
+    leading_shape = tuple(inputs.shape[:-1])
+    squeeze = inputs.ndim == 1
+    x = inputs.reshape(-1, inputs.shape[-1])
     experts, out_features, in_features = lattice.shape
     if x.shape[-1] != in_features:
         raise ValueError("input width does not match expert bank")
+    batch = x.shape[0]
 
     indices = torch.as_tensor(expert_indices, dtype=torch.long).cpu()
     if indices.ndim == 1:
         if indices.numel() < 1:
             raise ValueError("at least one expert index is required")
         per_token_routing = False
-    elif indices.ndim == 2:
-        if indices.shape[0] != x.shape[0] or indices.shape[1] < 1:
-            raise ValueError("per-token expert_indices must have shape [batch,top_k]")
+    elif indices.ndim > 1 and tuple(indices.shape[:-1]) == leading_shape:
+        indices = indices.reshape(batch, -1)
+        per_token_routing = True
+    elif indices.ndim == 2 and indices.shape[0] == batch and indices.shape[1] > 0:
         per_token_routing = True
     else:
-        raise ValueError("expert_indices must be [top_k] or [batch,top_k]")
+        raise ValueError("expert_indices must be [top_k] or [...,top_k]")
     if torch.any(indices < 0) or torch.any(indices >= experts):
         raise IndexError("expert index outside expert bank")
 
     x = x.to(device="cpu", dtype=torch.float32).contiguous()
-    tile_out, tile_in = lattice.tile_shape
+    tile_in = lattice.tile_shape[1]
     n_cols = in_features // tile_in
     from matrixflow_int4 import packed_int4_linear_groupwise
 
-    # Compute token-to-input-cell latents once. These are reused by all experts
-    # selected for a token, which is the main cross-expert reuse opportunity.
     input_latents = None
     if lattice.mode != "int4_fallback":
         input_latents = torch.stack([
@@ -309,20 +306,25 @@ def multi_expert_lattice_forward(
                 stacked = stacked + correction
 
     if routing_weights is not None:
-        weights = routing_weights.to(device="cpu", dtype=torch.float32)
+        weights = torch.as_tensor(routing_weights, dtype=torch.float32, device="cpu")
+        if weights.ndim > 1 and tuple(weights.shape[:-1]) == leading_shape:
+            weights = weights.reshape(batch, -1)
         if weights.ndim == 1:
             if weights.numel() != indices.shape[-1]:
                 raise ValueError("routing_weights length must match selected expert count")
             weights = weights.view(1, -1, 1)
-        elif weights.ndim == 2:
-            if tuple(weights.shape) != (x.shape[0], indices.shape[-1]):
-                raise ValueError("routing_weights must be [selected] or [batch,selected]")
+        elif weights.ndim == 2 and tuple(weights.shape) == (batch, indices.shape[-1]):
             weights = weights.unsqueeze(-1)
         else:
-            raise ValueError("routing_weights must be [selected] or [batch,selected]")
+            raise ValueError("routing_weights must be [top_k] or [...,top_k]")
         result = (stacked * weights).sum(dim=1)
-        return result.squeeze(0) if squeeze else result
-    return stacked.squeeze(0) if squeeze else stacked
+        if squeeze:
+            return result.squeeze(0)
+        return result.reshape(*leading_shape, out_features)
+
+    if squeeze:
+        return stacked.squeeze(0)
+    return stacked.reshape(*leading_shape, indices.shape[-1], out_features)
 
 
 def multi_expert_storage_report(lattice: MultiExpertLatticeWeights) -> dict:
