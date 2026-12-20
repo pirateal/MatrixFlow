@@ -76,6 +76,7 @@ def decompose_expert_bank(
     base_only_tolerance: float = 0.01,
     min_hybrid_error_improvement: float = 0.10,
     max_storage_fraction_of_fp16: float = 0.75,
+    retain_lattice_base_for_calibration: bool = False,
 ) -> MultiExpertLatticeWeights:
     """Fit shared bases across weights shaped [experts, out_features, in_features]."""
     if weights.ndim != 3 or not weights.is_floating_point():
@@ -196,6 +197,17 @@ def decompose_expert_bank(
             core_bank, residual, (experts, out_features, in_features),
             (tile_out, tile_in), (rank_out, rank_in), base_error,
             hybrid_error, int4_error, base_bytes, residual.storage_nbytes,
+        )
+
+    if retain_lattice_base_for_calibration:
+        # Preserve the fitted shared bases even when the uncalibrated dense
+        # residual fails the default storage/error gate. A later calibration-
+        # aware planner can decide which residual tiles are actually useful.
+        return MultiExpertLatticeWeights(
+            "shared_expert_lattice_base_only", row16, col16, core_bank, None,
+            (experts, out_features, in_features), (tile_out, tile_in),
+            (rank_out, rank_in), base_error, base_error, int4_error,
+            base_bytes, 0,
         )
 
     empty = torch.empty((0, 0, 0, 0, 0), dtype=torch.float16)
