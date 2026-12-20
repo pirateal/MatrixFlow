@@ -1,0 +1,46 @@
+name: MatrixFlow MoE Expert CPU and CUDA-source checks
+
+on:
+  push:
+    branches:
+      - mf-npu/olmoe-expert-v1
+    paths:
+      - "experiments/moe_expert_v1/**"
+      - ".github/workflows/matrixflow-moe-expert.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-reference:
+    name: CPU reference and Python source checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - name: Install CPU PyTorch
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Compile Python modules
+        run: |
+          python -m py_compile experiments/moe_expert_v1/matrixflow_int4.py
+          python -m py_compile experiments/moe_expert_v1/matrixflow_int4_cuda.py
+          python -m py_compile experiments/moe_expert_v1/run_olmoe_expert.py
+          python -m py_compile experiments/moe_expert_v1/benchmark_cuda_gemv.py
+      - name: Run CPU unit tests
+        working-directory: experiments/moe_expert_v1
+        run: python -m unittest -v test_matrixflow_int4.py test_matrixflow_int4_cuda.py
+      - name: Run CPU expert smoke test
+        run: |
+          python experiments/moe_expert_v1/run_olmoe_expert.py --smoke --device cpu --iterations 2
+      - name: Check CUDA benchmark CLI imports
+        run: |
+          python experiments/moe_expert_v1/benchmark_cuda_gemv.py --help
