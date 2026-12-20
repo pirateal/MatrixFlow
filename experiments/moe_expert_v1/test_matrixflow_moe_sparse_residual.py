@@ -162,6 +162,42 @@ class TestSparseLatticeResidual(unittest.TestCase):
         error = torch.linalg.vector_norm(actual - expected) / torch.linalg.vector_norm(expected)
         self.assertLess(error.item(), 0.05)
 
+
+    def test_unstructured_expert_bank_selects_int4_fallback(self):
+        from matrixflow_moe_sparse_residual import SparseResidualPlan
+        generator = torch.Generator().manual_seed(810)
+        random_weights = torch.randn(8, 128, 256, generator=generator) * 0.04
+        random_lattice = decompose_expert_bank(
+            random_weights, tile_out=32, tile_in=64,
+            rank_out=4, rank_in=4, alternating_passes=1,
+            residual_group_size=64,
+        )
+        plan = build_sparse_residual_plan(
+            random_weights, random_lattice, max_relative_error=0.04
+        )
+        self.assertEqual(plan.mode, "int4_fallback")
+        self.assertIsNotNone(plan.fallback_weights)
+        inputs = torch.randn(3, 256, generator=generator)
+        indices = torch.tensor([[0, 2], [4, 6], [1, 7]])
+        actual = multi_expert_sparse_residual_forward(inputs, indices, plan)
+        expected = torch.empty_like(actual)
+        for batch_id in range(inputs.shape[0]):
+            for topk_id in range(indices.shape[1]):
+                expert = int(indices[batch_id, topk_id])
+                start = expert * random_weights.shape[1]
+                from matrixflow_int4 import PackedInt4Weights
+                q4 = PackedInt4Weights(
+                    packed=plan.fallback_weights.packed[start:start+128],
+                    scales=plan.fallback_weights.scales[start:start+128],
+                    shape=(128, 256),
+                    group_size=plan.fallback_weights.group_size,
+                    original_dtype=plan.fallback_weights.original_dtype,
+                )
+                expected[batch_id, topk_id] = packed_int4_linear_groupwise(
+                    inputs[batch_id], q4
+                )
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
     def test_sparse_tile_packing_rejects_invalid_fraction(self):
         from matrixflow_moe_sparse_residual import pack_sparse_block_residual
         with self.assertRaises(ValueError):
