@@ -1,0 +1,72 @@
+{
+  "experiment": "MatrixFlow Cross-Lattice Neural Computation MCLP v1",
+  "execution_device": "CPU only",
+  "environment": {
+    "torch": "2.10.0+cpu",
+    "cpu": "Intel Xeon Platinum 8573C",
+    "visible_cpu_cores": 3,
+    "torch_threads": 4,
+    "cuda_available": false
+  },
+  "validation": {
+    "tensor_lattice_unit_tests": 6,
+    "trainable_neural_layer_unit_tests": 5,
+    "passed": 11,
+    "failed": 0,
+    "python_compile": "passed"
+  },
+  "configuration": {
+    "synthetic_projection_shape_out_in": [
+      1024,
+      2048
+    ],
+    "tile_shape_out_in": [
+      64,
+      128
+    ],
+    "ranks_out_in": [
+      8,
+      8
+    ],
+    "alternating_basis_refinement_passes": 2,
+    "residual_quantization": "signed INT4, per-row/per-128-input-group FP16 scales",
+    "warmup": 1,
+    "timing_iterations": 3
+  },
+  "synthetic_shared_lattice": {
+    "selected_mode": "shared_lattice_plus_int4_residual",
+    "weight_relative_l2_error": 0.0868712067604065,
+    "plain_int4_weight_relative_l2_error": 0.11731331795454025,
+    "storage_bytes": 1163264,
+    "fp16_reference_bytes": 4194304,
+    "storage_ratio_vs_fp16": 3.6056338028169015,
+    "output_batch_1_relative_l2_error": 0.08730746805667877,
+    "plain_int4_output_batch_1_relative_l2_error": 0.12334645539522171,
+    "output_batch_1_cosine_similarity": 0.9962021708488464,
+    "output_batch_8_relative_l2_error": 0.08557229489088058,
+    "plain_int4_output_batch_8_relative_l2_error": 0.11700626462697983,
+    "cpu_median_latency_ms": {
+      "batch1_dense_fp32": 0.6628050000472285,
+      "batch1_packed_int4_reference": 162.6503769998635,
+      "batch1_tensor_lattice_reference": 131.55364700014616,
+      "batch8_dense_fp32": 2.554398000029323,
+      "batch8_packed_int4_reference": 114.64434499998788,
+      "batch8_tensor_lattice_reference": 142.1279549999781
+    }
+  },
+  "synthetic_unstructured_control": {
+    "selected_mode": "int4_fallback",
+    "weight_relative_l2_error": 0.11722209304571152,
+    "storage_bytes": 1081344,
+    "fp16_reference_bytes": 4194304,
+    "storage_ratio_vs_fp16": 3.878787878787879,
+    "output_batch_1_relative_l2_error": 0.11999177187681198,
+    "note": "The selector did not retain lattice factors when the random matrix did not show useful shared-basis structure."
+  },
+  "caveats": [
+    "Both test matrices were synthetic; no OLMoE checkpoint weights or activations were measured.",
+    "The shared-lattice matrix was intentionally generated from common row and column bases.",
+    "CPU reference latency is not a speedup result; its small PyTorch contractions and Python dispatch are unfused.",
+    "The GPU contraction kernel has not yet been implemented or benchmarked."
+  ]
+}
