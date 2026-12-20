@@ -1,0 +1,56 @@
+{
+  "report": "MatrixFlow MoE Expert v1 CPU-only synthetic benchmark",
+  "date": "2026-12-20",
+  "environment": {"python": "3.13.5", "pytorch": "2.10.0+cpu", "device": "CPU only; CUDA unavailable", "cupy": "not installed", "torch_threads": 4},
+  "test_status": {"unit_tests": 4, "passed": 4, "failed": 0, "test_scope": "INT4 pack/decode correctness, tiled/groupwise execution consistency, invalid shape checks"},
+  "limitations": [
+    "No CUDA GPU was visible, so the RTX 3060 path was not run.",
+    "No OLMoE safetensors shard was available locally and the execution environment could not download model files.",
+    "OLMoE-shaped weights were deterministic synthetic Gaussian tensors, not pretrained checkpoint weights.",
+    "Results do not establish model perplexity, output quality, or GPU token throughput."
+  ],
+  "synthetic_smoke_256x128": {
+    "hidden": 256, "intermediate": 128, "quantization": "symmetric signed INT4, group size 128, FP16 scales",
+    "per_projection_fp32_weight_bytes": 131072,
+    "per_projection_packed_weight_plus_scale_bytes": 16896,
+    "fp32_to_packed_ratio": 7.7575757576,
+    "combined_gate_silu_up_down_cosine_similarity": 0.9808485508
+  },
+  "olmoe_shape_synthetic_expert": {
+    "hidden": 2048, "intermediate": 1024,
+    "gate_and_up_shape_out_in": [1024, 2048], "down_shape_out_in": [2048, 1024],
+    "quantization": "symmetric signed INT4, group size 128, FP16 scales",
+    "all_three_fp32_weight_mib": 24.0,
+    "all_three_packed_weight_plus_scale_mib": 3.09375,
+    "fp32_to_packed_ratio": 7.7575757576,
+    "bf16_source_to_packed_ratio_estimate": 3.8787878788,
+    "projection_results": [
+      {"projection": "gate_proj", "weight_shape_out_in": [1024,2048], "fp32_weight_mib": 8.0, "packed_plus_scales_mib": 1.03125, "weight_relative_l2_error": 0.1171604469, "weight_cosine_similarity": 0.9932383299, "activation_relative_l2_error": 0.1212754697, "activation_cosine_similarity": 0.9926536083, "dense_fp32_median_ms": 0.136766, "matrixflow_tiled_median_ms": 15.402906, "matrixflow_groupwise_median_ms": 13.703501},
+      {"projection": "up_proj", "weight_shape_out_in": [1024,2048], "fp32_weight_mib": 8.0, "packed_plus_scales_mib": 1.03125, "weight_relative_l2_error": 0.1170368493, "weight_cosine_similarity": 0.9932445288, "activation_relative_l2_error": 0.1111269444, "activation_cosine_similarity": 0.9939032793, "dense_fp32_median_ms": 0.138128, "matrixflow_tiled_median_ms": 14.632365},
+      {"projection": "down_proj", "weight_shape_out_in": [2048,1024], "fp32_weight_mib": 8.0, "packed_plus_scales_mib": 1.03125, "weight_relative_l2_error": 0.1172458604, "weight_cosine_similarity": 0.9932359457, "activation_relative_l2_error": 0.1170159429, "activation_cosine_similarity": 0.9933079481, "dense_fp32_median_ms": 0.15282, "matrixflow_tiled_median_ms": 14.579034, "matrixflow_groupwise_median_ms": 9.471264}
+    ],
+    "full_gate_silu_up_down": {"relative_l2_error": 0.2009073794, "cosine_similarity": 0.9800120592}
+  },
+  "group_size_sweep_single_gate_projection": {
+    "weight_shape_out_in": [1024,2048], "dense_fp32_reference_median_ms": 0.136735,
+    "results": [
+      {"group_size":32,"packed_mib":1.125,"fp32_to_packed_ratio":7.111,"weight_relative_l2_error":0.0969640315,"weight_cosine_similarity":0.9953675270,"tiled_ms":29.841787,"groupwise_ms":16.944066},
+      {"group_size":64,"packed_mib":1.0625,"fp32_to_packed_ratio":7.529,"weight_relative_l2_error":0.1075428128,"weight_cosine_similarity":0.9943038225,"tiled_ms":21.315388,"groupwise_ms":18.716775},
+      {"group_size":128,"packed_mib":1.03125,"fp32_to_packed_ratio":7.758,"weight_relative_l2_error":0.1171604469,"weight_cosine_similarity":0.9932383299,"tiled_ms":17.360533,"groupwise_ms":13.703501},
+      {"group_size":256,"packed_mib":1.015625,"fp32_to_packed_ratio":7.877,"weight_relative_l2_error":0.1261574775,"weight_cosine_similarity":0.9921534061,"tiled_ms":15.091555,"groupwise_ms":9.471264}
+    ]
+  },
+  "prefill_batch_sweep_single_gate_projection_group_size_128": [
+    {"batch_tokens":1,"dense_fp32_ms":0.203517,"matrixflow_groupwise_ms":15.455895,"output_cosine":0.9925723672,"output_relative_l2_error":0.1226033568},
+    {"batch_tokens":8,"dense_fp32_ms":0.592111,"matrixflow_groupwise_ms":14.760758,"output_cosine":0.9930241108,"output_relative_l2_error":0.1184369549},
+    {"batch_tokens":32,"dense_fp32_ms":0.701306,"matrixflow_groupwise_ms":14.618525,"output_cosine":0.9931584597,"output_relative_l2_error":0.1174703240},
+    {"batch_tokens":64,"dense_fp32_ms":1.138234,"matrixflow_groupwise_ms":16.273677,"output_cosine":0.9932402372,"output_relative_l2_error":0.1168045327}
+  ],
+  "engineering_conclusion": [
+    "Nibble packing works and reduces this expert storage by about 3.88x versus BF16 after scale metadata.",
+    "Group size 32 improves synthetic reconstruction error but costs more scale metadata; group size 256 is smallest and fastest in this CPU reference but has the highest quantization error.",
+    "The Python groupwise path is still about 100x slower than dense FP32 for one token on this CPU. It is not a viable inference kernel.",
+    "Next performance experiment: fuse nibble unpack, per-group scale, multiplication and accumulation in a CUDA kernel, then benchmark on the RTX 3060.",
+    "Next quality experiment: evaluate actual BF16 OLMoE weights with logit comparisons and held-out perplexity before selecting a group size."
+  ]
+}
