@@ -41,6 +41,8 @@ class UnifiedRunResult:
     expert_uses: tuple[int, ...]
     cells_executed: int
     cells_skipped: int
+    exact_message_macs: int
+    sketch_message_macs: int
     schedule: str
 
 
@@ -203,6 +205,8 @@ class MatrixFlowUnifiedFabric:
 
         self.cells_executed = 0
         self.cells_skipped = 0
+        self.exact_message_macs = 0
+        self.sketch_message_macs = 0
         if arithmetic != "gf16":
             self._prepare_cell_metadata(seed)
 
@@ -219,7 +223,11 @@ class MatrixFlowUnifiedFabric:
     def _prepare_cell_metadata(self, seed: int) -> None:
         """Precompute weight-cell energy and interaction sketches."""
         generator = torch.Generator(device="cpu").manual_seed(seed + 104729)
-        self.sketch_projection = torch.randn(4, self.sketch_dim, self.width, generator=generator) / math.sqrt(self.sketch_dim)
+        self.sketch_projection = torch.empty(4, self.sketch_dim, self.width)
+        for relation in range(4):
+            raw = torch.randn(self.width, self.sketch_dim, generator=generator)
+            orthogonal, _ = torch.linalg.qr(raw, mode="reduced")
+            self.sketch_projection[relation] = orthogonal.transpose(0, 1).contiguous()
         self.shared_cell_energy = torch.zeros(4, self.cell_count)
         self.expert_cell_energy = torch.zeros(self.experts, 4, self.cell_count)
         self.sketch_shared = torch.zeros(4, self.cell_count, self.sketch_dim, self.tile_in)
@@ -239,19 +247,23 @@ class MatrixFlowUnifiedFabric:
 
     def _select_cells(self, source, relation, expert_ids, route_weights):
         if self.cell_selector == "all" or self.active_fraction >= 1.0:
-            return list(range(self.cell_count))
+            return list(range(self.cell_count)), None, 0
         keep = max(1, min(self.cell_count, math.ceil(self.cell_count * self.active_fraction)))
         chunks = [source[i * self.tile_in:(i + 1) * self.tile_in] for i in range(self.cell_count)]
         if self.cell_selector == "weight":
             scores = []
             for cell, chunk in enumerate(chunks):
-                score = chunk.square().sum() * self.shared_cell_energy[relation, cell]
+                activation_energy = chunk.square().sum()
+                score = activation_energy * self.shared_cell_energy[relation, cell]
                 for expert, route_weight in zip(expert_ids.tolist(), route_weights):
-                    score = score + chunk.square().sum() * route_weight.square() * self.expert_cell_energy[expert, relation, cell]
+                    score = score + activation_energy * route_weight.square() * self.expert_cell_energy[expert, relation, cell]
                 scores.append(score)
-            return torch.topk(torch.stack(scores), keep).indices.tolist()
+            selected = torch.topk(torch.stack(scores), keep).indices.tolist()
+            return selected, None, 0
 
-        # Interaction-aware sketch preserves reinforcement/cancellation patterns.
+        # Interaction-aware sketch captures reinforcement/cancellation.
+        # Its row-orthonormal basis also permits a cheap projected residual
+        # correction after exact execution of the selected cells.
         sketches = []
         for cell, chunk in enumerate(chunks):
             z = self.sketch_shared[relation, cell] @ chunk
@@ -266,7 +278,8 @@ class MatrixFlowUnifiedFabric:
             selected.append(best)
             residual = residual - sketches[best]
             remaining.remove(best)
-        return selected
+        sketch_macs = self.cell_count * self.sketch_dim * self.tile_in * (1 + len(expert_ids))
+        return selected, residual, sketch_macs
 
     def inject(self, level: int, coord: tuple[int, ...], value: Any) -> None:
         key = (int(level), tuple(int(v) for v in coord))
@@ -293,9 +306,14 @@ class MatrixFlowUnifiedFabric:
         return indices, torch.softmax(values, dim=0)
 
     def _numeric_message(self, source, relation, expert_ids, route_weights):
-        selected = self._select_cells(source, relation, expert_ids, route_weights)
+        selected, sketch_residual, sketch_macs = self._select_cells(source, relation, expert_ids, route_weights)
         self.cells_executed += len(selected)
         self.cells_skipped += self.cell_count - len(selected)
+        self.sketch_message_macs += sketch_macs
+        self.exact_message_macs += len(selected) * (
+            self.width * self.tile_in
+            + len(expert_ids) * (self.rank * self.tile_in + self.width * self.rank)
+        )
         message = torch.zeros(self.width, dtype=torch.float32)
         for cell in selected:
             start = cell * self.tile_in
@@ -305,6 +323,8 @@ class MatrixFlowUnifiedFabric:
             for expert, route_weight in zip(expert_ids.tolist(), route_weights):
                 latent = self.expert_right[expert, relation, :, start:end] @ chunk
                 message = message + route_weight * (self.expert_left[expert, relation] @ latent)
+        if sketch_residual is not None:
+            message = message + self.sketch_projection[relation].transpose(0, 1) @ sketch_residual
         for expert, route_weight in zip(expert_ids.tolist(), route_weights):
             message = message + route_weight * self.expert_bias[expert, relation]
         return message
@@ -377,6 +397,7 @@ class MatrixFlowUnifiedFabric:
         max_delta = 0.0
         self.expert_uses = [0] * self.experts
         self.cells_executed = self.cells_skipped = 0
+        self.exact_message_macs = self.sketch_message_macs = 0
 
         while queue and events < max_events:
             node = queue.popleft()
@@ -405,7 +426,8 @@ class MatrixFlowUnifiedFabric:
         return UnifiedRunResult(
             self._level_tensors(self.state), events, updates, changed, high_water,
             not pending, pending, max_delta, tuple(self.expert_uses),
-            self.cells_executed, self.cells_skipped, "event"
+            self.cells_executed, self.cells_skipped,
+            self.exact_message_macs, self.sketch_message_macs, "event"
         )
 
     def run_synchronous(self, max_sweeps: int = 1000):
@@ -416,6 +438,7 @@ class MatrixFlowUnifiedFabric:
         max_delta = 0.0
         self.expert_uses = [0] * self.experts
         self.cells_executed = self.cells_skipped = 0
+        self.exact_message_macs = self.sketch_message_macs = 0
         converged = False
         for _ in range(max_sweeps):
             previous = self.state.clone()
@@ -447,7 +470,8 @@ class MatrixFlowUnifiedFabric:
         return UnifiedRunResult(
             self._level_tensors(self.state), sweeps, updates, changed, self.node_count,
             converged, not converged, max_delta, tuple(self.expert_uses),
-            self.cells_executed, self.cells_skipped, "synchronous"
+            self.cells_executed, self.cells_skipped,
+            self.exact_message_macs, self.sketch_message_macs, "synchronous"
         )
 
     def topology_summary(self):
@@ -488,6 +512,7 @@ class MatrixFlowUnifiedFabric:
             "experts": self.experts, "top_k": 1 if self.arithmetic == "gf16" else self.top_k,
             "rank": 0 if self.arithmetic == "gf16" else self.rank,
             "tile_in": self.tile_in,
+            "sketch_dim": self.sketch_dim if self.arithmetic != "gf16" else 0,
             "cell_selector": self.cell_selector,
             "active_fraction": self.active_fraction,
             "cells_per_message": 0 if self.arithmetic == "gf16" else self.cell_count,
