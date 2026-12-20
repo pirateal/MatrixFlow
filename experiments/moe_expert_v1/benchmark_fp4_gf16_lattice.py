@@ -4,7 +4,7 @@ import argparse
 import json
 import time
 import torch
-from fp4_gf16_lattice import gf16_matvec, pack_nibbles
+from fp4_gf16_lattice import gf16_matvec, gf16_matvec_streaming, pack_nibbles
 
 
 def main():
@@ -21,15 +21,24 @@ def main():
     torch.manual_seed(a.seed)
     w = torch.randint(0, 16, (a.out, a.in_features), dtype=torch.uint8)
     x = torch.randint(0, 16, (a.batch, a.in_features), dtype=torch.uint8)
-    # Warm-up and exactness repeatability.
+    # Warm-up, exactness check and separate schedule timings.
     y = gf16_matvec(w, x)
+    streaming = gf16_matvec_streaming(w, x)
+    if not torch.equal(streaming, y):
+        raise RuntimeError("streaming schedule disagrees with full-product reference")
     samples = []
+    streaming_samples = []
     for _ in range(a.repeats):
         start = time.perf_counter()
         candidate = gf16_matvec(w, x)
         samples.append((time.perf_counter() - start) * 1000)
         if not torch.equal(candidate, y):
             raise RuntimeError("non-deterministic GF(16) output")
+        start = time.perf_counter()
+        candidate_streaming = gf16_matvec_streaming(w, x)
+        streaming_samples.append((time.perf_counter() - start) * 1000)
+        if not torch.equal(candidate_streaming, y):
+            raise RuntimeError("streaming schedule changed output")
     packed_weight_bytes = pack_nibbles(w).numel()
     packed_activation_bytes = pack_nibbles(x).numel()
     report = {
@@ -42,8 +51,16 @@ def main():
         "packed_activation_bytes": packed_activation_bytes,
         "unpacked_weight_bytes_uint8": w.numel(),
         "unpacked_activation_bytes_uint8": x.numel(),
-        "median_ms": sorted(samples)[len(samples)//2],
-        "samples_ms": samples,
+        "full_product_tensor": {
+            "median_ms": sorted(samples)[len(samples)//2],
+            "samples_ms": samples,
+            "temporary_product_elements": a.batch * a.out * a.in_features
+        },
+        "streaming_feature_fold": {
+            "median_ms": sorted(streaming_samples)[len(streaming_samples)//2],
+            "samples_ms": streaming_samples,
+            "temporary_product_elements_upper_bound": a.batch * a.out
+        },
         "output_checksum": int(y.to(torch.int64).sum()),
         "caveat": "Reference implementation; not compared to optimized GEMM and makes no speed claim."
     }
