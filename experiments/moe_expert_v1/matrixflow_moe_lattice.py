@@ -277,7 +277,6 @@ def multi_expert_lattice_forward(
                 if lattice.residual is not None:
                     expert_q4 = _expert_residual_view(lattice.residual, expert_id, out_features)
                     projected = projected + packed_int4_linear_groupwise(x, expert_q4)
-        else:
             outputs.append(projected)
         stacked = torch.stack(outputs, dim=1)
     else:
