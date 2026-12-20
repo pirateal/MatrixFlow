@@ -8,7 +8,6 @@ import argparse
 import json
 import time
 from pathlib import Path
-from safetensors import safe_open
 import torch
 
 from matrixflow_moe_lattice import decompose_expert_bank, multi_expert_storage_report
@@ -55,6 +54,10 @@ def load_expert_bank(
 ):
     if projection not in PROJECTIONS:
         raise ValueError(f"projection must be one of {PROJECTIONS}")
+    try:
+        from safetensors import safe_open
+    except ImportError as exc:
+        raise RuntimeError("Install safetensors: python -m pip install safetensors") from exc
     index, snapshot_dir = resolve_index(weights_dir, hf_repo, revision)
     weight_map = index.get("weight_map", {})
     keys = {
