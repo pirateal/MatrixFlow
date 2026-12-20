@@ -104,6 +104,28 @@ boundary.
 
 
 
+
+### Expert-bank preparation and residual tile store
+
+The expert bank should be prepared offline, separately from token-time
+execution. The shared 5D lattice provides a base representation; calibration
+vectors from the actual gate/up/down projection inputs rank residual tiles
+by expected output impact. Quantization-aware scoring measures the expected
+output-error reduction from storing each residual as signed INT4.
+
+The prepared bank contains:
+- shared row/column bases and expert interaction cores;
+- selected residual tile coordinates (expert, output-cell, input-cell);
+- packed signed-INT4 tile payloads and per-row/group scales;
+- per-projection calibration error and storage reports.
+
+At inference, the router identifies selected experts, the tile address
+generator fetches only those experts' residual tiles, and the local tile
+engine combines base plus residual correction. This preparation-time residual
+selection is distinct from token-time active input-cell selection and
+event-driven node updates. Their counters and memory budgets should remain
+separate.
+
 ### Feature-cell selection datapath
 
 The software reference currently compares three selector families:
