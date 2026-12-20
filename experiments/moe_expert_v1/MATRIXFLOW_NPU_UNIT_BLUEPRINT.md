@@ -113,7 +113,8 @@ This brings the per-cell gated neural-MoE operation into the same tile update
 that performs feature-cell selection, expert routing and recurrent feedback.
 A selector sketch must model the gated latent, not approximate it using a
 purely linear expert matrix. The weight-energy selector remains an explicitly
-approximate proxy.
+approximate proxy. Nonlinear cell gates are opt-in: randomly initialized gates can
+alter recurrent stability and require training/calibration before deployment.
 
 ### Memory hierarchy
 
