@@ -3,7 +3,7 @@ import torch
 
 from fp4_gf16_lattice import (
     apply_symbol_lut, gf16_matvec, gf16_multiply_scalar,
-    multiplication_table, pack_nibbles, unpack_nibbles,
+    multiplication_table, pack_nibbles, unpack_nibbles, gf16_matvec_streaming,
 )
 
 
@@ -35,6 +35,13 @@ class GF16LatticeTests(unittest.TestCase):
                     value ^= gf16_multiply_scalar(int(weights[out, k]), int(vectors[batch, k]))
                 expected[batch, out] = value
         self.assertTrue(torch.equal(actual.cpu(), expected))
+
+    def test_streaming_contraction_matches_full_product_reference(self):
+        torch.manual_seed(9)
+        weights = torch.randint(0, 16, (17, 31), dtype=torch.uint8)
+        vectors = torch.randint(0, 16, (5, 31), dtype=torch.uint8)
+        self.assertTrue(torch.equal(gf16_matvec(weights, vectors),
+                                    gf16_matvec_streaming(weights, vectors)))
 
     def test_lut_activation(self):
         states = torch.tensor([0, 1, 2, 15], dtype=torch.uint8)
