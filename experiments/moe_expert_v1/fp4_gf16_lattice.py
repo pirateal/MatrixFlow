@@ -70,6 +70,31 @@ def gf16_matvec(weights: torch.Tensor, vectors: torch.Tensor) -> torch.Tensor:
     return result
 
 
+
+def gf16_matvec_streaming(weights: torch.Tensor, vectors: torch.Tensor) -> torch.Tensor:
+    """Memory-bounded GF(16) contraction without a [batch,out,in] product tensor.
+
+    This is a reference schedule: it trades a feature loop for lower temporary
+    memory. It is intended to test the lattice dataflow, not promise speed.
+    """
+    _validate_symbols(weights, "weights")
+    _validate_symbols(vectors, "vectors")
+    if weights.ndim != 2 or vectors.ndim != 2:
+        raise ValueError("weights and vectors must both be rank-2")
+    if weights.shape[1] != vectors.shape[1]:
+        raise ValueError("input feature dimensions must match")
+    table = multiplication_table(weights.device)
+    w = weights.to(torch.long)
+    x = vectors.to(device=weights.device, dtype=torch.long)
+    result = torch.zeros((vectors.shape[0], weights.shape[0]),
+                         dtype=torch.uint8, device=weights.device)
+    # Each iteration forms only [batch,out] products, then folds them into
+    # the output state. This is analogous to a streaming lattice contraction.
+    for k in range(weights.shape[1]):
+        products = table[w[:, k].unsqueeze(0), x[:, k].unsqueeze(1)]
+        result ^= products
+    return result
+
 def apply_symbol_lut(states: torch.Tensor, lut: torch.Tensor) -> torch.Tensor:
     """Apply a 16-entry nonlinear activation/transition table elementwise."""
     _validate_symbols(states)
