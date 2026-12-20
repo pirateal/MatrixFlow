@@ -1,0 +1,88 @@
+{
+  "experiment": "MatrixFlow 5D cross-expert shared-basis lattice",
+  "device": "CPU only",
+  "environment": {
+    "torch": "2.10.0+cpu",
+    "cpu_model": "Intel Xeon Platinum 8573C",
+    "visible_cpu_cores": 3,
+    "torch_threads": 4,
+    "cuda_available": false
+  },
+  "configuration": {
+    "experts": 8,
+    "out_features": 128,
+    "in_features": 256,
+    "tile_out": 32,
+    "tile_in": 64,
+    "rank_out": 4,
+    "rank_in": 4,
+    "residual": "signed INT4 with FP16 per-row/group scales",
+    "top_k": 3,
+    "batch": 4,
+    "alternating_basis_passes": 2,
+    "benchmark_warmup": 1,
+    "benchmark_iterations": 3
+  },
+  "shared_basis_synthetic_with_noise_0_0005": {
+    "selected_mode": "shared_expert_lattice_plus_int4_residual",
+    "decomposition_build_ms": 268.3787,
+    "base_only_relative_l2_error": 0.0559156,
+    "hybrid_relative_l2_error": 0.00601703,
+    "plain_int4_relative_l2_error": 0.10412775,
+    "selected_storage_bytes": 146432,
+    "dense_fp16_storage_bytes": 524288,
+    "storage_ratio_vs_fp16": 3.58042,
+    "topk_output_relative_l2_error": 0.00644031,
+    "router_weighted_output_relative_l2_error": 0.00557625,
+    "cpu_median_ms": {
+      "dense_topk_reference": 0.484097,
+      "lattice_topk_reference": 4.208997
+    },
+    "interpretation": "The residual hybrid improved weight error by about 17.3x relative to plain INT4 in this deliberately shared-basis synthetic bank. It is not a speedup: the CPU reference was about 8.7x slower than dense BLAS."
+  },
+  "unstructured_random_control": {
+    "selected_mode": "int4_fallback",
+    "selected_relative_l2_error": 0.107012,
+    "plain_int4_relative_l2_error": 0.107012,
+    "selected_storage_bytes": 139264,
+    "dense_fp16_storage_bytes": 524288,
+    "storage_ratio_vs_fp16": 3.76471,
+    "topk_output_relative_l2_error": 0.104514,
+    "router_weighted_output_relative_l2_error": 0.10261,
+    "interpretation": "The selector rejected the shared-basis lattice and retained the plain INT4 fallback."
+  },
+  "theoretical_64_expert_olmoe_shape": {
+    "experts": 64,
+    "hidden_in": 2048,
+    "intermediate_out": 1024,
+    "tile_in": 128,
+    "tile_out": 64,
+    "rank_in": 8,
+    "rank_out": 8,
+    "top_k": 8,
+    "trainable_parameters_per_projection_bank": 1204224,
+    "dense_parameters_per_projection_bank": 134217728,
+    "parameter_count_reduction": 111.4558,
+    "shared_input_projector_macs_per_token": 16384,
+    "core_macs_per_selected_expert": 16384,
+    "output_basis_macs_per_selected_expert": 8192,
+    "dense_top_k_projection_macs": 16777216,
+    "lattice_base_only_top_k_macs_including_shared_input": 212992,
+    "base_only_theoretical_mac_reduction": 78.7692,
+    "caveat": "This operation count applies only to the base-only lattice path. An INT4 residual adds a near-dense correction projection and can remove much of the compute advantage."
+  },
+  "validation": {
+    "cross_expert_decomposition_tests": 6,
+    "trainable_expert_bank_and_block_tests": 6,
+    "total_new_moe_tests": 12,
+    "result": "All 12 passed locally on CPU",
+    "test_scope": "Synthetic shared-basis bank, fallback behavior, selected-expert outputs, top-k aggregation, gradient flow, and theoretical parameter counts."
+  },
+  "caveats": [
+    "All weight banks in this report are synthetic; no pretrained OLMoE expert checkpoint has been measured.",
+    "The deliberately structured bank is generated from common row/column bases and random small cores; this does not establish that real experts share these bases.",
+    "The input-basis reuse only applies when selected experts receive the same token hidden state, as in gate/up projections. Down projections receive expert-specific intermediate activations.",
+    "CPU Python/PyTorch reference timing is not a prediction of fused CUDA performance.",
+    "The trainable MoE neural block is an experimental parameterisation, not a demonstrated quality-equivalent replacement for a pretrained MoE."
+  ]
+}
