@@ -7,6 +7,10 @@ import statistics
 import time
 from pathlib import Path
 from typing import Dict
+import sys
+
+# Make repository-root modules (including the existing MatrixDSP package) importable.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import torch
 import torch.nn.functional as F
@@ -114,6 +118,8 @@ def timed_cupy_call(fn, cp, iterations: int) -> float:
 def projection_report(name: str, weight: torch.Tensor, inputs: torch.Tensor,
                       device: torch.device, group_size: int, output_tile: int,
                       iterations: int):
+    source_dtype = str(weight.dtype)
+    source_weight_bytes = tensor_bytes(weight)
     weight = weight.to(device=device, dtype=torch.float32)
     inputs = inputs.to(device=device, dtype=torch.float32)
     packed = pack_signed_int4(weight, group_size)
@@ -125,8 +131,11 @@ def projection_report(name: str, weight: torch.Tensor, inputs: torch.Tensor,
         "projection": name,
         "weight_shape_out_in": list(weight.shape),
         "group_size": group_size,
+        "source_weight_dtype": source_dtype,
+        "reference_weight_bytes_source_dtype": source_weight_bytes,
         "reference_weight_bytes_fp32": tensor_bytes(weight),
         "packed_weight_bytes_including_scales": packed.storage_nbytes,
+        "storage_ratio_source_dtype_to_packed": source_weight_bytes / packed.storage_nbytes,
         "storage_ratio_fp32_to_packed": tensor_bytes(weight) / packed.storage_nbytes,
         "quantized_weight_error": compare_outputs(weight, dequantize(packed)),
         "output_error_vs_fp32": compare_outputs(reference, candidate),
@@ -273,6 +282,7 @@ def main():
             "projection_reports": reports,
             "full_gate_silu_up_down_error": compare_outputs(ref_output, mf_output),
             "packed_weights_total_bytes": sum(p.storage_nbytes for p in packed_weights.values()),
+            "original_weights_source_dtype_total_bytes": sum(tensor_bytes(w) for w in weights.values()),
             "original_weights_fp32_total_bytes": sum(tensor_bytes(w) for w in real_weights.values()),
             "note": "Single-token single-expert test only; no router or full-model inference is included.",
         }
