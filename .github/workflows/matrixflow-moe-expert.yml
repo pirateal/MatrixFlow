@@ -57,6 +57,7 @@ jobs:
           python -m py_compile experiments/moe_expert_v1/fp4_gf16_lattice.py
           python -m py_compile experiments/moe_expert_v1/benchmark_fp4_gf16_lattice.py
           python -m py_compile experiments/moe_expert_v1/benchmark_interaction_lattice.py
+          python -m py_compile experiments/moe_expert_v1/clockless_hyperlattice.py
       - name: Run CPU unit tests
         working-directory: experiments/moe_expert_v1
         run: |
@@ -71,6 +72,7 @@ jobs:
           python -m unittest -v test_interaction_lattice.py
           python -m unittest -v test_fp4_reversible_lattice.py
           python -m unittest -v test_fp4_gf16_lattice.py
+          python -m unittest -v test_clockless_hyperlattice.py
       - name: Run CPU expert smoke test
         run: |
           python experiments/moe_expert_v1/run_olmoe_expert.py --smoke --device cpu --iterations 2
