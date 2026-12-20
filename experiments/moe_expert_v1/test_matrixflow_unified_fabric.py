@@ -33,6 +33,41 @@ class MatrixFlowUnifiedFabricTests(unittest.TestCase):
         self.assertEqual(len(result.expert_uses), 3)
         self.assertEqual(len(result.states), 2)
 
+    def test_weight_aware_cell_budget_skips_low_score_cells(self):
+        net = MatrixFlowUnifiedFabric(
+            (2, 2), width=8, levels=2, arithmetic="float32",
+            tile_in=2, cell_selector="weight", active_fraction=0.5, seed=17,
+        )
+        net.inject(0, (0, 0), [0.8, -0.2, 0.1, 0.3, -0.5, 0.2, 0.4, -0.1])
+        result = net.run(max_events=20000)
+        self.assertGreater(result.cells_executed, 0)
+        self.assertGreater(result.cells_skipped, 0)
+        self.assertEqual(net.topology_summary()["cell_selector"], "weight")
+
+    def test_interaction_aware_cell_budget_skips_cells(self):
+        net = MatrixFlowUnifiedFabric(
+            (2, 2), width=8, levels=2, arithmetic="float32",
+            tile_in=2, cell_selector="interaction", active_fraction=0.5,
+            sketch_dim=3, seed=19,
+        )
+        net.inject(0, (0, 0), [0.8, -0.2, 0.1, 0.3, -0.5, 0.2, 0.4, -0.1])
+        result = net.run(max_events=20000)
+        self.assertGreater(result.cells_executed, 0)
+        self.assertGreater(result.cells_skipped, 0)
+        self.assertEqual(net.topology_summary()["cell_selector"], "interaction")
+
+    def test_full_cell_budget_preserves_all_cells(self):
+        net = MatrixFlowUnifiedFabric(
+            (2, 2), width=8, levels=2, arithmetic="float32",
+            tile_in=2, cell_selector="interaction", active_fraction=1.0, seed=23,
+        )
+        source = torch.linspace(-0.5, 0.5, 8)
+        expert_ids, route_weights = net._route_numeric(torch.ones(8))
+        message = net._numeric_message(source, 0, expert_ids, route_weights)
+        self.assertEqual(net.cells_executed, net.cell_count)
+        self.assertEqual(net.cells_skipped, 0)
+        self.assertEqual(tuple(message.shape), (8,))
+
     def test_gf16_feedback_and_reversible_packed_snapshot(self):
         net = MatrixFlowUnifiedFabric((2, 2, 2), width=4, levels=2,
                                       arithmetic="gf16", experts=4, seed=13)
