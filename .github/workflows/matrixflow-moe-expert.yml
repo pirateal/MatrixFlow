@@ -54,6 +54,8 @@ jobs:
           python -m py_compile experiments/moe_expert_v1/benchmark_weight_aware_lattice.py
           python -m py_compile experiments/moe_expert_v1/interaction_lattice.py
           python -m py_compile experiments/moe_expert_v1/fp4_reversible_lattice.py
+          python -m py_compile experiments/moe_expert_v1/fp4_gf16_lattice.py
+          python -m py_compile experiments/moe_expert_v1/benchmark_fp4_gf16_lattice.py
           python -m py_compile experiments/moe_expert_v1/benchmark_interaction_lattice.py
       - name: Run CPU unit tests
         working-directory: experiments/moe_expert_v1
@@ -68,6 +70,7 @@ jobs:
           python -m unittest -v test_weight_aware_lattice.py
           python -m unittest -v test_interaction_lattice.py
           python -m unittest -v test_fp4_reversible_lattice.py
+          python -m unittest -v test_fp4_gf16_lattice.py
       - name: Run CPU expert smoke test
         run: |
           python experiments/moe_expert_v1/run_olmoe_expert.py --smoke --device cpu --iterations 2
@@ -95,6 +98,7 @@ jobs:
       - name: Compare interaction-aware lattice selectors
         run: |
           python experiments/moe_expert_v1/benchmark_interaction_lattice.py --batch 2 --out 64 --in-features 128 --tile-in 16 --active-fraction 0.25 --sketch-dim 8 --repeats 2
+          python experiments/moe_expert_v1/benchmark_fp4_gf16_lattice.py --batch 2 --out 32 --in-features 64 --repeats 2 --output fp4_gf16_benchmark_ci.json
       - name: Check real expert-bank analysis CLI imports
         run: |
           python experiments/moe_expert_v1/analyze_olmoe_expert_bank.py --help
