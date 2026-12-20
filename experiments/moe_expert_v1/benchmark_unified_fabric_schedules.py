@@ -7,6 +7,7 @@ assume that fewer scheduled updates automatically means faster execution.
 from __future__ import annotations
 
 import argparse
+from copy import copy
 import json
 import statistics
 import time
@@ -69,6 +70,29 @@ def main():
     sync_result = sync_net.run_synchronous(max_sweeps=args.max_sweeps)
     sync_ms = (time.perf_counter() - start) * 1000.0
 
+    full_cell_reference = None
+    if args.cell_selector != "all" and args.active_fraction < 1.0:
+        reference_args = copy(args)
+        reference_args.cell_selector = "all"
+        reference_args.active_fraction = 1.0
+        reference_net = build(reference_args)
+        start = time.perf_counter()
+        reference_result = reference_net.run(max_events=args.max_events)
+        reference_ms = (time.perf_counter() - start) * 1000.0
+        reference_state = flatten_states(reference_result)
+        active_state = flatten_states(event_result)
+        reference_delta = active_state - reference_state
+        reference_norm = torch.linalg.vector_norm(reference_state).clamp_min(1e-12)
+        full_cell_reference = {
+            "node_updates": reference_result.node_updates,
+            "converged": reference_result.converged,
+            "elapsed_ms": reference_ms,
+            "active_event_vs_full_cell_relative_l2_error": float(
+                torch.linalg.vector_norm(reference_delta) / reference_norm
+            ),
+            "active_event_vs_full_cell_max_abs_error": float(reference_delta.abs().max()),
+        }
+
     event_state = flatten_states(event_result)
     sync_state = flatten_states(sync_result)
     difference = event_state - sync_state
@@ -98,6 +122,7 @@ def main():
             "cells_executed": sync_result.cells_executed,
             "cells_skipped": sync_result.cells_skipped,
         },
+        "full_cell_reference": full_cell_reference,
         "comparison": {
             "event_to_synchronous_update_ratio": (
                 event_result.node_updates / max(sync_result.node_updates, 1)
