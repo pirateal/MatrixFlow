@@ -1,0 +1,140 @@
+# MatrixFlow Unified Multidimensional Compute Fabric
+
+## Purpose
+
+This is the integration layer for the MatrixFlow NPU experiments. It brings
+the most compatible mechanisms into one executable reference fabric:
+N-dimensional multi-resolution topology, lateral and bidirectional scale
+feedback, nonlinear recurrent updates, event scheduling, shared transforms,
+top-k expert routing with low-rank expert corrections, packed signed-INT4
+numeric weights, exact GF(16) symbol computation, and reversible nibble
+snapshots for symbol-state transport.
+
+This is a CPU architecture probe, not a production runtime, physical
+clockless circuit or demonstrated speedup.
+
+## Keep the number systems distinct
+
+| Path | Meaning | Arithmetic |
+|---|---|---|
+| float32 | Numeric recurrent neural state | Real-valued MAC, tanh and sigmoid |
+| int4 | Compressed numeric relation weights | Signed -7..+7 weights, FP32 reference accumulation |
+| gf16 | Four-bit finite-field symbols | GF(16) multiply, XOR addition and symbol LUT |
+| reversible snapshot | Lossless symbol-state representation | Reversible neighbour shear and nibble packing |
+
+GF(16) symbols are not IEEE floating-point FP4 and are not signed INT4.
+The reversible symbol transform preserves the array exactly. It is not a
+compression ratio or an acceleration claim.
+
+## Unified architecture
+
+### Geometry
+
+A base shape such as (8, 8, 4) creates a pyramid:
+
+    (8, 8, 4) -> (4, 4, 2) -> (2, 2, 1) -> (1, 1, 1)
+
+Every coordinate contains a feature vector. Connections include neighbours
+along every axis, diagonal edges coupling pairs of axes, fine-to-coarse parent
+links and coarse-to-fine feedback links. The graph is recurrent inside each
+scale and between scales.
+
+### Numeric dataflow
+
+The float32 and signed-INT4 modes use a shared relation projection with a
+low-rank correction from each selected expert. The node's state drives a
+top-k router. Messages are accumulated by relation, passed through a nonlinear
+candidate activation, and blended with prior state through a gate.
+
+For node v:
+
+    E_v = top-k(router(h_v))
+    m_(u->v) = shared_r(h_u) + sum_e route_weight_e * expert_core_(e,r)(h_u)
+    a_v = drive_v + bias_v + sum_(u,r) m_(u->v)
+    c_v = tanh(a_v)
+    g_v = sigmoid(self_gate(h_v) + sum_(u,r) gate_r(h_u))
+    h_v <- h_v + relaxation * (g_v*c_v + (1-g_v)*h_v - h_v)
+
+The INT4 mode packs the shared relation matrices and uses the existing
+packed-INT4 PyTorch reference. Expert low-rank corrections, router, gates and
+state remain FP32. Consequently only the shared relation transforms receive
+INT4 storage savings in this first integration. This reference path is not
+fused and makes no speed claim.
+
+### Symbol dataflow
+
+GF(16) has four relation transforms per expert: lateral, fine-to-coarse,
+coarse-to-fine and self-feedback. An XOR-derived router selects one expert
+per node. Transformed messages combine by XOR, then a 16-entry nonlinear
+transition table updates the state. A changed symbol schedules downstream
+nodes. This is exact finite-field recurrent computation, not a floating
+neural network approximation.
+
+The symbol state can be transformed across its spatial axes with the
+reversible lattice shear and packed two nibbles per byte. Restoring the
+snapshot recovers every symbol exactly.
+
+### Scheduling
+
+The event scheduler evaluates seeded nodes, then schedules downstream nodes
+only when a state change exceeds the threshold (or any symbol changes in the
+GF(16) path). Duplicate pending events are suppressed. It reports node
+evaluations, changed nodes, maximum queue depth, convergence and event-budget
+exhaustion.
+
+A synchronous full-node Jacobi schedule is also provided as a baseline. The
+key next comparison is equal stopping tolerance and output quality, measuring
+node evaluations, edge messages, bytes moved and elapsed time. Event-driven
+execution is not automatically cheaper: dense recurrent activity can wake
+most of the graph.
+
+## How previous research maps into this design
+
+| Existing experiment | Integrated role or follow-on |
+|---|---|
+| multiscale_feedback_lattice.py | Multi-resolution geometry and two-way scale feedback |
+| clockless_hyperlattice.py | Event queue, change-triggered updates and nonlinear recurrence |
+| matrixflow_neural_moe.py | Shared structure, expert-specific cores and top-k routing |
+| matrixflow_int4.py | Packed numeric relation matrices |
+| fp4_gf16_lattice.py | Exact symbol contraction and nonlinear symbol LUT |
+| fp4_reversible_lattice.py | Lossless reversible state snapshots |
+| interaction_lattice.py | Candidate for interaction-aware pruning of incoming cell messages |
+| activation_aware_residual.py and quantization_aware_residual.py | Calibration-based residual precision allocation |
+| adaptive_lattice.py and weight_aware_lattice.py | Token/node-specific active-cell selection |
+
+The residual selectors and event scheduling solve different problems.
+Residual selectors prioritize weight tiles using activation impact;
+event scheduling prioritizes node recomputation using state change. They
+should be joined only with separate scores and correct cost accounting.
+
+## Run
+
+From this directory:
+
+    python -m unittest -v test_matrixflow_unified_fabric.py
+
+## Limitations
+
+1. Python loops and per-edge PyTorch operations dominate this reference.
+2. INT4 storage currently applies to shared relation matrices only.
+3. GF(16) is a distinct algebra, not FP4 approximation to float.
+4. Event-queue exhaustion is a numerical stopping condition, not proof of
+   global stability or unique fixed-point convergence.
+5. Software event scheduling is not a physical clockless implementation.
+   Hardware requires local handshakes, arbitration, hazard control,
+   metastability strategy, completion detection and livelock handling.
+6. No RTX 3060 execution or CUDA speedup is claimed.
+7. The synchronous path is a first Jacobi baseline; carefully matched
+   asynchronous/synchronous final-state comparisons remain to be measured.
+
+## Next engineering programme
+
+1. Sweep dimensionality, levels, width, expert count, top-k, rank and threshold.
+2. Compare event and synchronous schedules at matched final-state error.
+3. Instrument edge messages and bytes transferred, not only arithmetic count.
+4. Add interaction-aware incoming-message pruning and calibration-aware expert
+   residual placement behind independent switches.
+5. Convert edge lists to contiguous arrays and fuse node-tile execution.
+6. Profile cache blocking on CPU, then port the validated inner loop to CUDA.
+7. Only after the algorithm is stable, map relation channels to an
+   asynchronous hardware unit with explicit completion protocols.
