@@ -46,6 +46,7 @@ class SparseResidualPlan:
     selected_relative_error: float
     int4_baseline_relative_error: float
     storage_nbytes: int
+    fallback_weights: object | None = None
 
 
 def _relative_error(reference: torch.Tensor, candidate: torch.Tensor) -> float:
@@ -182,8 +183,14 @@ def build_sparse_residual_plan(
         raise ValueError("error limits must be in [0,1)")
     if not 0 < max_storage_fraction_of_fp16 <= 1:
         raise ValueError("storage fraction must be in (0,1]")
+    from matrixflow_int4 import pack_signed_int4
     if lattice.mode == "int4_fallback":
-        raise ValueError("cannot build a shared-lattice residual for an INT4 fallback")
+        q4 = lattice.residual
+        return SparseResidualPlan(
+            "int4_fallback", lattice, None, lattice.base_relative_error,
+            lattice.selected_relative_error, lattice.int4_baseline_relative_error,
+            q4.storage_nbytes, q4,
+        )
     if not keep_fractions or any(not 0 < float(f) <= 1 for f in keep_fractions):
         raise ValueError("keep_fractions must contain values in (0,1]")
 
@@ -234,7 +241,12 @@ def build_sparse_residual_plan(
         if quality_ok and storage_ok and (best is None or total_bytes < best[0]):
             best = (total_bytes, sparse, error)
     if best is None:
-        raise ValueError("no sparse residual level meets the requested error/storage limits")
+        flat = original.reshape(original.shape[0] * original.shape[1], original.shape[2])
+        q4 = pack_signed_int4(flat, group_size=tile_in)
+        return SparseResidualPlan(
+            "int4_fallback", lattice, None, base_error, int4_error,
+            int4_error, q4.storage_nbytes, q4,
+        )
 
     total_bytes, sparse, error = best
     return SparseResidualPlan(
@@ -291,6 +303,7 @@ def multi_expert_sparse_residual_forward(
     if plan.mode not in (
         "shared_lattice_base_only",
         "shared_lattice_plus_sparse_block_int4",
+        "int4_fallback",
     ):
         raise ValueError("unsupported sparse residual plan")
     if inputs.ndim < 1:
@@ -315,26 +328,56 @@ def multi_expert_sparse_residual_forward(
     if torch.any(indices < 0) or torch.any(indices >= experts):
         raise IndexError("expert index outside lattice bank")
 
-    outputs = _base_forward(x, indices, plan.base_lattice, per_token)
-    if outputs.ndim == 2:
-        outputs = outputs.unsqueeze(0)
-    else:
-        outputs = outputs.clone()
-
-    if plan.residual is not None:
+    if plan.mode == "int4_fallback":
+        from matrixflow_int4 import PackedInt4Weights, packed_int4_linear_groupwise
+        q4_bank = plan.fallback_weights
+        if q4_bank is None:
+            raise ValueError("INT4 fallback plan is missing packed weights")
+        outputs = torch.empty(batch, indices.shape[-1], out_features, dtype=torch.float32)
         if per_token:
             for expert_id in torch.unique(indices).tolist():
                 batch_ids, topk_ids = torch.where(indices == expert_id)
-                correction = apply_sparse_block_residual(
-                    x[batch_ids], plan.residual, expert_id
+                start = expert_id * out_features
+                q4 = PackedInt4Weights(
+                    packed=q4_bank.packed[start:start+out_features],
+                    scales=q4_bank.scales[start:start+out_features],
+                    shape=(out_features, x.shape[-1]),
+                    group_size=q4_bank.group_size,
+                    original_dtype=q4_bank.original_dtype,
                 )
-                outputs[batch_ids, topk_ids] += correction
+                outputs[batch_ids, topk_ids] = packed_int4_linear_groupwise(x[batch_ids], q4)
         else:
-            for expert_id in torch.unique(indices).tolist():
-                correction = apply_sparse_block_residual(x, plan.residual, expert_id)
-                for k, selected_id in enumerate(indices.tolist()):
-                    if selected_id == expert_id:
-                        outputs[:,k] += correction
+            for position, expert_id in enumerate(indices.tolist()):
+                start = expert_id * out_features
+                q4 = PackedInt4Weights(
+                    packed=q4_bank.packed[start:start+out_features],
+                    scales=q4_bank.scales[start:start+out_features],
+                    shape=(out_features, x.shape[-1]),
+                    group_size=q4_bank.group_size,
+                    original_dtype=q4_bank.original_dtype,
+                )
+                outputs[:, position] = packed_int4_linear_groupwise(x, q4)
+    else:
+        outputs = _base_forward(x, indices, plan.base_lattice, per_token)
+        if outputs.ndim == 2:
+            outputs = outputs.unsqueeze(0)
+        else:
+            outputs = outputs.clone()
+
+        if plan.residual is not None:
+            if per_token:
+                for expert_id in torch.unique(indices).tolist():
+                    batch_ids, topk_ids = torch.where(indices == expert_id)
+                    correction = apply_sparse_block_residual(
+                        x[batch_ids], plan.residual, expert_id
+                    )
+                    outputs[batch_ids, topk_ids] += correction
+            else:
+                for expert_id in torch.unique(indices).tolist():
+                    correction = apply_sparse_block_residual(x, plan.residual, expert_id)
+                    for k, selected_id in enumerate(indices.tolist()):
+                        if selected_id == expert_id:
+                            outputs[:,k] += correction
 
     if routing_weights is not None:
         weights = torch.as_tensor(routing_weights, dtype=outputs.dtype, device="cpu")
@@ -367,8 +410,9 @@ def sparse_residual_storage_report(
         "base_relative_error": plan.base_relative_error,
         "selected_relative_error": plan.selected_relative_error,
         "plain_int4_relative_error": plan.int4_baseline_relative_error,
-        "base_storage_bytes": plan.base_lattice.base_storage_bytes,
+        "base_storage_bytes": plan.base_lattice.base_storage_bytes if plan.mode != "int4_fallback" else 0,
         "sparse_residual_storage_bytes": residual.storage_nbytes if residual else 0,
+        "fallback_int4_storage_bytes": plan.fallback_weights.storage_nbytes if plan.fallback_weights is not None else 0,
         "total_storage_bytes": plan.storage_nbytes,
         "dense_fp16_bytes": fp16_bytes,
         "storage_ratio_vs_fp16": fp16_bytes / max(1, plan.storage_nbytes),
