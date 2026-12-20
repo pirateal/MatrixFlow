@@ -10,8 +10,8 @@
   },
   "validation": {
     "tensor_lattice_unit_tests": 6,
-    "trainable_neural_layer_unit_tests": 5,
-    "passed": 11,
+    "trainable_neural_layer_unit_tests": 6,
+    "passed": 12,
     "failed": 0,
     "python_compile": "passed"
   },
@@ -68,5 +68,25 @@
     "The shared-lattice matrix was intentionally generated from common row and column bases.",
     "CPU reference latency is not a speedup result; its small PyTorch contractions and Python dispatch are unfused.",
     "The GPU contraction kernel has not yet been implemented or benchmarked."
-  ]
+  ],
+  "nonlinear_teacher_student_demo": {
+    "device": "CPU",
+    "architecture": {
+      "input_features": 32,
+      "output_features": 16,
+      "tile_in": 8,
+      "tile_out": 4,
+      "rank_in": 3,
+      "rank_out": 2,
+      "nonlinear_cells": true
+    },
+    "steps": 300,
+    "samples": 256,
+    "learning_rate": 0.02,
+    "initial_mse": 0.1535608172416687,
+    "final_mse": 0.0001418396714143455,
+    "mse_reduction_factor": 1082.6365833369925,
+    "student_parameters": 336,
+    "note": "Same-architecture teacher/student learning check; not language-model accuracy or generalisation evidence."
+  }
 }
