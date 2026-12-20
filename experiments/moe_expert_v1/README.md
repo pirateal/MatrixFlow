@@ -19,10 +19,15 @@ feed-forward expert. It does not rewrite existing engines.
 - Groupwise symmetric signed INT4 quantization, representable range [-7, 7].
 - Two signed 4-bit values packed into each byte.
 - Per-output-row, per-input-group FP16 scale metadata.
-- Two portable execution variants: tile-streamed matrix-vector/matrix multiplication,
-  and groupwise execution that decodes one complete input group across all output rows.
+- Two portable PyTorch reference variants: tile-streamed and groupwise execution.
   Neither path materializes a full FP32 copy of the matrix; both temporarily decode
   quantized values for arithmetic.
+- A first CuPy RawKernel CUDA GEMV backend in `matrixflow_int4_cuda.py`. One warp
+  computes one output row, decodes packed nibbles in registers, applies FP16
+  row/group scales, and accumulates directly in FP32. It consumes the packed
+  representation without a full dequantization buffer.
+- CUDA-only correctness tests and an OLMoE-shaped / real-checkpoint benchmark
+  harness, including both CUDA-event and synchronized wall-clock timing.
 - Gate, up, SiLU, elementwise gate/up product and down projection.
 - Numerical comparison against full-precision PyTorch.
 - Optional invocation of the existing MatrixDSP CuPy MAC when CuPy is installed.
@@ -101,13 +106,16 @@ reports the existing MatrixDSP CuPy MAC when available.
 ## Limitations
 
 1. This is a single-token, single-expert test, not a full OLMoE runtime.
-2. The portable path decodes each tile to int8 before arithmetic. It avoids
-   expanding the entire matrix, but is not yet a fused native INT4 CUDA kernel.
-3. The first comparison uses FP32 source weights. Comparison against a production
-   Q4_K_M GGUF runtime is a separate later benchmark.
-4. Attention, router, normalization, residuals, tokenizer and sampling are not
+2. The portable PyTorch path still decodes groups before arithmetic. The new CUDA
+   RawKernel is a first single-token GEMV prototype, not a tuned production kernel;
+   it has not yet been executed on the target RTX 3060 in this development session.
+3. The CUDA path supports single-vector GEMV only. There is no prompt-prefill GEMM,
+   batch GEMM, fused gate/up/SiLU/down kernel, router, or expert dispatch yet.
+4. The first benchmark compares the packed CUDA path with PyTorch FP16 linear.
+   It is not a comparison against a production Q4_K_M GGUF runtime.
+5. Attention, router, normalization, residuals, tokenizer and sampling are not
    included.
-5. Tucker/factorized execution, collision-free MACP physical allocation, expert
+6. Tucker/factorized execution, collision-free MACP physical allocation, expert
    scheduling, prefill batching and KV-cache acceleration remain later milestones.
 
 ## Next engineering gate
@@ -117,3 +125,47 @@ loads from the checkpoint; packed storage counts all scale metadata; numerical e
 is recorded for gate, up, down and the complete expert; CPU and CUDA timing is
 measured with synchronization; and MatrixDSP/PyTorch results are compared without
 host/device conversion time inside kernel timing.
+
+## First native CUDA kernel prototype
+
+The new `matrixflow_int4_cuda.py` module uses CuPy `RawKernel` and DLPack
+zero-copy tensor views to run a CUDA kernel over the existing packed layout.
+It is intentionally limited to one input vector (single-token GEMV) so we can
+validate the data path before attempting a more complex prefill kernel.
+
+Run CUDA correctness tests from the experiment directory:
+
+    python -m unittest -v test_matrixflow_int4_cuda.py
+
+Run a synthetic benchmark with OLMoE projection dimensions (no model download):
+
+    python experiments/moe_expert_v1/benchmark_cuda_gemv.py --smoke
+
+From Windows File Explorer, run `run_cuda_kernel_smoke.bat`.
+
+Run against one real expert after installing `safetensors` and
+`huggingface_hub`:
+
+    python experiments/moe_expert_v1/benchmark_cuda_gemv.py --hf-repo allenai/OLMoE-1B-7B-0125-Instruct --layer 0 --expert 0 --output experiments/moe_expert_v1/cuda_kernel_report.json
+
+The benchmark reports, per projection, packed-storage ratio, output error versus
+the PyTorch packed reference, output error versus dense FP16, CUDA-event time,
+and synchronized wall time. It also measures the complete gate/up/SiLU/down
+single-expert path. The synchronized wall time is important because a small GEMV
+may be limited by launch and Python/DLPack overhead even when the GPU kernel
+itself is fast.
+
+The CUDA kernel's expected data path is:
+
+1. Warp selects an output row.
+2. Each lane reads adjacent packed bytes from that row.
+3. Both signed nibbles are sign-extended in registers.
+4. Each pair is multiplied by its two activation values.
+5. A warp reduction produces the current group's partial dot product.
+6. Lane zero applies that row/group scale and adds to the FP32 output accumulator.
+7. The completed row is written once.
+
+The CUDA tests and benchmark are committed source, not measured results. They
+must be run on the target CUDA machine; this development session did not have
+the RTX 3060 available to compile or execute the RawKernel. Do not treat a
+successful Python import or a synthetic CPU test as a CUDA kernel validation.
