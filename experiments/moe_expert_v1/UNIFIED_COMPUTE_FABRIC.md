@@ -77,36 +77,41 @@ snapshot recovers every symbol exactly.
 
 ### Adaptive input-cell execution
 
-The numeric path partitions the feature axis into cells. Two optional
+The numeric path partitions the feature axis into cells. Three optional
 selectors can choose a subset of input cells for each incoming message:
 
-- Weight-aware: ranks each cell using activation energy multiplied by
-  precomputed shared/expert weight energy. This is a cheap proxy for expected
-  contribution under an isotropic activation assumption.
-- Interaction-aware: projects each cell's candidate contribution into a
+- **Weight-energy:** ranks each cell using the activation-vector energy
+  multiplied by the precomputed shared/expert weight Frobenius energy. This is
+  cheap, but assumes each cell's input energy is distributed isotropically.
+- **Column-energy:** weights each input feature's squared activation by the
+  corresponding diagonal weight-column energy, then sums within the cell.
+  It retains more feature-specific information than one scalar cell norm,
+  while remaining cheaper than building a full activation/weight covariance.
+- **Interaction-aware:** projects each cell's candidate contribution into a
   small precomputed output sketch, then greedily selects cells that best
   reduce the remaining sketch residual. The residual step accounts for
   reinforcement and cancellation between cells.
 
-Only selected cells are evaluated by the exact numeric message path. This
-unifies the adaptive-lattice, weight-aware and interaction-aware research at
-the message level. It is still a Python reference: the selectors and cell
-loops are not a fused low-level kernel. The interaction sketch has a metadata
-and scoring cost that must be included in any eventual hardware comparison.
-The per-expert nonlinear latent gate is an additional feature-cell operation
-and its evaluation count is reported separately.
+Only selected cells are evaluated by the exact numeric message path. These
+selectors are different approximations of expected contribution; they are
+not interchangeable. The score calculation work is counted separately from
+the exact cell projections and sketch reconstruction. The interaction sketch
+has its own metadata and scoring cost. The current Python implementation is
+not a fused low-level kernel, so a lower operation estimate does not imply
+lower wall time.
 
 Set the constructor options:
 
-    tile_in=2
-    cell_selector="weight"  # "all", "weight" or "interaction"
-    active_fraction=0.5
+    tile_in=16
+    cell_selector="column_energy"  # "all", "weight", "column_energy", "interaction"
+    active_fraction=0.75
     sketch_dim=4
 
-An active fraction of 1.0 evaluates every cell and is the correctness
+An active fraction of 1.0 evaluates every cell and is the exact full-cell
 reference. Lower fractions trade output fidelity for fewer exact cell
-contractions. The result reports cells_executed and cells_skipped so this
-trade-off can be measured separately from event scheduling.
+contractions. Results report cells_executed, cells_skipped, selector_score_macs,
+exact_message_macs, sketch_message_macs, and total numeric MAC estimates,
+separately from event scheduling and logical state traffic.
 
 
 ### Nonlinear expert-specific feature-cell gates
