@@ -73,6 +73,8 @@ def main():
     sync_state = flatten_states(sync_result)
     difference = event_state - sync_state
     denominator = torch.linalg.vector_norm(sync_state).clamp_min(1e-12)
+    event_cell_total = event_result.cells_executed + event_result.cells_skipped
+    sync_cell_total = sync_result.cells_executed + sync_result.cells_skipped
     report = {
         "topology": topology,
         "event": {
@@ -105,6 +107,8 @@ def main():
                 torch.linalg.vector_norm(difference) / denominator
             ),
             "event_to_synchronous_wall_time_ratio": event_ms / max(sync_ms, 1e-12),
+            "event_cell_execution_fraction": event_result.cells_executed / max(event_cell_total, 1),
+            "synchronous_cell_execution_fraction": sync_result.cells_executed / max(sync_cell_total, 1),
         },
         "warning": (
             "Python/PyTorch CPU reference. Async and Jacobi schedules can "
