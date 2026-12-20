@@ -318,10 +318,20 @@ Compare interaction-aware feature-cell selection at half budget:
 
     python benchmark_unified_fabric_schedules.py --shape 4,4,4 --width 8 --levels 3 --tile-in 2 --cell-selector interaction --active-fraction 0.5
 
-The schedule benchmark reports node evaluations, selected cells, convergence,
-final-state difference and wall time. Event-driven and synchronous schedules
-can follow different trajectories; work ratios must be interpreted alongside
-final-state error and convergence. The Python reference is not a speed-optimized
+The schedule benchmark reports node evaluations, selected cells,
+estimated message/controller MACs, neighbour messages, logical state-payload
+bytes, gate evaluations, convergence, final-state difference and wall time.
+Event-driven and synchronous schedules can follow different trajectories;
+work ratios must be interpreted alongside final-state error and convergence.
+Logical state-payload bytes are not measured DRAM traffic.
+
+Nonlinear expert-specific cell gates are available as an opt-in mode:
+
+    python benchmark_unified_fabric_schedules.py --shape 4,4,4 --width 8 --levels 3 --tile-in 2 --cell-selector interaction --active-fraction 0.5 --nonlinear-cell-gates
+
+They are disabled by default because untrained gate parameters can change
+recurrent stability. Calibrate/train them and check bounded convergence before
+enabling them in a workload. The Python reference is not a speed-optimized
 kernel.
 
 The numeric INT4 path packs the shared relation transforms only; expert
