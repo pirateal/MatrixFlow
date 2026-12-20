@@ -156,3 +156,50 @@ def compare_outputs(reference: torch.Tensor, candidate: torch.Tensor) -> dict:
         "relative_l2_error": (torch.linalg.vector_norm(diff) / denominator).item(),
         "cosine_similarity": cosine,
     }
+
+
+def packed_int4_linear_groupwise(
+    inputs: torch.Tensor,
+    packed_weights: PackedInt4Weights,
+) -> torch.Tensor:
+    """Compute X @ W.T by decoding one complete input group across all rows.
+
+    This avoids the inner Python output-tile loop used by packed_int4_linear().
+    It uses a temporary [out_features, group_size] FP32 tile for each group,
+    so it trades a modest amount of temporary memory for fewer dispatches.
+    It is still a PyTorch reference path, not a fused native INT4 kernel.
+    """
+    if inputs.ndim == 1:
+        inputs = inputs.unsqueeze(0)
+        squeeze_output = True
+    elif inputs.ndim == 2:
+        squeeze_output = False
+    else:
+        raise ValueError("inputs must have shape [in_features] or [batch, in_features]")
+
+    out_features, in_features = packed_weights.shape
+    if inputs.shape[-1] != in_features:
+        raise ValueError(
+            f"input width {inputs.shape[-1]} does not match weight width {in_features}"
+        )
+    if inputs.device != packed_weights.device:
+        raise ValueError("inputs and packed weights must be on the same device")
+
+    x = inputs.to(torch.float32)
+    result = torch.zeros(
+        (x.shape[0], out_features), dtype=torch.float32, device=x.device
+    )
+    groups = in_features // packed_weights.group_size
+
+    for group_index in range(groups):
+        col_start = group_index * packed_weights.group_size
+        col_end = col_start + packed_weights.group_size
+        q_group = unpack_group(
+            packed_weights.packed, group_index, packed_weights.group_size
+        ).to(torch.float32)
+        scale_group = packed_weights.scales[:, group_index].to(torch.float32)
+        result += (
+            x[:, col_start:col_end] @ q_group.transpose(0, 1)
+        ) * scale_group.unsqueeze(0)
+
+    return result.squeeze(0) if squeeze_output else result
