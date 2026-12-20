@@ -1,0 +1,378 @@
+"""Sparse block INT4 residual correction for the 5D expert lattice.
+
+The shared-basis lattice provides the base approximation. This module ranks
+expert/output-cell/input-cell residual tiles by energy and stores only the
+most important tiles. At inference, only active residual tiles for selected
+experts are gathered and evaluated.
+
+This is a CPU reference. Its purpose is to establish numerical semantics,
+storage accounting and sparsity policy before a GPU gather/contraction kernel.
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+import torch
+from matrixflow_moe_lattice import MultiExpertLatticeWeights
+
+
+@dataclass
+class SparseBlockResidual:
+    coordinates: torch.Tensor  # [N,3] int16: expert, output cell, input cell
+    packed: torch.Tensor        # [N,tile_out,tile_in/2] uint8
+    scales: torch.Tensor        # [N,tile_out,1] float16
+    shape: tuple[int,int,int]
+    tile_shape: tuple[int,int]
+    total_blocks: int
+
+    @property
+    def storage_nbytes(self) -> int:
+        return sum(t.numel() * t.element_size()
+                   for t in (self.coordinates, self.packed, self.scales))
+
+    @property
+    def active_blocks(self) -> int:
+        return int(self.coordinates.shape[0])
+
+    @property
+    def active_fraction(self) -> float:
+        return self.active_blocks / max(1, self.total_blocks)
+
+
+@dataclass
+class SparseResidualPlan:
+    mode: str
+    base_lattice: MultiExpertLatticeWeights
+    residual: SparseBlockResidual | None
+    base_relative_error: float
+    selected_relative_error: float
+    int4_baseline_relative_error: float
+    storage_nbytes: int
+
+
+def _relative_error(reference: torch.Tensor, candidate: torch.Tensor) -> float:
+    denominator = torch.linalg.vector_norm(reference).clamp_min(1e-12)
+    return float((torch.linalg.vector_norm(reference - candidate) / denominator).item())
+
+
+def reconstruct_lattice_base(lattice: MultiExpertLatticeWeights) -> torch.Tensor:
+    """Reconstruct shared-basis base for analysis only, never for inference."""
+    if lattice.mode == "int4_fallback" or not lattice.row_bases or not lattice.col_bases:
+        raise ValueError("a shared-basis lattice representation is required")
+    experts, out_features, in_features = lattice.shape
+    tile_out, tile_in = lattice.tile_shape
+    n_rows, n_cols = out_features // tile_out, in_features // tile_in
+    base = torch.empty(experts, out_features, in_features, dtype=torch.float32)
+    for expert in range(experts):
+        for row, row_basis in enumerate(lattice.row_bases):
+            for col, col_basis in enumerate(lattice.col_bases):
+                tile = row_basis.float() @ lattice.cores[expert,row,col].float() @ col_basis.float()
+                base[expert,
+                     row*tile_out:(row+1)*tile_out,
+                     col*tile_in:(col+1)*tile_in] = tile
+    return base
+
+
+def pack_sparse_block_residual(
+    residual: torch.Tensor,
+    tile_out: int,
+    tile_in: int,
+    keep_fraction: float,
+) -> tuple[SparseBlockResidual, torch.Tensor]:
+    """Retain the highest-energy residual tiles and quantise each tile to INT4."""
+    from matrixflow_int4 import pack_signed_int4, dequantize
+    if residual.ndim != 3 or not residual.is_floating_point():
+        raise ValueError("residual must be floating-point [experts,out,in]")
+    experts, out_features, in_features = residual.shape
+    if tile_out <= 0 or tile_in <= 0:
+        raise ValueError("tile dimensions must be positive")
+    if out_features % tile_out or in_features % tile_in or tile_in % 2:
+        raise ValueError("residual dimensions must divide into even-width tiles")
+    if not 0 < keep_fraction <= 1:
+        raise ValueError("keep_fraction must be in (0,1]")
+
+    n_rows, n_cols = out_features // tile_out, in_features // tile_in
+    total_blocks = experts * n_rows * n_cols
+    if max(experts-1, n_rows-1, n_cols-1) > 32767:
+        raise ValueError("int16 residual coordinates would overflow")
+
+    source = residual.detach().to(device="cpu", dtype=torch.float32).contiguous()
+    ranked = []
+    for expert in range(experts):
+        for row in range(n_rows):
+            for col in range(n_cols):
+                block = source[
+                    expert,
+                    row*tile_out:(row+1)*tile_out,
+                    col*tile_in:(col+1)*tile_in,
+                ]
+                ranked.append((
+                    float(torch.linalg.vector_norm(block).item()),
+                    expert, row, col, block,
+                ))
+    ranked.sort(key=lambda entry: entry[0], reverse=True)
+    count = max(1, min(total_blocks, int(round(total_blocks * keep_fraction))))
+
+    coordinates, packed_blocks, scale_blocks = [], [], []
+    reconstruction = torch.zeros_like(source)
+    for _, expert, row, col, block in ranked[:count]:
+        q4 = pack_signed_int4(block, group_size=tile_in)
+        coordinates.append((expert, row, col))
+        packed_blocks.append(q4.packed)
+        scale_blocks.append(q4.scales)
+        reconstruction[
+            expert,
+            row*tile_out:(row+1)*tile_out,
+            col*tile_in:(col+1)*tile_in,
+        ] = dequantize(q4)
+
+    sparse = SparseBlockResidual(
+        coordinates=torch.tensor(coordinates, dtype=torch.int16),
+        packed=torch.stack(packed_blocks),
+        scales=torch.stack(scale_blocks),
+        shape=(experts, out_features, in_features),
+        tile_shape=(tile_out, tile_in),
+        total_blocks=total_blocks,
+    )
+    return sparse, reconstruction
+
+
+def apply_sparse_block_residual(
+    inputs: torch.Tensor,
+    residual: SparseBlockResidual,
+    expert_id: int,
+) -> torch.Tensor:
+    """Apply only stored residual tiles belonging to one selected expert."""
+    from matrixflow_int4 import PackedInt4Weights, packed_int4_linear_groupwise
+    if inputs.ndim == 1:
+        inputs = inputs.unsqueeze(0)
+    if inputs.ndim != 2 or inputs.shape[-1] != residual.shape[2]:
+        raise ValueError("inputs must have shape [batch,in_features]")
+    experts, out_features, in_features = residual.shape
+    if not 0 <= expert_id < experts:
+        raise IndexError("expert id outside residual bank")
+    tile_out, tile_in = residual.tile_shape
+    output = torch.zeros(inputs.shape[0], out_features, dtype=torch.float32)
+    active = torch.where(residual.coordinates[:,0].long() == expert_id)[0]
+    for index in active.tolist():
+        _, row, col = residual.coordinates[index].tolist()
+        block_weights = PackedInt4Weights(
+            packed=residual.packed[index],
+            scales=residual.scales[index].reshape(tile_out, 1),
+            shape=(tile_out, tile_in),
+            group_size=tile_in,
+            original_dtype="float32",
+        )
+        x_tile = inputs[:, col*tile_in:(col+1)*tile_in]
+        correction = packed_int4_linear_groupwise(x_tile, block_weights)
+        output[:, row*tile_out:(row+1)*tile_out] += correction
+    return output
+
+
+def build_sparse_residual_plan(
+    weights: torch.Tensor,
+    lattice: MultiExpertLatticeWeights,
+    max_relative_error: float = 0.04,
+    min_improvement: float = 0.10,
+    max_storage_fraction_of_fp16: float = 0.75,
+    keep_fractions=(0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0),
+) -> SparseResidualPlan:
+    """Choose base-only or the smallest sparse residual meeting error/storage goals."""
+    if weights.ndim != 3 or tuple(weights.shape) != tuple(lattice.shape):
+        raise ValueError("weights must match lattice [experts,out,in] shape")
+    if not 0 <= max_relative_error < 1 or not 0 <= min_improvement < 1:
+        raise ValueError("error limits must be in [0,1)")
+    if not 0 < max_storage_fraction_of_fp16 <= 1:
+        raise ValueError("storage fraction must be in (0,1]")
+    if lattice.mode == "int4_fallback":
+        raise ValueError("cannot build a shared-lattice residual for an INT4 fallback")
+    if not keep_fractions or any(not 0 < float(f) <= 1 for f in keep_fractions):
+        raise ValueError("keep_fractions must contain values in (0,1]")
+
+    original = weights.detach().to(device="cpu", dtype=torch.float32).contiguous()
+    base = reconstruct_lattice_base(lattice)
+    base_error = _relative_error(original, base)
+    int4_error = lattice.int4_baseline_relative_error
+    dense_fp16_bytes = original.numel() * 2
+    base_bytes = lattice.base_storage_bytes
+
+    def base_view():
+        return MultiExpertLatticeWeights(
+            mode="shared_expert_lattice_base_only",
+            row_bases=lattice.row_bases,
+            col_bases=lattice.col_bases,
+            cores=lattice.cores,
+            residual=None,
+            shape=lattice.shape,
+            tile_shape=lattice.tile_shape,
+            ranks=lattice.ranks,
+            base_relative_error=base_error,
+            selected_relative_error=base_error,
+            int4_baseline_relative_error=int4_error,
+            base_storage_bytes=base_bytes,
+            residual_storage_bytes=0,
+        )
+
+    if base_error <= max_relative_error and base_error <= int4_error * (1-min_improvement):
+        return SparseResidualPlan(
+            "shared_lattice_base_only", base_view(), None,
+            base_error, base_error, int4_error, base_bytes,
+        )
+
+    residual_float = original - base
+    best = None
+    tile_out, tile_in = lattice.tile_shape
+    for fraction in keep_fractions:
+        sparse, residual_reconstruction = pack_sparse_block_residual(
+            residual_float, tile_out, tile_in, float(fraction)
+        )
+        error = _relative_error(original, base + residual_reconstruction)
+        total_bytes = base_bytes + sparse.storage_nbytes
+        quality_ok = (
+            error <= max_relative_error
+            and error <= int4_error * (1-min_improvement)
+        )
+        storage_ok = total_bytes <= dense_fp16_bytes * max_storage_fraction_of_fp16
+        if quality_ok and storage_ok and (best is None or total_bytes < best[0]):
+            best = (total_bytes, sparse, error)
+    if best is None:
+        raise ValueError("no sparse residual level meets the requested error/storage limits")
+
+    total_bytes, sparse, error = best
+    return SparseResidualPlan(
+        "shared_lattice_plus_sparse_block_int4",
+        base_view(), sparse, base_error, error, int4_error, total_bytes,
+    )
+
+
+def _base_forward(
+    inputs: torch.Tensor,
+    indices: torch.Tensor,
+    lattice: MultiExpertLatticeWeights,
+    per_token: bool,
+) -> torch.Tensor:
+    """Sequence-aware CPU contraction through the shared lattice bases."""
+    if lattice.mode == "int4_fallback":
+        raise ValueError("sparse residual inference requires shared lattice bases")
+    batch = inputs.shape[0]
+    _, out_features, in_features = lattice.shape
+    tile_in = lattice.tile_shape[1]
+    n_cols = in_features // tile_in
+    z = torch.stack([
+        inputs[:, col*tile_in:(col+1)*tile_in] @ lattice.col_bases[col].float().T
+        for col in range(n_cols)
+    ], dim=1)
+
+    if per_token:
+        row_outputs = []
+        for row, row_basis in enumerate(lattice.row_bases):
+            selected_cores = lattice.cores[indices, row].float()
+            latent = torch.einsum("bci,bkcoi->bkco", z, selected_cores).sum(dim=2)
+            row_outputs.append(torch.einsum("bko,to->bkt", latent, row_basis.float()))
+        return torch.cat(row_outputs, dim=-1)
+
+    expert_outputs = []
+    for expert_id in indices.tolist():
+        row_outputs = []
+        for row, row_basis in enumerate(lattice.row_bases):
+            latent = torch.einsum(
+                "bci,coi->bo", z, lattice.cores[expert_id,row].float()
+            )
+            row_outputs.append(latent @ row_basis.float().T)
+        expert_outputs.append(torch.cat(row_outputs, dim=1))
+    return torch.stack(expert_outputs, dim=1)
+
+
+def multi_expert_sparse_residual_forward(
+    inputs: torch.Tensor,
+    expert_indices,
+    plan: SparseResidualPlan,
+    routing_weights=None,
+) -> torch.Tensor:
+    """Run sparse residual MoE projections for batches and token sequences."""
+    if plan.mode not in (
+        "shared_lattice_base_only",
+        "shared_lattice_plus_sparse_block_int4",
+    ):
+        raise ValueError("unsupported sparse residual plan")
+    if inputs.ndim < 1:
+        raise ValueError("inputs must have at least one dimension")
+
+    leading_shape = tuple(inputs.shape[:-1])
+    squeeze = inputs.ndim == 1
+    x = inputs.reshape(-1, inputs.shape[-1]).to(device="cpu", dtype=torch.float32).contiguous()
+    batch = x.shape[0]
+    experts, out_features, _ = plan.base_lattice.shape
+    indices = torch.as_tensor(expert_indices, dtype=torch.long, device="cpu")
+
+    if indices.ndim == 1 and indices.numel() > 0:
+        per_token = False
+    elif indices.ndim > 1 and tuple(indices.shape[:-1]) == leading_shape:
+        indices = indices.reshape(batch, -1)
+        per_token = True
+    elif indices.ndim == 2 and indices.shape[0] == batch and indices.shape[1] > 0:
+        per_token = True
+    else:
+        raise ValueError("expert_indices must be [top_k] or [...,top_k]")
+    if torch.any(indices < 0) or torch.any(indices >= experts):
+        raise IndexError("expert index outside lattice bank")
+
+    outputs = _base_forward(x, indices, plan.base_lattice, per_token)
+    if outputs.ndim == 2:
+        outputs = outputs.unsqueeze(0)
+    else:
+        outputs = outputs.clone()
+
+    if plan.residual is not None:
+        if per_token:
+            for expert_id in torch.unique(indices).tolist():
+                batch_ids, topk_ids = torch.where(indices == expert_id)
+                correction = apply_sparse_block_residual(
+                    x[batch_ids], plan.residual, expert_id
+                )
+                outputs[batch_ids, topk_ids] += correction
+        else:
+            for expert_id in torch.unique(indices).tolist():
+                correction = apply_sparse_block_residual(x, plan.residual, expert_id)
+                for k, selected_id in enumerate(indices.tolist()):
+                    if selected_id == expert_id:
+                        outputs[:,k] += correction
+
+    if routing_weights is not None:
+        weights = torch.as_tensor(routing_weights, dtype=outputs.dtype, device="cpu")
+        if weights.ndim > 1 and tuple(weights.shape[:-1]) == leading_shape:
+            weights = weights.reshape(batch, -1)
+        if weights.ndim == 1:
+            if weights.numel() != indices.shape[-1]:
+                raise ValueError("routing weights length mismatch")
+            weights = weights.view(1, -1, 1)
+        elif weights.ndim == 2 and tuple(weights.shape) == (batch, indices.shape[-1]):
+            weights = weights.unsqueeze(-1)
+        else:
+            raise ValueError("routing_weights must be [top_k] or [...,top_k]")
+        result = (outputs * weights).sum(dim=1)
+        return result.squeeze(0) if squeeze else result.reshape(*leading_shape, out_features)
+
+    if squeeze:
+        return outputs.squeeze(0)
+    return outputs.reshape(*leading_shape, indices.shape[-1], out_features)
+
+
+def sparse_residual_storage_report(
+    plan: SparseResidualPlan,
+    reference: torch.Tensor,
+) -> dict:
+    fp16_bytes = reference.numel() * 2
+    residual = plan.residual
+    return {
+        "mode": plan.mode,
+        "base_relative_error": plan.base_relative_error,
+        "selected_relative_error": plan.selected_relative_error,
+        "plain_int4_relative_error": plan.int4_baseline_relative_error,
+        "base_storage_bytes": plan.base_lattice.base_storage_bytes,
+        "sparse_residual_storage_bytes": residual.storage_nbytes if residual else 0,
+        "total_storage_bytes": plan.storage_nbytes,
+        "dense_fp16_bytes": fp16_bytes,
+        "storage_ratio_vs_fp16": fp16_bytes / max(1, plan.storage_nbytes),
+        "active_residual_blocks": residual.active_blocks if residual else 0,
+        "total_residual_blocks": residual.total_blocks if residual else 0,
+        "active_residual_fraction": residual.active_fraction if residual else 0.0,
+    }
