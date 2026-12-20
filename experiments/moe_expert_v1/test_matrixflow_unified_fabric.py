@@ -37,6 +37,22 @@ class MatrixFlowUnifiedFabricTests(unittest.TestCase):
         self.assertEqual(len(result.expert_uses), 3)
         self.assertEqual(len(result.states), 2)
 
+    def test_column_energy_selector_scores_featurewise_weight_energy(self):
+        net = MatrixFlowUnifiedFabric(
+            (2, 2), width=8, levels=2, arithmetic="float32",
+            tile_in=2, cell_selector="column_energy", active_fraction=0.5,
+            seed=89,
+        )
+        source = torch.linspace(-0.8, 0.9, 8)
+        route_state = torch.linspace(-0.7, 0.6, 8)
+        expert_ids, route_weights = net._route_numeric(route_state)
+        output = net._numeric_message(source, 0, expert_ids, route_weights)
+        self.assertEqual(tuple(output.shape), (8,))
+        self.assertGreater(net.cells_executed, 0)
+        self.assertGreater(net.cells_skipped, 0)
+        self.assertGreater(net.selector_score_macs, 0)
+        self.assertEqual(net.topology_summary()["cell_selector"], "column_energy")
+
     def test_weight_aware_cell_budget_skips_low_score_cells(self):
         net = MatrixFlowUnifiedFabric(
             (2, 2), width=8, levels=2, arithmetic="float32",
