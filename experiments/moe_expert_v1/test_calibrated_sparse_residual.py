@@ -80,8 +80,8 @@ class CalibratedSparseResidualTests(unittest.TestCase):
         inputs = calibration[0, :5]
         actual = multi_expert_sparse_residual_forward(inputs, [0], plan)
         dense = inputs @ weights[0].T
-        self.assertEqual(tuple(actual.shape), tuple(dense.shape))
-        torch.testing.assert_close(actual, dense, atol=0.08, rtol=0.15)
+        self.assertEqual(tuple(actual.shape), (inputs.shape[0], 1, dense.shape[-1]))
+        torch.testing.assert_close(actual[:, 0, :], dense, atol=0.08, rtol=0.15)
 
     def test_rejects_invalid_selection_metric(self):
         weights, lattice, calibration = self._fixture()
