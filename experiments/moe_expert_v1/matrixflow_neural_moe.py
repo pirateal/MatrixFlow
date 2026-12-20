@@ -128,16 +128,23 @@ class MatrixFlowCrossLatticeMoEBank(nn.Module):
         return cores, bias, slope, gate_bias
 
     def forward(self, inputs: torch.Tensor, expert_indices, routing_weights=None):
-        """Project [batch,in] through [top_k] or per-token [batch,top_k] experts."""
+        """Project token batches/sequences through shared top-k expert banks.
+
+        Inputs are [..., in_features]. Expert indices may be [top_k],
+        [..., top_k], or [flattened_tokens, top_k].
+        """
         if inputs.shape[-1] != self.in_features:
             raise ValueError("input feature width does not match MoE lattice bank")
-        original_shape = inputs.shape[:-1]
+        original_shape = tuple(inputs.shape[:-1])
         x = inputs.reshape(-1, self.in_features)
         batch = x.shape[0]
         indices = torch.as_tensor(expert_indices, dtype=torch.long, device=x.device)
+        if indices.ndim > 1 and tuple(indices.shape[:-1]) == original_shape:
+            indices = indices.reshape(batch, -1)
+        elif indices.ndim == 2 and indices.shape[0] == batch:
+            pass
         self._validate_indices(indices, batch)
 
-        # Shared input basis: one projection per input-cell and token.
         x_cells = x.reshape(batch, self.n_input_cells, self.tile_in)
         z = torch.einsum("bcj,cij->bci", x_cells, self.col_bases)
         selected_cores, selected_bias, slope, gate_bias = self._expand_selected(indices, batch)
@@ -149,9 +156,10 @@ class MatrixFlowCrossLatticeMoEBank(nn.Module):
         edge = edge + selected_bias
         if self.nonlinear_cells:
             edge = F.silu(edge) * torch.sigmoid(edge * slope + gate_bias)
-        latent = edge.sum(dim=3)  # sum over input-cell axis
+        latent = edge.sum(dim=3)
         output_cells = torch.einsum("bkro,rto->bkrt", latent, self.row_bases)
         output = output_cells.reshape(batch, indices.shape[-1], self.out_features)
+
         if self.expert_bias is not None:
             selected_bias_out = (
                 self.expert_bias.index_select(0, indices)
@@ -162,39 +170,48 @@ class MatrixFlowCrossLatticeMoEBank(nn.Module):
             output = output + selected_bias_out
 
         if routing_weights is not None:
-            weights = routing_weights.to(device=output.device, dtype=output.dtype)
+            weights = torch.as_tensor(
+                routing_weights, dtype=output.dtype, device=output.device
+            )
+            if weights.ndim > 1 and tuple(weights.shape[:-1]) == original_shape:
+                weights = weights.reshape(batch, -1)
             if weights.ndim == 1:
                 if weights.numel() != indices.shape[-1]:
                     raise ValueError("routing_weights length must match top_k")
                 weights = weights.view(1, -1, 1)
-            elif weights.ndim == 2:
-                if tuple(weights.shape) != (batch, indices.shape[-1]):
-                    raise ValueError("routing_weights must be [top_k] or [batch,top_k]")
+            elif weights.ndim == 2 and tuple(weights.shape) == (batch, indices.shape[-1]):
                 weights = weights.unsqueeze(-1)
             else:
-                raise ValueError("routing_weights must be [top_k] or [batch,top_k]")
+                raise ValueError("routing_weights must be [top_k] or [...,top_k]")
             return (output * weights).sum(dim=1).reshape(*original_shape, self.out_features)
 
-        if inputs.ndim == 1:
+        if not original_shape:
             return output.squeeze(0)
         return output.reshape(*original_shape, indices.shape[-1], self.out_features)
 
     def forward_per_expert(self, inputs: torch.Tensor, expert_indices) -> torch.Tensor:
-        """Project per-expert [batch,top_k,in] activations for the down projection."""
-        if inputs.ndim != 3 or inputs.shape[-1] != self.in_features:
-            raise ValueError("per-expert inputs must have shape [batch,top_k,in_features]")
-        batch, top_k, _ = inputs.shape
+        """Project [...,top_k,in_features] inputs for expert-specific activations."""
+        if inputs.ndim < 2 or inputs.shape[-1] != self.in_features:
+            raise ValueError("per-expert inputs must have shape [...,top_k,in_features]")
+        leading_shape = tuple(inputs.shape[:-2])
+        top_k = inputs.shape[-2]
+        batch = 1
+        for dimension in leading_shape:
+            batch *= dimension
+        x = inputs.reshape(batch, top_k, self.in_features)
         indices = torch.as_tensor(expert_indices, dtype=torch.long, device=inputs.device)
         if indices.ndim == 1:
             if indices.numel() != top_k:
                 raise ValueError("expert_indices length must match top_k")
             indices = indices.view(1, -1).expand(batch, -1)
+        elif tuple(indices.shape[:-1]) == leading_shape:
+            indices = indices.reshape(batch, -1)
         if tuple(indices.shape) != (batch, top_k):
-            raise ValueError("expert_indices must be [top_k] or [batch,top_k]")
+            raise ValueError("expert_indices must be [top_k] or [...,top_k]")
         if torch.any(indices < 0) or torch.any(indices >= self.num_experts):
             raise IndexError("expert index outside MoE bank")
 
-        x_cells = inputs.reshape(batch, top_k, self.n_input_cells, self.tile_in)
+        x_cells = x.reshape(batch, top_k, self.n_input_cells, self.tile_in)
         z = torch.einsum("bkcj,cij->bkci", x_cells, self.col_bases)
         cores = self.cores[indices]
         edge = torch.einsum("bkci,bkrcoi->bkrco", z, cores)
@@ -208,7 +225,8 @@ class MatrixFlowCrossLatticeMoEBank(nn.Module):
         output = y_cells.reshape(batch, top_k, self.out_features)
         if self.expert_bias is not None:
             output = output + self.expert_bias[indices]
-        return output
+        return output.reshape(*leading_shape, top_k, self.out_features)
+
 
 
 class MatrixFlowCrossLatticeMoEBlock(nn.Module):
@@ -238,21 +256,26 @@ class MatrixFlowCrossLatticeMoEBlock(nn.Module):
         )
 
     def forward(self, inputs, expert_indices, routing_weights=None):
+        original_shape = tuple(inputs.shape[:-1])
         gate = self.gate_proj(inputs, expert_indices)
         up = self.up_proj(inputs, expert_indices)
         hidden = F.silu(gate) * up
         down = self.down_proj.forward_per_expert(hidden, expert_indices)
         if routing_weights is None:
             return down
-        weights = routing_weights.to(device=down.device, dtype=down.dtype)
+        weights = torch.as_tensor(
+            routing_weights, dtype=down.dtype, device=down.device
+        )
+        top_k = down.shape[-2]
+        batch = down.numel() // (top_k * self.hidden_size)
+        if weights.ndim > 1 and tuple(weights.shape[:-1]) == original_shape:
+            weights = weights.reshape(batch, -1)
         if weights.ndim == 1:
-            if weights.numel() != down.shape[1]:
+            if weights.numel() != top_k:
                 raise ValueError("routing_weights length must match top_k")
-            weights = weights.view(1, -1, 1)
-        elif weights.ndim == 2:
-            if tuple(weights.shape) != tuple(down.shape[:2]):
-                raise ValueError("routing_weights must be [top_k] or [batch,top_k]")
-            weights = weights.unsqueeze(-1)
+            weights = weights.view(*([1] * len(original_shape)), top_k, 1)
+        elif weights.ndim == 2 and weights.shape == (batch, top_k):
+            weights = weights.reshape(*original_shape, top_k, 1)
         else:
-            raise ValueError("routing_weights must be [top_k] or [batch,top_k]")
-        return (down * weights).sum(dim=1)
+            raise ValueError("routing_weights must be [top_k] or [...,top_k]")
+        return (down * weights).sum(dim=-2)
