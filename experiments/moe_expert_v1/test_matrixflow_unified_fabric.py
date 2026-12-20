@@ -89,6 +89,18 @@ class MatrixFlowUnifiedFabricTests(unittest.TestCase):
         net.restore_symbol_snapshot(snapshot)
         torch.testing.assert_close(net.state, before)
 
+    def test_gf16_rejects_noninteger_symbols_and_invalid_lut(self):
+        net = MatrixFlowUnifiedFabric((2, 2), width=4, levels=2, arithmetic="gf16")
+        with self.assertRaises(ValueError):
+            net.inject(0, (0, 0), [1.5, 2, 3, 4])
+        with self.assertRaises(ValueError):
+            MatrixFlowUnifiedFabric(
+                (2, 2), width=4, arithmetic="gf16",
+                symbol_lut=torch.tensor([256] * 16, dtype=torch.int64),
+            )
+        with self.assertRaises(ValueError):
+            MatrixFlowUnifiedFabric((2, 2), width=4, arithmetic="gf16", experts=17)
+
     def test_synchronous_reference_executes(self):
         net = MatrixFlowUnifiedFabric((2, 2), width=4, levels=2, seed=27, threshold=1e-4)
         net.inject(0, (0, 0), [0.5, -0.25, 0.75, 0.1])
