@@ -45,7 +45,7 @@ def _kernel_source(input_dtype: torch.dtype) -> str:
         x_type = "const half*"
         x_load = "__half2float(x[index])"
     elif input_dtype == torch.float32:
-        header = ""
+        header = "#include <cuda_fp16.h>"
         x_type = "const float*"
         x_load = "x[index]"
     else:
@@ -185,16 +185,16 @@ def packed_int4_gemv_cuda(inputs: torch.Tensor, packed_weights) -> torch.Tensor:
         (out_features,), dtype=torch.float32, device=inputs.device
     )
 
-    packed_cp = _to_cupy(cp, packed)
-    scales_cp = _to_cupy(cp, scales)
-    x_cp = _to_cupy(cp, x)
-    output_cp = _to_cupy(cp, output)
-
     kernel = _get_kernel(x.dtype)
     threads = 128
     blocks = (out_features + 3) // 4
     torch_stream = torch.cuda.current_stream(inputs.device)
     with cp.cuda.Device(inputs.device.index):
+        # Import DLPack views while the matching CUDA device is current.
+        packed_cp = _to_cupy(cp, packed)
+        scales_cp = _to_cupy(cp, scales)
+        x_cp = _to_cupy(cp, x)
+        output_cp = _to_cupy(cp, output)
         stream = cp.cuda.ExternalStream(torch_stream.cuda_stream)
         with stream:
             kernel(
