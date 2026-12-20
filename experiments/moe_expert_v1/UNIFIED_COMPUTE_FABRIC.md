@@ -120,6 +120,23 @@ node evaluations, edge messages, bytes moved and elapsed time. Event-driven
 execution is not automatically cheaper: dense recurrent activity can wake
 most of the graph.
 
+
+## First measured schedule baseline
+
+The CPU CI smoke run used a synthetic 2 x 2 x 2 base grid plus one coarse
+root (9 nodes), width 4, two scales, four experts, top-2 routing and
+threshold 0.0005. Both schedules converged:
+
+| Metric | Event-driven | Synchronous |
+|---|---:|---:|
+| Node evaluations | 409 | 441 |
+| Wall time | 113.84 ms | 121.80 ms |
+
+The final-state relative L2 difference was 0.00988 and maximum absolute
+difference was 0.00654. Event mode used about 7.3% fewer node evaluations;
+wall-time ratio was 0.935. This is a tiny synthetic Python/PyTorch smoke
+measurement, not evidence of a large-scale or hardware speedup.
+
 ## How previous research maps into this design
 
 | Existing experiment | Integrated role or follow-on |
