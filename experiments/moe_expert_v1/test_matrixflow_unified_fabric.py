@@ -85,7 +85,7 @@ class MatrixFlowUnifiedFabricTests(unittest.TestCase):
         reference = MatrixFlowUnifiedFabric(
             shape=(2, 2), width=8, levels=2, arithmetic="float32",
             tile_in=2, cell_selector="all", active_fraction=1.0,
-            sketch_dim=4, seed=71,
+            sketch_dim=4, seed=71, nonlinear_cell_gates=True,
         )
         source = torch.linspace(-0.9, 0.8, 8)
         route_state = torch.linspace(-0.5, 0.6, 8)
