@@ -33,7 +33,7 @@ class WeightAwareLatticeTests(unittest.TestCase):
         w[:, 2:4] = 3
         w[:, 4:6] = 2
         w[:, 6:8] = 4
-        x = torch.tensor([[3.,3.,1.,1.,1.,1.,1.,1.],
+        x = torch.tensor([[10.,10.,1.,1.,1.,1.,1.,1.],
                           [1.,1.,1.,1.,1.,1.,1.,4.]])
         engine = WeightAwareLattice(w, 2)
         result = engine(x, 0.25)
