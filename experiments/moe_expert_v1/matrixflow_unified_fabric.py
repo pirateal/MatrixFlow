@@ -44,6 +44,7 @@ class UnifiedRunResult:
     cells_skipped: int
     exact_message_macs: int
     sketch_message_macs: int
+    selector_score_macs: int
     cell_gate_evaluations: int
     edge_messages_processed: int
     state_payload_bytes_read: int
@@ -87,8 +88,8 @@ class MatrixFlowUnifiedFabric:
             raise ValueError("tile_in must be a positive divisor of width")
         if arithmetic == "int4" and tile_in % 2:
             raise ValueError("INT4 tile_in must be even")
-        if cell_selector not in ("all", "weight", "interaction"):
-            raise ValueError("cell_selector must be all, weight or interaction")
+        if cell_selector not in ("all", "weight", "column_energy", "interaction"):
+            raise ValueError("cell_selector must be all, weight, column_energy or interaction")
         if arithmetic == "gf16" and cell_selector != "all":
             raise ValueError("adaptive numeric cell selectors are not applied to GF(16)")
         if not 0.0 < active_fraction <= 1.0 or sketch_dim < 1:
@@ -219,6 +220,7 @@ class MatrixFlowUnifiedFabric:
         self.cells_skipped = 0
         self.exact_message_macs = 0
         self.sketch_message_macs = 0
+        self.selector_score_macs = 0
         self.cell_gate_evaluations = 0
         self.edge_messages_processed = 0
         self.state_payload_bytes_read = 0
@@ -253,6 +255,8 @@ class MatrixFlowUnifiedFabric:
             self.sketch_projection[relation] = orthogonal.transpose(0, 1).contiguous()
         self.shared_cell_energy = torch.zeros(4, self.cell_count)
         self.expert_cell_energy = torch.zeros(self.experts, 4, self.cell_count)
+        self.shared_column_energy = torch.zeros(4, self.cell_count, self.tile_in)
+        self.expert_column_energy = torch.zeros(self.experts, 4, self.cell_count, self.tile_in)
         self.sketch_shared = torch.zeros(4, self.cell_count, self.sketch_dim, self.tile_in)
         self.sketch_expert_left = torch.einsum(
             "rsw,erwk->ersk", self.sketch_projection, self.expert_left
@@ -262,27 +266,41 @@ class MatrixFlowUnifiedFabric:
             for cell in range(self.cell_count):
                 block = self._decode_shared_cell(relation, cell)
                 self.shared_cell_energy[relation, cell] = block.square().sum()
+                self.shared_column_energy[relation, cell] = block.square().sum(dim=0)
                 self.sketch_shared[relation, cell] = projection @ block
                 start = cell * self.tile_in
                 end = start + self.tile_in
                 for expert in range(self.experts):
                     expert_block = self.expert_left[expert, relation] @ self.expert_right[expert, relation, :, start:end]
                     self.expert_cell_energy[expert, relation, cell] = expert_block.square().sum()
+                    self.expert_column_energy[expert, relation, cell] = expert_block.square().sum(dim=0)
 
     def _select_cells(self, source, relation, expert_ids, route_weights):
         if self.cell_selector == "all" or self.active_fraction >= 1.0:
             return list(range(self.cell_count)), None, 0
         keep = max(1, min(self.cell_count, math.ceil(self.cell_count * self.active_fraction)))
         chunks = [source[i * self.tile_in:(i + 1) * self.tile_in] for i in range(self.cell_count)]
-        if self.cell_selector == "weight":
+        if self.cell_selector in ("weight", "column_energy"):
             scores = []
             for cell, chunk in enumerate(chunks):
-                activation_energy = chunk.square().sum()
-                score = activation_energy * self.shared_cell_energy[relation, cell]
-                for expert, route_weight in zip(expert_ids.tolist(), route_weights):
-                    score = score + activation_energy * route_weight.square() * self.expert_cell_energy[expert, relation, cell]
+                activation_square = chunk.square()
+                activation_energy = activation_square.sum()
+                if self.cell_selector == "weight":
+                    score = activation_energy * self.shared_cell_energy[relation, cell]
+                    for expert, route_weight in zip(expert_ids.tolist(), route_weights):
+                        score = score + activation_energy * route_weight.square() * self.expert_cell_energy[expert, relation, cell]
+                else:
+                    score = torch.sum(activation_square * self.shared_column_energy[relation, cell])
+                    for expert, route_weight in zip(expert_ids.tolist(), route_weights):
+                        score = score + route_weight.square() * torch.sum(
+                            activation_square * self.expert_column_energy[expert, relation, cell]
+                        )
                 scores.append(score)
             selected = torch.topk(torch.stack(scores), keep).indices.tolist()
+            if self.cell_selector == "weight":
+                self.selector_score_macs += self.cell_count * (self.tile_in + 1 + len(expert_ids))
+            else:
+                self.selector_score_macs += self.cell_count * self.tile_in * (1 + len(expert_ids))
             return selected, None, 0
 
         # Interaction-aware sketch captures reinforcement/cancellation.
@@ -453,6 +471,7 @@ class MatrixFlowUnifiedFabric:
         self.expert_uses = [0] * self.experts
         self.cells_executed = self.cells_skipped = 0
         self.exact_message_macs = self.sketch_message_macs = 0
+        self.selector_score_macs = 0
         self.cell_gate_evaluations = 0
         self.edge_messages_processed = 0
         self.state_payload_bytes_read = 0
@@ -489,7 +508,7 @@ class MatrixFlowUnifiedFabric:
             not pending, pending, max_delta, tuple(self.expert_uses),
             self.cells_executed, self.cells_skipped,
             self.exact_message_macs, self.sketch_message_macs,
-            self.cell_gate_evaluations, self.edge_messages_processed,
+            self.selector_score_macs, self.cell_gate_evaluations, self.edge_messages_processed,
             self.state_payload_bytes_read, self.state_payload_bytes_written,
             self.controller_macs, "event"
         )
@@ -542,7 +561,7 @@ class MatrixFlowUnifiedFabric:
             converged, not converged, max_delta, tuple(self.expert_uses),
             self.cells_executed, self.cells_skipped,
             self.exact_message_macs, self.sketch_message_macs,
-            self.cell_gate_evaluations, self.edge_messages_processed,
+            self.selector_score_macs, self.cell_gate_evaluations, self.edge_messages_processed,
             self.state_payload_bytes_read, self.state_payload_bytes_written,
             self.controller_macs, "synchronous"
         )
@@ -579,7 +598,8 @@ class MatrixFlowUnifiedFabric:
                 + self.cell_gate_slope.numel() + self.cell_gate_bias.numel()
             )
             selector_tensors = (self.sketch_projection, self.shared_cell_energy,
-                                self.expert_cell_energy, self.sketch_shared, self.sketch_expert_left)
+                                self.expert_cell_energy, self.shared_column_energy,
+                                self.expert_column_energy, self.sketch_shared, self.sketch_expert_left)
             selector_metadata_bytes = (
                 sum(t.numel() * t.element_size() for t in selector_tensors)
                 if self.sketch_projection is not None else 0
