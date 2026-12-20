@@ -1,0 +1,75 @@
+import unittest
+import torch
+
+from matrixflow_unified_fabric import MatrixFlowUnifiedFabric
+
+
+class MatrixFlowUnifiedFabricTests(unittest.TestCase):
+    def test_multiscale_topology_and_feedback_edges(self):
+        net = MatrixFlowUnifiedFabric((4, 4, 4), width=4, levels=3, seed=2)
+        info = net.topology_summary()
+        self.assertEqual(info["level_shapes"], [(4, 4, 4), (2, 2, 2), (1, 1, 1)])
+        self.assertEqual(info["nodes"], 73)
+        self.assertEqual(info["fine_to_coarse_edges"], info["coarse_to_fine_edges"])
+        self.assertGreater(info["lateral_edges"], 0)
+
+    def test_float_event_fabric_propagates(self):
+        net = MatrixFlowUnifiedFabric((2, 2, 2), width=4, levels=2,
+                                      arithmetic="float32", seed=7, threshold=2e-5)
+        net.inject(0, (0, 0, 0), [1.0, -0.5, 0.25, 0.75])
+        result = net.run(seed_nodes=[net.node_ids[(0, (0, 0, 0))]], max_events=40000)
+        self.assertTrue(result.converged)
+        self.assertGreater(result.events, 1)
+        self.assertGreater(float(torch.linalg.vector_norm(result.states[1])), 0.0)
+
+    def test_int4_shared_weights_pack_and_execute(self):
+        net = MatrixFlowUnifiedFabric((2, 2), width=8, levels=2,
+                                      arithmetic="int4", experts=3, top_k=2, seed=9)
+        self.assertIsNone(net.shared_transforms)
+        self.assertEqual(len(net.packed_shared), 4)
+        net.inject(0, (0, 0), [0.5, -0.2, 0.1, 0.3, -0.4, 0.6, 0.2, -0.1])
+        result = net.run(max_events=30000)
+        self.assertGreater(result.events, 0)
+        self.assertEqual(len(result.expert_uses), 3)
+        self.assertEqual(len(result.states), 2)
+
+    def test_gf16_feedback_and_reversible_packed_snapshot(self):
+        net = MatrixFlowUnifiedFabric((2, 2, 2), width=4, levels=2,
+                                      arithmetic="gf16", experts=4, seed=13)
+        net.inject(0, (0, 0, 0), [1, 2, 3, 4])
+        result = net.run(seed_nodes=[net.node_ids[(0, (0, 0, 0))]], max_events=10000)
+        self.assertGreater(result.events, 1)
+        self.assertTrue(result.converged)
+        before = net.state.clone()
+        snapshot = net.packed_symbol_snapshot()
+        net.state.zero_()
+        net.restore_symbol_snapshot(snapshot)
+        torch.testing.assert_close(net.state, before)
+
+    def test_synchronous_reference_executes(self):
+        net = MatrixFlowUnifiedFabric((2, 2), width=4, levels=2, seed=27, threshold=1e-4)
+        net.inject(0, (0, 0), [0.5, -0.25, 0.75, 0.1])
+        result = net.run_synchronous(max_sweeps=1000)
+        self.assertGreater(result.node_updates, 0)
+        self.assertEqual(result.node_updates, result.events * net.node_count)
+        self.assertEqual(result.schedule, "synchronous")
+
+    def test_event_budget_is_enforced(self):
+        net = MatrixFlowUnifiedFabric((3, 3), width=4, levels=2, threshold=0.0, seed=5)
+        net.inject(0, (0, 0), [1.0, 0.0, 0.0, 0.0])
+        result = net.run(seed_nodes=[net.node_ids[(0, (0, 0))]], max_events=2)
+        self.assertEqual(result.events, 2)
+        self.assertTrue(result.event_limit_reached)
+        self.assertFalse(result.converged)
+
+    def test_rejects_invalid_arithmetic_and_geometry(self):
+        with self.assertRaises(ValueError):
+            MatrixFlowUnifiedFabric((2, 2), width=3, arithmetic="int4")
+        with self.assertRaises(ValueError):
+            MatrixFlowUnifiedFabric((2,), width=4)
+        with self.assertRaises(ValueError):
+            MatrixFlowUnifiedFabric((2, 2), arithmetic="unknown")
+
+
+if __name__ == "__main__":
+    unittest.main()
