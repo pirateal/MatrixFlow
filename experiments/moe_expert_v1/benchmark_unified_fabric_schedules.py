@@ -23,6 +23,8 @@ def build(args):
         experts=args.experts, top_k=args.top_k, rank=args.rank,
         seed=args.seed, threshold=args.threshold, tile_in=args.tile_in,
         cell_selector=args.cell_selector, active_fraction=args.active_fraction,
+        sketch_dim=args.sketch_dim,
+        sketch_residual_correction=args.sketch_residual_correction,
     )
     coord = tuple(n // 2 for n in shape)
     if args.arithmetic == "int4":
@@ -49,6 +51,9 @@ def main():
     p.add_argument("--tile-in", type=int, default=2)
     p.add_argument("--cell-selector", choices=("all", "weight", "interaction"), default="all")
     p.add_argument("--active-fraction", type=float, default=1.0)
+    p.add_argument("--sketch-dim", type=int, default=4)
+    p.add_argument("--no-sketch-residual-correction", dest="sketch_residual_correction", action="store_false")
+    p.set_defaults(sketch_residual_correction=True)
     p.add_argument("--seed", type=int, default=41)
     p.add_argument("--threshold", type=float, default=1e-4)
     p.add_argument("--max-events", type=int, default=100000)
@@ -71,6 +76,7 @@ def main():
     sync_ms = (time.perf_counter() - start) * 1000.0
 
     full_cell_reference = None
+    reference_result = None
     if args.cell_selector != "all" and args.active_fraction < 1.0:
         reference_args = copy(args)
         reference_args.cell_selector = "all"
@@ -91,6 +97,8 @@ def main():
                 torch.linalg.vector_norm(reference_delta) / reference_norm
             ),
             "active_event_vs_full_cell_max_abs_error": float(reference_delta.abs().max()),
+            "exact_message_macs": reference_result.exact_message_macs,
+            "sketch_message_macs": reference_result.sketch_message_macs,
         }
 
     event_state = flatten_states(event_result)
@@ -111,6 +119,9 @@ def main():
             "expert_uses": event_result.expert_uses,
             "cells_executed": event_result.cells_executed,
             "cells_skipped": event_result.cells_skipped,
+            "exact_message_macs": event_result.exact_message_macs,
+            "sketch_message_macs": event_result.sketch_message_macs,
+            "estimated_total_message_macs": event_result.exact_message_macs + event_result.sketch_message_macs,
         },
         "synchronous": {
             "node_updates": sync_result.node_updates,
@@ -121,6 +132,9 @@ def main():
             "expert_uses": sync_result.expert_uses,
             "cells_executed": sync_result.cells_executed,
             "cells_skipped": sync_result.cells_skipped,
+            "exact_message_macs": sync_result.exact_message_macs,
+            "sketch_message_macs": sync_result.sketch_message_macs,
+            "estimated_total_message_macs": sync_result.exact_message_macs + sync_result.sketch_message_macs,
         },
         "full_cell_reference": full_cell_reference,
         "comparison": {
@@ -134,6 +148,16 @@ def main():
             "event_to_synchronous_wall_time_ratio": event_ms / max(sync_ms, 1e-12),
             "event_cell_execution_fraction": event_result.cells_executed / max(event_cell_total, 1),
             "synchronous_cell_execution_fraction": sync_result.cells_executed / max(sync_cell_total, 1),
+            "event_to_full_cell_message_mac_ratio": (
+                (event_result.exact_message_macs + event_result.sketch_message_macs)
+                / max(reference_result.exact_message_macs, 1)
+                if reference_result is not None else None
+            ),
+            "synchronous_to_full_cell_message_mac_ratio": (
+                (sync_result.exact_message_macs + sync_result.sketch_message_macs)
+                / max(reference_result.exact_message_macs, 1)
+                if reference_result is not None else None
+            ),
         },
         "warning": (
             "Python/PyTorch CPU reference. Async and Jacobi schedules can "
