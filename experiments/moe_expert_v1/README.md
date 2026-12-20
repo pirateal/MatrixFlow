@@ -338,3 +338,34 @@ kernel.
 The numeric INT4 path packs the shared relation transforms only; expert
 low-rank corrections, router, gates and node state remain FP32. GF(16) is an
 exact finite-field symbol algebra, not floating-point FP4 or signed INT4.
+
+
+## Calibration-aware sparse residual selection
+
+The 5D shared-expert lattice residual planner now accepts calibration inputs
+and can rank sparse signed-INT4 residual tiles using:
+
+- coefficient energy;
+- expected activation-weighted output energy;
+- quantization-aware output-error reduction from storing each INT4 tile.
+
+The planner evaluates candidate plans against both weight reconstruction
+error and calibration-output error, compares against a full INT4 calibration
+baseline, includes residual metadata in storage, and falls back to full INT4
+when no hybrid plan satisfies the quality/storage gates.
+
+See CALIBRATED_RESIDUAL_SELECTION.md for the equations and input contract.
+
+Run the CPU tests:
+
+    python -m unittest -v test_calibrated_sparse_residual.py
+
+Compare the three selectors on a controlled synthetic expert bank:
+
+    python benchmark_calibrated_sparse_residual.py --experts 4 --samples 64
+
+Calibration inputs should be captured at the exact input to each expert
+projection (gate, up or down), preferably from representative prompt and
+sequence traffic. The included fixture is only a selector-mechanism test; it
+is not a real OLMoE checkpoint evaluation. This is an offline residual-plan
+decision, separate from per-token feature-cell selection and event scheduling.
