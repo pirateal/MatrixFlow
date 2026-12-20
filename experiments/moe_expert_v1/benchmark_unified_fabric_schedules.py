@@ -25,6 +25,7 @@ def build(args):
         cell_selector=args.cell_selector, active_fraction=args.active_fraction,
         sketch_dim=args.sketch_dim,
         sketch_residual_correction=args.sketch_residual_correction,
+        nonlinear_cell_gates=args.nonlinear_cell_gates,
     )
     coord = tuple(n // 2 for n in shape)
     if args.arithmetic == "int4":
@@ -54,6 +55,8 @@ def main():
     p.add_argument("--sketch-dim", type=int, default=4)
     p.add_argument("--no-sketch-residual-correction", dest="sketch_residual_correction", action="store_false")
     p.set_defaults(sketch_residual_correction=True)
+    p.add_argument("--no-nonlinear-cell-gates", dest="nonlinear_cell_gates", action="store_false")
+    p.set_defaults(nonlinear_cell_gates=True)
     p.add_argument("--seed", type=int, default=41)
     p.add_argument("--threshold", type=float, default=1e-4)
     p.add_argument("--max-events", type=int, default=100000)
@@ -99,6 +102,7 @@ def main():
             "active_event_vs_full_cell_max_abs_error": float(reference_delta.abs().max()),
             "exact_message_macs": reference_result.exact_message_macs,
             "sketch_message_macs": reference_result.sketch_message_macs,
+            "cell_gate_evaluations": reference_result.cell_gate_evaluations,
         }
 
     event_state = flatten_states(event_result)
@@ -121,6 +125,7 @@ def main():
             "cells_skipped": event_result.cells_skipped,
             "exact_message_macs": event_result.exact_message_macs,
             "sketch_message_macs": event_result.sketch_message_macs,
+            "cell_gate_evaluations": event_result.cell_gate_evaluations,
             "estimated_total_message_macs": event_result.exact_message_macs + event_result.sketch_message_macs,
         },
         "synchronous": {
@@ -134,6 +139,7 @@ def main():
             "cells_skipped": sync_result.cells_skipped,
             "exact_message_macs": sync_result.exact_message_macs,
             "sketch_message_macs": sync_result.sketch_message_macs,
+            "cell_gate_evaluations": sync_result.cell_gate_evaluations,
             "estimated_total_message_macs": sync_result.exact_message_macs + sync_result.sketch_message_macs,
         },
         "full_cell_reference": full_cell_reference,
