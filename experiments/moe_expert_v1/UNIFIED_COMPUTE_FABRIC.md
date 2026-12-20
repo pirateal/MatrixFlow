@@ -55,8 +55,8 @@ For node v:
     g_v = sigmoid(self_gate(h_v) + sum_(u,r) gate_r(h_u))
     h_v <- h_v + relaxation * (g_v*c_v + (1-g_v)*h_v - h_v)
 
-The INT4 mode packs the shared relation matrices and uses the existing
-packed-INT4 PyTorch reference. Expert low-rank corrections, router, gates and
+The INT4 mode packs the shared relation matrices by input cell and uses the
+existing packed-INT4 decoding primitives inside selected-cell execution. Expert low-rank corrections, router, gates and
 state remain FP32. Consequently only the shared relation transforms receive
 INT4 storage savings in this first integration. This reference path is not
 fused and makes no speed claim.
@@ -73,6 +73,38 @@ neural network approximation.
 The symbol state can be transformed across its spatial axes with the
 reversible lattice shear and packed two nibbles per byte. Restoring the
 snapshot recovers every symbol exactly.
+
+
+### Adaptive input-cell execution
+
+The numeric path partitions the feature axis into cells. Two optional
+selectors can choose a subset of input cells for each incoming message:
+
+- Weight-aware: ranks each cell using activation energy multiplied by
+  precomputed shared/expert weight energy. This is a cheap proxy for expected
+  contribution under an isotropic activation assumption.
+- Interaction-aware: projects each cell's candidate contribution into a
+  small precomputed output sketch, then greedily selects cells that best
+  reduce the remaining sketch residual. The residual step accounts for
+  reinforcement and cancellation between cells.
+
+Only selected cells are evaluated by the exact numeric message path. This
+unifies the adaptive-lattice, weight-aware and interaction-aware research at
+the message level. It is still a Python reference: the selectors and cell
+loops are not a fused low-level kernel. The interaction sketch has a metadata
+and scoring cost that must be included in any eventual hardware comparison.
+
+Set the constructor options:
+
+    tile_in=2
+    cell_selector="weight"  # "all", "weight" or "interaction"
+    active_fraction=0.5
+    sketch_dim=4
+
+An active fraction of 1.0 evaluates every cell and is the correctness
+reference. Lower fractions trade output fidelity for fewer exact cell
+contractions. The result reports cells_executed and cells_skipped so this
+trade-off can be measured separately from event scheduling.
 
 ### Scheduling
 
@@ -98,9 +130,9 @@ most of the graph.
 | matrixflow_int4.py | Packed numeric relation matrices |
 | fp4_gf16_lattice.py | Exact symbol contraction and nonlinear symbol LUT |
 | fp4_reversible_lattice.py | Lossless reversible state snapshots |
-| interaction_lattice.py | Candidate for interaction-aware pruning of incoming cell messages |
+| interaction_lattice.py | Interaction-aware sketch scoring for incoming feature cells |
 | activation_aware_residual.py and quantization_aware_residual.py | Calibration-based residual precision allocation |
-| adaptive_lattice.py and weight_aware_lattice.py | Token/node-specific active-cell selection |
+| adaptive_lattice.py and weight_aware_lattice.py | Token/node-specific active-cell selection, now integrated into the numeric message path |
 
 The residual selectors and event scheduling solve different problems.
 Residual selectors prioritize weight tiles using activation impact;
