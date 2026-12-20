@@ -144,7 +144,7 @@ def main():
     parser.add_argument("--passes", type=int, default=2)
     parser.add_argument("--top-k", type=int, default=3)
     parser.add_argument("--batch", type=int, default=4)
-    parser.add_argument("--noise", type=float, default=0.005)
+    parser.add_argument("--noise", type=float, default=0.0005)
     parser.add_argument("--seed", type=int, default=77)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--warmup", type=int, default=1)
