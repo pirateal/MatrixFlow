@@ -48,6 +48,8 @@ jobs:
           python -m py_compile experiments/moe_expert_v1/activation_aware_residual.py
           python -m py_compile experiments/moe_expert_v1/benchmark_activation_aware_residual.py
           python -m py_compile experiments/moe_expert_v1/quantization_aware_residual.py
+          python -m py_compile experiments/moe_expert_v1/adaptive_lattice.py
+          python -m py_compile experiments/moe_expert_v1/benchmark_adaptive_lattice.py
       - name: Run CPU unit tests
         working-directory: experiments/moe_expert_v1
         run: |
@@ -57,6 +59,7 @@ jobs:
           python -m unittest -v test_matrixflow_moe_sparse_residual.py
           python -m unittest -v test_activation_aware_residual.py
           python -m unittest -v test_quantization_aware_residual.py
+          python -m unittest -v test_adaptive_lattice.py
       - name: Run CPU expert smoke test
         run: |
           python experiments/moe_expert_v1/run_olmoe_expert.py --smoke --device cpu --iterations 2
@@ -75,6 +78,9 @@ jobs:
       - name: Run activation-aware residual CPU benchmark
         run: |
           python experiments/moe_expert_v1/benchmark_activation_aware_residual.py --experts 4 --out 64 --in-features 128 --tile-out 16 --tile-in 32 --samples 32
+      - name: Run token-adaptive lattice CPU benchmark
+        run: |
+          python experiments/moe_expert_v1/benchmark_adaptive_lattice.py --batch 4 --out 128 --in-features 256 --tile-in 32 --active-fraction 0.5 --repeats 2
       - name: Check real expert-bank analysis CLI imports
         run: |
           python experiments/moe_expert_v1/analyze_olmoe_expert_bank.py --help
