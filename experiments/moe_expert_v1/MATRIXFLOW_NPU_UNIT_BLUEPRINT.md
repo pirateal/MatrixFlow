@@ -14,7 +14,7 @@ implementation.
 
 ## 1. Logical processing unit
 
-A MatrixFlow Cell Processing Unit (CPU) is a local unit assigned to one or more
+A MatrixFlow Cell Processing Element (CPE) is a local unit assigned to one or more
 lattice cells. It owns:
 
 - a local state vector and drive/input register;
