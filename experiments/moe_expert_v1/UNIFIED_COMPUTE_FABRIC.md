@@ -197,16 +197,31 @@ A second synthetic run used a 2 x 2 base lattice plus one 1 x 1 parent
 rank 4 and a 50% active-cell budget. Nonlinear expert-cell gates were disabled
 for this baseline.
 
-| Selector | Relative L2 error vs full-cell event | Estimated message-MAC ratio vs full-cell (controller excluded) |
-|---|---:|---:|
-| Interaction sketch | 0.1753 | 0.4842 |
-| Weight-energy | 0.0945 | 0.4618 |
+| Selector | Active cells | Relative L2 error vs full-cell event | Total numeric MAC ratio vs full-cell |
+|---|---:|---:|---:|
+| Interaction sketch | 50% | 0.1753 | 0.6426 |
+| Weight-energy | 50% | 0.0945 | 0.6678 |
+| Weight-energy | 75% | 0.0433 | 0.8302 |
+| Weight-energy | 87.5% | 0.0292 | 0.9307 |
 
-Both runs and their full-cell references converged. The interaction selector
-did more sketch work and had a larger error. The weight-energy selector was
-cheaper here but still lost about 9.45% relative output norm. Both cut the
-estimated projection/controller MAC budget to roughly half, but neither is
-yet accurate enough to be accepted for an inference-quality path.
+Both event-driven runs and their full-cell references converged. The total
+numeric MAC ratio includes exact selected-cell projections, interaction
+sketch work where present, and router/relation-gate controller MACs. It does
+not count nonlinear activations or simple vector arithmetic.
+
+For the weight-energy selector, the 50%, 75% and 87.5% runs took approximately
+326 ms, 359 ms and 405 ms respectively; the corresponding full-cell event
+reference took approximately 250–253 ms. The selector path was therefore
+slower in wall time despite its lower estimated MAC count. Python cell
+selection, per-cell operations and repeated tensor dispatch dominate this
+reference. This is evidence for a possible fused-kernel work reduction, not a
+software speedup.
+
+The 75% point is a more balanced research candidate than 50% on this random
+test, but its 4.33% output error still needs to be reduced and verified on
+real model activations. The 87.5% setting is more accurate but saves little
+total arithmetic. These are synthetic random network measurements, not
+pretrained OLMoE or language-model results.
 
 This is a small random synthetic recurrent fabric, not an OLMoE checkpoint or
 language-model accuracy test. The results suggest sweeping higher active
