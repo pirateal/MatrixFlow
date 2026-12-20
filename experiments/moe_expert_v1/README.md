@@ -19,8 +19,10 @@ feed-forward expert. It does not rewrite existing engines.
 - Groupwise symmetric signed INT4 quantization, representable range [-7, 7].
 - Two signed 4-bit values packed into each byte.
 - Per-output-row, per-input-group FP16 scale metadata.
-- Tile-streamed matrix-vector/matrix multiplication. One input group and output
-  tile are unpacked at a time; the full matrix is not materialized.
+- Two portable execution variants: tile-streamed matrix-vector/matrix multiplication,
+  and groupwise execution that decodes one complete input group across all output rows.
+  Neither path materializes a full FP32 copy of the matrix; both temporarily decode
+  quantized values for arithmetic.
 - Gate, up, SiLU, elementwise gate/up product and down projection.
 - Numerical comparison against full-precision PyTorch.
 - Optional invocation of the existing MatrixDSP CuPy MAC when CuPy is installed.
@@ -66,6 +68,12 @@ To download only the shard(s) containing the selected expert tensors:
 For an existing local Hugging Face snapshot:
 
     python experiments/moe_expert_v1/run_olmoe_expert.py --weights-dir "D:\models\OLMoE-1B-7B-0125-Instruct" --layer 0 --expert 0 --device cuda
+
+The published Instruct checkpoint config specifies BF16 weights, hidden size 2,048,
+intermediate size 1,024, 16 layers, 64 experts and top-8 routing. For layer 0,
+expert 0, its gate/up/down tensors are all indexed in `model-00001-of-00003.safetensors`.
+The Hugging Face downloader retrieves that entire containing shard (roughly 5 GB),
+not just the selected tensors; it does not download all three model shards.
 
 The reader expects these standard tensor names:
 
