@@ -8,6 +8,7 @@ from matrixflow_neural_lattice import (
 )
 from matrixflow_tensor_lattice import tensor_lattice_decompose, tensor_lattice_linear
 from test_matrixflow_tensor_lattice import shared_basis_matrix
+from train_tensor_lattice_demo import run_demo
 
 
 class TestMatrixFlowNeuralLattice(unittest.TestCase):
@@ -62,6 +63,11 @@ class TestMatrixFlowNeuralLattice(unittest.TestCase):
         )
         self.assertLess(layer.parameter_count, layer.dense_parameter_count)
         self.assertLess(layer.dense_parameter_count / layer.parameter_count, 100)
+
+    def test_nonlinear_layer_learns_teacher_mapping(self):
+        report = run_demo(steps=80, samples=128, threads=2)
+        self.assertGreater(report["mse_reduction_factor"], 5.0)
+        self.assertLess(report["final_mse"], report["initial_mse"])
 
     def test_rejects_bad_feature_geometry(self):
         with self.assertRaises(ValueError):
