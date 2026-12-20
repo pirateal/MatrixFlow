@@ -45,6 +45,7 @@ jobs:
           python -m py_compile experiments/moe_expert_v1/analyze_olmoe_expert_bank.py
           python -m py_compile experiments/moe_expert_v1/matrixflow_moe_sparse_residual.py
           python -m py_compile experiments/moe_expert_v1/test_calibrated_sparse_residual.py
+          python -m py_compile experiments/moe_expert_v1/benchmark_calibrated_sparse_residual.py
           python -m py_compile experiments/moe_expert_v1/benchmark_sparse_moe_residual.py
           python -m py_compile experiments/moe_expert_v1/activation_aware_residual.py
           python -m py_compile experiments/moe_expert_v1/benchmark_activation_aware_residual.py
@@ -105,6 +106,9 @@ jobs:
       - name: Run sparse residual adaptive CPU benchmark
         run: |
           python experiments/moe_expert_v1/benchmark_sparse_moe_residual.py --threads 2 --warmup 0 --iterations 1
+      - name: Compare calibrated sparse residual selectors
+        run: |
+          python experiments/moe_expert_v1/benchmark_calibrated_sparse_residual.py --experts 4 --samples 64
       - name: Run activation-aware residual CPU benchmark
         run: |
           python experiments/moe_expert_v1/benchmark_activation_aware_residual.py --experts 4 --out 64 --in-features 128 --tile-out 16 --tile-in 32 --samples 32
