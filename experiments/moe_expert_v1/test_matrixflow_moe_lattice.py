@@ -154,6 +154,32 @@ class TestMatrixFlowCrossExpertLattice(unittest.TestCase):
                 )
         torch.testing.assert_close(actual, expected, rtol=0, atol=0)
 
+
+    def test_sequence_axis_and_per_token_routing(self):
+        weights = make_shared_expert_bank(0.0)
+        lattice = decompose_expert_bank(weights, 32, 64, 4, 4, 2, 64)
+        inputs = torch.randn(2, 3, 256)
+        indices = torch.tensor([
+            [[0, 1], [2, 3], [1, 3]],
+            [[3, 2], [0, 2], [1, 0]],
+        ])
+        expected = torch.stack([
+            torch.stack([
+                torch.stack([weights[int(expert)] @ inputs[b, t] for expert in indices[b, t]])
+                for t in range(inputs.shape[1])
+            ])
+            for b in range(inputs.shape[0])
+        ])
+        actual = multi_expert_lattice_forward(inputs, indices, lattice)
+        self.assertEqual(tuple(actual.shape), (2, 3, 2, 128))
+        torch.testing.assert_close(actual, expected, rtol=2e-3, atol=2e-3)
+
+        routing = torch.full((2, 3, 2), 0.5)
+        expected_routed = (expected * routing.unsqueeze(-1)).sum(dim=2)
+        actual_routed = multi_expert_lattice_forward(inputs, indices, lattice, routing)
+        self.assertEqual(tuple(actual_routed.shape), (2, 3, 128))
+        torch.testing.assert_close(actual_routed, expected_routed, rtol=2e-3, atol=2e-3)
+
     def test_invalid_expert_id_is_rejected(self):
         weights = make_shared_expert_bank(0.0)
         lattice = decompose_expert_bank(weights, 32, 64, 4, 4, 0, 64)
