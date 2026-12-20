@@ -56,6 +56,24 @@ class MatrixFlowUnifiedFabricTests(unittest.TestCase):
         self.assertGreater(result.cells_skipped, 0)
         self.assertEqual(net.topology_summary()["cell_selector"], "interaction")
 
+    def test_nonlinear_expert_cell_gates_are_active_and_optional(self):
+        common = dict(
+            shape=(2, 2), width=8, levels=2, arithmetic="float32",
+            tile_in=2, experts=3, top_k=2, rank=2, seed=83,
+        )
+        gated = MatrixFlowUnifiedFabric(**common, nonlinear_cell_gates=True)
+        linear = MatrixFlowUnifiedFabric(**common, nonlinear_cell_gates=False)
+        source = torch.linspace(-0.8, 0.9, 8)
+        route_state = torch.linspace(-0.6, 0.7, 8)
+        gated_ids, gated_weights = gated._route_numeric(route_state)
+        linear_ids, linear_weights = linear._route_numeric(route_state)
+        gated_output = gated._numeric_message(source, 0, gated_ids, gated_weights)
+        linear_output = linear._numeric_message(source, 0, linear_ids, linear_weights)
+        self.assertFalse(torch.allclose(gated_output, linear_output))
+        self.assertGreater(gated.cell_gate_evaluations, 0)
+        self.assertEqual(linear.cell_gate_evaluations, 0)
+        self.assertTrue(gated.topology_summary()["nonlinear_cell_gates"])
+
     def test_interaction_projection_correction_reduces_message_error(self):
         common = dict(
             shape=(2, 2), width=8, levels=2, arithmetic="float32",
