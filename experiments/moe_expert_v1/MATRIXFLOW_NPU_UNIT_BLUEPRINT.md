@@ -202,7 +202,20 @@ measurement. This is a baseline, not evidence of large-scale acceleration.
 The software scheduler overhead is substantial and the state trajectories
 are not identical.
 
-## 8. Engineering gates
+## 8. Logical data-movement counters
+
+The software reference reports neighbour messages and logical state payload
+bytes alongside arithmetic. For one node update, it counts the target's own
+state vector plus one state vector for each incoming edge as logical reads,
+and one updated state vector as a logical write. It also records the number
+of relation messages and router/gate controller MACs.
+
+These counts are not bus transactions. They are a dataflow lower-level model
+that excludes cache-line granularity, weight-store reuse, allocator traffic,
+and physical bus protocol overhead. The hardware stage must measure those
+effects with cache/bandwidth counters and RTL power/timing reports.
+
+## 9. Engineering gates
 
 **Gate A — mathematical reference**
 - Keep float32, INT4 and GF(16) semantics separately testable.
@@ -230,7 +243,7 @@ are not identical.
 - Test reset, backpressure, simultaneous events, deadlock and completion.
 - Scale the tile mesh only after local correctness is established.
 
-## 9. Falsifiable central hypothesis
+## 10. Falsifiable central hypothesis
 
 A MatrixFlow unit should be able to preserve useful output quality while
 reducing the number of feature-cell contractions and node updates through
