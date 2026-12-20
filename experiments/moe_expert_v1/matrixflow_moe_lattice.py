@@ -213,26 +213,45 @@ def multi_expert_lattice_forward(
     lattice: MultiExpertLatticeWeights,
     routing_weights: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Project selected experts, reusing the shared input basis across top-k."""
+    """Compute selected experts with shared input projection and per-token routing.
+
+    Inputs may be [in] or [batch,in]. Expert indices may be [top_k] (same
+    expert selection for every token) or [batch,top_k] (router-specific
+    selection for each token). Router weights may be [top_k] or [batch,top_k].
+    """
     if inputs.ndim == 1:
         x = inputs.unsqueeze(0)
         squeeze = True
     elif inputs.ndim == 2:
-        x, squeeze = inputs, False
+        x = inputs
+        squeeze = False
     else:
-        raise ValueError("inputs must be [in] or [batch, in]")
+        raise ValueError("inputs must be [in] or [batch,in]")
     experts, out_features, in_features = lattice.shape
     if x.shape[-1] != in_features:
         raise ValueError("input width does not match expert bank")
-    indices = torch.as_tensor(expert_indices, dtype=torch.long).reshape(-1).cpu()
-    if indices.numel() < 1:
-        raise ValueError("at least one expert must be selected")
+
+    indices = torch.as_tensor(expert_indices, dtype=torch.long).cpu()
+    if indices.ndim == 1:
+        if indices.numel() < 1:
+            raise ValueError("at least one expert index is required")
+        per_token_routing = False
+    elif indices.ndim == 2:
+        if indices.shape[0] != x.shape[0] or indices.shape[1] < 1:
+            raise ValueError("per-token expert_indices must have shape [batch,top_k]")
+        per_token_routing = True
+    else:
+        raise ValueError("expert_indices must be [top_k] or [batch,top_k]")
     if torch.any(indices < 0) or torch.any(indices >= experts):
         raise IndexError("expert index outside expert bank")
+
     x = x.to(device="cpu", dtype=torch.float32).contiguous()
     tile_out, tile_in = lattice.tile_shape
     n_cols = in_features // tile_in
+    from matrixflow_int4 import packed_int4_linear_groupwise
 
+    # Compute token-to-input-cell latents once. These are reused by all experts
+    # selected for a token, which is the main cross-expert reuse opportunity.
     input_latents = None
     if lattice.mode != "int4_fallback":
         input_latents = torch.stack([
@@ -240,39 +259,68 @@ def multi_expert_lattice_forward(
             for c in range(n_cols)
         ], dim=1)
 
-    from matrixflow_int4 import packed_int4_linear_groupwise
-    outputs = []
-    for expert_id in indices.tolist():
+    if not per_token_routing:
+        outputs = []
+        for expert_id in indices.tolist():
+            if lattice.mode == "int4_fallback":
+                expert_q4 = _expert_residual_view(lattice.residual, expert_id, out_features)
+                projected = packed_int4_linear_groupwise(x, expert_q4)
+            else:
+                cell_outputs = []
+                for row, row_basis in enumerate(lattice.row_bases):
+                    latent = torch.einsum(
+                        "bci,coi->bo", input_latents,
+                        lattice.cores[expert_id, row].float(),
+                    )
+                    cell_outputs.append(latent @ row_basis.float().T)
+                projected = torch.cat(cell_outputs, dim=1)
+                if lattice.residual is not None:
+                    expert_q4 = _expert_residual_view(lattice.residual, expert_id, out_features)
+                    projected = projected + packed_int4_linear_groupwise(x, expert_q4)
+        else:
+            outputs.append(projected)
+        stacked = torch.stack(outputs, dim=1)
+    else:
+        batch, top_k = indices.shape
         if lattice.mode == "int4_fallback":
-            expert_q4 = _expert_residual_view(lattice.residual, expert_id, out_features)
-            projected = packed_int4_linear_groupwise(x, expert_q4)
+            stacked = torch.empty(batch, top_k, out_features, dtype=torch.float32)
+            for expert_id in torch.unique(indices).tolist():
+                batch_ids, topk_ids = torch.where(indices == expert_id)
+                expert_q4 = _expert_residual_view(lattice.residual, expert_id, out_features)
+                projected = packed_int4_linear_groupwise(x[batch_ids], expert_q4)
+                stacked[batch_ids, topk_ids] = projected
         else:
             cell_outputs = []
-            for r, row_basis in enumerate(lattice.row_bases):
+            for row, row_basis in enumerate(lattice.row_bases):
+                selected_cores = lattice.cores[indices, row].float()
                 latent = torch.einsum(
-                    "bci,coi->bo", input_latents,
-                    lattice.cores[expert_id, r].float(),
-                )
-                cell_outputs.append(latent @ row_basis.float().T)
-            projected = torch.cat(cell_outputs, dim=1)
+                    "bci,bkcoi->bkco", input_latents, selected_cores
+                ).sum(dim=2)
+                cell_outputs.append(torch.einsum(
+                    "bko,to->bkt", latent, row_basis.float()
+                ))
+            stacked = torch.cat(cell_outputs, dim=-1)
             if lattice.residual is not None:
-                expert_q4 = _expert_residual_view(lattice.residual, expert_id, out_features)
-                projected = projected + packed_int4_linear_groupwise(x, expert_q4)
-        outputs.append(projected)
+                correction = torch.zeros_like(stacked)
+                for expert_id in torch.unique(indices).tolist():
+                    batch_ids, topk_ids = torch.where(indices == expert_id)
+                    expert_q4 = _expert_residual_view(lattice.residual, expert_id, out_features)
+                    projected = packed_int4_linear_groupwise(x[batch_ids], expert_q4)
+                    correction[batch_ids, topk_ids] = projected
+                stacked = stacked + correction
 
-    stacked = torch.stack(outputs, dim=1)
     if routing_weights is not None:
         weights = routing_weights.to(device="cpu", dtype=torch.float32)
         if weights.ndim == 1:
-            if weights.numel() != indices.numel():
-                raise ValueError("routing_weights length must match selected experts")
+            if weights.numel() != indices.shape[-1]:
+                raise ValueError("routing_weights length must match selected expert count")
             weights = weights.view(1, -1, 1)
         elif weights.ndim == 2:
-            if tuple(weights.shape) != (x.shape[0], indices.numel()):
-                raise ValueError("routing_weights must be [selected] or [batch, selected]")
+            if tuple(weights.shape) != (x.shape[0], indices.shape[-1]):
+                raise ValueError("routing_weights must be [selected] or [batch,selected]")
             weights = weights.unsqueeze(-1)
         else:
-            raise ValueError("routing_weights must be [selected] or [batch, selected]")
+            raise ValueError("routing_weights must be [selected] or [batch,selected]")
         result = (stacked * weights).sum(dim=1)
         return result.squeeze(0) if squeeze else result
     return stacked.squeeze(0) if squeeze else stacked
