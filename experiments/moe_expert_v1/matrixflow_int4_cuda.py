@@ -190,13 +190,14 @@ def packed_int4_gemv_cuda(inputs: torch.Tensor, packed_weights) -> torch.Tensor:
     blocks = (out_features + 3) // 4
     torch_stream = torch.cuda.current_stream(inputs.device)
     with cp.cuda.Device(inputs.device.index):
-        # Import DLPack views while the matching CUDA device is current.
-        packed_cp = _to_cupy(cp, packed)
-        scales_cp = _to_cupy(cp, scales)
-        x_cp = _to_cupy(cp, x)
-        output_cp = _to_cupy(cp, output)
         stream = cp.cuda.ExternalStream(torch_stream.cuda_stream)
         with stream:
+            # Import DLPack views on the same stream used to launch the kernel.
+            # This preserves producer/consumer ordering without a host sync.
+            packed_cp = _to_cupy(cp, packed)
+            scales_cp = _to_cupy(cp, scales)
+            x_cp = _to_cupy(cp, x)
+            output_cp = _to_cupy(cp, output)
             kernel(
                 (blocks,),
                 (threads,),
