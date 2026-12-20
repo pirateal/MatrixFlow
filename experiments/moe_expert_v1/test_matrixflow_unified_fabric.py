@@ -21,6 +21,10 @@ class MatrixFlowUnifiedFabricTests(unittest.TestCase):
         self.assertTrue(result.converged)
         self.assertGreater(result.events, 1)
         self.assertGreater(float(torch.linalg.vector_norm(result.states[1])), 0.0)
+        self.assertGreater(result.edge_messages_processed, 0)
+        self.assertEqual(result.state_payload_bytes_written, result.node_updates * net.width * 4)
+        self.assertGreater(result.state_payload_bytes_read, result.state_payload_bytes_written)
+        self.assertGreater(result.controller_macs, 0)
 
     def test_int4_shared_weights_pack_and_execute(self):
         net = MatrixFlowUnifiedFabric((2, 2), width=8, levels=2,
@@ -162,6 +166,9 @@ class MatrixFlowUnifiedFabricTests(unittest.TestCase):
         self.assertGreater(result.node_updates, 0)
         self.assertEqual(result.node_updates, result.events * net.node_count)
         self.assertEqual(result.schedule, "synchronous")
+        self.assertGreater(result.edge_messages_processed, 0)
+        self.assertEqual(result.state_payload_bytes_written, result.node_updates * net.width * 4)
+        self.assertGreater(result.controller_macs, 0)
 
     def test_event_budget_is_enforced(self):
         net = MatrixFlowUnifiedFabric((3, 3), width=4, levels=2, threshold=0.0, seed=5)
