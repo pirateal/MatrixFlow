@@ -239,3 +239,41 @@ The main hypothesis is not simply that experts can be compressed. It is that
 **expert selection creates an opportunity to share multidimensional transforms
 across the experts that are active for the same token.** The shared input
 projector is the key structural change.
+
+
+## 9. Sequence axis: the runtime 6D lattice field
+
+The weight bank remains a 5D object, but transformer inference adds token and
+batch axes to the live computation. Let X[b,t,c,j] be the input tile for batch
+item b, token t, input cell c and local feature j. The shared input projector
+creates:
+
+    Z[b,t,c,q_i] = sum_j B[c,q_i,j] × X[b,t,c,j]
+
+For each token, the router chooses a sparse set of experts k. The cross-cell
+message field is:
+
+    M[b,t,k,r,c,q_o]
+      = sum_q_i C[e(b,t,k),r,c,q_o,q_i] × Z[b,t,c,q_i]
+
+This is a six-axis runtime field:
+
+    [batch, token, selected_expert, output_cell, input_cell, output_latent]
+
+The input latent Z is independent of selected expert and is reused across k.
+The core lookup is sparse in the selected-expert axis: only top-k core banks
+are gathered, not all 64 experts. The output-cell contraction then reduces
+the input-cell axis and expands output latents through the shared A[r] basis.
+
+The CPU references now accept token sequences shaped [batch, sequence, hidden]
+and per-token expert IDs shaped [batch, sequence, top_k]. The trainable
+MatrixFlowCrossLatticeMoEBlock also supports sequence-shaped routing weights.
+The tests exercise a 2 × 3 token batch where each token has its own two
+selected experts.
+
+A future accelerator can tile batch and sequence together for the shared input
+projection, then distribute sparse expert-core work across compute units.
+This separates the high-reuse input transform from the sparse expert-specific
+contraction. For autoregressive decode, the sequence tile may be one token;
+for prefill, it may be a larger block of tokens. Scheduling and cache policy
+should differ between those operating modes.
