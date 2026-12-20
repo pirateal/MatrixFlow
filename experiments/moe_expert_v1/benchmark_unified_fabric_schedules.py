@@ -20,7 +20,8 @@ def build(args):
     net = MatrixFlowUnifiedFabric(
         shape, width=args.width, levels=args.levels, arithmetic=args.arithmetic,
         experts=args.experts, top_k=args.top_k, rank=args.rank,
-        seed=args.seed, threshold=args.threshold,
+        seed=args.seed, threshold=args.threshold, tile_in=args.tile_in,
+        cell_selector=args.cell_selector, active_fraction=args.active_fraction,
     )
     coord = tuple(n // 2 for n in shape)
     if args.arithmetic == "int4":
@@ -44,6 +45,9 @@ def main():
     p.add_argument("--experts", type=int, default=4)
     p.add_argument("--top-k", type=int, default=2)
     p.add_argument("--rank", type=int, default=2)
+    p.add_argument("--tile-in", type=int, default=2)
+    p.add_argument("--cell-selector", choices=("all", "weight", "interaction"), default="all")
+    p.add_argument("--active-fraction", type=float, default=1.0)
     p.add_argument("--seed", type=int, default=41)
     p.add_argument("--threshold", type=float, default=1e-4)
     p.add_argument("--max-events", type=int, default=100000)
@@ -79,6 +83,8 @@ def main():
             "converged": event_result.converged,
             "elapsed_ms": event_ms,
             "expert_uses": event_result.expert_uses,
+            "cells_executed": event_result.cells_executed,
+            "cells_skipped": event_result.cells_skipped,
         },
         "synchronous": {
             "node_updates": sync_result.node_updates,
@@ -87,6 +93,8 @@ def main():
             "converged": sync_result.converged,
             "elapsed_ms": sync_ms,
             "expert_uses": sync_result.expert_uses,
+            "cells_executed": sync_result.cells_executed,
+            "cells_skipped": sync_result.cells_skipped,
         },
         "comparison": {
             "event_to_synchronous_update_ratio": (
