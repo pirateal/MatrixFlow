@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import torch
 import torch.nn.functional as F
 
-from matrixflow_int4 import compare_outputs, dequantize, pack_signed_int4, packed_int4_linear, tensor_bytes
+from matrixflow_int4 import compare_outputs, dequantize, pack_signed_int4, packed_int4_linear, packed_int4_linear_groupwise, tensor_bytes
 
 PROJECTIONS = ("gate_proj", "up_proj", "down_proj")
 
@@ -125,7 +125,8 @@ def projection_report(name: str, weight: torch.Tensor, inputs: torch.Tensor,
     packed = pack_signed_int4(weight, group_size)
     reference_fn = lambda: F.linear(inputs, weight)
     matrixflow_fn = lambda: packed_int4_linear(inputs, packed, output_tile)
-    reference, candidate = reference_fn(), matrixflow_fn()
+    groupwise_fn = lambda: packed_int4_linear_groupwise(inputs, packed)
+    reference, candidate, groupwise_candidate = reference_fn(), matrixflow_fn(), groupwise_fn()
 
     report = {
         "projection": name,
@@ -139,7 +140,9 @@ def projection_report(name: str, weight: torch.Tensor, inputs: torch.Tensor,
         "storage_ratio_fp32_to_packed": tensor_bytes(weight) / packed.storage_nbytes,
         "quantized_weight_error": compare_outputs(weight, dequantize(packed)),
         "output_error_vs_fp32": compare_outputs(reference, candidate),
-        "matrixflow_median_ms": timed_call(matrixflow_fn, device, iterations),
+        "groupwise_output_error_vs_fp32": compare_outputs(reference, groupwise_candidate),
+        "matrixflow_tiled_median_ms": timed_call(matrixflow_fn, device, iterations),
+        "matrixflow_groupwise_median_ms": timed_call(groupwise_fn, device, iterations),
         "torch_fp32_median_ms": timed_call(reference_fn, device, iterations),
     }
 
