@@ -1,7 +1,7 @@
 import unittest
 import torch
 
-from matrixflow_moe_lattice import MultiExpertLatticeWeights
+from matrixflow_moe_lattice import MultiExpertLatticeWeights, decompose_expert_bank
 from matrixflow_moe_sparse_residual import (
     build_calibrated_sparse_residual_plan,
     multi_expert_sparse_residual_forward,
@@ -82,6 +82,26 @@ class CalibratedSparseResidualTests(unittest.TestCase):
         dense = inputs @ weights[0].T
         self.assertEqual(tuple(actual.shape), (inputs.shape[0], 1, dense.shape[-1]))
         torch.testing.assert_close(actual[:, 0, :], dense, atol=0.08, rtol=0.15)
+
+    def test_lattice_base_can_be_retained_for_calibration_planner(self):
+        generator = torch.Generator(device="cpu").manual_seed(991)
+        weights = torch.randn(2, 8, 8, generator=generator)
+        lattice = decompose_expert_bank(
+            weights,
+            tile_out=4,
+            tile_in=4,
+            rank_out=1,
+            rank_in=1,
+            alternating_passes=0,
+            residual_group_size=4,
+            base_only_tolerance=0.0,
+            max_storage_fraction_of_fp16=0.01,
+            retain_lattice_base_for_calibration=True,
+        )
+        self.assertEqual(lattice.mode, "shared_expert_lattice_base_only")
+        self.assertIsNone(lattice.residual)
+        self.assertEqual(tuple(lattice.cores.shape[:3]), (2, 2, 2))
+        self.assertGreater(lattice.base_relative_error, 0.0)
 
     def test_rejects_invalid_selection_metric(self):
         weights, lattice, calibration = self._fixture()
