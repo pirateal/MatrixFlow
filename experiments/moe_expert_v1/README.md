@@ -53,6 +53,10 @@ For an NVIDIA GPU:
 The smoke test uses small synthetic matrices. It validates the format and execution
 path; it is not evidence of model-quality or speed improvements.
 
+## Windows launchers
+
+From File Explorer, run run_cpu_smoke.bat for the CPU path or run_gpu_smoke.bat for CUDA. Both launchers execute the synthetic test and pause so the result remains visible.
+
 ## Run against one real OLMoE expert
 
 To download only the shard(s) containing the selected expert tensors:
