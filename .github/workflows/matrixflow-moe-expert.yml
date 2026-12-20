@@ -58,6 +58,8 @@ jobs:
           python -m py_compile experiments/moe_expert_v1/benchmark_fp4_gf16_lattice.py
           python -m py_compile experiments/moe_expert_v1/benchmark_interaction_lattice.py
           python -m py_compile experiments/moe_expert_v1/clockless_hyperlattice.py
+          python -m py_compile experiments/moe_expert_v1/multiscale_feedback_lattice.py
+          python -m py_compile experiments/moe_expert_v1/benchmark_multiscale_feedback_lattice.py
       - name: Run CPU unit tests
         working-directory: experiments/moe_expert_v1
         run: |
@@ -73,12 +75,14 @@ jobs:
           python -m unittest -v test_fp4_reversible_lattice.py
           python -m unittest -v test_fp4_gf16_lattice.py
           python -m unittest -v test_clockless_hyperlattice.py
+          python -m unittest -v test_multiscale_feedback_lattice.py
       - name: Run CPU expert smoke test
         run: |
           python experiments/moe_expert_v1/run_olmoe_expert.py --smoke --device cpu --iterations 2
       - name: Run OLMoE-shaped multidimensional lattice CPU smoke benchmark
         run: |
           python experiments/moe_expert_v1/benchmark_tensor_lattice.py --smoke --threads 2 --warmup 0 --iterations 1
+          python experiments/moe_expert_v1/benchmark_multiscale_feedback_lattice.py --shape 3,3,2 --width 3 --levels 2 --warmup 0 --repeats 1 --max-events 30000
       - name: Run nonlinear lattice teacher-student training demo
         run: |
           python experiments/moe_expert_v1/train_tensor_lattice_demo.py --steps 80 --samples 128 --threads 2
