@@ -78,7 +78,7 @@ class MatrixFlowUnifiedFabricTests(unittest.TestCase):
         common = dict(
             shape=(2, 2), width=8, levels=2, arithmetic="float32",
             tile_in=2, cell_selector="interaction", active_fraction=0.5,
-            sketch_dim=4, seed=71,
+            sketch_dim=4, seed=71, nonlinear_cell_gates=True,
         )
         corrected = MatrixFlowUnifiedFabric(**common, sketch_residual_correction=True)
         uncorrected = MatrixFlowUnifiedFabric(**common, sketch_residual_correction=False)
