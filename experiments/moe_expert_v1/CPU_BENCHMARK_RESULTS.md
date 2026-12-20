@@ -41,3 +41,18 @@ With group size 128, dense FP32 / MatrixFlow groupwise times (ms) were: batch 1:
 The storage format works. The current portable implementation is not fast: the Python-level group loop and temporary decode dominate, leaving it roughly two orders of magnitude slower than dense FP32 for one-token execution on this CPU. A fused CUDA kernel must read packed nibbles, decode signed values, apply group scale, multiply activations and accumulate without materializing FP32 tiles. Only then can we determine whether reduced memory traffic translates into faster tokens on the RTX 3060.
 
 The next model-quality gate is an actual BF16 OLMoE expert from the published checkpoint, compared using output/logit error and a held-out perplexity test. Synthetic weight results must not be presented as model-quality evidence.
+
+
+## Low-rank factorisation sanity check
+
+A truncated SVD of one synthetic random OLMoE-shaped matrix (1,024 × 2,048) took 714 ms on this CPU. Direct factorized matrix-vector execution was faster than dense FP32 for tested ranks, but the reconstruction errors were too large to be useful on random full-rank weights:
+
+| Rank | Factor storage (MiB) | FP32 compression | Weight relative L2 error | Output cosine | Factorized time (ms) |
+|---:|---:|---:|---:|---:|---:|
+| 32 | 0.375 | 21.33x | 0.957 | 0.290 | 0.015 |
+| 64 | 0.750 | 10.66x | 0.917 | 0.397 | 0.022 |
+| 128 | 1.501 | 5.33x | 0.841 | 0.532 | 0.041 |
+| 256 | 3.001 | 2.67x | 0.702 | 0.690 | 0.075 |
+| 512 | 6.002 | 1.33x | 0.458 | 0.881 | 0.122 |
+
+This is a deliberately random full-rank stress test, not a pretrained model result. It shows why the earlier very high Tucker storage ratios from synthetic data must be accompanied by reconstruction and downstream neural-quality metrics. Actual OLMoE expert matrices may have different spectral structure; run the same factorization analysis on checkpoint tensors before drawing conclusions.
