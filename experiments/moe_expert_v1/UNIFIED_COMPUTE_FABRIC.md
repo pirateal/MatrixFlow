@@ -205,29 +205,39 @@ for this baseline.
 | Selector | Active cells | Relative L2 error vs full-cell event | Total numeric MAC ratio vs full-cell |
 |---|---:|---:|---:|
 | Interaction sketch | 50% | 0.1753 | 0.6426 |
-| Weight-energy | 50% | 0.0945 | 0.6678 |
-| Weight-energy | 75% | 0.0433 | 0.8302 |
-| Weight-energy | 87.5% | 0.0292 | 0.9307 |
+| Weight-energy | 50% | 0.09452 | 0.6708 |
+| Column-energy | 50% | 0.09455 | 0.6755 |
+| Weight-energy | 75% | 0.04326 | 0.8333 |
+| Column-energy | 75% | 0.04266 | 0.9236 |
+| Weight-energy | 87.5% | 0.02916 | 0.9340 |
 
 Both event-driven runs and their full-cell references converged. The total
-numeric MAC ratio includes exact selected-cell projections, interaction
-sketch work where present, and router/relation-gate controller MACs. It does
-not count nonlinear activations or simple vector arithmetic.
+numeric MAC ratio includes exact selected-cell projections, selector scoring,
+interaction sketch work where present, and router/relation-gate controller
+MACs. It does not count nonlinear activation instructions or simple vector
+arithmetic.
 
-For the weight-energy selector, the 50%, 75% and 87.5% runs took approximately
-326 ms, 359 ms and 405 ms respectively; the corresponding full-cell event
-reference took approximately 250–253 ms. The selector path was therefore
-slower in wall time despite its lower estimated MAC count. Python cell
-selection, per-cell operations and repeated tensor dispatch dominate this
-reference. This is evidence for a possible fused-kernel work reduction, not a
-software speedup.
+Column-energy did not improve the overall trade-off in this test. At 50% cells
+it produced effectively the same output error as scalar weight-energy, while
+scoring cost rose from 154,432 to 390,144 estimated MACs. At 75% cells it
+reduced relative error only from 4.326% to 4.266%, but the total MAC ratio
+increased from 0.8333 to 0.9236. It also activated more recurrent nodes
+(292 versus 265), increasing downstream work. The extra per-feature detail
+is not paying for itself in this geometry.
 
-The 75% point is a more balanced research candidate than 50% on this random
-test, but its 4.33% output error still needs to be reduced and verified on
-real model activations. The 87.5% setting is more accurate but saves little
+The weight-energy selector was the best measured selection strategy here.
+Even so, its Python path was slower in wall time than the corresponding
+full-cell reference: at 50% cells, about 406.7 ms versus 347.5 ms; at 75%,
+about 507.2 ms versus 343.7 ms; at 87.5%, about 587.2 ms versus 362.3 ms.
+The selectors and Python per-cell dispatch dominate the current reference.
+This is evidence for a fused-kernel work-reduction hypothesis, not a software
+speedup.
+
+The 75% weight-energy point is the most balanced candidate from this random
+test, but its 4.326% output error still needs to be reduced and verified on
+real model activations. The 87.5% point is more accurate but saves little
 total arithmetic. These are synthetic random network measurements, not
 pretrained OLMoE or language-model results.
-
 This is a small random synthetic recurrent fabric, not an OLMoE checkpoint or
 language-model accuracy test. The results suggest sweeping higher active
 fractions and using calibration-informed residuals before choosing a default.
