@@ -64,7 +64,7 @@ class MatrixFlowUnifiedFabric:
         threshold: float = 1e-5, diagonal_links: bool = True,
         symbol_lut: torch.Tensor | None = None, tile_in: int = 2,
         cell_selector: str = "all", active_fraction: float = 1.0,
-        sketch_dim: int = 4,
+        sketch_dim: int = 4, sketch_residual_correction: bool = True,
     ):
         if len(shape) < 2 or any(int(n) < 2 for n in shape):
             raise ValueError("shape must have at least two dimensions, each >= 2")
@@ -100,6 +100,7 @@ class MatrixFlowUnifiedFabric:
         self.tile_in, self.cell_count = int(tile_in), width // int(tile_in)
         self.cell_selector, self.active_fraction = cell_selector, float(active_fraction)
         self.sketch_dim = min(int(sketch_dim), width)
+        self.sketch_residual_correction = bool(sketch_residual_correction)
 
         # Pyramid includes the single-node root whenever levels request it.
         self.level_shapes = [self.base_shape]
@@ -207,8 +208,14 @@ class MatrixFlowUnifiedFabric:
         self.cells_skipped = 0
         self.exact_message_macs = 0
         self.sketch_message_macs = 0
-        if arithmetic != "gf16":
+        if arithmetic != "gf16" and cell_selector != "all" and active_fraction < 1.0:
             self._prepare_cell_metadata(seed)
+        else:
+            self.sketch_projection = None
+            self.shared_cell_energy = None
+            self.expert_cell_energy = None
+            self.sketch_shared = None
+            self.sketch_expert = None
 
     def _decode_shared_cell(self, relation: int, cell: int) -> torch.Tensor:
         start = cell * self.tile_in
@@ -279,6 +286,10 @@ class MatrixFlowUnifiedFabric:
             residual = residual - sketches[best]
             remaining.remove(best)
         sketch_macs = self.cell_count * self.sketch_dim * self.tile_in * (1 + len(expert_ids))
+        # Include greedy candidate scoring, residual updates, and P.T @ residual.
+        sketch_macs += self.sketch_dim * sum(self.cell_count - i for i in range(keep))
+        if self.sketch_residual_correction:
+            sketch_macs += self.width * self.sketch_dim
         return selected, residual, sketch_macs
 
     def inject(self, level: int, coord: tuple[int, ...], value: Any) -> None:
@@ -323,7 +334,7 @@ class MatrixFlowUnifiedFabric:
             for expert, route_weight in zip(expert_ids.tolist(), route_weights):
                 latent = self.expert_right[expert, relation, :, start:end] @ chunk
                 message = message + route_weight * (self.expert_left[expert, relation] @ latent)
-        if sketch_residual is not None:
+        if sketch_residual is not None and self.sketch_residual_correction:
             message = message + self.sketch_projection[relation].transpose(0, 1) @ sketch_residual
         for expert, route_weight in zip(expert_ids.tolist(), route_weights):
             message = message + route_weight * self.expert_bias[expert, relation]
@@ -501,7 +512,10 @@ class MatrixFlowUnifiedFabric:
             parameter_count = shared_count + self.gate_transforms.numel() + self.expert_left.numel() + self.expert_right.numel() + self.expert_bias.numel() + self.router.numel()
             selector_tensors = (self.sketch_projection, self.shared_cell_energy,
                                 self.expert_cell_energy, self.sketch_shared, self.sketch_expert)
-            selector_metadata_bytes = sum(t.numel() * t.element_size() for t in selector_tensors)
+            selector_metadata_bytes = (
+                sum(t.numel() * t.element_size() for t in selector_tensors)
+                if self.sketch_projection is not None else 0
+            )
         return {
             "dimensions": len(self.base_shape), "level_shapes": self.level_shapes,
             "nodes": self.node_count, "directed_edges": self.edge_count,
@@ -515,6 +529,7 @@ class MatrixFlowUnifiedFabric:
             "sketch_dim": self.sketch_dim if self.arithmetic != "gf16" else 0,
             "cell_selector": self.cell_selector,
             "active_fraction": self.active_fraction,
+            "sketch_residual_correction": self.sketch_residual_correction,
             "cells_per_message": 0 if self.arithmetic == "gf16" else self.cell_count,
             "state_values": self.state.numel(),
             "state_bytes": self.state.numel() * self.state.element_size(),
