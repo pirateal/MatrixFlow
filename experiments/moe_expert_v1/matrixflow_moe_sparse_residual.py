@@ -126,7 +126,7 @@ def pack_sparse_block_residual(
                     else float(torch.linalg.vector_norm(block).item())
                 )
                 ranked.append((score, expert, row, col, block))
-    ranked.sort(key=lambda entry: (entry[0], -entry[1], -entry[2], -entry[3]), reverse=True)
+    ranked.sort(key=lambda entry: entry[0], reverse=True)  # stable tie order
     count = max(1, min(total_blocks, int(round(total_blocks * keep_fraction))))
 
     coordinates, packed_blocks, scale_blocks = [], [], []
@@ -167,10 +167,8 @@ def _calibrated_output_relative_error(
             raise ValueError("calibration input feature width mismatch")
         x = x.unsqueeze(0).expand(experts, -1, -1)
     elif x.ndim == 3:
-        if tuple(x.shape[::2]) != (experts, in_features):
-            # Explicit check below keeps the error easy to diagnose.
-            if x.shape[0] != experts or x.shape[2] != in_features:
-                raise ValueError("expert calibration inputs must be [experts,samples,in]")
+        if x.shape[0] != experts or x.shape[2] != in_features:
+            raise ValueError("expert calibration inputs must be [experts,samples,in]")
     else:
         raise ValueError("calibration inputs must be [samples,in] or [experts,samples,in]")
     if x.shape[1] == 0:
