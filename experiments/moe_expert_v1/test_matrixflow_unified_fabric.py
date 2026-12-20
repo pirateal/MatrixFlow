@@ -56,6 +56,42 @@ class MatrixFlowUnifiedFabricTests(unittest.TestCase):
         self.assertGreater(result.cells_skipped, 0)
         self.assertEqual(net.topology_summary()["cell_selector"], "interaction")
 
+    def test_interaction_projection_correction_reduces_message_error(self):
+        common = dict(
+            shape=(2, 2), width=8, levels=2, arithmetic="float32",
+            tile_in=2, cell_selector="interaction", active_fraction=0.5,
+            sketch_dim=4, seed=71,
+        )
+        corrected = MatrixFlowUnifiedFabric(**common, sketch_residual_correction=True)
+        uncorrected = MatrixFlowUnifiedFabric(**common, sketch_residual_correction=False)
+        reference = MatrixFlowUnifiedFabric(
+            shape=(2, 2), width=8, levels=2, arithmetic="float32",
+            tile_in=2, cell_selector="all", active_fraction=1.0,
+            sketch_dim=4, seed=71,
+        )
+        source = torch.linspace(-0.9, 0.8, 8)
+        route_state = torch.linspace(-0.5, 0.6, 8)
+        e0, w0 = corrected._route_numeric(route_state)
+        e1, w1 = uncorrected._route_numeric(route_state)
+        e2, w2 = reference._route_numeric(route_state)
+        out_corrected = corrected._numeric_message(source, 0, e0, w0)
+        out_uncorrected = uncorrected._numeric_message(source, 0, e1, w1)
+        out_reference = reference._numeric_message(source, 0, e2, w2)
+        err_corrected = torch.linalg.vector_norm(out_corrected - out_reference)
+        err_uncorrected = torch.linalg.vector_norm(out_uncorrected - out_reference)
+        self.assertLess(float(err_corrected), float(err_uncorrected))
+        self.assertGreater(corrected.exact_message_macs, 0)
+        self.assertGreater(corrected.sketch_message_macs, 0)
+
+    def test_dense_mode_does_not_allocate_selector_sketch_metadata(self):
+        net = MatrixFlowUnifiedFabric(
+            (2, 2), width=8, levels=2, arithmetic="float32",
+            cell_selector="all", active_fraction=1.0, seed=73,
+        )
+        info = net.topology_summary()
+        self.assertEqual(info["selector_metadata_bytes"], 0)
+        self.assertIsNone(net.sketch_projection)
+
     def test_full_cell_budget_preserves_all_cells(self):
         selected_net = MatrixFlowUnifiedFabric(
             (2, 2), width=8, levels=2, arithmetic="float32",
