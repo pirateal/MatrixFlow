@@ -206,3 +206,51 @@ The new trainable nonlinear layer also has a teacher/student optimisation demo:
 
 A CPU run reduced the toy teacher/student MSE from about 0.1536 to 0.000142
 in 300 steps. This checks trainability only; it is not an LLM quality test.
+
+
+## New research: five-dimensional shared-expert lattice for MoE
+
+MCLP is now extended across the expert dimension. The five axes are:
+
+    [expert, output_cell, input_cell, local_output, local_input]
+
+Each output/input basis is shared across the expert bank, while each expert
+keeps its own small coupling cores. For gate and up projections, the same
+token input can be projected into shared input-lattice coordinates once and
+reused across the selected top-k experts. The down projection receives a
+different intermediate activation for each expert, so its input latents must
+be calculated per selected expert.
+
+New files:
+
+- matrixflow_moe_lattice.py: CPU bank decomposition, adaptive base-only /
+  lattice-plus-INT4-residual / plain-INT4 selection, selected-expert execution
+  and router-weighted aggregation.
+- matrixflow_neural_moe.py: trainable shared-basis expert banks with optional
+  nonlinear cell gates and a complete gate/up/down MoE block.
+- test_matrixflow_moe_lattice.py and test_matrixflow_neural_moe.py: CPU
+  decomposition, routing, aggregation, parameter-count and gradient tests.
+- benchmark_moe_lattice.py: shared-basis synthetic expert bank versus random
+  unstructured control, plus an operation-count model.
+- TENSOR_LATTICE_MOE_DESIGN.md: 5D equations, dataflow, limits, CPU results,
+  theoretical hardware cost model and next experiments.
+- moe_lattice_cpu_report.json: recorded CPU measurements and caveats.
+
+Run from the repository root:
+
+    python -m unittest -v experiments.moe_expert_v1.test_matrixflow_moe_lattice experiments.moe_expert_v1.test_matrixflow_neural_moe
+    python experiments/moe_expert_v1/benchmark_moe_lattice.py
+
+In the 8-expert synthetic control, the hybrid shared lattice plus INT4
+residual reached about 0.0060 weight relative-L2 error versus about 0.1041
+for plain INT4, using 3.58x less storage than dense FP16. The random control
+rejected the lattice and chose plain INT4. These are synthetic mechanism tests,
+not pretrained OLMoE measurements. The CPU reference is slower than dense
+BLAS; do not interpret it as a CPU speedup.
+
+For the 64-expert OLMoE-shaped parameterisation, one trainable linear bank
+uses about 1.204M parameters versus 134.218M dense parameters (111.46x fewer).
+A base-only MAC count suggests 78.77x fewer multiply-accumulates for top-8
+routing at the selected tile/rank sizes. This is only a theoretical count:
+any dense residual correction must be added, and could erase most compute
+savings. Real checkpoint and activation tests are the next gate.
