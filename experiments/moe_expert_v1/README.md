@@ -169,3 +169,32 @@ The CUDA tests and benchmark are committed source, not measured results. They
 must be run on the target CUDA machine; this development session did not have
 the RTX 3060 available to compile or execute the RawKernel. Do not treat a
 successful Python import or a synthetic CPU test as a CUDA kernel validation.
+
+
+## New research: 4D Cross-Lattice Neural Computation
+
+The experiment now includes a second compute path beyond packed INT4:
+MatrixFlow Cross-Lattice Projection (MCLP). It views a projection as a 4D
+lattice of output cells, input cells, local output coordinates and local input
+coordinates. It shares input/output bases across lattice axes and uses one
+small interaction core per cell. An optional packed INT4 residual stores the
+information that the shared bases do not capture.
+
+See TENSOR_LATTICE_DESIGN.md for the equations, nonlinear cell-gated neural
+layer, parameter counts, limitations and research gates.
+
+CPU-first entry points:
+
+    python -m unittest -v experiments.moe_expert_v1.test_matrixflow_tensor_lattice experiments.moe_expert_v1.test_matrixflow_neural_lattice
+    python experiments/moe_expert_v1/benchmark_tensor_lattice.py --smoke
+
+On Windows, run run_tensor_lattice_cpu.bat. The synthetic smoke benchmark uses
+1024x2048 OLMoE-shaped gate/up matrices, plus an unstructured random control.
+It selects shared-lattice-only, lattice-plus-residual or plain-INT4 fallback
+based on measured error and storage.
+
+The current CPU tests validate the math and trainable layer gradients; the
+synthetic benchmark is not a measurement of pretrained OLMoE weights. The
+unfused CPU reference is not faster than dense BLAS. The next decisive step is
+to run the optional real-checkpoint CPU test, collect representative hidden
+states, then build a fused GPU contraction kernel.
