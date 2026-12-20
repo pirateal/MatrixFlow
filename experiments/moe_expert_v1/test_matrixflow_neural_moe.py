@@ -63,6 +63,30 @@ class TestMatrixFlowCrossLatticeMoEBank(unittest.TestCase):
         self.assertGreater(bank.dense_parameter_count / bank.parameter_count, 100.0)
         self.assertEqual(bank.parameter_count, 1_204_224)
 
+
+    def test_sequence_shaped_tokens_with_per_token_routing(self):
+        torch.manual_seed(923)
+        block = MatrixFlowCrossLatticeMoEBlock(
+            num_experts=4, hidden_size=64, intermediate_size=32,
+            tile_in=16, tile_out=8, rank=3, nonlinear_cells=True,
+        )
+        inputs = torch.randn(2, 3, 64, requires_grad=True)
+        indices = torch.tensor([
+            [[0, 1], [2, 3], [1, 3]],
+            [[3, 2], [0, 2], [1, 0]],
+        ])
+        weights = torch.tensor([
+            [[0.4, 0.6], [0.25, 0.75], [0.5, 0.5]],
+            [[0.7, 0.3], [0.2, 0.8], [0.6, 0.4]],
+        ])
+        outputs = block(inputs, indices, weights)
+        self.assertEqual(tuple(outputs.shape), (2, 3, 64))
+        outputs.square().mean().backward()
+        self.assertTrue(torch.isfinite(inputs.grad).all())
+        for parameter in block.parameters():
+            self.assertIsNotNone(parameter.grad)
+            self.assertTrue(torch.isfinite(parameter.grad).all())
+
     def test_rejects_bad_expert_indices(self):
         bank = MatrixFlowCrossLatticeMoEBank(4, 32, 16, 8, 4, 2, 2)
         with self.assertRaises(IndexError):
