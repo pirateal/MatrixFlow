@@ -232,6 +232,8 @@ class MatrixFlowUnifiedFabric:
             self.sketch_projection = None
             self.shared_cell_energy = None
             self.expert_cell_energy = None
+            self.shared_column_energy = None
+            self.expert_column_energy = None
             self.sketch_shared = None
             self.sketch_expert_left = None
 
@@ -522,6 +524,7 @@ class MatrixFlowUnifiedFabric:
         self.expert_uses = [0] * self.experts
         self.cells_executed = self.cells_skipped = 0
         self.exact_message_macs = self.sketch_message_macs = 0
+        self.selector_score_macs = 0
         self.cell_gate_evaluations = 0
         self.edge_messages_processed = 0
         self.state_payload_bytes_read = 0
