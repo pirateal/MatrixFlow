@@ -139,6 +139,25 @@ Nonlinear cell gates are opt-in (nonlinear_cell_gates=True). With random
 untrained gate parameters they can change the recurrent system's stability;
 keep them disabled for the stable baseline, then train/calibrate the gate
 parameters and test bounded convergence before enabling them in a workload.
+
+### Logical traffic and control-work accounting
+
+Each run now reports:
+- processed neighbour-edge messages;
+- logical state-vector bytes read (one target state plus one vector per incoming edge);
+- logical state-vector bytes written (one vector per node update);
+- controller MAC estimates for router scores and relation-gate projections;
+- exact selected-cell MACs and sketch MAC estimates;
+- nonlinear expert-cell gate evaluations.
+
+The state payload byte counts describe logical values consumed by the algorithm,
+not physical DRAM transactions. They do not include cache-line effects, shared
+weight fetch/reuse, allocator overhead, or write combining. The numeric MAC
+estimate includes message projection, sketch work and controller MACs, but
+does not count nonlinear activation instructions or simple vector adds. These
+counters are a first architectural cost model; a fused CPU/CUDA kernel must
+replace them with hardware counters and measured memory traffic.
+
 ### Scheduling
 
 The event scheduler evaluates seeded nodes, then schedules downstream nodes
@@ -169,6 +188,32 @@ The final-state relative L2 difference was 0.00988 and maximum absolute
 difference was 0.00654. Event mode used about 7.3% fewer node evaluations;
 wall-time ratio was 0.935. This is a tiny synthetic Python/PyTorch smoke
 measurement, not evidence of a large-scale or hardware speedup.
+
+
+## Wider feature-cell selection baseline
+
+A second synthetic run used a 2 x 2 base lattice plus one 1 x 1 parent
+(5 nodes), width 128, eight 16-wide input cells, four experts, top-2 routing,
+rank 4 and a 50% active-cell budget. Nonlinear expert-cell gates were disabled
+for this baseline.
+
+| Selector | Relative L2 error vs full-cell event | Estimated numeric MAC ratio vs full-cell |
+|---|---:|---:|
+| Interaction sketch | 0.1753 | 0.4842 |
+| Weight-energy | 0.0945 | 0.4618 |
+
+Both runs and their full-cell references converged. The interaction selector
+did more sketch work and had a larger error. The weight-energy selector was
+cheaper here but still lost about 9.45% relative output norm. Both cut the
+estimated projection/controller MAC budget to roughly half, but neither is
+yet accurate enough to be accepted for an inference-quality path.
+
+This is a small random synthetic recurrent fabric, not an OLMoE checkpoint or
+language-model accuracy test. The results suggest sweeping higher active
+fractions and using calibration-informed residuals before choosing a default.
+They also show why counting skipped feature cells alone is not sufficient:
+the interaction selector's sketch work must be charged against saved
+projections.
 
 ## How previous research maps into this design
 
