@@ -277,3 +277,100 @@ This separates the high-reuse input transform from the sparse expert-specific
 contraction. For autoregressive decode, the sequence tile may be one token;
 for prefill, it may be a larger block of tokens. Scheduling and cache policy
 should differ between those operating modes.
+
+
+## 10. Sparse residual field: an accuracy/traffic control
+
+A full INT4 residual restores nearly all of the information lost by a low-rank
+base, but it also asks the compute unit to perform a near-dense correction.
+That can erase much of the theoretical MAC reduction. The next change is to
+treat the residual as a sparse multidimensional field:
+
+    R_sparse[e, r, c] -> packed INT4 tile + scale metadata
+
+Each residual block is identified by three lattice coordinates:
+expert, output cell, and input cell. The selector ranks residual tiles by
+Frobenius energy and retains only the highest-energy fraction. A selected
+expert visits only its stored residual coordinates; absent blocks contribute
+zero correction.
+
+Each stored tile includes:
+
+- a compact int16 triplet (expert, output cell, input cell);
+- one packed signed-INT4 tile;
+- one FP16 scale per output row.
+
+The current representation is an explicit sparse block list rather than a
+dense bitmap. This avoids paying one metadata entry for every empty tile and
+allows the execution engine to gather only active correction blocks. A future
+GPU kernel should sort/group this list by expert and output cell, coalesce
+input-cell loads, and fuse the correction accumulation with the lattice base
+path.
+
+### Adaptive selector
+
+The residual selector evaluates several keep fractions and chooses the
+smallest representation that meets both a maximum reconstruction-error
+target and a minimum improvement over plain INT4:
+
+1. **Base only** when the shared lattice already meets the requested error.
+2. **Base + sparse INT4 residual** when a subset of residual tiles reaches the
+   error target within the storage budget.
+3. **Plain INT4 fallback** when the bank is unstructured or no sparse residual
+   meets the target.
+
+The fallback is important. Sparse lattice correction must not be forced onto
+a layer whose residual is diffuse across almost every tile.
+
+### CPU mechanism test
+
+On the same deliberately structured 8-expert synthetic bank used by the prior
+5D experiment (each expert 128 × 256, tile 32 × 64, rank 4), a 4% weight
+relative-L2 target selected 64 of 128 residual tiles:
+
+| Representation | Relative L2 error | Storage |
+|---|---:|---:|
+| Shared lattice base only | 0.05592 | 7,168 B |
+| Lattice + full INT4 residual | 0.00602 | 146,432 B |
+| Lattice + 50% sparse INT4 residual | 0.03928 | 77,184 B |
+| Plain INT4 bank | 0.10413 | 139,264 B |
+
+The sparse representation uses about 6.79× less storage than dense FP16,
+compared with about 3.58× for the full-residual hybrid. It stores half as
+many residual tiles as the full residual and reduces weight-space error by
+about 62% relative to plain INT4. The full residual is more accurate; this
+design deliberately trades some accuracy for fewer correction tiles.
+
+The CPU reference also exercised per-token top-k routing and sequence-shaped
+inputs. Output relative-L2 error on deterministic random test tokens was
+around 3–5% for this configuration, depending on the selected activations.
+That is consistent with, but not identical to, the weight reconstruction
+metric.
+
+The random/unstructured control selected plain INT4 fallback instead of
+retaining a lattice plus a dense residual. This is the intended adaptive
+behaviour.
+
+### What is not yet proven
+
+- The synthetic bank has deliberately shared structure. The numbers do not
+  show that trained OLMoE experts have the same residual distribution.
+- Residual blocks are selected by weight-space energy, not yet by their
+  contribution to actual model activations. A lower weight error need not
+  produce a proportional change in token/logit error.
+- The CPU block-loop is a correctness reference, not a performance kernel.
+- Sparse gather indirection may cost more than it saves unless active blocks
+  are laid out for coalesced memory transactions and fused into the base path.
+
+### Next improvement: activation-aware residual importance
+
+With representative hidden states X_c for input cell c, score residual block
+R[e,r,c] by expected output correction energy:
+
+    score[e,r,c] = mean_x ||R[e,r,c] × x_c||_2^2
+
+This is a more meaningful ranking for inference than the raw weight norm. It
+allows the same byte budget to preserve blocks that affect real activations,
+rather than blocks that merely have large coefficients. The next calibration
+pass should compare weight-energy ranking against activation-energy ranking,
+then measure expert output and logit error on real model activations.
