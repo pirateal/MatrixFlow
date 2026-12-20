@@ -254,3 +254,27 @@ A base-only MAC count suggests 78.77x fewer multiply-accumulates for top-8
 routing at the selected tile/rank sizes. This is only a theoretical count:
 any dense residual correction must be added, and could erase most compute
 savings. Real checkpoint and activation tests are the next gate.
+
+
+### Per-token routing and real expert-bank analysis
+
+The offline 5D reference now accepts both a single shared top-k list and a
+different top-k expert list for every token in the batch. The tests cover
+base-only, lattice-plus-residual and plain-INT4 fallback routing.
+
+The real-checkpoint analyzer is now available:
+
+    python -m pip install safetensors huggingface_hub
+    python experiments/moe_expert_v1/analyze_olmoe_expert_bank.py --layer 0 --projection gate_proj
+
+It loads all selected experts for one projection from the checkpoint index,
+fetches only the safetensors shards containing those tensors, and measures
+shared-basis reconstruction plus the selected adaptive storage mode. Run
+gate_proj, up_proj and down_proj separately to keep peak host memory lower.
+The default is all 64 experts; --experts can select a smaller prefix for a
+quick preliminary run.
+
+This first real-bank analysis reports weight-space structure only. It does not
+measure router-selected activations or language-model perplexity. A good
+weight reconstruction score is a necessary diagnostic, not sufficient proof
+of inference quality.
