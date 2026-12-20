@@ -52,7 +52,7 @@ class MultiscaleFeedbackLattice:
         for _ in range(1, levels):
             prev = self.level_shapes[-1]
             nxt = tuple((n + 1) // 2 for n in prev)
-            if nxt == prev or math.prod(nxt) == 1:
+            if nxt == prev:
                 break
             self.level_shapes.append(nxt)
 
