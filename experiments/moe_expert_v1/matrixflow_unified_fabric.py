@@ -45,6 +45,10 @@ class UnifiedRunResult:
     exact_message_macs: int
     sketch_message_macs: int
     cell_gate_evaluations: int
+    edge_messages_processed: int
+    state_payload_bytes_read: int
+    state_payload_bytes_written: int
+    controller_macs: int
     schedule: str
 
 
@@ -216,6 +220,10 @@ class MatrixFlowUnifiedFabric:
         self.exact_message_macs = 0
         self.sketch_message_macs = 0
         self.cell_gate_evaluations = 0
+        self.edge_messages_processed = 0
+        self.state_payload_bytes_read = 0
+        self.state_payload_bytes_written = 0
+        self.controller_macs = 0
         if arithmetic != "gf16" and cell_selector != "all" and active_fraction < 1.0:
             self._prepare_cell_metadata(seed)
         else:
@@ -367,6 +375,8 @@ class MatrixFlowUnifiedFabric:
 
     def _numeric_update(self, node: int, states: torch.Tensor):
         old = states[node]
+        self.controller_macs += self.width * self.experts
+        self.controller_macs += (len(self.incoming[node]) + 1) * self.width * self.width
         expert_ids, route_weights = self._route_numeric(old)
         aggregate = self.drive[node] + self.bias[node]
         gate_input = old @ self.gate_transforms[3].transpose(0, 1)
@@ -413,6 +423,15 @@ class MatrixFlowUnifiedFabric:
             levels.append(tensor)
         return tuple(levels)
 
+    def _account_node_update(self, node: int) -> None:
+        """Count logical state-vector payloads, not measured DRAM traffic."""
+        element_bytes = self.state.element_size()
+        vector_bytes = self.width * element_bytes
+        incoming_count = len(self.incoming[node])
+        self.edge_messages_processed += incoming_count
+        self.state_payload_bytes_read += (incoming_count + 1) * vector_bytes
+        self.state_payload_bytes_written += vector_bytes
+
     def run(self, seed_nodes: list[int] | None = None, max_events: int = 200_000):
         if max_events < 1:
             raise ValueError("max_events must be positive")
@@ -435,11 +454,16 @@ class MatrixFlowUnifiedFabric:
         self.cells_executed = self.cells_skipped = 0
         self.exact_message_macs = self.sketch_message_macs = 0
         self.cell_gate_evaluations = 0
+        self.edge_messages_processed = 0
+        self.state_payload_bytes_read = 0
+        self.state_payload_bytes_written = 0
+        self.controller_macs = 0
 
         while queue and events < max_events:
             node = queue.popleft()
             queued[node] = False
             events += 1
+            self._account_node_update(node)
             updated, selected = self._update(node, self.state)
             old = self.state[node].clone()
             if self.arithmetic == "gf16":
@@ -465,7 +489,9 @@ class MatrixFlowUnifiedFabric:
             not pending, pending, max_delta, tuple(self.expert_uses),
             self.cells_executed, self.cells_skipped,
             self.exact_message_macs, self.sketch_message_macs,
-            self.cell_gate_evaluations, "event"
+            self.cell_gate_evaluations, self.edge_messages_processed,
+            self.state_payload_bytes_read, self.state_payload_bytes_written,
+            self.controller_macs, "event"
         )
 
     def run_synchronous(self, max_sweeps: int = 1000):
@@ -478,6 +504,10 @@ class MatrixFlowUnifiedFabric:
         self.cells_executed = self.cells_skipped = 0
         self.exact_message_macs = self.sketch_message_macs = 0
         self.cell_gate_evaluations = 0
+        self.edge_messages_processed = 0
+        self.state_payload_bytes_read = 0
+        self.state_payload_bytes_written = 0
+        self.controller_macs = 0
         converged = False
         for _ in range(max_sweeps):
             previous = self.state.clone()
@@ -485,6 +515,7 @@ class MatrixFlowUnifiedFabric:
             sweep_delta = 0.0
             sweep_changed = 0
             for node in range(self.node_count):
+                self._account_node_update(node)
                 updated, selected = self._update(node, previous)
                 if self.arithmetic == "gf16":
                     delta = float((updated != previous[node]).sum())
@@ -511,7 +542,9 @@ class MatrixFlowUnifiedFabric:
             converged, not converged, max_delta, tuple(self.expert_uses),
             self.cells_executed, self.cells_skipped,
             self.exact_message_macs, self.sketch_message_macs,
-            self.cell_gate_evaluations, "synchronous"
+            self.cell_gate_evaluations, self.edge_messages_processed,
+            self.state_payload_bytes_read, self.state_payload_bytes_written,
+            self.controller_macs, "synchronous"
         )
 
     def topology_summary(self):
