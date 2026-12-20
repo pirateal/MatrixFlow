@@ -6,6 +6,7 @@ from matrixflow_int4 import (
     dequantize,
     pack_signed_int4,
     packed_int4_linear,
+    packed_int4_linear_groupwise,
     unpack_group,
 )
 
