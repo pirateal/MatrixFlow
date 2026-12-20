@@ -17,6 +17,7 @@ import math
 from typing import Any
 
 import torch
+import torch.nn.functional as F
 
 try:
     from matrixflow_int4 import pack_signed_int4, unpack_group
@@ -43,6 +44,7 @@ class UnifiedRunResult:
     cells_skipped: int
     exact_message_macs: int
     sketch_message_macs: int
+    cell_gate_evaluations: int
     schedule: str
 
 
@@ -65,6 +67,7 @@ class MatrixFlowUnifiedFabric:
         symbol_lut: torch.Tensor | None = None, tile_in: int = 2,
         cell_selector: str = "all", active_fraction: float = 1.0,
         sketch_dim: int = 4, sketch_residual_correction: bool = True,
+        nonlinear_cell_gates: bool = True,
     ):
         if len(shape) < 2 or any(int(n) < 2 for n in shape):
             raise ValueError("shape must have at least two dimensions, each >= 2")
@@ -101,6 +104,7 @@ class MatrixFlowUnifiedFabric:
         self.cell_selector, self.active_fraction = cell_selector, float(active_fraction)
         self.sketch_dim = min(int(sketch_dim), width)
         self.sketch_residual_correction = bool(sketch_residual_correction)
+        self.nonlinear_cell_gates = bool(nonlinear_cell_gates) and arithmetic != "gf16"
 
         # Pyramid includes the single-node root whenever levels request it.
         self.level_shapes = [self.base_shape]
@@ -172,6 +176,8 @@ class MatrixFlowUnifiedFabric:
             self.expert_right = torch.randn(experts, 4, rank, width, generator=gen) * (0.06 / math.sqrt(width))
             self.router = torch.randn(width, experts, generator=gen) * (0.1 / math.sqrt(width))
             self.expert_bias = torch.randn(experts, 4, width, generator=gen) * 0.002
+            self.cell_gate_slope = torch.ones(experts, 4, self.cell_count, rank)
+            self.cell_gate_bias = torch.zeros(experts, 4, self.cell_count, rank)
             self.bias = torch.randn(self.node_count, width, generator=gen) * 0.005
             self.drive = torch.zeros(self.node_count, width, dtype=torch.float32)
             self.state = torch.zeros_like(self.drive)
@@ -203,11 +209,13 @@ class MatrixFlowUnifiedFabric:
             self.shared_transforms = self.packed_shared = None
             self.gate_transforms = self.expert_left = self.expert_right = None
             self.router = self.expert_bias = None
+            self.cell_gate_slope = self.cell_gate_bias = None
 
         self.cells_executed = 0
         self.cells_skipped = 0
         self.exact_message_macs = 0
         self.sketch_message_macs = 0
+        self.cell_gate_evaluations = 0
         if arithmetic != "gf16" and cell_selector != "all" and active_fraction < 1.0:
             self._prepare_cell_metadata(seed)
         else:
@@ -215,7 +223,7 @@ class MatrixFlowUnifiedFabric:
             self.shared_cell_energy = None
             self.expert_cell_energy = None
             self.sketch_shared = None
-            self.sketch_expert = None
+            self.sketch_expert_left = None
 
     def _decode_shared_cell(self, relation: int, cell: int) -> torch.Tensor:
         start = cell * self.tile_in
@@ -238,7 +246,9 @@ class MatrixFlowUnifiedFabric:
         self.shared_cell_energy = torch.zeros(4, self.cell_count)
         self.expert_cell_energy = torch.zeros(self.experts, 4, self.cell_count)
         self.sketch_shared = torch.zeros(4, self.cell_count, self.sketch_dim, self.tile_in)
-        self.sketch_expert = torch.zeros(self.experts, 4, self.cell_count, self.sketch_dim, self.tile_in)
+        self.sketch_expert_left = torch.einsum(
+            "rsw,erwk->ersk", self.sketch_projection, self.expert_left
+        )
         for relation in range(4):
             projection = self.sketch_projection[relation]
             for cell in range(self.cell_count):
@@ -250,7 +260,6 @@ class MatrixFlowUnifiedFabric:
                 for expert in range(self.experts):
                     expert_block = self.expert_left[expert, relation] @ self.expert_right[expert, relation, :, start:end]
                     self.expert_cell_energy[expert, relation, cell] = expert_block.square().sum()
-                    self.sketch_expert[expert, relation, cell] = projection @ expert_block
 
     def _select_cells(self, source, relation, expert_ids, route_weights):
         if self.cell_selector == "all" or self.active_fraction >= 1.0:
@@ -275,7 +284,13 @@ class MatrixFlowUnifiedFabric:
         for cell, chunk in enumerate(chunks):
             z = self.sketch_shared[relation, cell] @ chunk
             for expert, route_weight in zip(expert_ids.tolist(), route_weights):
-                z = z + route_weight * (self.sketch_expert[expert, relation, cell] @ chunk)
+                latent = self.expert_right[expert, relation, :, cell * self.tile_in:(cell + 1) * self.tile_in] @ chunk
+                if self.nonlinear_cell_gates:
+                    latent = F.silu(latent) * torch.sigmoid(
+                        latent * self.cell_gate_slope[expert, relation, cell]
+                        + self.cell_gate_bias[expert, relation, cell]
+                    )
+                z = z + route_weight * (self.sketch_expert_left[expert, relation] @ latent)
             sketches.append(z)
         residual = torch.stack(sketches).sum(dim=0)
         remaining = set(range(self.cell_count))
@@ -333,6 +348,12 @@ class MatrixFlowUnifiedFabric:
             message = message + self._decode_shared_cell(relation, cell) @ chunk
             for expert, route_weight in zip(expert_ids.tolist(), route_weights):
                 latent = self.expert_right[expert, relation, :, start:end] @ chunk
+                if self.nonlinear_cell_gates:
+                    latent = F.silu(latent) * torch.sigmoid(
+                        latent * self.cell_gate_slope[expert, relation, cell]
+                        + self.cell_gate_bias[expert, relation, cell]
+                    )
+                    self.cell_gate_evaluations += latent.numel()
                 message = message + route_weight * (self.expert_left[expert, relation] @ latent)
         if sketch_residual is not None and self.sketch_residual_correction:
             message = message + self.sketch_projection[relation].transpose(0, 1) @ sketch_residual
@@ -409,6 +430,7 @@ class MatrixFlowUnifiedFabric:
         self.expert_uses = [0] * self.experts
         self.cells_executed = self.cells_skipped = 0
         self.exact_message_macs = self.sketch_message_macs = 0
+        self.cell_gate_evaluations = 0
 
         while queue and events < max_events:
             node = queue.popleft()
@@ -438,7 +460,8 @@ class MatrixFlowUnifiedFabric:
             self._level_tensors(self.state), events, updates, changed, high_water,
             not pending, pending, max_delta, tuple(self.expert_uses),
             self.cells_executed, self.cells_skipped,
-            self.exact_message_macs, self.sketch_message_macs, "event"
+            self.exact_message_macs, self.sketch_message_macs,
+            self.cell_gate_evaluations, "event"
         )
 
     def run_synchronous(self, max_sweeps: int = 1000):
@@ -450,6 +473,7 @@ class MatrixFlowUnifiedFabric:
         self.expert_uses = [0] * self.experts
         self.cells_executed = self.cells_skipped = 0
         self.exact_message_macs = self.sketch_message_macs = 0
+        self.cell_gate_evaluations = 0
         converged = False
         for _ in range(max_sweeps):
             previous = self.state.clone()
@@ -482,7 +506,8 @@ class MatrixFlowUnifiedFabric:
             self._level_tensors(self.state), sweeps, updates, changed, self.node_count,
             converged, not converged, max_delta, tuple(self.expert_uses),
             self.cells_executed, self.cells_skipped,
-            self.exact_message_macs, self.sketch_message_macs, "synchronous"
+            self.exact_message_macs, self.sketch_message_macs,
+            self.cell_gate_evaluations, "synchronous"
         )
 
     def topology_summary(self):
@@ -501,6 +526,8 @@ class MatrixFlowUnifiedFabric:
                 + self.expert_right.numel() * self.expert_right.element_size()
                 + self.expert_bias.numel() * self.expert_bias.element_size()
                 + self.router.numel() * self.router.element_size()
+                + self.cell_gate_slope.numel() * self.cell_gate_slope.element_size()
+                + self.cell_gate_bias.numel() * self.cell_gate_bias.element_size()
             )
             if self.packed_shared is not None:
                 shared_bytes = sum(w.storage_nbytes for w in self.packed_shared)
@@ -511,7 +538,7 @@ class MatrixFlowUnifiedFabric:
             transform_bytes = gate_bytes + expert_bytes + shared_bytes
             parameter_count = shared_count + self.gate_transforms.numel() + self.expert_left.numel() + self.expert_right.numel() + self.expert_bias.numel() + self.router.numel()
             selector_tensors = (self.sketch_projection, self.shared_cell_energy,
-                                self.expert_cell_energy, self.sketch_shared, self.sketch_expert)
+                                self.expert_cell_energy, self.sketch_shared, self.sketch_expert_left)
             selector_metadata_bytes = (
                 sum(t.numel() * t.element_size() for t in selector_tensors)
                 if self.sketch_projection is not None else 0
@@ -530,6 +557,7 @@ class MatrixFlowUnifiedFabric:
             "cell_selector": self.cell_selector,
             "active_fraction": self.active_fraction,
             "sketch_residual_correction": self.sketch_residual_correction,
+            "nonlinear_cell_gates": self.nonlinear_cell_gates,
             "cells_per_message": 0 if self.arithmetic == "gf16" else self.cell_count,
             "state_values": self.state.numel(),
             "state_bytes": self.state.numel() * self.state.element_size(),
