@@ -67,7 +67,7 @@ class MatrixFlowUnifiedFabric:
         symbol_lut: torch.Tensor | None = None, tile_in: int = 2,
         cell_selector: str = "all", active_fraction: float = 1.0,
         sketch_dim: int = 4, sketch_residual_correction: bool = True,
-        nonlinear_cell_gates: bool = True,
+        nonlinear_cell_gates: bool = False,
     ):
         if len(shape) < 2 or any(int(n) < 2 for n in shape):
             raise ValueError("shape must have at least two dimensions, each >= 2")
