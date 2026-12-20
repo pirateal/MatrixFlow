@@ -99,6 +99,22 @@ The first implementation should use small tiles (for example 8 x 8 subtiles)
 to validate data reuse and event fan-out before scaling to the 32 x 32
 boundary.
 
+
+### Per-expert feature-cell gate
+
+The expert correction path may include a local nonlinear gate before the
+low-rank result is expanded into the node output vector:
+
+    latent = expert_right[e, relation, cell] * input_cell
+    gated_latent = SiLU(latent) * sigmoid(latent * slope[e,relation,cell] + bias[e,relation,cell])
+    expert_correction = expert_left[e,relation] * gated_latent
+
+This brings the per-cell gated neural-MoE operation into the same tile update
+that performs feature-cell selection, expert routing and recurrent feedback.
+A selector sketch must model the gated latent, not approximate it using a
+purely linear expert matrix. The weight-energy selector remains an explicitly
+approximate proxy.
+
 ### Memory hierarchy
 
 1. **Cell state store:** current and next state vectors for active local cells.
