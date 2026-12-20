@@ -50,7 +50,7 @@ def main():
     p.add_argument("--top-k", type=int, default=2)
     p.add_argument("--rank", type=int, default=2)
     p.add_argument("--tile-in", type=int, default=2)
-    p.add_argument("--cell-selector", choices=("all", "weight", "interaction"), default="all")
+    p.add_argument("--cell-selector", choices=("all", "weight", "column_energy", "interaction"), default="all")
     p.add_argument("--active-fraction", type=float, default=1.0)
     p.add_argument("--sketch-dim", type=int, default=4)
     p.add_argument("--no-sketch-residual-correction", dest="sketch_residual_correction", action="store_false")
@@ -102,6 +102,7 @@ def main():
             "active_event_vs_full_cell_max_abs_error": float(reference_delta.abs().max()),
             "exact_message_macs": reference_result.exact_message_macs,
             "sketch_message_macs": reference_result.sketch_message_macs,
+            "selector_score_macs": reference_result.selector_score_macs,
             "cell_gate_evaluations": reference_result.cell_gate_evaluations,
             "controller_macs": reference_result.controller_macs,
         }
@@ -126,10 +127,11 @@ def main():
             "cells_skipped": event_result.cells_skipped,
             "exact_message_macs": event_result.exact_message_macs,
             "sketch_message_macs": event_result.sketch_message_macs,
+            "selector_score_macs": event_result.selector_score_macs,
             "cell_gate_evaluations": event_result.cell_gate_evaluations,
             "estimated_total_message_macs": event_result.exact_message_macs + event_result.sketch_message_macs,
             "controller_macs": event_result.controller_macs,
-            "estimated_total_numeric_macs": event_result.exact_message_macs + event_result.sketch_message_macs + event_result.controller_macs,
+            "estimated_total_numeric_macs": event_result.exact_message_macs + event_result.sketch_message_macs + event_result.selector_score_macs + event_result.controller_macs,
             "edge_messages_processed": event_result.edge_messages_processed,
             "state_payload_bytes_read": event_result.state_payload_bytes_read,
             "state_payload_bytes_written": event_result.state_payload_bytes_written,
@@ -145,10 +147,11 @@ def main():
             "cells_skipped": sync_result.cells_skipped,
             "exact_message_macs": sync_result.exact_message_macs,
             "sketch_message_macs": sync_result.sketch_message_macs,
+            "selector_score_macs": sync_result.selector_score_macs,
             "cell_gate_evaluations": sync_result.cell_gate_evaluations,
             "estimated_total_message_macs": sync_result.exact_message_macs + sync_result.sketch_message_macs,
             "controller_macs": sync_result.controller_macs,
-            "estimated_total_numeric_macs": sync_result.exact_message_macs + sync_result.sketch_message_macs + sync_result.controller_macs,
+            "estimated_total_numeric_macs": sync_result.exact_message_macs + sync_result.sketch_message_macs + sync_result.selector_score_macs + sync_result.controller_macs,
             "edge_messages_processed": sync_result.edge_messages_processed,
             "state_payload_bytes_read": sync_result.state_payload_bytes_read,
             "state_payload_bytes_written": sync_result.state_payload_bytes_written,
@@ -176,12 +179,12 @@ def main():
                 if reference_result is not None else None
             ),
             "event_to_full_cell_numeric_mac_ratio": (
-                (event_result.exact_message_macs + event_result.sketch_message_macs + event_result.controller_macs)
+                (event_result.exact_message_macs + event_result.sketch_message_macs + event_result.selector_score_macs + event_result.controller_macs)
                 / max(reference_result.exact_message_macs + reference_result.controller_macs, 1)
                 if reference_result is not None else None
             ),
             "synchronous_to_full_cell_numeric_mac_ratio": (
-                (sync_result.exact_message_macs + sync_result.sketch_message_macs + sync_result.controller_macs)
+                (sync_result.exact_message_macs + sync_result.sketch_message_macs + sync_result.selector_score_macs + sync_result.controller_macs)
                 / max(reference_result.exact_message_macs + reference_result.controller_macs, 1)
                 if reference_result is not None else None
             ),
