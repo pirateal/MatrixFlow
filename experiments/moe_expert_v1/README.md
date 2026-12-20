@@ -198,3 +198,11 @@ synthetic benchmark is not a measurement of pretrained OLMoE weights. The
 unfused CPU reference is not faster than dense BLAS. The next decisive step is
 to run the optional real-checkpoint CPU test, collect representative hidden
 states, then build a fused GPU contraction kernel.
+
+
+The new trainable nonlinear layer also has a teacher/student optimisation demo:
+
+    python experiments/moe_expert_v1/train_tensor_lattice_demo.py --steps 300 --samples 256
+
+A CPU run reduced the toy teacher/student MSE from about 0.1536 to 0.000142
+in 300 steps. This checks trainability only; it is not an LLM quality test.
