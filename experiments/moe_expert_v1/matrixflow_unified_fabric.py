@@ -103,7 +103,7 @@ class MatrixFlowUnifiedFabric:
         self.tile_in, self.cell_count = int(tile_in), width // int(tile_in)
         self.cell_selector, self.active_fraction = cell_selector, float(active_fraction)
         self.sketch_dim = min(int(sketch_dim), width)
-        self.sketch_residual_correction = bool(sketch_residual_correction)
+        self.sketch_residual_correction = bool(sketch_residual_correction) and arithmetic != "gf16"
         self.nonlinear_cell_gates = bool(nonlinear_cell_gates) and arithmetic != "gf16"
 
         # Pyramid includes the single-node root whenever levels request it.
@@ -286,6 +286,7 @@ class MatrixFlowUnifiedFabric:
             for expert, route_weight in zip(expert_ids.tolist(), route_weights):
                 latent = self.expert_right[expert, relation, :, cell * self.tile_in:(cell + 1) * self.tile_in] @ chunk
                 if self.nonlinear_cell_gates:
+                    self.cell_gate_evaluations += latent.numel()
                     latent = F.silu(latent) * torch.sigmoid(
                         latent * self.cell_gate_slope[expert, relation, cell]
                         + self.cell_gate_bias[expert, relation, cell]
@@ -300,7 +301,10 @@ class MatrixFlowUnifiedFabric:
             selected.append(best)
             residual = residual - sketches[best]
             remaining.remove(best)
-        sketch_macs = self.cell_count * self.sketch_dim * self.tile_in * (1 + len(expert_ids))
+        sketch_macs = self.cell_count * self.sketch_dim * self.tile_in
+        sketch_macs += self.cell_count * len(expert_ids) * (
+            self.rank * self.tile_in + self.sketch_dim * self.rank
+        )
         # Include greedy candidate scoring, residual updates, and P.T @ residual.
         sketch_macs += self.sketch_dim * sum(self.cell_count - i for i in range(keep))
         if self.sketch_residual_correction:
@@ -536,7 +540,11 @@ class MatrixFlowUnifiedFabric:
                 shared_bytes = self.shared_transforms.numel() * self.shared_transforms.element_size()
                 shared_count = self.shared_transforms.numel()
             transform_bytes = gate_bytes + expert_bytes + shared_bytes
-            parameter_count = shared_count + self.gate_transforms.numel() + self.expert_left.numel() + self.expert_right.numel() + self.expert_bias.numel() + self.router.numel()
+            parameter_count = (
+                shared_count + self.gate_transforms.numel() + self.expert_left.numel()
+                + self.expert_right.numel() + self.expert_bias.numel() + self.router.numel()
+                + self.cell_gate_slope.numel() + self.cell_gate_bias.numel()
+            )
             selector_tensors = (self.sketch_projection, self.shared_cell_energy,
                                 self.expert_cell_energy, self.sketch_shared, self.sketch_expert_left)
             selector_metadata_bytes = (
