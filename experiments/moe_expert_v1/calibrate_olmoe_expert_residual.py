@@ -149,8 +149,8 @@ def main():
 
     if args.layer < 0 or args.experts < 1 or args.threads < 1:
         p.error("layer must be non-negative; experts and threads must be positive")
-    if args.tile_in % 2 or args.tile_in % args.group_size:
-        p.error("--tile-in and --group-size must be positive even divisors of input width")
+    if args.tile_in <= 0 or args.tile_in % 2:
+        p.error("--tile-in must be a positive even integer")
     if args.group_size <= 0 or args.group_size % 2:
         p.error("--group-size must be a positive even integer")
     torch.set_num_threads(args.threads)
