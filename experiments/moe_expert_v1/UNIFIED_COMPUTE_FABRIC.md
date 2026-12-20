@@ -134,6 +134,11 @@ onto the sketch subspace.
 The weight-energy selector remains a static linear-energy proxy; it does not
 fully model the nonlinear gate. It may rank cells imperfectly. The benchmark
 reports gate evaluations separately from multiply-accumulate estimates.
+
+Nonlinear cell gates are opt-in (nonlinear_cell_gates=True). With random
+untrained gate parameters they can change the recurrent system's stability;
+keep them disabled for the stable baseline, then train/calibrate the gate
+parameters and test bounded convergence before enabling them in a workload.
 ### Scheduling
 
 The event scheduler evaluates seeded nodes, then schedules downstream nodes
