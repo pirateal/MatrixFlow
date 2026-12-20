@@ -197,7 +197,7 @@ A second synthetic run used a 2 x 2 base lattice plus one 1 x 1 parent
 rank 4 and a 50% active-cell budget. Nonlinear expert-cell gates were disabled
 for this baseline.
 
-| Selector | Relative L2 error vs full-cell event | Estimated numeric MAC ratio vs full-cell |
+| Selector | Relative L2 error vs full-cell event | Estimated message-MAC ratio vs full-cell (controller excluded) |
 |---|---:|---:|
 | Interaction sketch | 0.1753 | 0.4842 |
 | Weight-energy | 0.0945 | 0.4618 |
