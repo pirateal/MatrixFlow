@@ -242,6 +242,9 @@ class MatrixFlowCrossLatticeMoEBlock(nn.Module):
         nonlinear_cells: bool = False,
     ):
         super().__init__()
+        self.num_experts = num_experts
+        self.hidden_size = hidden_size
+        self.intermediate_size = intermediate_size
         self.gate_proj = MatrixFlowCrossLatticeMoEBank(
             num_experts, hidden_size, intermediate_size,
             tile_in, tile_out, rank, rank, nonlinear_cells,
