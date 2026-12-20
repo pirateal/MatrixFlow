@@ -41,6 +41,7 @@ jobs:
           python -m py_compile experiments/moe_expert_v1/matrixflow_moe_lattice.py
           python -m py_compile experiments/moe_expert_v1/matrixflow_neural_moe.py
           python -m py_compile experiments/moe_expert_v1/benchmark_moe_lattice.py
+          python -m py_compile experiments/moe_expert_v1/analyze_olmoe_expert_bank.py
       - name: Run CPU unit tests
         working-directory: experiments/moe_expert_v1
         run: |
@@ -59,6 +60,9 @@ jobs:
       - name: Run 5D cross-expert lattice CPU benchmark
         run: |
           python experiments/moe_expert_v1/benchmark_moe_lattice.py --threads 2 --warmup 0 --iterations 1
+      - name: Check real expert-bank analysis CLI imports
+        run: |
+          python experiments/moe_expert_v1/analyze_olmoe_expert_bank.py --help
       - name: Check CUDA benchmark CLI imports
         run: |
           python experiments/moe_expert_v1/benchmark_cuda_gemv.py --help
