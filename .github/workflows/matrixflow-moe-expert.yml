@@ -38,11 +38,15 @@ jobs:
           python -m py_compile experiments/moe_expert_v1/benchmark_cuda_gemv.py
           python -m py_compile experiments/moe_expert_v1/benchmark_tensor_lattice.py
           python -m py_compile experiments/moe_expert_v1/train_tensor_lattice_demo.py
+          python -m py_compile experiments/moe_expert_v1/matrixflow_moe_lattice.py
+          python -m py_compile experiments/moe_expert_v1/matrixflow_neural_moe.py
+          python -m py_compile experiments/moe_expert_v1/benchmark_moe_lattice.py
       - name: Run CPU unit tests
         working-directory: experiments/moe_expert_v1
         run: |
           python -m unittest -v test_matrixflow_int4.py test_matrixflow_int4_cuda.py
           python -m unittest -v test_matrixflow_tensor_lattice.py test_matrixflow_neural_lattice.py
+          python -m unittest -v test_matrixflow_moe_lattice.py test_matrixflow_neural_moe.py
       - name: Run CPU expert smoke test
         run: |
           python experiments/moe_expert_v1/run_olmoe_expert.py --smoke --device cpu --iterations 2
@@ -52,6 +56,9 @@ jobs:
       - name: Run nonlinear lattice teacher-student training demo
         run: |
           python experiments/moe_expert_v1/train_tensor_lattice_demo.py --steps 80 --samples 128 --threads 2
+      - name: Run 5D cross-expert lattice CPU benchmark
+        run: |
+          python experiments/moe_expert_v1/benchmark_moe_lattice.py --threads 2 --warmup 0 --iterations 1
       - name: Check CUDA benchmark CLI imports
         run: |
           python experiments/moe_expert_v1/benchmark_cuda_gemv.py --help
