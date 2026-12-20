@@ -103,6 +103,7 @@ def main():
             "exact_message_macs": reference_result.exact_message_macs,
             "sketch_message_macs": reference_result.sketch_message_macs,
             "cell_gate_evaluations": reference_result.cell_gate_evaluations,
+            "controller_macs": reference_result.controller_macs,
         }
 
     event_state = flatten_states(event_result)
@@ -127,6 +128,11 @@ def main():
             "sketch_message_macs": event_result.sketch_message_macs,
             "cell_gate_evaluations": event_result.cell_gate_evaluations,
             "estimated_total_message_macs": event_result.exact_message_macs + event_result.sketch_message_macs,
+            "controller_macs": event_result.controller_macs,
+            "estimated_total_numeric_macs": event_result.exact_message_macs + event_result.sketch_message_macs + event_result.controller_macs,
+            "edge_messages_processed": event_result.edge_messages_processed,
+            "state_payload_bytes_read": event_result.state_payload_bytes_read,
+            "state_payload_bytes_written": event_result.state_payload_bytes_written,
         },
         "synchronous": {
             "node_updates": sync_result.node_updates,
@@ -141,6 +147,11 @@ def main():
             "sketch_message_macs": sync_result.sketch_message_macs,
             "cell_gate_evaluations": sync_result.cell_gate_evaluations,
             "estimated_total_message_macs": sync_result.exact_message_macs + sync_result.sketch_message_macs,
+            "controller_macs": sync_result.controller_macs,
+            "estimated_total_numeric_macs": sync_result.exact_message_macs + sync_result.sketch_message_macs + sync_result.controller_macs,
+            "edge_messages_processed": sync_result.edge_messages_processed,
+            "state_payload_bytes_read": sync_result.state_payload_bytes_read,
+            "state_payload_bytes_written": sync_result.state_payload_bytes_written,
         },
         "full_cell_reference": full_cell_reference,
         "comparison": {
@@ -162,6 +173,16 @@ def main():
             "synchronous_to_full_cell_message_mac_ratio": (
                 (sync_result.exact_message_macs + sync_result.sketch_message_macs)
                 / max(reference_result.exact_message_macs, 1)
+                if reference_result is not None else None
+            ),
+            "event_to_full_cell_numeric_mac_ratio": (
+                (event_result.exact_message_macs + event_result.sketch_message_macs + event_result.controller_macs)
+                / max(reference_result.exact_message_macs + reference_result.controller_macs, 1)
+                if reference_result is not None else None
+            ),
+            "synchronous_to_full_cell_numeric_mac_ratio": (
+                (sync_result.exact_message_macs + sync_result.sketch_message_macs + sync_result.controller_macs)
+                / max(reference_result.exact_message_macs + reference_result.controller_macs, 1)
                 if reference_result is not None else None
             ),
         },
