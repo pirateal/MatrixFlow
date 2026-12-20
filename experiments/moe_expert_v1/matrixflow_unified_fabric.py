@@ -78,6 +78,8 @@ class MatrixFlowUnifiedFabric:
             raise ValueError("INT4 tile_in must be even")
         if cell_selector not in ("all", "weight", "interaction"):
             raise ValueError("cell_selector must be all, weight or interaction")
+        if arithmetic == "gf16" and cell_selector != "all":
+            raise ValueError("adaptive numeric cell selectors are not applied to GF(16)")
         if not 0.0 < active_fraction <= 1.0 or sketch_dim < 1:
             raise ValueError("active_fraction must be in (0,1] and sketch_dim positive")
         if not 1 <= top_k <= experts:
@@ -446,6 +448,7 @@ class MatrixFlowUnifiedFabric:
         if self.arithmetic == "gf16":
             transform_bytes = self.symbol_transforms.numel() * self.symbol_transforms.element_size()
             parameter_count = self.symbol_transforms.numel()
+            selector_metadata_bytes = 0
         else:
             gate_bytes = self.gate_transforms.numel() * self.gate_transforms.element_size()
             expert_bytes = (
@@ -462,6 +465,9 @@ class MatrixFlowUnifiedFabric:
                 shared_count = self.shared_transforms.numel()
             transform_bytes = gate_bytes + expert_bytes + shared_bytes
             parameter_count = shared_count + self.gate_transforms.numel() + self.expert_left.numel() + self.expert_right.numel() + self.expert_bias.numel() + self.router.numel()
+            selector_tensors = (self.sketch_projection, self.shared_cell_energy,
+                                self.expert_cell_energy, self.sketch_shared, self.sketch_expert)
+            selector_metadata_bytes = sum(t.numel() * t.element_size() for t in selector_tensors)
         return {
             "dimensions": len(self.base_shape), "level_shapes": self.level_shapes,
             "nodes": self.node_count, "directed_edges": self.edge_count,
@@ -477,7 +483,9 @@ class MatrixFlowUnifiedFabric:
             "cells_per_message": 0 if self.arithmetic == "gf16" else self.cell_count,
             "state_values": self.state.numel(),
             "state_bytes": self.state.numel() * self.state.element_size(),
-            "transform_bytes": transform_bytes, "parameter_count": parameter_count,
+            "transform_bytes": transform_bytes,
+            "selector_metadata_bytes": selector_metadata_bytes,
+            "parameter_count": parameter_count,
         }
 
     def packed_symbol_snapshot(self):
