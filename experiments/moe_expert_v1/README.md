@@ -298,9 +298,10 @@ packed signed-INT4 shared weights, and a separate exact GF(16) symbol path with
 reversible packed state snapshots.
 
 The numeric path can execute all input feature cells, select them using
-activation-times-weight energy, or use an interaction-aware output sketch to
-account for reinforcement and cancellation. It reports executed and skipped
-cells separately from node events.
+scalar activation-times-weight energy, use a per-feature column-energy score,
+or use an interaction-aware output sketch to account for reinforcement and
+cancellation. It reports selector work separately from exact cell projections,
+event updates and logical state traffic.
 
 See UNIFIED_COMPUTE_FABRIC.md for algorithm details and
 MATRIXFLOW_NPU_UNIT_BLUEPRINT.md for the proposed compute-tile, memory,
@@ -316,7 +317,7 @@ Compare event-driven updates with synchronous full-node Jacobi sweeps:
 
 Compare interaction-aware feature-cell selection at half budget:
 
-    python benchmark_unified_fabric_schedules.py --shape 4,4,4 --width 8 --levels 3 --tile-in 2 --cell-selector interaction --active-fraction 0.5
+    python benchmark_unified_fabric_schedules.py --shape 4,4,4 --width 8 --levels 3 --tile-in 2 --cell-selector column_energy --active-fraction 0.5
 
 The schedule benchmark reports node evaluations, selected cells,
 estimated message/controller MACs, neighbour messages, logical state-payload
