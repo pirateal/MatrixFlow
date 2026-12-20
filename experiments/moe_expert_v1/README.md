@@ -286,3 +286,32 @@ may be shaped [batch, sequence, hidden], with per-token expert indices shaped
 field and allows every token to select its own experts. The CPU tests cover
 that route through both the decomposed-weight reference and trainable
 gate/up/down MoE block.
+
+
+
+## Unified multidimensional compute fabric
+
+The integration experiment now combines multiscale N-D topology, bidirectional
+fine/coarse feedback, event-triggered recurrent updates, shared numeric relation
+transforms, top-k expert routing with low-rank expert corrections, optional
+packed signed-INT4 shared weights, and a separate exact GF(16) symbol path with
+reversible packed state snapshots.
+
+See UNIFIED_COMPUTE_FABRIC.md for the architecture and arithmetic distinctions.
+
+Run the unified CPU tests from the experiment directory:
+
+    python -m unittest -v test_matrixflow_unified_fabric.py
+
+Compare event-driven updates with synchronous full-node Jacobi sweeps:
+
+    python benchmark_unified_fabric_schedules.py --shape 4,4,4 --width 4 --levels 3
+
+The schedule benchmark reports node evaluations, convergence, final-state
+difference and wall time. Event-driven and synchronous schedules can follow
+different trajectories; work ratios must be interpreted alongside final-state
+error and convergence. The Python reference is not a speed-optimized kernel.
+
+The numeric INT4 path packs the shared relation transforms only; expert
+low-rank corrections, router, gates and node state remain FP32. GF(16) is an
+exact finite-field symbol algebra, not floating-point FP4 or signed INT4.
