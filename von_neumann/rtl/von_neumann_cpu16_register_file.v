@@ -91,21 +91,20 @@ module von_neumann_cpu16_register_file #(
             wire [6:0] read_select_b = decode_register_address(read_address_b);
             wire [6:0] write_select = decode_register_address(write_address);
             genvar plane_bit;
-            genvar register_slot;
             integer rb;
             integer dr;
             integer db;
 
-            // Decode each write address once, then share its seven enables
-            // across all sixteen physical bit planes.
+            // One synchronous vector update per bit plane. The one-hot mask
+            // is decoded once and shared by all sixteen physical planes.
             for (plane_bit = 0; plane_bit < 16; plane_bit = plane_bit + 1) begin : write_planes
-                for (register_slot = 0; register_slot < 7; register_slot = register_slot + 1) begin : write_slots
-                    always @(posedge clk) begin
-                        if (reset)
-                            planes[plane_bit][register_slot] <= 1'b0;
-                        else if (write_enable && write_select[register_slot])
-                            planes[plane_bit][register_slot] <= write_data[plane_bit];
-                    end
+                always @(posedge clk) begin
+                    if (reset)
+                        planes[plane_bit] <= 7'b0000000;
+                    else if (write_enable && (|write_select))
+                        planes[plane_bit] <=
+                            (planes[plane_bit] & ~write_select) |
+                            ({7{write_data[plane_bit]}} & write_select);
                 end
             end
 
