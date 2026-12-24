@@ -1,7 +1,7 @@
 // Pass 22: separate immutable 4D topology from mutable coefficient field.
-#define main pass21_benchmark_main
+#define MATRIXFLOW_PASS21_LIBRARY_ONLY
 #include "fp4_compact_4d_schedule.cpp"
-#undef main
+#undef MATRIXFLOW_PASS21_LIBRARY_ONLY
 
 struct Topology22 {
     int side, n;
