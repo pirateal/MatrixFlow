@@ -73,3 +73,6 @@ A matching 16 x 8-bit RAM pair now compares conventional word storage with eight
 A new six-bit memory address selects one of four 16 x 8-bit banks (64 bytes total). The explicit request interface has `valid`, `write_enable`, `address`, `write_data`, `read_data`, and a zero-wait `ready` signal. Both conventional word storage and MatrixFlow bit-plane storage are tested with the same traffic. See [BANKED_MEMORY_BUS.md](BANKED_MEMORY_BUS.md), [bus RTL](rtl/matrixflow_banked_memory4x16x8.v), and [testbench](rtl/tb_banked_memory_bus4x16x8.v).
 
 This is one single-request channel, not four parallel memory ports: bank selection organizes address space but does not increase bandwidth by itself.
+
+
+The CPU can optionally use the four-bank memory bus with register-indirect LOADR/STORER operations to address all 64 bytes. See [CPU8.md](CPU8.md) and [banked CPU testbench](rtl/tb_matrixflow_cpu8_banked.v).
