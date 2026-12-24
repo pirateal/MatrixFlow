@@ -247,3 +247,29 @@ The next experiment retains the promising Layout 5 8×2 partition but replaces i
 This separates two questions that the seven-network sweep could not answer independently: whether two-bit local lanes are a useful area granularity, and whether a balanced inter-lane carry network can remove the serial dependency without erasing the area advantage. Layout 7 remains experimental and does not replace Layout 5 or the production CPU ALU.
 
 The expanded testbench now compares eight carry networks crossed with both selectors (16 implementations). The workflow maps all 16 combinations with the same pinned Nangate45 library and Yosys/ABC settings. It also repeats both native-reference selector mappings twice in the same job and requires matching area outputs, to check within-run mapping repeatability after the native baseline changed between runs #219 and #226. Results will be added only after a workflow containing the updated eight-network test and repeatability step completes successfully.
+
+
+### Balanced 8×2 prefix results — run #230
+
+GitHub Actions run [#230](https://github.com/pirateal/MatrixFlow/actions/runs/51586178129) completed successfully on commit `b6cec0c8837b976ef3f8e0a73519d7165007f08b`. Both workflow jobs passed. The RTL testbench passed all 16 combinations (eight carry networks × two selectors), including directed/default-opcode checks and 50,000 deterministic randomized vectors. The 16 Nangate45 mappings completed, the repeatability step passed, and the remaining register-file, banked-memory, shared-bus, CPU-sequencing, unified-memory integration and generic-synthesis checks all passed.
+
+The complete area sweep is:
+
+| Carry network | Priority-mux area | Masked-OR area |
+|---|---:|---:|
+| Native arithmetic | 160.398 | 138.586 |
+| MatrixFlow 4×4 grouped carry (Layout 1) | 169.442 | 144.172 |
+| Kogge–Stone-style prefix (Layout 2) | 167.314 | 150.024 |
+| Brent–Kung group-prefix (Layout 3) | 160.930 | 139.384 |
+| Direct 4×4 local lookahead (Layout 4) | 163.058 | 140.714 |
+| 8 groups × 2 bits, serial group carry (Layout 5) | 156.940 | **134.596** |
+| 2 groups × 8 bits, serial group carry (Layout 6) | 168.644 | 150.822 |
+| **8 groups × 2 bits, balanced prefix (Layout 7)** | **162.260** | **140.182** |
+
+Layout 7's masked-OR area is 1.15% above the native reference and 0.57% above Brent–Kung. It is 2.52% smaller than the original MatrixFlow 4×4 grouped-carry implementation, but **4.15% larger** than Layout 5's serial 8×2 carry network. The simple serial 8×2 candidate therefore remains the area leader at 134.596.
+
+The reason to keep Layout 7 is its carry topology, not its area result: eight lane summaries are combined in three prefix stages (distances 1, 2 and 4), instead of forwarding a carry serially through all eight lanes. This gives the group-level network a logarithmic prefix depth in the RTL structure, but no timing advantage has yet been measured. The balanced candidate remains experimental until a timing-constrained flow confirms whether the shorter logical dependency is useful after mapping and wiring.
+
+**Native-reference repeatability:** the workflow repeated each native selector mapping twice in the same job. Priority-mux results were 160.398 and 160.398; masked-OR results were 138.586 and 138.586. The within-run repeatability check passed. The native values nevertheless differ from run #226 (171.836 and 137.256), while the six shared non-native topologies reproduce the same area values. The source of that cross-run native variation is not established; comparisons should use the native reference from the same run, not mix baseline values across different commits/runs.
+
+The area values are sums of Nangate45 Liberty cell-area attributes produced by Yosys 0.52 / ABC using the pinned library and common `-D 1000` mapping target. This is not physical placement/routing, a clock-period measurement, signoff STA, power, or silicon evidence. The production CPU ALU remains unchanged.
