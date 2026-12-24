@@ -36,6 +36,28 @@ The current portable INT4 reference stores actual packed nibbles, but unpacks th
 
 This is not evidence that INT4 hardware is slow. It shows that a Python/NumPy unpack-to-FP32 reference is the wrong execution path for measuring low-bit compute. The next implementation should decode to integer lanes and accumulate directly by input group, then eventually use a native SIMD/CUDA dot-product kernel. The report must continue to distinguish resident packed storage from temporary decode and accumulation buffers.
 
+
+## Expanded tournament: MCLP and groupwise INT4
+
+A subsequent CI artifact from [workflow run 51535295353](https://github.com/pirateal/MatrixFlow/actions/runs/51535295353) added a 4D cross-lattice shared-basis candidate and a groupwise INT4 integer-lane reference. It used the same 128 x 192 synthetic structured/unstructured regions and batch profiles.
+
+| Structured region | Batch | Candidate | Output error | Stored bytes | Median CPU time |
+|---|---:|---|---:|---:|---:|
+| Decode | 1 | Dense FP32 selected | 0% | 98,304 | 0.00542 ms |
+| Decode | 1 | MCLP 4D | 0.0282% | 8,192 | 0.11031 ms |
+| Decode | 1 | Randomized SVD rank 8 | 0.00203% | 10,240 | 0.00573 ms |
+| Prefill | 8 | Randomized SVD rank 8 selected | 0.00366% | 10,240 | 0.00763 ms |
+| Prefill | 32 | Randomized SVD rank 8 selected | 0.00334% | 10,240 | 0.01063 ms |
+| Prefill | 128 | Randomized SVD rank 8 selected | 0.00338% | 10,240 | 0.02312 ms |
+
+The MCLP candidate retained a smaller representation than SVD (8,192 versus 10,240 bytes) and stayed within the structured error budget, but its Python/NumPy contraction was roughly 19–20x slower than dense in these tests. This is a useful separation of concerns: the 4D representation is promising for storage, while the current unfused execution path is not competitive. The right next step is to fuse input projection, cell-core contraction and output expansion, not to claim the reference implementation is fast.
+
+On the unstructured control, MCLP output error was approximately 82–87%, so the selector rejected it. Dense FP32 remained the correct fallback.
+
+The groupwise INT4 candidate reduced the temporary decode representation from FP32 to signed-int8 lanes and accumulated input groups with per-row scales. However, its output error remained approximately 7.5–12.4%, and its current Python group loop took roughly 0.38–0.50 ms per call. It was rejected by the configured error budgets. This validates the accounting and correctness path, not the performance of native low-bit hardware. A fused SIMD/CUDA implementation is still required.
+
+The adaptive-region unit tests, including the new groupwise INT4 and 4D MCLP checks, passed in this workflow run. The remainder of the full workflow was still running when this expanded artifact was inspected.
+
 ## What has been achieved
 
 1. A region-level contract now includes shape, batch profile, error budget and optional storage budget.
