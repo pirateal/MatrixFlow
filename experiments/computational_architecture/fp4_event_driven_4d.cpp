@@ -102,6 +102,7 @@ static double median23(std::vector<double> v) {
     return v[v.size()/2];
 }
 static uint64_t hash23(const State23&q){uint64_t h=1469598103934665603ULL;for(const auto&g:q)for(uint8_t x:g)h=(h^x)*1099511628211ULL;return h;}
+#ifndef MATRIXFLOW_PASS23_LIBRARY_ONLY
 int main(int argc,char**argv) {
     int side=8,iterations=8,changed_tiles=1; bool smoke=false;
     for(int i=1;i<argc;++i){std::string x=argv[i];if(x=="--smoke")smoke=true;
@@ -163,3 +164,5 @@ int main(int argc,char**argv) {
       <<",\"full_over_delta\":"<<full_med/delta_med
       <<",\"background_precomputed\":true,\"exact_match\":true,\"checksum\":"<<checksum<<"}\n";
 }
+
+#endif // MATRIXFLOW_PASS23_LIBRARY_ONLY
