@@ -331,12 +331,12 @@ int main(int argc,char** argv) {
     if(MF35_AVX2_COMPILED && !cpu.avx2) { std::cerr<<"AVX2 kernel compiled but CPU/OS does not support AVX2\n"; return 4; }
     if(!MF35_AVX2_COMPILED) { std::cerr<<"Build with AVX2 enabled to run the three-way comparison\n"; return 5; }
 
-    const std::array<size_t,9> full={16*1024,32*1024,64*1024,256*1024,1024*1024,4*1024*1024,16*1024*1024,64*1024*1024,128*1024*1024};
-    const std::array<size_t,9> small={1024,2048,4096,8192,16384,32768,65536,131072,262144};
+    const std::array<size_t,9> production_sizes={16*1024,32*1024,64*1024,256*1024,1024*1024,4*1024*1024,16*1024*1024,64*1024*1024,128*1024*1024};
+    const std::array<size_t,9> smoke_sizes={1024,2048,4096,8192,16384,32768,65536,131072,262144};
     std::cout<<"MATRIXFLOW_PASS35 columns=byte_payload_bytes,bitplane_payload_bytes,nodes,rounds,repeats,scalar_byte_ms,avx2_byte_ms,bitsliced_kernel_ms,bitsliced_e2e_ms,scalar_over_avx2,avx2_over_bitsliced_kernel,avx2_over_bitsliced_e2e,checksum\n";
-    const auto& selected_sizes = smoke ? small : full;
-    for(size_t size_index=0; size_index<selected_sizes.size(); ++size_index) {
-        const size_t bytes=selected_sizes[size_index];
+    const auto* selected_sizes = smoke ? &smoke_sizes : &production_sizes;
+    for(size_t size_index=0; size_index<selected_sizes->size(); ++size_index) {
+        const size_t bytes=(*selected_sizes)[size_index];
         const size_t nodes=bytes;
         const size_t bitplane_bytes=((nodes+63)/64)*4*sizeof(uint64_t);
         try {
