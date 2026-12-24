@@ -423,3 +423,30 @@ GitHub Actions run [#371](https://github.com/pirateal/MatrixFlow/actions/runs/51
 The full-CPU delta is much smaller than the controller-only delta because the mapped hierarchy includes 4,096 bits of behavioral unified memory plus its address/read/write logic. That memory representation dominates the overall mapped area and affects the reported critical combinational delay. The full-CPU result is therefore the more relevant top-level estimate for this RTL configuration, while the isolated controller map remains useful for identifying local control-path trade-offs.
 
 This mapping still uses a flop/mux implementation of the behavioral memory, not a target SRAM macro. It also remains pre-layout ABC timing: no placement, routing, parasitic extraction, clock-tree synthesis, signoff STA or power measurement. It should not be presented as a physical frequency or silicon PPA result. Run #372 extends this comparison to the MatrixFlow bit-plane register-file layout.
+
+
+## Full CPU mapping with both register-file architectures — run #372
+
+The full unified-memory CPU mapping was extended to cover both register-file layouts, each with fetch fusion disabled/enabled, using the same hybrid ALU and AUTO address policy. The behavioral 256×16 memory is mapped to standard-cell logic in this experiment; it is not a memory macro.
+
+GitHub Actions run [#372](https://github.com/pirateal/MatrixFlow/actions/runs/51614148870) passed both CPU-reference and full RTL-simulation jobs. All four full-CPU area/timing configurations were repeated twice with exact equality:
+
+| Register file | Fusion | Full CPU area | ABC estimated delay |
+|---|---:|---:|---:|
+| Conventional words (`RF_LAYOUT=0`) | Off | 35,275.590 | 1,017.42 ps |
+| Conventional words (`RF_LAYOUT=0`) | On | 35,333.046 | 1,024.06 ps |
+| MatrixFlow bit planes (`RF_LAYOUT=1`) | Off | 35,164.136 | 1,074.31 ps |
+| MatrixFlow bit planes (`RF_LAYOUT=1`) | On | 35,230.370 | 1,191.24 ps |
+
+Fetch-fusion overhead in the full CPU:
+
+| Register file | Area increase | Delay increase |
+|---|---:|---:|
+| Conventional | +57.456 (+0.163%) | +6.64 ps (+0.653%) |
+| MatrixFlow bit planes | +66.234 (+0.188%) | +116.93 ps (+10.88%) |
+
+Comparing the register-file architectures directly, the bit-plane implementation is slightly smaller in this full mapping: 111.454 area units (0.316%) smaller with fusion off, and 102.676 (0.291%) smaller with fusion on. Its estimated delay is higher by 56.89 ps (5.59%) and 167.18 ps (16.33%) respectively. These are full CPU A/B comparisons with all other RTL and parameters held constant, so the bit-plane storage/read implementation is a clear next timing target. The mapped full CPU includes the large behavioral unified-memory array, so the register-file area differences are diluted by the memory and its address/read/write logic.
+
+**Engineering conclusion:** retain the MatrixFlow bit-plane register file as a valid alternative, but do not infer that it is automatically faster because its storage is transposed into bit planes. The current implementation uses variable-index selection from each bit plane for the two read ports. The next experiment should compare that mux-style selection with an explicit shared one-hot register-address decoder and masked-OR read network, and measure the register file both in isolation and inside the full CPU.
+
+The full CPU delay values are pre-layout ABC estimates after mapping the behavioral memory to standard cells. They are not SRAM-macro PPA, placed/routed timing, signoff STA, clock frequency or power measurements.
