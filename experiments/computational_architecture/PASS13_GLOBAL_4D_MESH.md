@@ -20,3 +20,18 @@ The scalar oracle indexes all four global coordinates independently and checks t
 ## Interpretation
 
 This tests four-dimensional neighbourhood exchange and nonlinear feedback, not a general neural network or a physical asynchronous processor. Timings compare against a scalar byte-per-node oracle, not an optimized SIMD implementation, and do not measure energy.
+
+## GitHub CPU result
+
+The complete workflow [51550616592](https://github.com/pirateal/MatrixFlow/actions/runs/51550616592) passed, including exactness and benchmark steps.
+
+- Global dimensions: 24×24×48×48 = 1,327,104 nodes.
+- Tile grid: 12×12×12×12; tile shape 2×2×4×4.
+- Neighbourhood: eight orthogonal neighbours, two per dimension.
+- Iterations: 8; exact final-state match.
+- Scalar 4D oracle: 90.021232 ms.
+- Four-plane bit-sliced kernel: 2.472691 ms.
+- Observed ratio: 36.406×.
+- State payload: 663,552 bytes bit-sliced versus 1,327,104 bytes byte-per-node.
+
+This is a successful million-plus-node, globally connected 4D recurrence. The ratio is against a scalar byte-per-node reference and does not establish a speedup over optimized SIMD or an energy advantage.
