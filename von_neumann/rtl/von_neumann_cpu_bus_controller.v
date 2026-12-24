@@ -3,7 +3,8 @@
 // The execution unit holds data_valid and its payload until data_ready.
 module von_neumann_cpu_bus_controller #(
     parameter PIPELINED_FETCH = 0,
-    parameter FETCH_ADDRESS_LAYOUT = 0
+    parameter FETCH_ADDRESS_LAYOUT = 0,
+    parameter ARBITER_ADDRESS_LAYOUT = 0
 ) (
     input wire clk,
     input wire reset,
@@ -75,7 +76,10 @@ module von_neumann_cpu_bus_controller #(
     assign data_ready = arbiter_data_ready;
     assign data_read_data = memory_read_data;
 
-    von_neumann_memory_arbiter #(.EXCLUSIVE_REQUESTS(1)) arbiter (
+    von_neumann_memory_arbiter #(
+        .EXCLUSIVE_REQUESTS(1),
+        .ADDRESS_LAYOUT(ARBITER_ADDRESS_LAYOUT)
+    ) arbiter (
         .clk(clk), .reset(reset),
         .fetch_valid(fetch_valid), .fetch_address(fetch_address),
         .fetch_ready(fetch_ready), .fetch_read_data(fetch_read_data),
