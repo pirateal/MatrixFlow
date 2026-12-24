@@ -78,15 +78,15 @@ jobs:
           vvp /tmp/mf_pc8_tb
       - name: Verify integrated conventional and MatrixFlow CPU cores
         run: |
-          iverilog -g2012 -Wall -s tb_matrixflow_cpu8 -o /tmp/mf_cpu8_tb \\
-            von_neumann/rtl/full_adder_cell.v \\
-            von_neumann/rtl/cla4_cell.v \\
-            von_neumann/rtl/matrixflow_alu8.v \\
-            von_neumann/rtl/conventional_regfile8x8.v \\
-            von_neumann/rtl/matrixflow_regfile8x8.v \\
-            von_neumann/rtl/conventional_program_counter8.v \\
-            von_neumann/rtl/matrixflow_program_counter8.v \\
-            von_neumann/rtl/matrixflow_cpu8.v \\
+          iverilog -g2012 -Wall -s tb_matrixflow_cpu8 -o /tmp/mf_cpu8_tb \
+            von_neumann/rtl/full_adder_cell.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/matrixflow_alu8.v \
+            von_neumann/rtl/conventional_regfile8x8.v \
+            von_neumann/rtl/matrixflow_regfile8x8.v \
+            von_neumann/rtl/conventional_program_counter8.v \
+            von_neumann/rtl/matrixflow_program_counter8.v \
+            von_neumann/rtl/matrixflow_cpu8.v \
             von_neumann/rtl/tb_matrixflow_cpu8.v
           vvp /tmp/mf_cpu8_tb
       - name: Verify MatrixFlow 8x8 register file
