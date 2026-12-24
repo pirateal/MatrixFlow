@@ -30,9 +30,9 @@ module tb_von_neumann_cpu16;
         conventional_cpu.memory.mem[0]  = 16'h1225;
         conventional_cpu.memory.mem[1]  = 16'h1417;
         conventional_cpu.memory.mem[2]  = 16'h2650;
-        conventional_cpu.memory.mem[3]  = 16'h760A;
+        conventional_cpu.memory.mem[3]  = 16'h7680;
         conventional_cpu.memory.mem[4]  = 16'h1600;
-        conventional_cpu.memory.mem[5]  = 16'h680A;
+        conventional_cpu.memory.mem[5]  = 16'h6880;
         conventional_cpu.memory.mem[6]  = 16'h3B10;
         conventional_cpu.memory.mem[7]  = 16'h3D20;
         conventional_cpu.memory.mem[8]  = 16'h900A;
@@ -61,8 +61,8 @@ module tb_von_neumann_cpu16;
         if (registers_word[95:80] !== 16'h002B) $fatal(1, "R5 XOR incorrect: %h", registers_word[95:80]);
         if (registers_word[111:96] !== 16'h0000) $fatal(1, "R6 zero-result incorrect: %h", registers_word[111:96]);
         if (registers_word[127:112] !== 16'h0000) $fatal(1, "taken JZ failed to skip LDI R7");
-        if (conventional_cpu.memory.mem[8'h0A] !== 16'h003C ||
-            matrixflow_cpu.memory.mem[8'h0A] !== 16'h003C)
+        if (conventional_cpu.memory.mem[8'h80] !== 16'h003C ||
+            matrixflow_cpu.memory.mem[8'h80] !== 16'h003C)
             $fatal(1, "shared data memory did not retain STORE result");
         if (zero_word !== 1'b1) $fatal(1, "zero flag should remain set after XOR R4,R4");
         $display("PASS: conventional and MatrixFlow bit-plane CPU register layouts execute identical shared-memory program in %0d cycles", cycles);
