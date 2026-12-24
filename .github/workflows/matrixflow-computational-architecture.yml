@@ -113,3 +113,9 @@ jobs:
         run: |
           c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_4d_llc_sweep.cpp -o fp4_4d_llc_sweep
           ./fp4_4d_llc_sweep --iterations 1 --repeats 3
+      - name: Compile and validate same-process three-way FP4 CPU comparison
+        run: python experiments/computational_architecture/test_fp4_three_way_benchmark.py
+      - name: Benchmark same-process three-way FP4 CPU comparison
+        run: |
+          c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_three_way_benchmark.cpp -o fp4_three_way_benchmark
+          ./fp4_three_way_benchmark --tiles 12 --iterations 8 --repeats 9
