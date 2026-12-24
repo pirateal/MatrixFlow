@@ -181,7 +181,7 @@ module von_neumann_cpu16_alu_select_compare #(
                 ({16{select_and_or}} & bitwise_g);
             end
             assign carry_out = select_add & prefix_carry;
-        end else begin : matrixflow_4x4_local_lookahead
+        end else if (ALU_LAYOUT == 4) begin : matrixflow_4x4_local_lookahead
             wire [15:0] p = bitwise_p;
             wire [15:0] g = bitwise_g;
             wire [3:0] group_p;
@@ -239,5 +239,65 @@ module von_neumann_cpu16_alu_select_compare #(
             end
             assign carry_out = select_add & group_carry[4];
         end
+        end else begin : matrixflow_partitioned_lattice_candidate
+            wire [15:0] partition_sum;
+            wire partition_carry;
+            localparam GROUP_SIZE = (ALU_LAYOUT == 5) ? 2 : 8;
+            matrixflow_partitioned_lookahead16 #(.GROUP_SIZE(GROUP_SIZE)) partitioned_adder (
+                .a(operand_a), .b(operand_b), .sum(partition_sum), .carry_out(partition_carry)
+            );
+            if (SELECT_LAYOUT == 0) begin : priority_mux
+                assign result =
+                select_add ? partition_sum :
+                select_xor ? bitwise_p :
+                select_and ? bitwise_g :
+                select_or ? (bitwise_p | bitwise_g) : 16'h0000;
+            end else begin : masked_or
+                assign result =
+                ({16{select_add}} & partition_sum) |
+                ({16{select_xor_or}} & bitwise_p) |
+                ({16{select_and_or}} & bitwise_g);
+            end
+            assign carry_out = select_add & partition_carry;
     endgenerate
+endmodule
+
+// Experimental regular partitioned carry lattice. GROUP_SIZE=2 gives 8x2;
+// GROUP_SIZE=8 gives 2x8. Each group exports propagate/generate summaries.
+module matrixflow_partitioned_lookahead16 #(
+    parameter GROUP_SIZE = 2
+) (
+    input wire [15:0] a,
+    input wire [15:0] b,
+    output wire [15:0] sum,
+    output wire carry_out
+);
+    localparam GROUPS = 16 / GROUP_SIZE;
+    wire [15:0] p = a ^ b;
+    wire [15:0] g = a & b;
+    wire [GROUPS-1:0] group_p, group_g;
+    wire [GROUPS:0] group_carry;
+    assign group_carry[0] = 1'b0;
+    genvar group_index, bit_index;
+    generate
+      for (group_index=0; group_index<GROUPS; group_index=group_index+1) begin: group_lanes
+        wire [GROUP_SIZE:0] gen_carry;
+        wire [GROUP_SIZE:0] sum_carry;
+        assign gen_carry[0] = 1'b0;
+        assign sum_carry[0] = group_carry[group_index];
+        assign group_p[group_index] = &p[group_index*GROUP_SIZE +: GROUP_SIZE];
+        for (bit_index=0; bit_index<GROUP_SIZE; bit_index=bit_index+1) begin: local_bits
+          assign gen_carry[bit_index+1] = g[group_index*GROUP_SIZE+bit_index] |
+              (p[group_index*GROUP_SIZE+bit_index] & gen_carry[bit_index]);
+          assign sum_carry[bit_index+1] = g[group_index*GROUP_SIZE+bit_index] |
+              (p[group_index*GROUP_SIZE+bit_index] & sum_carry[bit_index]);
+          assign sum[group_index*GROUP_SIZE+bit_index] =
+              p[group_index*GROUP_SIZE+bit_index] ^ sum_carry[bit_index];
+        end
+        assign group_g[group_index] = gen_carry[GROUP_SIZE];
+        assign group_carry[group_index+1] = group_g[group_index] |
+            (group_p[group_index] & group_carry[group_index]);
+      end
+    endgenerate
+    assign carry_out = group_carry[GROUPS];
 endmodule
