@@ -26,10 +26,14 @@ static State23 queue_delta24(const State23& initial,const State23& input,
     uint64_t* work=nullptr,uint64_t* enqueued=nullptr) {
     const int n=static_cast<int>(initial.size());
     State23 q=initial;
-    std::vector<int> dirty;
-    std::vector<uint8_t> marked(n,0);
-    auto enqueue=[&](int i) { if(!marked[i]) {marked[i]=1;dirty.push_back(i);} };
-    for(int i=0;i<n;++i) if(input_changed[i]) enqueue(i);
+    // Build the fixed input-change list once; never rescan the full bitmap per step.
+    std::vector<int> changed_ids;
+    for(int i=0;i<n;++i) if(input_changed[i]) changed_ids.push_back(i);
+    std::vector<int> dirty=changed_ids;
+    // Generation stamps avoid clearing an O(n) marker array every iteration.
+    std::vector<uint32_t> marked(n,0);
+    uint32_t generation=1;
+    for(int i:dirty) marked[i]=generation;
     uint64_t count=0,total_enqueued=dirty.size();
     for(int t=0;t<iterations;++t) {
         State23 out=background[t+1];
@@ -41,13 +45,16 @@ static State23 queue_delta24(const State23& initial,const State23& input,
         }
         count+=dirty.size();
         q.swap(out);
-        // Only tiles recalculated this round can differ from the shared
-        // background. Those deviations enqueue themselves and their eight
-        // dependent neighbours for the next round.
         std::vector<int> next;
-        std::fill(marked.begin(),marked.end(),0);
-        auto enqueue_next=[&](int i) { if(!marked[i]) {marked[i]=1;next.push_back(i);} };
-        for(int i=0;i<n;++i) if(input_changed[i]) enqueue_next(i);
+        ++generation;
+        if(generation==0) { std::fill(marked.begin(),marked.end(),0); generation=1; }
+        auto enqueue_next=[&](int i) {
+            if(marked[i]!=generation) {marked[i]=generation;next.push_back(i);}
+        };
+        // Inputs are the persistent event sources. Add them directly from the
+        // compact list, not by scanning all tiles.
+        for(int i:changed_ids) enqueue_next(i);
+        // A changed result can affect itself and its eight reverse dependants.
         for(int i:dirty) if(q[i]!=background[t+1][i]) {
             enqueue_next(i);
             for(int j:dependents[i]) enqueue_next(j);
