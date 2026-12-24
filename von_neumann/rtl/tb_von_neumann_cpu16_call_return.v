@@ -7,11 +7,11 @@ module tb_von_neumann_cpu16_call_return #(
     always #5 clk = ~clk;
     reg reset = 1'b1;
 
-    wire [7:0] pc0, pc1, pc2, pc3, pc4;
-    wire h0, h1, h2, h3, h4;
-    wire [127:0] r0, r1, r2, r3, r4;
-    wire z0, z1, z2, z3, z4;
-    wire [7:0] sp0, sp1, sp2, sp3, sp4;
+    wire [7:0] pc0, pc1, pc2, pc3, pc4, pc5;
+    wire h0, h1, h2, h3, h4, h5;
+    wire [127:0] r0, r1, r2, r3, r4, r5;
+    wire z0, z1, z2, z3, z4, z5;
+    wire [7:0] sp0, sp1, sp2, sp3, sp4, sp5;
     integer cycles = 0;
     integer baseline_cycles = 0;
     integer fused_cycles = 0;
@@ -39,6 +39,8 @@ module tb_von_neumann_cpu16_call_return #(
                 $fatal(1, "cpu_fused_hybrid issued simultaneous fetch/data requests");
             if (cpu_fused_hybrid_plane.controller.fetch_valid && cpu_fused_hybrid_plane.controller.arbiter_data_valid)
                 $fatal(1, "cpu_fused_hybrid_plane issued simultaneous fetch/data requests");
+            if (cpu_fused_hybrid_onehot_rf.controller.fetch_valid && cpu_fused_hybrid_onehot_rf.controller.arbiter_data_valid)
+                $fatal(1, "cpu_fused_hybrid_onehot_rf issued simultaneous fetch/data requests");
             if (stack_request_waiting) begin
                 if (cpu_baseline.debug_stack_pointer !== held_stack_pointer ||
                     cpu_baseline.data_address !== held_stack_address ||
@@ -100,6 +102,14 @@ module tb_von_neumann_cpu16_call_return #(
         .debug_registers(r4), .debug_zero_flag(z4), .debug_stack_pointer(sp4)
     );
 
+    von_neumann_cpu16 #(
+        .RF_LAYOUT(2), .ALU_LAYOUT(4), .PIPELINED_FETCH(1),
+        .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES), .STACK_TOP(8'hFF)
+    ) cpu_fused_hybrid_onehot_rf (
+        .clk(clk), .reset(reset), .debug_pc(pc5), .debug_halted(h5),
+        .debug_registers(r5), .debug_zero_flag(z5), .debug_stack_pointer(sp5)
+    );
+
     initial begin
         for (i = 0; i < 256; i = i + 1) begin
             cpu_baseline.memory.mem[i] = 16'h0000;
@@ -107,6 +117,7 @@ module tb_von_neumann_cpu16_call_return #(
             cpu_fused_plane.memory.mem[i] = 16'h0000;
             cpu_fused_hybrid.memory.mem[i] = 16'h0000;
             cpu_fused_hybrid_plane.memory.mem[i] = 16'h0000;
+            cpu_fused_hybrid_onehot_rf.memory.mem[i] = 16'h0000;
         end
 
         // Main:
@@ -143,14 +154,15 @@ module tb_von_neumann_cpu16_call_return #(
             cpu_fused_plane.memory.mem[i] = cpu_baseline.memory.mem[i];
             cpu_fused_hybrid.memory.mem[i] = cpu_baseline.memory.mem[i];
             cpu_fused_hybrid_plane.memory.mem[i] = cpu_baseline.memory.mem[i];
+            cpu_fused_hybrid_onehot_rf.memory.mem[i] = cpu_baseline.memory.mem[i];
         end
 
         repeat (2) @(negedge clk);
         reset = 1'b0;
 
-        while ((!h0 || !h1 || !h2 || !h3 || !h4) && cycles < 500) begin
+        while ((!h0 || !h1 || !h2 || !h3 || !h4 || !h5) && cycles < 500) begin
             if (!h0) baseline_cycles = baseline_cycles + 1;
-            if (!h1 || !h2 || !h3 || !h4) fused_cycles = fused_cycles + 1;
+            if (!h1 || !h2 || !h3 || !h4 || !h5) fused_cycles = fused_cycles + 1;
 
             @(posedge clk);
             #1;
@@ -158,25 +170,26 @@ module tb_von_neumann_cpu16_call_return #(
 
             if (pc1 !== pc2 || h1 !== h2 || r1 !== r2 || z1 !== z2 || sp1 !== sp2 ||
                 pc1 !== pc3 || h1 !== h3 || r1 !== r3 || z1 !== z3 || sp1 !== sp3 ||
-                pc1 !== pc4 || h1 !== h4 || r1 !== r4 || z1 !== z4 || sp1 !== sp4)
+                pc1 !== pc4 || h1 !== h4 || r1 !== r4 || z1 !== z4 || sp1 !== sp4 ||
+                pc1 !== pc5 || h1 !== h5 || r1 !== r5 || z1 !== z5 || sp1 !== sp5)
                 $fatal(1, "nested CALL/RET fused-layout mismatch at cycle %0d", cycles);
         end
 
-        if (!h0 || !h1 || !h2 || !h3 || !h4)
+        if (!h0 || !h1 || !h2 || !h3 || !h4 || !h5)
             $fatal(1, "nested CALL/RET program failed to halt");
-        if (pc0 !== 8'd3 || pc1 !== pc0)
+        if (pc0 !== 8'd3 || pc1 !== pc0 || pc5 !== pc0)
             $fatal(1, "nested CALL/RET final PC incorrect: %0d/%0d", pc0, pc1);
         if (sp0 !== 8'hFF || sp1 !== sp0 || sp2 !== sp0 ||
-            sp3 !== sp0 || sp4 !== sp0)
+            sp3 !== sp0 || sp4 !== sp0 || sp5 !== sp0)
             $fatal(1, "stack pointer did not unwind to its initial value");
         if (r0[31:16] !== 16'h0010 ||
             r0[47:32] !== 16'h0020 ||
             r0[63:48] !== 16'h0030 ||
             r0[79:64] !== 16'h0005)
             $fatal(1, "nested CALL/RET register results incorrect: %h", r0);
-        if (r0 !== r1 || r0 !== r2 || r0 !== r3 || r0 !== r4)
+        if (r0 !== r1 || r0 !== r2 || r0 !== r3 || r0 !== r4 || r0 !== r5)
             $fatal(1, "baseline/fused CALL/RET register states differ");
-        if (z0 !== z1 || z0 !== z2 || z0 !== z3 || z0 !== z4)
+        if (z0 !== z1 || z0 !== z2 || z0 !== z3 || z0 !== z4 || z0 !== z5)
             $fatal(1, "baseline/fused CALL/RET zero flags differ");
         if (cpu_baseline.memory.mem[8'h80] !== 16'h0030 ||
             cpu_baseline.memory.mem[8'hFF] !== 16'h0002 ||
@@ -193,14 +206,18 @@ module tb_von_neumann_cpu16_call_return #(
             cpu_fused_hybrid.memory.mem[8'hFE] !== 16'h000A ||
             cpu_fused_hybrid_plane.memory.mem[8'h80] !== 16'h0030 ||
             cpu_fused_hybrid_plane.memory.mem[8'hFF] !== 16'h0002 ||
-            cpu_fused_hybrid_plane.memory.mem[8'hFE] !== 16'h000A)
+            cpu_fused_hybrid_plane.memory.mem[8'hFE] !== 16'h000A ||
+            cpu_fused_hybrid_onehot_rf.memory.mem[8'h80] !== 16'h0030 ||
+            cpu_fused_hybrid_onehot_rf.memory.mem[8'hFF] !== 16'h0002 ||
+            cpu_fused_hybrid_onehot_rf.memory.mem[8'hFE] !== 16'h000A)
             $fatal(1, "fused CPU nested stack memory contents differ");
 
         for (i = 0; i < 256; i = i + 1) begin
             if (cpu_baseline.memory.mem[i] !== cpu_fused_native.memory.mem[i] ||
                 cpu_baseline.memory.mem[i] !== cpu_fused_plane.memory.mem[i] ||
                 cpu_baseline.memory.mem[i] !== cpu_fused_hybrid.memory.mem[i] ||
-                cpu_baseline.memory.mem[i] !== cpu_fused_hybrid_plane.memory.mem[i])
+                cpu_baseline.memory.mem[i] !== cpu_fused_hybrid_plane.memory.mem[i] ||
+                cpu_baseline.memory.mem[i] !== cpu_fused_hybrid_onehot_rf.memory.mem[i])
                 $fatal(1, "baseline/fused CALL/RET memory mismatch at %02x", i);
         end
 
