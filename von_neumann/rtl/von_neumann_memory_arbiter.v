@@ -5,7 +5,9 @@
 module von_neumann_memory_arbiter #(
     // Set only when the upstream controller guarantees the two request
     // channels are mutually exclusive. The default retains round-robin policy.
-    parameter EXCLUSIVE_REQUESTS = 0
+    parameter EXCLUSIVE_REQUESTS = 0,
+    // ADDRESS_LAYOUT=1 is valid only with exclusive request mode.
+    parameter ADDRESS_LAYOUT = 0
 ) (
     input wire clk,
     input wire reset,
@@ -60,7 +62,18 @@ module von_neumann_memory_arbiter #(
     assign memory_valid = grant_fetch || grant_data;
     assign memory_access_kind = grant_data;
     assign memory_write_enable = grant_data && data_write_enable;
-    assign memory_address = grant_data ? data_address : fetch_address;
+    generate
+        if ((EXCLUSIVE_REQUESTS != 0) && (ADDRESS_LAYOUT != 0)) begin : exclusive_onehot_address
+            // The exclusive CPU mode guarantees at most one grant. A masked
+            // OR implements the two-source address selection without a mux.
+            assign memory_address =
+                (fetch_address & {8{grant_fetch}}) |
+                (data_address & {8{grant_data}});
+        end else begin : mux_address
+            // Preserve priority-mux behavior for the general round-robin mode.
+            assign memory_address = grant_data ? data_address : fetch_address;
+        end
+    endgenerate
     assign memory_write_data = data_write_data;
 
     assign fetch_ready = grant_fetch && memory_ready;
