@@ -87,3 +87,17 @@ jobs:
         run: |
           c++ -O3 -std=c++17 experiments/computational_architecture/fp4_weighted_4d_mesh.cpp -o fp4_weighted_4d
           ./fp4_weighted_4d --tiles 12 --iterations 8 --repeats 7
+      - name: Report hosted CPU model and instruction flags
+        run: |
+          echo "=== CPU model ==="
+          lscpu | grep -E 'Model name|Architecture|CPU\(s\)|Thread|Core|Socket|L[123] cache'
+          echo "=== CPU flags ==="
+          grep -m1 '^flags' /proc/cpuinfo
+          echo "=== Compiler ==="
+          c++ --version | head -n 1
+      - name: Compile and validate end-to-end weighted 4D CPU path
+        run: python experiments/computational_architecture/test_fp4_weighted_4d_e2e.py
+      - name: Benchmark end-to-end weighted 4D CPU path
+        run: |
+          c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_weighted_4d_e2e.cpp -o fp4_weighted_4d_e2e
+          ./fp4_weighted_4d_e2e --tiles 12 --iterations 8 --repeats 7
