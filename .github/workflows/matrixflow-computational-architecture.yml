@@ -1,5 +1,9 @@
 name: MatrixFlow Computational Architecture
 
+concurrency:
+  group: matrixflow-computational-architecture-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [mf-computational-architecture]
