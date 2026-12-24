@@ -238,7 +238,6 @@ module von_neumann_cpu16_alu_select_compare #(
                 ({16{select_and_or}} & g);
             end
             assign carry_out = select_add & group_carry[4];
-        end
         end else begin : matrixflow_partitioned_lattice_candidate
             wire [15:0] partition_sum;
             wire partition_carry;
