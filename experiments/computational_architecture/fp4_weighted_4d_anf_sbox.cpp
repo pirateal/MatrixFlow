@@ -5,91 +5,6 @@
 
 #include <stdexcept>
 
-static inline P4 sbox_anf44(const P4& x) {
-    // ANF coefficients are generated from the existing scalar S-box table.
-    // Monomials are shared between output bits; 10 ANDs form every non-linear term.
-    const U64 x01 = x[0] & x[1];       // x0*x1
-    const U64 x02 = x[0] & x[2];       // x0*x2
-    const U64 x12 = x[1] & x[2];       // x1*x2
-    const U64 x03 = x[0] & x[3];       // x0*x3
-    const U64 x13 = x[1] & x[3];       // x1*x3
-    const U64 x23 = x[2] & x[3];       // x2*x3
-    const U64 x012 = x01 & x[2];       // x0*x1*x2
-    const U64 x013 = x01 & x[3];       // x0*x1*x3
-    const U64 x023 = x02 & x[3];       // x0*x2*x3
-    const U64 x123 = x12 & x[3];       // x1*x2*x3
-    const U64 one = ~U64(0);
-
-    return {
-        one ^ x[1] ^ x[2] ^ x[3] ^ x03 ^ x13 ^ x23 ^ x123,
-        x[0] ^ x[1] ^ x[2] ^ x02 ^ x12 ^ x012 ^ x[3] ^ x123,
-        x01 ^ x02 ^ x12 ^ x[3] ^ x13 ^ x013,
-        one ^ x01 ^ x[2] ^ x02 ^ x[3] ^ x03 ^ x023
-    };
-}
-
-static std::vector<P4> run_bits_anf44(const std::vector<P4>& src,
-                                      const std::vector<P4>& input,
-                                      int side, int iterations,
-                                      const Masks& masks) {
-    if (src.size() != input.size()) {
-        throw std::runtime_error("Pass44 state/input size mismatch");
-    }
-    auto current = src;
-    std::vector<P4> next(src.size());
-    const int stride_a = side * side * side;
-    const int stride_b = side * side;
-    const int stride_c = side;
-    const int wrap_a = (side - 1) * stride_a;
-    const int wrap_b = (side - 1) * stride_b;
-    const int wrap_c = (side - 1) * stride_c;
-    const int wrap_d = side - 1;
-
-    for (int step = 0; step < iterations; ++step) {
-        int tile = 0;
-        for (int a = 0; a < side; ++a) {
-            for (int b = 0; b < side; ++b) {
-                for (int c = 0; c < side; ++c) {
-                    for (int d = 0; d < side; ++d, ++tile) {
-                        const int neighbours[8] = {
-                            tile + (a == 0 ? wrap_a : -stride_a),
-                            tile + (a + 1 == side ? -wrap_a : stride_a),
-                            tile + (b == 0 ? wrap_b : -stride_b),
-                            tile + (b + 1 == side ? -wrap_b : stride_b),
-                            tile + (c == 0 ? wrap_c : -stride_c),
-                            tile + (c + 1 == side ? -wrap_c : stride_c),
-                            tile + (d == 0 ? wrap_d : -1),
-                            tile + (d + 1 == side ? -wrap_d : 1)
-                        };
-                        P4 value = pxor(current[tile], input[tile]);
-                        for (int dir = 0; dir < 8; ++dir) {
-                            const int axis = dir / 2;
-                            const int extent = EXT[axis];
-                            const int stride = STR[axis];
-                            P4 term{};
-                            for (int bit = 0; bit < 4; ++bit) {
-                                const U64 shifted = (dir & 1)
-                                    ? plus_axis(current[tile][bit],
-                                                current[neighbours[dir]][bit],
-                                                masks.first[axis], stride, extent)
-                                    : minus_axis(current[tile][bit],
-                                                 current[neighbours[dir]][bit],
-                                                 masks.last[axis], stride, extent);
-                                term[bit] = shifted;
-                            }
-                            value = pxor(value, mul_const(
-                                term, coefficient(a, b, c, d, dir)));
-                        }
-                        next[tile] = sbox_anf44(value);
-                    }
-                }
-            }
-        }
-        current.swap(next);
-    }
-    return current;
-}
-
 static uint64_t checksum44(const std::vector<P4>& values) {
     uint64_t sum = 0x9e3779b97f4a7c15ULL;
     for (const P4& tile : values) {
@@ -130,7 +45,7 @@ static bool test_sbox44() {
                 if (symbol & (1u << bit)) pattern[bit] |= U64(1) << lane;
             }
         }
-        if (sbox_anf44(pattern) != sbox(pattern)) {
+        if (sbox_anf(pattern) != sbox(pattern)) {
             std::cerr << "Pass44 S-box lane-pattern mismatch offset=" << offset << "\n";
             return false;
         }
@@ -145,7 +60,7 @@ static bool test_sbox44() {
             state ^= state >> 27;
             value[bit] = state * 0x2545F4914F6CDD1DULL;
         }
-        if (sbox_anf44(value) != sbox(value)) {
+        if (sbox_anf(value) != sbox(value)) {
             std::cerr << "Pass44 S-box random-plane mismatch sample=" << sample << "\n";
             return false;
         }
@@ -180,7 +95,7 @@ static bool run_case44(int side, int iterations, int repeats) {
     const std::vector<P4> expected =
         run_bits_optimized(packed_state, packed_input, side, iterations, masks);
     const std::vector<P4> anf =
-        run_bits_anf44(packed_state, packed_input, side, iterations, masks);
+        run_bits_optimized_anf(packed_state, packed_input, side, iterations, masks);
     if (anf != expected) {
         std::cerr << "Pass44 lattice differential mismatch at side=" << side << "\n";
         return false;
@@ -204,7 +119,7 @@ static bool run_case44(int side, int iterations, int repeats) {
     };
     auto candidate = [&]() {
         return timed44([&]() {
-            return run_bits_anf44(packed_state, packed_input, side, iterations, masks);
+            return run_bits_optimized_anf(packed_state, packed_input, side, iterations, masks);
         }, expected, "ANF S-box");
     };
     (void)baseline();
@@ -235,6 +150,7 @@ static bool run_case44(int side, int iterations, int repeats) {
       << ",\"anf_sbox_ms\":" << fast
       << ",\"inverse_chain_over_anf\":" << (fast > 0.0 ? base / fast : 0.0)
       << ",\"extra_topology_bytes\":0"
+      << ",\"production_anf_kernel_exact\":true"
       << ",\"checksum\":" << checksum44(expected)
       << ",\"sink\":" << sink44 << "}\n";
     return true;
