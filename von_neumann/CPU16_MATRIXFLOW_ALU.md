@@ -194,3 +194,17 @@ For the masked-OR selector, direct local lookahead is **2.40% smaller** than the
 This is a useful improvement within the MatrixFlow 4×4 family, not an overall ALU-area win. Brent–Kung and native arithmetic remain slightly smaller in the masked-OR comparison. The candidate is retained as an experiment rather than promoted to the production datapath.
 
 All values are Yosys sums of Nangate45 Liberty cell-area attributes after synthesis. The common ABC `-D 1000` parameter is a mapping target, not a measured 1 ns path or maximum frequency. No SDC timing constraints, extracted parasitics, placement, routing, signoff STA, power, or silicon measurements are included. The comparison supports a mapped-area conclusion only.
+
+
+## Seventh-network sweep: 2×8 and 8×2 carry partitions
+
+The next experiment extends the isolated ALU comparison from five to seven carry networks. It adds two regular partition layouts while keeping the opcode logic and both result selectors unchanged:
+
+- **Layout 5 — 8 groups × 2 bits (2-bit local lanes):** eight short local lanes, each exporting a group propagate/generate summary.
+- **Layout 6 — 2 groups × 8 bits (8-bit local lanes):** two wider local lanes with the same summary interface.
+
+Both candidates use the same parameterized partitioned-adder module. Within each lane, bit carries are formed locally; the lane exports its group generate and propagate values, and the group carry chain connects the lanes. This gives a controlled comparison of partition width and group count. It is a structural experiment, not a claim that either partition is inherently faster.
+
+The expanded testbench instantiates seven carry networks crossed with both selectors (14 implementations total). It retains directed carry-boundary tests, unsupported opcodes, each individual bit position, and 50,000 deterministic randomized vectors per test run. The Nangate45 workflow maps all 14 combinations using the pinned Liberty file and identical Yosys/ABC settings. Results will be recorded only after the workflow completes successfully.
+
+The production CPU ALU remains unchanged; these two candidates are isolated in the experimental comparison module. As with the earlier sweeps, Liberty area sums are synthesis mapping results, not routed area, timing signoff, power, or silicon measurements.
