@@ -168,6 +168,19 @@ jobs:
           yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/group_prefix_adder16.v von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 1 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
           yosys -p "read_verilog von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 2 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
           yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 3 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+      - name: Map standalone adders to a characterized Nangate45 library
+        run: |
+          # Download the same public Nangate45 typical-corner Liberty file for all candidates.
+          # This is a technology-mapping screen, not place-and-route or signoff STA.
+          mkdir -p /tmp/mf-lib
+          curl -fL --retry 3 \\
+            https://raw.githubusercontent.com/The-OpenROAD-Project/OpenROAD-flow-scripts/master/flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib \\
+            -o /tmp/mf-lib/NangateOpenCellLibrary_typical.lib
+          grep -q 'time_unit' /tmp/mf-lib/NangateOpenCellLibrary_typical.lib
+          yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 0 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+          yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/group_prefix_adder16.v von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 1 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+          yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 2 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+          yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 3 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
       - name: Verify conventional and MatrixFlow 8x16 CPU register files
         run: |
           iverilog -g2012 -Wall -s tb_von_neumann_cpu16_register_file -o /tmp/mf_cpu16_regfile_tb \
