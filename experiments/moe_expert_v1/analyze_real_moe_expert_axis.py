@@ -78,12 +78,19 @@ def run(args):
     rng=np.random.default_rng(args.seed)
     if args.trace:
         trace=np.load(args.trace)
-        x=torch.from_numpy(np.asarray(trace["activations"][:args.trace_tokens],dtype=np.float32))
-        indices=torch.from_numpy(np.asarray(trace["expert_indices"][:args.trace_tokens],dtype=np.int64))
-        route=torch.from_numpy(np.asarray(trace["routing_weights"][:args.trace_tokens],dtype=np.float32))
+        prompt_ids=np.asarray(trace["prompt_ids"],dtype=np.int64)
+        prompt_mask=(prompt_ids>=args.trace_prompt_min)
+        if args.trace_prompt_max is not None:
+            prompt_mask &= prompt_ids<args.trace_prompt_max
+        chosen=np.flatnonzero(prompt_mask)[:args.trace_tokens]
+        x=torch.from_numpy(np.asarray(trace["activations"][chosen],dtype=np.float32))
+        indices=torch.from_numpy(np.asarray(trace["expert_indices"][chosen],dtype=np.int64))
+        route=torch.from_numpy(np.asarray(trace["routing_weights"][chosen],dtype=np.float32))
+        if x.shape[0] == 0:
+            raise ValueError("trace prompt filter selected no tokens")
         if x.ndim!=2 or x.shape[1]!=in_features or indices.shape!=(x.shape[0],args.top_k) or route.shape!=indices.shape:
             raise ValueError("trace shapes do not match checkpoint expert bank and top-k")
-        activation_source="captured TinyMoE layer inputs from actual model forward pass"
+        activation_source=f"captured TinyMoE layer inputs from prompt IDs {args.trace_prompt_min} to {args.trace_prompt_max}; actual model forward pass"
         routing_source="actual TinyMoE router top-k decisions and normalized weights"
     else:
         x=torch.from_numpy(rng.normal(size=(args.batch,in_features)).astype(np.float32))
@@ -114,8 +121,8 @@ def run(args):
     return {"experiment":"Real TinyMoE expert-axis low-rank analysis","checkpoint":str(Path(args.checkpoint).resolve()),"layer":args.layer,"projection":args.projection,"expert_ids":[i["expert"] for i in selected],"shape_expert_out_in":list(bank.shape),"centered_expert_pairwise_cosine":similarity.tolist(),"centered_expert_norms":norms.tolist(),"rank_cases":cases,"activation_source":activation_source,"routing_source":routing_source,"warning":"Probe-based projection comparison only; not task-quality validation or a fused SIMD/CUDA kernel benchmark."}
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument("--checkpoint",required=True); p.add_argument("--layer",type=int,default=0); p.add_argument("--projection",choices=["w1","w2","w3"],default="w1"); p.add_argument("--max-experts",type=int,default=8); p.add_argument("--batch",type=int,default=16); p.add_argument("--top-k",type=int,default=2); p.add_argument("--repeats",type=int,default=5); p.add_argument("--seed",type=int,default=20261224); p.add_argument("--threads",type=int,default=2); p.add_argument("--trace",default=None,help="NPZ captured by capture_tinymoe_router_trace.py"); p.add_argument("--trace-tokens",type=int,default=128); p.add_argument("--output",default="real_tinymoe_expert_axis_report.json")
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument("--checkpoint",required=True); p.add_argument("--layer",type=int,default=0); p.add_argument("--projection",choices=["w1","w2","w3"],default="w1"); p.add_argument("--max-experts",type=int,default=8); p.add_argument("--batch",type=int,default=16); p.add_argument("--top-k",type=int,default=2); p.add_argument("--repeats",type=int,default=5); p.add_argument("--seed",type=int,default=20261224); p.add_argument("--threads",type=int,default=2); p.add_argument("--trace",default=None,help="NPZ captured by capture_tinymoe_router_trace.py"); p.add_argument("--trace-tokens",type=int,default=128); p.add_argument("--trace-prompt-min",type=int,default=0); p.add_argument("--trace-prompt-max",type=int,default=None); p.add_argument("--output",default="real_tinymoe_expert_axis_report.json")
     a=p.parse_args()
-    if a.max_experts<2 or a.top_k<1 or a.top_k>a.max_experts or a.threads<1 or a.trace_tokens<1: p.error("invalid expert, top-k or thread count")
+    if a.max_experts<2 or a.top_k<1 or a.top_k>a.max_experts or a.threads<1 or a.trace_tokens<1 or a.trace_prompt_min<0 or (a.trace_prompt_max is not None and a.trace_prompt_max<=a.trace_prompt_min): p.error("invalid expert, top-k or thread count")
     torch.set_num_threads(a.threads); result=run(a); rendered=json.dumps(result,indent=2); print(rendered); Path(a.output).write_text(rendered+"\n",encoding="utf-8")
 if __name__=="__main__": main()
