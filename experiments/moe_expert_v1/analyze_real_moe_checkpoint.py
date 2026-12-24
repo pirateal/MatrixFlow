@@ -8,7 +8,7 @@ import numpy as np
 from safetensors import safe_open
 from six_axis_braid import SixAxisCPWeights
 
-KEY_RE = re.compile(r"(?:^|\\.)layers\\.(\\d+)\\.block_sparse_moe\\.experts\\.(\\d+)\\.(w1|w2|w3)\\.weight$")
+KEY_RE = re.compile(r"(?:^|\.)layers\.(\\d+)\.block_sparse_moe\.experts\.(\\d+)\.(w1|w2|w3)\.weight$")
 
 def balanced_three_factors(n: int) -> tuple[int,int,int]:
     if n < 1: raise ValueError("dimension must be positive")
@@ -80,5 +80,5 @@ def main():
     p.add_argument("--iterations",type=int,default=30); p.add_argument("--batch",type=int,default=16)
     p.add_argument("--repeats",type=int,default=7); p.add_argument("--seed",type=int,default=17)
     p.add_argument("--output",default="real_moe_cp_report.json")
-    a=p.parse_args(); result=run(a); s=json.dumps(result,indent=2); print(s); Path(a.output).write_text(s+"\\n",encoding="utf-8")
+    a=p.parse_args(); result=run(a); s=json.dumps(result,indent=2); print(s); Path(a.output).write_text(s+"\n",encoding="utf-8")
 if __name__=="__main__": main()
