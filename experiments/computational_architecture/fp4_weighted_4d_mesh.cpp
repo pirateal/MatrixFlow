@@ -185,14 +185,14 @@ static std::vector<P4> run_bits_optimized_anf_shared(const std::vector<P4>& src,
 }
 // Pass47: coefficient schedule is invariant across all tiles and all timesteps.
 // A compact 64x8 table removes repeated coordinate arithmetic and modulo from the hot loop.
-using CoeffTable47 = std::array<std::array<uint8_t,8>,64>;
+// Pass47: the coefficient depends on the global tile coordinate, but only through
+// one of 15 residues. Precompute those 15 residues across all eight directions (120 B).
+using CoeffTable47 = std::array<std::array<uint8_t,8>,15>;
 static constexpr CoeffTable47 make_coeff_table47() {
  CoeffTable47 table{};
- for(int local=0;local<64;++local){
-  const int a=local/32,b=(local/16)%2,c=(local/4)%4,d=local%4;
+ for(int residue=0;residue<15;++residue)
   for(int dir=0;dir<8;++dir)
-   table[local][dir]=static_cast<uint8_t>(1+((a*3+b*5+c*7+d*11+dir*2)%15));
- }
+   table[residue][dir]=static_cast<uint8_t>(1+((residue+dir*2)%15));
  return table;
 }
 static constexpr CoeffTable47 COEFF_TABLE47=make_coeff_table47();
@@ -208,7 +208,7 @@ static std::vector<P4> run_bits_optimized_anf_coeff_table(
  for(int step=0;step<iterations;++step){
   int tile=0;
   for(int a=0;a<side;++a)for(int b=0;b<side;++b)for(int c=0;c<side;++c)for(int d=0;d<side;++d,++tile){
-   const int local=a*32+b*16+c*4+d;
+   const int residue=(a*3+b*5+c*7+d*11)%15;
    const int nb[8]={
     tile+(a==0?wrap_a:-stride_a),tile+(a+1==side?-wrap_a:stride_a),
     tile+(b==0?wrap_b:-stride_b),tile+(b+1==side?-wrap_b:stride_b),
@@ -225,7 +225,7 @@ static std::vector<P4> run_bits_optimized_anf_coeff_table(
       :minus_axis(current[tile][bit],current[nb[dir]][bit],masks.last[axis],stride,extent);
      term[bit]=shifted;
     }
-    value=pxor(value,mul_const(term,COEFF_TABLE47[local][dir]));
+    value=pxor(value,mul_const(term,COEFF_TABLE47[residue][dir]));
    }
    next[tile]=sbox_anf(value);
   }
