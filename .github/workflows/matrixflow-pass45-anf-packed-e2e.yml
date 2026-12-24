@@ -9,6 +9,7 @@ on:
       - "experiments/computational_architecture/fp4_weighted_4d_mesh.cpp"
       - "experiments/computational_architecture/fp4_weighted_4d_avx2.cpp"
       - "experiments/computational_architecture/fp4_transpose_cache_benchmark.cpp"
+      - "experiments/computational_architecture/fp4_same_operation_cache_compare.cpp"
       - "experiments/computational_architecture/fp4_weighted_4d_anf_packed_e2e.cpp"
       - "experiments/computational_architecture/test_fp4_weighted_4d_anf_packed_e2e.py"
 
@@ -72,6 +73,8 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $base = "https://raw.githubusercontent.com/pirateal/MatrixFlow/$env:GITHUB_SHA/experiments/computational_architecture"
+          curl.exe -fsSL "$base/fp4_same_operation_cache_compare.cpp" -o fp4_same_operation_cache_compare.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           curl.exe -fsSL "$base/fp4_weighted_4d_mesh.cpp" -o fp4_weighted_4d_mesh.cpp
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           curl.exe -fsSL "$base/fp4_weighted_4d_avx2.cpp" -o fp4_weighted_4d_avx2.cpp
