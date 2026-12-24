@@ -34,6 +34,7 @@ module matrixflow_cpu8 #(
     wire [2:0] rb = instruction[5:3];
     wire [3:0] memory_address = instruction[3:0];
     wire [7:0] read_a, read_b;
+    wire [2:0] read_address_a = is_store ? rd : ra;
     wire [7:0] alu_result;
     wire [7:0] memory_read_data;
     wire alu_zero, alu_negative, alu_carry, alu_overflow;
@@ -65,7 +66,7 @@ module matrixflow_cpu8 #(
         matrixflow_regfile8x8 rf(
           .clk(clk), .reset(reset), .write_enable(write_enable),
           .write_address(write_address), .write_data(write_data),
-          .read_address_a(ra), .read_address_b(rb),
+          .read_address_a(read_address_a), .read_address_b(rb),
           .read_data_a(read_a), .read_data_b(read_b));
         matrixflow_program_counter8 pc_unit(
           .clk(clk), .reset(reset), .load(pc_load), .enable(pc_enable),
