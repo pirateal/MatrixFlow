@@ -51,3 +51,16 @@ The dedicated testbench runs three configurations side by side: conventional CPU
 ## Limitations
 
 The instruction ROM remains external. Data memory is a small single-port array, with no wait states, cache, bus arbitration, interrupts, stack, or memory-mapped I/O. The testbench validates this program and these configurations; it is not exhaustive proof of the ISA. Generic synthesis counts are not physical area, timing, routing, or power measurements. No clockless or energy advantage is claimed.
+
+## LOAD/STORE integration validation
+
+GitHub Actions run 51559928705 passed the full RTL simulation and CPU-reference jobs. The new memory program reports:
+
+`PASS: conventional CPU, MatrixFlow-state CPU, and MatrixFlow-memory CPU passed LOAD/STORE/ALU/branch/HALT in 14 cycles`
+
+The test runs three configurations in parallel:
+- Conventional register file, PC and conventional RAM.
+- MatrixFlow register file and PC with conventional RAM.
+- MatrixFlow register file and PC with MatrixFlow bit-plane RAM.
+
+It verifies two stores, two loads (`R2=0xA5`, `R4=0x5A`), downstream XOR results (`R5=0xFF`, `R7=0x00`), a taken zero-flag branch, skipped bad instruction, and stable HALT. Control, PC, register writeback and memory-write signals are compared cycle by cycle. This is a directed integration test; exhaustive address/data and instruction verification remain future work.
