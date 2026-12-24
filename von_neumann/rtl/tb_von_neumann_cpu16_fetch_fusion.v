@@ -180,9 +180,10 @@ module tb_von_neumann_cpu16_fetch_fusion;
                 $fatal(1, "fused CPU layout mismatch at global cycle %0d",global_cycles);
         end
 
-        if (!h_base || !h_fused0 || !h_fused1 || !h_hybrid0 || !h_hybrid1)
-            $fatal(1, "CPU timeout: baseline=%b fused=%b/%b/%b/%b",
-                h_base,h_fused0,h_fused1,h_hybrid0,h_hybrid1);
+        if (!h_base || !h_fused0 || !h_fused1 ||
+            !h_hybrid0 || !h_hybrid1 || !h_hybrid2)
+            $fatal(1, "CPU timeout: baseline=%b fused=%b/%b/%b/%b/%b",
+                h_base,h_fused0,h_fused1,h_hybrid0,h_hybrid1,h_hybrid2);
 
         check_final_state();
 
