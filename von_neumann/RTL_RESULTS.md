@@ -1,37 +1,39 @@
-# First ALU RTL verification report
+# RTL verification and generic synthesis results
 
 Date: 2026-12-24  
 Branch: `mf-von-neumann-architecture`  
-Verified source commit: `63d3913e76dd85fd4aa144e6c2235a79ee69efe0`  
-GitHub Actions run: https://github.com/pirateal/MatrixFlow/actions/runs/51547984588
+Flattened synthesis and exhaustive verification run: https://github.com/pirateal/MatrixFlow/actions/runs/51548304053  
+Verified source commit: `9a9b9f8d76656ad2275426130078fb3efe20248c`
 
 ## Functional verification
 
-Both CI jobs passed:
+The latest workflow passed both jobs:
 
-- Python reference suite: all tests passed, including exhaustive arithmetic and the explicit full-adder truth lattice.
-- RTL simulation: Icarus Verilog compiled the ALU and the exhaustive testbench completed successfully.
+- Python golden-model compile and unit-test suite.
+- Icarus Verilog exhaustive ALU testbench.
+- Four adder implementations compared against the independent 9-bit reference over 131,072 input vectors (256 × 256 × 2).
 
-The RTL testbench checks every pair of 8-bit operands and both carry-in values: 256 × 256 × 2 = 131,072 input vectors. Each vector checks addition, XOR, AND and OR, including carry, zero, negative and signed-overflow flags where applicable.
+## Flattened generic synthesis
 
-## Generic synthesis observation
+Yosys 0.52, using the same `hierarchy; proc; flatten; opt; stat` flow:
 
-Yosys 0.52 completed generic process lowering and optimization. Reported hierarchy:
+| Top module | Generic internal cells |
+|---|---:|
+| `matrixflow_ripple_adder8` | 48 |
+| `matrixflow_block_cla_adder8` | 60 |
+| `matrixflow_prefix_adder8` (expanded flat lookahead) | 103 |
+| `matrixflow_alu8` | 76 |
 
-- 1 `matrixflow_alu8`
-- 2 `matrixflow_cla4_cell`
-- 76 generic internal cells in the full hierarchy before technology mapping
+The hierarchical group-prefix adder is added in the next comparison iteration; the above counts are the baseline from the completed run and must not be mixed with future runs unless the tool version and synthesis flow are identical.
 
-This 76-cell count is a tool-level generic netlist statistic, **not** a physical gate count, FPGA LUT count, ASIC area, or power estimate. No target library/device, placement, routing, timing constraints or switching-activity analysis was used.
+These are Yosys generic internal-cell statistics, not physical gate counts, FPGA LUT counts, ASIC area, delay, or power. No target library/device, timing constraints, placement, routing, or activity-based power analysis was used.
 
 ## Engineering interpretation
 
-We now have a working software lattice model, a synthesizable two-stage 4-bit-cell RTL hierarchy, exhaustive RTL simulation and a repeatable generic synthesis pass.
+The expanded flat lookahead has the largest generic cell count of the three adder variants in this flow. This does not prove it is slower or less efficient in a real implementation; its fan-in and path structure need target-specific timing analysis.
 
-The next fair comparison must synthesize at least three functionally identical variants under the same tool and constraints:
+The next test adds a hierarchical group P/G network. Its group-combine operation is associative:
 
-1. 8-bit ripple-carry adder;
-2. two 4-bit carry-lookahead groups (current baseline);
-3. 8-bit prefix/lookahead network.
+`(P_hi,G_hi) o (P_lo,G_lo) = (P_hi P_lo, G_hi + P_hi G_lo)`
 
-Then compare mapped area, critical path, fanout and routing. Power requires activity-aware estimation or measurement on a defined target. The MatrixFlow representation only earns an advantage if these physical comparisons support it.
+This makes the intermediate group structure explicit and gives MatrixFlow a concrete substrate for testing multidimensional grouping, shared intermediate terms, and alternative evaluation schedules.
