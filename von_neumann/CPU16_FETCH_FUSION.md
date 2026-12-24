@@ -114,15 +114,26 @@ Measured cycle counts:
 | 3 | ALU-heavy | 65 | 53 | 12 | 18.5% |
 | 3 | Branch-heavy | 35 | 29 | 6 | 17.1% |
 | 3 | LOAD/STORE-heavy | 79 | 77 | 2 | 2.5% |
+| 0 | Mixed branch (one not-taken, one taken JZ) | 12 | 7 | 5 | 41.7% |
+| 1 | Mixed branch (one not-taken, one taken JZ) | 18 | 13 | 5 | 27.8% |
+| 3 | Mixed branch (one not-taken, one taken JZ) | 30 | 25 | 5 | 16.7% |
 
-The absolute saving is stable across the three tested wait settings: 12 cycles for the ALU-heavy program, 6 for the branch-heavy program, and 2 for the memory-heavy program. The percentage benefit falls as memory wait time becomes a larger fraction of total runtime. In particular, the single-port machine must still serialize each LOAD/STORE with instruction fetch; fetch fusion does not create another memory port or overlap a data request with an instruction request.
+The absolute saving is stable across the three tested wait settings: 12 cycles for the ALU-heavy program, 6 for the taken-branch-heavy program, 2 for the memory-heavy program, and 5 for the mixed taken/not-taken branch program. The percentage benefit falls as memory wait time becomes a larger fraction of total runtime. In particular, the single-port machine must still serialize each LOAD/STORE with instruction fetch; fetch fusion does not create another memory port or overlap a data request with an instruction request.
 
-Run #270's exact workload log:
+Run #270's original three-workload log:
 
 ```text
 PASS: fetch-fusion workload sweep memory_wait=0; compute 26->14, branch 14->8, memory 22->20 cycles
 PASS: fetch-fusion workload sweep memory_wait=1; compute 39->27, branch 21->15, memory 41->39 cycles
 PASS: fetch-fusion workload sweep memory_wait=3; compute 65->53, branch 35->29, memory 79->77 cycles
+```
+
+The mixed branch case was added and passed in run [#272](https://github.com/pirateal/MatrixFlow/actions/runs/51594402776). It first clears the zero flag with LDI and verifies a not-taken JZ, then executes XOR to set the zero flag and verifies a taken JZ that skips the next instruction. All five CPU configurations (baseline plus four fused variants) matched final registers, flags and all memory words at each configured wait setting. Exact results:
+
+```text
+PASS: fetch-fusion workload sweep memory_wait=0; compute 26->14, branch-taken 14->8, memory 22->20, branch-mixed 12->7 cycles
+PASS: fetch-fusion workload sweep memory_wait=1; compute 39->27, branch-taken 21->15, memory 41->39, branch-mixed 18->13 cycles
+PASS: fetch-fusion workload sweep memory_wait=3; compute 65->53, branch-taken 35->29, memory 79->77, branch-mixed 30->25 cycles
 ```
 
 **Model limitation:** `MEMORY_WAIT_CYCLES` is a deterministic RTL ready/valid delay model, not a characterized SRAM/DRAM timing model. It applies the same configured delay to every accepted shared-memory transaction; it does not model burst behavior, refresh, banks, row hits, cache effects, variable contention, or physical interconnect. The measured results are cycle-count comparisons for these three short programs. They are not benchmark claims for a real processor or silicon speedups. The default remains `PIPELINED_FETCH=0` and `MEMORY_WAIT_CYCLES=0`; fetch fusion is an explicit selectable mode.
