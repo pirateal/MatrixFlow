@@ -26,3 +26,17 @@ The scalar oracle uses global 3D coordinates and independent indexing. It checks
 ## Interpretation limits
 
 This tests a true globally connected 3D cellular lattice, not a neural network or a physical asynchronous circuit. Benchmark comparisons are against a scalar byte-per-node C++ oracle, not yet optimized SIMD. Runtime does not measure power. The result tests whether the bit-plane method survives another dimension and six-way neighbour exchange.
+
+## GitHub CPU result
+
+Run [51550371764](https://github.com/pirateal/MatrixFlow/actions/runs/51550371764) passed the complete workflow, including the exactness test and full 3D benchmark.
+
+- Global dimensions: 104×104×104 = 1,124,864 nodes.
+- Tile grid: 26×26×26; each tile is 4×4×4.
+- Iterations: 8; exact final-state match.
+- Scalar 3D oracle: 57.170808 ms.
+- Four-plane bit-sliced kernel: 3.505438 ms.
+- Observed ratio: 16.309×.
+- State payload: 562,432 bytes bit-sliced versus 1,124,864 bytes byte-per-node.
+
+This demonstrates exact six-neighbour boundary exchange in a connected 3D torus at over one million nodes. It remains a scalar-reference comparison rather than an optimized SIMD comparison, and elapsed time is not a power measurement.
