@@ -399,3 +399,26 @@ of dense FP32 weights with 5.86% weight error and 7.40% projection error, but
 the factorized NumPy projection is slower than dense NumPy and the same rank
 fails on a random full-rank control. No speedup or real-model quality claim is
 made.
+
+
+## New research: Six-Axis Cross-Braid CP Lattice
+
+The six-axis experiment treats a projection as
+`W[output_cell_0,input_cell_0,output_cell_1,input_cell_1,output_cell_2,input_cell_2]`.
+A CP decomposition contracts the three input axes into a compact latent rank vector
+and expands across the three output axes without reconstructing the dense weight.
+A separate nonlinear cell adds bounded cross-output interaction and recurrent
+relaxation.
+
+CPU entry points:
+
+    python -m unittest -v test_six_axis_braid.py
+    python benchmark_six_axis_braid.py --shape 8,8,6,6,4,4 --rank 3 --batch 8 --iterations 80 --output six_axis_cpu_report.json
+
+See SIX_AXIS_CPU_REPORT.md and six_axis_cpu_report.json. The controlled CP-rank-3
+synthetic tensor stores 432 bytes versus 147,456 bytes dense, with near machine
+precision reconstruction. A same-rank random full-rank control has 99.665%
+relative error, and the factorized NumPy projection is slower than dense NumPy
+in this small test. This is evidence for structure-dependent compression, not
+a general compression or speedup claim. Real expert weights and CUDA remain
+unvalidated.
