@@ -69,6 +69,10 @@ module tb_von_neumann_cpu_bus_controller_fetch_fusion;
     .ready(memory_raw_ready));
 
   always @(posedge clk) begin
+    // CPU controller guarantees fetch and data clients never request
+    // simultaneously; this invariant justifies EXCLUSIVE_REQUESTS mode.
+    if (!reset && dut.fetch_valid && dut.arbiter_data_valid)
+      $fatal(1,"CPU issued simultaneous fetch and data requests");
     if (!reset && memory_valid && !memory_access_kind &&
         (memory_address == 8'd4) && (fetch_wait_remaining != 0)) begin
       if (!saw_fetch_stall) begin
