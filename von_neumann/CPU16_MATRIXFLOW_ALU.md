@@ -150,3 +150,23 @@ The shared selector did not improve the conventional or MatrixFlow grouped-carry
 The result narrows the next optimisation target: a common one-hot masked-OR selector is not universally beneficial under ABC mapping. The operation datapaths and selector should be co-designed and measured together; further work should examine Boolean factoring and per-opcode shared terms rather than assume a parallel OR structure is cheaper.
 
 Run #205 uses the same Nangate45 typical-corner Liberty source and Yosys/ABC mapping recipe as run #203, including the common ABC `-D 1000` target. These are synthesis cell-area sums, not placed or routed area. The delay target is not a timing measurement; no SDC, parasitics, placement, routing, signoff timing, or power analysis is included.
+
+
+## Independent selector and carry-network sweep
+
+GitHub Actions run [#212](https://github.com/pirateal/MatrixFlow/actions/runs/51578012186) passed on commit `4319fb047f88ec40c068da0191a9007842391657`. The new testbench instantiated all eight combinations of four carry networks and two output selectors. Each was checked against the same independent expected-value model on directed carry cases, unsupported opcodes, every individual bit position, and 50,000 deterministic randomized operations. All eight matched.
+
+The Nangate45 mapping results from that same run are:
+
+| Carry network | Priority-mux selector area | Shared masked-OR selector area | Masked-OR change |
+|---|---:|---:|---:|
+| Native arithmetic | 160.930 | 139.650 | −13.22% |
+| MatrixFlow 4×4 grouped carry | 169.442 | 144.172 | −14.91% |
+| Kogge–Stone-style prefix | 167.314 | 150.024 | −10.33% |
+| Brent–Kung group-prefix | 160.930 | 139.384 | −13.39% |
+
+Within this controlled eight-way sweep, masked-OR maps smaller than the priority mux for every carry network. With masked-OR, the MatrixFlow grouped-carry ALU is 3.24% larger than native arithmetic; Kogge–Stone is 7.43% larger, while Brent–Kung is 0.19% smaller. This isolates the selector as a useful optimization, but it does not show that the MatrixFlow carry lattice reduces complete-ALU area.
+
+The experiment is a separate parameterized comparison module, so the production CPU ALU and its default parameters were not changed. The mapped areas above are Yosys sums of Nangate45 Liberty cell-area attributes using the common ABC `-D 1000` target. They are not physical die area, measured delay, power, or routed results.
+
+**Reproducibility correction:** the earlier workflow fetched the Nangate45 Liberty file from the repository's moving `master` branch. That means cross-run area figures could change if the upstream library file changes. The workflow now pins the Liberty source to OpenROAD-flow-scripts commit `6db8d4d4e61e09480e439870b1e083476d0304ad`. Future area comparisons should use this pinned source; historical run #203/#205 numbers should not be directly compared to run #212 until remapped with the pinned library.
