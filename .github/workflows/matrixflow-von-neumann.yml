@@ -69,6 +69,12 @@ jobs:
             von_neumann/rtl/brent_kung_prefix_adder.v \
             von_neumann/rtl/tb_multidim_prefix.v
           vvp /tmp/mf_multidim_tb
+      - name: Verify MatrixFlow 8x8 register file
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_regfile8x8 -o /tmp/mf_regfile_tb \
+            von_neumann/rtl/matrixflow_regfile8x8.v \
+            von_neumann/rtl/tb_matrixflow_regfile8x8.v
+          vvp /tmp/mf_regfile_tb
       - name: Generic synthesis comparison
         run: |
           yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_ripple_adder8; proc; flatten; opt; stat"
