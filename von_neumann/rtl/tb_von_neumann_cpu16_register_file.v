@@ -8,7 +8,8 @@ module tb_von_neumann_cpu16_register_file;
     reg [15:0] write_data = 16'h0000;
     reg [2:0] read_address_a = 3'd0;
     reg [2:0] read_address_b = 3'd0;
-    wire [15:0] word_a, word_b, plane_a, plane_b;
+    wire [15:0] word_a, word_b, plane_a, plane_b, onehot_a, onehot_b;
+    wire [127:0] debug_word, debug_plane, debug_onehot;
     integer seed = 32'h16F04A21;
     integer i, j;
     reg [15:0] pattern;
@@ -18,13 +19,23 @@ module tb_von_neumann_cpu16_register_file;
         .clk(clk), .reset(reset), .write_enable(write_enable),
         .write_address(write_address), .write_data(write_data),
         .read_address_a(read_address_a), .read_address_b(read_address_b),
-        .read_data_a(word_a), .read_data_b(word_b)
+        .read_data_a(word_a), .read_data_b(word_b),
+        .debug_registers(debug_word)
     );
     von_neumann_cpu16_register_file #(.LAYOUT(1)) matrixflow (
         .clk(clk), .reset(reset), .write_enable(write_enable),
         .write_address(write_address), .write_data(write_data),
         .read_address_a(read_address_a), .read_address_b(read_address_b),
-        .read_data_a(plane_a), .read_data_b(plane_b)
+        .read_data_a(plane_a), .read_data_b(plane_b),
+        .debug_registers(debug_plane)
+    );
+
+    von_neumann_cpu16_register_file #(.LAYOUT(2)) matrixflow_onehot (
+        .clk(clk), .reset(reset), .write_enable(write_enable),
+        .write_address(write_address), .write_data(write_data),
+        .read_address_a(read_address_a), .read_address_b(read_address_b),
+        .read_data_a(onehot_a), .read_data_b(onehot_b),
+        .debug_registers(debug_onehot)
     );
 
     task compare_all_reads;
@@ -35,9 +46,11 @@ module tb_von_neumann_cpu16_register_file;
                     read_address_a = a[2:0];
                     read_address_b = b[2:0];
                     #1;
-                    if (word_a !== plane_a || word_b !== plane_b)
-                        $fatal(1, "register-file mismatch at read addresses %0d/%0d: word=%h/%h plane=%h/%h",
-                            a, b, word_a, word_b, plane_a, plane_b);
+                    if (word_a !== plane_a || word_b !== plane_b ||
+                        word_a !== onehot_a || word_b !== onehot_b ||
+                        debug_word !== debug_plane || debug_word !== debug_onehot)
+                        $fatal(1, "register-file mismatch at read addresses %0d/%0d: word=%h/%h plane=%h/%h onehot=%h/%h",
+                            a, b, word_a, word_b, plane_a, plane_b, onehot_a, onehot_b);
                 end
             end
         end
@@ -82,7 +95,7 @@ module tb_von_neumann_cpu16_register_file;
             write_register(random_value[2:0], random_value[31:16]);
         end
 
-        $display("PASS: conventional and bit-plane 8x16 register files equivalent; directed patterns and 3000 randomized writes verified");
+        $display("PASS: conventional, mux bit-plane and one-hot bit-plane 8x16 register files equivalent; directed patterns and 3000 randomized writes verified");
         $finish;
     end
 endmodule
