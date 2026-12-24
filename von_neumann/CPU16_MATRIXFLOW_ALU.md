@@ -438,3 +438,49 @@ PASS: ten register-file/ALU layout combinations execute identical shared-memory 
 The workflow also runs generic synthesis on the full unified-memory CPU with ALU_LAYOUT=4 and both register-file layouts. Both mappings passed. The CPU-reference job, all earlier ALU/adder/memory tests, the ten-network area/timing sweep, all 40 repeatability mappings, CPU integration and generic synthesis all passed in run #250.
 
 This closes a useful verification gap: Layout 9 is no longer only a mathematically equivalent combinational datapath; it has now executed as part of the complete instruction-fetch/execute/shared-memory CPU for both register-file implementations. It is still an experimental selectable layout. No claim of physical speedup or silicon area reduction is made from the pre-layout synthesis data.
+
+
+## Eleven-network sweep: hierarchical 2×2 group prefix — run #256
+
+GitHub Actions run [#256](https://github.com/pirateal/MatrixFlow/actions/runs/51590336615) completed successfully on commit `09320194a6ebb19ba23fd7aaf6d219fc7b511784`. The expanded RTL testbench covers eleven carry networks × two selectors (22 implementations), with directed/default-opcode checks, individual-bit cases and 50,000 deterministic randomized vectors. All 22 area mappings and all 22 constrained timing mappings passed. The workflow repeated each of those 22 area/timing pairs twice and required exact equality; all 44 repetitions matched. The full CPU/reference, register-file, memory-bus and unified-memory integration suite also passed.
+
+Layout 10 — **direct local 4-bit carries with a two-level 2×2 hierarchy over the four group summaries** — produced these measurements in run #256:
+
+| Carry network | Priority area | Masked-OR area | Priority delay (ps) | Masked-OR delay (ps) |
+|---|---:|---:|---:|---:|
+| Native arithmetic | 160.930 | 138.320 | 624.14 | 653.90 |
+| MatrixFlow 4×4 grouped carry (Layout 1) | 169.442 | 144.172 | **518.72** | **580.43** |
+| Kogge–Stone-style prefix (Layout 2) | 167.314 | 150.024 | 685.53 | 616.05 |
+| Brent–Kung group-prefix (Layout 3) | 158.004 | 139.384 | 563.46 | 655.31 |
+| Direct 4×4 local lookahead (Layout 4) | 162.792 | 136.192 | 632.17 | 744.95 |
+| 8 groups × 2 bits, serial group carry (Layout 5) | 156.940 | **134.596** | 635.10 | 652.20 |
+| 2 groups × 8 bits, serial group carry (Layout 6) | 168.644 | 150.822 | 643.02 | 665.61 |
+| 8 groups × 2 bits, dense balanced prefix (Layout 7) | 162.260 | 140.182 | 614.36 | 654.02 |
+| 8 groups × 2 bits, sparse hierarchical prefix (Layout 8) | 164.122 | 139.650 | 593.19 | 673.60 |
+| Hybrid direct 4×4 local + parallel group prefix (Layout 9) | 165.186 | 141.512 | 555.27 | 684.87 |
+| **Direct local 4×4 + hierarchical 2×2 group prefix (Layout 10)** | **160.398** | **141.512** | **616.21** | **684.87** |
+
+For the priority-mux selector, Layout 10 is marginally below the native reference in both measured dimensions in this run: 160.398 versus 160.930 area units (−0.33%) and 616.21 versus 624.14 ps (−1.27%). It is 2.90% smaller than Layout 9 in area, but its delay estimate is 10.98% higher (slower). Compared with Layout 1, it is 5.34% smaller in area but 18.75% slower by the ABC estimate. Layout 1 remains the clear timing leader.
+
+For masked-OR, Layout 10 maps to 141.512 area units and estimates 684.87 ps. Both are worse than the same-run native reference (138.320 and 653.90 ps). The masked-OR values for Layout 10 are identical to Layout 9 in this run; this is an observed mapping result, not proof that the RTL structures are identical.
+
+Layout 10 is therefore a **small priority-mux compromise**, not a universal replacement. It does not beat the 8×2 serial Layout 5 area leader (134.596), and it is not close to the Layout 1 timing leader (518.72/580.43 ps). The new hierarchy is worth retaining for further work because it is slightly below native on priority-mux area and estimated delay in this run, but the margin is small and must be rechecked under a physical flow.
+
+**Repeatability:** run #256 printed `PASS: all 22 ALU combinations produced repeatable area and timing estimates`. Each candidate/selector's area and timing was independently mapped twice in the same job with identical values. Cross-run differences between some unchanged candidates have still been observed in older runs; the within-run duplicate check makes this run's table reliable for same-run ranking but does not explain cross-run variation.
+
+## Expanded complete-CPU operation coverage — run #256
+
+The unified-memory CPU program has now been extended to exercise all four ALU functions at the instruction level, not just the combinational unit test. Across ten CPU configurations (two register-file layouts × five production ALU layouts), the program performs ADD, XOR, AND and OR; stores the ADD, AND and OR results to three data-memory addresses; reloads the ADD result; checks a taken zero-flag branch; skips a deliberately incorrect load-immediate; and halts.
+
+The testbench compares PC, halted state, all registers and the zero flag cycle-by-cycle across every configuration. It also checks the stored values in shared memory. Run #256 reports:
+
+```text
+PASS: five production ALU layouts (native, 4x4 group-lattice, Kogge-Stone, Brent-Kung, hybrid 4x4 prefix) match on directed and 50000 deterministic randomized cases
+PASS: 22 combinations (11 carry networks x 2 selectors), directed/default-opcode and 50000 randomized vectors
+PASS: all 22 ALU combinations produced repeatable area and timing estimates
+PASS: ten CPU configurations execute ADD/XOR/AND/OR, LOAD/STORE and branch program in 26 cycles
+```
+
+The production hybrid remains selectable as `ALU_LAYOUT=4`; it passed the five-way production ALU unit test and the full ten-configuration CPU integration test. The separate Layout 10 candidate remains comparison-only and has not been promoted into the production CPU. Run #256 also passed the production hybrid's generic synthesis and Nangate45 mappings, and the integrated CPU's generic synthesis with both register-file layouts.
+
+All delay numbers above remain pre-layout ABC estimates under the fixed Nangate45 IO model. They are not routed path delays, clock-period guarantees, signoff STA, power or silicon measurements.
