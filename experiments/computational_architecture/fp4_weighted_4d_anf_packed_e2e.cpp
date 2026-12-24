@@ -147,6 +147,8 @@ static bool run_case45(int side,int iterations,int repeats) {
       <<",\"anf_pack_compute_unpack_e2e_ms\":"<<e2e
       <<",\"avx2_over_anf_e2e\":"<<(e2e>0?avx/e2e:0.0)
       <<",\"pass14_over_anf_resident\":"<<(anf>0?pass14/anf:0.0)
+      <<",\"production_coeff_table_anf\":true"
+      <<",\"coefficient_table_bytes\":"<<sizeof(COEFF_TABLE47)
       <<",\"checksum\":"<<checksum_scalar(expected)<<",\"sink\":"<<sink45<<"}\n";
     return true;
 }
