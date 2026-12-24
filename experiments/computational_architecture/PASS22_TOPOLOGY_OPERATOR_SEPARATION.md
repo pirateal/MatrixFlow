@@ -21,4 +21,17 @@ A future fabric can hold fixed geometry while changing its operator field: for e
 
 ## Results
 
-Pending GitHub Actions. The decision rule is empirical: retain the split representation only if its runtime and reconfiguration benefits justify any cache or indirection cost. Both representations should occupy 24 bytes per tile before allocator overhead.
+GitHub Actions run [51555656472](https://github.com/pirateal/MatrixFlow/actions/runs/51555656472) passed all 22 Python/unit tests and both Pass 22 checks.
+
+- Grid: 12×12×12×12 tiles = 20,736 tiles = 1,327,104 logical nodes.
+- Eight iterations, nine timed samples per layout, exact final-state match.
+- Interleaved AoS schedule median: 8.323062 ms.
+- Separated topology/operator SoA median: 8.290825 ms.
+- AoS/SoA ratio: 1.003888×; effectively a tie, not a meaningful speedup.
+- Separated schedule construction: 0.328314 ms.
+- Both schedules: 497,664 bytes (24 bytes/tile).
+- Diagnostic checksum is nonzero.
+
+### Interpretation
+
+Separating the two arrays does not materially improve execution on this workload. It does provide a cleaner reconfiguration boundary: the immutable neighbour graph can be retained while directional coefficient banks are replaced. The benchmark does not yet measure that replacement workload. Keep the split as an architectural option, not as a faster default. More repetitions and hardware performance counters would be needed to resolve a sub-1% difference.
