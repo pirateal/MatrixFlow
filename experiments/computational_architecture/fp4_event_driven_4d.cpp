@@ -134,7 +134,7 @@ int main(int argc,char**argv) {
     State23 candidate=delta_perturbed23(initial,changed_input,background,input_changed,side,iterations,&recomputed);
     State23 full_changed=full_perturbed23(initial,changed_input,side,iterations);
     if(!equal23(candidate,full_changed)) {
-        std::cerr<<"event-driven result differs from full recomputation\\n";
+        std::cerr<<"event-driven result differs from full recomputation\n";
         return 3;
     }
     const int repeats=7;
@@ -153,13 +153,13 @@ int main(int argc,char**argv) {
     }
     const double full_med=median23(full_ms),delta_med=median23(delta_ms);
     std::cout<<std::fixed<<std::setprecision(6)
-      <<"{\\"experiment\\":\\"pass23_event_driven_sparse_4d_update\\","
-      <<"\\"tiles_per_axis\\":"<<side<<",\\"tiles\\":"<<n<<",\\"nodes\\":"<<n*64
-      <<",\\"iterations\\":"<<iterations<<",\\"changed_input_tiles\\":"<<changed_tiles
-      <<",\\"recomputed_tile_iterations\\":"<<recomputed
-      <<",\\"full_tile_iterations\\":"<<n*iterations
-      <<",\\"additional_work_fraction\\":"<<double(recomputed)/(n*iterations)
-      <<",\\"full_perturbed_ms\\":"<<full_med<<",\\"delta_perturbed_ms\\":"<<delta_med
-      <<",\\"full_over_delta\\":"<<full_med/delta_med
-      <<",\\"background_precomputed\\":true,\\"exact_match\\":true,\\"checksum\\":"<<checksum<<"}\\n";
+      <<"{\"experiment\":\"pass23_event_driven_sparse_4d_update\","
+      <<"\"tiles_per_axis\":"<<side<<",\"tiles\":"<<n<<",\"nodes\":"<<n*64
+      <<",\"iterations\":"<<iterations<<",\"changed_input_tiles\":"<<changed_tiles
+      <<",\"recomputed_tile_iterations\":"<<recomputed
+      <<",\"full_tile_iterations\":"<<n*iterations
+      <<",\"additional_work_fraction\":"<<double(recomputed)/(n*iterations)
+      <<",\"full_perturbed_ms\":"<<full_med<<",\"delta_perturbed_ms\":"<<delta_med
+      <<",\"full_over_delta\":"<<full_med/delta_med
+      <<",\"background_precomputed\":true,\"exact_match\":true,\"checksum\":"<<checksum<<"}\n";
 }
