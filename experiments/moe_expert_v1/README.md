@@ -570,3 +570,8 @@ A follow-up now tests the *expert axis itself*: `W[e] = mean(W) + Σᵣ A[e,r]B[
 
 
 The next representation candidate is Expert-Axis Decomposition (EAD), documented in [EXPERT_AXIS_DECOMPOSITION_DESIGN.md](EXPERT_AXIS_DECOMPOSITION_DESIGN.md). Unlike shared spatial bases, EAD models each expert as a common matrix plus a low-rank combination of shared expert-variation matrices. Its direct routed projection reuses the common/variation projections across selected experts; the design note includes storage and MAC trade-offs and the required real-activation validation gates.
+
+
+The initial real-weight Expert-Axis Decomposition rank sweep is documented in [REAL_TINYMOE_EXPERT_AXIS_INITIAL_RESULTS_2026-12-24.md](REAL_TINYMOE_EXPERT_AXIS_INITIAL_RESULTS_2026-12-24.md). It found that rank 1–6 leaves substantial error across all three layer-0 projections; rank 7 is nearly exact but offers essentially no storage reduction. This rejects EAD as a standalone weight compressor at this layer.
+
+The follow-up adds [capture_tinymoe_router_trace.py](capture_tinymoe_router_trace.py), which runs the pretrained model and records actual layer-0 MoE input activations plus router top-2 choices and weights. The expert-axis analyzer accepts this trace for activation-conditioned evaluation of w1 and w3. w2 remains a synthetic-probe case until its expert-specific gated intermediate inputs are captured separately.
