@@ -35,13 +35,13 @@ module tb_von_neumann_cpu16;
             cpu_combined.memory.mem[i] = 16'h0000;
         end
         // LDI R1,25; LDI R2,17; ADD R3,R1,R2; STORE R3,[80];
-        // LDI R3,00; LOAD R4,[80]; XOR R5,R4,R2; XOR R6,R4,R4;
+        // LDI R7,00; LOAD R4,[80]; XOR R5,R4,R2; XOR R6,R4,R4;
         // JZ 10; skipped LDI R7,EE; HALT.
         cpu_reference.memory.mem[0]  = 16'h1225;
         cpu_reference.memory.mem[1]  = 16'h1417;
         cpu_reference.memory.mem[2]  = 16'h2650;
         cpu_reference.memory.mem[3]  = 16'h7680;
-        cpu_reference.memory.mem[4]  = 16'h1600;
+        cpu_reference.memory.mem[4]  = 16'h1E00;
         cpu_reference.memory.mem[5]  = 16'h6880;
         cpu_reference.memory.mem[6]  = 16'h3B10;
         cpu_reference.memory.mem[7]  = 16'h3D20;
