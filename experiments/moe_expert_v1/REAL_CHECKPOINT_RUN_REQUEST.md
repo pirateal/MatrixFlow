@@ -29,3 +29,5 @@ Sixth pass: include synthetic exact-recovery tests for the expert-axis factoriza
 Final expert-axis pass: rank sweep capped at E-1 because centering removes one degree of freedom; synthetic tests verify exact low-rank recovery and rank bounds.
 
 Seventh pass: include a direct factorized routed projection path (shared mean projection plus rank-weighted expert variation projections), rather than benchmarking only a reconstructed dense matrix. Validate it against the reconstructed reference before real checkpoint measurements.
+
+Eighth pass: move the optional Safetensors import into the checkpoint execution path so the numerical factorization unit tests run in the minimal CPU environment without downloading checkpoint dependencies.
