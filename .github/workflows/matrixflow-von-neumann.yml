@@ -233,15 +233,15 @@ jobs:
           yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 2 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
           yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 3 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
           yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 4 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
-      - name: Compare nested and masked-OR fetch and arbiter address mappings
+      - name: Compare manual and AUTO fetch and arbiter address mappings
         run: |
           set -euo pipefail
           cat > /tmp/mf-lib/CONTROLLER.constr <<'EOF'
           set_driving_cell INV_X1
           set_load 1.0
           EOF
-          for fetch_layout in 0 1; do
-            for arbiter_layout in 0 1; do
+          for fetch_layout in 0 1 2; do
+            for arbiter_layout in 0 1 2; do
               for fusion in 0 1; do
                 for repeat in 1 2; do
                   area_log="/tmp/controller_fetch_${fetch_layout}_arbiter_${arbiter_layout}_fusion_${fusion}_area_${repeat}.log"
@@ -264,7 +264,7 @@ jobs:
               done
             done
           done
-          echo "PASS: all eight address-layout/fusion controller mappings repeat exactly"
+          echo "PASS: all eighteen manual/AUTO address-layout/fusion controller mappings repeat exactly"
       - name: Verify eleven carry networks x two ALU selectors
         run: |
           iverilog -g2012 -Wall -s tb_von_neumann_cpu16_alu_select_compare -o /tmp/mf_cpu16_selector_tb \
@@ -371,7 +371,7 @@ jobs:
             von_neumann/rtl/tb_von_neumann_cpu_bus_controller.v
           vvp /tmp/mf_vn_controller_tb
           yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v; hierarchy -top von_neumann_cpu_bus_controller; proc; flatten; opt; stat"
-      - name: Verify all fetch and arbiter address layouts under back-pressure
+      - name: Verify manual and AUTO fetch/arbiter address layouts under back-pressure
         run: |
           set -euo pipefail
           for fetch_layout in 0 1; do
