@@ -57,3 +57,19 @@ The first pass uses Gaussian input probes. These measure a mathematical projecti
 6. Only after correctness and accuracy are established, optimize the CPU path and design a fused CUDA kernel.
 
 No acceleration, task-quality preservation, or universal compression claim is made by this preparation step.
+
+
+## Additional Safetensors integration validation
+
+A generated, disposable Safetensors fixture now exercises the ingestion path end-to-end:
+- six Mixtral-style expert keys across two experts and three projections;
+- key discovery and lazy tensor reads;
+- exact six-axis matrix layout round-trips at representative dimensions;
+- CP fitting and dense-versus-factorized projection metrics on fixture tensors.
+
+The integration suite contains three tests and passes in the isolated CPU container.
+Together with the five parser/layout unit tests, this is eight harness tests.
+The fixture tensors are randomly generated solely to test file handling; they are
+not a substitute for the pretrained checkpoint. The 399 MB Hugging Face file
+download was attempted again and failed because this runtime cannot resolve the
+external host. The pretrained-weight experiment therefore remains pending.
