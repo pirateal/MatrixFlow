@@ -72,7 +72,9 @@ module tb_von_neumann_cpu_bus_controller_fetch_fusion;
     if (!reset && memory_valid && !memory_access_kind &&
         (memory_address == 8'd4) && (fetch_wait_remaining != 0)) begin
       if (!saw_fetch_stall) begin
-        stalled_fetch_pc=pc;
+        // The optimized controller advances PC to the request target at
+        // the retirement edge, then holds that address through the stall.
+        stalled_fetch_pc=memory_address;
         stalled_fetch_address=memory_address;
         stalled_instruction=instruction;
         saw_fetch_stall=1;
