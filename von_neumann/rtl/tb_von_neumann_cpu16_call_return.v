@@ -29,6 +29,16 @@ module tb_von_neumann_cpu16_call_return #(
         if (reset) begin
             stack_request_waiting <= 1'b0;
         end else begin
+            if (cpu_baseline.controller.fetch_valid && cpu_baseline.controller.arbiter_data_valid)
+                $fatal(1, "cpu_baseline issued simultaneous fetch/data requests");
+            if (cpu_fused_native.controller.fetch_valid && cpu_fused_native.controller.arbiter_data_valid)
+                $fatal(1, "cpu_fused_native issued simultaneous fetch/data requests");
+            if (cpu_fused_plane.controller.fetch_valid && cpu_fused_plane.controller.arbiter_data_valid)
+                $fatal(1, "cpu_fused_plane issued simultaneous fetch/data requests");
+            if (cpu_fused_hybrid.controller.fetch_valid && cpu_fused_hybrid.controller.arbiter_data_valid)
+                $fatal(1, "cpu_fused_hybrid issued simultaneous fetch/data requests");
+            if (cpu_fused_hybrid_plane.controller.fetch_valid && cpu_fused_hybrid_plane.controller.arbiter_data_valid)
+                $fatal(1, "cpu_fused_hybrid_plane issued simultaneous fetch/data requests");
             if (stack_request_waiting) begin
                 if (cpu_baseline.debug_stack_pointer !== held_stack_pointer ||
                     cpu_baseline.data_address !== held_stack_address ||
