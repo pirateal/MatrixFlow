@@ -68,6 +68,7 @@ static std::vector<int> make_sources31(const std::string& pattern,int count,int 
     throw std::invalid_argument("pattern must be clustered, even, or random");
 }
 
+#ifndef MATRIXFLOW_PASS31_LIBRARY_ONLY
 int main(int argc,char**argv) {
     int side=8,iterations=8,changed_tiles=8,repeats=3,margin_percent=5;
     std::string pattern="clustered";
@@ -139,3 +140,4 @@ int main(int argc,char**argv) {
       <<",\"pass27_over_pass31\":"<<median25(sparse_ms)/median25(adaptive_ms)
       <<",\"exact_match\":true,\"background_precomputed\":true,\"checksum\":"<<checksum<<"}\n";
 }
+#endif // MATRIXFLOW_PASS31_LIBRARY_ONLY
