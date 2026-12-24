@@ -42,6 +42,7 @@ static std::vector<P4> run_scheduled21(const std::vector<P4>&src,const std::vect
 }
 static uint64_t checksum21(const std::vector<P4>&v){uint64_t s=0x9e3779b97f4a7c15ULL;for(const auto&p:v)for(auto x:p)s=(s^x)*0x100000001b3ULL;return s;}
 static double med21(std::vector<double>v){std::sort(v.begin(),v.end());return v[v.size()/2];}
+#ifndef MATRIXFLOW_PASS21_LIBRARY_ONLY
 int main(int argc,char**argv){
  int side=12,iters=8,reps=9;bool smoke=false;
  for(int i=1;i<argc;++i){std::string x=argv[i];if(x=="--smoke")smoke=true;else if(x=="--tiles"&&i+1<argc)side=std::atoi(argv[++i]);else if(x=="--iterations"&&i+1<argc)iters=std::atoi(argv[++i]);else if(x=="--repeats"&&i+1<argc)reps=std::atoi(argv[++i]);}
@@ -60,3 +61,5 @@ int main(int argc,char**argv){
  double saving=row-pre;double break_even=saving>0?build/saving:-1.0;
  std::cout<<std::fixed<<std::setprecision(6)<<"{\"experiment\":\"pass21_compact_16bit_4d_schedule\",\"tiles_per_axis\":"<<side<<",\"tiles\":"<<n<<",\"nodes\":"<<n*64<<",\"iterations\":"<<iters<<",\"repeats\":"<<reps<<",\"exact_match\":true,\"row_major_ms\":"<<row<<",\"compact_scheduled_ms\":"<<pre<<",\"row_over_scheduled\":"<<row/pre<<",\"schedule_build_ms\":"<<build<<",\"schedule_bytes\":"<<n*sizeof(Entry21)<<",\"state_bytes\":"<<n*32<<",\"break_even_reuses\":"<<break_even<<",\"checksum\":"<<sink21<<"}\n";
 }
+
+#endif // MATRIXFLOW_PASS21_LIBRARY_ONLY
