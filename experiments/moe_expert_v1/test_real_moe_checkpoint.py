@@ -7,6 +7,12 @@ class RealMoEShapeTests(unittest.TestCase):
     def test_factorization_products(self):
         for n in (1,2,3,384,768,1024,1536):
             f=balanced_three_factors(n); self.assertEqual(np.prod(f),n); self.assertEqual(tuple(sorted(f,reverse=True)),f)
+    def test_factorization_maximizes_minimum_axis_for_384(self):
+        factors = balanced_three_factors(384)
+        self.assertEqual(np.prod(factors), 384)
+        self.assertEqual(min(factors), 6)
+        self.assertGreaterEqual(min(factors), 6)
+
     def test_matrix_roundtrip(self):
         for shape in ((768,384),(384,768),(64,32),(7,11)):
             w=np.arange(np.prod(shape),dtype=np.float32).reshape(shape); t,od,idims=matrix_to_six_axis(w)
