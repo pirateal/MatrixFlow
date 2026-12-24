@@ -259,3 +259,17 @@ jobs:
         run: |
           c++ -O3 -std=c++17 -mavx2 -fno-tree-vectorize -fno-tree-slp-vectorize experiments/computational_architecture/fp4_same_operation_cache_compare.cpp -o fp4_same_operation_cache_compare
           ./fp4_same_operation_cache_compare --rounds 4 --repeats 5
+  windows-msvc-pass35:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Compile Pass35 with native MSVC AVX2
+        shell: cmd
+        run: >-
+          cl /nologo /O2 /arch:AVX2 /std:c++17 /EHsc
+          experiments\computational_architecture\fp4_same_operation_cache_compare.cpp
+          /Fe:fp4_same_operation_cache_compare.exe
+      - name: Run Pass35 MSVC smoke matrix and check exactness
+        shell: cmd
+        run: fp4_same_operation_cache_compare.exe --smoke --rounds 2 --repeats 3
