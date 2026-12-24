@@ -16,7 +16,8 @@ class AdaptiveRegionTests(unittest.TestCase):
         right = self.rng.normal(size=(4, 64)).astype(np.float32)
         w = left @ right
         x = self.rng.normal(size=(12, 64)).astype(np.float32)
-        d = RegionDescriptor("structured_gate", w.shape, error_budget=1e-5,\n                             memory_budget_bytes=3000)
+        d = RegionDescriptor("structured_gate", w.shape, error_budget=1e-5,
+                             memory_budget_bytes=3000)
         report = evaluate_region(d, w, x, svd_ranks=(2, 4, 8), warmup=0, repeats=2)
         self.assertEqual(report["selection_status"], "selected")
         self.assertTrue(any(c["name"] == "svd_rank_4" and c["meets_error_budget"]
