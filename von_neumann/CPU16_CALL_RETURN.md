@@ -49,7 +49,7 @@ The test runs one baseline CPU and four fused variants: conventional/MatrixFlow 
 - The caller stores `0x0030` at data address `0x80`.
 - The full 256-word memory image matches between baseline and all fused variants.
 
-Run [#304](https://github.com/pirateal/MatrixFlow/actions/runs/51598629993) passed the early nested CALL/RET RTL step for all three configured memory latencies:
+Run [#304](https://github.com/pirateal/MatrixFlow/actions/runs/51598629993) passed the complete CPU-reference and RTL workflow, including the nested CALL/RET test at all three configured memory latencies:
 
 | Memory wait | Baseline cycles | Fused cycles | Cycles saved |
 |---:|---:|---:|---:|
