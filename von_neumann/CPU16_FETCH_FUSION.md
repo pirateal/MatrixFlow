@@ -164,3 +164,20 @@ PASS: deterministic 40-instruction mixed program; memory_wait=3 baseline=248 fus
 ```
 
 This is deterministic generated-program differential testing, not exhaustive verification over all 16-bit instruction streams. The program intentionally has no branches; taken and not-taken branch handling is covered separately by the branch-heavy and mixed-branch directed programs.
+
+
+## Register-indirect memory operations — run #280
+
+The CPU ISA now includes **LOADR** (opcode A) and **STORER** (opcode B). Both compute an 8-bit word address from the low byte of a base register. LOADR selects the base through register-file read port A and writes the returned memory word into `rd`. STORER uses read port A for its source data in `rd` and read port B for its base address in `ra`, so both values are available in parallel.
+
+A dedicated test stores `0x005A` and `0x00A5` through two register-held addresses, then loads each value into a destination register. It compares a baseline CPU against four fused variants (both register-file layouts and both native/hybrid ALUs) at all three memory wait settings. PC, registers, zero flag and all 256 memory words are checked.
+
+GitHub Actions run [#280](https://github.com/pirateal/MatrixFlow/actions/runs/51595419498) passed:
+
+```text
+PASS: LOADR/STORER indirect addressing; memory_wait=0 baseline=22 fused=16 cycles
+PASS: LOADR/STORER indirect addressing; memory_wait=1 baseline=37 fused=31 cycles
+PASS: LOADR/STORER indirect addressing; memory_wait=3 baseline=67 fused=61 cycles
+```
+
+The six-cycle saving is from the six non-memory instructions in the program. LOADR and STORER still occupy the shared port, and fetch fusion does not overlap a data transaction with an instruction fetch.
