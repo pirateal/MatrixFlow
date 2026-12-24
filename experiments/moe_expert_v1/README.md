@@ -527,3 +527,24 @@ expert weights and representative activations. Synthetic decomposition
 results are useful mechanism tests, not proof of pretrained-weight structure
 or measured acceleration. The selector must account for residual correction,
 factor traffic, dispatch, conversion, and fusion costs.
+
+
+## Adaptive Region Execution CPU prototype
+
+The first executable ARE slice compares dense FP32, symmetric row-wise INT4,
+and truncated-SVD factor candidates for an individual neural-network region.
+Selection enforces held-out output-error and storage budgets, then chooses the
+fastest eligible candidate from repeated CPU measurements. The dense path is
+the exact reference and safe fallback.
+
+Run from the repository root:
+
+    python -m unittest -v experiments.moe_expert_v1.test_matrixflow_adaptive_region
+    python experiments/moe_expert_v1/benchmark_adaptive_region.py --warmup 1 --repeats 5 --output experiments/moe_expert_v1/adaptive_region_cpu_report.json
+
+This is an initial candidate tournament, not yet a full graph compiler. Its
+seeded synthetic tests validate selector constraints and low-rank recovery.
+The benchmark records CPU timing, output error and storage. SVD fitting is
+offline and excluded from per-call timing. Real checkpoint weights and
+representative activations remain the next validation gate; CPU correctness
+does not establish CUDA speed.
