@@ -31,6 +31,23 @@ This is the first actual pretrained-weight analysis in this branch. It is not an
 
 The reconstruction errors are effectively 100%. The 1,418x storage ratio is therefore not useful compression: the representation has discarded almost all of the matrix. The CP projection path was also approximately 1.8–1.9x slower than dense FP32 in this unfused CPU reference.
 
+
+## Follow-up: balanced axes and maximum rank 6
+
+The first result exposed an avoidable geometry problem: the greedy factorizer produced a length-4 axis for the 384-wide dimension. The factorizer was changed to search divisor triples and maximize the smallest axis. The 384 dimension now maps to 8 x 8 x 6, allowing rank 6. The 768 dimension maps to 12 x 8 x 8.
+
+The rank-6, 40-iteration rerun completed successfully in [workflow run 51535896515](https://github.com/pirateal/MatrixFlow/actions/runs/51535896515).
+
+| Projection | CP rank | Factor bytes | Storage ratio | Weight relative error | Random-probe output error | Dense median | CP median |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| w1 | 6 | 1,200 | 983.0x | 0.99869–0.99882 | 0.99730–0.99873 | 0.128–0.131 ms | 0.321–0.335 ms |
+| w2 | 6 | 1,200 | 983.0x | 0.99860–0.99882 | 0.99937–0.99942 | 0.113–0.122 ms | 0.323–0.327 ms |
+| w3 | 6 | 1,200 | 983.0x | 0.99871–0.99880 | 0.99887–0.99905 | 0.125–0.138 ms | 0.328–0.346 ms |
+
+Increasing from rank 4 to the maximum valid rank 6 only improves reconstruction marginally. Weight error remains approximately 99.9%, and CP projection is about 2.5–2.8x slower than dense in this reference. The conclusion is now stronger: **this six-axis CP tensorization is not a useful low-rank representation for these real expert matrices at the tested ranks.** The rank-4 issue was not the only problem.
+
+Decision: retain six-axis CP as a measured candidate family, but reject this geometry/rank configuration for inference. Shift effort to the 4D shared-basis MCLP and structured residual methods, which can use larger local ranks and preserve information outside their shared subspaces.
+
 ## Why this happened
 
 The current six-axis shape factorization gives the 384-wide input side an axis of length 4. The implementation therefore caps CP rank at 4. Rank 4 across six axes is an extremely restrictive model for these learned expert matrices.
