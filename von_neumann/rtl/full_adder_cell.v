@@ -8,10 +8,10 @@ module matrixflow_full_adder_cell (
     output wire carry_out
 );
     wire propagate;
-    wire generate;
+    wire generate_bit;
 
     assign propagate = a ^ b;
-    assign generate = a & b;
+    assign generate_bit = a & b;
     assign sum = propagate ^ carry_in;
-    assign carry_out = generate | (propagate & carry_in);
+    assign carry_out = generate_bit | (propagate & carry_in);
 endmodule
