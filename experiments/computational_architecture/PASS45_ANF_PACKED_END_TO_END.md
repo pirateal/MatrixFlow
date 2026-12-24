@@ -63,6 +63,40 @@ Geometric-mean ratios:
 
 All six cases reported exact output equality. The complete Linux and Windows benchmark artifacts are retained under their respective names from run #2.
 
+## Pass47 coefficient-table default — refreshed end-to-end validation
+
+After Pass47 promoted the 120-byte coefficient-residue table behind \`run_bits_optimized_anf()\`, Pass45 was rerun with an explicit \`production_coeff_table_anf=true\` result flag and an assertion that the coefficient table is exactly 120 bytes. All six sizes passed exact equality in [Pass45 workflow run #9](https://github.com/pirateal/MatrixFlow/actions/runs/51603802519).
+
+This run landed on 32 MiB L3 hosted runners with 16 logical processors exposed to each job.
+
+### Linux/GCC
+
+| Tiles per axis | AVX2 byte ms | Pass14 resident ms | Preferred ANF resident ms | Full packed E2E ms | AVX2 / ANF E2E |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 13.978 | 0.991 | 0.817 | 1.250 | 11.18× |
+| 12 | 70.191 | 5.161 | 3.975 | 5.549 | 12.65× |
+| 16 | 221.977 | 16.450 | 12.623 | 17.931 | 12.38× |
+| 20 | 543.536 | 40.145 | 30.635 | 43.293 | 12.55× |
+| 22 | 796.573 | 58.833 | 45.134 | 63.452 | 12.55× |
+| 24 | 1,132.431 | 83.765 | 64.327 | 91.707 | 12.35×
+
+Geometric means: **12.267×** AVX2 versus full ANF end-to-end; **1.288×** Pass14 versus preferred ANF resident.
+
+### Windows/MSVC
+
+| Tiles per axis | AVX2 byte ms | Pass14 resident ms | Preferred ANF resident ms | Full packed E2E ms | AVX2 / ANF E2E |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 15.924 | 1.145 | 0.916 | 1.266 | 12.57× |
+| 12 | 80.124 | 6.370 | 4.911 | 6.515 | 12.30× |
+| 16 | 266.550 | 20.664 | 16.621 | 26.763 | 9.96× |
+| 20 | 626.102 | 48.024 | 36.939 | 49.509 | 12.65× |
+| 22 | 933.052 | 73.625 | 55.044 | 72.879 | 12.80× |
+| 24 | 1,277.951 | 98.233 | 76.955 | 101.606 | 12.58×
+
+Geometric means: **12.099×** AVX2 versus full ANF end-to-end; **1.284×** Pass14 versus preferred ANF resident.
+
+This is the integrated production path, including Pass41's buffer reuse/stride traversal, Pass44's ANF S-box, and Pass47's coefficient-residue lookup. It remains exact and the conversion-inclusive comparison includes AVX2 packing of both state and input plus SWAR unpacking.
+
 ## Interpretation
 
 The ANF S-box improvement carries through the full conversion-inclusive workload. The complete packed route remains roughly 11.7–11.9× faster than the explicit AVX2 byte reference in this specific weighted 4D recurrence, while ANF improves resident bit-sliced execution by about 18.7% over the original Pass14 loop.
