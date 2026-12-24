@@ -36,7 +36,9 @@ module tb_von_neumann_cpu16_call_return #(
                     cpu_baseline.data_write_enable !== held_stack_write)
                     $fatal(1, "CALL/RET stack request changed while waiting for memory");
             end
-            if (cpu_baseline.data_valid && !cpu_baseline.data_ready) begin
+            if (cpu_baseline.data_valid && !cpu_baseline.data_ready &&
+                ((cpu_baseline.instruction[15:12] == 4'hC) ||
+                 (cpu_baseline.instruction[15:12] == 4'hD))) begin
                 if (!stack_request_waiting) begin
                     held_stack_pointer <= cpu_baseline.debug_stack_pointer;
                     held_stack_address <= cpu_baseline.data_address;
