@@ -6,28 +6,38 @@ Replace Pass29's fixed deviation threshold and remaining-iteration guard with a 
 
 ## Policy
 
-After each sparse iteration, the controller measures the elapsed time for the candidate-tile update. It estimates the next sparse frontier as the larger of the current candidate count and the source-plus-nine-neighbour bound implied by the newly observed deviations, capped at the full tile count.
+After each sparse iteration, the controller measures the elapsed time for the complete sparse iteration, including overlay-index construction, candidate-frontier generation and deduplication, tile evaluation, and next-deviation construction.
 
 It projects sparse future cost using the measured time per candidate tile. The next frontier is counted by actually deduplicating the next deviation tiles and their eight dependent neighbours. It does not multiply each deviation by nine: lattice neighbourhoods overlap, and that upper bound substantially overestimates the frontier at moderate/high density. Dense future cost is estimated from the measured per-iteration cost of the already-generated common background trajectory, plus a measured empty-overlay materialization calibration. It switches only when the sparse estimate exceeds dense estimate by the configured safety margin (default 5%).
 
-This is an online empirical controller, not a theoretically optimal predictor. The frontier projection is deliberately conservative/simple and should be stress-tested against different topologies and source distributions.
+This is an online empirical controller, not a theoretically optimal predictor. The frontier projection is deliberately simple and should be stress-tested against different topologies and source distributions.
 
-## Accounting boundaries
+## Pass 30 validation
+
+GitHub Actions run [51575365059](https://github.com/actions/runs/51575365059) completed successfully: all 66 workflow steps passed, including 31 tests and exact-output checks.
+
+Same-process medians on the 4D weighted lattice (12×12×12×12 tiles, 20,736 tiles, 1,327,104 nodes, 8 iterations, 7 repeats):
+
+| Changed input tiles | Controller decision | Pass27 sparse (ms) | Pass30 (ms) | Pass27 / Pass30 |
+|---:|---|---:|---:|---:|
+| 1 | Stay sparse | 7.709620 | 7.623521 | 1.011× |
+| 8 | Stay sparse | 53.079128 | 53.250943 | 0.997× |
+| 32 | Stay sparse | 153.176379 | 153.695007 | 0.997× |
+| 64 | Stay sparse | 246.580813 | 247.332682 | 0.997× |
+| 128 | Switch to dense at iteration 6 | 402.832352 | 385.408253 | 1.045× |
+| 256 | Switch to dense at iteration 4 | 448.945756 | 420.368883 | 1.068× |
+
+Every case reports exact_match=true. The controller stays sparse at lower densities and switches for 128 and 256 changed tiles, where the measured policy improved runtime by approximately 4.5% and 6.8%, respectively. At 8–64 changed tiles, results are effectively parity with Pass27; the small differences are within ordinary benchmark variation.
+
+## Accounting boundaries and limitations
 
 - Dense step calibration is measured while generating the common background trajectory, which remains outside the sparse/adaptive timed comparison.
 - Conversion calibration measures materializing an empty overlay over one background frame; it estimates copy cost but does not perfectly represent a large deviation overlay.
-- The controller's decision uses the complete measured sparse-iteration cost divided by the current candidate count, then scales that per-candidate estimate by a one-step frontier projection over the remaining iterations.
+- The controller's decision uses the complete measured sparse-iteration cost divided by the current candidate count, then scales that per-candidate estimate by an exact deduplicated one-step frontier projection over the remaining iterations.
 - Exact output is checked against both Pass27 sparse execution and full perturbed recomputation.
-- Reported sparse/adaptive timings exclude the shared background generation and one-time calibration. They are therefore perturbed-update policy comparisons, not cold-start end-to-end timings.
-- Calibration error and frontier growth can cause a suboptimal switch; measured decisions must not be presented as universally optimal.
-
-## First-run diagnosis and measurement correction
-
-The first successful CI run passed all exactness tests but systematically underestimated sparse cost at higher change densities. Inspection showed the timer began only after overlay construction and candidate-frontier generation, while the reported sparse policy timing included those operations. The controller was therefore comparing a partial sparse-step measurement against a full dense-step measurement. The timer boundary has been moved to the start of each sparse iteration so both estimates include the work they are intended to represent. The corrected controller requires a fresh full CI benchmark before any performance conclusion.
-
-## Corrected frontier projection
-
-The first complete corrected-timer run (GitHub Actions run 204) passed all 31 tests and exact-output checks. It showed that the previous projection still used a loose nine-neighbours-per-deviation upper bound. For changed-input counts 32, 64 and 256, this triggered premature dense switching and was slower than remaining sparse. The frontier estimator now builds the exact next candidate set with generation-stamped deduplication, including the original changed-input source tiles. This changes only the controller's prediction; the sparse/dense arithmetic and exactness checks are unchanged. A fresh CI run is required before assessing whether the policy improves performance.
+- Reported sparse/adaptive timings exclude shared background generation and one-time calibration. They are perturbed-update policy comparisons, not cold-start end-to-end timings.
+- The measured benefit is workload-specific and modest. Calibration error and frontier growth can still cause a suboptimal switch; these results do not establish universal optimality.
+- The benchmark uses the GitHub-hosted CPU and current C++ implementation. It is not yet a hardware implementation or a result on the user's local CPU.
 
 ## Reproduction
 
@@ -37,5 +47,3 @@ for changed in 1 8 32 64 128 256; do
   ./fp4_cost_aware_sparse_dense_4d --tiles 12 --iterations 8 --changed-tiles "$changed" --margin-percent 5 --repeats 7
 done
 ```
-
-CI results will be appended after the first complete run.
