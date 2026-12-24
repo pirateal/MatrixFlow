@@ -101,3 +101,9 @@ jobs:
         run: |
           c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_weighted_4d_e2e.cpp -o fp4_weighted_4d_e2e
           ./fp4_weighted_4d_e2e --tiles 12 --iterations 8 --repeats 7
+      - name: Compile and validate explicit AVX2 weighted 4D baseline
+        run: python experiments/computational_architecture/test_fp4_weighted_4d_avx2.py
+      - name: Benchmark explicit AVX2 weighted 4D baseline
+        run: |
+          c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_weighted_4d_avx2.cpp -o fp4_weighted_4d_avx2
+          ./fp4_weighted_4d_avx2 --tiles 12 --iterations 8 --repeats 7
