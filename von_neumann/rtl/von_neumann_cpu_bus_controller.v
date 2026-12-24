@@ -34,13 +34,13 @@ module von_neumann_cpu_bus_controller (
     wire fetch_ready;
     wire [15:0] fetch_read_data;
     wire arbiter_data_valid = (state == STATE_EXECUTE) && data_valid;
+    wire arbiter_data_ready;
 
     assign instruction_valid = (state == STATE_EXECUTE);
     assign halted = (state == STATE_HALTED);
     assign data_ready = arbiter_data_ready;
     assign data_read_data = memory_read_data;
 
-    wire arbiter_data_ready;
     von_neumann_memory_arbiter arbiter (
         .clk(clk), .reset(reset),
         .fetch_valid(fetch_valid), .fetch_address(pc),
