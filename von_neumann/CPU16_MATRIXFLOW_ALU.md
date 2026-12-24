@@ -92,3 +92,21 @@ GitHub Actions run [#197](https://github.com/pirateal/MatrixFlow/actions/runs/51
 Unlike the earlier ALU-level comparison, the standalone comparison puts the carry datapath under test without the ALU's opcode-selection logic. In this run the grouped lattice maps to 72 fewer generic cells than native arithmetic (about 24.5% fewer), and is also smaller than the two explicit prefix alternatives. This is a meaningful positive result for the grouped carry topology in this particular synthesis flow.
 
 It does **not** establish a 24.5% silicon-area reduction or a speed/power improvement. ABC `cmos2` counts are generic Boolean-network statistics; they are not characterized standard-cell area, routed wire cost, timing, or energy. The earlier ALU-level result remains valid and distinct: there, native arithmetic was smallest (286 cells) and the grouped implementation used 297. The difference demonstrates why datapath-only and whole-ALU measurements must be kept separate. The next step is to compare timing and wiring using a characterized target library or FPGA flow, while retaining the equivalence tests as the correctness gate.
+
+
+## Nangate45 characterized-library mapping: standalone adders
+
+GitHub Actions run [#200](https://github.com/pirateal/MatrixFlow/actions/runs/51575301973) passed on commit `f37048f029194e8598683ee924d98f8b69ca106f`. The workflow downloaded the Nangate45 typical-corner Liberty file and mapped each standalone adder with the same Yosys 0.52 / ABC flow and a common `-D 1000` delay target. Yosys imported 135 Liberty cell types; ABC used the combinational subset available to its mapper.
+
+| Layout | Topology | Nangate45 mapped cell area (library units) |
+|---|---|---:|
+| 0 | Conventional arithmetic reference | 130.606 |
+| 1 | 4×4 MatrixFlow grouped carry lattice | 98.952 |
+| 2 | Kogge–Stone-style prefix | 119.168 |
+| 3 | Brent–Kung group-prefix | 100.548 |
+
+Within this mapping run, the grouped carry lattice has 24.2% less reported cell area than the conventional reference. Brent–Kung is 23.0% below the reference, and Kogge–Stone is 8.8% below. The grouped lattice is also 1.6% smaller than Brent–Kung in this particular mapped result. These figures are the sum of library cell-area attributes reported by Yosys, not physical die area.
+
+This is a stronger comparison than the earlier CMOS2 generic gate count because the mapper is using a characterized standard-cell library. However, it remains a synthesis result, not a timing signoff or physical implementation. The `-D 1000` value is a common ABC mapping delay target; it is not a measured maximum frequency or proof that every candidate meets a 1 ns path. No input/output delays, clock constraints, wire parasitics, placement, routing, or power analysis are included. Nangate45 is a research/educational library and does not represent a manufacturable production process.
+
+The standalone adder result is promising enough to justify a second stage: export mapped netlists and run a consistent static-timing/physical flow with explicit constraints. The earlier whole-ALU CMOS2 result remains separate and is not superseded by this adder-only table.
