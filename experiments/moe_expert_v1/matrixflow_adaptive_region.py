@@ -65,13 +65,15 @@ def _int4_fit(w: np.ndarray) -> tuple[Callable, int, dict]:
     # temporary FP32 tile for this portable NumPy reference; a future native
     # CPU/CUDA kernel should consume the packed nibbles directly.
     nib = (q.astype(np.int16) & 0x0F).astype(np.uint8).ravel()
-    packed = (nib[0::2] | (nib[1::2] << 4)).astype(np.uint8)
+    packed = np.zeros((q.size + 1) // 2, dtype=np.uint8)
+    packed[:] = nib[0::2]
+    packed[:nib[1::2].size] |= nib[1::2] << 4
     packed_bytes = packed.nbytes
     storage = packed_bytes + scales.nbytes
     def run(x):
         raw = np.empty(q.size, dtype=np.uint8)
-        raw[0::2] = packed & 0x0F
-        raw[1::2] = (packed >> 4) & 0x0F
+        raw[0::2] = packed[:raw[0::2].size] & 0x0F
+        raw[1::2] = (packed[:raw[1::2].size] >> 4) & 0x0F
         signed = np.where(raw.astype(np.int16) >= 8,
                           raw.astype(np.int16) - 16,
                           raw.astype(np.int16)).astype(np.float32)
