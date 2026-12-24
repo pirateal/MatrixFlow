@@ -32,6 +32,27 @@ The C++ program exhaustively checks all 16 states for field zero/one identities,
 
 CI runs one million logical nodes and reports median times for each operator, plus observed packed-versus-byte speed ratio. Timings are specific to the GitHub CPU runner. A slower packed result is still useful: it tells us the next step must eliminate per-node nibble extraction, e.g. through bit-plane/SWAR logic or AVX2 lane operations.
 
+## First GitHub CPU result and correction
+
+The initial 1,048,576-node run passed exact packed-vs-byte comparisons and confirmed a 2× storage reduction. However, the first packed implementation was slower for most operators:
+
+| Operator | Byte reference (ms) | Initial packed (ms) | Packed/reference |
+|---|---:|---:|---:|
+| XOR | 0.403 | 1.010 | 0.40× |
+| AND | 0.390 | 1.002 | 0.39× |
+| Z16 add | 0.445 | 1.040 | 0.43× |
+| GF16 multiply | 2.507 | 3.134 | 0.80× |
+| GF16 inverse-affine S-box | 16.425 | 18.241 | 0.90× |
+
+The first version extracted and inserted each nibble separately. That erased the storage advantage in execution time. This is a valuable negative result: compact storage by itself is not a fast kernel.
+
+The implementation has now been revised:
+- XOR and AND operate directly on packed bytes (two independent 4-bit lanes at once).
+- Z16 addition explicitly masks each nibble so carries cannot cross lanes.
+- GF16 multiplication and the nonlinear S-box use precomputed 16-state lookup tables.
+
+The optimized implementation is queued for a fresh benchmark. Do not treat the initial timings as the performance of the revised kernel.
+
 ## Next design step
 
 Implement a bit-sliced representation with four bit planes (one plane per symbol bit). XOR/AND and selected Boolean networks can then operate on 64 or 256 symbols per machine instruction, without extracting each nibble. Keep arithmetic modulo 16 and GF(16) as separate functions, and compare all results against this scalar oracle.
