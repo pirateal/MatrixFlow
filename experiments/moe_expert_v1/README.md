@@ -562,3 +562,8 @@ seeded synthetic tests validate selector constraints and low-rank recovery.
 SVD fitting is offline and excluded from per-call timing. Real checkpoint
 weights and representative activations remain the next validation gate; CPU
 correctness does not establish CUDA speed.
+
+
+The real eight-expert 5D shared-basis test is documented in [REAL_TINYMOE_SHARED_EXPERT_RESULTS_2026-12-24.md](REAL_TINYMOE_SHARED_EXPERT_RESULTS_2026-12-24.md). At the tested 64×128 / rank-8 configuration, all three projections rejected the shared base and selected INT4 fallback (about 3.88× smaller than FP16, with about 11.7–11.9% routed-probe error).
+
+A follow-up now tests the *expert axis itself*: `W[e] = mean(W) + Σᵣ A[e,r]B[r]`. This asks whether the eight experts lie near a low-dimensional shared expert subspace, without imposing shared spatial row/column bases. The real-checkpoint CI workflow sweeps ranks 0, 1, 2, 4, 6 and 8 for each projection. Results will be added after the run completes.
