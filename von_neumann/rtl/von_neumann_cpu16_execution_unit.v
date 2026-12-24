@@ -1,7 +1,7 @@
 // Minimal 16-bit execution unit for the unified single-port von Neumann CPU.
 // LAYOUT selects conventional word storage (0) or MatrixFlow bit planes (1).
 // ISA: 0 NOP, 1 LDI, 2 ADD, 3 XOR, 4 AND, 5 OR,
-//      6 LOAD, 7 STORE, 8 JMP, 9 JZ, F HALT.
+//      6 LOAD, 7 STORE, 8 JMP, 9 JZ, A LOADR, B STORER, F HALT.
 module von_neumann_cpu16_execution_unit #(
     parameter RF_LAYOUT = 0,
     parameter ALU_LAYOUT = 0
@@ -20,7 +20,12 @@ module von_neumann_cpu16_execution_unit #(
     wire [2:0] rd = instruction[11:9];
     wire [2:0] ra = instruction[8:6];
     wire [2:0] rb = instruction[5:3];
-    wire [2:0] read_address_a = (opcode == 4'h7) ? rd : ra;
+    // Direct STORE reads its source from rd. STORER uses read port A for
+    // the source value in rd and read port B for the address held in ra.
+    // LOADR reads its address base from ra through read port A.
+    wire [2:0] read_address_a =
+        ((opcode == 4'h7) || (opcode == 4'hB)) ? rd : ra;
+    wire [2:0] read_address_b = (opcode == 4'hB) ? ra : rb;
     wire [15:0] operand_a, operand_b;
     wire [15:0] alu_result;
     wire alu_carry_unused;
@@ -31,27 +36,32 @@ module von_neumann_cpu16_execution_unit #(
     wire register_write_enable = instruction_valid && execute_done &&
         !execute_halt && (rd != 3'd0) &&
         ((opcode == 4'h1) || (opcode == 4'h2) || (opcode == 4'h3) ||
-         (opcode == 4'h4) || (opcode == 4'h5) || (opcode == 4'h6));
+         (opcode == 4'h4) || (opcode == 4'h5) || (opcode == 4'h6) ||
+         (opcode == 4'hA));
     wire [15:0] register_write_data =
         (opcode == 4'h1) ? {8'h00, instruction[7:0]} :
-        (opcode == 4'h6) ? data_read_data : alu_result;
+        ((opcode == 4'h6) || (opcode == 4'hA)) ? data_read_data : alu_result;
 
     assign execute_done = instruction_valid &&
-        (((opcode == 4'h6) || (opcode == 4'h7)) ? data_ready : 1'b1);
+        (((opcode == 4'h6) || (opcode == 4'h7) ||
+          (opcode == 4'hA) || (opcode == 4'hB)) ? data_ready : 1'b1);
     assign execute_branch = instruction_valid &&
         ((opcode == 4'h8) || ((opcode == 4'h9) && zero_flag));
     assign execute_branch_target = instruction[7:0];
     assign execute_halt = instruction_valid && (opcode == 4'hF);
-    assign data_valid = instruction_valid && ((opcode == 4'h6) || (opcode == 4'h7));
-    assign data_write_enable = (opcode == 4'h7);
-    assign data_address = instruction[7:0];
+    assign data_valid = instruction_valid && ((opcode == 4'h6) || (opcode == 4'h7) ||
+         (opcode == 4'hA) || (opcode == 4'hB));
+    assign data_write_enable = (opcode == 4'h7) || (opcode == 4'hB);
+    assign data_address =
+        (opcode == 4'hA) ? operand_a[7:0] :
+        (opcode == 4'hB) ? operand_b[7:0] : instruction[7:0];
     assign data_write_data = operand_a;
     assign debug_zero_flag = zero_flag;
 
     von_neumann_cpu16_register_file #(.LAYOUT(RF_LAYOUT)) register_file (
         .clk(clk), .reset(reset), .write_enable(register_write_enable),
         .write_address(rd), .write_data(register_write_data),
-        .read_address_a(read_address_a), .read_address_b(rb),
+        .read_address_a(read_address_a), .read_address_b(read_address_b),
         .read_data_a(operand_a), .read_data_b(operand_b),
         .debug_registers(debug_registers)
     );
@@ -63,7 +73,7 @@ module von_neumann_cpu16_execution_unit #(
             case (opcode)
                 4'h1: zero_flag <= (instruction[7:0] == 8'h00);
                 4'h2, 4'h3, 4'h4, 4'h5: zero_flag <= (alu_result == 16'h0000);
-                4'h6: zero_flag <= (data_read_data == 16'h0000);
+                4'h6, 4'hA: zero_flag <= (data_read_data == 16'h0000);
                 default: begin end
             endcase
         end
