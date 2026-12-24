@@ -397,6 +397,45 @@ jobs:
             von_neumann/rtl/von_neumann_cpu16.v \
             von_neumann/rtl/tb_von_neumann_cpu16_fetch_fusion.v
           vvp /tmp/mf_vn_cpu16_fusion_tb
+      - name: Verify fused CPU random indirect and self-modifying programs
+        run: |
+          set -euo pipefail
+          common_sources=(
+            von_neumann/rtl/von_neumann_shared_memory256x16.v
+            von_neumann/rtl/von_neumann_memory_arbiter.v
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v
+            von_neumann/rtl/von_neumann_cpu16_register_file.v
+            von_neumann/rtl/cla4_cell.v
+            von_neumann/rtl/brent_kung_prefix_adder.v
+            von_neumann/rtl/von_neumann_cpu16_alu.v
+            von_neumann/rtl/von_neumann_cpu16_execution_unit.v
+            von_neumann/rtl/von_neumann_cpu16.v
+          )
+          for wait_cycles in 0 1 3; do
+            for test in random indirect selfmodifying; do
+              case "${test}" in
+                random)
+                  top=tb_von_neumann_cpu16_fetch_fusion_random
+                  bench=von_neumann/rtl/tb_von_neumann_cpu16_fetch_fusion_random.v
+                  ;;
+                indirect)
+                  top=tb_von_neumann_cpu16_indirect_memory
+                  bench=von_neumann/rtl/tb_von_neumann_cpu16_indirect_memory.v
+                  ;;
+                selfmodifying)
+                  top=tb_von_neumann_cpu16_self_modifying_code
+                  bench=von_neumann/rtl/tb_von_neumann_cpu16_self_modifying_code.v
+                  ;;
+              esac
+              echo "Running ${test} fetch-fusion differential test with MEMORY_WAIT_CYCLES=${wait_cycles}"
+              iverilog -g2012 -Wall \
+                -P${top}.MEMORY_WAIT_CYCLES=${wait_cycles} \
+                -s ${top} \
+                -o /tmp/mf_vn_${test}_fusion_${wait_cycles}_tb \
+                "${common_sources[@]}" "${bench}"
+              vvp /tmp/mf_vn_${test}_fusion_${wait_cycles}_tb
+            done
+          done
       - name: Sweep fetch fusion across compute branch and memory workloads
         run: |
           set -euo pipefail
