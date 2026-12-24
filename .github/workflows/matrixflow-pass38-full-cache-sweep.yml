@@ -31,10 +31,7 @@ jobs:
 
       - name: Compile Pass38 weighted 4D benchmark
         run: |
-          c++ -O3 -std=c++17 -mavx2 -fno-tree-vectorize -fno-tree-slp-vectorize \\
-            -Wall -Wextra -Wno-return-type -pedantic \\
-            experiments/computational_architecture/fp4_weighted_4d_packed_amortization.cpp \\
-            -o fp4_weighted_4d_packed_amortization
+          c++ -O3 -std=c++17 -mavx2 -fno-tree-vectorize -fno-tree-slp-vectorize -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_packed_amortization.cpp -o fp4_weighted_4d_packed_amortization
 
       - name: Run Pass38 exactness smoke test
         run: python experiments/computational_architecture/test_fp4_weighted_4d_packed_amortization.py
