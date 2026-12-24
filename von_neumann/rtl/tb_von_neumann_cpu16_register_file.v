@@ -12,6 +12,7 @@ module tb_von_neumann_cpu16_register_file;
     integer seed = 32'h16F04A21;
     integer i, j;
     reg [15:0] pattern;
+    reg [31:0] random_value;
 
     von_neumann_cpu16_register_file #(.LAYOUT(0)) conventional (
         .clk(clk), .reset(reset), .write_enable(write_enable),
@@ -77,7 +78,8 @@ module tb_von_neumann_cpu16_register_file;
 
         // Deterministic randomized write traffic, checking all 64 read-port pairs.
         for (i = 0; i < 3000; i = i + 1) begin
-            write_register(($random(seed) & 32'h7) [2:0], $random(seed));
+            random_value = $random(seed);
+            write_register(random_value[2:0], random_value[31:16]);
         end
 
         $display("PASS: conventional and bit-plane 8x16 register files equivalent; directed patterns and 3000 randomized writes verified");
