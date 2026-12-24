@@ -3,7 +3,8 @@
 // One workload case runs a baseline CPU and four fused-fetch variants.
 // WORKLOAD=0: ALU-heavy; WORKLOAD=1: branch-heavy; WORKLOAD=2: LOAD/STORE-heavy.
 module von_neumann_cpu16_fusion_workload_case #(
-    parameter WORKLOAD = 0
+    parameter WORKLOAD = 0,
+    parameter MEMORY_WAIT_CYCLES = 0
 ) (
     input wire clk,
     output reg done,
@@ -19,32 +20,32 @@ module von_neumann_cpu16_fusion_workload_case #(
     integer i;
 
     von_neumann_cpu16 #(
-        .RF_LAYOUT(0), .ALU_LAYOUT(0), .PIPELINED_FETCH(0)
+        .RF_LAYOUT(0), .ALU_LAYOUT(0), .PIPELINED_FETCH(0), .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)
     ) cpu_baseline (
         .clk(clk), .reset(reset), .debug_pc(pc_base), .debug_halted(h_base),
         .debug_registers(r_base), .debug_zero_flag(z_base)
     );
 
     von_neumann_cpu16 #(
-        .RF_LAYOUT(0), .ALU_LAYOUT(0), .PIPELINED_FETCH(1)
+        .RF_LAYOUT(0), .ALU_LAYOUT(0), .PIPELINED_FETCH(1), .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)
     ) cpu_fused_native_rf (
         .clk(clk), .reset(reset), .debug_pc(pc_f0), .debug_halted(h_f0),
         .debug_registers(r_f0), .debug_zero_flag(z_f0)
     );
     von_neumann_cpu16 #(
-        .RF_LAYOUT(1), .ALU_LAYOUT(0), .PIPELINED_FETCH(1)
+        .RF_LAYOUT(1), .ALU_LAYOUT(0), .PIPELINED_FETCH(1), .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)
     ) cpu_fused_plane_rf (
         .clk(clk), .reset(reset), .debug_pc(pc_f1), .debug_halted(h_f1),
         .debug_registers(r_f1), .debug_zero_flag(z_f1)
     );
     von_neumann_cpu16 #(
-        .RF_LAYOUT(0), .ALU_LAYOUT(4), .PIPELINED_FETCH(1)
+        .RF_LAYOUT(0), .ALU_LAYOUT(4), .PIPELINED_FETCH(1), .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)
     ) cpu_fused_hybrid_alu (
         .clk(clk), .reset(reset), .debug_pc(pc_h0), .debug_halted(h_h0),
         .debug_registers(r_h0), .debug_zero_flag(z_h0)
     );
     von_neumann_cpu16 #(
-        .RF_LAYOUT(1), .ALU_LAYOUT(4), .PIPELINED_FETCH(1)
+        .RF_LAYOUT(1), .ALU_LAYOUT(4), .PIPELINED_FETCH(1), .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)
     ) cpu_fused_hybrid_plane (
         .clk(clk), .reset(reset), .debug_pc(pc_h1), .debug_halted(h_h1),
         .debug_registers(r_h1), .debug_zero_flag(z_h1)
@@ -196,7 +197,9 @@ module von_neumann_cpu16_fusion_workload_case #(
     end
 endmodule
 
-module tb_von_neumann_cpu16_fusion_workload_sweep;
+module tb_von_neumann_cpu16_fusion_workload_sweep #(
+    parameter MEMORY_WAIT_CYCLES = 0
+);
     reg clk = 1'b0;
     always #5 clk = ~clk;
     wire done_compute, done_branch, done_memory;
@@ -204,22 +207,23 @@ module tb_von_neumann_cpu16_fusion_workload_sweep;
     wire [31:0] branch_base, branch_fused;
     wire [31:0] memory_base, memory_fused;
 
-    von_neumann_cpu16_fusion_workload_case #(.WORKLOAD(0)) compute_case (
+    von_neumann_cpu16_fusion_workload_case #(.WORKLOAD(0), .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)) compute_case (
         .clk(clk), .done(done_compute),
         .baseline_cycles(compute_base), .fused_cycles(compute_fused)
     );
-    von_neumann_cpu16_fusion_workload_case #(.WORKLOAD(1)) branch_case (
+    von_neumann_cpu16_fusion_workload_case #(.WORKLOAD(1), .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)) branch_case (
         .clk(clk), .done(done_branch),
         .baseline_cycles(branch_base), .fused_cycles(branch_fused)
     );
-    von_neumann_cpu16_fusion_workload_case #(.WORKLOAD(2)) memory_case (
+    von_neumann_cpu16_fusion_workload_case #(.WORKLOAD(2), .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)) memory_case (
         .clk(clk), .done(done_memory),
         .baseline_cycles(memory_base), .fused_cycles(memory_fused)
     );
 
     initial begin
         wait(done_compute && done_branch && done_memory);
-        $display("PASS: fetch-fusion workload sweep complete; compute %0d->%0d, branch %0d->%0d, memory %0d->%0d cycles",
+        $display("PASS: fetch-fusion workload sweep memory_wait=%0d; compute %0d->%0d, branch %0d->%0d, memory %0d->%0d cycles",
+            MEMORY_WAIT_CYCLES,
             compute_base,compute_fused,
             branch_base,branch_fused,
             memory_base,memory_fused);
