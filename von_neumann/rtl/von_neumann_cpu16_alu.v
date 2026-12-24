@@ -83,7 +83,7 @@ module von_neumann_cpu16_alu #(
                 (opcode == 4'h4) ? g :
                 (opcode == 4'h5) ? (operand_a | operand_b) : 16'h0000;
             assign carry_out = (opcode == 4'h2) && group_carry[4];
-        end else begin : matrixflow_prefix16
+        end else if (ALU_LAYOUT == 2) begin : matrixflow_prefix16
             wire [15:0] p0 = operand_a ^ operand_b;
             wire [15:0] g0 = operand_a & operand_b;
             wire [15:0] p1, g1, p2, g2, p3, g3, p4, g4;
@@ -125,6 +125,19 @@ module von_neumann_cpu16_alu #(
                 (opcode == 4'h4) ? g0 :
                 (opcode == 4'h5) ? (operand_a | operand_b) : 16'h0000;
             assign carry_out = (opcode == 4'h2) && g4[15];
+        end else begin : matrixflow_brent_kung16
+            wire [15:0] prefix_sum;
+            wire prefix_carry;
+            matrixflow_brent_kung_adder #(.WIDTH(16)) prefix_adder (
+                .a(operand_a), .b(operand_b), .carry_in(1'b0),
+                .sum(prefix_sum), .carry_out(prefix_carry)
+            );
+            assign result =
+                (opcode == 4'h2) ? prefix_sum :
+                (opcode == 4'h3) ? (operand_a ^ operand_b) :
+                (opcode == 4'h4) ? (operand_a & operand_b) :
+                (opcode == 4'h5) ? (operand_a | operand_b) : 16'h0000;
+            assign carry_out = (opcode == 4'h2) && prefix_carry;
         end
     endgenerate
 endmodule
