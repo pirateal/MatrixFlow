@@ -27,7 +27,7 @@ static inline uint8_t nonlinear(uint8_t x) {
     // with zero mapped to zero, followed by an affine XOR.
     uint8_t inv=0;
     if(x) for(uint8_t y=1;y<16;++y) if(gf16_mul(x,y)==1) { inv=y; break; }
-    return static_cast<uint8_t>((inv ^ ((inv<<1)|(inv>>3)) ^ 0x09)&0x0f);
+    return static_cast<uint8_t>((((inv<<1)|(inv>>3)) ^ 0x09)&0x0f);
 }
 static inline uint8_t get4(const Bytes& p,std::size_t i) {
     const uint8_t v=p[i>>1];
