@@ -532,7 +532,7 @@ factor traffic, dispatch, conversion, and fusion costs.
 ## Adaptive Region Execution CPU prototype
 
 The first executable ARE slice compares dense FP32, genuinely nibble-packed
-symmetric row-wise INT4, and truncated-SVD factor candidates for an individual
+symmetric row-wise INT4, and randomized truncated-SVD factor candidates for an individual
 neural-network region. Selection enforces held-out output-error and storage
 budgets, then chooses the fastest eligible candidate from repeated CPU
 measurements. The dense path is the exact reference and safe fallback.
