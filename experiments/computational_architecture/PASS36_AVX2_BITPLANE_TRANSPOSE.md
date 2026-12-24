@@ -48,7 +48,7 @@ The same input, transform, iteration count, and bit-plane recurrence are used. T
 
 ## Native Windows MSVC validation
 
-The Windows MSVC job in workflow run 241 passed both compilation and the smoke matrix. Seven partial-block cases (1, 7, 63, 64, 65, 127, 129 nodes) passed exact packed-plane and decoded-output checks. All seven smoke working sets also matched the scalar oracle.
+The Windows MSVC job in workflow run #244 passed both compilation and the smoke matrix. Seven partial-block cases (1, 7, 63, 64, 65, 127, 129 nodes) passed exact packed-plane and decoded-output checks. All seven smoke working sets also matched the scalar oracle.
 
 The hosted Windows runner reported AVX2 enabled, L1 data 48 KiB, L2 2 MiB and L3 260 MiB. At 65,536 nodes (two rounds):
 - Scalar pack: 1.7099 ms; AVX2 pack: 0.0082 ms (208.5× in this run).
@@ -58,3 +58,9 @@ The hosted Windows runner reported AVX2 enabled, L1 data 48 KiB, L2 2 MiB and L3
 - AVX2 byte transform: 0.0158 ms; the optimized conversion-inclusive bit-sliced path was still 3.6× slower at only two rounds.
 
 These are hosted-runner measurements, not results from the i5-10400. The large improvement over scalar conversion shows the value of a faster transpose, but the short-workload result still favours AVX2 bytes. Pass37 therefore measures the amortization break-even as packed state is reused over increasing recurrence counts.
+
+
+## Pass37 hosted Windows smoke validation
+
+Workflow run #247 compiled and ran Pass35, Pass36 and Pass37 using native MSVC with AVX2. The Pass37 smoke matrix covered 1,024, 4,096 and 16,384 nodes at 1, 2, 4 and 8 rounds. Every row matched exactly. The packed end-to-end path did not break even by eight rounds for any of these small smoke cases. This is only a smoke-test finding on the hosted Windows runner; it is not the production-size break-even result or an i5-10400 result.
+
