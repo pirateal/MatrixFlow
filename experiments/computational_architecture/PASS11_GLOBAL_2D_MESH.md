@@ -54,5 +54,6 @@ The scaled CI run [51550148880](https://github.com/pirateal/MatrixFlow/actions/r
 - Four-plane bit-sliced mesh: 2.494677 ms.
 - Observed ratio: 19.922×.
 - State payload: 512 KiB bit-sliced versus 1 MiB byte-per-node.
+- GitHub Actions run: [51550148880](https://github.com/pirateal/MatrixFlow/actions/runs/51550148880), all steps passed.
 
 This is the strongest topology result so far: unlike Pass 10, all million nodes participate in one connected global torus, including communication across tile boundaries and wraparound at the global edge. It is still a comparison against a scalar C++ reference, not an optimized AVX2/SIMD implementation; no energy or hardware-clocklessness claim follows from this timing.
