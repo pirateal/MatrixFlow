@@ -28,15 +28,24 @@ static double timed47(Function&& fn,const std::vector<P4>& expected,const char* 
 }
 
 static bool test_coefficients47() {
-    for(int local=0;local<64;++local) {
-        const int a=local/32,b=(local/16)%2,c=(local/4)%4,d=local%4;
+    for(int residue=0;residue<15;++residue) {
         for(int dir=0;dir<8;++dir) {
-            const uint8_t actual=COEFF_TABLE47[local][dir];
-            const int expected=coefficient(a,b,c,d,dir);
+            const uint8_t actual=COEFF_TABLE47[residue][dir];
+            const uint8_t expected=static_cast<uint8_t>(1+((residue+dir*2)%15));
             if(actual!=expected||actual<1||actual>15) {
-                std::cerr<<"Pass47 coefficient mismatch local="<<local<<" dir="<<dir<<"\n";
+                std::cerr<<"Pass47 coefficient mismatch residue="<<residue<<" dir="<<dir<<"\n";
                 return false;
             }
+        }
+    }
+    // Verify the residue reduction against the original four-coordinate formula
+    // over a larger coordinate domain than the benchmark's tested tile grids.
+    for(int a=0;a<32;++a)for(int b=0;b<32;++b)
+    for(int c=0;c<32;++c)for(int d=0;d<32;++d)for(int dir=0;dir<8;++dir) {
+        const int residue=(a*3+b*5+c*7+d*11)%15;
+        if(COEFF_TABLE47[residue][dir]!=coefficient(a,b,c,d,dir)) {
+            std::cerr<<"Pass47 coordinate reduction mismatch\n";
+            return false;
         }
     }
     return true;
