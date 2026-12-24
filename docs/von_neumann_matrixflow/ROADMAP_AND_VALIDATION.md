@@ -131,3 +131,21 @@ The harness compares ripple carry, 4-bit block CLA, Brentâ€“Kung prefix, Koggeâ€
 **Important interpretation:** this is functional validation and a Python execution-time baseline only. Python timings do not measure combinational depth, gate delay, power, or physical wiring. The first run also exposed a correctness weakness in older OR/XOR ALU scripts: their carry expression computes per-bit generate/propagate terms but does not implement the complete inter-bit carry chain. Those scripts should not be treated as validated multi-bit adders until corrected and tested against this harness.
 
 Next, translate the five topologies into a common synthesizable RTL interface and run Yosys with identical constraints. Report generic cell counts and logic depth separately from any later FPGA/ASIC technology mapping. Then integrate the best verified carry network into the ALU and begin the register-file/program-counter path.
+
+
+## Register-file milestone: implementation added
+
+The first stored-state component is now implemented as an 8-register x 8-bit file with two asynchronous read ports, one rising-edge synchronous write port, synchronous active-high reset, and register zero hardwired to zero.
+
+Two representations are maintained:
+
+- Conventional word-oriented storage.
+- MatrixFlow transposed bit-plane storage, where each of eight planes contains one bit from each register.
+
+Both contain 56 writable state bits. The MatrixFlow layout is a representation hypothesis; only mapped synthesis and physical-design measurements can show whether it improves mux structure, fan-out, or routing.
+
+Python validation compares both state models after every transition for 20,000 deterministic randomized cycles, plus directed patterns, reset events, zero-register writes, and invalid-address handling. All five Python unit tests pass.
+
+The RTL testbench initially exposed a testbench bug: its read-check task reused the outer test loops' integer variables, corrupting the stimulus sequence. Those loop variables are now local to the task. The RTL testbench has also been extended to instantiate the conventional baseline and compare both read ports against the same expected state. The first GitHub Actions run therefore reports a failure from the earlier testbench revision; the corrected testbench and conventional baseline are committed, but that corrected RTL revision still needs a fresh Actions run.
+
+The CI workflow now includes synthesis statistics for both register-file layouts. No comparative area, timing, or power conclusion is claimed until those synthesis results are available and interpreted with equivalent constraints.
