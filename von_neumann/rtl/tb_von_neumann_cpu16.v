@@ -3,69 +3,84 @@ module tb_von_neumann_cpu16;
     reg clk = 1'b0;
     always #5 clk = ~clk;
     reg reset = 1'b1;
-    wire [7:0] pc_word, pc_plane;
-    wire halted_word, halted_plane;
-    wire [127:0] registers_word, registers_plane;
-    wire zero_word, zero_plane;
+    wire [7:0] pc0, pc1, pc2, pc3;
+    wire h0, h1, h2, h3;
+    wire [127:0] r0, r1, r2, r3;
+    wire z0, z1, z2, z3;
     integer cycles = 0;
     integer i;
 
-    von_neumann_cpu16 #(.RF_LAYOUT(0)) conventional_cpu (
-        .clk(clk), .reset(reset), .debug_pc(pc_word), .debug_halted(halted_word),
-        .debug_registers(registers_word), .debug_zero_flag(zero_word)
+    von_neumann_cpu16 #(.RF_LAYOUT(0), .ALU_LAYOUT(0)) cpu_reference (
+        .clk(clk), .reset(reset), .debug_pc(pc0), .debug_halted(h0),
+        .debug_registers(r0), .debug_zero_flag(z0)
     );
-    von_neumann_cpu16 #(.RF_LAYOUT(1)) matrixflow_cpu (
-        .clk(clk), .reset(reset), .debug_pc(pc_plane), .debug_halted(halted_plane),
-        .debug_registers(registers_plane), .debug_zero_flag(zero_plane)
+    von_neumann_cpu16 #(.RF_LAYOUT(1), .ALU_LAYOUT(0)) cpu_plane_rf (
+        .clk(clk), .reset(reset), .debug_pc(pc1), .debug_halted(h1),
+        .debug_registers(r1), .debug_zero_flag(z1)
+    );
+    von_neumann_cpu16 #(.RF_LAYOUT(0), .ALU_LAYOUT(1)) cpu_lattice_alu (
+        .clk(clk), .reset(reset), .debug_pc(pc2), .debug_halted(h2),
+        .debug_registers(r2), .debug_zero_flag(z2)
+    );
+    von_neumann_cpu16 #(.RF_LAYOUT(1), .ALU_LAYOUT(1)) cpu_combined (
+        .clk(clk), .reset(reset), .debug_pc(pc3), .debug_halted(h3),
+        .debug_registers(r3), .debug_zero_flag(z3)
     );
 
     initial begin
         for (i = 0; i < 256; i = i + 1) begin
-            conventional_cpu.memory.mem[i] = 16'h0000;
-            matrixflow_cpu.memory.mem[i] = 16'h0000;
+            cpu_reference.memory.mem[i] = 16'h0000;
+            cpu_plane_rf.memory.mem[i] = 16'h0000;
+            cpu_lattice_alu.memory.mem[i] = 16'h0000;
+            cpu_combined.memory.mem[i] = 16'h0000;
         end
         // LDI R1,25; LDI R2,17; ADD R3,R1,R2; STORE R3,[80];
         // LDI R3,00; LOAD R4,[80]; XOR R5,R4,R2; XOR R6,R4,R4;
         // JZ 10; skipped LDI R7,EE; HALT.
-        conventional_cpu.memory.mem[0]  = 16'h1225;
-        conventional_cpu.memory.mem[1]  = 16'h1417;
-        conventional_cpu.memory.mem[2]  = 16'h2650;
-        conventional_cpu.memory.mem[3]  = 16'h7680;
-        conventional_cpu.memory.mem[4]  = 16'h1600;
-        conventional_cpu.memory.mem[5]  = 16'h6880;
-        conventional_cpu.memory.mem[6]  = 16'h3B10;
-        conventional_cpu.memory.mem[7]  = 16'h3D20;
-        conventional_cpu.memory.mem[8]  = 16'h900A;
-        conventional_cpu.memory.mem[9]  = 16'h1EEE;
-        conventional_cpu.memory.mem[10] = 16'hF000;
-        for (i = 0; i <= 10; i = i + 1)
-            matrixflow_cpu.memory.mem[i] = conventional_cpu.memory.mem[i];
+        cpu_reference.memory.mem[0]  = 16'h1225;
+        cpu_reference.memory.mem[1]  = 16'h1417;
+        cpu_reference.memory.mem[2]  = 16'h2650;
+        cpu_reference.memory.mem[3]  = 16'h7680;
+        cpu_reference.memory.mem[4]  = 16'h1600;
+        cpu_reference.memory.mem[5]  = 16'h6880;
+        cpu_reference.memory.mem[6]  = 16'h3B10;
+        cpu_reference.memory.mem[7]  = 16'h3D20;
+        cpu_reference.memory.mem[8]  = 16'h900A;
+        cpu_reference.memory.mem[9]  = 16'h1EEE;
+        cpu_reference.memory.mem[10] = 16'hF000;
+        for (i = 0; i <= 10; i = i + 1) begin
+            cpu_plane_rf.memory.mem[i] = cpu_reference.memory.mem[i];
+            cpu_lattice_alu.memory.mem[i] = cpu_reference.memory.mem[i];
+            cpu_combined.memory.mem[i] = cpu_reference.memory.mem[i];
+        end
 
         repeat (2) @(negedge clk);
         reset = 1'b0;
-        while ((!halted_word || !halted_plane) && cycles < 100) begin
+        while ((!h0 || !h1 || !h2 || !h3) && cycles < 100) begin
             @(posedge clk);
             #1;
             cycles = cycles + 1;
-            if (pc_word !== pc_plane || halted_word !== halted_plane ||
-                registers_word !== registers_plane || zero_word !== zero_plane)
-                $fatal(1, "CPU layout mismatch at cycle %0d: PC %0d/%0d regs %h/%h flags %b/%b",
-                    cycles, pc_word, pc_plane, registers_word, registers_plane, zero_word, zero_plane);
+            if (pc0 !== pc1 || h0 !== h1 || r0 !== r1 || z0 !== z1 ||
+                pc0 !== pc2 || h0 !== h2 || r0 !== r2 || z0 !== z2 ||
+                pc0 !== pc3 || h0 !== h3 || r0 !== r3 || z0 !== z3)
+                $fatal(1, "CPU layout mismatch at cycle %0d", cycles);
         end
-        if (!halted_word || !halted_plane) $fatal(1, "CPU layouts failed to halt");
-        if (pc_word !== 8'd10) $fatal(1, "unexpected halt PC %0d", pc_word);
-        if (registers_word[31:16] !== 16'h0025) $fatal(1, "R1 incorrect: %h", registers_word[31:16]);
-        if (registers_word[47:32] !== 16'h0017) $fatal(1, "R2 incorrect: %h", registers_word[47:32]);
-        if (registers_word[63:48] !== 16'h003C) $fatal(1, "R3 incorrect: %h", registers_word[63:48]);
-        if (registers_word[79:64] !== 16'h003C) $fatal(1, "R4 LOAD incorrect: %h", registers_word[79:64]);
-        if (registers_word[95:80] !== 16'h002B) $fatal(1, "R5 XOR incorrect: %h", registers_word[95:80]);
-        if (registers_word[111:96] !== 16'h0000) $fatal(1, "R6 zero-result incorrect: %h", registers_word[111:96]);
-        if (registers_word[127:112] !== 16'h0000) $fatal(1, "taken JZ failed to skip LDI R7");
-        if (conventional_cpu.memory.mem[8'h80] !== 16'h003C ||
-            matrixflow_cpu.memory.mem[8'h80] !== 16'h003C)
+        if (!h0 || !h1 || !h2 || !h3) $fatal(1, "CPU configurations failed to halt");
+        if (pc0 !== 8'd10) $fatal(1, "unexpected halt PC %0d", pc0);
+        if (r0[31:16] !== 16'h0025) $fatal(1, "R1 incorrect: %h", r0[31:16]);
+        if (r0[47:32] !== 16'h0017) $fatal(1, "R2 incorrect: %h", r0[47:32]);
+        if (r0[63:48] !== 16'h003C) $fatal(1, "R3 incorrect: %h", r0[63:48]);
+        if (r0[79:64] !== 16'h003C) $fatal(1, "R4 LOAD incorrect: %h", r0[79:64]);
+        if (r0[95:80] !== 16'h002B) $fatal(1, "R5 XOR incorrect: %h", r0[95:80]);
+        if (r0[111:96] !== 16'h0000) $fatal(1, "R6 zero-result incorrect: %h", r0[111:96]);
+        if (r0[127:112] !== 16'h0000) $fatal(1, "taken JZ failed to skip LDI R7");
+        if (cpu_reference.memory.mem[8'h80] !== 16'h003C ||
+            cpu_plane_rf.memory.mem[8'h80] !== 16'h003C ||
+            cpu_lattice_alu.memory.mem[8'h80] !== 16'h003C ||
+            cpu_combined.memory.mem[8'h80] !== 16'h003C)
             $fatal(1, "shared data memory did not retain STORE result");
-        if (zero_word !== 1'b1) $fatal(1, "zero flag should remain set after XOR R4,R4");
-        $display("PASS: conventional and MatrixFlow bit-plane CPU register layouts execute identical shared-memory program in %0d cycles", cycles);
+        if (z0 !== 1'b1) $fatal(1, "zero flag should remain set after XOR R4,R4");
+        $display("PASS: four register-file/ALU layout combinations execute identical shared-memory program in %0d cycles", cycles);
         $finish;
     end
 endmodule
