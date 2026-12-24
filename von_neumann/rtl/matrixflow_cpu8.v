@@ -31,7 +31,9 @@ module matrixflow_cpu8 #(
     wire [7:0] read_a, read_b;
     wire [7:0] alu_result;
     wire alu_zero, alu_negative, alu_carry, alu_overflow;
-    wire [1:0] alu_op = (opcode == OP_ADD) ? 2'b00 :\n                        (opcode == OP_XOR) ? 2'b01 :\n                        (opcode == OP_AND) ? 2'b10 : 2'b11;
+    wire [1:0] alu_op = (opcode == OP_ADD) ? 2'b00 :
+                        (opcode == OP_XOR) ? 2'b01 :
+                        (opcode == OP_AND) ? 2'b10 : 2'b11;
     wire is_alu = (opcode >= OP_ADD) && (opcode <= OP_OR);
     wire is_ldi = opcode == OP_LDI;
     wire branch_taken = (opcode == OP_JMP) || ((opcode == OP_JZ) && zero_flag);
