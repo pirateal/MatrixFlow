@@ -238,6 +238,26 @@ module von_neumann_cpu16_alu_select_compare #(
                 ({16{select_and_or}} & g);
             end
             assign carry_out = select_add & group_carry[4];
+        end else if (ALU_LAYOUT == 7) begin : matrixflow_balanced_8x2_lattice
+            wire [15:0] balanced_sum;
+            wire balanced_carry;
+            matrixflow_balanced_partitioned16 balanced_adder (
+                .a(operand_a), .b(operand_b),
+                .sum(balanced_sum), .carry_out(balanced_carry)
+            );
+            if (SELECT_LAYOUT == 0) begin : priority_mux
+                assign result =
+                select_add ? balanced_sum :
+                select_xor ? bitwise_p :
+                select_and ? bitwise_g :
+                select_or ? (bitwise_p | bitwise_g) : 16'h0000;
+            end else begin : masked_or
+                assign result =
+                ({16{select_add}} & balanced_sum) |
+                ({16{select_xor_or}} & bitwise_p) |
+                ({16{select_and_or}} & bitwise_g);
+            end
+            assign carry_out = select_add & balanced_carry;
         end else begin : matrixflow_partitioned_lattice_candidate
             wire [15:0] partition_sum;
             wire partition_carry;
@@ -300,4 +320,78 @@ module matrixflow_partitioned_lookahead16 #(
       end
     endgenerate
     assign carry_out = group_carry[GROUPS];
+endmodule
+
+
+// Experimental 8x2 carry lattice with a balanced three-stage prefix network
+// across the eight 2-bit lane summaries. Each lane computes local P/G;
+// Kogge-Stone-style summary stages combine distances 1, 2 and 4.
+module matrixflow_balanced_partitioned16 (
+    input wire [15:0] a,
+    input wire [15:0] b,
+    output wire [15:0] sum,
+    output wire carry_out
+);
+    wire [15:0] p = a ^ b;
+    wire [15:0] g = a & b;
+    wire [7:0] lane_p, lane_g;
+    wire [7:0] p1, g1, p2, g2, p4, g4;
+    wire [8:0] lane_carry;
+    genvar lane;
+
+    generate
+        for (lane = 0; lane < 8; lane = lane + 1) begin : lanes
+            wire c0;
+            wire c1;
+            assign lane_p[lane] = p[lane*2] & p[lane*2+1];
+            assign lane_g[lane] = g[lane*2+1] |
+                (p[lane*2+1] & g[lane*2]);
+            assign c0 = lane_carry[lane];
+            assign c1 = g[lane*2] | (p[lane*2] & c0);
+            assign sum[lane*2] = p[lane*2] ^ c0;
+            assign sum[lane*2+1] = p[lane*2+1] ^ c1;
+        end
+    endgenerate
+
+    // Prefix stage 1: combine adjacent 2-bit lane summaries.
+    genvar i1, i2, i4;
+    generate
+        for (i1 = 0; i1 < 8; i1 = i1 + 1) begin : prefix_1
+            if (i1 >= 1) begin
+                assign g1[i1] = lane_g[i1] | (lane_p[i1] & lane_g[i1-1]);
+                assign p1[i1] = lane_p[i1] & lane_p[i1-1];
+            end else begin
+                assign g1[i1] = lane_g[i1];
+                assign p1[i1] = lane_p[i1];
+            end
+        end
+        // Prefix stage 2: combine summaries two lanes apart.
+        for (i2 = 0; i2 < 8; i2 = i2 + 1) begin : prefix_2
+            if (i2 >= 2) begin
+                assign g2[i2] = g1[i2] | (p1[i2] & g1[i2-2]);
+                assign p2[i2] = p1[i2] & p1[i2-2];
+            end else begin
+                assign g2[i2] = g1[i2];
+                assign p2[i2] = p1[i2];
+            end
+        end
+        // Prefix stage 3: combine summaries four lanes apart.
+        for (i4 = 0; i4 < 8; i4 = i4 + 1) begin : prefix_4
+            if (i4 >= 4) begin
+                assign g4[i4] = g2[i4] | (p2[i4] & g2[i4-4]);
+                assign p4[i4] = p2[i4] & p2[i4-4];
+            end else begin
+                assign g4[i4] = g2[i4];
+                assign p4[i4] = p2[i4];
+            end
+        end
+    endgenerate
+
+    assign lane_carry[0] = 1'b0;
+    generate
+        for (lane = 0; lane < 8; lane = lane + 1) begin : prefix_carries
+            assign lane_carry[lane+1] = g4[lane];
+        end
+    endgenerate
+    assign carry_out = lane_carry[8];
 endmodule
