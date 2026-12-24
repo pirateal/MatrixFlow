@@ -148,3 +148,25 @@ This particular rewrite did **not** reduce area for the MatrixFlow ALU: its mapp
 The result is a useful negative experiment: writing the decode as shared one-hot terms and the result as masked-OR does not guarantee that ABC maps the whole ALU more compactly. The next design iteration should inspect the mapped logic and test a more targeted structure—such as factoring common Boolean terms or specializing the arithmetic result path—while preserving the same exhaustive equivalence and CPU integration gates.
 
 All areas are Yosys-reported sums of Nangate45 Liberty cell-area attributes under the same synthesis flow and ABC `-D 1000` mapping target. They are not routed physical area, measured timing, power, or silicon results.
+
+
+### Shared decode and masked-OR result-selection experiment
+
+GitHub Actions run [#205](https://github.com/pirateal/MatrixFlow/actions/runs/51576816638) passed on commit `d2060fc144f3999db7ad277711cc1db3006e2b58`. Both the CPU reference and RTL simulation jobs completed successfully. The RTL job also completed the four-way standalone-adder and full-ALU Nangate45 mapping steps.
+
+This revision shares one-hot opcode decode terms for ADD, XOR, AND and OR, then forms the ALU result with masked operation terms combined by OR. All four ALU layouts use the same selector structure, preserving an apples-to-apples topology comparison.
+
+The complete-ALU Nangate45 area results are:
+
+| Layout | Topology | Previous area (run #203) | Shared-decode area (run #205) | Change |
+|---|---|---:|---:|---:|
+| 0 | Conventional arithmetic reference | 161.994 | 169.176 | +4.4% |
+| 1 | 4×4 MatrixFlow grouped carry lattice | 177.156 | 180.348 | +1.8% |
+| 2 | Kogge–Stone-style prefix | 178.220 | 173.698 | −2.5% |
+| 3 | Brent–Kung group-prefix | 165.718 | 168.378 | +1.6% |
+
+The shared selector did not improve the conventional or MatrixFlow grouped-carry variants. It did reduce the Kogge–Stone ALU area by about 2.5%, but that candidate remains about 2.7% larger than the new conventional reference. Brent–Kung also remains slightly larger than conventional. Therefore, this experiment does not establish a whole-ALU area advantage for MatrixFlow.
+
+The result narrows the next optimisation target: a common one-hot masked-OR selector is not universally beneficial under ABC mapping. The operation datapaths and selector should be co-designed and measured together; further work should examine Boolean factoring and per-opcode shared terms rather than assume a parallel OR structure is cheaper.
+
+Run #205 uses the same Nangate45 typical-corner Liberty source and Yosys/ABC mapping recipe as run #203, including the common ABC `-D 1000` target. These are synthesis cell-area sums, not placed or routed area. The delay target is not a timing measurement; no SDC, parasitics, placement, routing, signoff timing, or power analysis is included.
