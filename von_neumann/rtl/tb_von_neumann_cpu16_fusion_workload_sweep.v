@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // One workload case runs a baseline CPU and four fused-fetch variants.
-// WORKLOAD=0: ALU-heavy; WORKLOAD=1: branch-heavy; WORKLOAD=2: LOAD/STORE-heavy.
+// WORKLOAD=0: ALU-heavy; 1: taken-branch-heavy; 2: LOAD/STORE-heavy; 3: mixed taken/not-taken branches.
 module von_neumann_cpu16_fusion_workload_case #(
     parameter WORKLOAD = 0,
     parameter MEMORY_WAIT_CYCLES = 0
@@ -117,6 +117,18 @@ module von_neumann_cpu16_fusion_workload_case #(
                     cpu_baseline.memory.mem[9]  = 16'h6C83; // LOAD R6,[83]
                     cpu_baseline.memory.mem[10] = 16'hF000; // HALT
                 end
+                3: begin
+                    // Mixed branch behavior:
+                    // JZ at PC=1 is NOT taken (R1 is nonzero).
+                    // XOR sets zero_flag, so JZ at PC=4 IS taken to PC=6.
+                    cpu_baseline.memory.mem[0] = 16'h1201; // LDI R1,01
+                    cpu_baseline.memory.mem[1] = 16'h9003; // JZ 3 (not taken)
+                    cpu_baseline.memory.mem[2] = 16'h1402; // LDI R2,02
+                    cpu_baseline.memory.mem[3] = 16'h3648; // XOR R3,R1,R1 -> zero
+                    cpu_baseline.memory.mem[4] = 16'h9006; // JZ 6 (taken)
+                    cpu_baseline.memory.mem[5] = 16'h18EE; // skipped LDI R4,EE
+                    cpu_baseline.memory.mem[6] = 16'hF000; // HALT
+                end
                 default: $fatal(1, "Unsupported WORKLOAD=%0d", WORKLOAD);
             endcase
 
@@ -141,6 +153,12 @@ module von_neumann_cpu16_fusion_workload_case #(
             if (z_base !== z_f0 || z_base !== z_f1 ||
                 z_base !== z_h0 || z_base !== z_h1)
                 $fatal(1, "WORKLOAD %0d final zero flags differ", WORKLOAD);
+            if (WORKLOAD == 3) begin
+                if (pc_base !== 8'd6 || r_base[31:16] !== 16'h0001 ||
+                    r_base[47:32] !== 16'h0002 || r_base[63:48] !== 16'h0000 ||
+                    r_base[79:64] !== 16'h0000 || z_base !== 1'b1)
+                    $fatal(1, "mixed taken/not-taken branch architectural result incorrect");
+            end
             for (i = 0; i < 256; i = i + 1) begin
                 if (cpu_baseline.memory.mem[i] !== cpu_fused_native_rf.memory.mem[i] ||
                     cpu_baseline.memory.mem[i] !== cpu_fused_plane_rf.memory.mem[i] ||
@@ -202,10 +220,11 @@ module tb_von_neumann_cpu16_fusion_workload_sweep #(
 );
     reg clk = 1'b0;
     always #5 clk = ~clk;
-    wire done_compute, done_branch, done_memory;
+    wire done_compute, done_branch, done_memory, done_mixed_branch;
     wire [31:0] compute_base, compute_fused;
     wire [31:0] branch_base, branch_fused;
     wire [31:0] memory_base, memory_fused;
+    wire [31:0] mixed_branch_base, mixed_branch_fused;
 
     von_neumann_cpu16_fusion_workload_case #(.WORKLOAD(0), .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)) compute_case (
         .clk(clk), .done(done_compute),
@@ -219,14 +238,19 @@ module tb_von_neumann_cpu16_fusion_workload_sweep #(
         .clk(clk), .done(done_memory),
         .baseline_cycles(memory_base), .fused_cycles(memory_fused)
     );
+    von_neumann_cpu16_fusion_workload_case #(.WORKLOAD(3), .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)) mixed_branch_case (
+        .clk(clk), .done(done_mixed_branch),
+        .baseline_cycles(mixed_branch_base), .fused_cycles(mixed_branch_fused)
+    );
 
     initial begin
-        wait(done_compute && done_branch && done_memory);
-        $display("PASS: fetch-fusion workload sweep memory_wait=%0d; compute %0d->%0d, branch %0d->%0d, memory %0d->%0d cycles",
+        wait(done_compute && done_branch && done_memory && done_mixed_branch);
+        $display("PASS: fetch-fusion workload sweep memory_wait=%0d; compute %0d->%0d, branch-taken %0d->%0d, memory %0d->%0d, branch-mixed %0d->%0d cycles",
             MEMORY_WAIT_CYCLES,
             compute_base,compute_fused,
             branch_base,branch_fused,
-            memory_base,memory_fused);
+            memory_base,memory_fused,
+            mixed_branch_base,mixed_branch_fused);
         $finish;
     end
 endmodule
