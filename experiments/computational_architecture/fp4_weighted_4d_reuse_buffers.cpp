@@ -1,6 +1,8 @@
 // Pass 39: reusable output buffers and stride-based periodic neighbours
 // for the weighted heterogeneous 4D bit-sliced MatrixFlow lattice.
+#define main pass39_mesh_reference_main
 #include "fp4_weighted_4d_mesh.cpp"
+#undef main
 
 #include <stdexcept>
 
