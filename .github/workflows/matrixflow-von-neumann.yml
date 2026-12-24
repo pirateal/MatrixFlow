@@ -69,6 +69,13 @@ jobs:
             von_neumann/rtl/brent_kung_prefix_adder.v \
             von_neumann/rtl/tb_multidim_prefix.v
           vvp /tmp/mf_multidim_tb
+      - name: Verify conventional and MatrixFlow 8-bit program counters
+        run: |
+          iverilog -g2012 -Wall -s tb_program_counter8 -o /tmp/mf_pc8_tb \\
+            von_neumann/rtl/conventional_program_counter8.v \\
+            von_neumann/rtl/matrixflow_program_counter8.v \\
+            von_neumann/rtl/tb_program_counter8.v
+          vvp /tmp/mf_pc8_tb
       - name: Verify MatrixFlow 8x8 register file
         run: |
           iverilog -g2012 -Wall -s tb_matrixflow_regfile8x8 -o /tmp/mf_regfile_tb \
