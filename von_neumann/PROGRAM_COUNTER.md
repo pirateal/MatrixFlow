@@ -14,3 +14,6 @@ Both have exactly eight state bits. This is a layout experiment, not a storage r
 ## Verification
 
 Python golden-model tests compare word and plane state over 50,000 deterministic cycles, including wraparound and priority conflicts. RTL testbench compares both implementations over directed cases and 10,000 deterministic pseudo-random cycles. The GitHub Actions workflow compiles and runs the RTL testbench.
+
+
+CI note: the first RTL job correctly caught a workflow shell-continuation typo (two trailing backslashes were emitted). The workflow command has been corrected to use single shell continuations; the next push-triggered run will validate the corrected command.
