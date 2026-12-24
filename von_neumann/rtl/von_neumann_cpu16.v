@@ -1,5 +1,8 @@
-// Integrated 16-bit stored-program CPU: controller + execution unit + one shared memory.
-module von_neumann_cpu16 (
+// Integrated 16-bit stored-program CPU.
+// RF_LAYOUT=0 uses conventional word storage; RF_LAYOUT=1 uses MatrixFlow bit planes.
+module von_neumann_cpu16 #(
+    parameter RF_LAYOUT = 0
+) (
     input wire clk, input wire reset,
     output wire [7:0] debug_pc, output wire debug_halted,
     output wire [127:0] debug_registers, output wire debug_zero_flag
@@ -30,7 +33,7 @@ module von_neumann_cpu16 (
         .memory_ready(memory_ready), .memory_read_data(memory_read_data)
     );
 
-    von_neumann_cpu16_execution_unit execute (
+    von_neumann_cpu16_execution_unit #(.RF_LAYOUT(RF_LAYOUT)) execute (
         .clk(clk), .reset(reset), .instruction_valid(instruction_valid),
         .instruction(instruction), .execute_done(execute_done),
         .execute_branch(execute_branch), .execute_branch_target(execute_branch_target),
