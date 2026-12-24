@@ -70,6 +70,8 @@ jobs:
           python -m py_compile experiments/moe_expert_v1/analyze_real_moe_mclp.py
           python -m py_compile experiments/moe_expert_v1/analyze_real_moe_shared_experts.py
           python -m py_compile experiments/moe_expert_v1/analyze_real_moe_expert_axis.py
+          python -m py_compile experiments/moe_expert_v1/analyze_activation_residual.py
+          python -m py_compile experiments/moe_expert_v1/test_activation_residual.py
           python -m py_compile experiments/moe_expert_v1/capture_tinymoe_router_trace.py
           python -m py_compile experiments/moe_expert_v1/test_real_moe_expert_axis.py
           python -m py_compile experiments/moe_expert_v1/matrixflow_moe_sparse_residual.py
@@ -115,6 +117,7 @@ jobs:
           python -m unittest -v test_multiscale_feedback_lattice.py
           python -m unittest -v test_matrixflow_unified_fabric.py
           python -m unittest -v test_real_moe_expert_axis.py
+          python -m unittest -v test_activation_residual.py
       - name: Run CPU expert smoke test
         run: |
           python experiments/moe_expert_v1/run_olmoe_expert.py --smoke --device cpu --iterations 2
@@ -224,6 +227,8 @@ jobs:
           python analyze_real_moe_expert_axis.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w2 --max-experts 8 --top-k 2 --threads 2 --output real_tinymoe_expert_axis_layer0_w2.json
           python analyze_real_moe_expert_axis.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w3 --max-experts 8 --top-k 2 --threads 2 --trace tinymoe_layer0_router_trace.npz --trace-tokens 128 --output real_tinymoe_expert_axis_layer0_w3.json
           python analyze_real_moe_expert_axis.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w3 --max-experts 8 --top-k 2 --threads 2 --trace tinymoe_layer0_router_trace.npz --trace-prompt-min 8 --trace-prompt-max 12 --trace-tokens 128 --output real_tinymoe_expert_axis_heldout_layer0_w3.json
+          python analyze_activation_residual.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --trace tinymoe_layer0_router_trace.npz --layer 0 --projection w1 --max-experts 8 --top-k 2 --base-rank 2 --residual-ranks 1 2 4 8 16 --train-prompt-min 0 --train-prompt-max 8 --test-prompt-min 8 --test-prompt-max 12 --threads 2 --output real_tinymoe_activation_residual_layer0_w1.json
+          python analyze_activation_residual.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --trace tinymoe_layer0_router_trace.npz --layer 0 --projection w3 --max-experts 8 --top-k 2 --base-rank 2 --residual-ranks 1 2 4 8 16 --train-prompt-min 0 --train-prompt-max 8 --test-prompt-min 8 --test-prompt-max 12 --threads 2 --output real_tinymoe_activation_residual_layer0_w3.json
       - name: Upload real checkpoint reports
         uses: actions/upload-artifact@v4
         with:
@@ -243,6 +248,8 @@ jobs:
             experiments/moe_expert_v1/real_tinymoe_expert_axis_layer0_w3.json
             experiments/moe_expert_v1/real_tinymoe_expert_axis_heldout_layer0_w1.json
             experiments/moe_expert_v1/real_tinymoe_expert_axis_heldout_layer0_w3.json
+            experiments/moe_expert_v1/real_tinymoe_activation_residual_layer0_w1.json
+            experiments/moe_expert_v1/real_tinymoe_activation_residual_layer0_w3.json
             experiments/moe_expert_v1/tinymoe_layer0_router_trace.json
             experiments/moe_expert_v1/tinymoe_layer0_router_trace.npz
           if-no-files-found: error

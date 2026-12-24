@@ -27,7 +27,7 @@ from analyze_real_moe_expert_axis import (
 )
 
 
-def fit_activation_residual(x: torch.Tensor, residual_y: torch.Tensor, rank: int, ridge: float = 1e-4):
+def fit_activation_residual(x: torch.Tensor, residual_y: torch.Tensor, rank: int, ridge: float = 1e-4, sample_weights: torch.Tensor | None = None):
     """Fit a rank-q output-subspace correction: x @ B @ U.T."""
     if x.ndim != 2 or residual_y.ndim != 2 or x.shape[0] != residual_y.shape[0]:
         raise ValueError("x and residual_y must be 2D with matching sample counts")
@@ -37,14 +37,23 @@ def fit_activation_residual(x: torch.Tensor, residual_y: torch.Tensor, rank: int
         return None, None
     y = residual_y.float()
     x = x.float()
-    _, _, vh = torch.linalg.svd(y, full_matrices=False)
+    if sample_weights is None:
+        weights = torch.ones(x.shape[0], dtype=x.dtype, device=x.device)
+    else:
+        weights = sample_weights.float().clamp_min(0)
+        if weights.shape != (x.shape[0],) or not bool(torch.any(weights > 0)):
+            raise ValueError("sample_weights must be non-negative, match samples and contain a positive value")
+    sqrt_weights = weights.sqrt().unsqueeze(1)
+    _, _, vh = torch.linalg.svd(y * sqrt_weights, full_matrices=False)
     q = min(rank, vh.shape[0], vh.shape[1])
     output_basis = vh[:q].T.contiguous()
     target_coeff = y @ output_basis
-    gram = x.T @ x
+    weighted_x = x * sqrt_weights
+    weighted_coeff = target_coeff * sqrt_weights
+    gram = weighted_x.T @ weighted_x
     scale = torch.trace(gram) / max(gram.shape[0], 1)
     regularized = gram + torch.eye(gram.shape[0], device=x.device) * (ridge * scale.clamp_min(1e-12))
-    mapping = torch.linalg.solve(regularized, x.T @ target_coeff)
+    mapping = torch.linalg.solve(regularized, weighted_x.T @ weighted_coeff)
     return mapping.to(torch.float16), output_basis.T.to(torch.float16)
 
 
@@ -119,7 +128,7 @@ def run(args):
     train_counts = []
     for expert_id in range(experts):
         token_ids, slots = torch.where(idx_train == expert_id)
-        train_counts.append(int(token_ids.numel()))
+        train_counts.append({"assignments": int(token_ids.numel()), "router_weight_sum": float(route_train[token_ids, slots].sum().item())})
 
     base_storage = mean16.numel() * 2 + coeff16.numel() * 2 + basis16.numel() * 2
     dense_storage = bank.numel() * 2
@@ -135,7 +144,9 @@ def run(args):
             xe = x_train[token_ids]
             exact = xe @ bank[expert_id].T
             base = xe @ reconstructed[expert_id].T
-            mapping, output_basis = fit_activation_residual(xe, exact - base, rank, args.ridge)
+            mapping, output_basis = fit_activation_residual(
+                xe, exact - base, rank, args.ridge, route_train[token_ids, slots]
+            )
             corrections.append((mapping, output_basis))
             per_expert.append({
                 "expert": expert_id,

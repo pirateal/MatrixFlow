@@ -578,3 +578,8 @@ The follow-up adds [capture_tinymoe_router_trace.py](capture_tinymoe_router_trac
 
 
 The first actual-activation/router evaluation is documented in [REAL_TINYMOE_EAD_ACTIVATION_RESULTS_2026-12-24.md](REAL_TINYMOE_EAD_ACTIVATION_RESULTS_2026-12-24.md). On 165 captured layer-0 tokens, rank-2 EAD produced 2.14% routed output error for w1 and 3.96% for w3 despite roughly 77% weight reconstruction error. This is promising but not yet validated on held-out prompts; the router selected expert 7 first for all tokens in this small prompt set. The next run holds out prompts 8–11 and uses grouped dense expert GEMMs as the timing baseline.
+
+
+## Activation-conditioned residual correction
+
+`analyze_activation_residual.py` adds a low-rank residual output model on top of rank-2 expert-axis decomposition. For each expert it uses calibration activations and actual routed assignments to learn a compact map `x -> residual_output`, with a low-dimensional output basis. The ridge fit is router-weighted, so high-confidence routes contribute more strongly. The workflow fits on prompts 0–7 and evaluates on held-out prompts 8–11 for w1 and w3. It reports output error, FP16 storage, per-expert calibration coverage, and CPU reference timing. This is an offline calibrated candidate; the timing is not a fused-kernel claim.
