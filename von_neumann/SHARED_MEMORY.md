@@ -1,0 +1,33 @@
+# Shared instruction/data memory (von Neumann bus)
+
+## Purpose
+
+The CPU previously fetched instructions from an external combinational ROM and accessed data through a separate RAM. This module establishes the next architectural boundary: one 256 x 16-bit memory array and one physical request interface used for both instruction fetch and data access.
+
+## Bus
+
+| Signal | Width | Definition |
+|---|---:|---|
+| `valid` | 1 | Request is active |
+| `access_kind` | 1 | 0 = instruction fetch, 1 = data access |
+| `write_enable` | 1 | Write request; only permitted for data accesses |
+| `address` | 8 | Shared word address |
+| `write_data` | 16 | Data write payload |
+| `read_data` | 16 | Selected memory word |
+| `ready` | 1 | Combinationally equals `valid` |
+
+There is exactly one address and one data path. The interface accepts at most one request at a time. Reads are asynchronous and writes commit on the rising edge. Instruction-fetch writes are blocked. This is a simple zero-wait SRAM-style interface, not a timing-accurate DRAM controller.
+
+## Address-space convention
+
+All 256 locations are 16-bit words. Instruction words and data words share the same physical array and address space. Firmware can be loaded into the array before execution (the testbench models this with initialization); run-time data writes use the same request port. There is no separate instruction ROM inside this module.
+
+The 8-bit CPU's existing PC is word-addressed, so this memory width matches its 16-bit instruction fetch. Data operations currently transfer a full 16-bit word in this memory subsystem; adapting the 8-bit CPU ISA to this shared word interface is a separate integration step.
+
+## Verification
+
+The testbench fetches initialized instruction words, writes and reads data in high addresses, writes a location then fetches that same location, verifies fetch-write protection, and runs deterministic mixed traffic. All transactions pass through the same bus. The single channel means instruction fetch and data access cannot happen concurrently: a processor must sequence them or use a multi-cycle controller.
+
+## Limits and next step
+
+This block proves shared-address-space memory semantics, not yet a complete CPU with unified fetch/load/store sequencing. The next integration stage is a small fetch/decode/execute controller that arbitrates this one port over multiple cycles. Only after that should we compare MatrixFlow multidimensional memory layouts against this conventional inferred-memory baseline using synthesis and timing evidence.
