@@ -2,49 +2,87 @@
 
 ## Scope
 
-This milestone joins the shared-memory fetch/execute controller to a real execution unit and one 256 x 16-bit memory. Instruction fetches and data LOAD/STORE requests use the same arbitrated physical port. Unlike the earlier controller-only test, this test executes register writes and ALU operations in the datapath.
+The 16-bit CPU connects a fetch/execute controller, an eight-register execution unit, an ALU, a round-robin memory arbiter and one unified 256 × 16-bit memory. Instruction fetches and data accesses use the same physical request channel. The reference controller is synchronous and keeps the classic fetch-then-execute sequence by default.
 
-## Instruction format
+## Instruction set
 
-All instructions are 16 bits. Opcode is bits [15:12], destination/source register is [11:9], first source register is [8:6], and second source register is [5:3]. R0 is hardwired to zero and ignores writes.
+The current compact ISA is specified in [CPU16_ISA.md](CPU16_ISA.md). It includes NOP, LDI, ADD, XOR, AND, OR, direct LOAD/STORE, JMP, JZ, register-indirect LOADR/STORER and HALT. All instructions are 16 bits. The CPU uses eight 16-bit registers; R0 is hardwired to zero. Immediate values and memory addresses are eight bits.
 
-| Opcode | Instruction | Semantics |
-|---|---|---|
-| 0 | NOP | No state change |
-| 1 | LDI | R[rd] = zero-extended immediate [7:0] |
-| 2 | ADD | R[rd] = R[ra] + R[rb] |
-| 3 | XOR | R[rd] = R[ra] XOR R[rb] |
-| 4 | AND | R[rd] = R[ra] AND R[rb] |
-| 5 | OR | R[rd] = R[ra] OR R[rb] |
-| 6 | LOAD | R[rd] = shared_memory[[7:0]] |
-| 7 | STORE | shared_memory[[7:0]] = R[rd] |
-| 8 | JMP | PC = [7:0] |
-| 9 | JZ | If zero flag is set, PC = [7:0] |
-| F | HALT | Stop instruction sequencing |
+| Opcode | Mnemonic | Semantics |
+|---:|---|---|
+| 0 | NOP | No architectural state change. |
+| 1 | LDI | R[rd] ← zero-extend(imm8). |
+| 2 | ADD | R[rd] ← R[ra] + R[rb]. |
+| 3 | XOR | R[rd] ← R[ra] XOR R[rb]. |
+| 4 | AND | R[rd] ← R[ra] AND R[rb]. |
+| 5 | OR | R[rd] ← R[ra] OR R[rb]. |
+| 6 | LOAD | R[rd] ← MEM[address8]. |
+| 7 | STORE | MEM[address8] ← R[rd]. |
+| 8 | JMP | PC ← target8. |
+| 9 | JZ | Branch to target8 when zero flag is set. |
+| A | LOADR | R[rd] ← MEM[R[ra][7:0]]. |
+| B | STORER | MEM[R[ra][7:0]] ← R[rd]. |
+| F | HALT | Enter halted state. |
 
-The low eight bits are immediate data/address for LDI, LOAD, STORE and branch instructions. This is a deliberately small demonstrator ISA, not yet the earlier 8-bit CPU's ISA or a production instruction set.
+Zero flag is updated by LDI, arithmetic/logic operations and LOAD/LOADR. Stores and branches do not modify it. R0 ignores writes and always reads as zero.
 
-## Datapath and bus behaviour
+## Datapath and selectable layouts
 
-von_neumann_cpu16 instantiates the bus controller, the execution unit and the shared 256 x 16 memory. The execution unit uses a selectable 8 x 16 register file, an ALU, zero flag, branch logic and data request generation. RF_LAYOUT=0 selects conventional word-major storage; RF_LAYOUT=1 selects the MatrixFlow 16-plane by 7-register transpose. ALU_LAYOUT=0 selects native RTL arithmetic; ALU_LAYOUT=1 selects the 4x4 grouped carry-lattice candidate. Both store the same 112 writable state bits and preserve hardwired-zero R0. The CPU test runs all four RF_LAYOUT/ALU_LAYOUT combinations side by side and compares PC, halt, register state and zero flag cycle by cycle. LOAD and STORE requests remain asserted until the arbiter acknowledges them; the controller advances the PC only after the request completes.
+The register file provides two asynchronous read ports and one synchronous write port:
 
-The integrated top currently connects the zero-wait memory implementation. The separate controller test exercises a delayed data-memory response and verifies request stability during back-pressure.
+- RF_LAYOUT=0 selects conventional word-major storage.
+- RF_LAYOUT=1 selects MatrixFlow bit-plane storage (16 bit planes × 7 writable registers).
+
+Both layouts preserve the same 112 writable state bits and hardwired-zero R0 behavior. For STORER, read port A supplies source data from rd while read port B supplies the base address from ra.
+
+The ALU is selectable with ALU_LAYOUT:
+
+- 0: native arithmetic reference.
+- 1: 4×4 grouped-carry lattice.
+- 2: Kogge–Stone-style prefix.
+- 3: Brent–Kung group-prefix.
+- 4: direct local 4-bit equations with parallel group prefix.
+
+These implementations are combinational datapaths between synchronous state elements. Correctness and synthesis comparisons are in [CPU16_MATRIXFLOW_ALU.md](CPU16_MATRIXFLOW_ALU.md). The ABC timing results are pre-layout estimates, not routed timing or silicon measurements.
+
+## Unified memory and controller
+
+The inferred memory contains 256 words of 16 bits, with asynchronous reads and synchronous writes in the functional model. Instruction fetches are read-only; data accesses may read or write. A two-client arbiter accepts at most one request at a time and uses ready/valid handshakes. LOAD, STORE, LOADR and STORER hold their requests until accepted.
+
+Direct LOAD/STORE take the address from instruction bits [7:0]. LOADR/STORER take the effective address from the low byte of register ra. LOADR writes the returned word to rd. STORER uses the two register-file read ports in parallel to obtain both the source word (rd) and the address base (ra).
+
+## Optional execute/fetch fusion
+
+PIPELINED_FETCH defaults to 0, retaining the original separate fetch and execute phases. With PIPELINED_FETCH=1, a completed non-memory instruction can fetch its successor during the execute cycle through the otherwise-idle shared port. Sequential addresses and taken branch targets are both supported. If successor fetch is stalled, the controller records the target, holds the current PC and instruction stable, and suppresses instruction_valid so that the completed instruction is not executed twice.
+
+Data-memory operations still serialize with instruction fetch because there is one physical memory port. Fetch fusion does not add a second port or overlap a LOAD/STORE request with an instruction fetch.
+
+MEMORY_WAIT_CYCLES optionally enables a deterministic ready/valid delay model for RTL experiments; its default is 0. It is not a characterized SRAM, DRAM or cache timing model.
+
+See [CPU16_FETCH_FUSION.md](CPU16_FETCH_FUSION.md) for cycle counts, wait-state sweeps and the controller back-pressure test.
 
 ## Verification
 
-The test program loads two operands, adds them, stores the result to shared address 0x80, clears R7, reloads the stored result, performs XOR operations including a zero result, takes a conditional branch over a deliberately incorrect LDI, and halts. The test checks every register, the stored memory word, zero flag and final PC.
+The standard integrated program checks ADD/XOR/AND/OR, LDI, direct LOAD/STORE, a taken branch and HALT across ten configurations (two register-file layouts × five production ALU layouts). The test compares PC, halt state, registers and zero flag cycle by cycle.
+
+Additional tests cover:
+
+- **Fetch fusion:** baseline versus four fused combinations of register-file and ALU layouts.
+- **Instruction mixes:** ALU-heavy, taken-branch-heavy, mixed taken/not-taken branch and LOAD/STORE-heavy programs.
+- **Memory wait states:** the same workload sweep at 0, 1 and 3 configured wait cycles.
+- **Generated program:** a deterministic 40-instruction mixed program compares final state and all 256 memory words.
+- **Indirect memory:** LOADR/STORER tests use R0, R1 and R7 as base registers; baseline and fused results compare all memory words.
+- **Self-modifying code:** STORER replaces instruction words that have already executed; a later JMP fetches and executes the modified words from unified memory.
+- **Back-pressure:** a branch-target fetch is deliberately stalled; the controller must hold the PC, request and current instruction stable and must not repeat execution.
+
+GitHub Actions run [#290](https://github.com/pirateal/MatrixFlow/actions/runs/51596866275) passed the full RTL and CPU-reference workflow, including self-modifying-code tests at all three wait settings.
 
 ## Current limitations
 
-- Eight general-purpose registers, 16 bits each; R0 is constant zero.
-- Immediate values and data addresses are limited to eight bits.
-- No interrupts, stack, byte enables, exceptions, privilege modes or cache.
-- Shared memory is an asynchronous-read, synchronous-write inferred array with zero-wait ready. It is a functional model, not a timing-closed physical SRAM subsystem.
-- Datapath is conventional RTL at this stage. MatrixFlow multidimensional state/logic alternatives must be separately tested against this reference.
-- Simulation proves tested functional behaviour, not clockless operation, speed, power or silicon area.
-
-
-The integrated program stores its data at address 0x80, outside the instruction sequence. This is intentional: in a von Neumann machine, a STORE to an address holding code modifies that instruction. An earlier test placement at 0x0A correctly overwrote the HALT word, and the CPU continued executing the changed memory contents; the regression now avoids that collision while preserving the unified address space.
-
-
-The ALU candidate is independently checked against the native reference for directed carry-boundary patterns and 50,000 deterministic randomized ADD/XOR/AND/OR cases. CI also gathers generic Yosys statistics for all four CPU parameter combinations. Those counts are structural proxies only, not mapped timing, physical area or power.
+- Eight 16-bit registers; R0 is hardwired to zero.
+- 8-bit word addresses and 16-bit memory words.
+- No multiply/divide, shifts, compare instruction, stack/call/return, interrupts, exceptions, privilege modes, byte enables or memory-mapped I/O specification yet.
+- No instruction cache, data cache or cache-coherence machinery.
+- The shared-memory RTL is a functional inferred-array model, not a timing-closed physical SRAM subsystem.
+- Fetch-fusion results are cycle counts for specified RTL programs, not measured clock-frequency, area, power or silicon-speed gains.
+- The CPU remains synchronous; no clockless behavior is claimed.
