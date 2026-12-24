@@ -2,8 +2,8 @@
 module tb_von_neumann_cpu16_alu;
     reg [3:0] opcode;
     reg [15:0] a, b;
-    wire [15:0] ref_result, lattice_result, prefix_result;
-    wire ref_carry, lattice_carry, prefix_carry;
+    wire [15:0] ref_result, lattice_result, prefix_result, bk_result;
+    wire ref_carry, lattice_carry, prefix_carry, bk_carry;
     integer i;
     integer seed = 32'h4D46414C;
     reg [31:0] random_word;
@@ -24,7 +24,7 @@ module tb_von_neumann_cpu16_alu;
         .result(prefix_result), .carry_out(prefix_carry)
     );
 
-    task check;
+    von_neumann_cpu16_alu #(.ALU_LAYOUT(3)) brent_kung (\n        .opcode(opcode), .operand_a(a), .operand_b(b),\n        .result(bk_result), .carry_out(bk_carry)\n    );\n\n    task check;
         input [3:0] op;
         input [15:0] x;
         input [15:0] y;
@@ -42,10 +42,10 @@ module tb_von_neumann_cpu16_alu;
                 default: begin expected = 16'h0000; expected_carry = 1'b0; end
             endcase
             #1;
-            if (ref_result !== expected || lattice_result !== expected || prefix_result !== expected ||
-                ref_carry !== expected_carry || lattice_carry !== expected_carry || prefix_carry !== expected_carry)
-                $fatal(1, "ALU mismatch op=%h a=%h b=%h ref=%h lattice=%h prefix=%h expected=%h carry=%b/%b/%b expected=%b",
-                    op,x,y,ref_result,lattice_result,prefix_result,expected,ref_carry,lattice_carry,prefix_carry,expected_carry);
+            if (ref_result !== expected || lattice_result !== expected || prefix_result !== expected || bk_result !== expected ||
+                ref_carry !== expected_carry || lattice_carry !== expected_carry || prefix_carry !== expected_carry || bk_carry !== expected_carry)
+                $fatal(1, "ALU mismatch op=%h a=%h b=%h ref=%h lattice=%h prefix=%h brent-kung=%h expected=%h carry=%b/%b/%b/%b expected=%b",
+                    op,x,y,ref_result,lattice_result,prefix_result,bk_result,expected,ref_carry,lattice_carry,prefix_carry,bk_carry,expected_carry);
         end
     endtask
 
@@ -76,7 +76,7 @@ module tb_von_neumann_cpu16_alu;
                   i[1:0] == 1 ? 4'h3 :
                   i[1:0] == 2 ? 4'h4 : 4'h5, a, b);
         end
-        $display("PASS: native, 4x4 group-lattice and 16-bit prefix ALUs match on directed and 50000 deterministic randomized cases");
+        $display("PASS: native, 4x4 group-lattice, Kogge-Stone and Brent-Kung ALUs match on directed and 50000 deterministic randomized cases");
         $finish;
     end
 endmodule
