@@ -28,6 +28,7 @@ def run_case(exe, args, side, iterations):
     assert result["nodes"] == side ** 4 * 64
     assert result["iterations"] == iterations
     assert result["exact_match"] is True
+    assert result["production_kernel_exact"] is True
     assert result["extra_topology_bytes"] == 0
     for key in (
         "baseline_ms", "reuse_only_ms", "stride_only_ms", "combined_ms",
