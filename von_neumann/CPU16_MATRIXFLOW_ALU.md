@@ -324,3 +324,36 @@ The next candidate retains eight two-bit lanes but changes the inter-lane networ
 This is a **sparse hierarchical group-prefix candidate**, not a new arithmetic function and not a claim of lower delay. It is added as Layout 8 in the isolated ALU comparison module. The production CPU ALU remains unchanged.
 
 The verification matrix is expanded to nine carry networks × two selector implementations (18 instances), retaining directed cases, unsupported opcodes, per-bit tests, and 50,000 deterministic randomized vectors. The Nangate45 area and constrained ABC timing loops both include Layout 8 with the same library, driver, output load and mapping target. Results will be added only after all 18 equivalence checks, mappings, and the full CPU workflow pass.
+
+
+## Nine-network ALU sweep including sparse 8×2 prefix — run #239
+
+GitHub Actions run [#239](https://github.com/pirateal/MatrixFlow/actions/runs/51587651335) completed successfully on commit `5e26ebd7956ebd276f478cb1df08ea1848a24bfd`. Both CPU-reference and RTL jobs passed. The 18-way testbench reported:
+
+```text
+PASS: 18 combinations (9 carry networks x 2 selectors), directed/default-opcode and 50000 randomized vectors
+```
+
+All 18 Nangate45 area mappings, all 18 constrained ABC timing mappings, both repeated native-reference checks, the register-file tests, banked and shared-memory tests, arbitration, fetch/execute sequencing, unified-memory CPU integration, and generic synthesis completed successfully.
+
+The full same-run results are:
+
+| Carry network | Priority area | Masked-OR area | Priority delay (ps) | Masked-OR delay (ps) |
+|---|---:|---:|---:|---:|
+| Native arithmetic | 160.398 | 138.586 | 636.12 | 694.63 |
+| MatrixFlow 4×4 grouped carry (Layout 1) | 169.442 | 144.172 | **518.72** | **580.43** |
+| Kogge–Stone-style prefix (Layout 2) | 167.314 | 150.024 | 685.53 | 616.05 |
+| Brent–Kung group-prefix (Layout 3) | 160.930 | 139.384 | 643.07 | 655.31 |
+| Direct 4×4 local lookahead (Layout 4) | 163.058 | 140.714 | 655.13 | 677.27 |
+| 8 groups × 2 bits, serial group carry (Layout 5) | **156.940** | **134.596** | 635.10 | 652.20 |
+| 2 groups × 8 bits, serial group carry (Layout 6) | 168.644 | 150.822 | 643.02 | 665.61 |
+| 8 groups × 2 bits, dense balanced prefix (Layout 7) | 162.260 | 140.182 | 614.36 | 654.02 |
+| **8 groups × 2 bits, sparse hierarchical prefix (Layout 8)** | 164.122 | 139.650 | 593.19 | 673.60 |
+
+Layout 8's priority-mux estimate is 6.75% below native arithmetic and 3.45% below the dense balanced 8×2 prefix. Its masked-OR estimate is 3.03% below native, but is slower than Layouts 5 and 7 and the Kogge–Stone candidate with that selector. In area, Layout 8 is 2.32% above native for the priority mux and 0.77% above native for masked-OR. It is close to, but does not beat, the native area reference or the serial 8×2 masked-OR area leader.
+
+This is a useful middle point for the priority-mux design: the sparse hierarchy improves the estimated delay without the dense prefix area result, but it is not the best choice under masked-OR. Selector architecture is materially affecting the topology ranking; there is no single winning carry network independent of how results are selected.
+
+The overall timing leader remains Layout 1 (MatrixFlow 4×4 grouped carry) under both selector models. The overall area leader remains Layout 5 (serial 8×2) under both selector models. Layout 8 remains an experiment; no production CPU ALU was changed.
+
+The delay values use the same pre-layout ABC model documented above (`INV_X1` primary-input driver, 1.0 fF output load, `WireLoad = "none"`, pinned Nangate45 Liberty). They are not routed or extracted timing, not a clock-period measurement, and not silicon delay. Repeated native area mappings matched exactly within this run: 160.398 twice for priority mux and 138.586 twice for masked-OR.
