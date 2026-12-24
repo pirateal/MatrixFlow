@@ -68,4 +68,4 @@ jobs:
       - name: Benchmark globally connected 2D FP4 mesh
         run: |
           c++ -O3 -std=c++17 experiments/computational_architecture/fp4_global_2d_mesh.cpp -o fp4_global_2d
-          ./fp4_global_2d --tiles 16 --iterations 8 --repeats 7
+          ./fp4_global_2d --tiles 128 --iterations 8 --repeats 7
