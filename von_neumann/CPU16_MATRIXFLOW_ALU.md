@@ -10,7 +10,9 @@ This experiment compares four functionally equivalent 16-bit ALU implementations
 - **Layout 1 — 4×4 grouped carry lattice:** sixteen bit positions are partitioned into four groups. Each group computes local generate and propagate terms; group carries are expanded with lookahead equations.
 - **Layout 2 — 16-bit Kogge–Stone-style parallel-prefix lattice:** each bit starts with P[i] = A[i] XOR B[i] and G[i] = A[i] AND B[i]. Four prefix stages combine ranges of 1, 2, 4 and 8 bits using (G_hi,P_hi) o (G_lo,P_lo) = (G_hi OR P_hi*G_lo, P_hi*P_lo). The final prefix generate terms supply carry-ins to the sum plane.
 
-- **Layout 3 — 16-bit Brent–Kung group-prefix lattice:** four 4-bit arithmetic lanes are summarized by group propagate/generate pairs. An up-sweep builds larger summaries and a down-sweep fills intermediate prefixes. This uses fewer prefix nodes than a dense Kogge–Stone network at the cost of additional logical stages.\n\nThe two prefix candidates are architectural alternatives, not claims of superior physical implementation.
+- **Layout 3 — 16-bit Brent–Kung group-prefix lattice:** four 4-bit arithmetic lanes are summarized by group propagate/generate pairs. An up-sweep builds larger summaries and a down-sweep fills intermediate prefixes. This uses fewer prefix nodes than a dense Kogge–Stone network at the cost of additional logical stages.
+
+The two prefix candidates are architectural alternatives, not claims of superior physical implementation.
 
 ## Verification
 
@@ -45,6 +47,13 @@ Yosys 0.52 `proc; flatten; opt; stat` results before techmap:
 The native reference remains smallest in this pre-techmap view. Brent–Kung uses 30 fewer cells than Kogge–Stone, but has 190 more reported wire bits. The 4×4 lattice is close to native in cell count (+3), with 68 more wire bits.
 
 The workflow also runs `techmap; opt; stat`; those lowered counts are a separate representation and should not be conflated with pre-techmap generic cells or physical area. No timing-constrained technology mapping or place-and-route has been performed yet, so these results do not identify a fastest implementation.
+
+
+## ABC mapped-gate experiment
+
+The workflow now applies the same Yosys lowering and ABC `cmos2` mapping pass to each of the four 16-bit ALUs, then records the mapped generic gate statistics. This adds a second structural view after Boolean mapping and allows ABC's reported logic depth/delay estimates to be inspected in the CI log.
+
+**Interpretation limit:** ABC's built-in CMOS2 gate library is a generic technology model, not a characterized foundry library. These figures are not standard-cell area, picosecond timing, routed delay, power, or silicon measurements. The experiment is a repeatable topology screen only. A physical PPA comparison still requires a legally redistributable characterized library, explicit input/output timing constraints, and placement/routing on a defined process or FPGA target.
 
 ## Integrated CPU coverage
 
