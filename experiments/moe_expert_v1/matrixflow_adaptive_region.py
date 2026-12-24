@@ -61,12 +61,28 @@ def _int4_fit(w: np.ndarray) -> tuple[Callable, int, dict]:
     scales = np.max(np.abs(wf), axis=1) / 7.0
     scales = np.maximum(scales, 1e-12).astype(np.float32)
     q = np.clip(np.rint(wf / scales[:, None]), -8, 7).astype(np.int8)
-    reconstructed = q.astype(np.float32) * scales[:, None]
-    packed_bytes = (q.size + 1) // 2
+    # Keep the resident candidate genuinely nibble-packed. Decode to a
+    # temporary FP32 tile for this portable NumPy reference; a future native
+    # CPU/CUDA kernel should consume the packed nibbles directly.
+    nib = (q.astype(np.int16) & 0x0F).astype(np.uint8).ravel()
+    packed = (nib[0::2] | (nib[1::2] << 4)).astype(np.uint8)
+    packed_bytes = packed.nbytes
     storage = packed_bytes + scales.nbytes
     def run(x):
-        return np.asarray(x, dtype=np.float32) @ reconstructed.T
-    return run, storage, {"format": "symmetric_int4_rowwise", "scale_bytes": scales.nbytes}
+        raw = np.empty(q.size, dtype=np.uint8)
+        raw[0::2] = packed & 0x0F
+        raw[1::2] = (packed >> 4) & 0x0F
+        signed = np.where(raw.astype(np.int16) >= 8,
+                          raw.astype(np.int16) - 16,
+                          raw.astype(np.int16)).astype(np.float32)
+        decoded = signed.reshape(q.shape) * scales[:, None]
+        return np.asarray(x, dtype=np.float32) @ decoded.T
+    return run, storage, {
+        "format": "symmetric_int4_rowwise_packed_nibbles",
+        "scale_bytes": scales.nbytes,
+        "decode_temporary_bytes": int(q.size * np.dtype(np.float32).itemsize),
+        "execution_note": "Portable reference unpacks to FP32 per call; not a native INT4 dot kernel.",
+    }
 
 
 def _svd_fit(w: np.ndarray, rank: int) -> tuple[Callable, int, dict]:
