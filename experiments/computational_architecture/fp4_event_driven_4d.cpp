@@ -46,8 +46,11 @@ static State23 full_step23(const State23& q,const State23& input,int side) {
     return out;
 }
 static State23 sparse_step23(const State23& q,const State23& input,
+                             const State23& common_next,
                              const std::vector<uint8_t>& dirty,int side) {
-    State23 out=q;
+    // Unchanged tiles still undergo the ordinary recurrence. Reuse their
+    // already-computed common/background result instead of freezing old state.
+    State23 out=common_next;
     for(int a=0;a<side;++a)for(int b=0;b<side;++b)
     for(int c=0;c<side;++c)for(int d=0;d<side;++d) {
         const int i=tile_index(a,b,c,d,side);
@@ -103,7 +106,7 @@ int main(int argc,char**argv) {
     uint64_t recomputed=0;
     for(int step=0;step<iterations;++step){
         State23 next_base=full_step23(baseline,base_input,side);
-        State23 next_candidate=sparse_step23(candidate,changed_input,dirty,side);
+        State23 next_candidate=sparse_step23(candidate,changed_input,next_base,dirty,side);
         recomputed+=std::count(dirty.begin(),dirty.end(),uint8_t(1));
         dirty=next_dirty23(next_candidate,next_base,input_changed,side);
         baseline.swap(next_base);candidate.swap(next_candidate);
