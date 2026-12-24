@@ -54,7 +54,7 @@ int main(int argc,char**argv){
  auto reference=run_bits(state,input,side,iters,masks);
  auto actual=run_scheduled21(state,input,schedule,masks,iters);
  for(int i=0;i<n;++i)if(dec(actual[i])!=dec(reference[i])){std::cerr<<"compact schedule mismatch at tile "<<i<<"\n";return 3;}
- auto bench=[&](bool scheduled){std::vector<double>v;uint64_t c=0;for(int r=0;r<reps;++r){auto a=Clock::now();auto out=scheduled?run_scheduled21(state,input,schedule,masks,iters):run_bits(state,input,side,iters,masks);c+=checksum21(out);auto b=Clock::now();v.push_back(std::chrono::duration<double,std::milli>(b-a).count());}sink21^=c;return med21(v);};
+ auto bench=[&](bool scheduled){std::vector<double>v;uint64_t c=0;for(int r=0;r<reps;++r){auto a=Clock::now();auto out=scheduled?run_scheduled21(state,input,schedule,masks,iters):run_bits(state,input,side,iters,masks);c+=checksum21(out);auto b=Clock::now();v.push_back(std::chrono::duration<double,std::milli>(b-a).count());}sink21+=c;return med21(v);};
  double row=bench(false),pre=bench(true);
  double build=std::chrono::duration<double,std::milli>(build1-build0).count();
  double saving=row-pre;double break_even=saving>0?build/saving:-1.0;
