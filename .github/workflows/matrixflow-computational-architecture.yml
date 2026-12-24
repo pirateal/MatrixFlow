@@ -252,3 +252,10 @@ jobs:
         run: |
           c++ -O3 -std=c++17 -march=native experiments/computational_architecture/fp4_cpu_cache_benchmark.cpp -o fp4_cpu_cache_benchmark
           ./fp4_cpu_cache_benchmark --rounds 24 --repeats 7
+
+      - name: Compile and validate Pass35 same-operation byte / AVX2 / bit-sliced comparison
+        run: python experiments/computational_architecture/test_fp4_same_operation_cache_compare.py
+      - name: Benchmark Pass35 same-operation cache comparison
+        run: |
+          c++ -O3 -std=c++17 -mavx2 -fno-tree-vectorize -fno-tree-slp-vectorize experiments/computational_architecture/fp4_same_operation_cache_compare.cpp -o fp4_same_operation_cache_compare
+          ./fp4_same_operation_cache_compare --rounds 4 --repeats 5
