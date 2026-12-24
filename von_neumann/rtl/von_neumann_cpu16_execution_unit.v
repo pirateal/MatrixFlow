@@ -3,7 +3,8 @@
 // ISA: 0 NOP, 1 LDI, 2 ADD, 3 XOR, 4 AND, 5 OR,
 //      6 LOAD, 7 STORE, 8 JMP, 9 JZ, F HALT.
 module von_neumann_cpu16_execution_unit #(
-    parameter RF_LAYOUT = 0
+    parameter RF_LAYOUT = 0,
+    parameter ALU_LAYOUT = 0
 ) (
     input wire clk, input wire reset,
     input wire instruction_valid, input wire [15:0] instruction,
@@ -21,11 +22,12 @@ module von_neumann_cpu16_execution_unit #(
     wire [2:0] rb = instruction[5:3];
     wire [2:0] read_address_a = (opcode == 4'h7) ? rd : ra;
     wire [15:0] operand_a, operand_b;
-    wire [15:0] alu_result =
-        (opcode == 4'h2) ? (operand_a + operand_b) :
-        (opcode == 4'h3) ? (operand_a ^ operand_b) :
-        (opcode == 4'h4) ? (operand_a & operand_b) :
-        (opcode == 4'h5) ? (operand_a | operand_b) : 16'h0000;
+    wire [15:0] alu_result;
+    wire alu_carry_unused;
+    von_neumann_cpu16_alu #(.ALU_LAYOUT(ALU_LAYOUT)) alu (
+        .opcode(opcode), .operand_a(operand_a), .operand_b(operand_b),
+        .result(alu_result), .carry_out(alu_carry_unused)
+    );
     wire register_write_enable = instruction_valid && execute_done &&
         !execute_halt && (rd != 3'd0) &&
         ((opcode == 4'h1) || (opcode == 4'h2) || (opcode == 4'h3) ||
