@@ -30,3 +30,18 @@ The scalar oracle independently performs GF(16) scalar multiplication for every 
 ## Interpretation
 
 This adds heterogeneous weighted coupling to the 4D nonlinear recurrence. The coefficients are deterministic test weights, not trained neural-network parameters. The benchmark remains a scalar-reference comparison, not an optimized SIMD or energy comparison.
+
+## GitHub CPU result
+
+The complete run [51551203669](https://github.com/pirateal/MatrixFlow/actions/runs/51551203669) passed, including exactness and the weighted benchmark.
+
+- Global 4D lattice: 1,327,104 nodes, 12×12×12×12 tiles.
+- Tile shape: 2×2×4×4; eight directional neighbours.
+- Per-tile, per-direction GF(16) coefficients; eight iterations.
+- Exact final-state match.
+- Scalar byte-per-node reference with precomputed GF(16) multiply table: 664.666188 ms.
+- Bit-sliced weighted kernel: 8.118064 ms.
+- Observed ratio: 81.875×.
+- State payload: 663,552 bytes bit-sliced versus 1,327,104 bytes byte-per-node.
+
+The scalar baseline uses precomputed multiplication tables, so the earlier inverse/loop-based GF16 scalar operation is not in the timed path. However, this remains a straightforward scalar global-coordinate oracle, not an optimized SIMD implementation. The ratio is evidence that one bit-plane transform applies a weighted operation to 64 nodes in parallel; it is not yet a claim of 81.9× over a tuned AVX2 kernel. The coefficient field is deterministic and heterogeneous, not trained weights.
