@@ -69,6 +69,7 @@ jobs:
           python -m py_compile experiments/moe_expert_v1/analyze_olmoe_expert_bank.py
           python -m py_compile experiments/moe_expert_v1/analyze_real_moe_mclp.py
           python -m py_compile experiments/moe_expert_v1/analyze_real_moe_shared_experts.py
+          python -m py_compile experiments/moe_expert_v1/analyze_real_moe_expert_axis.py
           python -m py_compile experiments/moe_expert_v1/matrixflow_moe_sparse_residual.py
           python -m py_compile experiments/moe_expert_v1/test_calibrated_sparse_residual.py
           python -m py_compile experiments/moe_expert_v1/benchmark_calibrated_sparse_residual.py
@@ -204,6 +205,9 @@ jobs:
           python analyze_real_moe_shared_experts.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w1 --max-experts 8 --top-k 2 --tile-out 64 --tile-in 128 --rank-out 8 --rank-in 8 --passes 2 --threads 2 --output real_tinymoe_shared_layer0_w1.json
           python analyze_real_moe_shared_experts.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w2 --max-experts 8 --top-k 2 --tile-out 64 --tile-in 128 --rank-out 8 --rank-in 8 --passes 2 --threads 2 --output real_tinymoe_shared_layer0_w2.json
           python analyze_real_moe_shared_experts.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w3 --max-experts 8 --top-k 2 --tile-out 64 --tile-in 128 --rank-out 8 --rank-in 8 --passes 2 --threads 2 --output real_tinymoe_shared_layer0_w3.json
+          python analyze_real_moe_expert_axis.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w1 --max-experts 8 --top-k 2 --threads 2 --output real_tinymoe_expert_axis_layer0_w1.json
+          python analyze_real_moe_expert_axis.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w2 --max-experts 8 --top-k 2 --threads 2 --output real_tinymoe_expert_axis_layer0_w2.json
+          python analyze_real_moe_expert_axis.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w3 --max-experts 8 --top-k 2 --threads 2 --output real_tinymoe_expert_axis_layer0_w3.json
       - name: Upload real checkpoint reports
         uses: actions/upload-artifact@v4
         with:
@@ -218,4 +222,7 @@ jobs:
             experiments/moe_expert_v1/real_tinymoe_shared_layer0_w1.json
             experiments/moe_expert_v1/real_tinymoe_shared_layer0_w2.json
             experiments/moe_expert_v1/real_tinymoe_shared_layer0_w3.json
+            experiments/moe_expert_v1/real_tinymoe_expert_axis_layer0_w1.json
+            experiments/moe_expert_v1/real_tinymoe_expert_axis_layer0_w2.json
+            experiments/moe_expert_v1/real_tinymoe_expert_axis_layer0_w3.json
           if-no-files-found: error
