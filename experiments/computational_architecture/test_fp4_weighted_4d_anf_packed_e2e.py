@@ -35,6 +35,8 @@ def main():
         assert result["tiles_per_axis"]==2
         assert result["nodes"]==1024 and result["iterations"]==2
         assert result["exact_match"] is True
+        assert result["production_coeff_table_anf"] is True
+        assert result["coefficient_table_bytes"] == 120
         assert result["byte_state_and_input_bytes"]==2048
         assert result["bitplane_state_and_input_bytes"]==1024
         for key in ("avx2_byte_ms","pass14_resident_bit_slice_ms",
