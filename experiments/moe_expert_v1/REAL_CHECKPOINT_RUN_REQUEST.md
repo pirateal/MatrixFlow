@@ -15,3 +15,5 @@ does not claim perplexity preservation, model-quality preservation, or speedup.
 Requested run: first real-checkpoint validation pass.
 
 Second pass: balanced axes and rank-6 CP with 40 ALS iterations.
+
+Third pass: compare balanced rank-6 six-axis CP with 4D MCLP on the same real expert weights.
