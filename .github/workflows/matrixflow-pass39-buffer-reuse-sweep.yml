@@ -51,3 +51,61 @@ jobs:
           path: pass39_buffer_reuse_sweep.jsonl
           if-no-files-found: error
           retention-days: 30
+
+
+  pass39-windows-msvc:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Report hosted Windows CPU
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | Format-List
+          Get-ComputerInfo | Select-Object WindowsProductName,WindowsVersion
+
+      - name: Prepare MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Fetch exact benchmark sources without checkout
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "https://raw.githubusercontent.com/pirateal/MatrixFlow/$env:GITHUB_SHA/experiments/computational_architecture"
+          curl.exe -fsSL "$base/fp4_weighted_4d_mesh.cpp" -o fp4_weighted_4d_mesh.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fsSL "$base/fp4_weighted_4d_reuse_buffers.cpp" -o fp4_weighted_4d_reuse_buffers.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path fp4_weighted_4d_mesh.cpp) -or !(Test-Path fp4_weighted_4d_reuse_buffers.cpp)) { throw "Pass39 source fetch failed" }
+
+      - name: Compile Pass39 with MSVC
+        shell: pwsh
+        run: |
+          cl /nologo /O2 /std:c++17 /EHsc fp4_weighted_4d_reuse_buffers.cpp /Fe:fp4_weighted_4d_reuse_buffers.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Pass39 exactness smoke
+        shell: pwsh
+        run: |
+          .\\fp4_weighted_4d_reuse_buffers.exe --smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run native Windows six-size sweep
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item pass39_windows_buffer_reuse_sweep.jsonl -ErrorAction SilentlyContinue
+          foreach ($side in @(8,12,16,20,22,24)) {
+            Write-Host "===== Pass39 Windows/MSVC: $side tiles per axis ====="
+            .\\fp4_weighted_4d_reuse_buffers.exe --tiles $side --iterations 4 --repeats 5 | Tee-Object -FilePath pass39_windows_buffer_reuse_sweep.jsonl -Append
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Upload native Windows measurements
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass39-windows-msvc-sweep
+          path: pass39_windows_buffer_reuse_sweep.jsonl
+          if-no-files-found: error
+          retention-days: 30
