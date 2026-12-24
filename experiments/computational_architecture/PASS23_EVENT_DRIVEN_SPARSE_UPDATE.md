@@ -2,31 +2,36 @@
 
 ## Hypothesis
 
-A lattice does not always need every tile recomputed on every update. If only a small set of input tiles changes, then only those tiles and the dependency frontier around state changes may need recalculation. This is a concrete route toward event-driven execution without a global clock: work is triggered by changed data and dependency propagation.
+A lattice may be able to propagate a localized change through only the affected dependency frontier, rather than recomputing the difference across every tile. This is a concrete route toward event-driven execution: work is triggered by changed data and dependency propagation.
 
 ## Update rule
 
-Let the reference system evolve under input (u), and the changed system under (u'=u+\Delta u) (the implementation uses four-bit XOR perturbations). Both start from the same state.
+Let a reference system evolve under input u, and a perturbed system under input u'. Both start from the same state.
 
 For each synchronous iteration:
-1. Compute the reference next state for every tile.
-2. Recompute the changed candidate only for tiles marked dirty.
-3. Compare candidate and reference tile states.
-4. Mark a tile dirty for the next iteration if its own input changed, its own state differs, or one of its eight neighbouring tile states differs.
+1. Advance the reference/background lattice for every tile.
+2. Recompute the perturbed candidate only for tiles marked dirty, using the candidate's changed neighbourhood and input.
+3. For tiles not marked dirty, reuse the already-computed reference/background next state.
+4. Compare candidate and reference tile states. Mark a tile dirty for the next iteration if its input changed, its own state differs, or one of its eight neighbouring tile states differs.
 
-The dependency rule is conservative: it may recompute tiles whose outputs ultimately remain unchanged, but it must not skip a tile whose next output could differ. Untouched candidate tiles retain their prior values, which equal the reference state by induction when none of their dependencies changed.
+The dependency rule is conservative. It may recalculate tiles whose outputs ultimately remain unchanged, but it must not skip a tile whose next output could differ. The final candidate is compared byte-for-byte against a complete full recomputation using the perturbed input.
 
-The final candidate is compared byte-for-byte against a complete full recomputation using the changed input.
+## Important interpretation
 
-## What this tests
+This is an exact delta-propagation experiment relative to a known background trajectory. The background trajectory is still advanced. The reported sparse work count measures only the additional perturbed-tile calculations; it is not a count of all work required to evolve the complete system, and it is not evidence of a standalone speedup over full recomputation.
 
-- Exactness of dependency-based invalidation.
-- How the dirty frontier expands through a nonlinear weighted 4D recurrence.
-- Logical tile-iterations avoided for localized input changes.
-- Whether a sparse/event-driven execution mode is worthwhile at different change densities.
+This is not asynchronous hardware yet. The reference semantics remain synchronous iterations; the experiment determines which tile updates are needed to propagate a localized difference. A later design can explore asynchronous event scheduling and whether a persistent background trajectory can be shared efficiently.
 
-This is not asynchronous hardware yet. The reference semantics remain synchronous iterations; the experiment determines which tile updates are necessary within each logical iteration. A later hardware design could schedule those updates as events.
+## Results — GitHub Actions CPU reference
 
-## Results
+- Workflow: [Pass 23 validation](https://github.com/actions/runs/51557664692)
+- Exact final-state match against complete recomputation: true.
+- Grid: 12×12×12×12 = 20,736 tiles.
+- Nodes: 1,327,104.
+- Iterations: 8.
+- Changed input tiles: 1.
+- Perturbed candidate tile-iterations: 1,891.
+- Full perturbed tile-iterations: 165,888.
+- Additional perturbed work fraction: 1.1399% (98.8601% fewer additional candidate tile calculations).
 
-Pending GitHub Actions. The default benchmark uses a 12×12×12×12 tile grid, 1,327,104 nodes, eight iterations, and one changed input tile. Reported work is tile-iterations recomputed, not wall-clock speedup. A sparse work count alone does not prove a faster implementation: queue management, dependency tracking, and memory locality must be included in a timed comparison.
+The background trajectory is not included in that percentage. The benchmark does not report a speedup. Queue/dependency overhead, background-state availability, and memory traffic still need a same-process timed comparison before judging practical benefit.
