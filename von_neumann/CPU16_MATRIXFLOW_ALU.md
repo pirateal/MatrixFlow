@@ -29,21 +29,6 @@ The workflow runs Yosys generic statistics before and after techmap lowering. Lo
 No implementation here is clockless. The CPU remains synchronous; these ALUs are combinational datapaths between clocked state elements.
 
 
-## First measured synthesis comparison (Yosys 0.52)
-
-The GitHub Actions workflow ran `proc; flatten; opt; techmap; opt; stat` for all three ALU layouts. Lowered generic results:
-
-| Layout | Description | Generic cells | Wire bits |
-|---|---|---:|---:|
-| 0 | Native arithmetic reference | 205 | 249 |
-| 1 | 4×4 grouped carry lattice | 208 | 317 |
-| 2 | Kogge–Stone-style prefix lattice | 274 | 358 |
-
-The 4×4 candidate is close to the reference in generic cell count (+3 cells), but retains more intermediate wire bits (+68). The full prefix candidate uses 69 more cells than the 4×4 design and 69 more than the reference (+33.7% versus reference). This is consistent with its denser prefix network, but generic wire-bit counts are not routed wire length or capacitance.
-
-These measurements do not establish clock frequency, delay, power, energy, standard-cell area or FPGA resource use. The four-way ALU comparison is now included in the integrated CPU equivalence test, and Brent–Kung has been added to the measured set.
-
-
 ### Four-way comparison after Brent–Kung was added
 
 GitHub Actions run [#189](https://github.com/pirateal/MatrixFlow/actions/runs/51569171019) passed on commit `ecc0a9c6f0eb5d5afbfe69e766f232e8ce4a19bc`. The testbench matched all four ALUs on directed cases and 50,000 deterministic randomized cases; the integrated CPU test also verified all eight register-file/ALU combinations against the same program.
