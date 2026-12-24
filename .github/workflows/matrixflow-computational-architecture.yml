@@ -51,3 +51,9 @@ jobs:
         run: |
           c++ -O3 -std=c++17 experiments/computational_architecture/bitsliced_fp4_engine.cpp -o bitsliced_fp4
           ./bitsliced_fp4 --nodes 1048576 --repeats 7
+      - name: Compile and validate fused FP4 feedback lattice
+        run: python experiments/computational_architecture/test_fused_feedback_lattice.py
+      - name: Benchmark fused FP4 feedback lattice
+        run: |
+          c++ -O3 -std=c++17 experiments/computational_architecture/fused_feedback_lattice.cpp -o fp4_feedback
+          ./fp4_feedback --blocks 16384 --iterations 8 --repeats 7
