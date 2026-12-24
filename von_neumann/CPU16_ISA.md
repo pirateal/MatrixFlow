@@ -1,0 +1,91 @@
+# MatrixFlow 16-bit von Neumann CPU — instruction set
+
+## Machine model
+
+The core is a 16-bit, single-issue, stored-program CPU with an 8-bit word address. Its unified memory contains 256 words × 16 bits. Instruction fetch and data access share one physical memory port through the round-robin arbiter.
+
+The register file contains eight 16-bit registers:
+
+- **R0** is hardwired to zero; writes to it are ignored.
+- **R1–R7** are general-purpose registers.
+- The register file provides two asynchronous read ports and one synchronous write port. `RF_LAYOUT=0` uses conventional word storage; `RF_LAYOUT=1` uses MatrixFlow bit planes.
+
+All immediate and register-indirect data addresses are 8-bit word addresses. Indirect operations use the low eight bits of their base register. LDI zero-extends its 8-bit immediate to 16 bits.
+
+## Instruction formats
+
+Every instruction is one 16-bit word.
+
+| Format | Bits | Meaning |
+|---|---|---|
+| Opcode | [15:12] | Operation code |
+| Destination/source register | [11:9] | `rd` |
+| Register A | [8:6] | `ra` |
+| Register B | [5:3] | `rb` |
+| Reserved | [2:0] | Must be zero for R-type arithmetic instructions |
+| Immediate/address | [7:0] | 8-bit value for LDI, direct memory, JMP or JZ |
+| Indirect reserved | [5:0] | Reserved for LOADR/STORER |
+
+R-type arithmetic encoding is `{opcode, rd, ra, rb, 3'b000}`. Direct memory and LDI encoding is `{opcode, rd, 1'b0, imm8_or_address8}`. Register-indirect encoding is `{opcode, rd, ra, 6'b0}`. JMP/JZ use the low eight bits as an absolute target address.
+
+## Operations
+
+| Opcode | Mnemonic | Operation |
+|---:|---|---|
+| 0 | NOP | No architectural state change; advance to the next instruction. |
+| 1 | LDI | `R[rd] ← zero_extend(imm8)`. |
+| 2 | ADD | `R[rd] ← R[ra] + R[rb]` (16-bit result). |
+| 3 | XOR | `R[rd] ← R[ra] XOR R[rb]`. |
+| 4 | AND | `R[rd] ← R[ra] AND R[rb]`. |
+| 5 | OR | `R[rd] ← R[ra] OR R[rb]`. |
+| 6 | LOAD | `R[rd] ← MEM[address8]`. |
+| 7 | STORE | `MEM[address8] ← R[rd]`. |
+| 8 | JMP | `PC ← target8`. |
+| 9 | JZ | If the zero flag is set, `PC ← target8`; otherwise advance normally. |
+| A | LOADR | `R[rd] ← MEM[R[ra][7:0]]`. |
+| B | STORER | `MEM[R[ra][7:0]] ← R[rd]`. |
+| F | HALT | Enter the halted state. |
+
+The zero flag is updated by LDI, ADD/XOR/AND/OR and LOAD/LOADR. Stores and branches do not modify it. JZ tests the most recent zero-flag value.
+
+### Direct versus register-indirect memory
+
+Direct LOAD/STORE obtains the effective address from instruction bits [7:0]. LOADR/STORER obtains the effective address from the low byte of register `ra`.
+
+For LOADR, the register file's first read port selects `ra`; the returned value supplies the address, and the memory response is written to `rd`.
+
+For STORER, the first read port selects the data-source register `rd`, while the second read port selects the address register `ra`. This permits the 16-bit source value and the 8-bit effective address to be read in parallel. The data request remains asserted until the shared-memory arbiter accepts it.
+
+## Shared-memory protocol and fetch fusion
+
+All four memory opcodes (LOAD, STORE, LOADR, STORER) use the same data-request path. The execution unit holds its operation and register operands while `data_ready` is low. The CPU advances only after the request is accepted.
+
+With `PIPELINED_FETCH=1`, a completed non-memory instruction can fetch its successor through the otherwise-idle shared memory port during the execute cycle. A pending successor fetch suppresses `instruction_valid`, preventing the completed instruction from executing twice. The controller holds the branch target or sequential PC and the current instruction until the fetch is accepted.
+
+A LOAD/STORE/LOADR/STORER transaction occupies the single memory port, so its successor instruction cannot be fetched concurrently. The option defaults to `PIPELINED_FETCH=0` for compatibility; the original fetch-then-execute path remains available.
+
+`MEMORY_WAIT_CYCLES` is an optional deterministic ready/valid delay model used by RTL tests. It defaults to zero and is not a model of a characterized SRAM, DRAM or cache.
+
+## Verification
+
+- Five production ALU layouts are compared against an independent result for directed cases and 50,000 deterministic randomized vectors.
+- The full CPU program covers ADD, XOR, AND, OR, direct LOAD/STORE, taken and not-taken branches, and HALT across the conventional and MatrixFlow register-file layouts and five production ALU layouts.
+- The fetch-fusion workload sweep covers ALU-heavy, taken-branch-heavy, mixed taken/not-taken branch and LOAD/STORE-heavy programs at 0, 1 and 3 configured memory wait cycles.
+- A deterministic 40-instruction mixed program compares baseline and four fused variants, including all registers, the zero flag, PC and all 256 memory words.
+- A dedicated indirect-memory program stores and reloads through two register-held addresses. It runs the baseline and four fused CPU configurations at 0, 1 and 3 wait cycles and checks all architectural results and all memory words.
+
+GitHub Actions run [#280](https://github.com/pirateal/MatrixFlow/actions/runs/51595419498) passed the complete RTL and CPU-reference workflow, including the new LOADR/STORER tests.
+
+Indirect test cycle counts:
+
+| Memory wait | Baseline | Fused |
+|---:|---:|---:|
+| 0 | 22 | 16 |
+| 1 | 37 | 31 |
+| 3 | 67 | 61 |
+
+The six-cycle difference is the six register-only instructions in that seven-instruction program. The two indirect memory instructions still serialize with instruction fetch on the single shared port.
+
+## Current scope
+
+This is a deliberately small 16-bit CPU ISA. It currently has no multiply/divide, stack pointer, call/return, interrupts, privilege modes, exceptions, byte enables or memory-mapped I/O specification. Those should be added as separate, verified architectural features rather than inferred from the current opcodes.
