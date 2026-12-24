@@ -295,3 +295,39 @@ Nested CALL/RET also passed at 0/1/3 configured wait cycles (20→16, 35→31, a
 ## Next controller timing experiment: successor-address selection
 
 The remaining mapped delay premium is being investigated in the address-selection path. The current controller selects among the held PC, branch target and incremented PC, and the shared-port arbiter then selects between the fetch and data addresses. A separate one-hot/masked address-selection layout will be compared against the existing nested mux layout under the same exclusive-request arbiter, memory-ready model, Nangate45 library and IO constraints. It will remain optional until it passes the branch/back-pressure and full-CPU tests and shows a repeatable improvement.
+
+
+## Fetch-address selection layouts and execute-done gating — runs #341, #347 and #348
+
+The fetch-address selector is now parameterized as `FETCH_ADDRESS_LAYOUT`:
+
+- Layout 0: nested mux selection between the held PC, branch target and incremented PC.
+- Layout 1: one-hot masked-OR selection of those same three sources.
+
+Both layouts passed the dedicated two-cycle branch-target fetch-stall test and the full CPU differential test. The MatrixFlow register-file/hybrid-ALU variant used the one-hot fetch selector; the other fused variants retained the nested selector.
+
+With the CPU-specific exclusive arbiter and the completion-gated request path, the repeated Nangate45 mappings from run [#348](https://github.com/pirateal/MatrixFlow/actions/runs/51609195250) were:
+
+| Fetch selector | Fusion | Area | ABC delay |
+|---|---:|---:|---:|
+| Nested mux (0) | Off | 277.704 | 304.02 ps |
+| Nested mux (0) | On | 289.674 | 366.68 ps |
+| One-hot masked OR (1) | Off | 275.842 | 302.42 ps |
+| One-hot masked OR (1) | On | 289.674 | 365.79 ps |
+
+All four configurations were mapped twice with exact repeats. With fusion enabled, the one-hot selector has the same mapped area and improves estimated delay by only 0.89 ps (about 0.24%). With fusion disabled, it is 0.67% smaller and 0.53% faster. This is a small result, not a major architectural win. The nested-mux implementation therefore remains the default; one-hot remains an independently selectable option for further combinations.
+
+Run #348 passed the complete CPU-reference and RTL-simulation jobs. In addition to the earlier CPU suite, its expanded CI step compiled and executed the 40-instruction random differential program, register-indirect LOADR/STORER test and unified-memory self-modifying-code test at 0, 1 and 3 memory-wait cycles. It also ran the controller test for both fetch-address selectors and checked the held target during a stalled fetch.
+
+A separate **no-`execute_done`-gate experiment** was also evaluated in run [#347](https://github.com/pirateal/MatrixFlow/actions/runs/51609051094). The fused-fetch request was asserted from `STATE_EXECUTE && !data_valid && !execute_halt`, relying on the current execution unit's property that all non-memory operations complete in the same execute cycle. The full CPU functional suite passed, including random, indirect, self-modifying, branch, stack and wait-state tests. However, the repeated mapping was worse:
+
+| Fetch selector | Fusion | Area | ABC delay |
+|---|---:|---:|---:|
+| Nested mux (0) | Off | 277.704 | 304.02 ps |
+| Nested mux (0) | On, no execute-done gate | 282.492 | 463.44 ps |
+| One-hot masked OR (1) | Off | 275.842 | 302.42 ps |
+| One-hot masked OR (1) | On, no execute-done gate | 288.876 | 376.72 ps |
+
+Removing the gate saves some mapped area, but increases the estimated delay substantially (nested: 366.68 to 463.44 ps; one-hot: 365.79 to 376.72 ps). The active controller has therefore restored `execute_done` gating. The early-fetch variant is not promoted.
+
+The default CPU parameter remains `FETCH_ADDRESS_LAYOUT=0`. Both fetch-address layouts remain available for controlled comparison. The current validated CPU controller also retains the execute-completion gate so a future multi-cycle non-memory instruction cannot launch a successor fetch before it has completed.
