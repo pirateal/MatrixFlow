@@ -119,3 +119,9 @@ jobs:
         run: |
           c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_three_way_benchmark.cpp -o fp4_three_way_benchmark
           ./fp4_three_way_benchmark --tiles 12 --iterations 8 --repeats 9
+      - name: Compile and validate 4D Morton cache layout
+        run: python experiments/computational_architecture/test_fp4_morton_layout.py
+      - name: Benchmark 4D Morton cache layout
+        run: |
+          c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_morton_layout.cpp -o fp4_morton_layout
+          ./fp4_morton_layout --tiles 12 --iterations 8 --repeats 9
