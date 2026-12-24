@@ -40,3 +40,14 @@ See:
 ## Engineering rule
 
 Never call a representation “faster”, “clockless”, “lossless” or “lower power” without a reproducible measurement and a clearly defined comparison. Keep conventional behaviour as the correctness oracle throughout.
+
+## Register-file experiment
+
+The next datapath component is an 8 x 8-bit register file with two asynchronous read ports, one synchronous write port, synchronous reset, and a hardwired-zero register. The conventional word-oriented implementation is compared against a transposed MatrixFlow bit-plane implementation.
+
+- Design and semantics: [REGISTER_FILE.md](REGISTER_FILE.md)
+- Python golden and bit-plane models: [reference/register_file.py](reference/register_file.py)
+- RTL implementations: [rtl/conventional_regfile8x8.v](rtl/conventional_regfile8x8.v) and [rtl/matrixflow_regfile8x8.v](rtl/matrixflow_regfile8x8.v)
+- Equivalence testbench: [rtl/tb_matrixflow_regfile8x8.v](rtl/tb_matrixflow_regfile8x8.v)
+
+The comparison deliberately keeps the state capacity equal (56 writable bits). The question is whether the transposed layout changes muxing, fan-out, or routing after synthesis.
