@@ -11,15 +11,21 @@ module von_neumann_cpu16_alu #(
     output wire [15:0] result,
     output wire carry_out
 );
+    // Shared one-hot opcode decode; each layout uses the same output selection form.
+    wire select_add = (opcode == 4'h2);
+    wire select_xor = (opcode == 4'h3);
+    wire select_and = (opcode == 4'h4);
+    wire select_or  = (opcode == 4'h5);
+
     generate
         if (ALU_LAYOUT == 0) begin : reference_alu
             wire [16:0] add_result = {1'b0, operand_a} + {1'b0, operand_b};
             assign result =
-                (opcode == 4'h2) ? add_result[15:0] :
-                (opcode == 4'h3) ? (operand_a ^ operand_b) :
-                (opcode == 4'h4) ? (operand_a & operand_b) :
-                (opcode == 4'h5) ? (operand_a | operand_b) : 16'h0000;
-            assign carry_out = (opcode == 4'h2) && add_result[16];
+                ({16{select_add}} & add_result[15:0]) |
+                ({16{select_xor}} & (operand_a ^ operand_b)) |
+                ({16{select_and}} & (operand_a & operand_b)) |
+                ({16{select_or}}  & (operand_a | operand_b));
+            assign carry_out = select_add & add_result[16];
         end else if (ALU_LAYOUT == 1) begin : matrixflow_4x4_lattice
             wire [15:0] p = operand_a ^ operand_b;
             wire [15:0] g = operand_a & operand_b;
@@ -78,11 +84,11 @@ module von_neumann_cpu16_alu #(
             end
 
             assign result =
-                (opcode == 4'h2) ? lattice_sum :
-                (opcode == 4'h3) ? p :
-                (opcode == 4'h4) ? g :
-                (opcode == 4'h5) ? (operand_a | operand_b) : 16'h0000;
-            assign carry_out = (opcode == 4'h2) && group_carry[4];
+                ({16{select_add}} & lattice_sum) |
+                ({16{select_xor}} & p) |
+                ({16{select_and}} & g) |
+                ({16{select_or}}  & (operand_a | operand_b));
+            assign carry_out = select_add & group_carry[4];
         end else if (ALU_LAYOUT == 2) begin : matrixflow_prefix16
             wire [15:0] p0 = operand_a ^ operand_b;
             wire [15:0] g0 = operand_a & operand_b;
@@ -120,11 +126,11 @@ module von_neumann_cpu16_alu #(
                 assign prefix_sum[bit_pos] = p0[bit_pos] ^ g4[bit_pos-1];
             end
             assign result =
-                (opcode == 4'h2) ? prefix_sum :
-                (opcode == 4'h3) ? p0 :
-                (opcode == 4'h4) ? g0 :
-                (opcode == 4'h5) ? (operand_a | operand_b) : 16'h0000;
-            assign carry_out = (opcode == 4'h2) && g4[15];
+                ({16{select_add}} & prefix_sum) |
+                ({16{select_xor}} & p0) |
+                ({16{select_and}} & g0) |
+                ({16{select_or}}  & (operand_a | operand_b));
+            assign carry_out = select_add & g4[15];
         end else begin : matrixflow_brent_kung16
             wire [15:0] prefix_sum;
             wire prefix_carry;
@@ -133,11 +139,11 @@ module von_neumann_cpu16_alu #(
                 .sum(prefix_sum), .carry_out(prefix_carry)
             );
             assign result =
-                (opcode == 4'h2) ? prefix_sum :
-                (opcode == 4'h3) ? (operand_a ^ operand_b) :
-                (opcode == 4'h4) ? (operand_a & operand_b) :
-                (opcode == 4'h5) ? (operand_a | operand_b) : 16'h0000;
-            assign carry_out = (opcode == 4'h2) && prefix_carry;
+                ({16{select_add}} & prefix_sum) |
+                ({16{select_xor}} & (operand_a ^ operand_b)) |
+                ({16{select_and}} & (operand_a & operand_b)) |
+                ({16{select_or}}  & (operand_a | operand_b));
+            assign carry_out = select_add & prefix_carry;
         end
     endgenerate
 endmodule
