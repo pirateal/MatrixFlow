@@ -233,36 +233,38 @@ jobs:
           yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 2 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
           yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 3 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
           yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 4 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
-      - name: Compare nested and one-hot fetch address mappings
+      - name: Compare nested and masked-OR fetch and arbiter address mappings
         run: |
           set -euo pipefail
           cat > /tmp/mf-lib/CONTROLLER.constr <<'EOF'
           set_driving_cell INV_X1
           set_load 1.0
           EOF
-          for address_layout in 0 1; do
-            for fusion in 0 1; do
-              for repeat in 1 2; do
-                area_log="/tmp/controller_address_${address_layout}_fusion_${fusion}_area_${repeat}.log"
-                timing_log="/tmp/controller_address_${address_layout}_fusion_${fusion}_timing_${repeat}.log"
-                yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v; chparam -set EXCLUSIVE_REQUESTS 1 von_neumann_memory_arbiter; chparam -set PIPELINED_FETCH ${fusion} -set FETCH_ADDRESS_LAYOUT ${address_layout} von_neumann_cpu_bus_controller; hierarchy -top von_neumann_cpu_bus_controller; proc; flatten; opt; techmap; opt; dfflibmap -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${area_log}"
-                area=$(grep "Chip area for module" "${area_log}" | tail -1 | awk '{print $NF}')
-                yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v; chparam -set EXCLUSIVE_REQUESTS 1 von_neumann_memory_arbiter; chparam -set PIPELINED_FETCH ${fusion} -set FETCH_ADDRESS_LAYOUT ${address_layout} von_neumann_cpu_bus_controller; hierarchy -top von_neumann_cpu_bus_controller; proc; flatten; opt; techmap; opt; dfflibmap -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -constr /tmp/mf-lib/CONTROLLER.constr -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${timing_log}"
-                delay=$(grep 'WireLoad = "none"' "${timing_log}" | tail -1 | sed -E 's/.*Delay = *([0-9.]+) ps.*/\1/')
-                test -n "${area}"
-                test -n "${delay}"
-                echo "CONTROLLER address_layout=${address_layout} fusion=${fusion} repeat=${repeat} area=${area} delay_ps=${delay}"
-                if [ "${repeat}" = "1" ]; then
-                  first_area="${area}"
-                  first_delay="${delay}"
-                else
-                  test "${area}" = "${first_area}"
-                  test "${delay}" = "${first_delay}"
-                fi
+          for fetch_layout in 0 1; do
+            for arbiter_layout in 0 1; do
+              for fusion in 0 1; do
+                for repeat in 1 2; do
+                  area_log="/tmp/controller_fetch_${fetch_layout}_arbiter_${arbiter_layout}_fusion_${fusion}_area_${repeat}.log"
+                  timing_log="/tmp/controller_fetch_${fetch_layout}_arbiter_${arbiter_layout}_fusion_${fusion}_timing_${repeat}.log"
+                  yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v; chparam -set EXCLUSIVE_REQUESTS 1 -set ADDRESS_LAYOUT ${arbiter_layout} von_neumann_memory_arbiter; chparam -set PIPELINED_FETCH ${fusion} -set FETCH_ADDRESS_LAYOUT ${fetch_layout} -set ARBITER_ADDRESS_LAYOUT ${arbiter_layout} von_neumann_cpu_bus_controller; hierarchy -top von_neumann_cpu_bus_controller; proc; flatten; opt; techmap; opt; dfflibmap -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${area_log}"
+                  area=$(grep "Chip area for module" "${area_log}" | tail -1 | awk '{print $NF}')
+                  yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v; chparam -set EXCLUSIVE_REQUESTS 1 -set ADDRESS_LAYOUT ${arbiter_layout} von_neumann_memory_arbiter; chparam -set PIPELINED_FETCH ${fusion} -set FETCH_ADDRESS_LAYOUT ${fetch_layout} -set ARBITER_ADDRESS_LAYOUT ${arbiter_layout} von_neumann_cpu_bus_controller; hierarchy -top von_neumann_cpu_bus_controller; proc; flatten; opt; techmap; opt; dfflibmap -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -constr /tmp/mf-lib/CONTROLLER.constr -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${timing_log}"
+                  delay=$(grep 'WireLoad = "none"' "${timing_log}" | tail -1 | sed -E 's/.*Delay = *([0-9.]+) ps.*/\1/')
+                  test -n "${area}"
+                  test -n "${delay}"
+                  echo "CONTROLLER fetch_layout=${fetch_layout} arbiter_layout=${arbiter_layout} fusion=${fusion} repeat=${repeat} area=${area} delay_ps=${delay}"
+                  if [ "${repeat}" = "1" ]; then
+                    first_area="${area}"
+                    first_delay="${delay}"
+                  else
+                    test "${area}" = "${first_area}"
+                    test "${delay}" = "${first_delay}"
+                  fi
+                done
               done
             done
           done
-          echo "PASS: all four address-layout/fusion controller mappings repeat exactly"
+          echo "PASS: all eight address-layout/fusion controller mappings repeat exactly"
       - name: Verify eleven carry networks x two ALU selectors
         run: |
           iverilog -g2012 -Wall -s tb_von_neumann_cpu16_alu_select_compare -o /tmp/mf_cpu16_selector_tb \
@@ -369,19 +371,22 @@ jobs:
             von_neumann/rtl/tb_von_neumann_cpu_bus_controller.v
           vvp /tmp/mf_vn_controller_tb
           yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v; hierarchy -top von_neumann_cpu_bus_controller; proc; flatten; opt; stat"
-      - name: Verify both fetch address layouts under back-pressure
+      - name: Verify all fetch and arbiter address layouts under back-pressure
         run: |
           set -euo pipefail
-          for address_layout in 0 1; do
-            iverilog -g2012 -Wall \
-              -Ptb_von_neumann_cpu_bus_controller_fetch_fusion.FETCH_ADDRESS_LAYOUT=${address_layout} \
-              -s tb_von_neumann_cpu_bus_controller_fetch_fusion \
-              -o /tmp/mf_vn_controller_fused_${address_layout}_tb \
-              von_neumann/rtl/von_neumann_shared_memory256x16.v \
-              von_neumann/rtl/von_neumann_memory_arbiter.v \
-              von_neumann/rtl/von_neumann_cpu_bus_controller.v \
-              von_neumann/rtl/tb_von_neumann_cpu_bus_controller_fetch_fusion.v
-            vvp /tmp/mf_vn_controller_fused_${address_layout}_tb
+          for fetch_layout in 0 1; do
+            for arbiter_layout in 0 1; do
+              iverilog -g2012 -Wall \
+                -Ptb_von_neumann_cpu_bus_controller_fetch_fusion.FETCH_ADDRESS_LAYOUT=${fetch_layout} \
+                -Ptb_von_neumann_cpu_bus_controller_fetch_fusion.ARBITER_ADDRESS_LAYOUT=${arbiter_layout} \
+                -s tb_von_neumann_cpu_bus_controller_fetch_fusion \
+                -o /tmp/mf_vn_controller_fused_${fetch_layout}_${arbiter_layout}_tb \
+                von_neumann/rtl/von_neumann_shared_memory256x16.v \
+                von_neumann/rtl/von_neumann_memory_arbiter.v \
+                von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+                von_neumann/rtl/tb_von_neumann_cpu_bus_controller_fetch_fusion.v
+              vvp /tmp/mf_vn_controller_fused_${fetch_layout}_${arbiter_layout}_tb
+            done
           done
       - name: Compare fused-fetch CPU against baseline single-port CPU
         run: |
