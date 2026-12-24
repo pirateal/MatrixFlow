@@ -8,7 +8,7 @@ import numpy as np
 from safetensors import safe_open
 from six_axis_braid import SixAxisCPWeights
 
-KEY_RE = re.compile(r"(?:^|\.)layers\.(\\d+)\.block_sparse_moe\.experts\.(\\d+)\.(w1|w2|w3)\.weight$")
+KEY_RE = re.compile(r"(?:^|\.)layers\.(\d+)\.block_sparse_moe\.experts\.(\d+)\.(w1|w2|w3)\.weight$")
 
 def balanced_three_factors(n: int) -> tuple[int,int,int]:
     if n < 1: raise ValueError("dimension must be positive")
