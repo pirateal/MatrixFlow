@@ -11,3 +11,5 @@ two real expert tensors for each of the three Mixtral-style projections
 This is a weight-structure experiment only. Its current activation inputs are
 seeded Gaussian probes, not hidden states captured from model inference. It
 does not claim perplexity preservation, model-quality preservation, or speedup.
+
+Requested run: first real-checkpoint validation pass.
