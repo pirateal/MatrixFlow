@@ -1,4 +1,5 @@
 name: MatrixFlow Von Neumann CPU and RTL verification
+# Re-run characterized-library mapping after correcting shell continuations.
 
 on:
   push:
