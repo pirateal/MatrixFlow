@@ -54,7 +54,7 @@ def lookahead_add4(a: int, b: int, carry_in: int = 0) -> CarryGroup:
     value = 0
     for i in range(4):
         value |= (p[i] ^ (cin if i == 0 else carries[i - 1])) << i
-    return CarryGroup(int(all(p)), int(c4 if cin == 0 else (c4)), value, c4)
+    return CarryGroup(int(all(p)), _group_generate(a, b), value, c4)
 
 
 def add8_two_groups(a: int, b: int, carry_in: int = 0) -> tuple[int, int]:
