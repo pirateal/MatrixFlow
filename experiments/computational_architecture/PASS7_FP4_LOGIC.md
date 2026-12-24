@@ -53,6 +53,24 @@ The implementation has now been revised:
 
 The optimized implementation is queued for a fresh benchmark. Do not treat the initial timings as the performance of the revised kernel.
 
+## Optimised packed-kernel result
+
+After replacing per-nibble bitwise work with direct packed-byte operations and using lookup tables for GF16/S-box logic, the 1,048,576-node GitHub CPU benchmark passed exact comparisons:
+
+| Operator | Byte reference (ms) | Optimised packed (ms) | Measured ratio |
+|---|---:|---:|---:|
+| XOR | 0.779 | 0.283 | 2.75× |
+| AND | 0.765 | 0.278 | 2.75× |
+| Z16 add | 0.760 | 0.449 | 1.69× |
+| GF16 multiply | 2.231 | 1.158 | 1.93× |
+| GF16 inverse-affine S-box | 19.821 | 0.841 | 23.56× |
+
+The packed buffer was 524,288 bytes versus 1,048,576 bytes for the byte-per-node reference: exactly 2× smaller. The large S-box ratio is primarily a comparison between an intentionally simple arithmetic inverse-search reference and a precomputed lookup table; it must not be presented as a pure FP4 bit-packing speedup.
+
+Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/51548736660
+
+These are single-runner median timings for this implementation, not portable guarantees. They demonstrate that packed FP4 can be faster when operations are performed directly on packed lanes or through appropriate tables. The result motivates the next stage: bit-sliced/SWAR logic, multi-operation fusion, and cache-resident lattice updates.
+
 ## Next design step
 
 Implement a bit-sliced representation with four bit planes (one plane per symbol bit). XOR/AND and selected Boolean networks can then operate on 64 or 256 symbols per machine instruction, without extracting each nibble. Keep arithmetic modulo 16 and GF(16) as separate functions, and compare all results against this scalar oracle.
