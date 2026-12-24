@@ -463,3 +463,21 @@ payload (about 24.9% relative error reduction). The 20-case sweep exposes the
 storage/error trade-off across rank, block size and residual budget. These are
 synthetic CPU results; activation distribution shift, real expert weights and
 CUDA remain unvalidated.
+
+
+## Multi-profile activation calibration under distribution shift
+
+A follow-up stress test checks whether activation-aware residual selection overfits
+one calibration distribution. It compares single-profile calibration, calibration
+using concatenated samples from two opposing channel-energy profiles, and
+weight-magnitude selection. Run:
+
+    OPENBLAS_NUM_THREADS=1 python benchmark_activation_distribution_shift.py
+    OPENBLAS_NUM_THREADS=1 python -m unittest -v test_activation_distribution_shift.py
+
+See ACTIVATION_DISTRIBUTION_SHIFT_REPORT.md and
+activation_distribution_shift.json. In the synthetic reversed-profile test,
+multi-profile calibration reduces projection error from 6.84% to 4.13% versus
+single-profile activation selection, while slightly sacrificing matched-profile
+accuracy. This motivates robust multi-profile or worst-case calibration rather
+than tuning residuals to one activation batch.
