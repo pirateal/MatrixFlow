@@ -45,5 +45,13 @@
     "w2",
     "w3"
   ],
-  "mclp_next_step": "Sweep MCLP tile sizes/ranks and compare 5D shared-expert bases across all eight experts."
+  "mclp_next_step": "Sweep MCLP tile sizes/ranks and compare 5D shared-expert bases across all eight experts.",
+  "expert_axis_initial_run_id": 51538064852,
+  "expert_axis_initial_result": "Rank 1-6 expert-axis weight reconstruction retains high error (about 85% down to 34%); rank 7 is near exact but offers essentially no storage reduction.",
+  "activation_router_trace_run_id": 51538903981,
+  "activation_router_trace_tokens": 165,
+  "activation_router_trace_prompts": 12,
+  "activation_router_distribution": "For this small prompt probe, expert 7 was first choice for all 165 tokens; mean router weights by top-k slot were 0.973 and 0.027.",
+  "activation_conditioned_ead_result": "On captured layer-0 activations/routes, rank-2 EAD routed output error was 2.14% for w1 and 3.96% for w3 despite approximately 77% weight-space error. This is an in-sample probe only; held-out prompt and fair grouped-GEMM timing validation is queued.",
+  "activation_conditioned_report": "REAL_TINYMOE_EAD_ACTIVATION_RESULTS_2026-12-24.md"
 }
