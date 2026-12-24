@@ -35,6 +35,20 @@ def factor_expert_axis(bank: torch.Tensor, rank: int):
     reconstructed = mean16.float().unsqueeze(0) + coeff16.float() @ basis16.float()
     return reconstructed.reshape_as(bank), mean16, coeff16, basis16
 
+def expert_axis_routed_forward(inputs, expert_indices, routing_weights, mean16, coefficients16, basis16, out_features, in_features):
+    """Apply expert-axis factors directly without reconstructing expert matrices."""
+    mean = mean16.float().reshape(out_features, in_features)
+    base = inputs @ mean.T
+    if coefficients16.shape[1] == 0:
+        per_expert = base.unsqueeze(1).expand(-1, expert_indices.shape[1], -1)
+    else:
+        basis = basis16.float().reshape(coefficients16.shape[1], out_features, in_features)
+        latent = torch.einsum("bi,roi->bro", inputs, basis)
+        selected_coefficients = coefficients16.float()[expert_indices]
+        per_expert = base.unsqueeze(1) + torch.einsum("bkr,bro->bko", selected_coefficients, latent)
+    return (per_expert * routing_weights.unsqueeze(-1)).sum(dim=1)
+
+
 def run(args):
     entries = discover_expert_keys(args.checkpoint)
     selected = sorted([e for e in entries if e["layer"] == args.layer and e["projection"] == args.projection], key=lambda e:e["expert"])[:args.max_experts]
