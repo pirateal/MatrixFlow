@@ -24,8 +24,8 @@ module tb_von_neumann_cpu16;
             conventional_cpu.memory.mem[i] = 16'h0000;
             matrixflow_cpu.memory.mem[i] = 16'h0000;
         end
-        // LDI R1,25; LDI R2,17; ADD R3,R1,R2; STORE R3,[0A];
-        // LDI R3,00; LOAD R4,[0A]; XOR R5,R4,R2; XOR R6,R4,R4;
+        // LDI R1,25; LDI R2,17; ADD R3,R1,R2; STORE R3,[80];
+        // LDI R3,00; LOAD R4,[80]; XOR R5,R4,R2; XOR R6,R4,R4;
         // JZ 10; skipped LDI R7,EE; HALT.
         conventional_cpu.memory.mem[0]  = 16'h1225;
         conventional_cpu.memory.mem[1]  = 16'h1417;
