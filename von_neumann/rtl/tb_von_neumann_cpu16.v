@@ -69,20 +69,24 @@ module tb_von_neumann_cpu16;
             cpu_plane_hybrid.memory.mem[i] = 16'h0000;
         end
         // LDI R1,25; LDI R2,17; ADD R3,R1,R2; STORE R3,[80];
-        // LDI R7,00; LOAD R4,[80]; XOR R5,R4,R2; XOR R6,R4,R4;
-        // JZ 10; skipped LDI R7,EE; HALT.
+        // LOAD R4,[80]; XOR R5,R4,R2; AND R6,R1,R2; STORE R6,[81];
+        // OR R7,R1,R2; STORE R7,[82]; XOR R7,R4,R4; JZ 13;
+        // skipped LDI R7,EE; HALT.
         cpu_reference.memory.mem[0]  = 16'h1225;
         cpu_reference.memory.mem[1]  = 16'h1417;
         cpu_reference.memory.mem[2]  = 16'h2650;
         cpu_reference.memory.mem[3]  = 16'h7680;
-        cpu_reference.memory.mem[4]  = 16'h1E00;
-        cpu_reference.memory.mem[5]  = 16'h6880;
-        cpu_reference.memory.mem[6]  = 16'h3B10;
-        cpu_reference.memory.mem[7]  = 16'h3D20;
-        cpu_reference.memory.mem[8]  = 16'h900A;
-        cpu_reference.memory.mem[9]  = 16'h1EEE;
-        cpu_reference.memory.mem[10] = 16'hF000;
-        for (i = 0; i <= 10; i = i + 1) begin
+        cpu_reference.memory.mem[4]  = 16'h6880;
+        cpu_reference.memory.mem[5]  = 16'h3B10;
+        cpu_reference.memory.mem[6]  = 16'h4C50;
+        cpu_reference.memory.mem[7]  = 16'h7C81;
+        cpu_reference.memory.mem[8]  = 16'h5E50;
+        cpu_reference.memory.mem[9]  = 16'h7E82;
+        cpu_reference.memory.mem[10] = 16'h3F20;
+        cpu_reference.memory.mem[11] = 16'h900D;
+        cpu_reference.memory.mem[12] = 16'h1EEE;
+        cpu_reference.memory.mem[13] = 16'hF000;
+        for (i = 0; i <= 13; i = i + 1) begin
             cpu_plane_rf.memory.mem[i] = cpu_reference.memory.mem[i];
             cpu_lattice_alu.memory.mem[i] = cpu_reference.memory.mem[i];
             cpu_combined.memory.mem[i] = cpu_reference.memory.mem[i];
@@ -112,14 +116,14 @@ module tb_von_neumann_cpu16;
                 $fatal(1, "CPU layout mismatch at cycle %0d", cycles);
         end
         if (!h0 || !h1 || !h2 || !h3 || !h4 || !h5 || !h6 || !h7 || !h8 || !h9) $fatal(1, "CPU configurations failed to halt");
-        if (pc0 !== 8'd10) $fatal(1, "unexpected halt PC %0d", pc0);
+        if (pc0 !== 8'd13) $fatal(1, "unexpected halt PC %0d", pc0);
         if (r0[31:16] !== 16'h0025) $fatal(1, "R1 incorrect: %h", r0[31:16]);
         if (r0[47:32] !== 16'h0017) $fatal(1, "R2 incorrect: %h", r0[47:32]);
         if (r0[63:48] !== 16'h003C) $fatal(1, "R3 incorrect: %h", r0[63:48]);
         if (r0[79:64] !== 16'h003C) $fatal(1, "R4 LOAD incorrect: %h", r0[79:64]);
         if (r0[95:80] !== 16'h002B) $fatal(1, "R5 XOR incorrect: %h", r0[95:80]);
-        if (r0[111:96] !== 16'h0000) $fatal(1, "R6 zero-result incorrect: %h", r0[111:96]);
-        if (r0[127:112] !== 16'h0000) $fatal(1, "taken JZ failed to skip LDI R7");
+        if (r0[111:96] !== 16'h0005) $fatal(1, "R6 AND result incorrect: %h", r0[111:96]);
+        if (r0[127:112] !== 16'h0000) $fatal(1, "taken JZ failed to leave R7 cleared");
         if (cpu_reference.memory.mem[8'h80] !== 16'h003C ||
             cpu_plane_rf.memory.mem[8'h80] !== 16'h003C ||
             cpu_lattice_alu.memory.mem[8'h80] !== 16'h003C ||
@@ -130,9 +134,31 @@ module tb_von_neumann_cpu16;
             cpu_plane_brent_kung.memory.mem[8'h80] !== 16'h003C ||
             cpu_hybrid_alu.memory.mem[8'h80] !== 16'h003C ||
             cpu_plane_hybrid.memory.mem[8'h80] !== 16'h003C)
-            $fatal(1, "shared data memory did not retain STORE result");
+            $fatal(1, "shared data memory did not retain ADD/STORE result");
+        if (cpu_reference.memory.mem[8'h81] !== 16'h0005 ||
+            cpu_plane_rf.memory.mem[8'h81] !== 16'h0005 ||
+            cpu_lattice_alu.memory.mem[8'h81] !== 16'h0005 ||
+            cpu_combined.memory.mem[8'h81] !== 16'h0005 ||
+            cpu_prefix_alu.memory.mem[8'h81] !== 16'h0005 ||
+            cpu_plane_prefix.memory.mem[8'h81] !== 16'h0005 ||
+            cpu_brent_kung.memory.mem[8'h81] !== 16'h0005 ||
+            cpu_plane_brent_kung.memory.mem[8'h81] !== 16'h0005 ||
+            cpu_hybrid_alu.memory.mem[8'h81] !== 16'h0005 ||
+            cpu_plane_hybrid.memory.mem[8'h81] !== 16'h0005)
+            $fatal(1, "shared data memory did not retain AND/STORE result");
+        if (cpu_reference.memory.mem[8'h82] !== 16'h0037 ||
+            cpu_plane_rf.memory.mem[8'h82] !== 16'h0037 ||
+            cpu_lattice_alu.memory.mem[8'h82] !== 16'h0037 ||
+            cpu_combined.memory.mem[8'h82] !== 16'h0037 ||
+            cpu_prefix_alu.memory.mem[8'h82] !== 16'h0037 ||
+            cpu_plane_prefix.memory.mem[8'h82] !== 16'h0037 ||
+            cpu_brent_kung.memory.mem[8'h82] !== 16'h0037 ||
+            cpu_plane_brent_kung.memory.mem[8'h82] !== 16'h0037 ||
+            cpu_hybrid_alu.memory.mem[8'h82] !== 16'h0037 ||
+            cpu_plane_hybrid.memory.mem[8'h82] !== 16'h0037)
+            $fatal(1, "shared data memory did not retain OR/STORE result");
         if (z0 !== 1'b1) $fatal(1, "zero flag should remain set after XOR R4,R4");
-        $display("PASS: ten register-file/ALU layout combinations execute identical shared-memory program in %0d cycles", cycles);
+        $display("PASS: ten CPU configurations execute ADD/XOR/AND/OR, LOAD/STORE and branch program in %0d cycles", cycles);
         $finish;
     end
 endmodule
