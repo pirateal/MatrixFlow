@@ -121,6 +121,14 @@ jobs:
             von_neumann/rtl/conventional_regfile8x8.v \
             von_neumann/rtl/tb_matrixflow_regfile8x8.v
           vvp /tmp/mf_regfile_tb
+      - name: Verify four-bank memory bus layouts
+        run: |
+          iverilog -g2012 -Wall -s tb_banked_memory_bus4x16x8 -o /tmp/mf_banked_bus_tb \
+            von_neumann/rtl/conventional_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_banked_memory4x16x8.v \
+            von_neumann/rtl/tb_banked_memory_bus4x16x8.v
+          vvp /tmp/mf_banked_bus_tb
       - name: Generic synthesis comparison
         run: |
           yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_ripple_adder8; proc; flatten; opt; stat"
