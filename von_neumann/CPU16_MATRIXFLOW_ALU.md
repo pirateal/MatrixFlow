@@ -273,3 +273,19 @@ The reason to keep Layout 7 is its carry topology, not its area result: eight la
 **Native-reference repeatability:** the workflow repeated each native selector mapping twice in the same job. Priority-mux results were 160.398 and 160.398; masked-OR results were 138.586 and 138.586. The within-run repeatability check passed. The native values nevertheless differ from run #226 (171.836 and 137.256), while the six shared non-native topologies reproduce the same area values. The source of that cross-run native variation is not established; comparisons should use the native reference from the same run, not mix baseline values across different commits/runs.
 
 The area values are sums of Nangate45 Liberty cell-area attributes produced by Yosys 0.52 / ABC using the pinned library and common `-D 1000` mapping target. This is not physical placement/routing, a clock-period measurement, signoff STA, power, or silicon evidence. The production CPU ALU remains unchanged.
+
+
+## Constrained ABC timing-estimate pass
+
+The workflow now adds a separate timing-oriented mapping pass for every carry-network/selector combination. The pass supplies the same two-line ABC constraint model to each candidate:
+
+```text
+set_driving_cell INV_X1
+set_load 1.0
+```
+
+This models every primary input as driven by the Nangate45 `INV_X1` cell and applies a 1.0 fF load to each primary output. Yosys invokes ABC with the pinned Liberty file, this constraint file, and the common `-D 1000` ps mapping target. With `-constr`, the ABC flow performs timing-aware buffering/sizing and runs `stime -p`; the timing output is a Liberty-based estimate for the mapped logic under the declared IO model.
+
+This pass is deliberately separate from the existing area-only sweep: its buffering and cell sizing can change mapped area. The reported delay must be labelled a **pre-layout ABC timing estimate**, not a measured clock period, routed path delay, or signoff timing result. No net parasitics, placement, routing, clock tree, setup/hold checks, or full SDC constraints are present. The driver/load assumptions are fixed benchmark inputs, not claims about a particular fabricated system.
+
+Yosys command reference: [ABC technology mapping and timing constraints](https://yosyshq.readthedocs.io/projects/yosys/en/stable/cmd/index_passes_techmap.html).
