@@ -1,0 +1,50 @@
+// Integrated 16-bit stored-program CPU: controller + execution unit + one shared memory.
+module von_neumann_cpu16 (
+    input wire clk, input wire reset,
+    output wire [7:0] debug_pc, output wire debug_halted,
+    output wire [127:0] debug_registers, output wire debug_zero_flag
+);
+    wire [15:0] instruction;
+    wire instruction_valid;
+    wire execute_done, execute_branch, execute_halt;
+    wire [7:0] execute_branch_target;
+    wire data_valid, data_write_enable;
+    wire [7:0] data_address;
+    wire [15:0] data_write_data, data_read_data;
+    wire data_ready;
+    wire [7:0] memory_address;
+    wire [15:0] memory_write_data, memory_read_data;
+    wire memory_write_enable, memory_access_kind, memory_valid, memory_ready;
+
+    von_neumann_cpu_bus_controller controller (
+        .clk(clk), .reset(reset), .pc(debug_pc), .instruction(instruction),
+        .instruction_valid(instruction_valid), .halted(debug_halted),
+        .execute_done(execute_done), .execute_branch(execute_branch),
+        .execute_branch_target(execute_branch_target), .execute_halt(execute_halt),
+        .data_valid(data_valid), .data_write_enable(data_write_enable),
+        .data_address(data_address), .data_write_data(data_write_data),
+        .data_ready(data_ready), .data_read_data(data_read_data),
+        .memory_address(memory_address), .memory_write_data(memory_write_data),
+        .memory_write_enable(memory_write_enable),
+        .memory_access_kind(memory_access_kind), .memory_valid(memory_valid),
+        .memory_ready(memory_ready), .memory_read_data(memory_read_data)
+    );
+
+    von_neumann_cpu16_execution_unit execute (
+        .clk(clk), .reset(reset), .instruction_valid(instruction_valid),
+        .instruction(instruction), .execute_done(execute_done),
+        .execute_branch(execute_branch), .execute_branch_target(execute_branch_target),
+        .execute_halt(execute_halt), .data_valid(data_valid),
+        .data_write_enable(data_write_enable), .data_address(data_address),
+        .data_write_data(data_write_data), .data_ready(data_ready),
+        .data_read_data(data_read_data), .debug_registers(debug_registers),
+        .debug_zero_flag(debug_zero_flag)
+    );
+
+    von_neumann_shared_memory256x16 memory (
+        .clk(clk), .valid(memory_valid), .access_kind(memory_access_kind),
+        .write_enable(memory_write_enable), .address(memory_address),
+        .write_data(memory_write_data), .read_data(memory_read_data),
+        .ready(memory_ready)
+    );
+endmodule
