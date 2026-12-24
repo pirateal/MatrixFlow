@@ -3,7 +3,8 @@
 module von_neumann_cpu16 #(
     parameter RF_LAYOUT = 0,
     parameter ALU_LAYOUT = 0,
-    parameter PIPELINED_FETCH = 0
+    parameter PIPELINED_FETCH = 0,
+    parameter MEMORY_WAIT_CYCLES = 0
 ) (
     input wire clk, input wire reset,
     output wire [7:0] debug_pc, output wire debug_halted,
@@ -20,6 +21,35 @@ module von_neumann_cpu16 #(
     wire [7:0] memory_address;
     wire [15:0] memory_write_data, memory_read_data;
     wire memory_write_enable, memory_access_kind, memory_valid, memory_ready;
+    wire memory_ram_ready;
+    reg memory_wait_busy;
+    reg [31:0] memory_wait_counter;
+
+    // Optional deterministic ready/valid wait-state model. The default zero
+    // preserves the original immediate-ready shared-memory behavior.
+    assign memory_ready = (MEMORY_WAIT_CYCLES == 0) ? memory_valid :
+        (memory_valid && memory_wait_busy && (memory_wait_counter == 0));
+
+    always @(posedge clk) begin
+        if (reset) begin
+            memory_wait_busy <= 1'b0;
+            memory_wait_counter <= 32'd0;
+        end else if (MEMORY_WAIT_CYCLES == 0) begin
+            memory_wait_busy <= 1'b0;
+            memory_wait_counter <= 32'd0;
+        end else if (!memory_valid) begin
+            memory_wait_busy <= 1'b0;
+            memory_wait_counter <= 32'd0;
+        end else if (!memory_wait_busy) begin
+            memory_wait_busy <= 1'b1;
+            memory_wait_counter <= MEMORY_WAIT_CYCLES - 1;
+        end else if (memory_wait_counter != 0) begin
+            memory_wait_counter <= memory_wait_counter - 1'b1;
+        end else if (memory_valid && memory_ready) begin
+            memory_wait_busy <= 1'b0;
+            memory_wait_counter <= 32'd0;
+        end
+    end
 
     von_neumann_cpu_bus_controller #(.PIPELINED_FETCH(PIPELINED_FETCH)) controller (
         .clk(clk), .reset(reset), .pc(debug_pc), .instruction(instruction),
@@ -47,9 +77,9 @@ module von_neumann_cpu16 #(
     );
 
     von_neumann_shared_memory256x16 memory (
-        .clk(clk), .valid(memory_valid), .access_kind(memory_access_kind),
+        .clk(clk), .valid(memory_valid && memory_ready), .access_kind(memory_access_kind),
         .write_enable(memory_write_enable), .address(memory_address),
         .write_data(memory_write_data), .read_data(memory_read_data),
-        .ready(memory_ready)
+        .ready(memory_ram_ready)
     );
 endmodule
