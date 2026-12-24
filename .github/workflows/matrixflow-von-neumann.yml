@@ -224,6 +224,34 @@ jobs:
               yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v; chparam -set ALU_LAYOUT ${layout} -set SELECT_LAYOUT ${selector} von_neumann_cpu16_alu_select_compare; hierarchy -top von_neumann_cpu16_alu_select_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -constr /tmp/mf-lib/ALU.constr -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
             done
           done
+      - name: Map single-port fetch controller with fusion off and on
+        run: |
+          set -euo pipefail
+          cat > /tmp/mf-lib/CONTROLLER.constr <<'EOF'
+          set_driving_cell INV_X1
+          set_load 1.0
+          EOF
+          for fusion in 0 1; do
+            for repeat in 1 2; do
+              area_log="/tmp/controller_fusion_${fusion}_area_${repeat}.log"
+              timing_log="/tmp/controller_fusion_${fusion}_timing_${repeat}.log"
+              yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v; chparam -set PIPELINED_FETCH ${fusion} von_neumann_cpu_bus_controller; hierarchy -top von_neumann_cpu_bus_controller; proc; flatten; opt; techmap; opt; dfflibmap -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${area_log}"
+              area=$(grep "Chip area for module" "${area_log}" | tail -1 | awk '{print $NF}')
+              yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v; chparam -set PIPELINED_FETCH ${fusion} von_neumann_cpu_bus_controller; hierarchy -top von_neumann_cpu_bus_controller; proc; flatten; opt; techmap; opt; dfflibmap -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -constr /tmp/mf-lib/CONTROLLER.constr -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${timing_log}"
+              delay=$(grep 'WireLoad = "none"' "${timing_log}" | tail -1 | sed -E 's/.*Delay = *([0-9.]+) ps.*/\1/')
+              test -n "${area}"
+              test -n "${delay}"
+              echo "CONTROLLER fusion=${fusion} repeat=${repeat} area=${area} delay_ps=${delay}"
+              if [ "${repeat}" = "1" ]; then
+                first_area="${area}"
+                first_delay="${delay}"
+              else
+                test "${area}" = "${first_area}"
+                test "${delay}" = "${first_delay}"
+              fi
+            done
+          done
+          echo "PASS: fused and baseline controller Nangate45 area/timing maps repeat exactly"
       - name: Repeat all 22 ALU area and timing mappings for reproducibility
         run: |
           set -euo pipefail
