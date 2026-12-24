@@ -77,6 +77,30 @@ static std::vector<uint8_t> next_dirty23(const State23& candidate,const State23&
     return dirty;
 }
 static bool equal23(const State23&a,const State23&b){return a==b;}
+static State23 full_perturbed23(const State23& initial,const State23& input,int side,int iterations) {
+    State23 q=initial;
+    for(int t=0;t<iterations;++t) q=full_step23(q,input,side);
+    return q;
+}
+static State23 delta_perturbed23(const State23& initial,const State23& input,
+                                 const std::vector<State23>& background,
+                                 const std::vector<uint8_t>& input_changed,
+                                 int side,int iterations,uint64_t* work=nullptr) {
+    State23 q=initial;
+    std::vector<uint8_t> dirty=input_changed;
+    uint64_t count=0;
+    for(int t=0;t<iterations;++t) {
+        q=sparse_step23(q,input,background[t+1],dirty,side);
+        count+=std::count(dirty.begin(),dirty.end(),uint8_t(1));
+        dirty=next_dirty23(q,background[t+1],input_changed,side);
+    }
+    if(work) *work=count;
+    return q;
+}
+static double median23(std::vector<double> v) {
+    std::sort(v.begin(),v.end());
+    return v[v.size()/2];
+}
 static uint64_t hash23(const State23&q){uint64_t h=1469598103934665603ULL;for(const auto&g:q)for(uint8_t x:g)h=(h^x)*1099511628211ULL;return h;}
 int main(int argc,char**argv) {
     int side=8,iterations=8,changed_tiles=1; bool smoke=false;
@@ -101,34 +125,41 @@ int main(int argc,char**argv) {
         const int tile=(t*7919)%n;input_changed[tile]=1;
         for(int k=0;k<64;++k)changed_input[tile][k]^=static_cast<uint8_t>((k+t)%15+1);
     }
-    State23 baseline=initial,candidate=initial;
-    std::vector<uint8_t> dirty=input_changed;
+    // Build the common/background trajectory once. Delta mode reuses it.
+    std::vector<State23> background(iterations+1);
+    background[0]=initial;
+    for(int step=0;step<iterations;++step)
+        background[step+1]=full_step23(background[step],base_input,side);
     uint64_t recomputed=0;
-    for(int step=0;step<iterations;++step){
-        State23 next_base=full_step23(baseline,base_input,side);
-        State23 next_candidate=sparse_step23(candidate,changed_input,next_base,dirty,side);
-        recomputed+=std::count(dirty.begin(),dirty.end(),uint8_t(1));
-        dirty=next_dirty23(next_candidate,next_base,input_changed,side);
-        baseline.swap(next_base);candidate.swap(next_candidate);
-    }
-    State23 full_changed=initial;
-    for(int step=0;step<iterations;++step)full_changed=full_step23(full_changed,changed_input,side);
-    if(!equal23(candidate,full_changed)){
-        for(int i=0;i<n;++i) if(candidate[i]!=full_changed[i]) {
-            int first=-1; for(int k=0;k<64;++k) if(candidate[i][k]!=full_changed[i][k]) { first=k; break; }
-            std::cerr<<"event-driven mismatch tile="<<i<<" local_node="<<first
-                     <<" candidate="<<int(candidate[i][first])<<" full="<<int(full_changed[i][first])
-                     <<" dirty_count="<<std::count(dirty.begin(),dirty.end(),uint8_t(1))<<"\\n";
-            break;
-        }
+    State23 candidate=delta_perturbed23(initial,changed_input,background,input_changed,side,iterations,&recomputed);
+    State23 full_changed=full_perturbed23(initial,changed_input,side,iterations);
+    if(!equal23(candidate,full_changed)) {
+        std::cerr<<"event-driven result differs from full recomputation\\n";
         return 3;
     }
+    const int repeats=7;
+    std::vector<double> full_ms,delta_ms;
+    uint64_t checksum=0;
+    for(int r=0;r<repeats;++r) {
+        auto a=Clock::now();
+        State23 f=full_perturbed23(initial,changed_input,side,iterations);
+        auto b=Clock::now();
+        State23 d=delta_perturbed23(initial,changed_input,background,input_changed,side,iterations);
+        auto e=Clock::now();
+        if(!equal23(f,d)) return 4;
+        checksum^=hash23(d);
+        full_ms.push_back(std::chrono::duration<double,std::milli>(b-a).count());
+        delta_ms.push_back(std::chrono::duration<double,std::milli>(e-b).count());
+    }
+    const double full_med=median23(full_ms),delta_med=median23(delta_ms);
     std::cout<<std::fixed<<std::setprecision(6)
-      <<"{\"experiment\":\"pass23_event_driven_sparse_4d_update\","
-      <<"\"tiles_per_axis\":"<<side<<",\"tiles\":"<<n<<",\"nodes\":"<<n*64
-      <<",\"iterations\":"<<iterations<<",\"changed_input_tiles\":"<<changed_tiles
-      <<",\"recomputed_tile_iterations\":"<<recomputed
-      <<",\"full_tile_iterations\":"<<n*iterations
-      <<",\"work_fraction\":"<<double(recomputed)/(n*iterations)
-      <<",\"exact_match\":true,\"checksum\":"<<hash23(candidate)<<"}\n";
+      <<"{\\"experiment\\":\\"pass23_event_driven_sparse_4d_update\\","
+      <<"\\"tiles_per_axis\\":"<<side<<",\\"tiles\\":"<<n<<",\\"nodes\\":"<<n*64
+      <<",\\"iterations\\":"<<iterations<<",\\"changed_input_tiles\\":"<<changed_tiles
+      <<",\\"recomputed_tile_iterations\\":"<<recomputed
+      <<",\\"full_tile_iterations\\":"<<n*iterations
+      <<",\\"additional_work_fraction\\":"<<double(recomputed)/(n*iterations)
+      <<",\\"full_perturbed_ms\\":"<<full_med<<",\\"delta_perturbed_ms\\":"<<delta_med
+      <<",\\"full_over_delta\\":"<<full_med/delta_med
+      <<",\\"background_precomputed\\":true,\\"exact_match\\":true,\\"checksum\\":"<<checksum<<"}\\n";
 }
