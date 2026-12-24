@@ -130,6 +130,14 @@ jobs:
             von_neumann/rtl/matrixflow_data_ram16x8_decoded.v \
             von_neumann/rtl/tb_data_ram16x8.v
           vvp /tmp/mf_data_ram_tb
+      - name: Verify conventional and MatrixFlow 8x16 CPU register files
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu16_register_file -o /tmp/mf_cpu16_regfile_tb \
+            von_neumann/rtl/von_neumann_cpu16_register_file.v \
+            von_neumann/rtl/tb_von_neumann_cpu16_register_file.v
+          vvp /tmp/mf_cpu16_regfile_tb
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT 0 von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT 1 von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; stat"
       - name: Verify MatrixFlow 8x8 register file
         run: |
           iverilog -g2012 -Wall -s tb_matrixflow_regfile8x8 -o /tmp/mf_regfile_tb \
