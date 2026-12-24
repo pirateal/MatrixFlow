@@ -74,4 +74,6 @@ jobs:
           yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/group_prefix_adder16.v; hierarchy -top matrixflow_group_prefix_adder16; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/multidim_prefix_adder.v; hierarchy -top matrixflow_prefix_adder32; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/multidim_prefix_adder.v; hierarchy -top matrixflow_prefix_adder64; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v; hierarchy -top matrixflow_brent_kung_adder32; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v; hierarchy -top matrixflow_brent_kung_adder64; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/matrixflow_alu8.v; hierarchy -top matrixflow_alu8; proc; flatten; opt; stat"
