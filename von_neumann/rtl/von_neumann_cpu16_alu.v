@@ -26,12 +26,10 @@ module von_neumann_cpu16_alu #(
             wire [3:0] group_p;
             wire [3:0] group_g;
             wire [4:0] group_carry;
-            wire [15:0] sum_bits;
-            wire [16:0] unused_carry;
             assign group_carry[0] = 1'b0;
 
             genvar group_index;
-            generate for (group_index = 0; group_index < 4; group_index = group_index + 1) begin : groups
+            for (group_index = 0; group_index < 4; group_index = group_index + 1) begin : groups
                 wire [4:0] local_carry;
                 assign local_carry[0] = 1'b0;
                 assign local_carry[1] = g[group_index*4+0] |
@@ -45,9 +43,7 @@ module von_neumann_cpu16_alu #(
                 assign group_p[group_index] =
                     &p[group_index*4 +: 4];
                 assign group_g[group_index] = local_carry[4];
-                assign sum_bits[group_index*4 +: 4] =
-                    p[group_index*4 +: 4] ^ local_carry[3:0];
-            end endgenerate
+            end
 
             // Parallel group carry equations: four groups, explicit lookahead.
             assign group_carry[1] = group_g[0];
@@ -61,7 +57,7 @@ module von_neumann_cpu16_alu #(
             // Recompute each 4-bit group's sum with its incoming group carry.
             wire [15:0] lattice_sum;
             genvar bit_index;
-            generate for (bit_index = 0; bit_index < 16; bit_index = bit_index + 1) begin : sum_plane
+            for (bit_index = 0; bit_index < 16; bit_index = bit_index + 1) begin : sum_plane
                 wire c0, c1, c2, c3;
                 assign c0 = group_carry[bit_index/4];
                 assign c1 = g[bit_index/4*4] |
@@ -79,7 +75,7 @@ module von_neumann_cpu16_alu #(
                 end else begin
                     assign lattice_sum[bit_index] = p[bit_index] ^ c3;
                 end
-            end endgenerate
+            end
 
             assign result =
                 (opcode == 4'h2) ? lattice_sum :
