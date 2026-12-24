@@ -1,0 +1,109 @@
+name: MatrixFlow Pass46 shared-XOR ANF S-box sweep
+
+on:
+  push:
+    branches:
+      - mf-computational-architecture
+    paths:
+      - ".github/workflows/matrixflow-pass46-shared-anf.yml"
+      - "experiments/computational_architecture/fp4_weighted_4d_mesh.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_shared_anf_sbox.cpp"
+      - "experiments/computational_architecture/test_fp4_weighted_4d_shared_anf_sbox.py"
+
+permissions:
+  contents: read
+
+jobs:
+  pass46-linux-gcc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Report Linux CPU and compiler
+        run: |
+          uname -a
+          lscpu | grep -E 'Model name|CPU\\(s\\)|L[123] cache|Flags' | head -n 8
+          c++ --version | head -n 1
+
+      - name: Compile Pass46
+        run: |
+          c++ -O3 -std=c++17 -fno-tree-vectorize -fno-tree-slp-vectorize -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_shared_anf_sbox.cpp -o fp4_weighted_4d_shared_anf_sbox
+
+      - name: Run exactness tests
+        run: python experiments/computational_architecture/test_fp4_weighted_4d_shared_anf_sbox.py
+
+      - name: Run six-size shared-XOR ANF sweep
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > pass46_linux_shared_anf.jsonl
+          for side in 8 12 16 20 22 24; do
+            echo "===== Pass46 Linux/GCC side=$side ====="
+            ./fp4_weighted_4d_shared_anf_sbox --tiles "$side" --iterations 4 --repeats 5 | tee -a pass46_linux_shared_anf.jsonl
+          done
+
+      - name: Upload Linux results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass46-linux-shared-anf
+          path: pass46_linux_shared_anf.jsonl
+          if-no-files-found: error
+          retention-days: 30
+
+  pass46-windows-msvc:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Report Windows CPU
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | Format-List
+
+      - name: Prepare MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Fetch exact sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "https://raw.githubusercontent.com/pirateal/MatrixFlow/$env:GITHUB_SHA/experiments/computational_architecture"
+          curl.exe -fsSL "$base/fp4_weighted_4d_mesh.cpp" -o fp4_weighted_4d_mesh.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fsSL "$base/fp4_weighted_4d_shared_anf_sbox.cpp" -o fp4_weighted_4d_shared_anf_sbox.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compile Pass46
+        shell: pwsh
+        run: |
+          cl /nologo /O2 /std:c++17 /EHsc fp4_weighted_4d_shared_anf_sbox.cpp /Fe:fp4_weighted_4d_shared_anf_sbox.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run exactness tests
+        shell: pwsh
+        run: |
+          .\\fp4_weighted_4d_shared_anf_sbox.exe --smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\\fp4_weighted_4d_shared_anf_sbox.exe --tiles 3 --iterations 3 --repeats 3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run six-size shared-XOR ANF sweep
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item pass46_windows_shared_anf.jsonl -ErrorAction SilentlyContinue
+          foreach ($side in @(8,12,16,20,22,24)) {
+            Write-Host "===== Pass46 Windows/MSVC side=$side ====="
+            .\\fp4_weighted_4d_shared_anf_sbox.exe --tiles $side --iterations 4 --repeats 5 | Tee-Object -FilePath pass46_windows_shared_anf.jsonl -Append
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Upload Windows results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass46-windows-shared-anf
+          path: pass46_windows_shared_anf.jsonl
+          if-no-files-found: error
+          retention-days: 30
