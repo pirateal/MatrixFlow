@@ -6,7 +6,7 @@ Test whether a spatially structured recurrent state can perform useful iterative
 
 ## State equation
 
-For batch input (X\in\mathbb{R}^{B\times D}), recurrent state (S_t\in\mathbb{R}^{B\times N}), input map (U\in\mathbb{R}^{N\times D}), and recurrent map (G\in\mathbb{R}^{N\times N}):
+For batch input X in R^(B×D), recurrent state S_t in R^(B×N), input map U in R^(N×D), and recurrent map G in R^(N×N):
 
 ```
 P = X U^T                         # computed once
@@ -37,6 +37,10 @@ For batch B, input dimension D, state dimension N, output dimension O, and K ite
 - Live state: B*N elements (excluding temporary buffers and framework overhead).
 
 The reported total is a dense-G accounting upper bound. The ring matrix is sparse, so a sparse/edge-list implementation could reduce recurrent arithmetic to the number of actual edges. This first version intentionally uses dense NumPy multiplication as a transparent reference; it does not yet exploit sparse locality.
+
+## CI smoke result
+
+The GitHub CPU smoke run used batch=2, input_dim=7, state_dim=8, output_dim=3, local_radius=1 and coupling=0.72. It converged in 10 iterations, with final update residual 5.30e-6 and maximum output discrepancy 4.77e-7 against a stricter fixed-point reference. The reported dense-G accounting was 1,440 MACs and the measured median latency was 0.14969 ms on that hosted runner. This is a tiny correctness smoke test, not an acceleration or energy result. Full cross-experiment measurements are in `CPU_CI_SMOKE_RESULTS.md`.
 
 ## What this experiment can and cannot establish
 
