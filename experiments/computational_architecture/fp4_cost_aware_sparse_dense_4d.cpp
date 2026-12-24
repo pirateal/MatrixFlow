@@ -48,7 +48,18 @@ static AdaptiveResult30 evolve_cost30(const State23& changed_input,
         result.peak_deviations=std::max(result.peak_deviations,next.size());
         const int remaining=iterations-(t+1);
         if(remaining>0 && !candidates.empty()) {
-            const size_t projected=std::min<size_t>(n,std::max(candidates.size(),sources.size()+next.size()*9));
+            // Count the next frontier exactly instead of multiplying every deviation
+            // by nine. Neighbour sets overlap heavily in a lattice, so the 9x upper
+            // bound badly overestimates work once the frontier becomes spatially dense.
+            candidate_marks.begin();
+            size_t projected=0;
+            auto mark_next=[&](int tile){if(candidate_marks.mark(tile))++projected;};
+            for(int tile:sources)mark_next(tile);
+            for(const auto& e:next) {
+                mark_next(e.tile);
+                for(int dep:dependents25(e.tile,side))mark_next(dep);
+            }
+            projected=std::min<size_t>(n,projected);
             const double sparse_future=(sparse_step_ms/static_cast<double>(candidates.size()))*
                                        static_cast<double>(projected)*remaining;
             double dense_future=conversion_ms;
