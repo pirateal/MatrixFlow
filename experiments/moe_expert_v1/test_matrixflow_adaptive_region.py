@@ -24,6 +24,20 @@ class AdaptiveRegionTests(unittest.TestCase):
                             for c in report["candidates"]))
         self.assertLess(report["selected"]["storage_bytes"], report["baseline"]["storage_bytes"])
 
+    def test_4d_mclp_candidate_is_evaluated_for_tiled_regions(self):
+        left = self.rng.normal(size=(128, 8)).astype(np.float32)
+        right = self.rng.normal(size=(8, 192)).astype(np.float32)
+        w = left @ right
+        w += 0.0001 * self.rng.normal(size=w.shape).astype(np.float32)
+        x = self.rng.normal(size=(4, 192)).astype(np.float32)
+        report = evaluate_region(
+            RegionDescriptor("mclp_structured", w.shape, error_budget=0.005),
+            w, x, svd_ranks=(8,), warmup=0, repeats=1)
+        mclp = next(c for c in report["candidates"] if c["name"] == "mclp_4d_t32_r8")
+        self.assertTrue(mclp["meets_error_budget"])
+        self.assertLess(mclp["storage_bytes"], report["baseline"]["storage_bytes"])
+        self.assertEqual(mclp["details"]["format"], "4d_cross_lattice_shared_basis")
+
     def test_unstructured_region_keeps_safe_dense_fallback_under_tight_error(self):
         w = self.rng.normal(size=(32, 48)).astype(np.float32)
         x = self.rng.normal(size=(5, 48)).astype(np.float32)
