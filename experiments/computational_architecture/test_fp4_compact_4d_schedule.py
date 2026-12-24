@@ -15,6 +15,7 @@ class CompactScheduleTests(unittest.TestCase):
             self.assertIn('"exact_match":true', run.stdout)
             self.assertIn('"schedule_bytes":384', run.stdout)
             self.assertIn('"state_bytes":512', run.stdout)
+            self.assertNotIn('"checksum":0', run.stdout)
 
     def test_index_capacity_is_checked(self):
         with tempfile.TemporaryDirectory() as td:
