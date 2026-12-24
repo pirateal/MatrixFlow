@@ -22,19 +22,20 @@ The explicit decoded variant is now included in the same testbench and will be v
 
 ## Generic synthesis result: first bit-plane layout
 
-Yosys 0.52, using `proc; flatten; opt; stat`, produced these results for the conventional and first dynamic-index bit-plane implementations:
+Yosys 0.52, using `proc; flatten; opt; stat`, produced these results:
 
 | Metric | Conventional | Dynamic bit-plane |
 |---|---:|---:|
 | Logical capacity | 128 bits | 128 bits |
-| Generic cells | 5 | 43 |
+| Generic cells | 5 | 43 | 176 |
+| Wire bits | 42 | 603 | 310 | 310 |
 | Wire bits | 42 | 603 |
-| Inferred memory bits | 128 | 0 |
-| Memory read/write cells | 1 / 1 | 0 / 0 |
+| Inferred memory bits | 128 | 0 | 0 |
+| Memory read/write cells | 1 / 1 | 0 / 0 | 0 / 0 |
 
-The conventional array remains an inferred memory. The dynamic bit-plane implementation is lowered into registers and selection/shift logic. This is a useful negative result: a transposed representation alone does not preserve memory inference and can increase generic logic substantially.
+The conventional array remains an inferred memory. The dynamic bit-plane implementation is lowered into registers and selection/shift logic. The decoded bit-plane implementation is lowered into 128 enabled flops plus explicit decode and reduction logic. The explicit decoder reduces wire-bit count relative to the dynamic-index bit-plane form, but increases generic cell count substantially. These are useful negative results: transposition and explicit decode do not by themselves preserve memory inference or demonstrate a hardware advantage.
 
-The decoded variant is a second design attempt intended to replace variable bit-select operations with explicit one-hot decode and masked-OR read selection. Its synthesis result will be recorded separately after CI completes.
+The decoded variant replaces variable bit-select operations with explicit one-hot decode and masked-OR read selection. GitHub Actions run 51556730524 passed the three-way testbench, including the same directed patterns and 10,000 deterministic randomized writes. Its generic synthesis result is 176 cells and 310 wire bits, with 128 enabled flip-flop cells, 15 equality decoders, and eight reduction-OR cells. It eliminates the dynamic shift cells, but expands the storage into 128 individual enabled flops and has more generic cells than either other representation.
 
 These are generic synthesis statistics, not mapped SRAM area, timing, routing, power, or proof of a physical advantage. A meaningful implementation comparison must use the same target technology, memory macros, constraints, and mapping flow.
 
