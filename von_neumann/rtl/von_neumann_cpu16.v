@@ -6,6 +6,7 @@ module von_neumann_cpu16 #(
     parameter PIPELINED_FETCH = 0,
     parameter MEMORY_WAIT_CYCLES = 0,
     parameter FETCH_ADDRESS_LAYOUT = 0,
+    parameter ARBITER_ADDRESS_LAYOUT = 0,
     parameter STACK_TOP = 8'hFF,
     parameter STACK_BOTTOM = 8'hE0
 ) (
@@ -57,7 +58,8 @@ module von_neumann_cpu16 #(
 
     von_neumann_cpu_bus_controller #(
         .PIPELINED_FETCH(PIPELINED_FETCH),
-        .FETCH_ADDRESS_LAYOUT(FETCH_ADDRESS_LAYOUT)
+        .FETCH_ADDRESS_LAYOUT(FETCH_ADDRESS_LAYOUT),
+        .ARBITER_ADDRESS_LAYOUT(ARBITER_ADDRESS_LAYOUT)
     ) controller (
         .clk(clk), .reset(reset), .pc(debug_pc), .instruction(instruction),
         .instruction_valid(instruction_valid), .halted(debug_halted),
