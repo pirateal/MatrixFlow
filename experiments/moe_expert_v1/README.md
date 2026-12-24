@@ -508,3 +508,22 @@ round-trips, and CP analysis. Run:
 These fixtures validate the reader and layout code only. The actual pretrained
 399 MB checkpoint download is still blocked in the current execution runtime;
 no real learned-weight metrics are claimed.
+
+
+## Adaptive Region Execution (ARE)
+
+The next architecture layer is a region-aware compiler and heterogeneous
+execution plan. Rather than choosing one representation for an entire model,
+ARE profiles each neural-network region and compares dense FP16/BF16, packed
+INT4, 4D MCLP, CP/six-axis, shared-expert 5D lattice, and residual hybrids.
+Selection is constrained by held-out output error, complete storage, target
+backend support, and measured execution cost. A known-correct fallback is
+retained for every region.
+
+The architecture and CPU-first implementation milestones are documented in
+[ADAPTIVE_REGION_EXECUTION_DESIGN.md](ADAPTIVE_REGION_EXECUTION_DESIGN.md).
+The immediate experiment is a per-region tournament on real gate/up/down
+expert weights and representative activations. Synthetic decomposition
+results are useful mechanism tests, not proof of pretrained-weight structure
+or measured acceleration. The selector must account for residual correction,
+factor traffic, dispatch, conversion, and fusion costs.
