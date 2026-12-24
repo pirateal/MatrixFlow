@@ -213,3 +213,21 @@ PASS: unified-memory self-modifying code; memory_wait=3 baseline=111 fused=93 cy
 ```
 
 The fixed 18-cycle difference corresponds to the 18 register-only instructions in the program whose successor fetch is overlapped. The two STORER operations continue to occupy the shared port. This is a functional single-port stored-program test; it does not include an instruction cache or cache-coherence behavior.
+
+## Nangate45 controller/arbiter mapping — run #295
+
+The fetch-fusion controller and shared-memory arbiter were also mapped as one isolated block against the pinned Nangate45 typical Liberty library, with the same Yosys/ABC flow, `INV_X1` primary-input drive, 1.0 fF output load and no wire-load model. The workflow maps both modes twice and requires the repeated area and delay values to match.
+
+Run [#295](https://github.com/pirateal/MatrixFlow/actions/runs/51597435219), using the PC-reuse implementation, reported:
+
+| Controller mode | Nangate45 mapped area | ABC estimated delay |
+|---|---:|---:|
+| Baseline (`PIPELINED_FETCH=0`) | 288.344 | 479.74 ps |
+| Fetch fusion (`PIPELINED_FETCH=1`) | 312.018 | 546.09 ps |
+| Difference | +23.674 (+8.21%) | +66.35 ps (+13.83%) |
+
+Both measurements repeated exactly within the same run. This is substantially smaller area overhead than the first implementation, which stored a second 8-bit prefetch address instead of reusing the PC. That earlier run (#287) measured a same-run increase from 291.536 to 401.128 area units (+37.6%) and from 398.63 to 549.50 ps (+37.8%).
+
+The two runs used the same pinned library and flow but different RTL revisions and produced somewhat different baseline estimates, so the relevant comparisons are each run's own baseline-versus-fused pair. Do not compare absolute baseline numbers across the two runs as though they were obtained from one invocation.
+
+The mapped block contains the bus controller and arbiter, not the memory macro, complete CPU, register file or execution unit. The delay is a pre-layout ABC estimate; it does not include placement, routing, extracted parasitics or a signoff clock constraint. The current design has demonstrated cycle savings but still carries an 8.2% controller/arbiter area premium and 13.8% estimated delay premium in this isolated mapping. The next experiment is to simplify arbitration in the CPU-specific case where fetch and data requests are mutually exclusive by construction, while preserving the general round-robin arbiter for independent clients.
