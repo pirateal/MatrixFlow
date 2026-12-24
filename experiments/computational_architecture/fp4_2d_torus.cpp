@@ -33,7 +33,7 @@ int main(int argc,char**argv){
  if(smoke){blocks=67;iters=5;reps=3;}if(!blocks||iters<1||reps<1)return 2;
  std::vector<Grid>gs(blocks),is(blocks);uint32_t seed=0x4d463244u;for(std::size_t q=0;q<blocks;++q)for(int i=0;i<64;++i){seed=seed*1664525u+1013904223u;gs[q][i]=(seed>>24)&15;seed=seed*1664525u+1013904223u;is[q][i]=(seed>>24)&15;}
  std::vector<P4>ps(blocks),pi(blocks);for(std::size_t q=0;q<blocks;++q){ps[q]=enc(gs[q]);pi[q]=enc(is[q]);}
- auto ref=run_scalar(gs,is,iters),got=run_bits(ps,pi,iters);for(std::size_t q=0;q<blocks;++q)if(dec(got[q])!=ref[q]){std::cerr<<"2D mismatch block "<<q<<"\n";return 3;}
+ auto ref=run_scalar(gs,is,iters); auto got=run_bits(ps,pi,iters); for(std::size_t q=0;q<blocks;++q)if(dec(got[q])!=ref[q]){std::cerr<<"2D mismatch block "<<q<<"\n";return 3;}
  double st=bench([&](){volatile auto z=run_scalar(gs,is,iters);(void)z;},reps),bt=bench([&](){volatile auto z=run_bits(ps,pi,iters);(void)z;},reps);
  std::cout<<std::fixed<<std::setprecision(6)<<"{\"topology\":\"8x8_torus\",\"nodes\":"<<blocks*64<<",\"blocks\":"<<blocks<<",\"iterations\":"<<iters<<",\"exact_match\":true,\"scalar_ms\":"<<st<<",\"bitsliced_ms\":"<<bt<<",\"speedup\":"<<st/bt<<",\"state_bytes\":"<<blocks*32<<",\"byte_reference_state_bytes\":"<<blocks*64<<"}\n";
 }
