@@ -166,12 +166,23 @@ def run(args):
             x_test, idx_test, route_test, mean16, coeff16, basis16,
             corrections, out_features, in_features
         )
-        train_times, test_times = [], []
+        dense_times, base_times, corrected_times = [], [], []
+        # One warm-up pass per path before collecting comparable medians.
+        dense_routed_forward(x_test, idx_test, route_test, bank)
+        expert_axis_routed_forward(x_test, idx_test, route_test, mean16, coeff16, basis16, out_features, in_features)
+        corrected_routed_forward(x_test, idx_test, route_test, mean16, coeff16, basis16,
+                                 corrections, out_features, in_features)
         for _ in range(args.repeats):
+            t = time.perf_counter()
+            dense_routed_forward(x_test, idx_test, route_test, bank)
+            dense_times.append((time.perf_counter() - t) * 1000)
+            t = time.perf_counter()
+            expert_axis_routed_forward(x_test, idx_test, route_test, mean16, coeff16, basis16, out_features, in_features)
+            base_times.append((time.perf_counter() - t) * 1000)
             t = time.perf_counter()
             corrected_routed_forward(x_test, idx_test, route_test, mean16, coeff16, basis16,
                                      corrections, out_features, in_features)
-            test_times.append((time.perf_counter() - t) * 1000)
+            corrected_times.append((time.perf_counter() - t) * 1000)
         cases.append({
             "residual_rank": rank,
             "base_rank": args.base_rank,
@@ -182,7 +193,10 @@ def run(args):
             "total_storage_bytes_fp16": base_storage + residual_storage,
             "dense_fp16_storage_bytes": dense_storage,
             "storage_ratio_vs_dense_fp16": dense_storage / max(base_storage + residual_storage, 1),
-            "corrected_median_ms": statistics.median(test_times),
+            "dense_median_ms": statistics.median(dense_times),
+            "base_only_median_ms": statistics.median(base_times),
+            "corrected_median_ms": statistics.median(corrected_times),
+            "corrected_speedup_vs_dense": statistics.median(dense_times) / max(statistics.median(corrected_times), 1e-12),
             "per_expert_calibration": per_expert,
         })
     return {

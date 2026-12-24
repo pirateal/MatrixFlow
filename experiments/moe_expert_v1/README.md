@@ -583,3 +583,6 @@ The first actual-activation/router evaluation is documented in [REAL_TINYMOE_EAD
 ## Activation-conditioned residual correction
 
 `analyze_activation_residual.py` adds a low-rank residual output model on top of rank-2 expert-axis decomposition. For each expert it uses calibration activations and actual routed assignments to learn a compact map `x -> residual_output`, with a low-dimensional output basis. The ridge fit is router-weighted, so high-confidence routes contribute more strongly. The workflow fits on prompts 0–7 and evaluates on held-out prompts 8–11 for w1 and w3. It reports output error, FP16 storage, per-expert calibration coverage, and CPU reference timing. This is an offline calibrated candidate; the timing is not a fused-kernel claim.
+
+
+The real held-out activation-conditioned residual experiment is documented in [REAL_TINYMOE_ACTIVATION_RESIDUAL_RESULTS_2026-12-24.md](REAL_TINYMOE_ACTIVATION_RESIDUAL_RESULTS_2026-12-24.md). With rank-2 EAD plus rank-4 per-expert activation residuals, held-out routed output error fell from 2.18% to 1.41% for w1 and from 4.06% to 2.47% for w3, at about 2.60× storage reduction versus dense FP16. This is a promising small-prompt result; router coverage is skewed and more representative calibration is required.

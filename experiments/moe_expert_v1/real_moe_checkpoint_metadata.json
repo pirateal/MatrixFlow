@@ -53,5 +53,24 @@
   "activation_router_trace_prompts": 12,
   "activation_router_distribution": "For this small prompt probe, expert 7 was first choice for all 165 tokens; mean router weights by top-k slot were 0.973 and 0.027.",
   "activation_conditioned_ead_result": "On captured layer-0 activations/routes, rank-2 EAD routed output error was 2.14% for w1 and 3.96% for w3 despite approximately 77% weight-space error. This is an in-sample probe only; held-out prompt and fair grouped-GEMM timing validation is queued.",
-  "activation_conditioned_report": "REAL_TINYMOE_EAD_ACTIVATION_RESULTS_2026-12-24.md"
+  "activation_conditioned_report": "REAL_TINYMOE_EAD_ACTIVATION_RESULTS_2026-12-24.md",
+  "activation_residual_run_id": 51540519881,
+  "activation_residual_train_prompts": "0-7",
+  "activation_residual_heldout_prompts": "8-11",
+  "activation_residual_train_tokens": 111,
+  "activation_residual_heldout_tokens": 54,
+  "activation_residual_rank4_results": {
+    "w1": {
+      "base_only_heldout_error": 0.02177727036178112,
+      "corrected_heldout_error": 0.014111,
+      "storage_ratio_vs_dense_fp16": 2.5956450562410884
+    },
+    "w3": {
+      "base_only_heldout_error": 0.040613725781440735,
+      "corrected_heldout_error": 0.024733396247029305,
+      "storage_ratio_vs_dense_fp16": 2.5956450562410884
+    }
+  },
+  "activation_residual_decision": "Promising: rank-4 activation-conditioned residual correction reduced held-out routed output error by about 35% for w1 and 39% for w3 while retaining about 2.60x storage reduction versus dense FP16. Results are from a small 12-prompt trace with highly skewed router coverage; require larger prompt/router coverage and fair timing comparison.",
+  "activation_residual_report": "REAL_TINYMOE_ACTIVATION_RESIDUAL_RESULTS_2026-12-24.md"
 }
