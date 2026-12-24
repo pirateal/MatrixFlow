@@ -1,0 +1,115 @@
+name: MatrixFlow Pass49 weighted 4D multi-core scaling
+
+on:
+  push:
+    branches:
+      - mf-computational-architecture
+    paths:
+      - ".github/workflows/matrixflow-pass49-parallel-scaling.yml"
+      - "experiments/computational_architecture/fp4_weighted_4d_mesh.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_parallel.cpp"
+      - "experiments/computational_architecture/test_fp4_weighted_4d_parallel.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-pass49-\${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pass49-linux-gcc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Identify CPU and exposed processors
+        run: |
+          uname -a
+          lscpu | grep -E 'Model name|CPU\\(s\\)|L[123] cache|Flags' | head -n 10
+          c++ --version | head -n 1
+
+      - name: Compile Pass49
+        run: |
+          c++ -O3 -std=c++17 -pthread -fno-tree-vectorize -fno-tree-slp-vectorize -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_parallel.cpp -o fp4_weighted_4d_parallel
+
+      - name: Run exactness tests
+        run: python experiments/computational_architecture/test_fp4_weighted_4d_parallel.py
+
+      - name: Run multi-core scaling matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > pass49_linux_parallel_scaling.jsonl
+          for side in 8 12 16 20 22 24; do
+            for workers in 1 2 4 6 8 12; do
+              echo "===== Pass49 Linux/GCC side=$side workers=$workers ====="
+              ./fp4_weighted_4d_parallel --tiles "$side" --iterations 4 --repeats 5 --threads "$workers" | tee -a pass49_linux_parallel_scaling.jsonl
+            done
+          done
+
+      - name: Upload Linux results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass49-linux-parallel-scaling
+          path: pass49_linux_parallel_scaling.jsonl
+          if-no-files-found: error
+          retention-days: 30
+
+  pass49-windows-msvc:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Identify Windows CPU and exposed processors
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,L3CacheSize | Format-List
+
+      - name: Prepare MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Fetch exact sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "https://raw.githubusercontent.com/pirateal/MatrixFlow/$env:GITHUB_SHA/experiments/computational_architecture"
+          curl.exe -fsSL "$base/fp4_weighted_4d_mesh.cpp" -o fp4_weighted_4d_mesh.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fsSL "$base/fp4_weighted_4d_parallel.cpp" -o fp4_weighted_4d_parallel.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compile Pass49
+        shell: pwsh
+        run: |
+          cl /nologo /O2 /std:c++17 /EHsc fp4_weighted_4d_parallel.cpp /Fe:fp4_weighted_4d_parallel.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run exactness tests
+        shell: pwsh
+        run: |
+          .\\fp4_weighted_4d_parallel.exe --smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run multi-core scaling matrix
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item pass49_windows_parallel_scaling.jsonl -ErrorAction SilentlyContinue
+          foreach ($side in @(8,12,16,20,22,24)) {
+            foreach ($workers in @(1,2,4,6,8,12)) {
+              Write-Host "===== Pass49 Windows/MSVC side=$side workers=$workers ====="
+              .\\fp4_weighted_4d_parallel.exe --tiles $side --iterations 4 --repeats 5 --threads $workers | Tee-Object -FilePath pass49_windows_parallel_scaling.jsonl -Append
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+
+      - name: Upload Windows results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass49-windows-parallel-scaling
+          path: pass49_windows_parallel_scaling.jsonl
+          if-no-files-found: error
+          retention-days: 30
