@@ -263,6 +263,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Avoid unrelated repository-root names containing ':' that Windows cannot materialize.
+          sparse-checkout: |
+            .github/workflows
+            experiments/computational_architecture
+          sparse-checkout-cone-mode: true
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Compile Pass35 with native MSVC AVX2
         shell: cmd
