@@ -91,3 +91,8 @@ The shared-memory controller is now connected to a real execution unit with eigh
 ## 16-bit CPU register-file layout experiment
 
 A dedicated two-read/one-write 8 x 16-bit register file now compares conventional word-major storage with a MatrixFlow bit-plane transpose (16 planes x 7 writable registers). Both preserve the same 112 writable state bits and hardwired-zero R0 semantics. The test checks all 64 read-port address pairs after directed walking patterns and 3,000 deterministic randomized writes. CI also gathers generic Yosys statistics for both layouts. See [specification](CPU16_REGISTER_FILE.md), [RTL](rtl/von_neumann_cpu16_register_file.v), and [testbench](rtl/tb_von_neumann_cpu16_register_file.v).
+
+
+## 16-bit 4x4 carry-lattice ALU
+
+A second ALU implementation is now available as a selectable CPU parameter. The reference uses native RTL arithmetic; the MatrixFlow candidate divides the 16-bit adder into four 4-bit groups, computes local generate/propagate terms and combines group carries with explicit lookahead equations. The standalone test checks directed carry boundaries and 50,000 deterministic randomized operations. The integrated CPU test compares all four combinations of conventional/bit-plane register files and reference/lattice ALUs cycle by cycle. See [ALU experiment](CPU16_MATRIXFLOW_ALU.md), [RTL](rtl/von_neumann_cpu16_alu.v), and [testbench](rtl/tb_von_neumann_cpu16_alu.v).
