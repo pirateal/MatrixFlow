@@ -27,7 +27,7 @@ module matrixflow_cla4_cell (
                        (p[3] & p[2] & p[1] & g[0]) |
                        (p[3] & p[2] & p[1] & p[0] & carry_in);
 
-    assign sum = p ^ {carry_out, c3, c2, c1};
+    assign sum = p ^ {c3, c2, c1, carry_in};
     assign group_propagate = &p;
     assign group_generate = g[3] | (p[3] & g[2]) |
                             (p[3] & p[2] & g[1]) |
