@@ -442,3 +442,24 @@ error remains 23.84%, projection error 25.41%, and the Python/NumPy block-loop
 projection is about 9.25x slower than dense NumPy. The INT4 storage is an
 estimated packed representation; Python keeps int8 arrays in memory. This is a
 correctness and trade-off prototype, not a deployable compression or speed result.
+
+
+## Activation-aware adaptive six-axis residual
+
+This experiment compares residual block selection by weight magnitude with
+selection by estimated activation impact. For a residual tile R and calibration
+activation slice X, the activation score is ||R @ X^T||_F. Both methods use the
+same block budget and per-block signed-INT4 quantization.
+
+Run:
+
+    OPENBLAS_NUM_THREADS=1 python -m unittest -v test_adaptive_six_axis_residual.py
+    OPENBLAS_NUM_THREADS=1 python benchmark_adaptive_six_axis_residual.py --output adaptive_cpu_report.json
+
+See ADAPTIVE_SIX_AXIS_CPU_REPORT.md, adaptive_cpu_report.json and
+adaptive_20_config_sweep.json. On the synthetic test, activation-aware selection
+reduced held-out projection error from 14.29% to 10.72% at identical estimated
+payload (about 24.9% relative error reduction). The 20-case sweep exposes the
+storage/error trade-off across rank, block size and residual budget. These are
+synthetic CPU results; activation distribution shift, real expert weights and
+CUDA remain unvalidated.
