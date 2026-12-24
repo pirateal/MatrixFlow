@@ -16,3 +16,5 @@ The CI test applies 100,000 deterministic pseudo-random 16-bit operand/carry vec
 ## Why this matters for MatrixFlow
 
 The 4-bit blocks are local computational cells; their `(P,G)` summaries form a second, higher-dimensional layer. This is a concrete test of hierarchical computation: local detail is reduced to a compact boundary state, combined at the next level, and used to drive the local results. It is not lossy compression: `P,G` are sufficient carry-boundary summaries for this operation, while the original operands remain present for the sum bits.
+
+The CI workflow also runs Yosys generic synthesis for this 16-bit top module, alongside the existing 8-bit comparisons.
