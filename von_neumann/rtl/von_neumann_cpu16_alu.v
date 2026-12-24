@@ -83,6 +83,48 @@ module von_neumann_cpu16_alu #(
                 (opcode == 4'h4) ? g :
                 (opcode == 4'h5) ? (operand_a | operand_b) : 16'h0000;
             assign carry_out = (opcode == 4'h2) && group_carry[4];
+        end else begin : matrixflow_prefix16
+            wire [15:0] p0 = operand_a ^ operand_b;
+            wire [15:0] g0 = operand_a & operand_b;
+            wire [15:0] p1, g1, p2, g2, p3, g3, p4, g4;
+            genvar i1, i2, i3, i4;
+            // Four prefix stages combine ranges of 1, 2, 4 and 8 bits.
+            for (i1 = 0; i1 < 16; i1 = i1 + 1) begin : prefix_stage1
+                if (i1 >= 1) begin
+                    assign g1[i1] = g0[i1] | (p0[i1] & g0[i1-1]);
+                    assign p1[i1] = p0[i1] & p0[i1-1];
+                end else begin assign g1[i1] = g0[i1]; assign p1[i1] = p0[i1]; end
+            end
+            for (i2 = 0; i2 < 16; i2 = i2 + 1) begin : prefix_stage2
+                if (i2 >= 2) begin
+                    assign g2[i2] = g1[i2] | (p1[i2] & g1[i2-2]);
+                    assign p2[i2] = p1[i2] & p1[i2-2];
+                end else begin assign g2[i2] = g1[i2]; assign p2[i2] = p1[i2]; end
+            end
+            for (i3 = 0; i3 < 16; i3 = i3 + 1) begin : prefix_stage3
+                if (i3 >= 4) begin
+                    assign g3[i3] = g2[i3] | (p2[i3] & g2[i3-4]);
+                    assign p3[i3] = p2[i3] & p2[i3-4];
+                end else begin assign g3[i3] = g2[i3]; assign p3[i3] = p2[i3]; end
+            end
+            for (i4 = 0; i4 < 16; i4 = i4 + 1) begin : prefix_stage4
+                if (i4 >= 8) begin
+                    assign g4[i4] = g3[i4] | (p3[i4] & g3[i4-8]);
+                    assign p4[i4] = p3[i4] & p3[i4-8];
+                end else begin assign g4[i4] = g3[i4]; assign p4[i4] = p3[i4]; end
+            end
+            wire [15:0] prefix_sum;
+            assign prefix_sum[0] = p0[0];
+            genvar bit_pos;
+            for (bit_pos = 1; bit_pos < 16; bit_pos = bit_pos + 1) begin : prefix_sum_bits
+                assign prefix_sum[bit_pos] = p0[bit_pos] ^ g4[bit_pos-1];
+            end
+            assign result =
+                (opcode == 4'h2) ? prefix_sum :
+                (opcode == 4'h3) ? p0 :
+                (opcode == 4'h4) ? g0 :
+                (opcode == 4'h5) ? (operand_a | operand_b) : 16'h0000;
+            assign carry_out = (opcode == 4'h2) && g4[15];
         end
     endgenerate
 endmodule
