@@ -1,0 +1,26 @@
+{
+  "experiment": "Activation-aware adaptive six-axis residual v0.1",
+  "backend": "NumPy CPU FP32",
+  "shape": [8, 8, 6, 6, 4, 4],
+  "rank": 2,
+  "batch": 16,
+  "keep_fraction": 0.2,
+  "dense_bytes": 147456,
+  "models": {
+    "magnitude": {
+      "estimated_bytes": 9508,
+      "storage_ratio": 15.508624316365166,
+      "projection_relative_error": 0.14285330474376678,
+      "median_projection_ms": 2.438884999946822,
+      "selected_blocks": 461
+    },
+    "activation": {
+      "estimated_bytes": 9508,
+      "storage_ratio": 15.508624316365166,
+      "projection_relative_error": 0.10723475366830826,
+      "median_projection_ms": 2.4380280000286803,
+      "selected_blocks": 461
+    }
+  },
+  "notes": "Synthetic CP background plus sparse perturbations; nonuniform calibration input energy. Packed INT4 storage is estimated. No pretrained weights or CUDA."
+}
