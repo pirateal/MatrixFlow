@@ -26,7 +26,7 @@ The low eight bits are immediate data/address for LDI, LOAD, STORE and branch in
 
 ## Datapath and bus behaviour
 
-von_neumann_cpu16 instantiates the bus controller, the execution unit and the shared 256 x 16 memory. The execution unit uses a selectable 8 x 16 register file, an ALU, zero flag, branch logic and data request generation. RF_LAYOUT=0 selects conventional word-major storage; RF_LAYOUT=1 selects the MatrixFlow 16-plane by 7-register transpose. Both store the same 112 writable state bits and preserve hardwired-zero R0. The CPU test runs both layouts side by side and compares PC, halt, register state and zero flag cycle by cycle. LOAD and STORE requests remain asserted until the arbiter acknowledges them; the controller advances the PC only after the request completes.
+von_neumann_cpu16 instantiates the bus controller, the execution unit and the shared 256 x 16 memory. The execution unit uses a selectable 8 x 16 register file, an ALU, zero flag, branch logic and data request generation. RF_LAYOUT=0 selects conventional word-major storage; RF_LAYOUT=1 selects the MatrixFlow 16-plane by 7-register transpose. ALU_LAYOUT=0 selects native RTL arithmetic; ALU_LAYOUT=1 selects the 4x4 grouped carry-lattice candidate. Both store the same 112 writable state bits and preserve hardwired-zero R0. The CPU test runs all four RF_LAYOUT/ALU_LAYOUT combinations side by side and compares PC, halt, register state and zero flag cycle by cycle. LOAD and STORE requests remain asserted until the arbiter acknowledges them; the controller advances the PC only after the request completes.
 
 The integrated top currently connects the zero-wait memory implementation. The separate controller test exercises a delayed data-memory response and verifies request stability during back-pressure.
 
@@ -45,3 +45,6 @@ The test program loads two operands, adds them, stores the result to shared addr
 
 
 The integrated program stores its data at address 0x80, outside the instruction sequence. This is intentional: in a von Neumann machine, a STORE to an address holding code modifies that instruction. An earlier test placement at 0x0A correctly overwrote the HALT word, and the CPU continued executing the changed memory contents; the regression now avoids that collision while preserving the unified address space.
+
+
+The ALU candidate is independently checked against the native reference for directed carry-boundary patterns and 50,000 deterministic randomized ADD/XOR/AND/OR cases. CI also gathers generic Yosys statistics for all four CPU parameter combinations. Those counts are structural proxies only, not mapped timing, physical area or power.
