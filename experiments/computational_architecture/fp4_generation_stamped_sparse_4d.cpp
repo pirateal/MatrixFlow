@@ -76,7 +76,7 @@ static Sparse25 evolve_sparse27(const State23& input,const std::vector<State23>&
                                 size_t* max_delta=nullptr,uint64_t* evaluated=nullptr) {
     const int n=static_cast<int>(input.size());
     Sparse25 current;
-    DeltaIndex27 overlay(n),candidate_marks(n);
+    DeltaIndex27 overlay(n);GenerationMarks27 candidate_marks(n);
     uint64_t work=0;size_t peak=0;
     for(int t=0;t<iterations;++t){
         overlay.begin();
@@ -85,10 +85,7 @@ static Sparse25 evolve_sparse27(const State23& input,const std::vector<State23>&
         std::vector<int> candidates;
         candidates.reserve(std::min<size_t>(n,sources.size()+current.size()*9));
         auto add=[&](int tile){
-            if(candidate_marks.find(tile)<0){
-                candidate_marks.insert(tile,0);
-                candidates.push_back(tile);
-            }
+            if(candidate_marks.mark(tile))candidates.push_back(tile);
         };
         for(int tile:sources)add(tile);
         for(const auto& e:current){
