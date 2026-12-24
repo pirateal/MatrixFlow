@@ -206,6 +206,20 @@ jobs:
               yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v; chparam -set ALU_LAYOUT $layout -set SELECT_LAYOUT $selector von_neumann_cpu16_alu_select_compare; hierarchy -top von_neumann_cpu16_alu_select_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
             done
           done
+      - name: Estimate constrained timing for all ALU topology and selector combinations
+        run: |
+          # Common estimated IO model for all 16 combinational ALU candidates.
+          # ABC reports Liberty-based mapping delay; this is pre-layout, without wire parasitics.
+          cat > /tmp/mf-lib/ALU.constr <<'EOF'
+          set_driving_cell INV_X1
+          set_load 1.0
+          EOF
+          for layout in 0 1 2 3 4 5 6 7; do
+            for selector in 0 1; do
+              echo "Timing ALU_LAYOUT=${layout} SELECT_LAYOUT=${selector}"
+              yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v; chparam -set ALU_LAYOUT ${layout} -set SELECT_LAYOUT ${selector} von_neumann_cpu16_alu_select_compare; hierarchy -top von_neumann_cpu16_alu_select_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -constr /tmp/mf-lib/ALU.constr -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+            done
+          done
       - name: Repeat native ALU baseline mappings for reproducibility
         run: |
           set -euo pipefail
