@@ -1,0 +1,13 @@
+# One-time real-checkpoint validation request
+
+This marker triggers the dedicated CPU workflow
+`.github/workflows/real-moe-checkpoint-validation.yml`.
+
+The workflow downloads the public MIT-licensed
+`FlameF0X/TinyMoE-100m-2x8-retrained` Safetensors checkpoint, then analyses
+two real expert tensors for each of the three Mixtral-style projections
+(`w1`, `w2`, `w3`) in layer 0. It uploads compact JSON reports.
+
+This is a weight-structure experiment only. Its current activation inputs are
+seeded Gaussian probes, not hidden states captured from model inference. It
+does not claim perplexity preservation, model-quality preservation, or speedup.
