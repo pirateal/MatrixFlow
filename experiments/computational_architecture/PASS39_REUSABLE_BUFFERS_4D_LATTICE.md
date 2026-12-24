@@ -59,3 +59,21 @@ For one manually selected case:
 \`\`\`bat
 fp4_weighted_4d_reuse_buffers.exe --tiles 16 --iterations 4 --repeats 5
 \`\`\`
+
+
+## Native Windows/MSVC cross-check
+
+A second workflow run validated the same source with MSVC on \`windows-latest\`, using \`/O2\`. The source was fetched directly at the workflow commit, avoiding the repository's Windows checkout-path issue. Compile, scalar-oracle smoke, all six working-set cases, and artifact upload passed in [workflow run #3](https://github.com/pirateal/MatrixFlow/actions/runs/51595091287).
+
+| Tiles per axis | Pass14 baseline ms | Pass39 reusable-buffer ms | Baseline / Pass39 |
+|---:|---:|---:|---:|
+| 8 | 0.887400 | 0.909200 | 0.9760× |
+| 12 | 4.472200 | 4.557300 | 0.9813× |
+| 16 | 15.308500 | 14.464200 | 1.0584× |
+| 20 | 37.365300 | 35.554800 | 1.0509× |
+| 22 | 61.666800 | 60.999600 | 1.0109× |
+| 24 | 95.140400 | 86.488100 | 1.1000× |
+
+The geometric-mean ratio across these six cases is **1.0287×**. The first two small cases regress by about 2%; the larger cases improve, with the largest case about 10% faster. This differs from the Linux/GCC run, where all six cases improved by roughly 0.9–2.9%.
+
+This confirms the important engineering point: allocation reuse and direct stride indexing are safe and can help, but their value depends on working-set size, compiler, and CPU. Do not treat the Pass39 variant as an unconditional replacement on all machines. The native Windows artifact is \`matrixflow-pass39-windows-msvc-sweep\`; it belongs to run #3 above. Neither hosted runner is the user's local i5-10400.
