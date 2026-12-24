@@ -187,9 +187,9 @@ jobs:
       - name: Analyse real expert projections on CPU
         working-directory: experiments/moe_expert_v1
         run: |
-          python analyze_real_moe_checkpoint.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w1 --max-experts 2 --rank 4 --iterations 30 --batch 16 --repeats 7 --output real_tinymoe_layer0_w1.json
-          python analyze_real_moe_checkpoint.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w2 --max-experts 2 --rank 4 --iterations 30 --batch 16 --repeats 7 --output real_tinymoe_layer0_w2.json
-          python analyze_real_moe_checkpoint.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w3 --max-experts 2 --rank 4 --iterations 30 --batch 16 --repeats 7 --output real_tinymoe_layer0_w3.json
+          python analyze_real_moe_checkpoint.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w1 --max-experts 2 --rank 6 --iterations 40 --batch 16 --repeats 7 --output real_tinymoe_layer0_w1.json
+          python analyze_real_moe_checkpoint.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w2 --max-experts 2 --rank 6 --iterations 40 --batch 16 --repeats 7 --output real_tinymoe_layer0_w2.json
+          python analyze_real_moe_checkpoint.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w3 --max-experts 2 --rank 6 --iterations 40 --batch 16 --repeats 7 --output real_tinymoe_layer0_w3.json
       - name: Upload real checkpoint reports
         uses: actions/upload-artifact@v4
         with:
