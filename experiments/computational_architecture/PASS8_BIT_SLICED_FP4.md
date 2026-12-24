@@ -26,6 +26,26 @@ The executable compares byte-per-symbol scalar processing with bit-sliced block 
 
 The bit-sliced path stores 32 bytes per 64 nodes, versus 64 bytes in the byte reference. Its 4-bit-per-node payload is 2× smaller. This comparison does not include an external interface's encoding/decoding costs.
 
+## First GitHub CPU benchmark
+
+The 1,048,576-node benchmark passed exact output comparisons for all five operators. Each 64-node block occupied 32 bytes of bit planes, for 524,288 bytes total versus 1,048,576 bytes in the byte-per-symbol reference.
+
+| Operation | Byte reference (ms) | Bit-sliced (ms) | Measured ratio |
+|---|---:|---:|---:|
+| XOR | 0.855 | 0.0272 | 31.47× |
+| AND | 0.923 | 0.0241 | 38.33× |
+| Z16 addition | 0.750 | 0.0385 | 19.49× |
+| GF16 multiply | 2.164 | 0.0676 | 32.01× |
+| GF16 inverse-affine S-box | 18.510 | 0.0989 | 187.24× |
+
+Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/51549050801
+
+### Important interpretation
+
+These are promising results, but they are not yet a universal speedup claim. The scalar byte reference performs one operation per node; the bit-sliced version performs the same independent operation across 64 lanes using 64-bit Boolean instructions. This is the intended bit-parallel comparison. The S-box ratio is especially inflated by the scalar reference's per-symbol inverse search, whereas the bit-sliced path uses a fixed Boolean network. A fair production comparison should also include optimised byte/SIMD baselines and conversion/interface costs.
+
+The result establishes that the four-plane representation is exact and can exploit substantial within-word parallelism on a conventional CPU. The next test should fuse recurrent neighbour interactions while keeping bit planes resident, rather than benchmark isolated operators alone.
+
 ## Interpretation
 
 Bit-slicing is especially promising for Boolean logic because each machine word carries 64 independent lanes. Arithmetic and nonlinear transforms require more instructions, but can still exploit the same lane parallelism. The next architecture step is to fuse multiple lattice operations so intermediate bit planes remain resident in registers/cache instead of repeatedly decoding and re-encoding symbols.
