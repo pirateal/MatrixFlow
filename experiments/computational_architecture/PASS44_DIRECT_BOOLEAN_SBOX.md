@@ -61,7 +61,18 @@ The integrated Linux/GCC rerun completed successfully. Every size reported \`pro
 | 22 | 53.643322 | 50.678578 | 1.0585× |
 | 24 | 76.432193 | 71.381052 | 1.0708×
 
-The Windows/MSVC leg of this integrated rerun had not yet completed when these notes were updated.
+The integrated Windows/MSVC rerun also completed successfully. Every working set reported \`production_anf_kernel_exact=true\`; the geometric-mean speed ratio is **1.0567×**, or **5.67% faster**.
+
+| Tiles per axis | Inverse-chain ms | Integrated ANF ms | Speed ratio |
+|---:|---:|---:|---:|
+| 8 | 0.922700 | 0.856700 | 1.0770× |
+| 12 | 4.516700 | 4.265700 | 1.0588× |
+| 16 | 14.367200 | 13.611700 | 1.0555× |
+| 20 | 34.231700 | 32.657900 | 1.0482× |
+| 22 | 50.009300 | 47.627300 | 1.0500× |
+| 24 | 71.326000 | 67.859500 | 1.0511×
+
+Both toolchains now confirm a consistent improvement in the integrated function. The ANF S-box is suitable as the preferred 4D optimized callable, while the original inverse-chain function remains available as the oracle/reference.
 
 
 ## Engineering interpretation
