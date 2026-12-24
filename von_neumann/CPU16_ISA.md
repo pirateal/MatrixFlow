@@ -10,7 +10,7 @@ The register file contains eight 16-bit registers:
 - **R1–R7** are general-purpose registers.
 - The register file provides two asynchronous read ports and one synchronous write port. `RF_LAYOUT=0` uses conventional word storage; `RF_LAYOUT=1` uses MatrixFlow bit planes.
 
-All immediate and register-indirect data addresses are 8-bit word addresses. Indirect operations use the low eight bits of their base register. LDI zero-extends its 8-bit immediate to 16 bits.
+All immediate and register-indirect data addresses and stack return PCs are 8-bit word addresses. Indirect operations use the low eight bits of their base register. LDI zero-extends its 8-bit immediate to 16 bits.
 
 ## Instruction formats
 
@@ -67,6 +67,18 @@ For STORER, the first read port selects the data-source register `rd`, while the
 The default `STACK_TOP` is `8'hFF`. The first CALL writes word `0xFF`, the next nested CALL writes word `0xFE`, and corresponding RET instructions unwind those entries in reverse order. The stack resides in the same unified 256-word memory as instructions and data. Software must reserve its stack region and avoid collisions with code or data. The current 8-bit stack pointer has no overflow/underflow trap or stack-bound protection.
 
 CALL and RET are memory transactions, so they wait for the existing arbiter's `data_ready` handshake and are not overlapped with instruction fetch. The CPU exposes the current stack pointer on `debug_stack_pointer` for verification.
+## Memory-backed call stack
+
+CALL (opcode C) uses the low eight instruction bits as an absolute target. On an accepted CALL, the CPU writes the zero-extended sequential return address (`PC+1`) to `MEM[SP]`, decrements the stack pointer and branches to the target.
+
+RET (opcode D, fixed encoding `16'hD000`) reads `MEM[SP+1]`, uses its low byte as the return PC and increments the stack pointer after the read is accepted. The stack pointer therefore identifies the next free location in a descending stack.
+
+The default `STACK_TOP` is `8'hFF`. The first CALL writes word `0xFF`; a nested CALL writes word `0xFE`; RET unwinds these entries in reverse order. The stack is in unified memory alongside instructions and data. Software must reserve its stack region. Overflow/underflow detection and stack-bound traps are not implemented.
+
+CALL/RET use the shared-memory data ready/valid handshake and serialize with instruction fetch. They do not update the zero flag. The current stack pointer is exposed on the CPU's `debug_stack_pointer` output.
+
+See [CPU16_CALL_RETURN.md](CPU16_CALL_RETURN.md) for the design and nested-call validation.
+
 ## Shared-memory protocol and fetch fusion
 
 LOAD, STORE, LOADR, STORER, CALL and RET use the same shared-memory data-request path. The execution unit holds its operation and register operands while `data_ready` is low. The CPU advances only after the request is accepted.
@@ -96,6 +108,18 @@ Indirect test cycle counts:
 | 3 | 109 | 101 |
 
 The eight-cycle difference is one fetch/execute boundary removed for each of the eight LDI instructions in the 17-instruction program. All eight indirect data operations still serialize with instruction fetch on the single shared port.
+
+## Nested CALL/RET verification — run #304
+
+The nested-call testbench [tb_von_neumann_cpu16_call_return.v](rtl/tb_von_neumann_cpu16_call_return.v) performs two nested calls and verifies both return addresses, the final stack pointer, register results, the caller's store result and the complete 256-word memory image across the baseline and four fused CPU variants.
+
+Run [#304](https://github.com/pirateal/MatrixFlow/actions/runs/51598629993) passed its early CALL/RET RTL gate at memory waits of 0, 1 and 3 cycles:
+
+| Memory wait | Baseline cycles | Fused cycles |
+|---:|---:|---:|
+| 0 | 20 | 16 |
+| 1 | 35 | 31 |
+| 3 | 65 | 61 |
 
 ## Current scope
 
