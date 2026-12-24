@@ -8,6 +8,7 @@ module tb_matrixflow_regfile8x8;
     reg [2:0] read_address_a = 0;
     reg [2:0] read_address_b = 0;
     wire [7:0] read_data_a, read_data_b;
+    wire [7:0] conventional_read_a, conventional_read_b;
     reg [7:0] expected [0:7];
     integer i, j, k, cycle;
     reg [31:0] seed;
@@ -17,6 +18,13 @@ module tb_matrixflow_regfile8x8;
         .write_address(write_address), .write_data(write_data),
         .read_address_a(read_address_a), .read_address_b(read_address_b),
         .read_data_a(read_data_a), .read_data_b(read_data_b)
+    );
+
+    conventional_regfile8x8 baseline (
+        .clk(clk), .reset(reset), .write_enable(write_enable),
+        .write_address(write_address), .write_data(write_data),
+        .read_address_a(read_address_a), .read_address_b(read_address_b),
+        .read_data_a(conventional_read_a), .read_data_b(conventional_read_b)
     );
 
     task tick;
@@ -35,9 +43,11 @@ module tb_matrixflow_regfile8x8;
                     read_address_a = ra[2:0];
                     read_address_b = rb[2:0];
                     #1;
-                    if (read_data_a !== expected[ra] || read_data_b !== expected[rb]) begin
-                        $display("FAIL read a=%0d b=%0d got=%02x,%02x expected=%02x,%02x",
-                            ra, rb, read_data_a, read_data_b, expected[ra], expected[rb]);
+                    if (read_data_a !== expected[ra] || read_data_b !== expected[rb] ||
+                        conventional_read_a !== expected[ra] || conventional_read_b !== expected[rb] ||
+                        read_data_a !== conventional_read_a || read_data_b !== conventional_read_b) begin
+                        $display("FAIL read a=%0d b=%0d MF=%02x,%02x conventional=%02x,%02x expected=%02x,%02x",
+                            ra, rb, read_data_a, read_data_b, conventional_read_a, conventional_read_b, expected[ra], expected[rb]);
                         $fatal(1);
                     end
                 end
@@ -88,7 +98,7 @@ module tb_matrixflow_regfile8x8;
         for (i = 0; i < 8; i = i + 1) expected[i] = 0;
         check_reads();
 
-        $display("PASS: MatrixFlow 8x8 register file, dual reads, synchronous writes, reset, and zero register");
+        $display("PASS: MatrixFlow bit-plane and conventional 8x8 register files are equivalent");
         $finish;
     end
 endmodule
