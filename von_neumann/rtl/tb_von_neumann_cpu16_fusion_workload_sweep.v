@@ -39,7 +39,8 @@ module von_neumann_cpu16_fusion_workload_case #(
         .debug_registers(r_f1), .debug_zero_flag(z_f1)
     );
     von_neumann_cpu16 #(
-        .RF_LAYOUT(0), .ALU_LAYOUT(4), .PIPELINED_FETCH(1), .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)
+        .RF_LAYOUT(0), .ALU_LAYOUT(4), .PIPELINED_FETCH(1),
+        .ARBITER_ADDRESS_LAYOUT(1), .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)
     ) cpu_fused_hybrid_alu (
         .clk(clk), .reset(reset), .debug_pc(pc_h0), .debug_halted(h_h0),
         .debug_registers(r_h0), .debug_zero_flag(z_h0)
