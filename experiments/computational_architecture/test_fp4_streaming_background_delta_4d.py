@@ -21,7 +21,8 @@ class StreamingBackgroundTests(unittest.TestCase):
                 self.assertTrue(result["background_streamed"])
                 self.assertEqual(result["stored_trajectory_frames"], 2)
                 self.assertEqual(result["two_frame_background_bytes"], 2 * result["background_frame_bytes"])
-                self.assertGreater(result["avoided_full_trajectory_bytes"], result["two_frame_background_bytes"])
+                self.assertEqual(result["full_trajectory_bytes"], 5 * result["background_frame_bytes"])
+                self.assertEqual(result["avoided_full_trajectory_bytes"], 3 * result["background_frame_bytes"])
 
 if __name__ == "__main__":
     unittest.main()
