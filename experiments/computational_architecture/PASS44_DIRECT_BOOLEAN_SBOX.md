@@ -50,6 +50,20 @@ The first benchmark used an independent experiment implementation. The exact ANF
 
 The Pass44 benchmark is now wired to call the integrated production function directly, and the test asserts \`production_anf_kernel_exact=true\`. The follow-up integrated-source GCC/MSVC validation is tracked by [Pass44 workflow run #4](https://github.com/pirateal/MatrixFlow/actions/runs/51600019624).
 
+The integrated Linux/GCC rerun completed successfully. Every size reported \`production_anf_kernel_exact=true\`; the geometric-mean ratio of inverse-chain over ANF is **1.0605×**, a **6.05% speed improvement**.
+
+| Tiles per axis | Inverse-chain ms | Integrated ANF ms | Speed ratio |
+|---:|---:|---:|---:|
+| 8 | 0.885599 | 0.829415 | 1.0677× |
+| 12 | 4.552879 | 4.310879 | 1.0561× |
+| 16 | 14.760749 | 14.050570 | 1.0505× |
+| 20 | 35.630602 | 33.628531 | 1.0595× |
+| 22 | 53.643322 | 50.678578 | 1.0585× |
+| 24 | 76.432193 | 71.381052 | 1.0708×
+
+The Windows/MSVC leg of this integrated rerun had not yet completed when these notes were updated.
+
+
 ## Engineering interpretation
 
 This is the strongest arithmetic optimization from the latest passes. It replaces the general inverse/multiplication chain with a compact AND/XOR network, without changing field semantics or the 4-bit node representation. It is an exact logic transformation, not approximation or compression.
