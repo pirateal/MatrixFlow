@@ -96,3 +96,26 @@ A dedicated two-read/one-write 8 x 16-bit register file now compares conventiona
 ## 16-bit 4x4 carry-lattice ALU
 
 A second ALU implementation is now available as a selectable CPU parameter. The reference uses native RTL arithmetic; the MatrixFlow candidate divides the 16-bit adder into four 4-bit groups, computes local generate/propagate terms and combines group carries with explicit lookahead equations. The standalone test checks directed carry boundaries and 50,000 deterministic randomized operations. The integrated CPU test compares all four combinations of conventional/bit-plane register files and reference/lattice ALUs cycle by cycle. See [ALU experiment](CPU16_MATRIXFLOW_ALU.md), [RTL](rtl/von_neumann_cpu16_alu.v), and [testbench](rtl/tb_von_neumann_cpu16_alu.v).
+
+
+## 16-bit CPU instruction set and register-indirect memory
+
+The 16-bit CPU now has a documented compact ISA with NOP, LDI, ADD/XOR/AND/OR, direct LOAD/STORE, JMP/JZ, register-indirect LOADR/STORER and HALT. LOADR uses the register named by `ra` as its effective address; STORER uses the two register-file read ports in parallel for source data (`rd`) and base address (`ra`). Both operations use the existing shared-memory arbiter and wait/ready handshake.
+
+- [16-bit ISA and instruction formats](CPU16_ISA.md)
+- [Execution-unit RTL](rtl/von_neumann_cpu16_execution_unit.v)
+- [Indirect-memory CPU testbench](rtl/tb_von_neumann_cpu16_indirect_memory.v)
+
+The indirect test compares a conventional baseline with fused-fetch CPUs using both register-file layouts and both native/hybrid ALU layouts. It also exercises deterministic memory wait states.
+
+## Single-port execute/fetch fusion
+
+The CPU can set `PIPELINED_FETCH=1` to use the shared memory port during a completed non-memory instruction to fetch its successor. Branch targets are fetched directly; a stalled successor request holds the PC and current instruction and suppresses repeated execution. LOAD/STORE/LOADR/STORER remain serialized with instruction fetch because the design retains one physical memory port. The default remains `PIPELINED_FETCH=0` so the original fetch-then-execute behavior remains available as a baseline.
+
+- [Fetch-fusion design, workload and latency results](CPU16_FETCH_FUSION.md)
+- [Fused-fetch controller test](rtl/tb_von_neumann_cpu_bus_controller_fetch_fusion.v)
+- [Full-CPU baseline/fused comparison](rtl/tb_von_neumann_cpu16_fetch_fusion.v)
+- [Instruction-mix workload sweep](rtl/tb_von_neumann_cpu16_fusion_workload_sweep.v)
+- [Deterministic generated-program differential test](rtl/tb_von_neumann_cpu16_fetch_fusion_random.v)
+
+The measured short-program sweeps show fewer cycles for ALU-heavy, taken-branch-heavy, mixed-branch and LOAD/STORE-heavy programs, including tests with 0, 1 and 3 configured memory wait cycles. These are RTL cycle-count comparisons, not physical clock-frequency or silicon-speed measurements.
