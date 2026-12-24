@@ -2,7 +2,8 @@
 // RF_LAYOUT=0 uses conventional word storage; RF_LAYOUT=1 uses MatrixFlow bit planes.
 module von_neumann_cpu16 #(
     parameter RF_LAYOUT = 0,
-    parameter ALU_LAYOUT = 0
+    parameter ALU_LAYOUT = 0,
+    parameter PIPELINED_FETCH = 0
 ) (
     input wire clk, input wire reset,
     output wire [7:0] debug_pc, output wire debug_halted,
@@ -20,7 +21,7 @@ module von_neumann_cpu16 #(
     wire [15:0] memory_write_data, memory_read_data;
     wire memory_write_enable, memory_access_kind, memory_valid, memory_ready;
 
-    von_neumann_cpu_bus_controller controller (
+    von_neumann_cpu_bus_controller #(.PIPELINED_FETCH(PIPELINED_FETCH)) controller (
         .clk(clk), .reset(reset), .pc(debug_pc), .instruction(instruction),
         .instruction_valid(instruction_valid), .halted(debug_halted),
         .execute_done(execute_done), .execute_branch(execute_branch),
