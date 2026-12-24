@@ -107,3 +107,9 @@ jobs:
         run: |
           c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_weighted_4d_avx2.cpp -o fp4_weighted_4d_avx2
           ./fp4_weighted_4d_avx2 --tiles 12 --iterations 8 --repeats 7
+      - name: Compile and validate 4D FP4 LLC capacity sweep
+        run: python experiments/computational_architecture/test_fp4_4d_llc_sweep.py
+      - name: Benchmark 4D FP4 LLC capacity sweep
+        run: |
+          c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_4d_llc_sweep.cpp -o fp4_4d_llc_sweep
+          ./fp4_4d_llc_sweep --iterations 1 --repeats 3
