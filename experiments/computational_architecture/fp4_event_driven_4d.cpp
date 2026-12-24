@@ -110,7 +110,16 @@ int main(int argc,char**argv) {
     }
     State23 full_changed=initial;
     for(int step=0;step<iterations;++step)full_changed=full_step23(full_changed,changed_input,side);
-    if(!equal23(candidate,full_changed)){std::cerr<<"event-driven result differs from full recomputation\n";return 3;}
+    if(!equal23(candidate,full_changed)){
+        for(int i=0;i<n;++i) if(candidate[i]!=full_changed[i]) {
+            int first=-1; for(int k=0;k<64;++k) if(candidate[i][k]!=full_changed[i][k]) { first=k; break; }
+            std::cerr<<"event-driven mismatch tile="<<i<<" local_node="<<first
+                     <<" candidate="<<int(candidate[i][first])<<" full="<<int(full_changed[i][first])
+                     <<" dirty_count="<<std::count(dirty.begin(),dirty.end(),uint8_t(1))<<"\\n";
+            break;
+        }
+        return 3;
+    }
     std::cout<<std::fixed<<std::setprecision(6)
       <<"{\"experiment\":\"pass23_event_driven_sparse_4d_update\","
       <<"\"tiles_per_axis\":"<<side<<",\"tiles\":"<<n<<",\"nodes\":"<<n*64
