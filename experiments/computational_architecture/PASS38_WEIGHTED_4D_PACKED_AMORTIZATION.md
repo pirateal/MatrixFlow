@@ -52,3 +52,34 @@ Smoke case: side 2 (16 tiles, 1,024 logical nodes), two iterations:
 - Exact output match across all three paths.
 
 For this smoke case, the conversion-inclusive packed route measured 8.32× faster than the AVX2 byte path. The sample is small and hosted; treat it as a correctness/initial feasibility result, not as the target i5-10400 benchmark. The larger tile sweep in the Windows launcher is the relevant next measurement.
+
+## Full six-size hosted CPU sweep
+
+Dedicated Pass38 workflow run #1 completed successfully:
+https://github.com/pirateal/MatrixFlow/actions/runs/51593441037
+
+Runner:
+- AMD EPYC 9V74 80-Core Processor.
+- 16 logical processors exposed to the job.
+- GCC 15.2.0, AVX2 enabled.
+- Pass38 detected L1 data 32 KiB, L2 1 MiB and L3 32 MiB using Linux sysfs.
+- One thread is used by the benchmark.
+
+All measurements below use four recurrence iterations and three timed repeats. Values are median milliseconds from the benchmark.
+
+| Tiles per axis | Logical nodes | Byte state + input | Bit-plane state + input | AVX2 bytes ms | Resident bit-slice ms | Pack + compute + unpack ms | AVX2 / packed E2E |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8 | 262,144 | 512 KiB | 256 KiB | 12.044 | 0.851 | 1.069 | 11.27× |
+| 12 | 1,327,104 | 2.53 MiB | 1.27 MiB | 61.438 | 4.463 | 5.447 | 11.28× |
+| 16 | 4,194,304 | 8 MiB | 4 MiB | 192.798 | 14.062 | 17.514 | 11.01× |
+| 20 | 10,240,000 | 19.53 MiB | 9.77 MiB | 473.692 | 34.587 | 41.916 | 11.30× |
+| 22 | 14,992,384 | 28.60 MiB | 14.30 MiB | 691.273 | 50.418 | 61.610 | 11.22× |
+| 24 | 21,233,664 | 40.50 MiB | 20.25 MiB | 979.234 | 72.329 | 87.914 | 11.14× |
+
+Exact output match was true for all six cases and all three execution paths. The two-array state+input payload is exactly halved by the four-plane representation. The conversion-inclusive path retained a consistent 11.0–11.3× advantage over the explicit AVX2 byte path across the measured sizes.
+
+The largest byte state+input payload (40.5 MiB) exceeds this runner's reported 32 MiB L3; the corresponding bit-plane payload is 20.25 MiB. The speed ratio remains similar at the large size. This indicates that, for this recurrence and implementation, throughput is not solely dependent on fitting the two primary arrays inside L3. It does not prove there is no cache-miss penalty: no performance counters were collected, and next-state/output/temporary allocations add to the true working set.
+
+These are hosted EPYC results, not i5-10400 measurements. The i5-10400's 12 MiB L3, memory subsystem, compiler and Windows implementation may shift absolute timings and ratios. Run the Windows launcher on the target PC for the final hardware-specific result.
+
+The machine-readable six-row sweep is archived in the matrixflow-pass38-full-cache-sweep artifact for this workflow run.
