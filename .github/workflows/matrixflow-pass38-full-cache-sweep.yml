@@ -42,10 +42,8 @@ jobs:
           set -euo pipefail
           : > pass38_full_cache_sweep.jsonl
           for side in 8 12 16 20 22 24; do
-            echo "===== Pass38: \${side} tiles per axis, four iterations, three repeats ====="
-            ./fp4_weighted_4d_packed_amortization \\
-              --tiles "\${side}" --iterations 4 --repeats 3 \\
-              | tee -a pass38_full_cache_sweep.jsonl
+            echo "===== Pass38: ${side} tiles per axis, four iterations, three repeats ====="
+            ./fp4_weighted_4d_packed_amortization --tiles "$side" --iterations 4 --repeats 3 | tee -a pass38_full_cache_sweep.jsonl
           done
 
       - name: Upload Pass38 measurements
