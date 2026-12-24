@@ -16,7 +16,10 @@ module tb_von_neumann_memory_arbiter;
   wire [15:0] memory_write_data;
   wire memory_write_enable, memory_access_kind, memory_valid;
   wire memory_ready;
+  wire memory_raw_ready;
+  reg memory_stall=0;
   wire [15:0] memory_read_data;
+  reg [7:0] held_address;
   reg [15:0] expected [0:255];
   integer i,k,fetch_accepts,data_accepts;
   reg [31:0] rng;
@@ -34,10 +37,14 @@ module tb_von_neumann_memory_arbiter;
     .memory_ready(memory_ready),.memory_read_data(memory_read_data));
 
   von_neumann_shared_memory256x16 mem(
-    .clk(clk),.valid(memory_valid),.access_kind(memory_access_kind),
+    .clk(clk),.valid(memory_valid && memory_ready),.access_kind(memory_access_kind),
     .write_enable(memory_write_enable),.address(memory_address),
     .write_data(memory_write_data),.read_data(memory_read_data),
-    .ready(memory_ready));
+    .ready(memory_raw_ready));
+
+  // External back-pressure models a slower memory target. The arbiter must
+  // retain the selected request until this acceptance signal is released.
+  assign memory_ready = !memory_stall;
 
   task tick;
     begin @(posedge clk); #1; @(negedge clk); end
@@ -103,6 +110,40 @@ module tb_von_neumann_memory_arbiter;
       $fatal(1,"unfair sustained arbitration fetch=%0d data=%0d",
              fetch_accepts,data_accepts);
     fetch_valid=0; data_valid=0;
+
+    // Hold both clients under back-pressure. The selected grant and address
+    // must remain stable, and a pending data write must not commit early.
+    fetch_valid=1; fetch_address=8'h22;
+    data_valid=1; data_write_enable=1; data_address=8'hF2;
+    data_write_data=16'hC33C;
+    memory_stall=1; #1;
+    held_address=memory_address;
+    if(!memory_valid || fetch_ready || data_ready)
+      $fatal(1,"arbiter accepted a request while memory was stalled");
+    for(k=0;k<3;k=k+1) begin
+      tick(); #1;
+      if(memory_address!==held_address || fetch_ready || data_ready)
+        $fatal(1,"arbiter changed grant or accepted during back-pressure");
+      if(mem.mem[8'hF2]!==expected[8'hF2])
+        $fatal(1,"data write committed before memory acceptance");
+    end
+    memory_stall=0; #1;
+    if(fetch_ready==data_ready)
+      $fatal(1,"exactly one client must be accepted after back-pressure");
+    if(data_ready) begin
+      tick(); expected[8'hF2]=16'hC33C;
+    end else begin
+      tick();
+      #1;
+      if(!data_ready || fetch_ready)
+        $fatal(1,"deferred data request was not accepted after fetch");
+      tick(); expected[8'hF2]=16'hC33C;
+    end
+    #1;
+    if(mem.mem[8'hF2]!==16'hC33C)
+      $fatal(1,"deferred data write did not commit after acceptance");
+    if(fetch_ready) tick();
+    fetch_valid=0; data_valid=0; data_write_enable=0;
 
     // Randomized single-client and contended reads/writes with reference checks.
     rng=32'h4D464152;
