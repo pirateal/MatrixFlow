@@ -163,8 +163,13 @@ static inline uint8_t transform35(uint8_t v) {
 }
 
 static void run_scalar35(std::vector<uint8_t>& v, unsigned rounds) {
-    for(unsigned r=0;r<rounds;++r)
+    for(unsigned r=0;r<rounds;++r) {
+#if defined(_MSC_VER)
+        // Keep the reference genuinely scalar under MSVC; the SIMD path is explicit below.
+        #pragma loop(no_vector)
+#endif
         for(size_t i=0;i<v.size();++i) v[i]=transform35(v[i]);
+    }
 }
 
 #if MF35_AVX2_COMPILED

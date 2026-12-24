@@ -54,7 +54,7 @@ From an x64 Native Tools Command Prompt for Visual Studio or a MinGW-w64 termina
 
 run_fp4_same_operation_cache_compare_windows.bat
 
-The MSVC path uses /arch:AVX2 /Qvec-; the MinGW path uses -mavx2 -fno-tree-vectorize -fno-tree-slp-vectorize. The i5-10400 supports AVX2. The executable also checks CPU/OS AVX2 availability before running.
+The MSVC path uses /arch:AVX2; the scalar reference loop has an MSVC loop-level no-vector directive. The MinGW path uses -mavx2 -fno-tree-vectorize -fno-tree-slp-vectorize. The i5-10400 supports AVX2. The executable also checks CPU/OS AVX2 availability before running.
 
 The default uses four rounds and five repeats. Save results with:
 
