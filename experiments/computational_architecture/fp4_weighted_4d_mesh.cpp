@@ -17,6 +17,7 @@ static inline P4 pxor(P4 a,const P4&b){for(int i=0;i<4;++i)a[i]^=b[i];return a;}
 static inline P4 xtime(P4 a){return {a[3],a[0]^a[3],a[1],a[2]};}
 static inline P4 mul_const(P4 a,int c){P4 out{};for(int i=0;i<4;++i){if(c&(1<<i))out=pxor(out,a);a=xtime(a);}return out;}
 static inline uint8_t gf_scalar(uint8_t a,uint8_t b){uint8_t out=0;for(int i=0;i<4;++i){if(b&1)out^=a;b>>=1;a<<=1;if(a&16)a^=0x13;}return out&15;}
+static uint8_t MUL[16][16]{};static void init_mul(){for(int a=0;a<16;++a)for(int b=0;b<16;++b)MUL[a][b]=gf_scalar(static_cast<uint8_t>(a),static_cast<uint8_t>(b));}
 static inline uint8_t sb(uint8_t x){uint8_t iv=0;if(x)for(uint8_t y=1;y<16;++y)if(gf_scalar(x,y)==1){iv=y;break;}return static_cast<uint8_t>((((iv<<1)|(iv>>3))^9)&15);}
 static const std::array<uint8_t,16>& table(){static std::array<uint8_t,16>t{};static bool ok=false;if(!ok){for(int i=0;i<16;++i)t[i]=sb(i);ok=true;}return t;}
 static inline int tile_index(int a,int b,int c,int d,int side){return (((a*side+b)*side+c)*side+d);}
@@ -43,7 +44,7 @@ static std::vector<Grid> run_scalar(const std::vector<Grid>&src,const std::vecto
  for(int a=0;a<2;++a)for(int b=0;b<2;++b)for(int c=0;c<4;++c)for(int d=0;d<4;++d){int ga=ta*2+a,gb=tb*2+b,gc=tc*4+c,gd=td*4+d,idx=a*32+b*16+c*4+d;
  auto at=[&](int aa,int bb,int cc,int dd)->uint8_t{aa=(aa+dims[0])%dims[0];bb=(bb+dims[1])%dims[1];cc=(cc+dims[2])%dims[2];dd=(dd+dims[3])%dims[3];int ti=tile_index(aa/2,bb/2,cc/4,dd/4,side),li=(aa%2)*32+(bb%2)*16+(cc%4)*4+(dd%4);return q[ti][li];};
  int co[8][4]={{ga-1,gb,gc,gd},{ga+1,gb,gc,gd},{ga,gb-1,gc,gd},{ga,gb+1,gc,gd},{ga,gb,gc-1,gd},{ga,gb,gc+1,gd},{ga,gb,gc,gd-1},{ga,gb,gc,gd+1}};
- uint8_t v=q[tile][idx]^in[tile][idx];for(int dir=0;dir<8;++dir)v^=gf_scalar(at(co[dir][0],co[dir][1],co[dir][2],co[dir][3]),static_cast<uint8_t>(coefficient(ta,tb,tc,td,dir)));
+ uint8_t v=q[tile][idx]^in[tile][idx];for(int dir=0;dir<8;++dir)v^=MUL[coefficient(ta,tb,tc,td,dir)][at(co[dir][0],co[dir][1],co[dir][2],co[dir][3])];
  next[tile][idx]=lut[v];
  }}q.swap(next);}return q;
 }
@@ -54,7 +55,7 @@ int main(int argc,char**argv){
  if(smoke){side=2;iters=2;reps=3;}if(side<2||iters<1||reps<1)return 2;
  int count=side*side*side*side;std::vector<Grid>gs(count),is(count);uint32_t seed=0x4d463432u;
  for(int q=0;q<count;++q)for(int i=0;i<64;++i){seed=seed*1664525u+1013904223u;gs[q][i]=(seed>>24)&15;seed=seed*1664525u+1013904223u;is[q][i]=(seed>>24)&15;}
- std::vector<P4>ps(count),pi(count);for(int q=0;q<count;++q){ps[q]=enc(gs[q]);pi[q]=enc(is[q]);}Masks masks;
+ std::vector<P4>ps(count),pi(count);for(int q=0;q<count;++q){ps[q]=enc(gs[q]);pi[q]=enc(is[q]);}Masks masks;init_mul();
  auto ref=run_scalar(gs,is,side,iters);auto got=run_bits(ps,pi,side,iters,masks);
  for(int q=0;q<count;++q)if(dec(got[q])!=ref[q]){std::cerr<<"weighted 4D mismatch tile "<<q<<"\n";return 3;}
  double st=bench([&](){volatile auto z=run_scalar(gs,is,side,iters);(void)z;},reps),bt=bench([&](){volatile auto z=run_bits(ps,pi,side,iters,masks);(void)z;},reps);
