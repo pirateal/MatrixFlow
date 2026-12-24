@@ -231,3 +231,28 @@ Both measurements repeated exactly within the same run. This is substantially sm
 The two runs used the same pinned library and flow but different RTL revisions and produced somewhat different baseline estimates, so the relevant comparisons are each run's own baseline-versus-fused pair. Do not compare absolute baseline numbers across the two runs as though they were obtained from one invocation.
 
 The mapped block contains the bus controller and arbiter, not the memory macro, complete CPU, register file or execution unit. The delay is a pre-layout ABC estimate; it does not include placement, routing, extracted parasitics or a signoff clock constraint. The current design has demonstrated cycle savings but still carries an 8.2% controller/arbiter area premium and 13.8% estimated delay premium in this isolated mapping. The next experiment is to simplify arbitration in the CPU-specific case where fetch and data requests are mutually exclusive by construction, while preserving the general round-robin arbiter for independent clients.
+
+
+## CPU-specific exclusive-request arbiter — run #321
+
+The CPU controller now instantiates the memory arbiter with `EXCLUSIVE_REQUESTS=1`. In this mode, the arbiter directly grants the fetch or data request instead of using its round-robin priority state and grant logic. The general arbiter parameter defaults to `EXCLUSIVE_REQUESTS=0`, so independent two-client users retain the original round-robin behavior.
+
+This optimization is valid only because the CPU controller guarantees mutually exclusive channels: FETCH requests only instruction data; ordinary LOAD/STORE requests occur in EXECUTE while fused successor-fetch is disabled; a fused successor fetch is only requested when `data_valid=0`; and a pending fetch suppresses the data client. HALTED produces no requests. New assertions check this invariant cycle-by-cycle in the controller stall test, generated 40-instruction program, indirect LOADR/STORER program, nested CALL/RET program and stack underflow/overflow tests.
+
+GitHub Actions run [#321](https://github.com/pirateal/MatrixFlow/actions/runs/51600338588) completed successfully, with both CPU-reference and RTL jobs passing. The pinned Nangate45 mapping step compared the CPU-specific exclusive-request controller/arbiter in fusion-off and fusion-on modes and repeated both mappings exactly:
+
+| Mode | Mapped area | ABC delay |
+|---|---:|---:|
+| Exclusive arbiter, fusion off | 289.940 | 355.88 ps |
+| Exclusive arbiter, fusion on | 301.378 | 405.93 ps |
+| Fusion increment | +11.438 (+3.94%) | +50.05 ps (+14.06%) |
+
+The change from the previous PC-reuse controller mapping (run #295) reduces the same-run fusion area premium from 8.21% to 3.94%. The pre-layout delay premium is not reduced: the two runs report approximately 13.8% and 14.1% respectively. Since these measurements come from separate RTL/workflow revisions, compare each run's internal baseline/fused pair rather than comparing absolute baseline values across runs.
+
+This maps only the controller and arbiter logic, not the full CPU or memory macro. It is a Yosys/ABC standard-cell mapping estimate with the pinned Nangate45 library and the common IO constraint model; no placement, route, parasitic extraction, signoff STA or power analysis is included. The general round-robin arbiter remains the default parameterized implementation; the exclusive mode is selected only inside the CPU controller and is protected by the mutual-exclusion assertions.
+
+## Pending-fetch FSM-state encoding — experiment in progress
+
+The separate pending-prefetch flag has now been removed from the CPU controller candidate. The existing 2-bit state register had one unused encoding, so the stalled successor-fetch condition is represented as `STATE_PREFETCH=2'd3`. The PC still holds the outstanding target address, and `instruction_valid` is asserted only in `STATE_EXECUTE`. A completed instruction therefore cannot be executed again while the successor fetch is pending.
+
+This revision is intended to remove a separate state flip-flop and simplify the pending-fetch control. It remains an experiment until the complete CPU, back-pressure, branch, indirect-memory and stack tests pass and the same pinned-library area/timing mapping is extracted. Fewer RTL registers alone do not establish lower mapped area or faster timing.
