@@ -42,7 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           : > pass48_linux_llc_residency.jsonl
-          for side in 32 35 37 38 39 41 44 46; do
+          for side in 16 20 22 23 24 26 32 35 37 38 39 41 44 46; do
             echo "===== Pass48 Linux/GCC side=$side ====="
             ./fp4_weighted_4d_llc_residency --tiles "$side" --iterations 4 --repeats 3 | tee -a pass48_linux_llc_residency.jsonl
           done
@@ -96,7 +96,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           Remove-Item pass48_windows_llc_residency.jsonl -ErrorAction SilentlyContinue
-          foreach ($side in @(32,35,37,38,39,41,44,46)) {
+          foreach ($side in @(16,20,22,23,24,26,32,35,37,38,39,41,44,46)) {
             Write-Host "===== Pass48 Windows/MSVC side=$side ====="
             .\\fp4_weighted_4d_llc_residency.exe --tiles $side --iterations 4 --repeats 3 | Tee-Object -FilePath pass48_windows_llc_residency.jsonl -Append
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
