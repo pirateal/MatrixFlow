@@ -3,8 +3,9 @@
 // The execution unit holds data_valid and its payload until data_ready.
 module von_neumann_cpu_bus_controller #(
     parameter PIPELINED_FETCH = 0,
-    parameter FETCH_ADDRESS_LAYOUT = 0,
-    parameter ARBITER_ADDRESS_LAYOUT = 0
+    // 0=nested mux, 1=one-hot masked OR, 2=AUTO by PIPELINED_FETCH.
+    parameter FETCH_ADDRESS_LAYOUT = 2,
+    parameter ARBITER_ADDRESS_LAYOUT = 2
 ) (
     input wire clk,
     input wire reset,
@@ -35,6 +36,15 @@ module von_neumann_cpu_bus_controller #(
     localparam STATE_HALTED = 2'd2;
     localparam STATE_PREFETCH = 2'd3;
     reg [1:0] state;
+    // AUTO is a compile-time selection from the measured controller sweep:
+    // one-hot address selection for the baseline CPU, nested muxes for fusion.
+    localparam EFFECTIVE_FETCH_ADDRESS_LAYOUT =
+        (FETCH_ADDRESS_LAYOUT == 2) ? ((PIPELINED_FETCH != 0) ? 0 : 1) :
+        FETCH_ADDRESS_LAYOUT;
+    localparam EFFECTIVE_ARBITER_ADDRESS_LAYOUT =
+        (ARBITER_ADDRESS_LAYOUT == 2) ? ((PIPELINED_FETCH != 0) ? 0 : 1) :
+        ARBITER_ADDRESS_LAYOUT;
+
     // When enabled, use the otherwise-idle memory port during a completed
     // non-memory instruction to fetch its successor in the same execute cycle.
     // STATE_PREFETCH (the fourth FSM encoding) holds a stalled successor
@@ -56,7 +66,7 @@ module von_neumann_cpu_bus_controller #(
     wire [7:0] incremented_pc = pc + 8'd1;
     wire [7:0] fetch_address;
     generate
-        if (FETCH_ADDRESS_LAYOUT == 0) begin : nested_fetch_address
+        if (EFFECTIVE_FETCH_ADDRESS_LAYOUT == 0) begin : nested_fetch_address
             assign fetch_address = fetch_pc_select ? pc :
                 (execute_branch ? execute_branch_target : incremented_pc);
         end else begin : onehot_fetch_address
@@ -78,7 +88,7 @@ module von_neumann_cpu_bus_controller #(
 
     von_neumann_memory_arbiter #(
         .EXCLUSIVE_REQUESTS(1),
-        .ADDRESS_LAYOUT(ARBITER_ADDRESS_LAYOUT)
+        .ADDRESS_LAYOUT(EFFECTIVE_ARBITER_ADDRESS_LAYOUT)
     ) arbiter (
         .clk(clk), .reset(reset),
         .fetch_valid(fetch_valid), .fetch_address(fetch_address),
