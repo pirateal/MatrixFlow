@@ -42,7 +42,7 @@ module tb_von_neumann_cpu16_stack_bounds #(
     );
     von_neumann_cpu16 #(
         .RF_LAYOUT(1), .ALU_LAYOUT(4), .PIPELINED_FETCH(1),
-        .FETCH_ADDRESS_LAYOUT(1),
+        .ARBITER_ADDRESS_LAYOUT(1),
         .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES),
         .STACK_TOP(8'hFF), .STACK_BOTTOM(8'hE0)
     ) underflow_matrixflow (
