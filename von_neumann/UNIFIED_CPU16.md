@@ -26,7 +26,7 @@ The low eight bits are immediate data/address for LDI, LOAD, STORE and branch in
 
 ## Datapath and bus behaviour
 
-von_neumann_cpu16 instantiates the bus controller, the execution unit and the shared 256 x 16 memory. The execution unit contains eight 16-bit registers, an ALU, zero flag, branch logic and data request generation. R0 is constant zero. LOAD and STORE requests remain asserted until the arbiter acknowledges them; the controller advances the PC only after the request completes.
+von_neumann_cpu16 instantiates the bus controller, the execution unit and the shared 256 x 16 memory. The execution unit uses a selectable 8 x 16 register file, an ALU, zero flag, branch logic and data request generation. RF_LAYOUT=0 selects conventional word-major storage; RF_LAYOUT=1 selects the MatrixFlow 16-plane by 7-register transpose. Both store the same 112 writable state bits and preserve hardwired-zero R0. The CPU test runs both layouts side by side and compares PC, halt, register state and zero flag cycle by cycle. LOAD and STORE requests remain asserted until the arbiter acknowledges them; the controller advances the PC only after the request completes.
 
 The integrated top currently connects the zero-wait memory implementation. The separate controller test exercises a delayed data-memory response and verifies request stability during back-pressure.
 
