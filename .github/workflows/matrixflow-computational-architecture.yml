@@ -45,3 +45,9 @@ jobs:
         run: |
           c++ -O3 -std=c++17 experiments/computational_architecture/fp4_logic_kernel.cpp -o fp4_logic_kernel
           ./fp4_logic_kernel --nodes 1048576 --repeats 7
+      - name: Compile and validate 64-way bit-sliced FP4 engine
+        run: python experiments/computational_architecture/test_bitsliced_fp4_engine.py
+      - name: Benchmark 64-way bit-sliced FP4 engine
+        run: |
+          c++ -O3 -std=c++17 experiments/computational_architecture/bitsliced_fp4_engine.cpp -o bitsliced_fp4
+          ./bitsliced_fp4 --nodes 1048576 --repeats 7
