@@ -116,17 +116,22 @@ def run_experiment(batch: int = 8, input_dim: int = 24,
     state, iterations, residual = solve_fixed_point(g, drive, tolerance)
     output = state @ readout.T
 
-    # A stricter, independently iterated reference checks the reported solve.
-    reference, _, _ = solve_fixed_point(g, drive, min(tolerance * 0.01, 1e-8))
+    # Float32 has a finite residual floor; use a materially tighter but
+    # representable tolerance for the independent reference iteration.
+    reference_tolerance = max(tolerance * 0.1, 2e-7)
+    reference, _, _ = solve_fixed_point(g, drive, reference_tolerance)
     reference_output = reference @ readout.T
     output_error = float(np.max(np.abs(output - reference_output)))
 
     timings = []
     for _ in range(2):
-        solve_fixed_point(g, drive, tolerance)
+        warm_drive = x @ u.T
+        warm_state, _, _ = solve_fixed_point(g, warm_drive, tolerance)
+        warm_state @ readout.T
     for _ in range(repeats):
         start = time.perf_counter()
-        s, _, _ = solve_fixed_point(g, drive, tolerance)
+        timed_drive = x @ u.T
+        s, _, _ = solve_fixed_point(g, timed_drive, tolerance)
         s @ readout.T
         timings.append((time.perf_counter() - start) * 1000.0)
 
