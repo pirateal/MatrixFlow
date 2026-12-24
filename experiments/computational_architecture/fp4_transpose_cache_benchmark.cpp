@@ -236,6 +236,7 @@ sink ^= scalar_planes.p[0][0];
     return true;
 }
 
+#ifndef MATRIXFLOW_PASS36_LIBRARY_ONLY
 int main(int argc, char** argv) {
     unsigned rounds = 4, repeats = 3;
     bool smoke = false;
@@ -279,3 +280,4 @@ int main(int argc, char** argv) {
     }
     return 0;
 }
+#endif // MATRIXFLOW_PASS36_LIBRARY_ONLY

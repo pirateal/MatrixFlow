@@ -266,6 +266,13 @@ jobs:
         run: |
           c++ -O3 -std=c++17 -mavx2 -fno-tree-vectorize -fno-tree-slp-vectorize experiments/computational_architecture/fp4_transpose_cache_benchmark.cpp -o fp4_transpose_cache_benchmark
           ./fp4_transpose_cache_benchmark --rounds 4 --repeats 3 --max-bytes 16777216
+
+      - name: Compile and validate Pass37 packed-state amortization
+        run: python experiments/computational_architecture/test_fp4_persistent_packed_amortization.py
+      - name: Benchmark Pass37 packed-state recurrence break-even
+        run: |
+          c++ -O3 -std=c++17 -mavx2 -fno-tree-vectorize -fno-tree-slp-vectorize experiments/computational_architecture/fp4_persistent_packed_amortization.cpp -o fp4_persistent_packed_amortization
+          ./fp4_persistent_packed_amortization --max-bytes 1048576 --max-rounds 32 --repeats 3
   windows-msvc-pass35:
     runs-on: windows-latest
     steps:
@@ -277,6 +284,7 @@ jobs:
           $base = "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/experiments/computational_architecture"
           Invoke-WebRequest -Uri "$base/fp4_same_operation_cache_compare.cpp" -OutFile "fp4_same_operation_cache_compare.cpp"
           Invoke-WebRequest -Uri "$base/fp4_transpose_cache_benchmark.cpp" -OutFile "fp4_transpose_cache_benchmark.cpp"
+          Invoke-WebRequest -Uri "$base/fp4_persistent_packed_amortization.cpp" -OutFile "fp4_persistent_packed_amortization.cpp"
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Compile Pass35 with native MSVC AVX2
         shell: cmd
@@ -296,3 +304,12 @@ jobs:
       - name: Run Pass36 MSVC smoke matrix and check exactness
         shell: cmd
         run: fp4_transpose_cache_benchmark.exe --smoke --rounds 2 --repeats 3
+      - name: Compile Pass37 with native MSVC AVX2
+        shell: cmd
+        run: >-
+          cl /nologo /O2 /arch:AVX2 /std:c++17 /EHsc
+          fp4_persistent_packed_amortization.cpp
+          /Fe:fp4_persistent_packed_amortization.exe
+      - name: Run Pass37 MSVC smoke matrix and check exactness
+        shell: cmd
+        run: fp4_persistent_packed_amortization.exe --smoke --max-rounds 8 --repeats 3
