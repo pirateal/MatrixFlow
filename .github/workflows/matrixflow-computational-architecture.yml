@@ -232,3 +232,16 @@ jobs:
               done
             done
           done
+
+      - name: Compile and validate Pass33 robust cost controller
+        run: python experiments/computational_architecture/test_fp4_robust_cost_controller_4d.py
+      - name: Benchmark Pass33 robust cost controller
+        run: |
+          c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_robust_cost_controller_4d.cpp -o fp4_robust_cost_controller_4d
+          for pattern in clustered even random; do
+            for changed in 128 256; do
+              for margin in 1 5; do
+                ./fp4_robust_cost_controller_4d --tiles 12 --iterations 8 --changed-tiles "$changed" --pattern "$pattern" --margin-percent "$margin" --calibration-repeats 5 --history-window 3 --repeats 3
+              done
+            done
+          done
