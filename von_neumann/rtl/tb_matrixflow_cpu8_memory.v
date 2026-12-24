@@ -72,7 +72,7 @@ module tb_matrixflow_cpu8_memory;
             mw_ref!==mw_state_mf || mw_ref!==mw_all_mf ||
             ma_ref!==ma_state_mf || ma_ref!==ma_all_mf ||
             md_ref!==md_state_mf || md_ref!==md_all_mf)
-          $fatal(1,"pre-edge mismatch at cycle %0d",cycles);
+          begin $display("PRE MISMATCH cycle=%0d pc=%h/%h/%h ins=%h/%h/%h we=%b/%b/%b wa=%d/%d/%d wd=%h/%h/%h mw=%b/%b/%b ma=%h/%h/%h md=%h/%h/%h",cycles,pc_ref,pc_state_mf,pc_all_mf,ins_ref,ins_state_mf,ins_all_mf,we_ref,we_state_mf,we_all_mf,wa_ref,wa_state_mf,wa_all_mf,wd_ref,wd_state_mf,wd_all_mf,mw_ref,mw_state_mf,mw_all_mf,ma_ref,ma_state_mf,ma_all_mf,md_ref,md_state_mf,md_all_mf); $fatal(1,"pre-edge mismatch at cycle %0d",cycles); end
         pre_we=we_ref; pre_wa=wa_ref; pre_wd=wd_ref;
         pre_mw=mw_ref; pre_ma=ma_ref; pre_md=md_ref;
         #3 clk=1; #1;
