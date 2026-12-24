@@ -61,23 +61,27 @@ module tb_von_neumann_cpu16_indirect_memory #(
             cpu_fused_hybrid_plane.memory.mem[i] = 16'h0000;
         end
 
-        // LDI R1,90; LDI R2,5A; STORER R2,[R1];
-        // LDI R1,91; LDI R2,A5; STORER R2,[R1];
-        // LDI R1,90; LOADR R3,[R1];
-        // LDI R1,91; LOADR R4,[R1]; HALT.
-        cpu_baseline.memory.mem[0]  = 16'h1290;
-        cpu_baseline.memory.mem[1]  = 16'h145A;
-        cpu_baseline.memory.mem[2]  = {4'hB, 3'd2, 3'd1, 6'b0};
-        cpu_baseline.memory.mem[3]  = 16'h1291;
-        cpu_baseline.memory.mem[4]  = 16'h14A5;
-        cpu_baseline.memory.mem[5]  = {4'hB, 3'd2, 3'd1, 6'b0};
-        cpu_baseline.memory.mem[6]  = 16'h1290;
-        cpu_baseline.memory.mem[7]  = {4'hA, 3'd3, 3'd1, 6'b0};
-        cpu_baseline.memory.mem[8]  = 16'h1291;
-        cpu_baseline.memory.mem[9]  = {4'hA, 3'd4, 3'd1, 6'b0};
-        cpu_baseline.memory.mem[10] = 16'hF000;
+        // Store through R1 twice, then use R7 as another base.
+        // Reload through R1 and R7, then store/load through hardwired R0.
+        cpu_baseline.memory.mem[0]  = 16'h1290; // LDI R1,90
+        cpu_baseline.memory.mem[1]  = 16'h145A; // LDI R2,5A
+        cpu_baseline.memory.mem[2]  = {4'hB, 3'd2, 3'd1, 6'b0}; // STORER R2,[R1]
+        cpu_baseline.memory.mem[3]  = 16'h1291; // LDI R1,91
+        cpu_baseline.memory.mem[4]  = 16'h14A5; // LDI R2,A5
+        cpu_baseline.memory.mem[5]  = {4'hB, 3'd2, 3'd1, 6'b0}; // STORER R2,[R1]
+        cpu_baseline.memory.mem[6]  = 16'h1F92; // LDI R7,92
+        cpu_baseline.memory.mem[7]  = 16'h1C3C; // LDI R6,3C
+        cpu_baseline.memory.mem[8]  = {4'hB, 3'd6, 3'd7, 6'b0}; // STORER R6,[R7]
+        cpu_baseline.memory.mem[9]  = {4'hA, 3'd3, 3'd1, 6'b0}; // LOADR R3,[R1]
+        cpu_baseline.memory.mem[10] = 16'h1290; // LDI R1,90
+        cpu_baseline.memory.mem[11] = {4'hA, 3'd4, 3'd1, 6'b0}; // LOADR R4,[R1]
+        cpu_baseline.memory.mem[12] = {4'hA, 3'd5, 3'd7, 6'b0}; // LOADR R5,[R7]
+        cpu_baseline.memory.mem[13] = 16'h1CC3; // LDI R6,C3
+        cpu_baseline.memory.mem[14] = {4'hB, 3'd6, 3'd0, 6'b0}; // STORER R6,[R0]
+        cpu_baseline.memory.mem[15] = {4'hA, 3'd3, 3'd0, 6'b0}; // LOADR R3,[R0]
+        cpu_baseline.memory.mem[16] = 16'hF000; // HALT
 
-        for (i = 0; i <= 10; i = i + 1) begin
+        for (i = 0; i <= 16; i = i + 1) begin
             cpu_fused_native.memory.mem[i] = cpu_baseline.memory.mem[i];
             cpu_fused_plane.memory.mem[i] = cpu_baseline.memory.mem[i];
             cpu_fused_hybrid.memory.mem[i] = cpu_baseline.memory.mem[i];
@@ -103,13 +107,16 @@ module tb_von_neumann_cpu16_indirect_memory #(
 
         if (!h0 || !h1 || !h2 || !h3 || !h4)
             $fatal(1, "indirect CPU program failed to halt");
-        if (pc0 !== 8'd10 || pc1 !== pc0)
+        if (pc0 !== 8'd16 || pc1 !== pc0)
             $fatal(1, "indirect CPU final PC incorrect: %0d/%0d", pc0, pc1);
-        if (r0[31:16] !== 16'h0091 ||
+        if (r0[31:16] !== 16'h0090 ||
             r0[47:32] !== 16'h00A5 ||
-            r0[63:48] !== 16'h005A ||
-            r0[79:64] !== 16'h00A5)
-            $fatal(1, "LOADR register results incorrect: %h", r0);
+            r0[63:48] !== 16'h00C3 ||
+            r0[79:64] !== 16'h005A ||
+            r0[95:80] !== 16'h003C ||
+            r0[111:96] !== 16'h00C3 ||
+            r0[127:112] !== 16'h0092)
+            $fatal(1, "LOADR/STORER register results incorrect: %h", r0);
         if (r0 !== r1 || r0 !== r2 || r0 !== r3 || r0 !== r4)
             $fatal(1, "baseline and fused indirect register results differ");
         if (z0 !== 1'b0)
@@ -117,16 +124,26 @@ module tb_von_neumann_cpu16_indirect_memory #(
         if (z0 !== z1 || z0 !== z2 || z0 !== z3 || z0 !== z4)
             $fatal(1, "baseline and fused indirect zero flags differ");
         if (cpu_baseline.memory.mem[8'h90] !== 16'h005A ||
-            cpu_baseline.memory.mem[8'h91] !== 16'h00A5)
-            $fatal(1, "STORER did not write through register-held addresses");
+            cpu_baseline.memory.mem[8'h91] !== 16'h00A5 ||
+            cpu_baseline.memory.mem[8'h92] !== 16'h003C ||
+            cpu_baseline.memory.mem[8'h00] !== 16'h00C3)
+            $fatal(1, "STORER did not write through R0/R1/R7 register-held addresses");
         if (cpu_fused_native.memory.mem[8'h90] !== 16'h005A ||
             cpu_fused_native.memory.mem[8'h91] !== 16'h00A5 ||
+            cpu_fused_native.memory.mem[8'h92] !== 16'h003C ||
+            cpu_fused_native.memory.mem[8'h00] !== 16'h00C3 ||
             cpu_fused_plane.memory.mem[8'h90] !== 16'h005A ||
             cpu_fused_plane.memory.mem[8'h91] !== 16'h00A5 ||
+            cpu_fused_plane.memory.mem[8'h92] !== 16'h003C ||
+            cpu_fused_plane.memory.mem[8'h00] !== 16'h00C3 ||
             cpu_fused_hybrid.memory.mem[8'h90] !== 16'h005A ||
             cpu_fused_hybrid.memory.mem[8'h91] !== 16'h00A5 ||
+            cpu_fused_hybrid.memory.mem[8'h92] !== 16'h003C ||
+            cpu_fused_hybrid.memory.mem[8'h00] !== 16'h00C3 ||
             cpu_fused_hybrid_plane.memory.mem[8'h90] !== 16'h005A ||
-            cpu_fused_hybrid_plane.memory.mem[8'h91] !== 16'h00A5)
+            cpu_fused_hybrid_plane.memory.mem[8'h91] !== 16'h00A5 ||
+            cpu_fused_hybrid_plane.memory.mem[8'h92] !== 16'h003C ||
+            cpu_fused_hybrid_plane.memory.mem[8'h00] !== 16'h00C3)
             $fatal(1, "fused CPU variants did not retain indirect stores");
         for (i = 0; i < 256; i = i + 1) begin
             if (cpu_baseline.memory.mem[i] !== cpu_fused_native.memory.mem[i] ||
