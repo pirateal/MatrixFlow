@@ -48,6 +48,16 @@ def expert_axis_routed_forward(inputs, expert_indices, routing_weights, mean16, 
     return (per_expert * routing_weights.unsqueeze(-1)).sum(dim=1)
 
 
+def dense_routed_forward(inputs, expert_indices, routing_weights, bank, chunk_size=16):
+    """Reference routed expert GEMM, chunked to bound temporary memory."""
+    outputs = []
+    for start in range(0, inputs.shape[0], chunk_size):
+        stop = min(start + chunk_size, inputs.shape[0])
+        selected = bank[expert_indices[start:stop]]
+        projected = torch.einsum("bi,bkoi->bko", inputs[start:stop], selected)
+        outputs.append((projected * routing_weights[start:stop].unsqueeze(-1)).sum(dim=1))
+    return torch.cat(outputs, dim=0)
+
 def run(args):
     entries = discover_expert_keys(args.checkpoint)
     selected = sorted([e for e in entries if e["layer"] == args.layer and e["projection"] == args.projection], key=lambda e:e["expert"])[:args.max_experts]
@@ -64,10 +74,22 @@ def run(args):
     max_rank = experts - 1
     ranks = sorted({0, *[r for r in (1, 2, 4, 6, max_rank) if r <= max_rank]})
     rng=np.random.default_rng(args.seed)
-    x=torch.from_numpy(rng.normal(size=(args.batch,in_features)).astype(np.float32))
-    indices=torch.from_numpy(np.stack([rng.choice(experts,size=args.top_k,replace=False) for _ in range(args.batch)]).astype(np.int64))
-    route=torch.from_numpy(rng.random((args.batch,args.top_k)).astype(np.float32)); route/=route.sum(dim=1,keepdim=True)
-    dense_out=(torch.einsum("bi,bkoi->bko",x,bank[indices])*route.unsqueeze(-1)).sum(1)
+    if args.trace:
+        trace=np.load(args.trace)
+        x=torch.from_numpy(np.asarray(trace["activations"][:args.trace_tokens],dtype=np.float32))
+        indices=torch.from_numpy(np.asarray(trace["expert_indices"][:args.trace_tokens],dtype=np.int64))
+        route=torch.from_numpy(np.asarray(trace["routing_weights"][:args.trace_tokens],dtype=np.float32))
+        if x.ndim!=2 or x.shape[1]!=in_features or indices.shape!=(x.shape[0],args.top_k) or route.shape!=indices.shape:
+            raise ValueError("trace shapes do not match checkpoint expert bank and top-k")
+        activation_source="captured TinyMoE layer inputs from actual model forward pass"
+        routing_source="actual TinyMoE router top-k decisions and normalized weights"
+    else:
+        x=torch.from_numpy(rng.normal(size=(args.batch,in_features)).astype(np.float32))
+        indices=torch.from_numpy(np.stack([rng.choice(experts,size=args.top_k,replace=False) for _ in range(args.batch)]).astype(np.int64))
+        route=torch.from_numpy(rng.random((args.batch,args.top_k)).astype(np.float32)); route/=route.sum(dim=1,keepdim=True)
+        activation_source="seeded Gaussian probes; not model-captured hidden states"
+        routing_source="seeded random top-k indices and normalized weights"
+    dense_out=dense_routed_forward(x,indices,route,bank)
     cases=[]
     for rank in ranks:
         start=time.perf_counter()
@@ -80,18 +102,18 @@ def run(args):
         weight_error=relative_error(bank,reconstructed)
         routed=expert_axis_routed_forward(x,indices,route,mean16,coeff16,basis16,out_features,in_features)
         output_error=relative_error(dense_out,routed)
-        reconstructed_routed=(torch.einsum("bi,bkoi->bko",x,reconstructed[indices])*route.unsqueeze(-1)).sum(1)
+        reconstructed_routed=dense_routed_forward(x,indices,route,reconstructed)
         direct_error=relative_error(reconstructed_routed,routed)
         dense_times=[]; factor_times=[]
         for _ in range(args.repeats):
-            t=time.perf_counter(); _=(torch.einsum("bi,bkoi->bko",x,bank[indices])*route.unsqueeze(-1)).sum(1); dense_times.append((time.perf_counter()-t)*1000)
+            t=time.perf_counter(); dense_routed_forward(x,indices,route,bank); dense_times.append((time.perf_counter()-t)*1000)
             t=time.perf_counter(); expert_axis_routed_forward(x,indices,route,mean16,coeff16,basis16,out_features,in_features); factor_times.append((time.perf_counter()-t)*1000)
-        cases.append({"rank":rank,"fit_ms":fit_ms,"storage_bytes":storage,"dense_fp16_bytes":bank.numel()*2,"storage_ratio_vs_fp16":bank.numel()*2/max(storage,1),"weight_relative_error":weight_error,"random_routed_output_relative_error":output_error,"direct_vs_reconstructed_output_relative_error":direct_error,"dense_median_ms":statistics.median(dense_times),"factorized_routed_median_ms":statistics.median(factor_times)})
-    return {"experiment":"Real TinyMoE expert-axis low-rank analysis","checkpoint":str(Path(args.checkpoint).resolve()),"layer":args.layer,"projection":args.projection,"expert_ids":[i["expert"] for i in selected],"shape_expert_out_in":list(bank.shape),"centered_expert_pairwise_cosine":similarity.tolist(),"centered_expert_norms":norms.tolist(),"rank_cases":cases,"activation_source":"seeded Gaussian probes; not model-captured hidden states","routing_source":"seeded random top-k indices and normalized weights","warning":"Weight-space and synthetic routed-probe analysis only; not task-quality validation or a fused kernel benchmark."}
+        cases.append({"rank":rank,"fit_ms":fit_ms,"storage_bytes":storage,"dense_fp16_bytes":bank.numel()*2,"storage_ratio_vs_fp16":bank.numel()*2/max(storage,1),"weight_relative_error":weight_error,"routed_output_relative_error":output_error,"direct_vs_reconstructed_output_relative_error":direct_error,"dense_median_ms":statistics.median(dense_times),"factorized_routed_median_ms":statistics.median(factor_times)})
+    return {"experiment":"Real TinyMoE expert-axis low-rank analysis","checkpoint":str(Path(args.checkpoint).resolve()),"layer":args.layer,"projection":args.projection,"expert_ids":[i["expert"] for i in selected],"shape_expert_out_in":list(bank.shape),"centered_expert_pairwise_cosine":similarity.tolist(),"centered_expert_norms":norms.tolist(),"rank_cases":cases,"activation_source":activation_source,"routing_source":routing_source,"warning":"Weight-space and synthetic routed-probe analysis only; not task-quality validation or a fused kernel benchmark."}
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument("--checkpoint",required=True); p.add_argument("--layer",type=int,default=0); p.add_argument("--projection",choices=["w1","w2","w3"],default="w1"); p.add_argument("--max-experts",type=int,default=8); p.add_argument("--batch",type=int,default=16); p.add_argument("--top-k",type=int,default=2); p.add_argument("--repeats",type=int,default=5); p.add_argument("--seed",type=int,default=20261224); p.add_argument("--threads",type=int,default=2); p.add_argument("--output",default="real_tinymoe_expert_axis_report.json")
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument("--checkpoint",required=True); p.add_argument("--layer",type=int,default=0); p.add_argument("--projection",choices=["w1","w2","w3"],default="w1"); p.add_argument("--max-experts",type=int,default=8); p.add_argument("--batch",type=int,default=16); p.add_argument("--top-k",type=int,default=2); p.add_argument("--repeats",type=int,default=5); p.add_argument("--seed",type=int,default=20261224); p.add_argument("--threads",type=int,default=2); p.add_argument("--trace",default=None,help="NPZ captured by capture_tinymoe_router_trace.py"); p.add_argument("--trace-tokens",type=int,default=128); p.add_argument("--output",default="real_tinymoe_expert_axis_report.json")
     a=p.parse_args()
-    if a.max_experts<2 or a.top_k<1 or a.top_k>a.max_experts or a.threads<1: p.error("invalid expert, top-k or thread count")
+    if a.max_experts<2 or a.top_k<1 or a.top_k>a.max_experts or a.threads<1 or a.trace_tokens<1: p.error("invalid expert, top-k or thread count")
     torch.set_num_threads(a.threads); result=run(a); rendered=json.dumps(result,indent=2); print(rendered); Path(a.output).write_text(rendered+"\n",encoding="utf-8")
 if __name__=="__main__": main()
