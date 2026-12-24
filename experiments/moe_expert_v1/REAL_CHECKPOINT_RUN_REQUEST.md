@@ -39,3 +39,5 @@ Tenth pass: clamp the rank sweep to E−1 for smaller user-selected expert subse
 Eleventh pass: capture actual TinyMoE layer-0 MoE input activations and the model's own top-2 router choices/weights from a real Transformers forward pass. Evaluate expert-axis ranks on the captured trace for w1 and w3, while retaining clearly labeled synthetic probes for w2 until expert-specific gated intermediate activations are captured.
 
 Thirteenth pass: capture prompt IDs, hold out prompts 8–11 from the activation-conditioned evaluation, and replace the gather-heavy dense timing baseline with grouped per-expert GEMMs that mirror sparse MoE dispatch. Validate grouped baseline equivalence against the batched reference.
+
+Fourteenth pass: re-run the activation-conditioned residual experiment after adding matched warm-up and median timing for grouped dense dispatch, rank-2 EAD-only, and EAD-plus-residual paths. Record speed ratios only from the same process and held-out token batch.
