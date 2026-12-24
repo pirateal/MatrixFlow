@@ -239,6 +239,5 @@ module von_neumann_cpu16_alu_select_compare #(
             end
             assign carry_out = select_add & group_carry[4];
         end
-    end
     endgenerate
 endmodule
