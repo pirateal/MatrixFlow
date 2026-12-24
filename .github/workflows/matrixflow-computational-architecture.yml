@@ -33,3 +33,5 @@ jobs:
         run: python experiments/computational_architecture/four_bit_algebras.py --smoke
       - name: Compile and validate native CPU cache kernel
         run: python experiments/computational_architecture/test_cpu_cache_kernel.py
+      - name: Run multi-size native CPU cache sweep
+        run: python experiments/computational_architecture/run_cpu_cache_sweep.py
