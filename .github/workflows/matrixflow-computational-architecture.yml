@@ -63,3 +63,9 @@ jobs:
         run: |
           c++ -O3 -std=c++17 experiments/computational_architecture/fp4_2d_torus.cpp -o fp4_2d_torus
           ./fp4_2d_torus --blocks 16384 --iterations 8 --repeats 7
+      - name: Compile and validate globally connected 2D FP4 mesh
+        run: python experiments/computational_architecture/test_fp4_global_2d_mesh.py
+      - name: Benchmark globally connected 2D FP4 mesh
+        run: |
+          c++ -O3 -std=c++17 experiments/computational_architecture/fp4_global_2d_mesh.cpp -o fp4_global_2d
+          ./fp4_global_2d --tiles 16 --iterations 8 --repeats 7
