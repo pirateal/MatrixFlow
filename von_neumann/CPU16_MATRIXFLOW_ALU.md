@@ -170,3 +170,27 @@ Within this controlled eight-way sweep, masked-OR maps smaller than the priority
 The experiment is a separate parameterized comparison module, so the production CPU ALU and its default parameters were not changed. The mapped areas above are Yosys sums of Nangate45 Liberty cell-area attributes using the common ABC `-D 1000` target. They are not physical die area, measured delay, power, or routed results.
 
 **Reproducibility correction:** the earlier workflow fetched the Nangate45 Liberty file from the repository's moving `master` branch. That means cross-run area figures could change if the upstream library file changes. The workflow now pins the Liberty source to OpenROAD-flow-scripts commit `6db8d4d4e61e09480e439870b1e083476d0304ad`. Future area comparisons should use this pinned source; historical run #203/#205 numbers should not be directly compared to run #212 until remapped with the pinned library.
+
+
+
+## Fifth carry candidate: direct 4×4 local lookahead
+
+GitHub Actions run [#219](https://github.com/pirateal/MatrixFlow/actions/runs/51580624465) passed on commit `e4ff2253ba0d6f028fdae8e5f414fa0080973af1`. The RTL job checked **ten combinations** (five carry networks × two selectors) against directed cases, unsupported opcodes, every individual bit position, and 50,000 deterministic randomized operations. All ten matched the independent reference. The CPU-reference job also passed.
+
+The new **Layout 4 — direct 4×4 local lookahead** candidate uses closed-form four-bit group-generate equations and direct equations for the internal carries. Unlike Layout 1, it does not first build a local ripple chain to calculate group generate and then separately reconstruct local carries for the sum. It is isolated in the experimental comparison module; the production CPU ALU remains unchanged.
+
+Run #219 maps all ten combinations against the pinned Nangate45 typical-corner Liberty file (OpenROAD-flow-scripts commit `6db8d4d4e61e09480e439870b1e083476d0304ad`) with the same Yosys/ABC recipe and `-D 1000` target:
+
+| Carry network | Priority-mux area | Masked-OR area |
+|---|---:|---:|
+| Native arithmetic | 160.930 | 139.650 |
+| MatrixFlow 4×4 grouped carry (Layout 1) | 169.442 | 144.172 |
+| Kogge–Stone-style prefix | 167.314 | 150.024 |
+| Brent–Kung group-prefix | 160.930 | 139.384 |
+| Direct 4×4 local lookahead (Layout 4) | 163.058 | 140.714 |
+
+For the masked-OR selector, direct local lookahead is **2.40% smaller** than the original MatrixFlow grouped-carry implementation (140.714 versus 144.172). It is much closer to the native reference: 0.76% larger than native arithmetic and 0.95% larger than Brent–Kung. The priority-mux result shows the same direction: Layout 4 is 3.77% smaller than Layout 1, but is not smaller than the native or Brent–Kung mapping.
+
+This is a useful improvement within the MatrixFlow 4×4 family, not an overall ALU-area win. Brent–Kung and native arithmetic remain slightly smaller in the masked-OR comparison. The candidate is retained as an experiment rather than promoted to the production datapath.
+
+All values are Yosys sums of Nangate45 Liberty cell-area attributes after synthesis. The common ABC `-D 1000` parameter is a mapping target, not a measured 1 ns path or maximum frequency. No SDC timing constraints, extracted parasitics, placement, routing, signoff STA, power, or silicon measurements are included. The comparison supports a mapped-area conclusion only.
