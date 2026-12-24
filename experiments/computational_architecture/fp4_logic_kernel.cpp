@@ -93,6 +93,20 @@ int main(int argc,char** argv) {
     }
     if(smoke) { n=4096; reps=3; }
     if(!n || reps<=0) return 2;
+    // Exhaustive 16-state algebra checks: XOR/AND/Z16/GF16 and S-box range.
+    bool seen[16]={false};
+    for(uint8_t x=0;x<16;++x) {
+        if(gf16_mul(x,0)!=0 || gf16_mul(x,1)!=x) return 4;
+        const uint8_t sx=nonlinear(x);
+        if(sx>15 || seen[sx]) return 5;
+        seen[sx]=true;
+        for(uint8_t y=0;y<16;++y) {
+            if(apply(XOR_OP,x,y)>15 || apply(AND_OP,x,y)>15 ||
+               apply(ADD_Z16,x,y)>15 || apply(MUL_GF16,x,y)>15) return 6;
+            if(apply(XOR_OP,x,y)!=(x^y)) return 7;
+            if(apply(ADD_Z16,x,y)!=((x+y)&15)) return 8;
+        }
+    }
     Bytes a(n),b(n);
     uint32_t seed=0x4d465034u;
     for(std::size_t i=0;i<n;++i) {
