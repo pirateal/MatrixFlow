@@ -189,7 +189,7 @@ jobs:
           yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 1 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
           yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 2 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
           yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 3 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
-      - name: Verify eight carry networks x two ALU selectors
+      - name: Verify nine carry networks x two ALU selectors
         run: |
           iverilog -g2012 -Wall -s tb_von_neumann_cpu16_alu_select_compare -o /tmp/mf_cpu16_selector_tb \
             von_neumann/rtl/cla4_cell.v \
@@ -197,10 +197,10 @@ jobs:
             von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v \
             von_neumann/rtl/tb_von_neumann_cpu16_alu_select_compare.v
           vvp /tmp/mf_cpu16_selector_tb
-      - name: Map sixteen ALU carry-network and selector combinations to Nangate45
+      - name: Map eighteen ALU carry-network and selector combinations to Nangate45
         run: |
-          # Sweep eight arithmetic topologies x two result selectors with identical mapping settings.
-          for layout in 0 1 2 3 4 5 6 7; do
+          # Sweep nine arithmetic topologies x two result selectors with identical mapping settings.
+          for layout in 0 1 2 3 4 5 6 7 8; do
             for selector in 0 1; do
               echo "Mapping ALU_LAYOUT=$layout SELECT_LAYOUT=$selector"
               yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v; chparam -set ALU_LAYOUT $layout -set SELECT_LAYOUT $selector von_neumann_cpu16_alu_select_compare; hierarchy -top von_neumann_cpu16_alu_select_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
@@ -214,7 +214,7 @@ jobs:
           set_driving_cell INV_X1
           set_load 1.0
           EOF
-          for layout in 0 1 2 3 4 5 6 7; do
+          for layout in 0 1 2 3 4 5 6 7 8; do
             for selector in 0 1; do
               echo "Timing ALU_LAYOUT=${layout} SELECT_LAYOUT=${selector}"
               yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v; chparam -set ALU_LAYOUT ${layout} -set SELECT_LAYOUT ${selector} von_neumann_cpu16_alu_select_compare; hierarchy -top von_neumann_cpu16_alu_select_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -constr /tmp/mf-lib/ALU.constr -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
