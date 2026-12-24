@@ -382,3 +382,27 @@ The intended AUTO policy is one-hot fetch and arbiter address selection when fus
 GitHub Actions run [#365](https://github.com/pirateal/MatrixFlow/actions/runs/51611055639) passed both CPU-reference and RTL-simulation jobs, including the entire full-CPU suite. Its 18-configuration mapping matrix repeated all measurements exactly. For fusion-off AUTO, the measured result matched the explicit one-hot/one-hot mapping (271.320 area units, 265.63 ps).
 
 The fusion-on AUTO mapping in #365 measured 292.334 area units / 329.62 ps, which did **not** match the explicit nested/nested result (282.758 / 359.37 ps). This unexpected difference was not yet explained. The #365 mapping script redundantly applied a separate `chparam` to the arbiter module even though the controller instance already overrides the arbiter parameters. A follow-up mapping removes that redundant module-level override. A dedicated elaboration test also checks the resolved AUTO localparams and explicit override behavior. Do not treat the fusion-on AUTO PPA choice as settled until these follow-up checks pass and its synthesis result is understood.
+
+
+## AUTO layout resolution confirmed — runs #366 and #367
+
+The first AUTO sweep (#365) showed an unexpected fusion-on mapping when the Yosys script separately applied `chparam` to the arbiter module and also instantiated that arbiter from the controller with an effective parameter override. The controller's instance already supplies both `EXCLUSIVE_REQUESTS` and the effective address layout, so the additional root-level arbiter override was redundant. It has been removed from the mapping flow.
+
+Run [#366](https://github.com/pirateal/MatrixFlow/actions/runs/51612261675) reran all 18 manual/AUTO combinations, each twice, using only the controller's instance parameterization. Both CPU-reference and RTL jobs passed. The corrected AUTO results now match the corresponding explicit modes exactly within the same run:
+
+| AUTO mode | Equivalent explicit setting | Area | ABC delay |
+|---|---|---:|---:|
+| Fusion off: AUTO/AUTO | One-hot/one-hot (1/1) | 272.650 | 277.98 ps |
+| Fusion on: AUTO/AUTO | Nested/nested (0/0) | 289.940 | 364.63 ps |
+
+The same run's nested/nested fusion-off baseline was 277.704 area units / 304.50 ps. Thus, under this particular mapping run, AUTO fusion-off selected the smaller/faster one-hot implementation; fusion-on selected the nested implementation and reproduced its explicit result. The exact numbers are specific to run #366 and must not be mixed with the separate run #360 values.
+
+Run [#367](https://github.com/pirateal/MatrixFlow/actions/runs/51612384587) also passed the direct elaboration assertion:
+
+```text
+PASS: AUTO fetch layouts resolve one-hot/one-hot without fusion and nested/nested with fusion; explicit overrides preserved
+```
+
+This bench inspects the resolved controller localparams for both fusion settings and two explicit override cases. Both CPU-reference and full RTL-simulation jobs passed. The default CPU now uses the compile-time AUTO policy; designers can still select either layout manually by setting parameter values 0 or 1.
+
+The AUTO choice changes only elaboration-time logic selection; it does not add a run-time mode mux, register, or controller state. The general round-robin arbiter remains unchanged because the CPU's exclusive-request option is a separate compile-time parameter.
