@@ -87,16 +87,37 @@ def _int4_fit(w: np.ndarray) -> tuple[Callable, int, dict]:
     }
 
 
-def _svd_fit(w: np.ndarray, rank: int) -> tuple[Callable, int, dict]:
+def _svd_fit(
+    w: np.ndarray, rank: int, *, oversample: int = 8, power_iterations: int = 2,
+    seed: int = 0,
+) -> tuple[Callable, int, dict]:
+    """Build a low-rank candidate with a deterministic randomized range finder.
+
+    This avoids a full dense SVD for large expert matrices. Fitting is offline;
+    runtime stores only the two factors. The approximation is still validated
+    on held-out activations before the candidate can be selected.
+    """
     wf = np.asarray(w, dtype=np.float32)
-    u, s, vt = np.linalg.svd(wf, full_matrices=False)
-    rank = max(1, min(int(rank), len(s)))
-    left = (u[:, :rank] * s[:rank]).astype(np.float32)
+    m, n = wf.shape
+    rank = max(1, min(int(rank), min(m, n)))
+    width = min(rank + max(0, int(oversample)), min(m, n))
+    rng = np.random.default_rng(seed)
+    omega = rng.standard_normal((n, width), dtype=np.float32)
+    q, _ = np.linalg.qr(wf @ omega, mode="reduced")
+    for _ in range(max(0, int(power_iterations))):
+        q, _ = np.linalg.qr(wf @ (wf.T @ q), mode="reduced")
+    small = q.T @ wf
+    ub, singular, vt = np.linalg.svd(small, full_matrices=False)
+    left = (q @ ub[:, :rank] * singular[:rank]).astype(np.float32)
     right = vt[:rank].astype(np.float32)
     storage = left.nbytes + right.nbytes
     def run(x):
         return (np.asarray(x, dtype=np.float32) @ right.T) @ left.T
-    return run, storage, {"format": "truncated_svd", "rank": rank}
+    return run, storage, {
+        "format": "randomized_truncated_svd", "rank": rank,
+        "oversample": int(oversample), "power_iterations": int(power_iterations),
+        "fit_note": "Deterministic randomized range finder; fitting cost is offline.",
+    }
 
 
 def _measure(fn: Callable, x: np.ndarray, warmup: int, repeats: int) -> tuple[np.ndarray, float]:
