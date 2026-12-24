@@ -43,6 +43,10 @@ The input projection P is shared across iterations. The prototype constructs a r
 
 The same recurrent matrix is converted to CSR-style edge arrays and executed row by row. Dense and sparse paths share identical weights and convergence criteria. This isolates the value of exploiting local connectivity; the initial Python sparse kernel is a reference, not an optimized implementation. See `PASS3B_SPARSE_FEEDBACK.md`.
 
+## Pass 4: Exhaustive 4-bit algebra
+
+A 4-bit code does not define its own arithmetic. The new experiment distinguishes Z16 modular arithmetic, GF(2)^4 bitwise operations and true GF(16) finite-field multiplication. It exhaustively validates 16×16 operator tables and the finite-field identities. These are not IEEE FP4 semantics. See `PASS4_FOUR_BIT_ALGEBRAS.md`.
+
 ## Run
 
     python -m pip install numpy
@@ -51,6 +55,7 @@ The same recurrent matrix is converted to CSR-style edge arrays and executed row
     python experiments/computational_architecture/cross_lattice_4d.py --smoke
     python experiments/computational_architecture/nonlinear_feedback_lattice.py --smoke
     python experiments/computational_architecture/sparse_feedback_lattice.py --smoke
+    python experiments/computational_architecture/four_bit_algebras.py --smoke
 
 ## Results
 
@@ -58,7 +63,6 @@ The first verified CPU smoke results are recorded in `CPU_CI_SMOKE_RESULTS.md`. 
 
 ## Next research passes
 
-- Pass 4 — Discrete state logic: test 4-bit states with separately specified arithmetic over Z16 and Boolean logic over GF(2). These are different algebras.
 - Pass 5 — Hardware mapping: map useful dataflow to CPU SIMD, FPGA spatial logic and eventually CUDA/ASIC estimates.
 
 ## Current status
