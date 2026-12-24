@@ -2,8 +2,8 @@
 module tb_von_neumann_cpu16_alu_select_compare;
     reg [3:0] opcode;
     reg [15:0] a, b;
-    wire [15:0] result [0:19];
-    wire carry [0:19];
+    wire [15:0] result [0:21];
+    wire carry [0:21];
     integer i, k;
     integer seed = 32'h53454C43;
     reg [31:0] random_word;
@@ -12,7 +12,7 @@ module tb_von_neumann_cpu16_alu_select_compare;
 
     genvar layout, selector;
     generate
-      for (layout=0; layout<10; layout=layout+1) begin: layouts
+      for (layout=0; layout<11; layout=layout+1) begin: layouts
         for (selector=0; selector<2; selector=selector+1) begin: selectors
           localparam INDEX = layout*2+selector;
           von_neumann_cpu16_alu_select_compare #(
@@ -38,7 +38,7 @@ module tb_von_neumann_cpu16_alu_select_compare;
           default: begin expected=0; expected_carry=0; end
         endcase
         #1;
-        for(k=0;k<20;k=k+1)
+        for(k=0;k<22;k=k+1)
           if(result[k] !== expected || carry[k] !== expected_carry)
             $fatal(1,"Mismatch instance=%0d op=%h a=%h b=%h got=%h carry=%b expected=%h carry=%b",
                    k,op,x,y,result[k],carry[k],expected,expected_carry);
@@ -68,7 +68,7 @@ module tb_von_neumann_cpu16_alu_select_compare;
         check(i[1:0]==0 ? 4'h2 : i[1:0]==1 ? 4'h3 :
               i[1:0]==2 ? 4'h4 : 4'h5,a,b);
       end
-      $display("PASS: 20 combinations (10 carry networks x 2 selectors), directed/default-opcode and 50000 randomized vectors");
+      $display("PASS: 22 combinations (11 carry networks x 2 selectors), directed/default-opcode and 50000 randomized vectors");
       $finish;
     end
 endmodule
