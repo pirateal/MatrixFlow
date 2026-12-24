@@ -27,6 +27,10 @@ module von_neumann_cpu16_execution_unit #(
     reg stack_fault;
     localparam integer STACK_CAPACITY =
         (STACK_TOP >= STACK_BOTTOM) ? (STACK_TOP - STACK_BOTTOM + 1) : 0;
+    wire [3:0] opcode = instruction[15:12];
+    wire [2:0] rd = instruction[11:9];
+    wire [2:0] ra = instruction[8:6];
+    wire [2:0] rb = instruction[5:3];
     wire stack_call = (opcode == 4'hC);
     wire stack_return = (opcode == 4'hD);
     wire stack_call_valid = stack_call && (stack_depth < STACK_CAPACITY);
@@ -36,10 +40,6 @@ module von_neumann_cpu16_execution_unit #(
         (stack_return && !stack_return_valid);
     assign debug_stack_pointer = stack_pointer;
     assign debug_stack_fault = stack_fault;
-    wire [3:0] opcode = instruction[15:12];
-    wire [2:0] rd = instruction[11:9];
-    wire [2:0] ra = instruction[8:6];
-    wire [2:0] rb = instruction[5:3];
     // Direct STORE reads its source from rd. STORER uses read port A for
     // the source value in rd and read port B for the address held in ra.
     // LOADR reads its address base from ra through read port A.
