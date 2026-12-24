@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This is the first integrated stored-program datapath. It is a deliberately small, deterministic CPU intended to test the interaction of the PC, register file, decoder/control, and ALU. It is not yet a complete general-purpose processor.
+This is a small deterministic stored-program CPU used to validate the interaction of the program counter, register file, instruction decoder/control, ALU, and data memory. It is an engineering reference, not yet a general-purpose processor.
 
 ## Instruction format
 
@@ -17,25 +17,37 @@ Each instruction is 16 bits. Instructions are supplied by an external combinatio
 | 5 | OR | `rd = ra | rb` |
 | 6 | JMP | `PC = instruction[7:0]` |
 | 7 | JZ | Branch to instruction[7:0] if the zero flag is set |
+| 8 | LOAD | `rd = data_memory[instruction[3:0]]` |
+| 9 | STORE | `data_memory[instruction[3:0]] = register[rd]` |
 | F | HALT | Stop advancing the PC and suppress writes |
 
-For LDI, `rd = instruction[11:9]`. For ALU operations, `rd = [11:9]`, `ra = [8:6]`, and `rb = [5:3]`. Register zero retains the register-file hardwired-zero behaviour; writes to it are ignored.
+For LDI, `rd = instruction[11:9]`. For ALU operations, `rd = [11:9]`, `ra = [8:6]`, and `rb = [5:3]`. For LOAD, the destination is `[11:9]` and the data-memory address is `[3:0]`. For STORE, the source register is `[11:9]` and the data-memory address is `[3:0]`. Register zero retains the register-file hardwired-zero behaviour; writes to it are ignored.
 
-The zero flag is updated by LDI and ALU operations. Branches are absolute byte-addressed instruction indices. The PC increments by one instruction per non-branch cycle.
+The zero flag is updated by LDI, ALU operations and LOAD. Branches are absolute byte-addressed instruction indices. The PC increments by one instruction per non-branch cycle.
+
+## Data-memory interface
+
+The CPU includes a 16 x 8-bit data RAM with asynchronous read and synchronous write. STORE asserts the memory write enable for the active instruction and writes the selected register value at the rising edge. LOAD selects the addressed memory value combinationally and writes it into the destination register at the rising edge. The RAM has no reset; software must initialize a location before reading it.
+
+The `MEM_LAYOUT` parameter selects conventional word storage (`0`) or MatrixFlow dynamic bit-plane storage (`1`). The separate RAM synthesis experiment found that the conventional representation maps to an inferred memory in generic Yosys while the bit-plane variants expand into logic. The MatrixFlow memory option is therefore an equivalence experiment, not a claim of implementation advantage.
 
 ## Two state layouts
 
-The parameter `LAYOUT=0` selects conventional word registers and conventional PC storage. `LAYOUT=1` selects the transposed MatrixFlow bit-plane register file and PC storage. Both configurations share the same instruction decode, control and ALU, isolating the effect of state representation.
+The parameter `LAYOUT=0` selects conventional word registers and conventional PC storage. `LAYOUT=1` selects the transposed MatrixFlow bit-plane register file and PC storage. Both configurations share instruction decode, control and ALU. `MEM_LAYOUT` independently selects the data-memory implementation.
 
-## Verification program
+## Verification programs
 
-The RTL test program loads 5 and 7, adds them to produce 12, XORs that result with 12 to set zero, takes a conditional branch over a deliberately incorrect LDI, writes 0x42 to R6, then halts. The testbench checks the expected writeback values, skipped write, PC/halt/flag agreement and continued halt stability.
+The original CPU integration program loads constants, adds, XORs, takes a zero-flag branch over a deliberately incorrect instruction, and halts. It checks expected writebacks, skipped write, PC/flag agreement and halt stability.
 
-The testbench is a small integration test, not proof of a full ISA, memory hierarchy, asynchronous operation, or power advantage. The instruction ROM is currently external; the next stage is a defined memory/bus interface and a CPU-level reference simulator.
+The LOAD/STORE integration program executes:
+1. Load `0xA5` into R1 and store it at data address 3.
+2. Clear R1 and load address 3 into R2, expecting `0xA5`.
+3. Store `0x5A` from R3 at address 15 and load it into R4.
+4. XOR R2 and R4 to produce `0xFF`, then XOR with `0xFF` to produce zero.
+5. Take JZ over a deliberately incorrect LDI and halt.
 
+The dedicated testbench runs three configurations side by side: conventional CPU and RAM; MatrixFlow state with conventional RAM; and MatrixFlow state with MatrixFlow bit-plane RAM. It compares their control and writeback behaviour cycle by cycle and checks the loaded values and stores.
 
-## First integrated RTL validation
+## Limitations
 
-GitHub Actions run 51555084852 passed both the CPU-reference and RTL-simulation jobs. The integration test reports: `PASS: both CPU layouts executed LDI/ADD/XOR/JZ/HALT program in 10 cycles`. It verified the expected R3=12 and R5=0 writebacks, skipped the R6=0xEE instruction after the zero-flag branch, wrote R6=0x42, and held the PC at the HALT instruction. Both state layouts agreed cycle by cycle.
-
-This validates this specific instruction sequence and shared control/ALU implementation. It does not yet constitute exhaustive ISA verification or a performance/energy comparison.
+The instruction ROM remains external. Data memory is a small single-port array, with no wait states, cache, bus arbitration, interrupts, stack, or memory-mapped I/O. The testbench validates this program and these configurations; it is not exhaustive proof of the ISA. Generic synthesis counts are not physical area, timing, routing, or power measurements. No clockless or energy advantage is claimed.
