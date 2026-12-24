@@ -55,6 +55,22 @@ The workflow now applies the same Yosys lowering and ABC `cmos2` mapping pass to
 
 **Interpretation limit:** ABC's built-in CMOS2 gate library is a generic technology model, not a characterized foundry library. These figures are not standard-cell area, picosecond timing, routed delay, power, or silicon measurements. The experiment is a repeatable topology screen only. A physical PPA comparison still requires a legally redistributable characterized library, explicit input/output timing constraints, and placement/routing on a defined process or FPGA target.
 
+
+### First ABC mapping results
+
+GitHub Actions run [#193](https://github.com/pirateal/MatrixFlow/actions/runs/51571372350) passed. The Yosys 0.52 log reports these final cell counts after the common `techmap; opt; abc -g cmos2; stat` flow:
+
+| Layout | Topology | CMOS2 generic mapped cells |
+|---|---|---:|
+| 0 | Native arithmetic reference | 286 |
+| 1 | 4×4 grouped carry lattice | 297 |
+| 2 | Kogge–Stone-style prefix | 313 |
+| 3 | Brent–Kung group-prefix | 322 |
+
+In this run, native arithmetic remains the smallest mapped netlist. The grouped lattice is 11 cells (+3.8%) above native; Kogge–Stone is 27 (+9.4%); Brent–Kung is 36 (+12.6%). These are generic gate counts, not cell area or delay. ABC's `cmos2` mapping uses a simple generic gate set and does not provide characterized process timing. This experiment therefore gives a first Boolean-mapping comparison, not evidence that one design is faster.
+
+The result is still useful: the explicit carry topologies have not yet demonstrated an area advantage at 16 bits. The next experiment should separate the adder datapath from the ALU opcode mux/logic and compare adder-only mapped networks under identical constraints; that will reveal whether the carry structure itself is being obscured by shared ALU logic.
+
 ## Integrated CPU coverage
 
 The unified 16-bit CPU test now runs eight combinations: two register-file layouts crossed with four ALU layouts (native, 4×4 grouped lattice, Kogge–Stone-style, and Brent–Kung). It compares architectural state cycle by cycle while executing the same instruction/data-memory program.
