@@ -32,7 +32,7 @@ The integrated top currently connects the zero-wait memory implementation. The s
 
 ## Verification
 
-The test program loads two operands, adds them, stores the result to shared address 0x80, clears a register, reloads the stored result, performs XOR operations including a zero result, takes a conditional branch over a deliberately incorrect LDI, and halts. The test checks every register, the stored memory word, zero flag and final PC.
+The test program loads two operands, adds them, stores the result to shared address 0x80, clears R7, reloads the stored result, performs XOR operations including a zero result, takes a conditional branch over a deliberately incorrect LDI, and halts. The test checks every register, the stored memory word, zero flag and final PC.
 
 ## Current limitations
 
