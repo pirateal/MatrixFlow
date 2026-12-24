@@ -30,7 +30,6 @@ static std::vector<P4> run_bits(const std::vector<P4>&src,const std::vector<P4>&
  for(int a=0;a<side;++a)for(int b=0;b<side;++b)for(int c=0;c<side;++c)for(int d=0;d<side;++d){int i=tile_index(a,b,c,d,side);
  int nb[8]={tile_index((a+side-1)%side,b,c,d,side),tile_index((a+1)%side,b,c,d,side),tile_index(a,(b+side-1)%side,c,d,side),tile_index(a,(b+1)%side,c,d,side),tile_index(a,b,(c+side-1)%side,d,side),tile_index(a,b,(c+1)%side,d,side),tile_index(a,b,c,(d+side-1)%side,side),tile_index(a,b,c,(d+1)%side,side)};
  P4 v=pxor(q[i],in[i]);for(int dir=0;dir<8;++dir){int axis=dir/2,extent=EXT[axis],stride=STR[axis];P4 term{};
-  for(int bit=0;bit<4;++bit){U64 face=dir%2?m.first[axis]:m.last[axis];U64 own=dir%2?m.first[axis]:m.last[axis];(void)face;(void)own;}
   for(int bit=0;bit<4;++bit){U64 shifted=dir%2?plus_axis(q[i][bit],q[nb[dir]][bit],m.first[axis],stride,extent):minus_axis(q[i][bit],q[nb[dir]][bit],m.last[axis],stride,extent);term[bit]=shifted;}
   int wt=coefficient(a,b,c,d,dir);v=pxor(v,mul_const(term,wt));
  }
