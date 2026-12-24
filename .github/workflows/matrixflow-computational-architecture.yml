@@ -278,7 +278,7 @@ jobs:
     steps:
       # The full repository contains a root-level colon filename that Win32 cannot check out.
       # Fetch only the standalone Pass35 translation unit at the exact workflow commit.
-      - name: Download Pass35 and Pass36 sources without full repository checkout
+      - name: Download Pass35, Pass36 and Pass37 sources without full repository checkout
         shell: pwsh
         run: |
           $base = "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/experiments/computational_architecture"

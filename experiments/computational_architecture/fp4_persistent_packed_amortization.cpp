@@ -118,10 +118,11 @@ int main(int argc,char** argv) {
     const std::array<size_t,5> production_sizes={16u*1024u,64u*1024u,256u*1024u,1u*1024u*1024u,4u*1024u*1024u};
     const std::array<size_t,3> smoke_sizes={1024,4096,16384};
     const std::array<unsigned,7> round_counts={1,2,4,8,16,32,64};
-    const auto* sizes=smoke?&smoke_sizes:&production_sizes;
+    const size_t* sizes=smoke?smoke_sizes.data():production_sizes.data();
+    const size_t size_count=smoke?smoke_sizes.size():production_sizes.size();
     std::cout<<"PASS37_COLUMNS nodes,byte_state_bytes,bitplane_state_bytes,rounds,avx2_byte_ms,bitsliced_resident_ms,bitsliced_pack_once_e2e_ms,avx2_over_resident,avx2_over_pack_once_e2e,exact_match\n";
-    for(size_t si=0;si<sizes->size();++si) {
-        const size_t nodes=(*sizes)[si];
+    for(size_t si=0;si<size_count;++si) {
+        const size_t nodes=sizes[si];
         if(nodes>max_bytes) continue;
         unsigned break_even_rounds=0;
         for(size_t ri=0;ri<round_counts.size();++ri) {
