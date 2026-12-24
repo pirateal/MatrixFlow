@@ -6,6 +6,7 @@ module tb_data_ram16x8;
     reg [7:0] write_data = 0;
     wire [7:0] conventional_read;
     wire [7:0] matrixflow_read;
+    wire [7:0] decoded_read;
     reg [7:0] expected [0:15];
     integer i, cycle;
     reg [31:0] rng = 32'h4D465241;
@@ -16,6 +17,9 @@ module tb_data_ram16x8;
     matrixflow_data_ram16x8 matrixflow(
         .clk(clk), .write_enable(write_enable), .address(address),
         .write_data(write_data), .read_data(matrixflow_read));
+    matrixflow_data_ram16x8_decoded decoded(
+        .clk(clk), .write_enable(write_enable), .address(address),
+        .write_data(write_data), .read_data(decoded_read));
 
     function [31:0] next_random(input [31:0] x);
         reg [31:0] y;
@@ -35,7 +39,7 @@ module tb_data_ram16x8;
             #2;
             clk = 1; #1;
             expected[a] = d;
-            if (conventional_read !== d || matrixflow_read !== d)
+            if (conventional_read !== d || matrixflow_read !== d || decoded_read !== d)
                 $fatal(1, "write/read-through mismatch addr=%0d expected=%02x conventional=%02x matrixflow=%02x", a, d, conventional_read, matrixflow_read);
             clk = 0; #1;
             write_enable = 0;
@@ -45,7 +49,7 @@ module tb_data_ram16x8;
     task check_address(input [3:0] a);
         begin
             address = a; #1;
-            if (conventional_read !== expected[a] || matrixflow_read !== expected[a])
+            if (conventional_read !== expected[a] || matrixflow_read !== expected[a] || decoded_read !== expected[a])
                 $fatal(1, "read mismatch addr=%0d expected=%02x conventional=%02x matrixflow=%02x", a, expected[a], conventional_read, matrixflow_read);
         end
     endtask
@@ -76,7 +80,7 @@ module tb_data_ram16x8;
         for (i = 0; i < 16; i = i + 1)
             check_address(i[3:0]);
 
-        $display("PASS: conventional and MatrixFlow 16x8 RAM matched for initialization, bit patterns, and 10000 randomized writes");
+        $display("PASS: conventional, dynamic bit-plane, and decoded bit-plane 16x8 RAMs matched for initialization, bit patterns, and 10000 randomized writes");
         $finish;
     end
 endmodule
