@@ -54,6 +54,20 @@ The first default-shape run (B=16, H=8, O=128, I=256, R=16) produced:
 
 This is one constructed shared-basis workload on a GitHub runner. It is a strong signal for this structure, not a general speed claim for arbitrary model weights. The dense bank is pre-materialised before timing, as it would be after model loading; materialisation is not charged to per-inference latency.
 
+## Batch-size sweep
+
+The follow-up GitHub Actions run swept B=1, 16 and 64 at H=8, O=128, I=256, R=16. All outputs remained numerically close to the dense reference:
+
+| Batch | Dense (ms) | Shared latent (ms) | Measured ratio | Max abs error |
+|---:|---:|---:|---:|---:|
+| 1 | 0.2155 | 0.008353 | 25.80× | 0.0000191 |
+| 16 | 3.4746 | 0.132707 | 26.18× | 0.0000381 |
+| 64 | 13.9459 | 0.536776 | 25.98× | 0.0000381 |
+
+Arithmetic and factor-storage ratios remained 12.8× at every batch size. This repeatability strengthens the case that shared-basis fan-out is worth mapping into a more efficient native kernel. The measured ratio is still specific to this generated low-rank bank and this runner.
+
+Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/51548090842
+
 ## Limits and next steps
 
 The current kernel is deliberately simple and single-threaded. It does not yet tile batches, pack INT4, or measure hardware counters. CI now sweeps batch sizes 1, 16 and 64 to test whether reuse holds across inference batch regimes. Next, test quantised latent factors with explicit scale/zero-point semantics. Preserve a dense exact reference and report quality error separately from speed.
