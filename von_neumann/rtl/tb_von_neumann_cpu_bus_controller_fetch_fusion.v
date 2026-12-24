@@ -21,6 +21,7 @@ module tb_von_neumann_cpu_bus_controller_fetch_fusion;
   reg [1:0] fetch_wait_remaining=2;
   reg saw_fetch_stall=0, saw_prefetch_hold=0;
   reg [7:0] stalled_fetch_pc=0, stalled_fetch_address=0;
+  reg [15:0] stalled_instruction=0;
   reg [7:0] stalled_pc=0, stalled_address=0;
   reg [15:0] stalled_write_data=0;
   reg saw_data_stall=0;
@@ -73,9 +74,11 @@ module tb_von_neumann_cpu_bus_controller_fetch_fusion;
       if (!saw_fetch_stall) begin
         stalled_fetch_pc=pc;
         stalled_fetch_address=memory_address;
+        stalled_instruction=instruction;
         saw_fetch_stall=1;
-      end else if (pc!==stalled_fetch_pc || memory_address!==stalled_fetch_address) begin
-        $fatal(1,"prefetch request or PC changed while successor fetch was stalled");
+      end else if (pc!==stalled_fetch_pc || memory_address!==stalled_fetch_address ||
+                   instruction!==stalled_instruction) begin
+        $fatal(1,"prefetch request, PC or held instruction changed while successor fetch was stalled");
       end
       if (!instruction_valid)
         saw_prefetch_hold=1;
