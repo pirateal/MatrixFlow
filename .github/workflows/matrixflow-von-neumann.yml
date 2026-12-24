@@ -220,20 +220,34 @@ jobs:
               yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v; chparam -set ALU_LAYOUT ${layout} -set SELECT_LAYOUT ${selector} von_neumann_cpu16_alu_select_compare; hierarchy -top von_neumann_cpu16_alu_select_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -constr /tmp/mf-lib/ALU.constr -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
             done
           done
-      - name: Repeat native ALU baseline mappings for reproducibility
+      - name: Repeat all 20 ALU area and timing mappings for reproducibility
         run: |
           set -euo pipefail
-          for selector in 0 1; do
-            for repeat in 1 2; do
-              log="/tmp/native_selector_${selector}_repeat_${repeat}.log"
-              yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v; chparam -set ALU_LAYOUT 0 -set SELECT_LAYOUT ${selector} von_neumann_cpu16_alu_select_compare; hierarchy -top von_neumann_cpu16_alu_select_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${log}"
-              area=$(grep "Chip area for module" "${log}" | tail -1 | awk '{print $NF}')
-              echo "Native selector=${selector} repeat=${repeat} area=${area}"
+          for layout in 0 1 2 3 4 5 6 7 8 9; do
+            for selector in 0 1; do
+              first_area=""
+              first_delay=""
+              for repeat in 1 2; do
+                area_log="/tmp/area_l${layout}_s${selector}_r${repeat}.log"
+                timing_log="/tmp/time_l${layout}_s${selector}_r${repeat}.log"
+                yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v; chparam -set ALU_LAYOUT ${layout} -set SELECT_LAYOUT ${selector} von_neumann_cpu16_alu_select_compare; hierarchy -top von_neumann_cpu16_alu_select_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${area_log}"
+                area=$(grep "Chip area for module" "${area_log}" | tail -1 | awk '{print $NF}')
+                yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v; chparam -set ALU_LAYOUT ${layout} -set SELECT_LAYOUT ${selector} von_neumann_cpu16_alu_select_compare; hierarchy -top von_neumann_cpu16_alu_select_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -constr /tmp/mf-lib/ALU.constr -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${timing_log}"
+                delay=$(grep 'WireLoad = "none"' "${timing_log}" | tail -1 | sed -E 's/.*Delay = *([0-9.]+) ps.*/\1/')
+                test -n "${area}"
+                test -n "${delay}"
+                echo "Repeat layout=${layout} selector=${selector} repeat=${repeat} area=${area} delay_ps=${delay}"
+                if [ "${repeat}" = "1" ]; then
+                  first_area="${area}"
+                  first_delay="${delay}"
+                else
+                  test "${area}" = "${first_area}"
+                  test "${delay}" = "${first_delay}"
+                fi
+              done
             done
-            first=$(grep "Chip area for module" "/tmp/native_selector_${selector}_repeat_1.log" | tail -1 | awk '{print $NF}')
-            second=$(grep "Chip area for module" "/tmp/native_selector_${selector}_repeat_2.log" | tail -1 | awk '{print $NF}')
-            test "${first}" = "${second}"
           done
+          echo "PASS: all 20 ALU combinations produced repeatable area and timing estimates"
       - name: Verify conventional and MatrixFlow 8x16 CPU register files
         run: |
           iverilog -g2012 -Wall -s tb_von_neumann_cpu16_register_file -o /tmp/mf_cpu16_regfile_tb \
