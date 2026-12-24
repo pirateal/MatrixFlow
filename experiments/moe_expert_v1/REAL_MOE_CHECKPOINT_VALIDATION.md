@@ -21,9 +21,11 @@ This is a manageable learned checkpoint for a first real-weight experiment. It i
 
 ## Execution status — important distinction
 
-The four unit tests passed in the isolated CPU environment, and all scripts passed Python compilation.
+The generated Safetensors fixtures and parser/layout tests passed. In addition, GitHub Actions successfully downloaded the actual 399 MB checkpoint and analysed two real expert tensors for each of `w1`, `w2`, and `w3` in layer 0.
 
-The actual 399 MB checkpoint was **not downloaded or evaluated in this environment**. The Hugging Face page and metadata are accessible, but the file download attempt failed in this execution environment. Therefore there are no real-checkpoint compression, error, or timing results yet. The harness is committed so it can run on a machine with the checkpoint locally available.
+The first rank-4 six-axis CP experiment produced approximately 99.9% weight reconstruction error and was slower than dense FP32 on the CPU reference. This is a negative result: the extreme storage reduction discarded nearly all useful matrix information. Full measurements and the next rank/factorization experiments are recorded in [REAL_TINYMOE_LAYER0_CP_RESULTS_2026-12-24.md](REAL_TINYMOE_LAYER0_CP_RESULTS_2026-12-24.md).
+
+The checkpoint's weights are now genuinely evaluated, but the experiment still uses Gaussian activation probes. No real hidden-state calibration, end-to-end output-quality test, perplexity result, or acceleration claim has been made.
 
 ## Reproduce on a machine with internet access
 
