@@ -239,6 +239,7 @@ static bool run_case49(int side,int iterations,int repeats,int requested_workers
     return true;
 }
 
+#ifndef PASS49_NO_MAIN
 int main(int argc,char** argv) {
     int side=16,iterations=4,repeats=5,workers=4;
     bool smoke=false;
@@ -263,3 +264,4 @@ int main(int argc,char** argv) {
     }
     return 0;
 }
+#endif // PASS49_NO_MAIN
