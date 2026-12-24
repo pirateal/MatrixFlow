@@ -98,23 +98,20 @@ int main(int argc,char**argv) {
         }
     }
     uint64_t checksum=0;
-    auto bench=[&](bool separate) {
-        std::vector<double> times;
-        for (int r=0;r<repeats;++r) {
-            const auto a=Clock::now();
-            auto out=separate?run_soa22(state,input,soa,masks,iterations)
-                             :run_scheduled21(state,input,aos,masks,iterations);
-            checksum+=checksum22(out);
-            const auto b=Clock::now();
-            times.push_back(std::chrono::duration<double,std::milli>(b-a).count());
-        }
-        return median22(times);
+    std::vector<double> aos_times,soa_times;
+    auto sample=[&](bool separate) {
+        const auto a=Clock::now();
+        auto out=separate?run_soa22(state,input,soa,masks,iterations)
+                         :run_scheduled21(state,input,aos,masks,iterations);
+        checksum+=checksum22(out);
+        const auto b=Clock::now();
+        return std::chrono::duration<double,std::milli>(b-a).count();
     };
-    double aos_ms=0,soa_ms=0;
     for (int r=0;r<repeats;++r) {
-        if (r%2==0) { aos_ms=bench(false); soa_ms=bench(true); }
-        else { soa_ms=bench(true); aos_ms=bench(false); }
+        if (r%2==0) { aos_times.push_back(sample(false)); soa_times.push_back(sample(true)); }
+        else { soa_times.push_back(sample(true)); aos_times.push_back(sample(false)); }
     }
+    const double aos_ms=median22(aos_times), soa_ms=median22(soa_times);
     const double build_ms=std::chrono::duration<double,std::milli>(build1-build0).count();
     std::cout<<std::fixed<<std::setprecision(6)
       <<"{\"experiment\":\"pass22_topology_operator_separation\","
