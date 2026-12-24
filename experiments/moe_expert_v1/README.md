@@ -422,3 +422,23 @@ relative error, and the factorized NumPy projection is slower than dense NumPy
 in this small test. This is evidence for structure-dependent compression, not
 a general compression or speedup claim. Real expert weights and CUDA remain
 unvalidated.
+
+
+## Hybrid six-axis CP + sparse INT4 residual
+
+The hybrid experiment adds a block-sparse, per-block-scaled signed-INT4 correction
+to a six-axis CP base. Residual blocks are selected by magnitude and applied
+directly in a grouped output/input matrix view. This tests whether broad
+multilinear structure and localized exceptions can coexist in one representation.
+
+Run:
+
+    OPENBLAS_NUM_THREADS=1 python -m unittest -v test_hybrid_six_axis_residual.py
+    OPENBLAS_NUM_THREADS=1 python benchmark_hybrid_six_axis_residual.py --shape 8,8,6,6,4,4 --rank 2 --batch 8 --keep-fraction 0.25 --iterations 80 --output hybrid_six_axis_cpu_report.json
+
+See HYBRID_SIX_AXIS_CPU_REPORT.md and hybrid_six_axis_cpu_report.json. The
+synthetic benchmark estimates 22.26x payload reduction, but hybrid reconstruction
+error remains 23.84%, projection error 25.41%, and the Python/NumPy block-loop
+projection is about 9.25x slower than dense NumPy. The INT4 storage is an
+estimated packed representation; Python keeps int8 arrays in memory. This is a
+correctness and trade-off prototype, not a deployable compression or speed result.
