@@ -24,7 +24,12 @@ module tb_von_neumann_cpu16_alu;
         .result(prefix_result), .carry_out(prefix_carry)
     );
 
-    von_neumann_cpu16_alu #(.ALU_LAYOUT(3)) brent_kung (\n        .opcode(opcode), .operand_a(a), .operand_b(b),\n        .result(bk_result), .carry_out(bk_carry)\n    );\n\n    task check;
+    von_neumann_cpu16_alu #(.ALU_LAYOUT(3)) brent_kung (
+        .opcode(opcode), .operand_a(a), .operand_b(b),
+        .result(bk_result), .carry_out(bk_carry)
+    );
+
+    task check;
         input [3:0] op;
         input [15:0] x;
         input [15:0] y;
