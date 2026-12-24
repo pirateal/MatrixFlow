@@ -112,6 +112,8 @@ module tb_von_neumann_cpu16_indirect_memory #(
             $fatal(1, "LOADR register results incorrect: %h", r0);
         if (r0 !== r1 || r0 !== r2 || r0 !== r3 || r0 !== r4)
             $fatal(1, "baseline and fused indirect register results differ");
+        if (z0 !== z1 || z0 !== z2 || z0 !== z3 || z0 !== z4)
+            $fatal(1, "baseline and fused indirect zero flags differ");
         if (cpu_baseline.memory.mem[8'h90] !== 16'h005A ||
             cpu_baseline.memory.mem[8'h91] !== 16'h00A5)
             $fatal(1, "STORER did not write through register-held addresses");
@@ -124,6 +126,13 @@ module tb_von_neumann_cpu16_indirect_memory #(
             cpu_fused_hybrid_plane.memory.mem[8'h90] !== 16'h005A ||
             cpu_fused_hybrid_plane.memory.mem[8'h91] !== 16'h00A5)
             $fatal(1, "fused CPU variants did not retain indirect stores");
+        for (i = 0; i < 256; i = i + 1) begin
+            if (cpu_baseline.memory.mem[i] !== cpu_fused_native.memory.mem[i] ||
+                cpu_baseline.memory.mem[i] !== cpu_fused_plane.memory.mem[i] ||
+                cpu_baseline.memory.mem[i] !== cpu_fused_hybrid.memory.mem[i] ||
+                cpu_baseline.memory.mem[i] !== cpu_fused_hybrid_plane.memory.mem[i])
+                $fatal(1, "baseline/fused indirect memory mismatch at %02x", i);
+        end
         if (fused_cycles >= baseline_cycles)
             $fatal(1, "fused indirect program did not reduce cycles: %0d -> %0d",
                 baseline_cycles, fused_cycles);
