@@ -73,6 +73,7 @@ jobs:
         run: |
           iverilog -g2012 -Wall -s tb_matrixflow_regfile8x8 -o /tmp/mf_regfile_tb \
             von_neumann/rtl/matrixflow_regfile8x8.v \
+            von_neumann/rtl/conventional_regfile8x8.v \
             von_neumann/rtl/tb_matrixflow_regfile8x8.v
           vvp /tmp/mf_regfile_tb
       - name: Generic synthesis comparison
@@ -87,3 +88,5 @@ jobs:
           yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v; hierarchy -top matrixflow_brent_kung_adder32; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v; hierarchy -top matrixflow_brent_kung_adder64; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/matrixflow_alu8.v; hierarchy -top matrixflow_alu8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/conventional_regfile8x8.v; hierarchy -top conventional_regfile8x8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/matrixflow_regfile8x8.v; hierarchy -top matrixflow_regfile8x8; proc; flatten; opt; stat"
