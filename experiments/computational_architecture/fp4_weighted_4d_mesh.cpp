@@ -90,9 +90,9 @@ static inline P4 sbox_anf(const P4& x) {
  };
 }
 
-// Same Pass41 buffer reuse and stride addressing, with Pass44's exact ANF S-box.
-// Keep run_bits_optimized() above unchanged as the inverse-chain comparator.
-static std::vector<P4> run_bits_optimized_anf(const std::vector<P4>& src,
+// Pass44 formula-driven ANF kernel retained as a differential reference.
+// The preferred callable run_bits_optimized_anf() is defined below and uses Pass47's residue table.
+static std::vector<P4> run_bits_optimized_anf_formula(const std::vector<P4>& src,
                                               const std::vector<P4>& in,
                                               int side, int iterations,
                                               const Masks& masks) {
@@ -183,8 +183,6 @@ static std::vector<P4> run_bits_optimized_anf_shared(const std::vector<P4>& src,
  }
  return current;
 }
-// Pass47: coefficient schedule is invariant across all tiles and all timesteps.
-// A compact 64x8 table removes repeated coordinate arithmetic and modulo from the hot loop.
 // Pass47: the coefficient depends on the global tile coordinate, but only through
 // one of 15 residues. Precompute those 15 residues across all eight directions (120 B).
 using CoeffTable47 = std::array<std::array<uint8_t,8>,15>;
@@ -233,6 +231,16 @@ static std::vector<P4> run_bits_optimized_anf_coeff_table(
  }
  return current;
 }
+
+// Preferred weighted 4D ANF execution path: Pass47's exact 120-byte residue table.
+// The formula-driven implementation remains available as run_bits_optimized_anf_formula().
+static std::vector<P4> run_bits_optimized_anf(const std::vector<P4>& src,
+                                              const std::vector<P4>& in,
+                                              int side, int iterations,
+                                              const Masks& masks) {
+ return run_bits_optimized_anf_coeff_table(src,in,side,iterations,masks);
+}
+
 static std::vector<Grid> run_scalar(const std::vector<Grid>&src,const std::vector<Grid>&in,int side,int it){
  auto q=src;const int dims[4]={2*side,2*side,4*side,4*side};const auto&lut=table();
  for(int t=0;t<it;++t){std::vector<Grid>next(q.size());
