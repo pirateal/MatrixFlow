@@ -62,6 +62,14 @@ The execution unit contains an 8-bit stack pointer initialized to the configurab
 Both operations use the shared-memory ready/valid path, so a memory wait holds the operation and prevents the PC update until the transaction completes. They do not overlap instruction fetch. The current stack pointer is exposed as `debug_stack_pointer`.
 
 The stack shares address space with code and ordinary data. Software must reserve sufficient words and avoid collisions. The current 8-bit stack has no overflow/underflow trap or bounds checking.
+## Memory-backed nested CALL/RET
+
+The execution unit includes an 8-bit descending stack pointer. `STACK_TOP` defaults to `8'hFF`. CALL (opcode C) pushes the zero-extended sequential return PC to `MEM[SP]`, decrements SP after the shared-memory write is accepted, then branches to the absolute target in instruction bits [7:0]. RET (opcode D) reads `MEM[SP+1]`, branches to its low eight bits and increments SP after the read is accepted.
+
+The stack shares the unified memory address space with code and data. Both operations use the ordinary data request channel, so a memory wait holds the PC and stack pointer until acceptance. CALL/RET do not overlap instruction fetch and do not change the zero flag. The current SP is exposed as `debug_stack_pointer`. Stack overflow/underflow traps and bounds checks are not implemented.
+
+See [CPU16_CALL_RETURN.md](CPU16_CALL_RETURN.md) and [nested CALL/RET test](rtl/tb_von_neumann_cpu16_call_return.v) for details.
+
 ## Optional execute/fetch fusion
 
 PIPELINED_FETCH defaults to 0, retaining the original separate fetch and execute phases. With PIPELINED_FETCH=1, a completed non-memory instruction can fetch its successor during the execute cycle through the otherwise-idle shared port. Sequential addresses and taken branch targets are both supported. If successor fetch is stalled, the controller records the target, holds the current PC and instruction stable, and suppresses instruction_valid so that the completed instruction is not executed twice.
@@ -85,6 +93,7 @@ Additional tests cover:
 - **Indirect memory:** LOADR/STORER tests use R0, R1 and R7 as base registers; baseline and fused results compare all memory words.
 - **Nested subroutines:** CALL/RET push and pop two return addresses; the test verifies both stack words, the final SP, register results and complete memory equivalence at 0, 1 and 3 wait cycles.
 - **Self-modifying code:** STORER replaces instruction words that have already executed; a later JMP fetches and executes the modified words from unified memory.
+- **Nested subroutines:** two CALL levels push two return PCs; RET unwinds them and restores SP at memory waits of 0, 1 and 3 cycles.
 - **Back-pressure:** a branch-target fetch is deliberately stalled; the controller must hold the PC, request and current instruction stable and must not repeat execution.
 
 GitHub Actions run [#290](https://github.com/pirateal/MatrixFlow/actions/runs/51596866275) passed the full RTL and CPU-reference workflow, including self-modifying-code tests at all three wait settings.
