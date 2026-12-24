@@ -1,0 +1,113 @@
+name: MatrixFlow Pass45 packed ANF end-to-end sweep
+
+on:
+  push:
+    branches:
+      - mf-computational-architecture
+    paths:
+      - ".github/workflows/matrixflow-pass45-anf-packed-e2e.yml"
+      - "experiments/computational_architecture/fp4_weighted_4d_mesh.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_avx2.cpp"
+      - "experiments/computational_architecture/fp4_transpose_cache_benchmark.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_anf_packed_e2e.cpp"
+      - "experiments/computational_architecture/test_fp4_weighted_4d_anf_packed_e2e.py"
+
+permissions:
+  contents: read
+
+jobs:
+  pass45-linux-gcc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Report CPU and compiler
+        run: |
+          uname -a
+          lscpu | grep -E 'Model name|CPU\\(s\\)|L[123] cache|Flags' | head -n 8
+          c++ --version | head -n 1
+
+      - name: Compile Pass45
+        run: |
+          c++ -O3 -std=c++17 -mavx2 -fno-tree-vectorize -fno-tree-slp-vectorize -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_anf_packed_e2e.cpp -o fp4_weighted_4d_anf_packed_e2e
+
+      - name: Run Pass45 exactness smoke
+        run: python experiments/computational_architecture/test_fp4_weighted_4d_anf_packed_e2e.py
+
+      - name: Run six-size packed ANF sweep
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > pass45_linux_anf_packed_e2e.jsonl
+          for side in 8 12 16 20 22 24; do
+            echo "===== Pass45 Linux/GCC side=$side ====="
+            ./fp4_weighted_4d_anf_packed_e2e --tiles "$side" --iterations 4 --repeats 5 | tee -a pass45_linux_anf_packed_e2e.jsonl
+          done
+
+      - name: Upload Linux results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass45-linux-anf-packed-e2e
+          path: pass45_linux_anf_packed_e2e.jsonl
+          if-no-files-found: error
+          retention-days: 30
+
+  pass45-windows-msvc:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Report Windows CPU
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | Format-List
+
+      - name: Prepare MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Fetch exact sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "https://raw.githubusercontent.com/pirateal/MatrixFlow/$env:GITHUB_SHA/experiments/computational_architecture"
+          curl.exe -fsSL "$base/fp4_weighted_4d_mesh.cpp" -o fp4_weighted_4d_mesh.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fsSL "$base/fp4_weighted_4d_avx2.cpp" -o fp4_weighted_4d_avx2.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fsSL "$base/fp4_transpose_cache_benchmark.cpp" -o fp4_transpose_cache_benchmark.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fsSL "$base/fp4_weighted_4d_anf_packed_e2e.cpp" -o fp4_weighted_4d_anf_packed_e2e.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compile Pass45
+        shell: pwsh
+        run: |
+          cl /nologo /O2 /arch:AVX2 /std:c++17 /EHsc fp4_weighted_4d_anf_packed_e2e.cpp /Fe:fp4_weighted_4d_anf_packed_e2e.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Pass45 exactness smoke
+        shell: pwsh
+        run: |
+          .\\fp4_weighted_4d_anf_packed_e2e.exe --smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run six-size packed ANF sweep
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item pass45_windows_anf_packed_e2e.jsonl -ErrorAction SilentlyContinue
+          foreach ($side in @(8,12,16,20,22,24)) {
+            Write-Host "===== Pass45 Windows/MSVC side=$side ====="
+            .\\fp4_weighted_4d_anf_packed_e2e.exe --tiles $side --iterations 4 --repeats 5 | Tee-Object -FilePath pass45_windows_anf_packed_e2e.jsonl -Append
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Upload Windows results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass45-windows-anf-packed-e2e
+          path: pass45_windows_anf_packed_e2e.jsonl
+          if-no-files-found: error
+          retention-days: 30
