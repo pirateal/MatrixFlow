@@ -405,3 +405,36 @@ The hybrid therefore appears most interesting as a **priority-mux compromise**: 
 **Cross-run caution:** in this run, the Brent–Kung priority area was 159.068 and the 8×2 serial priority area was 159.334. Those differ from the corresponding values in run #239 (160.930 and 156.940), even though those candidate RTL branches were not intentionally modified. The within-run native repeat check still matched exactly. The reason for these candidate-specific cross-run differences is not established, so use the run #243 table for within-run comparisons and avoid mixing area values from different runs without remapping a pinned source revision in one controlled job.
 
 Timing assumptions and limitations are unchanged: Yosys 0.52 and ABC use the pinned Nangate45 typical Liberty file, `INV_X1` input drive, 1.0 fF primary-output load, no wire-load model, and the common 1000 ps mapping target. Delays are pre-layout ABC estimates, not routed timing, a clock-period measurement, signoff STA, power or silicon results. All candidates remain experimental; production CPU ALU RTL is unchanged.
+
+
+## Full-candidate mapping repeatability — run #246
+
+GitHub Actions run [#246](https://github.com/pirateal/MatrixFlow/actions/runs/51589204643) completed successfully. The workflow now repeats both the area-only and constrained-timing mapping for every candidate/selector pair: ten carry networks × two selectors × two repetitions for each mapping mode. All 40 repeated mappings matched their corresponding duplicate exactly.
+
+The log confirms the final result:
+
+```text
+PASS: all 20 ALU combinations produced repeatable area and timing estimates
+```
+
+This strengthens the comparison method: each candidate's area and delay are reproducible within the same commit, tool version, pinned library, constraint model and runner invocation. It does not prove that every candidate's result is invariant across commits or tool/library revisions. The cross-run differences observed in runs #219/#226/#239/#243 remain recorded and should continue to be treated as non-comparable unless they are remapped together in one controlled run.
+
+## Hybrid Layout 9 integrated as production ALU_LAYOUT=4 — run #250
+
+Following the isolated run #243 results, the hybrid direct-local/parallel-group-prefix circuit was added to `von_neumann_cpu16_alu.v` as **ALU_LAYOUT=4**. It is now a selectable implementation of the real 16-bit CPU ALU rather than an isolated comparison-only module. The existing default (native) layout and prior layouts 1–3 remain available.
+
+The production ALU equivalence test now instantiates five implementations: native, 4×4 grouped carry, Kogge–Stone, Brent–Kung, and the hybrid 4×4 prefix. GitHub Actions run [#250](https://github.com/pirateal/MatrixFlow/actions/runs/51589501244) reports:
+
+```text
+PASS: five production ALU layouts (native, 4x4 group-lattice, Kogge-Stone, Brent-Kung, hybrid 4x4 prefix) match on directed and 50000 deterministic randomized cases
+```
+
+The unified-memory CPU integration test was expanded from eight to **ten configurations**: two register-file architectures (conventional and MatrixFlow bit-plane) crossed with five ALU layouts (0–4). Each executes the same stored program containing immediate loads, addition, STORE, LOAD, XOR, zero-result branch and HALT. Architectural PC, halted state, all registers and zero flag are compared cycle-by-cycle; stored data is checked in each memory instance. The job log confirms:
+
+```text
+PASS: ten register-file/ALU layout combinations execute identical shared-memory program in 20 cycles
+```
+
+The workflow also runs generic synthesis on the full unified-memory CPU with ALU_LAYOUT=4 and both register-file layouts. Both mappings passed. The CPU-reference job, all earlier ALU/adder/memory tests, the ten-network area/timing sweep, all 40 repeatability mappings, CPU integration and generic synthesis all passed in run #250.
+
+This closes a useful verification gap: Layout 9 is no longer only a mathematically equivalent combinational datapath; it has now executed as part of the complete instruction-fetch/execute/shared-memory CPU for both register-file implementations. It is still an experimental selectable layout. No claim of physical speedup or silicon area reduction is made from the pre-layout synthesis data.
