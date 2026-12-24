@@ -69,3 +69,9 @@ jobs:
         run: |
           c++ -O3 -std=c++17 experiments/computational_architecture/fp4_global_2d_mesh.cpp -o fp4_global_2d
           ./fp4_global_2d --tiles 128 --iterations 8 --repeats 7
+      - name: Compile and validate globally connected 3D FP4 mesh
+        run: python experiments/computational_architecture/test_fp4_global_3d_mesh.py
+      - name: Benchmark globally connected 3D FP4 mesh
+        run: |
+          c++ -O3 -std=c++17 experiments/computational_architecture/fp4_global_3d_mesh.cpp -o fp4_global_3d
+          ./fp4_global_3d --tiles 26 --iterations 8 --repeats 7
