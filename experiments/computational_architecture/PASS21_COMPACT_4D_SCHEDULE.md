@@ -16,4 +16,15 @@ The same-process comparison checks exact final-state equality, warms through rep
 
 ## Results
 
-Pending CI.
+GitHub Actions run [51554601116](https://github.com/pirateal/MatrixFlow/actions/runs/51554601116) passed the exactness tests and full benchmark.
+
+- Grid: 12×12×12×12 tiles = 20,736 tiles = 1,327,104 logical nodes.
+- Eight iterations; nine timed repeats; exact final-state match.
+- Row-major median: 10.007227 ms.
+- Compact scheduled median: 8.830011 ms (1.133× faster in this run).
+- Schedule construction: 0.361783 ms.
+- Schedule storage: 497,664 bytes (24 bytes/tile), versus 829,440 bytes for Pass 20.
+- State storage: 663,552 bytes.
+- Estimated build-cost break-even: 0.307 scheduled executions, meaning the measured per-run saving exceeds schedule construction cost in this benchmark.
+
+The first benchmark emitted a zero aggregate checksum because identical output checksums from the two paths were XORed together. Exact output comparison was independent of that checksum. The aggregation has now been changed to addition so the diagnostic checksum cannot cancel merely because both implementations agree; CI will rerun this corrected version. Timings above are from the initial successful run and should not be conflated with the corrected rerun.
