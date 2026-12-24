@@ -24,3 +24,8 @@ The avx2_over_pack_once_e2e ratio is greater than 1 when keeping state packed fo
 - The four-bit transform is the same Boolean mixing map used in Pass35/36, not IEEE FP4 arithmetic.
 - The resident timing excludes conversion; the pack-once end-to-end timing includes both conversions.
 - Results are specific to CPU, compiler, and working set. Use the local Windows run for the i5-10400.
+
+
+## Native Windows MSVC smoke validation
+
+Workflow run #247 compiled and passed the Pass37 smoke matrix with MSVC. It checked 1,024, 4,096 and 16,384 nodes at 1, 2, 4 and 8 rounds, with exact output equality in every case. The packed end-to-end path did not break even within eight rounds for these smoke sizes. This is a correctness smoke result on a hosted Windows runner, not the production break-even sweep and not the i5-10400.

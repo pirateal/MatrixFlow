@@ -39,3 +39,16 @@ Use \`run_fp4_weighted_4d_packed_amortization_windows.bat\`. It measures side le
 - The workload remains a CPU microbenchmark, not a full neural-network expert or LLM layer.
 - The resident packed result excludes conversion; the end-to-end result includes conversion.
 - GitHub and local PC cache capacities may differ. The local Windows run is the meaningful result for the i5-10400.
+
+
+## Native Windows MSVC validation
+
+Workflow run #249 compiled and passed Pass38 on the hosted Windows runner with AVX2 available. The runner reported 16 logical processors, L1 data 32 KiB, L2 512 KiB and L3 32 MiB.
+
+Smoke case: side 2 (16 tiles, 1,024 logical nodes), two iterations:
+- AVX2 weighted byte recurrence: 0.0283 ms.
+- Resident bit-sliced weighted recurrence: 0.0025 ms.
+- AVX2 pack + weighted bit-sliced recurrence + SWAR unpack: 0.0034 ms.
+- Exact output match across all three paths.
+
+For this smoke case, the conversion-inclusive packed route measured 8.32× faster than the AVX2 byte path. The sample is small and hosted; treat it as a correctness/initial feasibility result, not as the target i5-10400 benchmark. The larger tile sweep in the Windows launcher is the relevant next measurement.
