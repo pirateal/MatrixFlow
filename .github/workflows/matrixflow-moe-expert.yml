@@ -70,6 +70,7 @@ jobs:
           python -m py_compile experiments/moe_expert_v1/analyze_real_moe_mclp.py
           python -m py_compile experiments/moe_expert_v1/analyze_real_moe_shared_experts.py
           python -m py_compile experiments/moe_expert_v1/analyze_real_moe_expert_axis.py
+          python -m py_compile experiments/moe_expert_v1/capture_tinymoe_router_trace.py
           python -m py_compile experiments/moe_expert_v1/test_real_moe_expert_axis.py
           python -m py_compile experiments/moe_expert_v1/matrixflow_moe_sparse_residual.py
           python -m py_compile experiments/moe_expert_v1/test_calibrated_sparse_residual.py
@@ -178,7 +179,7 @@ jobs:
       - name: Install CPU analysis dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install numpy safetensors huggingface_hub
+          python -m pip install numpy safetensors huggingface_hub transformers==4.55.0
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Download public TinyMoE checkpoint
         run: |
@@ -186,15 +187,26 @@ jobs:
           python - <<'PY'
           import os
           from huggingface_hub import hf_hub_download
+          model_dir = os.path.join(os.environ["RUNNER_TEMP"], "tinymoe-checkpoint")
+          os.makedirs(model_dir, exist_ok=True)
           path = hf_hub_download(
               repo_id="FlameF0X/TinyMoE-100m-2x8-retrained",
               filename="model.safetensors",
-              local_dir=os.path.join(os.environ["RUNNER_TEMP"], "tinymoe-checkpoint"),
+              local_dir=model_dir,
           )
+          for filename in ("config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"):
+              hf_hub_download(
+                  repo_id="FlameF0X/TinyMoE-100m-2x8-retrained",
+                  filename=filename,
+                  local_dir=model_dir,
+              )
           print(f"Checkpoint: {path}")
           PY
           test -s "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors"
           ls -lh "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors"
+      - name: Capture actual TinyMoE layer-0 activations and router decisions
+        run: |
+          python experiments/moe_expert_v1/capture_tinymoe_router_trace.py --model-dir "$RUNNER_TEMP/tinymoe-checkpoint" --layer 0 --prompts 12 --max-length 96 --batch-size 2 --threads 2 --output experiments/moe_expert_v1/tinymoe_layer0_router_trace.npz
       - name: Analyse real expert projections on CPU
         working-directory: experiments/moe_expert_v1
         run: |
@@ -207,9 +219,9 @@ jobs:
           python analyze_real_moe_shared_experts.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w1 --max-experts 8 --top-k 2 --tile-out 64 --tile-in 128 --rank-out 8 --rank-in 8 --passes 2 --threads 2 --output real_tinymoe_shared_layer0_w1.json
           python analyze_real_moe_shared_experts.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w2 --max-experts 8 --top-k 2 --tile-out 64 --tile-in 128 --rank-out 8 --rank-in 8 --passes 2 --threads 2 --output real_tinymoe_shared_layer0_w2.json
           python analyze_real_moe_shared_experts.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w3 --max-experts 8 --top-k 2 --tile-out 64 --tile-in 128 --rank-out 8 --rank-in 8 --passes 2 --threads 2 --output real_tinymoe_shared_layer0_w3.json
-          python analyze_real_moe_expert_axis.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w1 --max-experts 8 --top-k 2 --threads 2 --output real_tinymoe_expert_axis_layer0_w1.json
+          python analyze_real_moe_expert_axis.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w1 --max-experts 8 --top-k 2 --threads 2 --trace tinymoe_layer0_router_trace.npz --trace-tokens 128 --output real_tinymoe_expert_axis_layer0_w1.json
           python analyze_real_moe_expert_axis.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w2 --max-experts 8 --top-k 2 --threads 2 --output real_tinymoe_expert_axis_layer0_w2.json
-          python analyze_real_moe_expert_axis.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w3 --max-experts 8 --top-k 2 --threads 2 --output real_tinymoe_expert_axis_layer0_w3.json
+          python analyze_real_moe_expert_axis.py --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" --layer 0 --projection w3 --max-experts 8 --top-k 2 --threads 2 --trace tinymoe_layer0_router_trace.npz --trace-tokens 128 --output real_tinymoe_expert_axis_layer0_w3.json
       - name: Upload real checkpoint reports
         uses: actions/upload-artifact@v4
         with:
@@ -227,4 +239,6 @@ jobs:
             experiments/moe_expert_v1/real_tinymoe_expert_axis_layer0_w1.json
             experiments/moe_expert_v1/real_tinymoe_expert_axis_layer0_w2.json
             experiments/moe_expert_v1/real_tinymoe_expert_axis_layer0_w3.json
+            experiments/moe_expert_v1/tinymoe_layer0_router_trace.json
+            experiments/moe_expert_v1/tinymoe_layer0_router_trace.npz
           if-no-files-found: error
