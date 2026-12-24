@@ -17,3 +17,5 @@ Python golden-model tests compare word and plane state over 50,000 deterministic
 
 
 CI note: the first RTL job correctly caught a workflow shell-continuation typo (two trailing backslashes were emitted). The workflow command has been corrected to use single shell continuations; the next push-triggered run will validate the corrected command.
+
+The next CI attempt found one remaining doubled shell continuation on the second RTL source line. All three source-line continuations have now been normalized to one backslash; awaiting the subsequent workflow result.
