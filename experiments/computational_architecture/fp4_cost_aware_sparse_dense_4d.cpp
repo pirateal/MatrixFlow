@@ -128,7 +128,7 @@ int main(int argc,char**argv) {
         work=adaptive.evaluated_tile_iterations;switched=adaptive.dense;
     }
     std::cout<<std::fixed<<std::setprecision(6)
-      <<"{\"experiment\":\"pass29_adaptive_sparse_dense_4d\",\"tiles_per_axis\":"<<side
+      <<"{\"experiment\":\"pass30_cost_aware_sparse_dense_4d\",\"tiles_per_axis\":"<<side
       <<",\"tiles\":"<<n<<",\"nodes\":"<<n*64<<",\"iterations\":"<<iterations
       <<",\"changed_input_tiles\":"<<changed_tiles<<",\"margin_percent\":"<<margin_percent
       <<",\"repeats\":"<<repeats<<",\"switched_to_dense\":"<<(switched?"true":"false")
