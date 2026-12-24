@@ -20,9 +20,9 @@ GitHub Actions run [51554601116](https://github.com/pirateal/MatrixFlow/actions/
 
 - Grid: 12×12×12×12 tiles = 20,736 tiles = 1,327,104 logical nodes.
 - Eight iterations; nine timed repeats; exact final-state match.
-- Row-major median: 10.007227 ms.
-- Compact scheduled median: 8.830011 ms (1.133× faster in this run).
-- Schedule construction: 0.361783 ms.
+- Latest full CI run 51555656472: row-major median 9.104253 ms; compact scheduled median 7.963262 ms (1.143× faster in this run).
+- Schedule construction: 0.344418 ms.
+- Schedule-build break-even: 0.301859 executions by the benchmark's measured per-run saving.
 - Schedule storage: 497,664 bytes (24 bytes/tile), versus 829,440 bytes for Pass 20.
 - State storage: 663,552 bytes.
 - Estimated build-cost break-even: 0.307 scheduled executions, meaning the measured per-run saving exceeds schedule construction cost in this benchmark.
