@@ -66,3 +66,10 @@ A first 8-bit stored-program CPU now connects the PC, register file, instruction
 ## Data-memory layout experiment
 
 A matching 16 x 8-bit RAM pair now compares conventional word storage with eight MatrixFlow bit planes. Both expose asynchronous read and synchronous write semantics and are checked against a common expected-memory model. See [data RAM specification and results](DATA_RAM.md), [conventional RTL](rtl/conventional_data_ram16x8.v), [MatrixFlow RTL](rtl/matrixflow_data_ram16x8.v), and [testbench](rtl/tb_data_ram16x8.v). CI also gathers generic Yosys statistics for both implementations.
+
+
+## Four-bank memory bus experiment
+
+A new six-bit memory address selects one of four 16 x 8-bit banks (64 bytes total). The explicit request interface has `valid`, `write_enable`, `address`, `write_data`, `read_data`, and a zero-wait `ready` signal. Both conventional word storage and MatrixFlow bit-plane storage are tested with the same traffic. See [BANKED_MEMORY_BUS.md](BANKED_MEMORY_BUS.md), [bus RTL](rtl/matrixflow_banked_memory4x16x8.v), and [testbench](rtl/tb_banked_memory_bus4x16x8.v).
+
+This is one single-request channel, not four parallel memory ports: bank selection organizes address space but does not increase bandwidth by itself.
