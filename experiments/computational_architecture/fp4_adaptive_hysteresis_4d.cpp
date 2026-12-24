@@ -14,7 +14,7 @@ struct AdaptiveResult29 {
 
 static AdaptiveResult29 evolve_adaptive29(const State23& changed_input,
         const std::vector<State23>& background,const std::vector<int>& sources,
-        int side,int iterations,double threshold) {
+        int side,int iterations,double threshold,int min_remaining) {
     const int n=static_cast<int>(changed_input.size());
     Sparse25 current;
     DeltaIndex27 overlay(n);
@@ -88,7 +88,7 @@ int main(int argc,char**argv) {
     for(int t=0;t<iterations;++t)background[t+1]=full_step23(background[t],base_input,side);
     const State23 reference=full_perturbed23(initial,changed_input,side,iterations);
     const double threshold=static_cast<double>(threshold_percent)/100.0;
-    const auto check=evolve_adaptive29(changed_input,background,sources,side,iterations,threshold);
+    const auto check=evolve_adaptive29(changed_input,background,sources,side,iterations,threshold,min_remaining);
     if(!equal23(output29(check,background.back()),reference)) {
         std::cerr<<"Adaptive output differs from full recomputation\n";return 3;
     }
@@ -112,7 +112,7 @@ int main(int argc,char**argv) {
     std::cout<<std::fixed<<std::setprecision(6)
       <<"{\"experiment\":\"pass29_adaptive_sparse_dense_4d\",\"tiles_per_axis\":"<<side
       <<",\"tiles\":"<<n<<",\"nodes\":"<<n*64<<",\"iterations\":"<<iterations
-      <<",\"changed_input_tiles\":"<<changed_tiles<<",\"threshold_percent\":"<<threshold_percent
+      <<",\"changed_input_tiles\":"<<changed_tiles<<",\"threshold_percent\":"<<threshold_percent<<",\"min_remaining\":"<<min_remaining
       <<",\"repeats\":"<<repeats<<",\"switched_to_dense\":"<<(switched?"true":"false")
       <<",\"switch_iteration\":"<<switch_iteration<<",\"peak_deviation_tiles\":"<<peak
       <<",\"evaluated_tile_iterations\":"<<work/repeats
