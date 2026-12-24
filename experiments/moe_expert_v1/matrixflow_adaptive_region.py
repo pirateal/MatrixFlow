@@ -55,35 +55,60 @@ def _dense_fit(w: np.ndarray) -> tuple[Callable, int, dict]:
     return lambda x: np.asarray(x, dtype=np.float32) @ wf.T, wf.nbytes, {"format": "dense_fp32"}
 
 
-def _int4_fit(w: np.ndarray) -> tuple[Callable, int, dict]:
-    # Symmetric per-output-row quantization. Two signed 4-bit values per byte.
+def _int4_fit(
+    w: np.ndarray, group_size: int = 64
+) -> tuple[Callable, int, dict]:
+    """Pack groupwise signed INT4 and multiply without materializing FP32 weights.
+
+    The portable NumPy path unpacks to a temporary signed-int8 lane array, then
+    accumulates one input group at a time with its per-row scale. A native
+    SIMD/CUDA kernel should consume the packed nibbles directly.
+    """
     wf = np.asarray(w, dtype=np.float32)
-    scales = np.max(np.abs(wf), axis=1) / 7.0
-    scales = np.maximum(scales, 1e-12).astype(np.float32)
-    q = np.clip(np.rint(wf / scales[:, None]), -8, 7).astype(np.int8)
-    # Keep the resident candidate genuinely nibble-packed. Decode to a
-    # temporary FP32 tile for this portable NumPy reference; a future native
-    # CPU/CUDA kernel should consume the packed nibbles directly.
+    rows, cols = wf.shape
+    if group_size <= 0:
+        raise ValueError("group_size must be positive")
+    groups = (cols + group_size - 1) // group_size
+    q = np.empty(wf.shape, dtype=np.int8)
+    scales = np.empty((rows, groups), dtype=np.float32)
+    for group, start in enumerate(range(0, cols, group_size)):
+        end = min(start + group_size, cols)
+        tile = wf[:, start:end]
+        scale = np.maximum(np.max(np.abs(tile), axis=1) / 7.0, 1e-12)
+        scales[:, group] = scale
+        q[:, start:end] = np.clip(
+            np.rint(tile / scale[:, None]), -8, 7
+        ).astype(np.int8)
+
     nib = (q.astype(np.int16) & 0x0F).astype(np.uint8).ravel()
     packed = np.zeros((q.size + 1) // 2, dtype=np.uint8)
     packed[:] = nib[0::2]
     packed[:nib[1::2].size] |= nib[1::2] << 4
-    packed_bytes = packed.nbytes
-    storage = packed_bytes + scales.nbytes
+    storage = packed.nbytes + scales.nbytes
+
     def run(x):
         raw = np.empty(q.size, dtype=np.uint8)
         raw[0::2] = packed[:raw[0::2].size] & 0x0F
         raw[1::2] = (packed[:raw[1::2].size] >> 4) & 0x0F
-        signed = np.where(raw.astype(np.int16) >= 8,
-                          raw.astype(np.int16) - 16,
-                          raw.astype(np.int16)).astype(np.float32)
-        decoded = signed.reshape(q.shape) * scales[:, None]
-        return np.asarray(x, dtype=np.float32) @ decoded.T
+        signed = raw.astype(np.int16)
+        signed[signed >= 8] -= 16
+        lanes = signed.astype(np.int8).reshape(rows, cols)
+        activations = np.asarray(x, dtype=np.float32)
+        output = np.zeros((activations.shape[0], rows), dtype=np.float32)
+        for group, start in enumerate(range(0, cols, group_size)):
+            end = min(start + group_size, cols)
+            partial = activations[:, start:end] @ lanes[:, start:end].T
+            output += partial * scales[:, group][None, :]
+        return output
+
     return run, storage, {
-        "format": "symmetric_int4_rowwise_packed_nibbles",
+        "format": "symmetric_int4_groupwise_packed_nibbles",
+        "group_size": int(group_size),
+        "groups_per_row": int(groups),
         "scale_bytes": scales.nbytes,
-        "decode_temporary_bytes": int(q.size * np.dtype(np.float32).itemsize),
-        "execution_note": "Portable reference unpacks to FP32 per call; not a native INT4 dot kernel.",
+        "decode_temporary_bytes": int(q.size * np.dtype(np.int8).itemsize),
+        "accumulator_temporary_bytes_per_batch": int(rows * 4),
+        "execution_note": "Unpacks to int8 lanes and accumulates groupwise; no full FP32 weight reconstruction, but not a native nibble-dot kernel.",
     }
 
 
@@ -154,7 +179,7 @@ def evaluate_region(
     y_ref, _ = _measure(reference, x, 0, 1)
     candidates = []
     fits = [("dense_fp32", _dense_fit(w))]
-    fits.append(("int4_rowwise", _int4_fit(w)))
+    fits.append(("int4_groupwise_g64", _int4_fit(w, group_size=64)))
     for rank in svd_ranks:
         fits.append((f"svd_rank_{rank}", _svd_fit(w, rank)))
     for name, (fn, storage, details) in fits:
