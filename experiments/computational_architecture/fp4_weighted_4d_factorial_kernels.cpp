@@ -152,10 +152,14 @@ static bool run_case40(int side, int iterations, int repeats) {
         run_bits_factorial40<true, false>(packed_state, packed_input, side, iterations, masks);
     const std::vector<P4> stride_only =
         run_bits_factorial40<false, true>(packed_state, packed_input, side, iterations, masks);
-    const std::vector<P4> combined =
+    const std::vector<P4> combined_factorial =
         run_bits_factorial40<true, true>(packed_state, packed_input, side, iterations, masks);
+    // The callable implementation in the main 4D source is the production candidate.
+    const std::vector<P4> combined =
+        run_bits_optimized(packed_state, packed_input, side, iterations, masks);
 
-    if (reuse_only != expected || stride_only != expected || combined != expected) {
+    if (reuse_only != expected || stride_only != expected ||
+        combined_factorial != expected || combined != expected) {
         std::cerr << "Pass40 differential exactness failure at side=" << side << "\n";
         return false;
     }
@@ -190,9 +194,9 @@ static bool run_case40(int side, int iterations, int repeats) {
             }, expected, "stride only");
         default:
             return timed_checked40([&]() {
-                return run_bits_factorial40<true, true>(
+                return run_bits_optimized(
                     packed_state, packed_input, side, iterations, masks);
-            }, expected, "combined");
+            }, expected, "combined callable kernel");
         }
     };
 
@@ -225,6 +229,7 @@ static bool run_case40(int side, int iterations, int repeats) {
       << ",\"baseline_over_stride_only\":" << (stride > 0.0 ? base / stride : 0.0)
       << ",\"baseline_over_combined\":" << (both > 0.0 ? base / both : 0.0)
       << ",\"extra_topology_bytes\":0"
+      << ",\"production_kernel_exact\":true"
       << ",\"checksum\":" << checksum40(expected)
       << ",\"sink\":" << pass40_sink << "}\n";
     return true;
