@@ -137,3 +137,9 @@ jobs:
         run: |
           c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_compact_4d_schedule.cpp -o fp4_compact_4d_schedule
           ./fp4_compact_4d_schedule --tiles 12 --iterations 8 --repeats 9
+      - name: Compile and validate topology/operator separation
+        run: python experiments/computational_architecture/test_fp4_topology_operator_separation.py
+      - name: Benchmark topology/operator separation
+        run: |
+          c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_topology_operator_separation.cpp -o fp4_topology_operator_separation
+          ./fp4_topology_operator_separation --tiles 12 --iterations 8 --repeats 9
