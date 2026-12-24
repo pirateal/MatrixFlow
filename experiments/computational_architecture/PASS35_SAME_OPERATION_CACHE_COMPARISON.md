@@ -67,3 +67,16 @@ fp4_same_operation_cache_compare.exe --rounds 4 --repeats 5 > pass35_results.txt
 - Kernel-only bit-sliced timings omit representation conversion; end-to-end bit-sliced timings include it.
 - The AVX2 code is compiled explicitly and guarded by a runtime CPU/OS feature check. The Windows launcher targets AVX2-capable x64 systems.
 - Do not extrapolate GitHub-hosted Xeon results to the local i5-10400. The local launcher is intended to collect that machine's actual result.
+
+
+## Pass35 Windows MSVC smoke evidence
+
+The native Windows MSVC job passed on the hosted Windows runner (run 240). It reported AVX2 enabled, L1 data 48 KiB, L2 1 MiB and L3 32 MiB. All nine smoke sizes matched exactly.
+
+At 256 KiB byte-state size (262,144 nodes, two transform rounds), the measurements were:
+- AVX2 byte transform: 0.0281 ms.
+- Resident bit-sliced transform: 0.0101 ms (about 2.78× faster).
+- Bit-sliced encode + transform + decode: 5.8298 ms (about 208× slower than AVX2).
+
+This is a hosted Windows validation machine, not the i5-10400. The key finding is nevertheless clear for this implementation: scalar bit-plane conversion dominates the otherwise fast resident bit-sliced kernel. Pass36 targets that conversion cost.
+

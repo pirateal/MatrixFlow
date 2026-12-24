@@ -312,6 +312,7 @@ static Result35 benchmark_size35(size_t nodes,unsigned rounds,unsigned repeats) 
     return out;
 }
 
+#ifndef MATRIXFLOW_PASS35_LIBRARY_ONLY
 int main(int argc,char** argv) {
     unsigned rounds=4,repeats=5; bool smoke=false;
     for(int i=1;i<argc;++i) {
@@ -351,3 +352,4 @@ int main(int argc,char** argv) {
     }
     return sink35==0xdeadbeefull ? 1 : 0;
 }
+#endif // MATRIXFLOW_PASS35_LIBRARY_ONLY

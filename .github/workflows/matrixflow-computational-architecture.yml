@@ -259,16 +259,24 @@ jobs:
         run: |
           c++ -O3 -std=c++17 -mavx2 -fno-tree-vectorize -fno-tree-slp-vectorize experiments/computational_architecture/fp4_same_operation_cache_compare.cpp -o fp4_same_operation_cache_compare
           ./fp4_same_operation_cache_compare --rounds 4 --repeats 5
+
+      - name: Compile and validate Pass36 AVX2 bit-plane transpose
+        run: python experiments/computational_architecture/test_fp4_transpose_cache_benchmark.py
+      - name: Benchmark Pass36 conversion costs and packed end-to-end path
+        run: |
+          c++ -O3 -std=c++17 -mavx2 -fno-tree-vectorize -fno-tree-slp-vectorize experiments/computational_architecture/fp4_transpose_cache_benchmark.cpp -o fp4_transpose_cache_benchmark
+          ./fp4_transpose_cache_benchmark --rounds 4 --repeats 3 --max-bytes 16777216
   windows-msvc-pass35:
     runs-on: windows-latest
     steps:
       # The full repository contains a root-level colon filename that Win32 cannot check out.
       # Fetch only the standalone Pass35 translation unit at the exact workflow commit.
-      - name: Download Pass35 source without full repository checkout
+      - name: Download Pass35 and Pass36 sources without full repository checkout
         shell: pwsh
         run: |
-          $sourceUrl = "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/experiments/computational_architecture/fp4_same_operation_cache_compare.cpp"
-          Invoke-WebRequest -Uri $sourceUrl -OutFile "fp4_same_operation_cache_compare.cpp"
+          $base = "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/experiments/computational_architecture"
+          Invoke-WebRequest -Uri "$base/fp4_same_operation_cache_compare.cpp" -OutFile "fp4_same_operation_cache_compare.cpp"
+          Invoke-WebRequest -Uri "$base/fp4_transpose_cache_benchmark.cpp" -OutFile "fp4_transpose_cache_benchmark.cpp"
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Compile Pass35 with native MSVC AVX2
         shell: cmd
@@ -279,3 +287,12 @@ jobs:
       - name: Run Pass35 MSVC smoke matrix and check exactness
         shell: cmd
         run: fp4_same_operation_cache_compare.exe --smoke --rounds 2 --repeats 3
+      - name: Compile Pass36 with native MSVC AVX2
+        shell: cmd
+        run: >-
+          cl /nologo /O2 /arch:AVX2 /std:c++17 /EHsc
+          fp4_transpose_cache_benchmark.cpp
+          /Fe:fp4_transpose_cache_benchmark.exe
+      - name: Run Pass36 MSVC smoke matrix and check exactness
+        shell: cmd
+        run: fp4_transpose_cache_benchmark.exe --smoke --rounds 2 --repeats 3
