@@ -75,7 +75,7 @@ module tb_von_neumann_cpu16_fetch_fusion_random #(
                 rng = rng ^ (rng << 5);
                 rd = i[2:0];
                 cpu_baseline.memory.mem[i-1] =
-                    16'h1000 | (rd << 9) | rng[7:0];
+                    {4'h1, rd, 1'b0, rng[7:0]};
             end
 
             // Eight deterministic groups. Each group contains one ALU op,
@@ -102,7 +102,7 @@ module tb_von_neumann_cpu16_fetch_fusion_random #(
                 rd = rng[2:0];
                 if (rd == 3'd0) rd = 3'd1;
                 cpu_baseline.memory.mem[8 + i*4] =
-                    16'h1000 | (rd << 9) | rng[7:0];
+                    {4'h1, rd, 1'b0, rng[7:0]};
 
                 data_address = 8'h80 + i;
                 cpu_baseline.memory.mem[9 + i*4] =
