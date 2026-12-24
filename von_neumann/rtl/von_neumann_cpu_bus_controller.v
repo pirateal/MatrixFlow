@@ -34,16 +34,16 @@ module von_neumann_cpu_bus_controller #(
     reg [1:0] state;
     // When enabled, use the otherwise-idle memory port during a completed
     // non-memory instruction to fetch its successor in the same execute cycle.
-    // If that fetch stalls, prefetch_pending suppresses duplicate execution
-    // while the request and its target address remain held stable.
+    // If that fetch stalls, prefetch_pending suppresses duplicate execution.
+    // The PC itself is advanced to the outstanding fetch address, so no
+    // duplicate 8-bit prefetch-address register is required.
     reg prefetch_pending;
-    reg [7:0] prefetch_pc;
     wire fused_fetch_request = (PIPELINED_FETCH != 0) &&
         (state == STATE_EXECUTE) && !prefetch_pending &&
         execute_done && !data_valid && !execute_halt;
     wire fetch_valid = (state == STATE_FETCH) || prefetch_pending || fused_fetch_request;
-    wire [7:0] fetch_address = (state == STATE_FETCH) ? pc :
-        prefetch_pending ? prefetch_pc :
+    wire [7:0] fetch_address =
+        ((state == STATE_FETCH) || prefetch_pending) ? pc :
         (execute_branch ? execute_branch_target : (pc + 8'd1));
     wire fetch_ready;
     wire [15:0] fetch_read_data;
@@ -77,7 +77,6 @@ module von_neumann_cpu_bus_controller #(
             pc <= 8'h00;
             instruction <= 16'h0000;
             prefetch_pending <= 1'b0;
-            prefetch_pc <= 8'h00;
         end else begin
             case (state)
                 STATE_FETCH: begin
@@ -92,7 +91,6 @@ module von_neumann_cpu_bus_controller #(
                         // for its held successor fetch without re-executing it.
                         if (fetch_ready) begin
                             instruction <= fetch_read_data;
-                            pc <= prefetch_pc;
                             prefetch_pending <= 1'b0;
                         end
                     end else if (execute_halt) begin
@@ -105,8 +103,10 @@ module von_neumann_cpu_bus_controller #(
                                 pc <= fetch_address;
                                 instruction <= fetch_read_data;
                             end else begin
-                                // Retire once, then hold only the fetch request.
-                                prefetch_pc <= fetch_address;
+                                // Retire once and advance PC to the outstanding
+                                // fetch address. PC then holds that address until
+                                // memory accepts the request.
+                                pc <= fetch_address;
                                 prefetch_pending <= 1'b1;
                             end
                         end else begin
