@@ -16,19 +16,24 @@ module von_neumann_cpu16_alu #(
     wire select_xor = (opcode == 4'h3);
     wire select_and = (opcode == 4'h4);
     wire select_or  = (opcode == 4'h5);
+    // XOR, AND and OR share the same two disjoint bit planes:
+    // OR(A,B) = (A XOR B) OR (A AND B).
+    wire select_xor_or = select_xor | select_or;
+    wire select_and_or = select_and | select_or;
+    wire [15:0] bitwise_p = operand_a ^ operand_b;
+    wire [15:0] bitwise_g = operand_a & operand_b;
 
     generate
         if (ALU_LAYOUT == 0) begin : reference_alu
             wire [16:0] add_result = {1'b0, operand_a} + {1'b0, operand_b};
             assign result =
                 ({16{select_add}} & add_result[15:0]) |
-                ({16{select_xor}} & (operand_a ^ operand_b)) |
-                ({16{select_and}} & (operand_a & operand_b)) |
-                ({16{select_or}}  & (operand_a | operand_b));
+                ({16{select_xor_or}} & bitwise_p) |
+                ({16{select_and_or}} & bitwise_g);
             assign carry_out = select_add & add_result[16];
         end else if (ALU_LAYOUT == 1) begin : matrixflow_4x4_lattice
-            wire [15:0] p = operand_a ^ operand_b;
-            wire [15:0] g = operand_a & operand_b;
+            wire [15:0] p = bitwise_p;
+            wire [15:0] g = bitwise_g;
             wire [3:0] group_p;
             wire [3:0] group_g;
             wire [4:0] group_carry;
@@ -85,13 +90,12 @@ module von_neumann_cpu16_alu #(
 
             assign result =
                 ({16{select_add}} & lattice_sum) |
-                ({16{select_xor}} & p) |
-                ({16{select_and}} & g) |
-                ({16{select_or}}  & (operand_a | operand_b));
+                ({16{select_xor_or}} & p) |
+                ({16{select_and_or}} & g);
             assign carry_out = select_add & group_carry[4];
         end else if (ALU_LAYOUT == 2) begin : matrixflow_prefix16
-            wire [15:0] p0 = operand_a ^ operand_b;
-            wire [15:0] g0 = operand_a & operand_b;
+            wire [15:0] p0 = bitwise_p;
+            wire [15:0] g0 = bitwise_g;
             wire [15:0] p1, g1, p2, g2, p3, g3, p4, g4;
             genvar i1, i2, i3, i4;
             // Four prefix stages combine ranges of 1, 2, 4 and 8 bits.
@@ -127,9 +131,8 @@ module von_neumann_cpu16_alu #(
             end
             assign result =
                 ({16{select_add}} & prefix_sum) |
-                ({16{select_xor}} & p0) |
-                ({16{select_and}} & g0) |
-                ({16{select_or}}  & (operand_a | operand_b));
+                ({16{select_xor_or}} & p0) |
+                ({16{select_and_or}} & g0);
             assign carry_out = select_add & g4[15];
         end else begin : matrixflow_brent_kung16
             wire [15:0] prefix_sum;
@@ -140,9 +143,8 @@ module von_neumann_cpu16_alu #(
             );
             assign result =
                 ({16{select_add}} & prefix_sum) |
-                ({16{select_xor}} & (operand_a ^ operand_b)) |
-                ({16{select_and}} & (operand_a & operand_b)) |
-                ({16{select_or}}  & (operand_a | operand_b));
+                ({16{select_xor_or}} & bitwise_p) |
+                ({16{select_and_or}} & bitwise_g);
             assign carry_out = select_add & prefix_carry;
         end
     endgenerate
