@@ -32,7 +32,7 @@ The integrated top currently connects the zero-wait memory implementation. The s
 
 ## Verification
 
-The test program loads two operands, adds them, stores the result to shared address 0x0A, clears a register, reloads the stored result, performs XOR operations including a zero result, takes a conditional branch over a deliberately incorrect LDI, and halts. The test checks every register, the stored memory word, zero flag and final PC.
+The test program loads two operands, adds them, stores the result to shared address 0x80, clears a register, reloads the stored result, performs XOR operations including a zero result, takes a conditional branch over a deliberately incorrect LDI, and halts. The test checks every register, the stored memory word, zero flag and final PC.
 
 ## Current limitations
 
@@ -42,3 +42,6 @@ The test program loads two operands, adds them, stores the result to shared addr
 - Shared memory is an asynchronous-read, synchronous-write inferred array with zero-wait ready. It is a functional model, not a timing-closed physical SRAM subsystem.
 - Datapath is conventional RTL at this stage. MatrixFlow multidimensional state/logic alternatives must be separately tested against this reference.
 - Simulation proves tested functional behaviour, not clockless operation, speed, power or silicon area.
+
+
+The integrated program stores its data at address 0x80, outside the instruction sequence. This is intentional: in a von Neumann machine, a STORE to an address holding code modifies that instruction. An earlier test placement at 0x0A correctly overwrote the HALT word, and the CPU continued executing the changed memory contents; the regression now avoids that collision while preserving the unified address space.
