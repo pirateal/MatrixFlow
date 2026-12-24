@@ -18,6 +18,20 @@ struct DeltaIndex27 {
     int find(int tile) const {return generation[tile]==current?static_cast<int>(slot[tile]):-1;}
 };
 
+struct GenerationMarks27 {
+    std::vector<uint32_t> generation;
+    uint32_t current=0;
+    explicit GenerationMarks27(size_t n):generation(n,0){}
+    void begin(){
+        ++current;
+        if(current==0){std::fill(generation.begin(),generation.end(),0);current=1;}
+    }
+    bool mark(int tile){
+        if(generation[tile]==current)return false;
+        generation[tile]=current;return true;
+    }
+};
+
 static inline uint8_t read_state27(const State23& background,const Sparse25& delta,
                                    const DeltaIndex27& index,int a,int b,int c,int d,int side) {
     a=(a+dims23[0])%dims23[0];b=(b+dims23[1])%dims23[1];
