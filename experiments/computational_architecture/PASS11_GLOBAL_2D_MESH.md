@@ -43,3 +43,16 @@ The initial full workflow run [51550011194](https://github.com/pirateal/MatrixFl
 - State payload: 8 KiB bit-sliced versus 16 KiB byte-per-node.
 
 This establishes correct boundary exchange across tile seams and the global torus wrap. The first timing is a small 16K-node workload. The next CI sweep scales the same connected topology to 128×128 tiles (1,048,576 nodes) so the result can be compared with the earlier million-node isolated-tile experiments. As before, this is a scalar-reference comparison, not a SIMD-vs-bit-slice comparison, and it is not an energy measurement.
+
+## Million-node global mesh result
+
+The scaled CI run [51550148880](https://github.com/pirateal/MatrixFlow/actions/runs/51550148880) passed, including the exactness test and full benchmark.
+
+- Global mesh: 128×128 tiles, each 8×8 nodes = 1,024×1,024 = 1,048,576 nodes.
+- Iterations: 8; exact final-state match.
+- Scalar global-coordinate oracle: 49.697972 ms.
+- Four-plane bit-sliced mesh: 2.494677 ms.
+- Observed ratio: 19.922×.
+- State payload: 512 KiB bit-sliced versus 1 MiB byte-per-node.
+
+This is the strongest topology result so far: unlike Pass 10, all million nodes participate in one connected global torus, including communication across tile boundaries and wraparound at the global edge. It is still a comparison against a scalar C++ reference, not an optimized AVX2/SIMD implementation; no energy or hardware-clocklessness claim follows from this timing.
