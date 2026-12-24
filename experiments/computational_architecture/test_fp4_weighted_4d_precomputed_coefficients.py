@@ -23,7 +23,7 @@ def run_case(exe,args,side,iterations):
     assert result["iterations"]==iterations
     assert result["exact_match"] is True
     assert result["coefficient_table_exact"] is True
-    assert result["coefficient_table_bytes"]==512
+    assert result["coefficient_table_bytes"]==120
     assert result["formula_coefficients_ms"]>0
     assert result["precomputed_coefficients_ms"]>0
     assert result["formula_over_precomputed"]>0
@@ -42,7 +42,7 @@ def main():
             raise RuntimeError("Pass47 compile failed:\n"+build.stdout+build.stderr)
         smoke=run_case(exe,["--smoke"],2,2)
         side3=run_case(exe,["--tiles","3","--iterations","3","--repeats","3"],3,3)
-        print("PASS47_TEST_OK all_512_coefficients_exact=true full_lattice_exact=true")
+        print("PASS47_TEST_OK all_120_residue_coefficients_exact=true full_lattice_exact=true")
         print(json.dumps({"smoke":smoke,"side3":side3},indent=2))
 
 
