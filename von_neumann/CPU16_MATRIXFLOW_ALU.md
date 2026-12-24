@@ -315,3 +315,12 @@ The 8×2 serial partition (Layout 5) remains the smallest masked-OR mapping (134
 **Interpretation limits:** these are ABC pre-layout delay estimates under one controlled input-driver/output-load model. The log reports `WireLoad = "none"`; interconnect parasitics are therefore not represented. These values do not include placement, routing, extracted RC, clock tree, setup/hold checks, a complete SDC, signoff STA, or power analysis. They are not measured CPU clock periods or guaranteed silicon delays. The 1000 ps ABC target is a mapping target; all reported ABC current delays were below it, so ABC reported that upsizing was not performed. Use the figures to rank candidates inside this synthesis experiment only; a physical timing flow is still required before making a hardware speed claim.
 
 The two native mappings per selector were also repeated in the same run and matched exactly: priority mux 160.398 / 160.398 area units, masked-OR 138.586 / 138.586. This validates repeatability within that job; it does not yet explain the earlier between-run native-reference variation.
+
+
+## Ninth carry candidate: sparse hierarchical prefix over 8×2 lanes
+
+The next candidate retains eight two-bit lanes but changes the inter-lane network from the dense distance-1/2/4 prefix of Layout 7 to a sparse hierarchical tree. Four adjacent lane-pairs first form pair propagate/generate summaries, then two four-lane summaries are formed. A short downsweep computes the carry entering every lane. The intent is to reduce prefix-node count and wiring while avoiding the full serial carry chain of Layout 5.
+
+This is a **sparse hierarchical group-prefix candidate**, not a new arithmetic function and not a claim of lower delay. It is added as Layout 8 in the isolated ALU comparison module. The production CPU ALU remains unchanged.
+
+The verification matrix is expanded to nine carry networks × two selector implementations (18 instances), retaining directed cases, unsupported opcodes, per-bit tests, and 50,000 deterministic randomized vectors. The Nangate45 area and constrained ABC timing loops both include Layout 8 with the same library, driver, output load and mapping target. Results will be added only after all 18 equivalence checks, mappings, and the full CPU workflow pass.
