@@ -221,3 +221,14 @@ jobs:
               ./fp4_spatial_pattern_controller_4d --tiles 12 --iterations 8 --changed-tiles "$changed" --pattern "$pattern" --margin-percent 5 --repeats 3
             done
           done
+
+      - name: Benchmark Pass32 controller margin sensitivity by spatial pattern
+        run: |
+          c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_spatial_pattern_controller_4d.cpp -o fp4_spatial_pattern_controller_4d
+          for pattern in clustered even random; do
+            for changed in 128 256; do
+              for margin in 0 1 5 10; do
+                ./fp4_spatial_pattern_controller_4d --tiles 12 --iterations 8 --changed-tiles "$changed" --pattern "$pattern" --margin-percent "$margin" --repeats 5
+              done
+            done
+          done
