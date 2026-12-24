@@ -72,7 +72,7 @@ module tb_von_neumann_cpu_bus_controller;
                    memory_write_data!==stalled_write_data) begin
         $fatal(1,"CPU or data request changed while shared memory was stalled");
       end
-      wait_remaining=wait_remaining-1'b1;
+      wait_remaining <= wait_remaining-1'b1;
     end
     if (!reset && memory_valid && memory_ready) begin
       if (!memory_access_kind) begin
