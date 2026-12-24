@@ -161,8 +161,6 @@ int main(int argc, char** argv) {
         float max_error = 0.0f;
         for (std::size_t i = 0; i < count; ++i) max_error = std::max(max_error, std::fabs(reference[i] - result[i]));
         const double ref_ms = time_ms(matmul_reference, a, b, reference, n, reps);
-        const double blocked_ms = time_ms([&](const Vec& x, const Vec& y, Vec& z, int dim) {}, a,b,result,n,1); // replaced below
-        (void)blocked_ms;
         std::vector<double> samples;
         for (int r = 0; r < reps; ++r) { const auto t0=Clock::now(); matmul_blocked(a,b,result,n,tile,avx2); const auto t1=Clock::now(); samples.push_back(std::chrono::duration<double,std::milli>(t1-t0).count()); }
         const double fast_ms = median(samples);
