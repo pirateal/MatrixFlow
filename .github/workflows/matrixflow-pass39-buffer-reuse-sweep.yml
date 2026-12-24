@@ -40,8 +40,8 @@ jobs:
           set -euo pipefail
           : > pass39_buffer_reuse_sweep.jsonl
           for side in 8 12 16 20 22 24; do
-            echo "===== Pass39: \${side} tiles per axis, four iterations, five repeats ====="
-            ./fp4_weighted_4d_reuse_buffers --tiles "\$side" --iterations 4 --repeats 5 | tee -a pass39_buffer_reuse_sweep.jsonl
+            echo "===== Pass39: ${side} tiles per axis, four iterations, five repeats ====="
+            ./fp4_weighted_4d_reuse_buffers --tiles "$side" --iterations 4 --repeats 5 | tee -a pass39_buffer_reuse_sweep.jsonl
           done
 
       - name: Upload Pass39 measurements
