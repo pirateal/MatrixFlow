@@ -1,0 +1,29 @@
+{
+  "experiment": "20-configuration adaptive lattice sweep",
+  "shape": [8, 8, 6, 6, 4, 4],
+  "batch": 16,
+  "calibration_samples": 64,
+  "backend": "NumPy CPU FP32",
+  "results": [
+    {"rank":1,"block":[4,4],"keep_fraction":0.05,"storage_bytes":2464,"storage_ratio":59.84415584415584,"projection_error":0.3829633295536041,"blocks":116},
+    {"rank":1,"block":[4,4],"keep_fraction":0.1,"storage_bytes":4764,"storage_ratio":30.952141057934508,"projection_error":0.30415159463882446,"blocks":231},
+    {"rank":1,"block":[4,4],"keep_fraction":0.2,"storage_bytes":9364,"storage_ratio":15.747116616830414,"projection_error":0.21367128193378448,"blocks":461},
+    {"rank":1,"block":[4,4],"keep_fraction":0.4,"storage_bytes":18584,"storage_ratio":7.934567369780456,"projection_error":0.13691428303718567,"blocks":922},
+    {"rank":1,"block":[4,4],"keep_fraction":0.8,"storage_bytes":37024,"storage_ratio":3.9827139152981847,"projection_error":0.087989538908076,"blocks":1844},
+    {"rank":1,"block":[8,8],"keep_fraction":0.05,"storage_bytes":1420,"storage_ratio":103.84225352112676,"projection_error":0.47036445140838623,"blocks":29},
+    {"rank":1,"block":[8,8],"keep_fraction":0.1,"storage_bytes":2696,"storage_ratio":54.69436201780415,"projection_error":0.38287079334259033,"blocks":58},
+    {"rank":1,"block":[8,8],"keep_fraction":0.2,"storage_bytes":5248,"storage_ratio":28.097560975609756,"projection_error":0.28799059987068176,"blocks":116},
+    {"rank":1,"block":[8,8],"keep_fraction":0.4,"storage_bytes":10308,"storage_ratio":14.30500582072177,"projection_error":0.22042201459407806,"blocks":231},
+    {"rank":1,"block":[8,8],"keep_fraction":0.8,"storage_bytes":20428,"storage_ratio":7.2183277853925985,"projection_error":0.16759146749973297,"blocks":461},
+    {"rank":2,"block":[4,4],"keep_fraction":0.05,"storage_bytes":2608,"storage_ratio":56.5398773006135,"projection_error":0.21150799095630646,"blocks":116},
+    {"rank":2,"block":[4,4],"keep_fraction":0.1,"storage_bytes":4908,"storage_ratio":30.0440097799511,"projection_error":0.16022688150405884,"blocks":231},
+    {"rank":2,"block":[4,4],"keep_fraction":0.2,"storage_bytes":9508,"storage_ratio":15.508624316365166,"projection_error":0.10723475366830826,"blocks":461},
+    {"rank":2,"block":[4,4],"keep_fraction":0.4,"storage_bytes":18728,"storage_ratio":7.873558308415207,"projection_error":0.07488398998975754,"blocks":922},
+    {"rank":2,"block":[4,4],"keep_fraction":0.8,"storage_bytes":37168,"storage_ratio":3.9672836842105263,"projection_error":0.06619712710380554,"blocks":1844},
+    {"rank":2,"block":[8,8],"keep_fraction":0.05,"storage_bytes":1564,"storage_ratio":94.28132992375256,"projection_error":0.27531301975250244,"blocks":29},
+    {"rank":2,"block":[8,8],"keep_fraction":0.1,"storage_bytes":2840,"storage_ratio":51.92112676056338,"projection_error":0.2350521832704544,"blocks":58},
+    {"rank":2,"block":[8,8],"keep_fraction":0.2,"storage_bytes":5392,"storage_ratio":27.34718175074222,"projection_error":0.18677568435668945,"blocks":116},
+    {"rank":2,"block":[8,8],"keep_fraction":0.4,"storage_bytes":10452,"storage_ratio":14.1079219286261,"projection_error":0.14928112924098969,"blocks":231},
+    {"rank":2,"block":[8,8],"keep_fraction":0.8,"storage_bytes":20572,"storage_ratio":7.16780011666265,"projection_error":0.13493205606937408,"blocks":461}
+  ]
+}
