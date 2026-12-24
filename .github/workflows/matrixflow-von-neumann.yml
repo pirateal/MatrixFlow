@@ -58,6 +58,13 @@ jobs:
             von_neumann/rtl/group_prefix_adder16.v \
             von_neumann/rtl/tb_group_prefix16.v
           vvp /tmp/mf_group16_tb
+      - name: Verify 32-bit and 64-bit multidimensional prefix adders
+        run: |
+          iverilog -g2012 -Wall -s tb_multidim_prefix -o /tmp/mf_multidim_tb \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/multidim_prefix_adder.v \
+            von_neumann/rtl/tb_multidim_prefix.v
+          vvp /tmp/mf_multidim_tb
       - name: Generic synthesis comparison
         run: |
           yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_ripple_adder8; proc; flatten; opt; stat"
@@ -65,4 +72,6 @@ jobs:
           yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_prefix_adder8; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_hierarchical_prefix_adder8; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/group_prefix_adder16.v; hierarchy -top matrixflow_group_prefix_adder16; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/multidim_prefix_adder.v; hierarchy -top matrixflow_prefix_adder32; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/multidim_prefix_adder.v; hierarchy -top matrixflow_prefix_adder64; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/matrixflow_alu8.v; hierarchy -top matrixflow_alu8; proc; flatten; opt; stat"
