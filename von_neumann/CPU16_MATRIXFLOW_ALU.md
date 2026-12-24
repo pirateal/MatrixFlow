@@ -289,3 +289,29 @@ This models every primary input as driven by the Nangate45 `INV_X1` cell and app
 This pass is deliberately separate from the existing area-only sweep: its buffering and cell sizing can change mapped area. The reported delay must be labelled a **pre-layout ABC timing estimate**, not a measured clock period, routed path delay, or signoff timing result. No net parasitics, placement, routing, clock tree, setup/hold checks, or full SDC constraints are present. The driver/load assumptions are fixed benchmark inputs, not claims about a particular fabricated system.
 
 Yosys command reference: [ABC technology mapping and timing constraints](https://yosyshq.readthedocs.io/projects/yosys/en/stable/cmd/index_passes_techmap.html).
+
+
+## Constrained ABC timing estimates: run #234
+
+GitHub Actions run [#234](https://github.com/pirateal/MatrixFlow/actions/runs/51586900159) completed successfully on commit `f8bfe131e51b1fd414737182f6239bba9f5cbcb2`. Both CPU-reference and RTL jobs passed. The 16-way equivalence test, all 16 area mappings, all 16 constrained timing mappings, the repeated native-reference measurements, and the complete CPU/register-file/memory integration checks passed.
+
+The timing-oriented mapping pass used the same pinned Nangate45 Liberty file and common benchmark assumptions for every implementation: `INV_X1` as the primary-input driver, 1.0 fF on each primary output, no wire-load model, and ABC `-D 1000`. The following values are the delay estimates printed by ABC for each mapped candidate:
+
+| Carry network | Priority-mux delay (ps) | Change vs native | Masked-OR delay (ps) | Change vs native |
+|---|---:|---:|---:|---:|
+| Native arithmetic | 636.12 | reference | 694.63 | reference |
+| MatrixFlow 4×4 grouped carry (Layout 1) | **518.72** | **−18.46%** | **580.43** | **−16.44%** |
+| Kogge–Stone-style prefix (Layout 2) | 685.53 | +7.77% | 616.05 | −11.31% |
+| Brent–Kung group-prefix (Layout 3) | 643.07 | +1.09% | 655.31 | −5.66% |
+| Direct 4×4 local lookahead (Layout 4) | 655.13 | +2.99% | 677.27 | −2.50% |
+| 8 groups × 2 bits, serial group carry (Layout 5) | 635.10 | −0.16% | 652.20 | −6.11% |
+| 2 groups × 8 bits, serial group carry (Layout 6) | 643.02 | +1.08% | 665.61 | −4.18% |
+| 8 groups × 2 bits, balanced prefix (Layout 7) | 614.36 | −3.42% | 654.02 | −5.85% |
+
+**The current timing leader is the original MatrixFlow 4×4 grouped-carry layout (Layout 1), with either selector.** Its estimated delay is 18.46% lower than native arithmetic with the priority mux and 16.44% lower with masked-OR. That comes with an area trade-off: in the same-run area sweep, Layout 1 is 5.64% larger than native arithmetic with the priority mux (169.442 versus 160.398) and 4.03% larger with masked-OR (144.172 versus 138.586). This is a mapped area/delay trade-off, not an unconditional win.
+
+The 8×2 serial partition (Layout 5) remains the smallest masked-OR mapping (134.596 area units), but its priority-mux delay estimate (635.10 ps) is almost identical to native (636.12 ps). With masked-OR it is 6.11% below native. The balanced 8×2 prefix (Layout 7) gives a lower priority-mux delay estimate than the serial 8×2 candidate (614.36 versus 635.10 ps), but its masked-OR estimate is marginally higher (654.02 versus 652.20 ps) and its masked-OR area is 4.15% larger. Thus the balanced group-prefix topology does not dominate the serial partition across both selector choices.
+
+**Interpretation limits:** these are ABC pre-layout delay estimates under one controlled input-driver/output-load model. The log reports `WireLoad = "none"`; interconnect parasitics are therefore not represented. These values do not include placement, routing, extracted RC, clock tree, setup/hold checks, a complete SDC, signoff STA, or power analysis. They are not measured CPU clock periods or guaranteed silicon delays. The 1000 ps ABC target is a mapping target; all reported ABC current delays were below it, so ABC reported that upsizing was not performed. Use the figures to rank candidates inside this synthesis experiment only; a physical timing flow is still required before making a hardware speed claim.
+
+The two native mappings per selector were also repeated in the same run and matched exactly: priority mux 160.398 / 160.398 area units, masked-OR 138.586 / 138.586. This validates repeatability within that job; it does not yet explain the earlier between-run native-reference variation.
