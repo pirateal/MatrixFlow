@@ -74,3 +74,21 @@ The result is still useful: the explicit carry topologies have not yet demonstra
 ## Integrated CPU coverage
 
 The unified 16-bit CPU test now runs eight combinations: two register-file layouts crossed with four ALU layouts (native, 4×4 grouped lattice, Kogge–Stone-style, and Brent–Kung). It compares architectural state cycle by cycle while executing the same instruction/data-memory program.
+
+
+## Standalone 16-bit adder comparison
+
+To isolate the carry network from the ALU opcode decode and result-selection logic, the branch adds `matrixflow_adder16_compare.v` with four parameterized implementations and a shared equivalence testbench. All designs use the same 16-bit operands, carry-in and 17-bit result/carry interface. The testbench checks directed cases and 50,000 deterministic randomized vectors.
+
+GitHub Actions run [#197](https://github.com/pirateal/MatrixFlow/actions/runs/51572118350) passed, including the standalone equivalence test and the common Yosys 0.52 `proc; flatten; opt; techmap; opt; abc -g cmos2; stat` mapping flow. The standalone adder mapped-cell results are:
+
+| Layout | Standalone 16-bit adder | CMOS2 generic mapped cells |
+|---|---|---:|
+| 0 | Conventional arithmetic reference | 294 |
+| 1 | 4×4 MatrixFlow grouped carry lattice | 222 |
+| 2 | Kogge–Stone-style prefix | 241 |
+| 3 | Brent–Kung group-prefix | 229 |
+
+Unlike the earlier ALU-level comparison, the standalone comparison puts the carry datapath under test without the ALU's opcode-selection logic. In this run the grouped lattice maps to 72 fewer generic cells than native arithmetic (about 24.5% fewer), and is also smaller than the two explicit prefix alternatives. This is a meaningful positive result for the grouped carry topology in this particular synthesis flow.
+
+It does **not** establish a 24.5% silicon-area reduction or a speed/power improvement. ABC `cmos2` counts are generic Boolean-network statistics; they are not characterized standard-cell area, routed wire cost, timing, or energy. The earlier ALU-level result remains valid and distinct: there, native arithmetic was smallest (286 cells) and the grouped implementation used 297. The difference demonstrates why datapath-only and whole-ALU measurements must be kept separate. The next step is to compare timing and wiring using a characterized target library or FPGA flow, while retaining the equivalence tests as the correctness gate.
