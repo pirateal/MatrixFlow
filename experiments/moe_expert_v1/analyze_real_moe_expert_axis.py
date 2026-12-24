@@ -48,15 +48,17 @@ def expert_axis_routed_forward(inputs, expert_indices, routing_weights, mean16, 
     return (per_expert * routing_weights.unsqueeze(-1)).sum(dim=1)
 
 
-def dense_routed_forward(inputs, expert_indices, routing_weights, bank, chunk_size=16):
-    """Reference routed expert GEMM, chunked to bound temporary memory."""
-    outputs = []
-    for start in range(0, inputs.shape[0], chunk_size):
-        stop = min(start + chunk_size, inputs.shape[0])
-        selected = bank[expert_indices[start:stop]]
-        projected = torch.einsum("bi,bkoi->bko", inputs[start:stop], selected)
-        outputs.append((projected * routing_weights[start:stop].unsqueeze(-1)).sum(dim=1))
-    return torch.cat(outputs, dim=0)
+def dense_routed_forward(inputs, expert_indices, routing_weights, bank):
+    """Grouped-expert dense reference matching sparse MoE dispatch semantics."""
+    output = inputs.new_zeros((inputs.shape[0], bank.shape[1]))
+    for expert_id in range(bank.shape[0]):
+        token_ids, slots = torch.where(expert_indices == expert_id)
+        if token_ids.numel() == 0:
+            continue
+        projected = inputs[token_ids] @ bank[expert_id].T
+        contribution = projected * routing_weights[token_ids, slots].unsqueeze(-1)
+        output.index_add_(0, token_ids, contribution)
+    return output
 
 def run(args):
     entries = discover_expert_keys(args.checkpoint)
