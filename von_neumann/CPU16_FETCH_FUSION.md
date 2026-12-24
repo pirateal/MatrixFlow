@@ -137,3 +137,30 @@ PASS: fetch-fusion workload sweep memory_wait=3; compute 65->53, branch-taken 35
 ```
 
 **Model limitation:** `MEMORY_WAIT_CYCLES` is a deterministic RTL ready/valid delay model, not a characterized SRAM/DRAM timing model. It applies the same configured delay to every accepted shared-memory transaction; it does not model burst behavior, refresh, banks, row hits, cache effects, variable contention, or physical interconnect. The measured results are cycle-count comparisons for these three short programs. They are not benchmark claims for a real processor or silicon speedups. The default remains `PIPELINED_FETCH=0` and `MEMORY_WAIT_CYCLES=0`; fetch fusion is an explicit selectable mode.
+
+
+## Deterministic mixed-instruction differential program — run #275
+
+A separate 40-instruction straight-line program was added to test instruction interactions beyond the short hand-written workloads. A fixed-seed xorshift generator builds seven initial LDI operations followed by eight groups of ALU, LDI, STORE and matching LOAD instructions, then HALT. The first four ALU instructions guarantee ADD, XOR, AND and OR; register operands and later ALU operation choices vary deterministically. Data operations use eight addresses in the shared data region.
+
+The test runs one baseline CPU and four fused variants (native/MatrixFlow register files crossed with native/hybrid ALUs). Each fused configuration is compared against the baseline for final PC, all registers, zero flag and every one of the 256 memory words. The same generated program is run at all three memory wait settings.
+
+GitHub Actions run [#275](https://github.com/pirateal/MatrixFlow/actions/runs/51594724640) passed both CPU-reference and RTL jobs. Results:
+
+| Memory wait | Baseline cycles | Fused cycles | Cycles saved |
+|---:|---:|---:|---:|
+| 0 | 80 | 57 | 23 |
+| 1 | 136 | 113 | 23 |
+| 3 | 248 | 225 | 23 |
+
+The program contains 23 non-memory instructions (seven initial LDI instructions, eight ALU operations and eight further LDI instructions). The fused controller removes exactly one separate fetch/execute boundary cycle for each of these instructions. The eight STORE/LOAD pairs still use the shared memory port, so they do not create additional overlap opportunities. The absolute savings therefore remains 23 cycles as memory wait increases, while the percentage reduction falls.
+
+Exact RTL log:
+
+```text
+PASS: deterministic 40-instruction mixed program; memory_wait=0 baseline=80 fused=57 cycles
+PASS: deterministic 40-instruction mixed program; memory_wait=1 baseline=136 fused=113 cycles
+PASS: deterministic 40-instruction mixed program; memory_wait=3 baseline=248 fused=225 cycles
+```
+
+This is deterministic generated-program differential testing, not exhaustive verification over all 16-bit instruction streams. The program intentionally has no branches; taken and not-taken branch handling is covered separately by the branch-heavy and mixed-branch directed programs.
