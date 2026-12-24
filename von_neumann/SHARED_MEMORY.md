@@ -31,3 +31,17 @@ The testbench fetches initialized instruction words, writes and reads data in hi
 ## Limits and next step
 
 This block proves shared-address-space memory semantics, not yet a complete CPU with unified fetch/load/store sequencing. The next integration stage is a small fetch/decode/execute controller that arbitrates this one port over multiple cycles. Only after that should we compare MatrixFlow multidimensional memory layouts against this conventional inferred-memory baseline using synthesis and timing evidence.
+
+
+## Shared-port arbitration
+
+The memory array has one physical request channel, so instruction fetch and data access cannot be accepted in parallel. `von_neumann_memory_arbiter` now arbitrates the two requesters using a two-client round-robin policy:
+
+- Instruction fetch is client 0 and is read-only.
+- Data access is client 1 and may read or write.
+- A lone requester is always selected.
+- If both are pending, the arbiter selects the client indicated by its round-robin preference; after an accepted request it prefers the other client.
+- Only the selected client's `ready` output is asserted. The unselected client must hold its request and payload until accepted.
+- The shared memory remains zero-wait in this experiment. The ready handshake is retained so a later variable-latency memory can stall the requester without changing arbitration policy.
+
+The arbiter testbench checks single-client grants, deferred data writes, one-grant-per-cycle behaviour, alternating service under sustained contention (10 grants each over 20 cycles), and 2,000 deterministic randomized cycles against a reference memory. The current design bounds waiting under continuous two-client contention, but does not yet implement a CPU fetch/decode/execute state machine. CPU integration must connect each client-ready signal to the appropriate PC and instruction/data state enables.
