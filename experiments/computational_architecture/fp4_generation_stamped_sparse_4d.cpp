@@ -107,6 +107,7 @@ static Sparse25 evolve_sparse27(const State23& input,const std::vector<State23>&
 }
 
 static uint64_t hash_state27(const State23& s){return hash23(s);}
+#ifndef MATRIXFLOW_PASS27_LIBRARY_ONLY
 int main(int argc,char**argv){
     int side=8,iterations=8,changed_tiles=1,repeats=5;
     for(int i=1;i<argc;++i){std::string x=argv[i];
