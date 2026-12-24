@@ -76,9 +76,14 @@ int main(int argc,char** argv) {
         const std::string arg=argv[i];
         if(arg=="--smoke") smoke=true;
         else if(arg=="--repeats" && i+1<argc) reps=std::atoi(argv[++i]);
+        else if(arg=="--batch" && i+1<argc) s.batch=std::atoi(argv[++i]);
+        else if(arg=="--heads" && i+1<argc) s.heads=std::atoi(argv[++i]);
+        else if(arg=="--outputs" && i+1<argc) s.outputs=std::atoi(argv[++i]);
+        else if(arg=="--inputs" && i+1<argc) s.inputs=std::atoi(argv[++i]);
+        else if(arg=="--rank" && i+1<argc) s.rank=std::atoi(argv[++i]);
     }
     if(smoke) { s={2,4,16,32,4}; reps=3; }
-    if(reps<=0) return 2;
+    if(reps<=0 || s.batch<=0 || s.heads<=0 || s.outputs<=0 || s.inputs<=0 || s.rank<=0 || s.rank>s.inputs) return 2;
     const std::size_t wc=static_cast<std::size_t>(s.heads)*s.outputs*s.inputs;
     const std::size_t ac=static_cast<std::size_t>(s.heads)*s.outputs*s.rank;
     const std::size_t xc=static_cast<std::size_t>(s.batch)*s.inputs;
