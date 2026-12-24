@@ -6,6 +6,9 @@ module tb_multidim_prefix;
     wire [31:0] sum32;
     wire [63:0] sum64;
     wire cout32, cout64;
+    wire [31:0] bk_sum32;
+    wire [63:0] bk_sum64;
+    wire bk_cout32, bk_cout64;
     reg [32:0] expected32;
     reg [64:0] expected64;
     reg [63:0] state;
@@ -16,6 +19,12 @@ module tb_multidim_prefix;
     );
     matrixflow_prefix_adder64 dut64(
         .a(a64), .b(b64), .carry_in(cin64), .sum(sum64), .carry_out(cout64)
+    );
+    matrixflow_brent_kung_adder32 bk32(
+        .a(a32), .b(b32), .carry_in(cin32), .sum(bk_sum32), .carry_out(bk_cout32)
+    );
+    matrixflow_brent_kung_adder64 bk64(
+        .a(a64), .b(b64), .carry_in(cin64), .sum(bk_sum64), .carry_out(bk_cout64)
     );
 
     initial begin
@@ -37,13 +46,23 @@ module tb_multidim_prefix;
                     i,a32,b32,cin32,expected32,cout32,sum32);
                 $fatal(1);
             end
+            if ({bk_cout32,bk_sum32} !== expected32) begin
+                $display("Brent-Kung 32-bit mismatch i=%0d a=%h b=%h cin=%b exp=%h got=%b_%h",
+                    i,a32,b32,cin32,expected32,bk_cout32,bk_sum32);
+                $fatal(1);
+            end
             if ({cout64,sum64} !== expected64) begin
                 $display("64-bit mismatch i=%0d a=%h b=%h cin=%b exp=%h got=%b_%h",
                     i,a64,b64,cin64,expected64,cout64,sum64);
                 $fatal(1);
             end
+            if ({bk_cout64,bk_sum64} !== expected64) begin
+                $display("Brent-Kung 64-bit mismatch i=%0d a=%h b=%h cin=%b exp=%h got=%b_%h",
+                    i,a64,b64,cin64,expected64,bk_cout64,bk_sum64);
+                $fatal(1);
+            end
         end
-        $display("PASS: 32-bit and 64-bit multidimensional prefix adders, 100000 vectors each");
+        $display("PASS: Kogge-Stone-style and Brent-Kung group-prefix adders, 32/64-bit, 100000 vectors each");
         $finish;
     end
 endmodule
