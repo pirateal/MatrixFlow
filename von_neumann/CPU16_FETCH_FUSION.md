@@ -406,3 +406,20 @@ PASS: AUTO fetch layouts resolve one-hot/one-hot without fusion and nested/neste
 This bench inspects the resolved controller localparams for both fusion settings and two explicit override cases. Both CPU-reference and full RTL-simulation jobs passed. The default CPU now uses the compile-time AUTO policy; designers can still select either layout manually by setting parameter values 0 or 1.
 
 The AUTO choice changes only elaboration-time logic selection; it does not add a run-time mode mux, register, or controller state. The general round-robin arbiter remains unchanged because the CPU's exclusive-request option is a separate compile-time parameter.
+
+
+## Full unified-memory CPU Nangate45 mapping — conventional register file, run #371
+
+The first complete CPU mapping now includes the execution unit, hybrid 4×4 ALU (`ALU_LAYOUT=4`), conventional 8×16 register file and the behavioral 256×16 unified memory. The memory is mapped into standard-cell logic by Yosys; it is **not** a compiled SRAM macro, so the result is useful as a same-flow RTL comparison but should not be interpreted as a realistic memory-macro area estimate.
+
+GitHub Actions run [#371](https://github.com/pirateal/MatrixFlow/actions/runs/51613396806) passed both jobs. The full CPU was mapped with `PIPELINED_FETCH=0` and `PIPELINED_FETCH=1`, AUTO address layouts, and the same pinned Nangate45 library / `INV_X1` / 1.0 fF / no-wire-load IO model. Both area and timing mappings were repeated twice with exact equality:
+
+| Full CPU configuration | Mapped area | ABC estimated delay |
+|---|---:|---:|
+| Conventional RF, hybrid ALU, fusion off | 35,275.590 | 1,017.42 ps |
+| Conventional RF, hybrid ALU, fusion on | 35,333.046 | 1,024.06 ps |
+| Fusion increment | +57.456 (+0.163%) | +6.64 ps (+0.653%) |
+
+The full-CPU delta is much smaller than the controller-only delta because the mapped hierarchy includes 4,096 bits of behavioral unified memory plus its address/read/write logic. That memory representation dominates the overall mapped area and affects the reported critical combinational delay. The full-CPU result is therefore the more relevant top-level estimate for this RTL configuration, while the isolated controller map remains useful for identifying local control-path trade-offs.
+
+This mapping still uses a flop/mux implementation of the behavioral memory, not a target SRAM macro. It also remains pre-layout ABC timing: no placement, routing, parasitic extraction, clock-tree synthesis, signoff STA or power measurement. It should not be presented as a physical frequency or silicon PPA result. Run #372 extends this comparison to the MatrixFlow bit-plane register-file layout.
