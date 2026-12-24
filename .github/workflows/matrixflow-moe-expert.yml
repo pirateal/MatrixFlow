@@ -29,6 +29,24 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install numpy
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Validate Adaptive Region Execution
+        run: |
+          python -m py_compile experiments/moe_expert_v1/matrixflow_adaptive_region.py
+          python -m py_compile experiments/moe_expert_v1/test_matrixflow_adaptive_region.py
+          python -m py_compile experiments/moe_expert_v1/benchmark_adaptive_region.py
+      - name: Run Adaptive Region CPU tests
+        working-directory: experiments/moe_expert_v1
+        run: |
+          python -m unittest -v test_matrixflow_adaptive_region
+      - name: Run Adaptive Region CPU tournament
+        run: |
+          python experiments/moe_expert_v1/benchmark_adaptive_region.py --warmup 1 --repeats 5 --output experiments/moe_expert_v1/adaptive_region_cpu_report.json
+      - name: Upload Adaptive Region CPU report
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-adaptive-region-cpu-report
+          path: experiments/moe_expert_v1/adaptive_region_cpu_report.json
+          if-no-files-found: error
       - name: Compile Python modules
         run: |
           python -m py_compile experiments/moe_expert_v1/matrixflow_int4.py
