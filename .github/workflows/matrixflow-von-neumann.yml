@@ -152,6 +152,14 @@ jobs:
             von_neumann/rtl/tb_von_neumann_shared_memory256x16.v
           vvp /tmp/mf_shared_memory_tb
           yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v; hierarchy -top von_neumann_shared_memory256x16; proc; flatten; opt; memory; stat"
+      - name: Verify round-robin arbitration on the shared memory port
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_memory_arbiter -o /tmp/mf_memory_arbiter_tb \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/tb_von_neumann_memory_arbiter.v
+          vvp /tmp/mf_memory_arbiter_tb
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v; hierarchy -top von_neumann_memory_arbiter; proc; flatten; opt; stat"
       - name: Generic synthesis comparison
         run: |
           yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_ripple_adder8; proc; flatten; opt; stat"
