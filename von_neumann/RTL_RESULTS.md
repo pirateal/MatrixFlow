@@ -2,41 +2,51 @@
 
 Date: 2026-12-24  
 Branch: `mf-von-neumann-architecture`  
-Latest verification run: https://github.com/pirateal/MatrixFlow/actions/runs/51548714798  
-Workflow commit: `b525d9273e7f16c13c4ebf759170ca2527058b6d`
+Latest complete verification run: https://github.com/pirateal/MatrixFlow/actions/runs/51548913492
 
 ## Functional verification
 
-The latest workflow passed both jobs:
+Both CI jobs passed:
 
 - Python golden-model compile and unit-test suite.
-- Icarus Verilog exhaustive ALU testbench.
-- Four adder implementations compared against an independent 9-bit arithmetic reference over 131,072 input vectors (256 × 256 × 2).
-
-The four adder implementations are ripple, two-block CLA, expanded flat lookahead, and hierarchical group-prefix.
+- Icarus Verilog exhaustive 8-bit ALU testbench.
+- Four 8-bit adder topologies compared with an independent 9-bit arithmetic reference over all 131,072 input vectors.
+- 16-bit four-block group-prefix adder checked against a 17-bit arithmetic reference over 100,000 deterministic pseudo-random vectors.
 
 ## Flattened generic synthesis
 
-Yosys 0.52, using the same `hierarchy; proc; flatten; opt; stat` flow:
+Yosys 0.52, with the same `hierarchy; proc; flatten; opt; stat` flow:
 
 | Top module | Generic internal cells |
 |---|---:|
 | `matrixflow_ripple_adder8` | 48 |
 | `matrixflow_block_cla_adder8` | 60 |
 | `matrixflow_prefix_adder8` (expanded flat lookahead) | 103 |
-| `matrixflow_hierarchical_prefix_adder8` (group P/G) | 40 |
+| `matrixflow_hierarchical_prefix_adder8` (hierarchical group P/G) | 40 |
+| `matrixflow_group_prefix_adder16` | 138 |
 | `matrixflow_alu8` | 76 |
 
-Within this particular generic synthesis flow, the hierarchical group-prefix design has the smallest reported cell total of the four adder implementations. This is a promising structural result, not yet evidence of a faster, lower-power, or physically smaller circuit.
+The 8-bit hierarchical group-prefix network has the smallest reported generic-cell total among the four 8-bit adder variants in this flow. That is a promising structural observation. It is not proof of lower physical area, delay, or power.
 
-These are Yosys generic internal-cell statistics, not physical gate counts, FPGA LUT counts, ASIC area, delay, or power. No target library/device, timing constraints, placement, routing, or activity-based power analysis was used. The designs also expose different internal signal structures, so the count is only a first-order comparison.
+These are Yosys generic internal-cell statistics, not physical gate counts, FPGA LUT counts, ASIC area, delay, or power. No target library/device, timing constraints, placement, routing, or activity-based power analysis was used.
 
-## Engineering interpretation and next experiment
+## MatrixFlow interpretation
 
-The group operator is associative:
+The architecture now has two explicit computational levels:
+
+1. Four-bit local arithmetic cells compute bit sums and expose boundary summaries (P) (group propagate) and (G) (group generate).
+2. A higher-level group network combines those summaries using the associative operator:
 
 `(P_hi,G_hi) o (P_lo,G_lo) = (P_hi P_lo, G_hi + P_hi G_lo)`
 
-The hierarchical implementation composes local bit-pairs into 4-bit and 8-bit groups. This creates explicit intermediate state that can be represented as MatrixFlow axes or lattice coordinates rather than expanding every carry into a long sum-of-products expression.
+The 16-bit design composes four 4-bit cells. This is a concrete example of local detail plus a higher-dimensional interaction layer: the boundary state is sufficient to resolve carry dependencies, while the original operands remain available for the sum outputs.
 
-Next, scale the exact same structures to 16 and 32 bits, measure generic cell growth, then add target-specific FPGA synthesis and timing. MatrixFlow earns an architectural claim only if the functional equivalence and physical measurements support it.
+## Next engineering step
+
+Scale the grouped architecture to 32 and 64 bits and compare:
+- serial ripple,
+- block-level lookahead,
+- balanced group-prefix structures,
+- shared intermediate group summaries.
+
+Then synthesize against a named FPGA target and obtain actual LUT/register use and timing. Only after that should we compare event-driven/asynchronous variants. The present RTL remains ordinary combinational Boolean logic and does not establish clockless operation or negligible power.
