@@ -9,12 +9,16 @@
 #include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <fstream>
+#include <thread>
+#include <sstream>
 #include <numeric>
 #include <string>
 #include <vector>
 
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
 #include <intrin.h>
+#include <windows.h>
 #endif
 
 struct CpuInfo {
@@ -23,6 +27,7 @@ struct CpuInfo {
     unsigned l1_data_kb = 0;
     unsigned l2_kb = 0;
     unsigned l3_kb = 0;
+    std::string cache_source = "unavailable";
 };
 
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
@@ -78,6 +83,52 @@ static CpuInfo detect_cpu() {
             if(level==3) info.l3_kb=kb;
         }
     }
+    if(info.l1_data_kb||info.l2_kb||info.l3_kb) info.cache_source="CPUID";
+#if defined(_WIN32)
+    DWORD bytes=0;
+    GetLogicalProcessorInformationEx(RelationCache,nullptr,&bytes);
+    if(GetLastError()==ERROR_INSUFFICIENT_BUFFER && bytes>0) {
+        std::vector<unsigned char> buffer(bytes);
+        auto* item=reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer.data());
+        if(GetLogicalProcessorInformationEx(RelationCache,item,&bytes)) {
+            DWORD offset=0;
+            while(offset<bytes) {
+                item=reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer.data()+offset);
+                if(item->Relationship==RelationCache) {
+                    const unsigned level=item->Cache.Level;
+                    const unsigned kb=item->Cache.CacheSize/1024u;
+                    if(level==1 && (item->Cache.Type==CacheData||item->Cache.Type==CacheUnified))
+                        info.l1_data_kb=std::max(info.l1_data_kb,kb);
+                    if(level==2) info.l2_kb=std::max(info.l2_kb,kb);
+                    if(level==3) info.l3_kb=std::max(info.l3_kb,kb);
+                }
+                if(item->Size==0) break;
+                offset+=item->Size;
+            }
+            if(info.l1_data_kb||info.l2_kb||info.l3_kb) info.cache_source="Windows API";
+        }
+    }
+#elif defined(__linux__)
+    auto parse_size_kb=[](const std::string& value)->unsigned {
+        if(value.empty()) return 0;
+        char suffix=0; unsigned long amount=0;
+        std::istringstream in(value); in>>amount>>suffix;
+        if(suffix=='M'||suffix=='m') amount*=1024ul;
+        return static_cast<unsigned>(amount);
+    };
+    for(unsigned index=0;index<32;++index) {
+        const std::string base="/sys/devices/system/cpu/cpu0/cache/index"+std::to_string(index)+"/";
+        std::ifstream level_file(base+"level"),type_file(base+"type"),size_file(base+"size");
+        unsigned level=0;std::string type,size;
+        if(!(level_file>>level)||!(type_file>>type)||!(size_file>>size)) continue;
+        const unsigned kb=parse_size_kb(size);
+        if(level==1&&(type=="Data"||type=="Unified")) info.l1_data_kb=std::max(info.l1_data_kb,kb);
+        if(level==2) info.l2_kb=std::max(info.l2_kb,kb);
+        if(level==3) info.l3_kb=std::max(info.l3_kb,kb);
+    }
+    if(info.l1_data_kb||info.l2_kb||info.l3_kb) info.cache_source="Linux sysfs";
+#endif
+    if(info.logical==0) info.logical=std::thread::hardware_concurrency();
     return info;
 }
 
@@ -119,6 +170,7 @@ int main(int argc,char**argv) {
     std::cout<<"MATRIXFLOW_PASS34_CPU_INFO"
              <<" logical_processors="<<cpu.logical
              <<" avx2_os_enabled="<<(cpu.avx2?"true":"false")
+             <<" cache_source="<<cpu.cache_source
              <<" l1_data_kb="<<cpu.l1_data_kb
              <<" l2_kb="<<cpu.l2_kb
              <<" l3_kb="<<cpu.l3_kb<<"\n";
