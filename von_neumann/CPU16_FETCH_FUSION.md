@@ -367,3 +367,18 @@ These are isolated controller/arbiter Nangate45 mappings with the pinned library
 The controller was also tested without `execute_done` in the fused successor-fetch request. The full functional suite passed, but the mapped delay became substantially worse. With nested fetch selection, the fusion-on controller measured 282.492 area units and 463.44 ps versus the completion-gated result of 282.758 and 359.37 ps in the newer matrix. The one-hot fetch configuration without completion gating measured 288.876 and 376.72 ps.
 
 The no-gate candidate saves only a small amount of area and loses significant timing. The completion-gated implementation has been restored; `execute_done` remains in the request condition so a future multi-cycle non-memory instruction cannot issue a successor fetch before retirement.
+
+
+## Compile-time AUTO address-selection policy — initial validation, run #365
+
+The CPU and controller parameters now accept three values for each address selector:
+
+- `0`: nested mux;
+- `1`: one-hot masked OR;
+- `2`: AUTO, resolved at elaboration from `PIPELINED_FETCH`.
+
+The intended AUTO policy is one-hot fetch and arbiter address selection when fusion is disabled, and nested muxes when fusion is enabled. It is a compile-time choice, not a run-time switching circuit. The integrated CPU defaults to AUTO while retaining explicit 0/1 overrides.
+
+GitHub Actions run [#365](https://github.com/pirateal/MatrixFlow/actions/runs/51611055639) passed both CPU-reference and RTL-simulation jobs, including the entire full-CPU suite. Its 18-configuration mapping matrix repeated all measurements exactly. For fusion-off AUTO, the measured result matched the explicit one-hot/one-hot mapping (271.320 area units, 265.63 ps).
+
+The fusion-on AUTO mapping in #365 measured 292.334 area units / 329.62 ps, which did **not** match the explicit nested/nested result (282.758 / 359.37 ps). This unexpected difference was not yet explained. The #365 mapping script redundantly applied a separate `chparam` to the arbiter module even though the controller instance already overrides the arbiter parameters. A follow-up mapping removes that redundant module-level override. A dedicated elaboration test also checks the resolved AUTO localparams and explicit override behavior. Do not treat the fusion-on AUTO PPA choice as settled until these follow-up checks pass and its synthesis result is understood.
