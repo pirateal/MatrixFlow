@@ -147,6 +147,14 @@ jobs:
           yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 1 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 2 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 3 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; stat"
+      - name: ABC CMOS2 mapping comparison for four 16-bit ALUs
+        run: |
+          # Same Yosys/ABC mapping flow and outputs for all four parameterized ALUs.
+          # CMOS2 is ABC's generic gate library, not a foundry standard-cell library.
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 0 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 1 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 2 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 3 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
       - name: Verify conventional and MatrixFlow 8x16 CPU register files
         run: |
           iverilog -g2012 -Wall -s tb_von_neumann_cpu16_register_file -o /tmp/mf_cpu16_regfile_tb \
