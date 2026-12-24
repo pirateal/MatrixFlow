@@ -35,3 +35,9 @@ jobs:
         run: python experiments/computational_architecture/test_cpu_cache_kernel.py
       - name: Run multi-size native CPU cache sweep
         run: python experiments/computational_architecture/run_cpu_cache_sweep.py
+      - name: Compile and validate shared-latent CPU projection
+        run: python experiments/computational_architecture/test_shared_latent_cpu.py
+      - name: Benchmark shared-latent CPU projection
+        run: |
+          c++ -O3 -std=c++17 experiments/computational_architecture/shared_latent_cpu.cpp -o shared_latent_cpu
+          ./shared_latent_cpu --repeats 7
