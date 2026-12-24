@@ -3,7 +3,7 @@ import unittest
 
 import torch
 
-from analyze_real_moe_expert_axis import factor_expert_axis, relative_error, expert_axis_routed_forward
+from analyze_real_moe_expert_axis import factor_expert_axis, relative_error, expert_axis_routed_forward, dense_routed_forward
 
 
 class ExpertAxisFactorizationTests(unittest.TestCase):
@@ -48,6 +48,16 @@ class ExpertAxisFactorizationTests(unittest.TestCase):
         )
         self.assertLess(relative_error(dense, factorized), 1e-6)
 
+    def test_grouped_dense_dispatch_matches_reference_einsum(self):
+        torch.manual_seed(35)
+        bank = torch.randn(5, 7, 9)
+        x = torch.randn(11, 9)
+        indices = torch.tensor([[0, 1], [1, 3], [2, 4], [0, 4], [3, 4], [2, 1], [0, 3], [4, 1], [2, 3], [0, 1], [4, 2]])
+        route = torch.rand(11, 2)
+        route = route / route.sum(dim=1, keepdim=True)
+        reference = (torch.einsum("bi,bkoi->bko", x, bank[indices]) * route.unsqueeze(-1)).sum(dim=1)
+        grouped = dense_routed_forward(x, indices, route, bank)
+        self.assertLess(relative_error(reference, grouped), 1e-6)
     def test_centered_rank_cannot_exceed_experts_minus_one(self):
         torch.manual_seed(33)
         bank = torch.randn(4, 2, 3)
