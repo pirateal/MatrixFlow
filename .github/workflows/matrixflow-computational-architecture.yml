@@ -143,3 +143,9 @@ jobs:
         run: |
           c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_topology_operator_separation.cpp -o fp4_topology_operator_separation
           ./fp4_topology_operator_separation --tiles 12 --iterations 8 --repeats 9
+      - name: Compile and validate event-driven sparse 4D update
+        run: python experiments/computational_architecture/test_fp4_event_driven_4d.py
+      - name: Benchmark event-driven sparse 4D update
+        run: |
+          c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_event_driven_4d.cpp -o fp4_event_driven_4d
+          ./fp4_event_driven_4d --tiles 12 --iterations 8 --changed-tiles 1
