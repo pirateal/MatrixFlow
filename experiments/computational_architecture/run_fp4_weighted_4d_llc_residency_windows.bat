@@ -25,7 +25,7 @@ echo ==== Pass48 exactness smoke ====
 "%EXE%" --smoke
 if errorlevel 1 exit /b 1
 echo.
-for %%S in (32 35 37 38 39 41 44 46) do (
+for %%S in (16 20 22 23 24 26 32 35 37 38 39 41 44 46) do (
   echo ==== Pass48 LLC working set: %%S tiles per axis ====
   "%EXE%" --tiles %%S --iterations 4 --repeats 3
   if errorlevel 1 exit /b 1
