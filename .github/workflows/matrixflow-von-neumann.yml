@@ -169,6 +169,17 @@ jobs:
             von_neumann/rtl/tb_von_neumann_cpu_bus_controller.v
           vvp /tmp/mf_vn_controller_tb
           yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v; hierarchy -top von_neumann_cpu_bus_controller; proc; flatten; opt; stat"
+      - name: Verify integrated 16-bit CPU on unified von Neumann memory
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu16 -o /tmp/mf_vn_cpu16_tb \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+            von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+            von_neumann/rtl/von_neumann_cpu16.v \
+            von_neumann/rtl/tb_von_neumann_cpu16.v
+          vvp /tmp/mf_vn_cpu16_tb
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v von_neumann/rtl/von_neumann_cpu16_execution_unit.v von_neumann/rtl/von_neumann_cpu16.v; hierarchy -top von_neumann_cpu16; proc; flatten; opt; memory; stat"
       - name: Generic synthesis comparison
         run: |
           yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_ripple_adder8; proc; flatten; opt; stat"
