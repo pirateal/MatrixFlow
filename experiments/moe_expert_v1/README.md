@@ -512,6 +512,8 @@ no real learned-weight metrics are claimed.
 
 The first real TinyMoE checkpoint CPU results are documented in [REAL_TINYMOE_LAYER0_CP_RESULTS_2026-12-24.md](REAL_TINYMOE_LAYER0_CP_RESULTS_2026-12-24.md). The rank-4 six-axis CP configuration was rejected because it reconstructed real expert weights poorly despite extreme storage reduction.
 
+The follow-up 4D MCLP results are in [REAL_TINYMOE_MCLP_RESULTS_2026-12-24.md](REAL_TINYMOE_MCLP_RESULTS_2026-12-24.md). The first 64 x 128, rank-8 configuration fell back to INT4 on these real matrices; tile/rank sweeps and shared-expert bases are the next tests.
+
 ## Adaptive Region Execution (ARE)
 
 The next architecture layer is a region-aware compiler and heterogeneous
