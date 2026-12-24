@@ -529,6 +529,8 @@ or measured acceleration. The selector must account for residual correction,
 factor traffic, dispatch, conversion, and fusion costs.
 
 
+The latest CPU CI results and measured synthetic tournament table are recorded in [ADAPTIVE_REGION_CPU_RESULTS_2026-12-24.md](ADAPTIVE_REGION_CPU_RESULTS_2026-12-24.md). The report separates successful CPU validation from still-pending pretrained-checkpoint and CUDA evidence.
+
 ## Adaptive Region Execution CPU prototype
 
 The first executable ARE slice compares dense FP32, genuinely nibble-packed
