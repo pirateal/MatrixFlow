@@ -93,3 +93,36 @@ PASS: fetch-fusion workload sweep complete; compute 26->14, branch 14->8, memory
 ```
 
 These are cycle counts for three defined short programs with the CPU's current zero-wait internal shared-memory model. They should not be generalized into a universal CPI or speedup claim. The separate controller back-pressure test remains the evidence that a stalled successor fetch is held stable and the completed instruction is not re-executed; that test also retains a two-cycle data-memory wait. A future throughput study should repeat longer loops and sweep realistic instruction/data memory wait states with identical delays for baseline and fused modes.
+
+
+## Memory-latency sensitivity sweep — run #270
+
+The CPU now has an optional deterministic `MEMORY_WAIT_CYCLES` simulation parameter. Its default is **0**, which retains the prior immediate-ready memory behavior. When set above zero, the model delays acceptance of each shared-memory request by that many wait cycles. The same parameter is applied to the baseline controller and every fused configuration, so each comparison uses identical instruction-fetch and data-access latency.
+
+The workload sweep was run with `MEMORY_WAIT_CYCLES=0`, `1` and `3`, covering the same ALU-heavy, branch-heavy and LOAD/STORE-heavy programs at each setting. GitHub Actions run [#270](https://github.com/pirateal/MatrixFlow/actions/runs/51593512066) passed on commit `b1314873ea57764e5b8ca20de97582490b16619a`. Both CPU-reference and RTL jobs passed, including the full 11-network ALU comparison, all 22 area mappings, all 22 constrained timing mappings, their 44 repeatability checks, the controller back-pressure test, baseline-vs-fused CPU equivalence and the three-workload sweep at each wait setting.
+
+Measured cycle counts:
+
+| Configured memory wait | Workload | Baseline cycles | Fused cycles | Cycles saved | Reduction |
+|---:|---|---:|---:|---:|---:|
+| 0 | ALU-heavy | 26 | 14 | 12 | 46.2% |
+| 0 | Branch-heavy | 14 | 8 | 6 | 42.9% |
+| 0 | LOAD/STORE-heavy | 22 | 20 | 2 | 9.1% |
+| 1 | ALU-heavy | 39 | 27 | 12 | 30.8% |
+| 1 | Branch-heavy | 21 | 15 | 6 | 28.6% |
+| 1 | LOAD/STORE-heavy | 41 | 39 | 2 | 4.9% |
+| 3 | ALU-heavy | 65 | 53 | 12 | 18.5% |
+| 3 | Branch-heavy | 35 | 29 | 6 | 17.1% |
+| 3 | LOAD/STORE-heavy | 79 | 77 | 2 | 2.5% |
+
+The absolute saving is stable across the three tested wait settings: 12 cycles for the ALU-heavy program, 6 for the branch-heavy program, and 2 for the memory-heavy program. The percentage benefit falls as memory wait time becomes a larger fraction of total runtime. In particular, the single-port machine must still serialize each LOAD/STORE with instruction fetch; fetch fusion does not create another memory port or overlap a data request with an instruction request.
+
+Run #270's exact workload log:
+
+```text
+PASS: fetch-fusion workload sweep memory_wait=0; compute 26->14, branch 14->8, memory 22->20 cycles
+PASS: fetch-fusion workload sweep memory_wait=1; compute 39->27, branch 21->15, memory 41->39 cycles
+PASS: fetch-fusion workload sweep memory_wait=3; compute 65->53, branch 35->29, memory 79->77 cycles
+```
+
+**Model limitation:** `MEMORY_WAIT_CYCLES` is a deterministic RTL ready/valid delay model, not a characterized SRAM/DRAM timing model. It applies the same configured delay to every accepted shared-memory transaction; it does not model burst behavior, refresh, banks, row hits, cache effects, variable contention, or physical interconnect. The measured results are cycle-count comparisons for these three short programs. They are not benchmark claims for a real processor or silicon speedups. The default remains `PIPELINED_FETCH=0` and `MEMORY_WAIT_CYCLES=0`; fetch fusion is an explicit selectable mode.
