@@ -31,5 +31,8 @@
     0,
     1
   ],
-  "validation_note": "Actual checkpoint was downloaded and six real expert tensors were analysed on CPU. The first rank-4 six-axis CP result had ~99.9% reconstruction error and is rejected as too aggressive. Activation probes were Gaussian, not captured model hidden states."
+  "validation_note": "Actual checkpoint was downloaded and six real expert tensors were analysed on CPU. The first rank-4 six-axis CP result had ~99.9% reconstruction error and is rejected as too aggressive. Activation probes were Gaussian, not captured model hidden states.",
+  "rank6_followup_run_id": 51535896515,
+  "rank6_followup_result": "Maximum valid CP rank increased from 4 to 6 by balanced axis factorization; weight reconstruction error remained approximately 99.86-99.88%, so this six-axis CP configuration remains rejected.",
+  "mclp_comparison_status": "A real-weight 4D MCLP comparison workflow is in progress."
 }
