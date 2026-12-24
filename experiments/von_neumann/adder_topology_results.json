@@ -2,30 +2,151 @@
   "seed": 20261224,
   "random_cases_per_width": 10000,
   "environment": {
-    "python": "3.x",
+    "python": "3.13.5",
+    "platform": "Linux x86_64 (glibc 2.41)",
     "execution": "CPU software model"
   },
   "interpretation": "All PASS results verify functional equivalence. Timings measure Python implementation overhead only, not gate delay, ASIC/FPGA PPA, or clockless hardware performance.",
   "results": [
-    {"width":8,"algorithm":"ripple","vectors":131072,"elapsed_seconds":0.22963,"status":"PASS"},
-    {"width":8,"algorithm":"block_cla_4","vectors":131072,"elapsed_seconds":0.691894,"status":"PASS"},
-    {"width":8,"algorithm":"brent_kung_prefix","vectors":131072,"elapsed_seconds":0.973962,"status":"PASS"},
-    {"width":8,"algorithm":"kogge_stone_prefix","vectors":131072,"elapsed_seconds":0.966855,"status":"PASS"},
-    {"width":8,"algorithm":"matrixflow_hierarchical_4","vectors":131072,"elapsed_seconds":0.537247,"status":"PASS"},
-    {"width":16,"algorithm":"ripple","vectors":10129,"elapsed_seconds":0.031023,"status":"PASS"},
-    {"width":16,"algorithm":"block_cla_4","vectors":10129,"elapsed_seconds":0.086024,"status":"PASS"},
-    {"width":16,"algorithm":"brent_kung_prefix","vectors":10129,"elapsed_seconds":0.124652,"status":"PASS"},
-    {"width":16,"algorithm":"kogge_stone_prefix","vectors":10129,"elapsed_seconds":0.112466,"status":"PASS"},
-    {"width":16,"algorithm":"matrixflow_hierarchical_4","vectors":10129,"elapsed_seconds":0.064445,"status":"PASS"},
-    {"width":32,"algorithm":"ripple","vectors":10129,"elapsed_seconds":0.061962,"status":"PASS"},
-    {"width":32,"algorithm":"block_cla_4","vectors":10129,"elapsed_seconds":0.171827,"status":"PASS"},
-    {"width":32,"algorithm":"brent_kung_prefix","vectors":10129,"elapsed_seconds":0.267498,"status":"PASS"},
-    {"width":32,"algorithm":"kogge_stone_prefix","vectors":10129,"elapsed_seconds":0.337019,"status":"PASS"},
-    {"width":32,"algorithm":"matrixflow_hierarchical_4","vectors":10129,"elapsed_seconds":0.174858,"status":"PASS"},
-    {"width":64,"algorithm":"ripple","vectors":10129,"elapsed_seconds":0.218935,"status":"PASS"},
-    {"width":64,"algorithm":"block_cla_4","vectors":10129,"elapsed_seconds":0.633752,"status":"PASS"},
-    {"width":64,"algorithm":"brent_kung_prefix","vectors":10129,"elapsed_seconds":0.618039,"status":"PASS"},
-    {"width":64,"algorithm":"kogge_stone_prefix","vectors":10129,"elapsed_seconds":0.874484,"status":"PASS"},
-    {"width":64,"algorithm":"matrixflow_hierarchical_4","vectors":10129,"elapsed_seconds":0.421073,"status":"PASS"}
+    {
+      "width": 8,
+      "algorithm": "ripple",
+      "vectors": 131072,
+      "elapsed_seconds": 0.22963,
+      "status": "PASS"
+    },
+    {
+      "width": 8,
+      "algorithm": "block_cla_4",
+      "vectors": 131072,
+      "elapsed_seconds": 0.691894,
+      "status": "PASS"
+    },
+    {
+      "width": 8,
+      "algorithm": "brent_kung_prefix",
+      "vectors": 131072,
+      "elapsed_seconds": 0.973962,
+      "status": "PASS"
+    },
+    {
+      "width": 8,
+      "algorithm": "kogge_stone_prefix",
+      "vectors": 131072,
+      "elapsed_seconds": 0.966855,
+      "status": "PASS"
+    },
+    {
+      "width": 8,
+      "algorithm": "matrixflow_hierarchical_4",
+      "vectors": 131072,
+      "elapsed_seconds": 0.537247,
+      "status": "PASS"
+    },
+    {
+      "width": 16,
+      "algorithm": "ripple",
+      "vectors": 10129,
+      "elapsed_seconds": 0.031023,
+      "status": "PASS"
+    },
+    {
+      "width": 16,
+      "algorithm": "block_cla_4",
+      "vectors": 10129,
+      "elapsed_seconds": 0.086024,
+      "status": "PASS"
+    },
+    {
+      "width": 16,
+      "algorithm": "brent_kung_prefix",
+      "vectors": 10129,
+      "elapsed_seconds": 0.124652,
+      "status": "PASS"
+    },
+    {
+      "width": 16,
+      "algorithm": "kogge_stone_prefix",
+      "vectors": 10129,
+      "elapsed_seconds": 0.112466,
+      "status": "PASS"
+    },
+    {
+      "width": 16,
+      "algorithm": "matrixflow_hierarchical_4",
+      "vectors": 10129,
+      "elapsed_seconds": 0.064445,
+      "status": "PASS"
+    },
+    {
+      "width": 32,
+      "algorithm": "ripple",
+      "vectors": 10129,
+      "elapsed_seconds": 0.061962,
+      "status": "PASS"
+    },
+    {
+      "width": 32,
+      "algorithm": "block_cla_4",
+      "vectors": 10129,
+      "elapsed_seconds": 0.171827,
+      "status": "PASS"
+    },
+    {
+      "width": 32,
+      "algorithm": "brent_kung_prefix",
+      "vectors": 10129,
+      "elapsed_seconds": 0.267498,
+      "status": "PASS"
+    },
+    {
+      "width": 32,
+      "algorithm": "kogge_stone_prefix",
+      "vectors": 10129,
+      "elapsed_seconds": 0.337019,
+      "status": "PASS"
+    },
+    {
+      "width": 32,
+      "algorithm": "matrixflow_hierarchical_4",
+      "vectors": 10129,
+      "elapsed_seconds": 0.174858,
+      "status": "PASS"
+    },
+    {
+      "width": 64,
+      "algorithm": "ripple",
+      "vectors": 10129,
+      "elapsed_seconds": 0.218935,
+      "status": "PASS"
+    },
+    {
+      "width": 64,
+      "algorithm": "block_cla_4",
+      "vectors": 10129,
+      "elapsed_seconds": 0.633752,
+      "status": "PASS"
+    },
+    {
+      "width": 64,
+      "algorithm": "brent_kung_prefix",
+      "vectors": 10129,
+      "elapsed_seconds": 0.618039,
+      "status": "PASS"
+    },
+    {
+      "width": 64,
+      "algorithm": "kogge_stone_prefix",
+      "vectors": 10129,
+      "elapsed_seconds": 0.874484,
+      "status": "PASS"
+    },
+    {
+      "width": 64,
+      "algorithm": "matrixflow_hierarchical_4",
+      "vectors": 10129,
+      "elapsed_seconds": 0.421073,
+      "status": "PASS"
+    }
   ]
 }
