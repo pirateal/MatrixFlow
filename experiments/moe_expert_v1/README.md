@@ -497,3 +497,14 @@ Important: the 399 MB checkpoint could not be downloaded in the isolated
 execution environment, so no actual learned-weight result is claimed yet.
 The harness uses Gaussian probe inputs unless later extended with captured
 expert activations; this is a projection stress test, not model-quality proof.
+
+
+Safetensors ingestion has also been exercised end-to-end with a generated
+Mixtral-key fixture: two experts × three projections, exact six-axis layout
+round-trips, and CP analysis. Run:
+
+    OPENBLAS_NUM_THREADS=1 python -m unittest -v test_real_moe_checkpoint.py test_real_moe_safetensors_integration.py
+
+These fixtures validate the reader and layout code only. The actual pretrained
+399 MB checkpoint download is still blocked in the current execution runtime;
+no real learned-weight metrics are claimed.
