@@ -23,10 +23,10 @@ Every instruction is one 16-bit word.
 | Register A | [8:6] | `ra` |
 | Register B | [5:3] | `rb` |
 | Reserved | [2:0] | Must be zero for R-type arithmetic instructions |
-| Immediate/address | [7:0] | 8-bit value for LDI, direct memory, JMP or JZ |
+| Immediate/address | [7:0] | 8-bit value for LDI, direct memory, JMP, JZ or CALL |
 | Indirect reserved | [5:0] | Reserved for LOADR/STORER |
 
-R-type arithmetic encoding is `{opcode, rd, ra, rb, 3'b000}`. Direct memory and LDI encoding is `{opcode, rd, 1'b0, imm8_or_address8}`. Register-indirect encoding is `{opcode, rd, ra, 6'b0}`. JMP/JZ use the low eight bits as an absolute target address.
+R-type arithmetic encoding is `{opcode, rd, ra, rb, 3'b000}`. Direct memory and LDI encoding is `{opcode, rd, 1'b0, imm8_or_address8}`. Register-indirect encoding is `{opcode, rd, ra, 6'b0}`. JMP/JZ/CALL use the low eight bits as an absolute target address. RET uses the fixed encoding `16'hD000`.
 
 ## Operations
 
@@ -44,9 +44,11 @@ R-type arithmetic encoding is `{opcode, rd, ra, rb, 3'b000}`. Direct memory and 
 | 9 | JZ | If the zero flag is set, `PC ← target8`; otherwise advance normally. |
 | A | LOADR | `R[rd] ← MEM[R[ra][7:0]]`. |
 | B | STORER | `MEM[R[ra][7:0]] ← R[rd]`. |
+| C | CALL | Push `PC+1` to the memory stack and branch to `target8`. |
+| D | RET | Pop a return PC from the memory stack and branch to it. |
 | F | HALT | Enter the halted state. |
 
-The zero flag is updated by LDI, ADD/XOR/AND/OR and LOAD/LOADR. Stores and branches do not modify it. JZ tests the most recent zero-flag value.
+The zero flag is updated by LDI, ADD/XOR/AND/OR and LOAD/LOADR. Stores, JMP, JZ, CALL and RET do not modify it. JZ tests the most recent zero-flag value.
 
 ### Direct versus register-indirect memory
 
@@ -56,13 +58,22 @@ For LOADR, the register file's first read port selects `ra`; the returned value 
 
 For STORER, the first read port selects the data-source register `rd`, while the second read port selects the address register `ra`. This permits the 16-bit source value and the 8-bit effective address to be read in parallel. The data request remains asserted until the shared-memory arbiter accepts it.
 
+## Memory-backed call stack
+
+`CALL` uses the low eight instruction bits as an absolute subroutine target. When the call instruction is at PC, the CPU writes the zero-extended return address `PC+1` to `MEM[SP]` and decrements the stack pointer after the shared-memory write is accepted. Control then branches to the requested target.
+
+`RET` reads `MEM[SP+1]`, uses its low byte as the return PC, and increments the stack pointer after the shared-memory read is accepted. The stack pointer therefore identifies the next free descending stack location.
+
+The default `STACK_TOP` is `8'hFF`. The first CALL writes word `0xFF`, the next nested CALL writes word `0xFE`, and corresponding RET instructions unwind those entries in reverse order. The stack resides in the same unified 256-word memory as instructions and data. Software must reserve its stack region and avoid collisions with code or data. The current 8-bit stack pointer has no overflow/underflow trap or stack-bound protection.
+
+CALL and RET are memory transactions, so they wait for the existing arbiter's `data_ready` handshake and are not overlapped with instruction fetch. The CPU exposes the current stack pointer on `debug_stack_pointer` for verification.
 ## Shared-memory protocol and fetch fusion
 
-All four memory opcodes (LOAD, STORE, LOADR, STORER) use the same data-request path. The execution unit holds its operation and register operands while `data_ready` is low. The CPU advances only after the request is accepted.
+LOAD, STORE, LOADR, STORER, CALL and RET use the same shared-memory data-request path. The execution unit holds its operation and register operands while `data_ready` is low. The CPU advances only after the request is accepted.
 
 With `PIPELINED_FETCH=1`, a completed non-memory instruction can fetch its successor through the otherwise-idle shared memory port during the execute cycle. A pending successor fetch suppresses `instruction_valid`, preventing the completed instruction from executing twice. The controller holds the branch target or sequential PC and the current instruction until the fetch is accepted.
 
-A LOAD/STORE/LOADR/STORER transaction occupies the single memory port, so its successor instruction cannot be fetched concurrently. The option defaults to `PIPELINED_FETCH=0` for compatibility; the original fetch-then-execute path remains available.
+A LOAD/STORE/LOADR/STORER/CALL/RET transaction occupies the single memory port, so its successor instruction cannot be fetched concurrently. The option defaults to `PIPELINED_FETCH=0` for compatibility; the original fetch-then-execute path remains available.
 
 `MEMORY_WAIT_CYCLES` is an optional deterministic ready/valid delay model used by RTL tests. It defaults to zero and is not a model of a characterized SRAM, DRAM or cache.
 
@@ -88,7 +99,7 @@ The eight-cycle difference is one fetch/execute boundary removed for each of the
 
 ## Current scope
 
-This is a deliberately small 16-bit CPU ISA. It currently has no multiply/divide, stack pointer, call/return, interrupts, privilege modes, exceptions, byte enables or memory-mapped I/O specification. Those should be added as separate, verified architectural features rather than inferred from the current opcodes.
+This is a deliberately small 16-bit CPU ISA. It currently has no multiply/divide, shifts, compare instruction, interrupts, privilege modes, exceptions, stack-bound traps, byte enables or memory-mapped I/O specification.
 
 ## Unified-memory self-modifying code — run #290
 
@@ -103,3 +114,8 @@ GitHub Actions run [#290](https://github.com/pirateal/MatrixFlow/actions/runs/51
 | 3 | 111 | 93 | 18 |
 
 The test checks the final PC, halt state, registers, zero flag, both modified instruction words and the full 256-word memory image. This verifies the intended stored-program behavior in this RTL model: a later instruction fetch sees a data write to the same address space. There is no instruction cache in this CPU, so cache invalidation is not part of this test.
+## Nested CALL/RET verification — run #304
+
+A two-level subroutine program calls a first routine, which calls a second routine before returning to its caller and then to main. The test checks both saved return addresses (`0x02` at stack word `0xFF` and `0x0A` at `0xFE`), the final stack pointer (`0xFF`), register results, the caller's STORE result and the complete 256-word memory image.
+
+GitHub Actions run [#304](https://github.com/pirateal/MatrixFlow/actions/runs/51598629993) passed the early nested CALL/RET test at configured memory waits of 0, 1 and 3 cycles. The full architecture workflow continues afterward.
