@@ -153,3 +153,4 @@ int main(int argc,char**argv){
       <<",\"pass25_over_pass27\":"<<median25(old_ms)/median25(new_ms)
       <<",\"exact_match\":true,\"checksum\":"<<checksum<<"}\n";
 }
+#endif // MATRIXFLOW_PASS27_LIBRARY_ONLY
