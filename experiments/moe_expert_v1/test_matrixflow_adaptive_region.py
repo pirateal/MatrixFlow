@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from matrixflow_adaptive_region import RegionDescriptor, evaluate_region
+from matrixflow_adaptive_region import RegionDescriptor, evaluate_region, _int4_fit
 
 
 class AdaptiveRegionTests(unittest.TestCase):
@@ -48,9 +48,30 @@ class AdaptiveRegionTests(unittest.TestCase):
         report = evaluate_region(
             RegionDescriptor("odd_int4", w.shape, error_budget=10.0),
             w, x, svd_ranks=(2,), warmup=0, repeats=1)
-        int4 = next(c for c in report["candidates"] if c["name"] == "int4_rowwise")
+        int4 = next(c for c in report["candidates"] if c["name"] == "int4_groupwise_g64")
         self.assertEqual(int4["storage_bytes"], (w.size + 1) // 2 + 7 * 4)
-        self.assertEqual(int4["details"]["decode_temporary_bytes"], w.size * 4)
+        self.assertEqual(int4["details"]["decode_temporary_bytes"], w.size)
+
+    def test_groupwise_int4_matches_explicit_dequantized_reference(self):
+        w = self.rng.normal(size=(5, 11)).astype(np.float32)
+        x = self.rng.normal(size=(3, 11)).astype(np.float32)
+        run, storage, details = _int4_fit(w, group_size=4)
+        q = np.empty_like(w, dtype=np.int8)
+        scales = []
+        for group, start in enumerate(range(0, w.shape[1], 4)):
+            end = min(start + 4, w.shape[1])
+            scale = np.maximum(np.max(np.abs(w[:, start:end]), axis=1) / 7.0, 1e-12)
+            scales.append(scale)
+            q[:, start:end] = np.clip(
+                np.rint(w[:, start:end] / scale[:, None]), -8, 7
+            ).astype(np.int8)
+        reconstructed = np.empty_like(w)
+        for group, start in enumerate(range(0, w.shape[1], 4)):
+            end = min(start + 4, w.shape[1])
+            reconstructed[:, start:end] = q[:, start:end] * scales[group][:, None]
+        np.testing.assert_allclose(run(x), x @ reconstructed.T, rtol=1e-6, atol=1e-6)
+        self.assertEqual(details["decode_temporary_bytes"], w.size)
+        self.assertEqual(storage, (w.size + 1) // 2 + 5 * 3 * 4)
 
     def test_descriptor_rejects_invalid_shape(self):
         with self.assertRaises(ValueError):
