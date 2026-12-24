@@ -56,6 +56,7 @@ module tb_von_neumann_cpu16_indirect_memory #(
     );
     von_neumann_cpu16 #(
         .RF_LAYOUT(0), .ALU_LAYOUT(4), .PIPELINED_FETCH(1),
+        .ARBITER_ADDRESS_LAYOUT(1),
         .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)
     ) cpu_fused_hybrid (
         .clk(clk), .reset(reset), .debug_pc(pc3), .debug_halted(h3),
