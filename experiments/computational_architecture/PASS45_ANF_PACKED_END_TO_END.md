@@ -19,7 +19,7 @@ Every measured size checks:
 - ANF resident bit-sliced output against that same scalar oracle.
 - Full ANF pack/compute/unpack output against that same scalar oracle.
 
-The side-2 smoke test passed on Linux/GCC. The first native Windows attempt exposed a missing transitive source in the direct-fetch build; the workflow was corrected to fetch Pass35's shared source. The corrected Windows/MSVC rerun is [Pass45 workflow run #2](https://github.com/pirateal/MatrixFlow/actions/runs/51600519863).
+The side-2 smoke test passed on Linux/GCC. The first native Windows attempt exposed a missing transitive source in the direct-fetch build. The workflow was corrected to fetch Pass35's shared source; the corrected GCC/MSVC rerun passed in [Pass45 workflow run #2](https://github.com/pirateal/MatrixFlow/actions/runs/51600519863).
 
 ## Linux/GCC full sweep
 
@@ -41,6 +41,27 @@ Geometric-mean ratios:
 For the largest side-24 case, the byte state+input payload is about 40.5 MiB and the bit-plane state+input payload is about 20.25 MiB. The four-plane representation halves that two-array payload. It does not include output buffers or all temporary storage.
 
 All six cases reported exact equality. The Linux measurements are archived in the \`matrixflow-pass45-linux-anf-packed-e2e\` artifact from run #2.
+
+## Windows/MSVC full sweep
+
+The corrected native Windows run passed compilation, exactness smoke, and all six working sets in [Pass45 workflow run #2](https://github.com/pirateal/MatrixFlow/actions/runs/51600519863).
+
+Runner: hosted Windows x64, 16 logical processors exposed to the job, L1 data 32 KiB, L2 1 MiB, L3 32 MiB. Four recurrence iterations and five interleaved timed repeats.
+
+| Tiles per axis | AVX2 byte ms | Pass14 resident ms | ANF resident ms | ANF pack+compute+unpack ms | AVX2 / ANF E2E |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 12.340 | 0.895 | 0.810 | 1.056 | 11.69× |
+| 12 | 62.163 | 4.963 | 4.182 | 5.490 | 11.32× |
+| 16 | 195.974 | 15.312 | 13.195 | 17.185 | 11.40× |
+| 20 | 478.746 | 36.980 | 31.853 | 41.499 | 11.54× |
+| 22 | 700.898 | 53.906 | 46.555 | 60.845 | 11.52× |
+| 24 | 990.345 | 76.506 | 65.991 | 86.468 | 11.45×
+
+Geometric-mean ratios:
+- Pass14 resident / ANF resident: **1.1546×**, about **15.5% faster**.
+- AVX2 byte / full ANF end-to-end: **11.487×**.
+
+All six cases reported exact output equality. The complete Linux and Windows benchmark artifacts are retained under their respective names from run #2.
 
 ## Interpretation
 
