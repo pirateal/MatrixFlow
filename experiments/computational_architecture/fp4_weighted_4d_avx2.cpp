@@ -3,7 +3,22 @@
 #include "fp4_weighted_4d_mesh.cpp"
 #undef main
 #include <immintrin.h>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 
+static bool avx2_available_pass16(){
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+ int r[4]={};__cpuidex(r,1,0);
+ const bool osx=(r[2]&(1<<27))!=0,avx=(r[2]&(1<<28))!=0;
+ if(!osx||!avx||((_xgetbv(0)&0x6)!=0x6))return false;
+ __cpuidex(r,7,0);return (r[1]&(1<<5))!=0;
+#elif defined(__GNUC__) || defined(__clang__)
+ __builtin_cpu_init();return __builtin_cpu_supports("avx2");
+#else
+ return false;
+#endif
+}
 static uint64_t sink_value=0;
 static uint64_t checksum_scalar(const std::vector<Grid>&v){uint64_t s=0;for(const auto&g:v)for(uint8_t x:g)s=(s*1315423911u)^x;return s;}
 
@@ -50,11 +65,12 @@ static std::vector<Grid> run_avx2(const std::vector<Grid>&src,const std::vector<
  }
  return q;
 }
+#ifndef MATRIXFLOW_PASS16_LIBRARY_ONLY
 int main(int argc,char**argv){
  int side=12,iters=8,reps=7;bool smoke=false;
  for(int i=1;i<argc;++i){std::string x=argv[i];if(x=="--smoke")smoke=true;else if(x=="--tiles"&&i+1<argc)side=std::atoi(argv[++i]);else if(x=="--iterations"&&i+1<argc)iters=std::atoi(argv[++i]);else if(x=="--repeats"&&i+1<argc)reps=std::atoi(argv[++i]);}
  if(smoke){side=2;iters=2;reps=3;}if(side<2||iters<1||reps<1)return 2;
- if(!__builtin_cpu_supports("avx2")){std::cerr<<"AVX2 unavailable on this CPU runner\n";return 4;}
+ if(!avx2_available_pass16()){std::cerr<<"AVX2 unavailable on this CPU runner\n";return 4;}
  int count=side*side*side*side;std::vector<Grid>gs(count),is(count);uint32_t seed=0x4d463432u;
  for(int q=0;q<count;++q)for(int i=0;i<64;++i){seed=seed*1664525u+1013904223u;gs[q][i]=(seed>>24)&15;seed=seed*1664525u+1013904223u;is[q][i]=(seed>>24)&15;}
  init_mul();auto scalar=run_scalar(gs,is,side,iters);auto simd=run_avx2(gs,is,side,iters);
@@ -63,3 +79,4 @@ int main(int argc,char**argv){
  double vt=bench([&](){auto z=run_avx2(gs,is,side,iters);sink_value+=checksum_scalar(z);},reps);
  std::cout<<std::fixed<<std::setprecision(6)<<"{\"topology\":\"weighted_heterogeneous_4d_torus_avx2\",\"tiles_per_axis\":"<<side<<",\"nodes\":"<<count*64<<",\"iterations\":"<<iters<<",\"exact_match\":true,\"scalar_ms\":"<<st<<",\"avx2_ms\":"<<vt<<",\"scalar_to_avx2_speedup\":"<<st/vt<<",\"byte_state_bytes\":"<<count*64<<",\"checksum\":"<<sink_value<<"}\n";
 }
+#endif // MATRIXFLOW_PASS16_LIBRARY_ONLY
