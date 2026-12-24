@@ -567,3 +567,6 @@ correctness does not establish CUDA speed.
 The real eight-expert 5D shared-basis test is documented in [REAL_TINYMOE_SHARED_EXPERT_RESULTS_2026-12-24.md](REAL_TINYMOE_SHARED_EXPERT_RESULTS_2026-12-24.md). At the tested 64×128 / rank-8 configuration, all three projections rejected the shared base and selected INT4 fallback (about 3.88× smaller than FP16, with about 11.7–11.9% routed-probe error).
 
 A follow-up now tests the *expert axis itself*: `W[e] = mean(W) + Σᵣ A[e,r]B[r]`. This asks whether the eight experts lie near a low-dimensional shared expert subspace, without imposing shared spatial row/column bases. The real-checkpoint CI workflow sweeps ranks 0, 1, 2, 4, 6 and 8 for each projection. Results will be added after the run completes.
+
+
+The next representation candidate is Expert-Axis Decomposition (EAD), documented in [EXPERT_AXIS_DECOMPOSITION_DESIGN.md](EXPERT_AXIS_DECOMPOSITION_DESIGN.md). Unlike shared spatial bases, EAD models each expert as a common matrix plus a low-rank combination of shared expert-variation matrices. Its direct routed projection reuses the common/variation projections across selected experts; the design note includes storage and MAC trade-offs and the required real-activation validation gates.
