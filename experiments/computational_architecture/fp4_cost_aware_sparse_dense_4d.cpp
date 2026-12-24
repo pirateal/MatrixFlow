@@ -24,6 +24,7 @@ static AdaptiveResult30 evolve_cost30(const State23& changed_input,
     GenerationMarks27 candidate_marks(n);
     AdaptiveResult30 result;
     for(int t=0;t<iterations;++t) {
+        const auto sparse_start=Clock::now();
         overlay.begin();
         for(uint32_t i=0;i<current.size();++i) overlay.insert(current[i].tile,i);
         candidate_marks.begin();
@@ -35,7 +36,6 @@ static AdaptiveResult30 evolve_cost30(const State23& changed_input,
             add(e.tile);
             for(int dep:dependents25(e.tile,side))add(dep);
         }
-        const auto sparse_start=Clock::now();
         Sparse25 next;next.reserve(candidates.size());
         for(int tile:candidates) {
             const int a=tile/(side*side*side),r1=tile%(side*side*side);
