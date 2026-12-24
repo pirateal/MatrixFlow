@@ -44,7 +44,7 @@ module tb_von_neumann_cpu16_fetch_fusion;
     );
     von_neumann_cpu16 #(
         .RF_LAYOUT(1), .ALU_LAYOUT(4), .PIPELINED_FETCH(1),
-        .FETCH_ADDRESS_LAYOUT(1),
+        .FETCH_ADDRESS_LAYOUT(1)
     ) cpu_fused_hybrid_plane (
         .clk(clk), .reset(reset), .debug_pc(pc_hybrid1), .debug_halted(h_hybrid1),
         .debug_registers(r_hybrid1), .debug_zero_flag(z_hybrid1)
