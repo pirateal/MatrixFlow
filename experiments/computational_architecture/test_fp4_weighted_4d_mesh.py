@@ -12,7 +12,7 @@ def main():
         result = json.loads(subprocess.check_output([str(exe), "--smoke"], text=True))
         assert result["topology"] == "weighted_heterogeneous_4d_torus"
         assert result["tiles_per_axis"] == 2
-        assert result["nodes"] == 256
+        assert result["nodes"] == 2 * 2 * 2 * 2 * 64
         assert result["iterations"] == 2
         assert result["exact_match"]
         assert result["state_bytes"] * 2 == result["byte_reference_state_bytes"]
