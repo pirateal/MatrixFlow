@@ -40,6 +40,23 @@ The C++ test checks exact reconstruction against full perturbed recomputation fo
 
 A positive speed ratio is not assumed. Sparse hash lookups, candidate-set construction, and final reconstruction can dominate at higher change density.
 
+## Verified CI measurements
+
+GitHub Actions run 167 passed all 26 repository tests, the Pass25 exactness test, and all four benchmark densities. The run used the hosted CPU runner, not the user's local PC.
+
+Configuration: 12 tiles per axis (20,736 tiles; 1,327,104 FP4 nodes), eight iterations, five repeats. Medians:
+
+| Changed input tiles | Peak/final deviations | Sparse payload | Sparse update | Reconstruct | Full recompute | Full / sparse E2E |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 365 | 24,820 B | 16.06 ms | 0.108 ms | 978.73 ms | 60.55× |
+| 8 | 2,613 | 177,684 B | 118.55 ms | 0.360 ms | 978.73 ms | 8.23× |
+| 64 | 12,146 | 825,928 B | 481.02 ms | 0.678 ms | 976.23 ms | 2.03× |
+| 256 | 20,733 | 1,409,844 B | 825.40 ms | 0.130 ms | 977.58 ms | 1.18× |
+
+All four outputs matched full recomputation exactly. The background trajectory occupied 11,943,936 bytes in every case and was precomputed outside the timed region. Sparse payload excludes hash-table and allocator overhead. The 256-source case makes almost every tile differ, so the sparse representation has little remaining advantage.
+
+[GitHub Actions run 167](https://github.com/actions/runs/51562316367)
+
 ## Interpretation
 
 Pass25 is a stronger model of MatrixFlow's intended structure: a large common field plus a sparse set of local deviations. The next meaningful engineering step is to measure the density crossover, account for hash/allocator overhead, and test a compact sorted-vector or direct-index representation. A later pass should checkpoint or recompute background frames to quantify the cost of maintaining the common trajectory itself.
