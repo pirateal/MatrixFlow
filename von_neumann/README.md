@@ -56,3 +56,8 @@ The comparison deliberately keeps the state capacity equal (56 writable bits). T
 ## Program-counter experiment
 
 The 8-bit PC now has conventional and MatrixFlow bit-plane RTL implementations, with matching Python state models and directed/randomized equivalence tests. See [PROGRAM_COUNTER.md](PROGRAM_COUNTER.md), [Python model](reference/program_counter.py), and [RTL testbench](rtl/tb_program_counter8.v). The control priority is reset, load, increment, hold.
+
+
+## Integrated CPU core
+
+A first 8-bit stored-program CPU now connects the PC, register file, instruction decoder/control, and ALU. Set `LAYOUT=0` for conventional register/PC storage or `LAYOUT=1` for MatrixFlow bit-plane storage. See [CPU8.md](CPU8.md), [RTL core](rtl/matrixflow_cpu8.v), and [integration testbench](rtl/tb_matrixflow_cpu8.v). The instruction ROM is external at this stage.
