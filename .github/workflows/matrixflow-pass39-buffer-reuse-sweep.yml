@@ -1,0 +1,53 @@
+name: MatrixFlow Pass39 weighted 4D buffer reuse sweep
+
+on:
+  push:
+    branches:
+      - mf-computational-architecture
+    paths:
+      - ".github/workflows/matrixflow-pass39-buffer-reuse-sweep.yml"
+      - "experiments/computational_architecture/fp4_weighted_4d_mesh.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_reuse_buffers.cpp"
+      - "experiments/computational_architecture/test_fp4_weighted_4d_reuse_buffers.py"
+
+permissions:
+  contents: read
+
+jobs:
+  pass39-buffer-reuse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Report hosted CPU and compiler
+        run: |
+          uname -a
+          lscpu | grep -E 'Model name|CPU\\(s\\)|L[123] cache|Flags' | head -n 8
+          c++ --version | head -n 1
+          free -h
+
+      - name: Compile Pass39
+        run: |
+          c++ -O3 -std=c++17 -fno-tree-vectorize -fno-tree-slp-vectorize -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_reuse_buffers.cpp -o fp4_weighted_4d_reuse_buffers
+
+      - name: Run exactness tests
+        run: python experiments/computational_architecture/test_fp4_weighted_4d_reuse_buffers.py
+
+      - name: Run six-size reuse benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > pass39_buffer_reuse_sweep.jsonl
+          for side in 8 12 16 20 22 24; do
+            echo "===== Pass39: \${side} tiles per axis, four iterations, five repeats ====="
+            ./fp4_weighted_4d_reuse_buffers --tiles "\$side" --iterations 4 --repeats 5 | tee -a pass39_buffer_reuse_sweep.jsonl
+          done
+
+      - name: Upload Pass39 measurements
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass39-buffer-reuse-sweep
+          path: pass39_buffer_reuse_sweep.jsonl
+          if-no-files-found: error
+          retention-days: 30
