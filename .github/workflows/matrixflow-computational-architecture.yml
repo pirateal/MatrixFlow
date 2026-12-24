@@ -262,13 +262,13 @@ jobs:
   windows-msvc-pass35:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # Avoid unrelated repository-root names containing ':' that Windows cannot materialize.
-          sparse-checkout: |
-            /.github/workflows/
-            /experiments/computational_architecture/
-          sparse-checkout-cone-mode: false
+      # The full repository contains a root-level colon filename that Win32 cannot check out.
+      # Fetch only the standalone Pass35 translation unit at the exact workflow commit.
+      - name: Download Pass35 source without full repository checkout
+        shell: pwsh
+        run: |
+          $sourceUrl = "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/experiments/computational_architecture/fp4_same_operation_cache_compare.cpp"
+          Invoke-WebRequest -Uri $sourceUrl -OutFile "fp4_same_operation_cache_compare.cpp"
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Compile Pass35 with native MSVC AVX2
         shell: cmd
