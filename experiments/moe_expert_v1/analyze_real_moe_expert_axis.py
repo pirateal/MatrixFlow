@@ -61,7 +61,8 @@ def run(args):
     normalized = torch.nn.functional.normalize(centered,dim=1)
     similarity = normalized @ normalized.T
     norms = torch.linalg.vector_norm(centered,dim=1).clamp_min(1e-12)
-    ranks = sorted(set([0,1,2,4,6,experts-1]))
+    max_rank = experts - 1
+    ranks = sorted({0, *[r for r in (1, 2, 4, 6, max_rank) if r <= max_rank]})
     rng=np.random.default_rng(args.seed)
     x=torch.from_numpy(rng.normal(size=(args.batch,in_features)).astype(np.float32))
     indices=torch.from_numpy(np.stack([rng.choice(experts,size=args.top_k,replace=False) for _ in range(args.batch)]).astype(np.int64))
@@ -77,13 +78,15 @@ def run(args):
         fit_ms=(time.perf_counter()-start)*1000
         storage=mean16.numel()*2+coeff16.numel()*2+basis16.numel()*2
         weight_error=relative_error(bank,reconstructed)
-        routed=(torch.einsum("bi,bkoi->bko",x,reconstructed[indices])*route.unsqueeze(-1)).sum(1)
+        routed=expert_axis_routed_forward(x,indices,route,mean16,coeff16,basis16,out_features,in_features)
         output_error=relative_error(dense_out,routed)
-        dense_times=[]; recon_times=[]
+        reconstructed_routed=(torch.einsum("bi,bkoi->bko",x,reconstructed[indices])*route.unsqueeze(-1)).sum(1)
+        direct_error=relative_error(reconstructed_routed,routed)
+        dense_times=[]; factor_times=[]
         for _ in range(args.repeats):
             t=time.perf_counter(); _=(torch.einsum("bi,bkoi->bko",x,bank[indices])*route.unsqueeze(-1)).sum(1); dense_times.append((time.perf_counter()-t)*1000)
-            t=time.perf_counter(); _=(torch.einsum("bi,bkoi->bko",x,reconstructed[indices])*route.unsqueeze(-1)).sum(1); recon_times.append((time.perf_counter()-t)*1000)
-        cases.append({"rank":rank,"fit_ms":fit_ms,"storage_bytes":storage,"dense_fp16_bytes":bank.numel()*2,"storage_ratio_vs_fp16":bank.numel()*2/max(storage,1),"weight_relative_error":weight_error,"random_routed_output_relative_error":output_error,"dense_median_ms":statistics.median(dense_times),"reconstructed_dense_median_ms":statistics.median(recon_times)})
+            t=time.perf_counter(); expert_axis_routed_forward(x,indices,route,mean16,coeff16,basis16,out_features,in_features); factor_times.append((time.perf_counter()-t)*1000)
+        cases.append({"rank":rank,"fit_ms":fit_ms,"storage_bytes":storage,"dense_fp16_bytes":bank.numel()*2,"storage_ratio_vs_fp16":bank.numel()*2/max(storage,1),"weight_relative_error":weight_error,"random_routed_output_relative_error":output_error,"direct_vs_reconstructed_output_relative_error":direct_error,"dense_median_ms":statistics.median(dense_times),"factorized_routed_median_ms":statistics.median(factor_times)})
     return {"experiment":"Real TinyMoE expert-axis low-rank analysis","checkpoint":str(Path(args.checkpoint).resolve()),"layer":args.layer,"projection":args.projection,"expert_ids":[i["expert"] for i in selected],"shape_expert_out_in":list(bank.shape),"centered_expert_pairwise_cosine":similarity.tolist(),"centered_expert_norms":norms.tolist(),"rank_cases":cases,"activation_source":"seeded Gaussian probes; not model-captured hidden states","routing_source":"seeded random top-k indices and normalized weights","warning":"Weight-space and synthetic routed-probe analysis only; not task-quality validation or a fused kernel benchmark."}
 
 def main():
