@@ -33,6 +33,7 @@ module matrixflow_cpu8 #(
     wire [2:0] ra = instruction[8:6];
     wire [2:0] rb = instruction[5:3];
     wire [3:0] memory_address = instruction[3:0];
+    wire is_store = opcode == OP_STORE;
     wire [7:0] read_a, read_b;
     wire [2:0] read_address_a = is_store ? rd : ra;
     wire [7:0] alu_result;
@@ -44,7 +45,6 @@ module matrixflow_cpu8 #(
     wire is_alu = (opcode >= OP_ADD) && (opcode <= OP_OR);
     wire is_ldi = opcode == OP_LDI;
     wire is_load = opcode == OP_LOAD;
-    wire is_store = opcode == OP_STORE;
     wire branch_taken = (opcode == OP_JMP) || ((opcode == OP_JZ) && zero_flag);
     wire [7:0] write_data = is_ldi ? instruction[7:0] :
                             is_load ? memory_read_data : alu_result;
