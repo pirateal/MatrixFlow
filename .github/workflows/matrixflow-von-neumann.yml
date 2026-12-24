@@ -86,6 +86,8 @@ jobs:
             von_neumann/rtl/matrixflow_regfile8x8.v \
             von_neumann/rtl/conventional_program_counter8.v \
             von_neumann/rtl/matrixflow_program_counter8.v \
+            von_neumann/rtl/conventional_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_data_ram16x8.v \
             von_neumann/rtl/matrixflow_cpu8.v \
             von_neumann/rtl/tb_matrixflow_cpu8.v
           vvp /tmp/mf_cpu8_tb
