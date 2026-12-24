@@ -1,6 +1,7 @@
 `timescale 1ns/1ps
 module tb_von_neumann_cpu_bus_controller_fetch_fusion #(
-  parameter FETCH_ADDRESS_LAYOUT = 0
+  parameter FETCH_ADDRESS_LAYOUT = 0,
+  parameter ARBITER_ADDRESS_LAYOUT = 0
 );
   reg clk=0;
   always #5 clk=~clk;
@@ -46,7 +47,9 @@ module tb_von_neumann_cpu_bus_controller_fetch_fusion #(
   assign execute_halt = instruction_valid && (opcode==4'hF);
 
   von_neumann_cpu_bus_controller #(
-    .PIPELINED_FETCH(1), .FETCH_ADDRESS_LAYOUT(FETCH_ADDRESS_LAYOUT)
+    .PIPELINED_FETCH(1),
+    .FETCH_ADDRESS_LAYOUT(FETCH_ADDRESS_LAYOUT),
+    .ARBITER_ADDRESS_LAYOUT(ARBITER_ADDRESS_LAYOUT)
   ) dut(
     .clk(clk),.reset(reset),.pc(pc),.instruction(instruction),
     .instruction_valid(instruction_valid),.halted(halted),
