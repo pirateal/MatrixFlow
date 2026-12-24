@@ -11,15 +11,35 @@ from six_axis_braid import SixAxisCPWeights
 KEY_RE = re.compile(r"(?:^|\.)layers\.(\d+)\.block_sparse_moe\.experts\.(\d+)\.(w1|w2|w3)\.weight$")
 
 def balanced_three_factors(n: int) -> tuple[int,int,int]:
-    if n < 1: raise ValueError("dimension must be positive")
-    factors=[1,1,1]; remaining=n; p=2
-    while p*p <= remaining:
-        while remaining % p == 0:
-            i=min(range(3),key=lambda j:factors[j]); factors[i]*=p; remaining//=p
-        p+=1
-    if remaining>1:
-        i=min(range(3),key=lambda j:factors[j]); factors[i]*=remaining
-    return tuple(sorted(factors,reverse=True))
+    """Choose a 3-axis factorization that maximizes the smallest axis.
+
+    The previous greedy prime assignment could produce an unnecessarily short
+    axis (for example 384 -> 12 x 8 x 4), artificially capping CP rank. Search
+    divisor triples and prefer the most balanced valid geometry.
+    """
+    if n < 1:
+        raise ValueError("dimension must be positive")
+    best = None
+    best_key = None
+    limit_a = int(round(n ** (1.0 / 3.0))) + 2
+    for a in range(1, limit_a + 1):
+        if n % a:
+            continue
+        remainder = n // a
+        for b in range(a, int(remainder ** 0.5) + 1):
+            if remainder % b:
+                continue
+            c = remainder // b
+            if c < b:
+                continue
+            # Maximize the smallest axis, then minimize the largest axis.
+            key = (a, -c, -b)
+            if best_key is None or key > best_key:
+                best_key = key
+                best = (c, b, a)
+    if best is None:
+        return (n, 1, 1)
+    return best
 
 def matrix_to_six_axis(weight):
     if weight.ndim!=2: raise ValueError("expert projection must be a 2D matrix")
