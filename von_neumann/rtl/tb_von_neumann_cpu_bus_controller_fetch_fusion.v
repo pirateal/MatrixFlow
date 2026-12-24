@@ -1,5 +1,7 @@
 `timescale 1ns/1ps
-module tb_von_neumann_cpu_bus_controller_fetch_fusion;
+module tb_von_neumann_cpu_bus_controller_fetch_fusion #(
+  parameter FETCH_ADDRESS_LAYOUT = 0
+);
   reg clk=0;
   always #5 clk=~clk;
   reg reset=1;
@@ -43,7 +45,9 @@ module tb_von_neumann_cpu_bus_controller_fetch_fusion;
   assign execute_branch_target = instruction[7:0];
   assign execute_halt = instruction_valid && (opcode==4'hF);
 
-  von_neumann_cpu_bus_controller #(.PIPELINED_FETCH(1)) dut(
+  von_neumann_cpu_bus_controller #(
+    .PIPELINED_FETCH(1), .FETCH_ADDRESS_LAYOUT(FETCH_ADDRESS_LAYOUT)
+  ) dut(
     .clk(clk),.reset(reset),.pc(pc),.instruction(instruction),
     .instruction_valid(instruction_valid),.halted(halted),
     .execute_done(execute_done),.execute_branch(execute_branch),
