@@ -165,3 +165,11 @@ jobs:
           for changed in 1 8 64 256; do
             ./fp4_persistent_sparse_delta_4d --tiles 12 --iterations 8 --changed-tiles "$changed" --repeats 5
           done
+      - name: Compile and validate streaming background delta
+        run: python experiments/computational_architecture/test_fp4_streaming_background_delta_4d.py
+      - name: Benchmark streaming background delta
+        run: |
+          c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_streaming_background_delta_4d.cpp -o fp4_streaming_background_delta_4d
+          for changed in 1 8 64 256; do
+            ./fp4_streaming_background_delta_4d --tiles 12 --iterations 8 --changed-tiles "$changed" --repeats 5
+          done
