@@ -39,3 +39,9 @@ jobs:
         run: python experiments/computational_architecture/test_shared_latent_cpu.py
       - name: Benchmark shared-latent CPU projection across batch sizes
         run: python experiments/computational_architecture/run_shared_latent_cpu_sweep.py
+      - name: Compile and validate packed FP4 logic kernel
+        run: python experiments/computational_architecture/test_fp4_logic_kernel.py
+      - name: Benchmark packed FP4 logic on CPU
+        run: |
+          c++ -O3 -std=c++17 experiments/computational_architecture/fp4_logic_kernel.cpp -o fp4_logic_kernel
+          ./fp4_logic_kernel --nodes 1048576 --repeats 7
