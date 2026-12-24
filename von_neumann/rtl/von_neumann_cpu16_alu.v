@@ -20,7 +20,7 @@ module von_neumann_cpu16_alu #(
                 (opcode == 4'h4) ? (operand_a & operand_b) :
                 (opcode == 4'h5) ? (operand_a | operand_b) : 16'h0000;
             assign carry_out = (opcode == 4'h2) && add_result[16];
-        end else begin : matrixflow_4x4_lattice
+        end else if (ALU_LAYOUT == 1) begin : matrixflow_4x4_lattice
             wire [15:0] p = operand_a ^ operand_b;
             wire [15:0] g = operand_a & operand_b;
             wire [3:0] group_p;
