@@ -76,3 +76,8 @@ This is one single-request channel, not four parallel memory ports: bank selecti
 
 
 The CPU can optionally use the four-bank memory bus with register-indirect LOADR/STORER operations to address all 64 bytes. See [CPU8.md](CPU8.md) and [banked CPU testbench](rtl/tb_matrixflow_cpu8_banked.v).
+
+
+## Shared von Neumann memory
+
+The shared 256 x 16-bit memory exposes one request channel for instruction fetch and data accesses. Both use the same address and data path; instruction-fetch writes are blocked. See [SHARED_MEMORY.md](SHARED_MEMORY.md), [RTL](rtl/von_neumann_shared_memory256x16.v), and [testbench](rtl/tb_von_neumann_shared_memory256x16.v). This is the shared-memory block only; multi-cycle CPU sequencing is the next integration step.
