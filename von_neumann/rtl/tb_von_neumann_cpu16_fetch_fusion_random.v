@@ -68,6 +68,7 @@ module tb_von_neumann_cpu16_fetch_fusion_random #(
     );
     von_neumann_cpu16 #(
         .RF_LAYOUT(1), .ALU_LAYOUT(4), .PIPELINED_FETCH(1),
+        .FETCH_ADDRESS_LAYOUT(1),
         .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)
     ) cpu_fused_hybrid_plane (
         .clk(clk), .reset(reset), .debug_pc(pc_h1), .debug_halted(h_h1),
