@@ -69,7 +69,7 @@ static bool run_case47(int side,int iterations,int repeats) {
     }
 
     const std::vector<P4> expected=
-        run_bits_optimized_anf(packed_state,packed_input,side,iterations,masks);
+        run_bits_optimized_anf_formula(packed_state,packed_input,side,iterations,masks);
     const std::vector<P4> table_output=
         run_bits_optimized_anf_coeff_table(packed_state,packed_input,side,iterations,masks);
     if(table_output!=expected) {
@@ -86,7 +86,7 @@ static bool run_case47(int side,int iterations,int repeats) {
 
     auto formula=[&]() {
         return timed47([&](){
-            return run_bits_optimized_anf(packed_state,packed_input,side,iterations,masks);
+            return run_bits_optimized_anf_formula(packed_state,packed_input,side,iterations,masks);
         },expected,"formula coefficients");
     };
     auto precomputed=[&]() {
