@@ -10,7 +10,6 @@ import argparse, json, statistics, time
 from pathlib import Path
 import numpy as np
 import torch
-from safetensors import safe_open
 from analyze_real_moe_checkpoint import discover_expert_keys
 
 def relative_error(reference: torch.Tensor, candidate: torch.Tensor) -> float:
@@ -53,6 +52,7 @@ def run(args):
     entries = discover_expert_keys(args.checkpoint)
     selected = sorted([e for e in entries if e["layer"] == args.layer and e["projection"] == args.projection], key=lambda e:e["expert"])[:args.max_experts]
     if len(selected) < 2: raise RuntimeError("expert-axis analysis requires at least two experts")
+    from safetensors import safe_open
     with safe_open(args.checkpoint, framework="np") as handle:
         arrays = [np.asarray(handle.get_tensor(item["key"]), dtype=np.float32) for item in selected]
     if len({a.shape for a in arrays}) != 1: raise ValueError("expert projection shapes differ")
