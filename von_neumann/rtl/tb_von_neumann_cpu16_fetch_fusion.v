@@ -37,7 +37,8 @@ module tb_von_neumann_cpu16_fetch_fusion;
         .debug_registers(r_fused1), .debug_zero_flag(z_fused1)
     );
     von_neumann_cpu16 #(
-        .RF_LAYOUT(0), .ALU_LAYOUT(4), .PIPELINED_FETCH(1)
+        .RF_LAYOUT(0), .ALU_LAYOUT(4), .PIPELINED_FETCH(1),
+        .ARBITER_ADDRESS_LAYOUT(1)
     ) cpu_fused_hybrid (
         .clk(clk), .reset(reset), .debug_pc(pc_hybrid0), .debug_halted(h_hybrid0),
         .debug_registers(r_hybrid0), .debug_zero_flag(z_hybrid0)
