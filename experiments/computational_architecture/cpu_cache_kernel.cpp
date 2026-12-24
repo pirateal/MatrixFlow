@@ -165,7 +165,8 @@ int main(int argc, char** argv) {
             avx_ms=measure(blocked_avx2,a,b,out,n,tile,reps);
         }
         const double ref_ms=measure(reference,a,b,check,n,0,reps);
-        if (!first) std::cout<<","; first=false;
+        if (!first) std::cout<<",";
+        first=false;
         std::cout<<"{\"tile\":"<<tile<<",\"scalar_blocked_error\":"<<scalar_err
                  <<",\"avx2_blocked_error\":"<<avx_err<<",\"reference_ms\":"<<ref_ms
                  <<",\"scalar_blocked_ms\":"<<scalar_ms<<",\"avx2_blocked_ms\":"<<avx_ms
