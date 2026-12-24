@@ -34,10 +34,15 @@ class ExperimentResult:
     measured_speedup: float
 
 
-def dense_bank(a: np.ndarray, b: np.ndarray, x: np.ndarray) -> np.ndarray:
-    """Materialize each W[h] and apply it to x; reference path."""
-    weights = np.einsum("hor,ri->hoi", a, b)
+def dense_apply(weights: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """Apply an already materialized dense bank of maps."""
     return np.einsum("hoi,bi->hbo", weights, x)
+
+
+def dense_bank(a: np.ndarray, b: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """Build the exact dense bank, then apply it; correctness reference."""
+    weights = np.einsum("hor,ri->hoi", a, b)
+    return dense_apply(weights, x)
 
 
 def shared_bank(a: np.ndarray, b: np.ndarray, x: np.ndarray) -> np.ndarray:
@@ -65,19 +70,20 @@ def run_experiment(
     b = rng.standard_normal((rank, inputs), dtype=np.float32)
     x = rng.standard_normal((batch, inputs), dtype=np.float32)
 
-    expected = dense_bank(a, b, x)
+    dense_weights = np.einsum("hor,ri->hoi", a, b)
+    expected = dense_apply(dense_weights, x)
     actual = shared_bank(a, b, x)
     error = float(np.max(np.abs(expected - actual)))
 
     for _ in range(3):
-        dense_bank(a, b, x)
+        dense_apply(dense_weights, x)
         shared_bank(a, b, x)
 
     dense_times: list[float] = []
     shared_times: list[float] = []
     for _ in range(repeats):
         t0 = time.perf_counter()
-        dense_bank(a, b, x)
+        dense_apply(dense_weights, x)
         dense_times.append((time.perf_counter() - t0) * 1000.0)
 
         t0 = time.perf_counter()
