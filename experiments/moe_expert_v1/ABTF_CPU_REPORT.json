@@ -1,0 +1,47 @@
+{
+  "experiment": "Axis-Braided Tucker Feedback (ABTF) v0.1",
+  "backend": "NumPy CPU",
+  "shape": [
+    16,
+    16,
+    8,
+    8
+  ],
+  "ranks": [
+    4,
+    4,
+    4,
+    4
+  ],
+  "batch": 8,
+  "dense_weight_bytes": 65536,
+  "lattice_weight_bytes": 1792,
+  "storage_fraction": 0.02734375,
+  "weight_relative_l2_error": 0.05858883261680603,
+  "random_full_rank_control_relative_l2_error": 0.9855940937995911,
+  "output_relative_l2_error": 0.07397975027561188,
+  "dense_median_ms": 0.03333099999736078,
+  "lattice_median_ms": 0.10899400000141668,
+  "timings": {
+    "dense_ms": [
+      0.11793699999884666,
+      0.037987000006012295,
+      0.03552399999762201,
+      0.03333099999736078,
+      0.03256899999826146,
+      0.03147700000027953,
+      0.030605999995714228
+    ],
+    "lattice_ms": [
+      0.2574170000002596,
+      0.12560900000124775,
+      0.11703599999890457,
+      0.10897399999976187,
+      0.10899400000141668,
+      0.10254400000064834,
+      0.10172300000022005
+    ]
+  },
+  "feedback_max_abs_after_20_steps": 0.9999990463256836,
+  "caveat": "Synthetic structured tensor; NumPy CPU reference; timings are host-specific and no speedup is claimed. Random full-rank control exposes when low-rank structure is absent."
+}
