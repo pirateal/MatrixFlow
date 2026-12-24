@@ -16,6 +16,23 @@ module tb_von_neumann_cpu16_fetch_fusion_random #(
     integer fused_cycles = 0;
     integer global_cycles = 0;
     integer i;
+
+    // The CPU-specific arbiter fast path is valid only while these request
+    // channels remain mutually exclusive. Check every variant every cycle.
+    always @(posedge clk) begin
+        if (!reset) begin
+            if (cpu_baseline.controller.fetch_valid && cpu_baseline.controller.arbiter_data_valid)
+                $fatal(1, "cpu_baseline issued simultaneous fetch/data requests");
+            if (cpu_fused_native.controller.fetch_valid && cpu_fused_native.controller.arbiter_data_valid)
+                $fatal(1, "cpu_fused_native issued simultaneous fetch/data requests");
+            if (cpu_fused_plane.controller.fetch_valid && cpu_fused_plane.controller.arbiter_data_valid)
+                $fatal(1, "cpu_fused_plane issued simultaneous fetch/data requests");
+            if (cpu_fused_hybrid.controller.fetch_valid && cpu_fused_hybrid.controller.arbiter_data_valid)
+                $fatal(1, "cpu_fused_hybrid issued simultaneous fetch/data requests");
+            if (cpu_fused_hybrid_plane.controller.fetch_valid && cpu_fused_hybrid_plane.controller.arbiter_data_valid)
+                $fatal(1, "cpu_fused_hybrid_plane issued simultaneous fetch/data requests");
+        end
+    end
     reg [31:0] rng;
     reg [3:0] op;
     reg [2:0] rd, ra, rb;
