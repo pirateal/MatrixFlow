@@ -6,6 +6,7 @@ on:
       - mf-von-neumann-architecture
     paths:
       - "von_neumann/**"
+      - "experiments/von_neumann/**"
       - ".github/workflows/matrixflow-von-neumann.yml"
   workflow_dispatch:
 
@@ -21,6 +22,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Run portable adder topology equivalence tests
+        run: python experiments/von_neumann/adder_topology_benchmark.py --random-cases 10000 --seed 20261224
       - name: Compile reference
         run: python -m compileall -q von_neumann/reference
       - name: Run golden-model tests
