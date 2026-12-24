@@ -81,3 +81,9 @@ jobs:
         run: |
           c++ -O3 -std=c++17 experiments/computational_architecture/fp4_global_4d_mesh.cpp -o fp4_global_4d
           ./fp4_global_4d --tiles 12 --iterations 8 --repeats 7
+      - name: Compile and validate weighted heterogeneous 4D FP4 mesh
+        run: python experiments/computational_architecture/test_fp4_weighted_4d_mesh.py
+      - name: Benchmark weighted heterogeneous 4D FP4 mesh
+        run: |
+          c++ -O3 -std=c++17 experiments/computational_architecture/fp4_weighted_4d_mesh.cpp -o fp4_weighted_4d
+          ./fp4_weighted_4d --tiles 12 --iterations 8 --repeats 7
