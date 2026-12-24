@@ -25,3 +25,5 @@ Fifth pass: test an expert-axis decomposition, W[e] = mean(W) + sum_r A[e,r] B[r
 Re-trigger after wiring the expert-axis analyzer into the checkpoint workflow. Commit message: `[real-checkpoint] run expert-axis sweep`.
 
 Sixth pass: include synthetic exact-recovery tests for the expert-axis factorization and rerun the real-checkpoint rank sweep against the final analyzer/test revision.
+
+Final expert-axis pass: rank sweep capped at E-1 because centering removes one degree of freedom; synthetic tests verify exact low-rank recovery and rank bounds.
