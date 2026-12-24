@@ -120,3 +120,14 @@ A component is ready to integrate only when:
 ## Immediate next action
 
 Run the existing adder implementations through one shared test and synthesis harness, then publish the four-topology comparison. Use that result to select the carry network for the ALU before expanding the register file and control path.
+
+
+## Adder harness: first CPU validation pass
+
+A dependency-free harness now lives at `experiments/von_neumann/adder_topology_benchmark.py`, with its captured output in `experiments/von_neumann/adder_topology_results.json`.
+
+The harness compares ripple carry, 4-bit block CLA, Brent–Kung prefix, Kogge–Stone prefix, and a hierarchical 4-bit MatrixFlow generate/propagate lattice. It checks both sum and carry-out against an independent integer reference at 8, 16, 32, and 64 bits. The 8-bit case exhaustively tests all operand pairs and both carry-in values; wider widths use 10,000 seeded random cases plus directed edge cases. All 20 width/topology combinations passed.
+
+**Important interpretation:** this is functional validation and a Python execution-time baseline only. Python timings do not measure combinational depth, gate delay, power, or physical wiring. The first run also exposed a correctness weakness in older OR/XOR ALU scripts: their carry expression computes per-bit generate/propagate terms but does not implement the complete inter-bit carry chain. Those scripts should not be treated as validated multi-bit adders until corrected and tested against this harness.
+
+Next, translate the five topologies into a common synthesizable RTL interface and run Yosys with identical constraints. Report generic cell counts and logic depth separately from any later FPGA/ASIC technology mapping. Then integrate the best verified carry network into the ALU and begin the register-file/program-counter path.
