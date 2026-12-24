@@ -245,3 +245,10 @@ jobs:
               done
             done
           done
+
+      - name: Compile and validate Pass34 portable CPU cache benchmark
+        run: python experiments/computational_architecture/test_fp4_cpu_cache_benchmark.py
+      - name: Benchmark Pass34 CPU cache working-set sweep
+        run: |
+          c++ -O3 -std=c++17 -march=native experiments/computational_architecture/fp4_cpu_cache_benchmark.cpp -o fp4_cpu_cache_benchmark
+          ./fp4_cpu_cache_benchmark --rounds 24 --repeats 7
