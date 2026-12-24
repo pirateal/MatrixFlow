@@ -75,7 +75,7 @@ module matrixflow_cpu8 #(
         conventional_regfile8x8 rf(
           .clk(clk), .reset(reset), .write_enable(write_enable),
           .write_address(write_address), .write_data(write_data),
-          .read_address_a(ra), .read_address_b(rb),
+          .read_address_a(read_address_a), .read_address_b(rb),
           .read_data_a(read_a), .read_data_b(read_b));
         conventional_program_counter8 pc_unit(
           .clk(clk), .reset(reset), .load(pc_load), .enable(pc_enable),
