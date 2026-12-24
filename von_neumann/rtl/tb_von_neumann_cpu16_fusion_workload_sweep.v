@@ -7,8 +7,8 @@ module von_neumann_cpu16_fusion_workload_case #(
 ) (
     input wire clk,
     output reg done,
-    output integer baseline_cycles,
-    output integer fused_cycles
+    output reg [31:0] baseline_cycles,
+    output reg [31:0] fused_cycles
 );
     reg reset = 1'b1;
     wire [7:0] pc_base, pc_f0, pc_f1, pc_h0, pc_h1;
@@ -200,9 +200,9 @@ module tb_von_neumann_cpu16_fusion_workload_sweep;
     reg clk = 1'b0;
     always #5 clk = ~clk;
     wire done_compute, done_branch, done_memory;
-    wire integer compute_base, compute_fused;
-    wire integer branch_base, branch_fused;
-    wire integer memory_base, memory_fused;
+    wire [31:0] compute_base, compute_fused;
+    wire [31:0] branch_base, branch_fused;
+    wire [31:0] memory_base, memory_fused;
 
     von_neumann_cpu16_fusion_workload_case #(.WORKLOAD(0)) compute_case (
         .clk(clk), .done(done_compute),
