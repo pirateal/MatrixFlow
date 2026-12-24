@@ -98,7 +98,7 @@ int main(int argc,char**argv) {
         auto a=Clock::now();
         auto sparse=evolve_sparse27(changed_input,background,sources,side,iterations);
         auto b=Clock::now();
-        auto adaptive=evolve_adaptive29(changed_input,background,sources,side,iterations,threshold);
+        auto adaptive=evolve_adaptive29(changed_input,background,sources,side,iterations,threshold,min_remaining);
         auto c=Clock::now();
         State23 sparse_out=materialize25(background.back(),sparse);
         State23 adaptive_out=output29(adaptive,background.back());
