@@ -37,3 +37,5 @@ Ninth pass: install the small Safetensors dependency in the lightweight CPU test
 Tenth pass: clamp the rank sweep to E−1 for smaller user-selected expert subsets, so the CLI remains valid when --max-experts is below eight.
 
 Eleventh pass: capture actual TinyMoE layer-0 MoE input activations and the model's own top-2 router choices/weights from a real Transformers forward pass. Evaluate expert-axis ranks on the captured trace for w1 and w3, while retaining clearly labeled synthetic probes for w2 until expert-specific gated intermediate activations are captured.
+
+Thirteenth pass: capture prompt IDs, hold out prompts 8–11 from the activation-conditioned evaluation, and replace the gather-heavy dense timing baseline with grouped per-expert GEMMs that mirror sparse MoE dispatch. Validate grouped baseline equivalence against the batched reference.
