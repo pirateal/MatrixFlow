@@ -17,7 +17,7 @@ At the end, apply the final sparse deviations to the final background frame. The
 
 ## Memory accounting
 
-The common background history is reduced from (T+1) complete frames to two working frames. The implementation reports:
+The common background history is reduced from (T+1) complete frames to two working frames. The bytes actually avoided are `(T+1-2) * frame_bytes`; the full trajectory size and retained two-frame size are reported separately. The implementation reports:
 - one-frame and two-frame background payload;
 - trajectory payload avoided by streaming;
 - input buffer payload;
@@ -42,3 +42,21 @@ for changed in 1 8 64 256; do
   ./fp4_streaming_background_delta_4d --tiles 12 --iterations 8 --changed-tiles "$changed" --repeats 5
 done
 ```
+
+
+## Pass 26 GitHub Actions result
+
+Run: https://github.com/actions/runs/51563147584
+
+The full workflow completed successfully. All 27 repository tests passed, including exact streamed-vs-full comparisons for the Pass 26 test cases. The 12×12×12×12 benchmark (20,736 tiles, 1,327,104 nodes, eight iterations, five repeats) reported:
+
+| Changed input tiles | Peak deviation tiles | Full recompute (ms) | Streaming sparse (ms) | Exact |
+|---:|---:|---:|---:|:---:|
+| 1 | 365 | 573.307 | 585.483 | yes |
+| 8 | 2,613 | 572.452 | 660.191 | yes |
+| 64 | 12,149 | 572.724 | 909.556 | yes |
+| 256 | 20,733 | 578.292 | 1,129.775 | yes |
+
+For this eight-iteration run, one background frame is 1,327,104 bytes. The full nine-frame trajectory is 11,943,936 bytes; the two resident frames are 2,654,208 bytes; the actual trajectory storage avoided is therefore **9,289,728 bytes**. Two input buffers add another 2,654,208 bytes. These are payload figures, not total process peak memory; sparse metadata, candidate storage, allocator overhead, and temporary allocations are not included.
+
+The streaming implementation is slower in these measurements because it still computes the full common background and additionally performs sparse deviation propagation. Pass 26 validates a bounded two-frame background-history design and exactness, not a runtime win. The next optimisation should target sparse candidate/index overhead and should retain a full-recompute fallback when deviations become dense.
