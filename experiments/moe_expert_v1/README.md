@@ -534,7 +534,7 @@ The latest CPU CI results and measured synthetic tournament table are recorded i
 ## Adaptive Region Execution CPU prototype
 
 The first executable ARE slice compares dense FP32, genuinely nibble-packed
-symmetric row-wise INT4, and randomized truncated-SVD factor candidates for an individual
+groupwise symmetric INT4, and randomized truncated-SVD factor candidates for an individual
 neural-network region. Selection enforces held-out output-error and storage
 budgets, then chooses the fastest eligible candidate from repeated CPU
 measurements. The dense path is the exact reference and safe fallback.
@@ -550,6 +550,8 @@ packed representation's resident bytes and separately reports the decode
 temporary; its latency is not a native INT4-kernel result. The tournament tests
 batch-1 decode and larger prefill batch profiles independently, because the
 best representation/kernel may differ with reuse and dispatch overhead.
+
+The current INT4 candidate now unpacks to temporary signed-int8 lanes and performs groupwise scaled accumulation without materializing a full FP32 weight matrix. This is still a portable NumPy reference, not a native packed-nibble SIMD instruction path; its timing must be re-measured in CI.
 
 This is an initial candidate tournament, not yet a full graph compiler. Its
 seeded synthetic tests validate selector constraints and low-rank recovery.
