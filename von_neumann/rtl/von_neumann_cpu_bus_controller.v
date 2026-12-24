@@ -55,7 +55,7 @@ module von_neumann_cpu_bus_controller #(
     assign data_ready = arbiter_data_ready;
     assign data_read_data = memory_read_data;
 
-    von_neumann_memory_arbiter arbiter (
+    von_neumann_memory_arbiter #(.EXCLUSIVE_REQUESTS(1)) arbiter (
         .clk(clk), .reset(reset),
         .fetch_valid(fetch_valid), .fetch_address(fetch_address),
         .fetch_ready(fetch_ready), .fetch_read_data(fetch_read_data),
