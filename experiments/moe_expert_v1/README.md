@@ -369,3 +369,33 @@ projection (gate, up or down), preferably from representative prompt and
 sequence traffic. The included fixture is only a selector-mechanism test; it
 is not a real OLMoE checkpoint evaluation. This is an offline residual-plan
 decision, separate from per-token feature-cell selection and event scheduling.
+
+
+## New research: Axis-Braided Tucker Feedback (ABTF)
+
+ABTF adds a four-axis projection path with explicit cross-axis nonlinear interaction:
+
+`W[out_cell, in_cell, out_local, in_local]`
+
+The CPU reference fits a four-mode HOSVD/Tucker representation, contracts both
+input axes into a compact latent plane, mixes the core, and expands across the
+two output axes. A bounded multiplicative braid couples coarse summaries of
+the input-cell and local-feature axes into the fine output lattice. An optional
+relaxed recurrent state provides local feedback.
+
+This is a research candidate, not a replacement for MCLP or the unified fabric.
+The first benchmark deliberately includes both a structured tensor and a
+random full-rank control so low-rank compression cannot be mistaken for a
+universal property.
+
+Run:
+
+    python -m unittest -v test_axis_braided_lattice.py
+    python benchmark_axis_braided_lattice.py --shape 16,16,8,8 --rank 4 --batch 8 --output abtf_cpu_report.json
+
+See ABTF_CPU_REPORT.md and ABTF_CPU_REPORT.json for the measured CPU results,
+limitations and next validation gates. The initial synthetic case stores 2.734%
+of dense FP32 weights with 5.86% weight error and 7.40% projection error, but
+the factorized NumPy projection is slower than dense NumPy and the same rank
+fails on a random full-rank control. No speedup or real-model quality claim is
+made.
