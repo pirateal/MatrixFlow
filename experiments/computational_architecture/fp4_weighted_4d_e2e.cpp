@@ -5,7 +5,6 @@
 
 static uint64_t sink_value=0;
 static uint64_t checksum_scalar(const std::vector<Grid>&v){uint64_t s=0;for(const auto&g:v)for(uint8_t x:g)s=(s*1315423911u)^x;return s;}
-static uint64_t checksum_bits(const std::vector<P4>&v){uint64_t s=0;for(const auto&p:v)for(U64 x:p)s=(s*1315423911u)^x;return s;}
 int main(int argc,char**argv){
  int side=12,iters=8,reps=7;bool smoke=false;
  for(int i=1;i<argc;++i){std::string x=argv[i];if(x=="--smoke")smoke=true;else if(x=="--tiles"&&i+1<argc)side=std::atoi(argv[++i]);else if(x=="--iterations"&&i+1<argc)iters=std::atoi(argv[++i]);else if(x=="--repeats"&&i+1<argc)reps=std::atoi(argv[++i]);}
@@ -13,8 +12,8 @@ int main(int argc,char**argv){
  const int count=side*side*side*side;std::vector<Grid>gs(count),is(count);uint32_t seed=0x4d463432u;
  for(int q=0;q<count;++q)for(int i=0;i<64;++i){seed=seed*1664525u+1013904223u;gs[q][i]=(seed>>24)&15;seed=seed*1664525u+1013904223u;is[q][i]=(seed>>24)&15;}
  init_mul();Masks masks;
- auto scalar=[&](){auto out=run_scalar(gs,is,side,iters);sink_value^=checksum_scalar(out);};
- auto bitsliced=[&](){std::vector<P4>p(count),input(count);for(int q=0;q<count;++q){p[q]=enc(gs[q]);input[q]=enc(is[q]);}auto out=run_bits(p,input,side,iters,masks);std::vector<Grid>decoded(count);for(int q=0;q<count;++q)decoded[q]=dec(out[q]);sink_value^=checksum_scalar(decoded);};
+ auto scalar=[&](){auto out=run_scalar(gs,is,side,iters);sink_value+=checksum_scalar(out);};
+ auto bitsliced=[&](){std::vector<P4>p(count),input(count);for(int q=0;q<count;++q){p[q]=enc(gs[q]);input[q]=enc(is[q]);}auto out=run_bits(p,input,side,iters,masks);std::vector<Grid>decoded(count);for(int q=0;q<count;++q)decoded[q]=dec(out[q]);sink_value+=checksum_scalar(decoded);};
  auto expected=run_scalar(gs,is,side,iters);
  std::vector<P4>p(count),input(count);for(int q=0;q<count;++q){p[q]=enc(gs[q]);input[q]=enc(is[q]);}
  auto result=run_bits(p,input,side,iters,masks);std::vector<Grid>decoded(count);for(int q=0;q<count;++q)decoded[q]=dec(result[q]);
