@@ -4,6 +4,9 @@
 #undef main
 #include <immintrin.h>
 
+static uint64_t sink_value=0;
+static uint64_t checksum_scalar(const std::vector<Grid>&v){uint64_t s=0;for(const auto&g:v)for(uint8_t x:g)s=(s*1315423911u)^x;return s;}
+
 static inline __m256i gf16_mul_const_avx2(__m256i x,int coefficient){
  const __m256i zero=_mm256_setzero_si256(),one=_mm256_set1_epi8(1),three=_mm256_set1_epi8(3),mask15=_mm256_set1_epi8(15);
  __m256i out=zero;
