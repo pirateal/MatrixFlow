@@ -9,6 +9,10 @@ on:
     branches: [mf-computational-architecture]
     paths:
       - "experiments/computational_architecture/**"
+      - "!experiments/computational_architecture/**/*.md"
+      - "!experiments/computational_architecture/*.md"
+      - "!experiments/computational_architecture/**/*.bat"
+      - "!experiments/computational_architecture/*.bat"
       - ".github/workflows/matrixflow-computational-architecture.yml"
   workflow_dispatch:
 
