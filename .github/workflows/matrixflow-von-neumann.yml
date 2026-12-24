@@ -118,6 +118,7 @@ jobs:
           yosys -p "read_verilog von_neumann/rtl/conventional_regfile8x8.v; hierarchy -top conventional_regfile8x8; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/conventional_data_ram16x8.v; hierarchy -top conventional_data_ram16x8; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/matrixflow_data_ram16x8.v; hierarchy -top matrixflow_data_ram16x8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/matrixflow_data_ram16x8_decoded.v; hierarchy -top matrixflow_data_ram16x8_decoded; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/matrixflow_regfile8x8.v; hierarchy -top matrixflow_regfile8x8; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/conventional_program_counter8.v; hierarchy -top conventional_program_counter8; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/matrixflow_program_counter8.v; hierarchy -top matrixflow_program_counter8; proc; flatten; opt; stat"
