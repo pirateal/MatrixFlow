@@ -7,10 +7,10 @@ module tb_von_neumann_cpu16_self_modifying_code #(
     always #5 clk = ~clk;
     reg reset = 1'b1;
 
-    wire [7:0] pc0, pc1, pc2, pc3, pc4;
-    wire h0, h1, h2, h3, h4;
-    wire [127:0] r0, r1, r2, r3, r4;
-    wire z0, z1, z2, z3, z4;
+    wire [7:0] pc0, pc1, pc2, pc3, pc4, pc5;
+    wire h0, h1, h2, h3, h4, h5;
+    wire [127:0] r0, r1, r2, r3, r4, r5;
+    wire z0, z1, z2, z3, z4, z5;
     integer cycles = 0;
     integer baseline_cycles = 0;
     integer fused_cycles = 0;
@@ -54,6 +54,14 @@ module tb_von_neumann_cpu16_self_modifying_code #(
         .debug_registers(r4), .debug_zero_flag(z4)
     );
 
+    von_neumann_cpu16 #(
+        .RF_LAYOUT(2), .ALU_LAYOUT(4), .PIPELINED_FETCH(1),
+        .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)
+    ) cpu_fused_hybrid_onehot_rf (
+        .clk(clk), .reset(reset), .debug_pc(pc5), .debug_halted(h5),
+        .debug_registers(r5), .debug_zero_flag(z5)
+    );
+
     initial begin
         for (i = 0; i < 256; i = i + 1) begin
             cpu_baseline.memory.mem[i] = 16'h0000;
@@ -61,6 +69,7 @@ module tb_von_neumann_cpu16_self_modifying_code #(
             cpu_fused_plane.memory.mem[i] = 16'h0000;
             cpu_fused_hybrid.memory.mem[i] = 16'h0000;
             cpu_fused_hybrid_plane.memory.mem[i] = 16'h0000;
+            cpu_fused_hybrid_onehot_rf.memory.mem[i] = 16'h0000;
         end
 
         // R1=0x80, then five doublings produce 0x1000 (LDI R0,00).
@@ -92,14 +101,15 @@ module tb_von_neumann_cpu16_self_modifying_code #(
             cpu_fused_plane.memory.mem[i] = cpu_baseline.memory.mem[i];
             cpu_fused_hybrid.memory.mem[i] = cpu_baseline.memory.mem[i];
             cpu_fused_hybrid_plane.memory.mem[i] = cpu_baseline.memory.mem[i];
+            cpu_fused_hybrid_onehot_rf.memory.mem[i] = cpu_baseline.memory.mem[i];
         end
 
         repeat (2) @(negedge clk);
         reset = 1'b0;
 
-        while ((!h0 || !h1 || !h2 || !h3 || !h4) && cycles < 500) begin
+        while ((!h0 || !h1 || !h2 || !h3 || !h4 || !h5) && cycles < 500) begin
             if (!h0) baseline_cycles = baseline_cycles + 1;
-            if (!h1 || !h2 || !h3 || !h4) fused_cycles = fused_cycles + 1;
+            if (!h1 || !h2 || !h3 || !h4 || !h5) fused_cycles = fused_cycles + 1;
 
             @(posedge clk);
             #1;
@@ -107,21 +117,22 @@ module tb_von_neumann_cpu16_self_modifying_code #(
 
             if (pc1 !== pc2 || h1 !== h2 || r1 !== r2 || z1 !== z2 ||
                 pc1 !== pc3 || h1 !== h3 || r1 !== r3 || z1 !== z3 ||
-                pc1 !== pc4 || h1 !== h4 || r1 !== r4 || z1 !== z4)
+                pc1 !== pc4 || h1 !== h4 || r1 !== r4 || z1 !== z4 ||
+                pc1 !== pc5 || h1 !== h5 || r1 !== r5 || z1 !== z5)
                 $fatal(1, "self-modifying fused CPU variants diverged at cycle %0d",cycles);
         end
 
-        if (!h0 || !h1 || !h2 || !h3 || !h4)
+        if (!h0 || !h1 || !h2 || !h3 || !h4 || !h5)
             $fatal(1, "self-modifying program failed to halt");
-        if (pc0 !== 8'd1 || pc1 !== pc0)
+        if (pc0 !== 8'd1 || pc1 !== pc0 || pc5 !== pc0)
             $fatal(1, "self-modifying program final PC incorrect: %0d/%0d",pc0,pc1);
         if (r0[31:16] !== 16'h1000 ||
             r0[47:32] !== 16'h0001 ||
             r0[63:48] !== 16'hF000)
             $fatal(1, "self-modifying program register results incorrect: %h",r0);
-        if (r0 !== r1 || r0 !== r2 || r0 !== r3 || r0 !== r4)
+        if (r0 !== r1 || r0 !== r2 || r0 !== r3 || r0 !== r4 || r0 !== r5)
             $fatal(1, "baseline and fused self-modifying register states differ");
-        if (z0 !== 1'b1 || z0 !== z1 || z0 !== z2 || z0 !== z3 || z0 !== z4)
+        if (z0 !== 1'b1 || z0 !== z1 || z0 !== z2 || z0 !== z3 || z0 !== z4 || z0 !== z5)
             $fatal(1, "self-modifying program zero flag incorrect");
         if (cpu_baseline.memory.mem[8'h00] !== 16'h1000 ||
             cpu_baseline.memory.mem[8'h01] !== 16'hF000)
@@ -133,14 +144,17 @@ module tb_von_neumann_cpu16_self_modifying_code #(
             cpu_fused_hybrid.memory.mem[8'h00] !== 16'h1000 ||
             cpu_fused_hybrid.memory.mem[8'h01] !== 16'hF000 ||
             cpu_fused_hybrid_plane.memory.mem[8'h00] !== 16'h1000 ||
-            cpu_fused_hybrid_plane.memory.mem[8'h01] !== 16'hF000)
+            cpu_fused_hybrid_plane.memory.mem[8'h01] !== 16'hF000 ||
+            cpu_fused_hybrid_onehot_rf.memory.mem[8'h00] !== 16'h1000 ||
+            cpu_fused_hybrid_onehot_rf.memory.mem[8'h01] !== 16'hF000)
             $fatal(1, "fused CPU variants did not fetch modified unified-memory words");
 
         for (i = 0; i < 256; i = i + 1) begin
             if (cpu_baseline.memory.mem[i] !== cpu_fused_native.memory.mem[i] ||
                 cpu_baseline.memory.mem[i] !== cpu_fused_plane.memory.mem[i] ||
                 cpu_baseline.memory.mem[i] !== cpu_fused_hybrid.memory.mem[i] ||
-                cpu_baseline.memory.mem[i] !== cpu_fused_hybrid_plane.memory.mem[i])
+                cpu_baseline.memory.mem[i] !== cpu_fused_hybrid_plane.memory.mem[i] ||
+                cpu_baseline.memory.mem[i] !== cpu_fused_hybrid_onehot_rf.memory.mem[i])
                 $fatal(1, "self-modifying memory mismatch at %02x",i);
         end
 
