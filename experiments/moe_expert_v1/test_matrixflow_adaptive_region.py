@@ -42,6 +42,16 @@ class AdaptiveRegionTests(unittest.TestCase):
         self.assertEqual(report["selection_status"], "no_candidate_meets_contract")
         self.assertIsNone(report["selected"])
 
+    def test_packed_int4_handles_odd_matrix_element_count(self):
+        w = self.rng.normal(size=(7, 5)).astype(np.float32)
+        x = self.rng.normal(size=(3, 5)).astype(np.float32)
+        report = evaluate_region(
+            RegionDescriptor("odd_int4", w.shape, error_budget=10.0),
+            w, x, svd_ranks=(2,), warmup=0, repeats=1)
+        int4 = next(c for c in report["candidates"] if c["name"] == "int4_rowwise")
+        self.assertEqual(int4["storage_bytes"], (w.size + 1) // 2 + 7 * 4)
+        self.assertEqual(int4["details"]["decode_temporary_bytes"], w.size * 4)
+
     def test_descriptor_rejects_invalid_shape(self):
         with self.assertRaises(ValueError):
             RegionDescriptor("bad", (0, 4)).validate()
