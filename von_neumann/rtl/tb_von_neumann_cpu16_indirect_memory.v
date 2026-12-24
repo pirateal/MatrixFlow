@@ -112,6 +112,8 @@ module tb_von_neumann_cpu16_indirect_memory #(
             $fatal(1, "LOADR register results incorrect: %h", r0);
         if (r0 !== r1 || r0 !== r2 || r0 !== r3 || r0 !== r4)
             $fatal(1, "baseline and fused indirect register results differ");
+        if (z0 !== 1'b0)
+            $fatal(1, "final LOADR should clear zero flag for nonzero data");
         if (z0 !== z1 || z0 !== z2 || z0 !== z3 || z0 !== z4)
             $fatal(1, "baseline and fused indirect zero flags differ");
         if (cpu_baseline.memory.mem[8'h90] !== 16'h005A ||
