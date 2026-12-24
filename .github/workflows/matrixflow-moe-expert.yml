@@ -70,6 +70,7 @@ jobs:
           python -m py_compile experiments/moe_expert_v1/analyze_real_moe_mclp.py
           python -m py_compile experiments/moe_expert_v1/analyze_real_moe_shared_experts.py
           python -m py_compile experiments/moe_expert_v1/analyze_real_moe_expert_axis.py
+          python -m py_compile experiments/moe_expert_v1/test_real_moe_expert_axis.py
           python -m py_compile experiments/moe_expert_v1/matrixflow_moe_sparse_residual.py
           python -m py_compile experiments/moe_expert_v1/test_calibrated_sparse_residual.py
           python -m py_compile experiments/moe_expert_v1/benchmark_calibrated_sparse_residual.py
@@ -112,6 +113,7 @@ jobs:
           python -m unittest -v test_clockless_hyperlattice.py
           python -m unittest -v test_multiscale_feedback_lattice.py
           python -m unittest -v test_matrixflow_unified_fabric.py
+          python -m unittest -v test_real_moe_expert_axis.py
       - name: Run CPU expert smoke test
         run: |
           python experiments/moe_expert_v1/run_olmoe_expert.py --smoke --device cpu --iterations 2
