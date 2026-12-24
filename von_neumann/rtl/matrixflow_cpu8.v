@@ -1,9 +1,8 @@
-// Minimal single-cycle 8-bit stored-program CPU.
-// LAYOUT=0 selects conventional register-file/PC storage.
-// LAYOUT=1 selects MatrixFlow bit-plane register-file/PC storage.
-// Instruction ROM is external and addressed by pc.
+// Minimal 8-bit stored-program CPU with optional MatrixFlow state and data-memory layouts.
+// Instruction ROM remains external and is addressed by pc.
 module matrixflow_cpu8 #(
-    parameter LAYOUT = 1
+    parameter LAYOUT = 1,
+    parameter MEM_LAYOUT = 0
 ) (
     input wire clk,
     input wire reset,
@@ -13,7 +12,10 @@ module matrixflow_cpu8 #(
     output reg zero_flag,
     output wire debug_write_enable,
     output wire [2:0] debug_write_address,
-    output wire [7:0] debug_write_data
+    output wire [7:0] debug_write_data,
+    output wire debug_mem_write_enable,
+    output wire [3:0] debug_mem_address,
+    output wire [7:0] debug_mem_write_data
 );
     localparam OP_LDI = 4'h1;
     localparam OP_ADD = 4'h2;
@@ -22,30 +24,41 @@ module matrixflow_cpu8 #(
     localparam OP_OR  = 4'h5;
     localparam OP_JMP = 4'h6;
     localparam OP_JZ  = 4'h7;
+    localparam OP_LOAD= 4'h8;
+    localparam OP_STORE=4'h9;
     localparam OP_HALT= 4'hF;
 
     wire [3:0] opcode = instruction[15:12];
     wire [2:0] rd = instruction[11:9];
     wire [2:0] ra = instruction[8:6];
     wire [2:0] rb = instruction[5:3];
+    wire [3:0] memory_address = instruction[3:0];
     wire [7:0] read_a, read_b;
     wire [7:0] alu_result;
+    wire [7:0] memory_read_data;
     wire alu_zero, alu_negative, alu_carry, alu_overflow;
     wire [1:0] alu_op = (opcode == OP_ADD) ? 2'b00 :
                         (opcode == OP_XOR) ? 2'b01 :
                         (opcode == OP_AND) ? 2'b10 : 2'b11;
     wire is_alu = (opcode >= OP_ADD) && (opcode <= OP_OR);
     wire is_ldi = opcode == OP_LDI;
+    wire is_load = opcode == OP_LOAD;
+    wire is_store = opcode == OP_STORE;
     wire branch_taken = (opcode == OP_JMP) || ((opcode == OP_JZ) && zero_flag);
-    wire [7:0] write_data = is_ldi ? instruction[7:0] : alu_result;
-    wire write_enable = !reset && !halted && (is_ldi || is_alu);
+    wire [7:0] write_data = is_ldi ? instruction[7:0] :
+                            is_load ? memory_read_data : alu_result;
+    wire write_enable = !reset && !halted && (is_ldi || is_alu || is_load);
     wire [2:0] write_address = rd;
     wire pc_load = !reset && !halted && branch_taken;
     wire pc_enable = !reset && !halted && !branch_taken && (opcode != OP_HALT);
+    wire memory_write_enable = !reset && !halted && is_store;
 
     assign debug_write_enable = write_enable;
     assign debug_write_address = write_address;
     assign debug_write_data = write_data;
+    assign debug_mem_write_enable = memory_write_enable;
+    assign debug_mem_address = memory_address;
+    assign debug_mem_write_data = read_a;
 
     generate
       if (LAYOUT != 0) begin : g_matrixflow_state
@@ -67,6 +80,17 @@ module matrixflow_cpu8 #(
           .clk(clk), .reset(reset), .load(pc_load), .enable(pc_enable),
           .load_value(instruction[7:0]), .pc(pc));
       end
+      if (MEM_LAYOUT != 0) begin : g_matrixflow_memory
+        matrixflow_data_ram16x8 data_memory(
+          .clk(clk), .write_enable(memory_write_enable),
+          .address(memory_address), .write_data(read_a),
+          .read_data(memory_read_data));
+      end else begin : g_conventional_memory
+        conventional_data_ram16x8 data_memory(
+          .clk(clk), .write_enable(memory_write_enable),
+          .address(memory_address), .write_data(read_a),
+          .read_data(memory_read_data));
+      end
     endgenerate
 
     matrixflow_alu8 alu(
@@ -83,6 +107,8 @@ module matrixflow_cpu8 #(
           zero_flag <= (instruction[7:0] == 8'h00);
         else if (is_alu)
           zero_flag <= (alu_result == 8'h00);
+        else if (is_load)
+          zero_flag <= (memory_read_data == 8'h00);
         if (opcode == OP_HALT)
           halted <= 1'b1;
       end
