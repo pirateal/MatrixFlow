@@ -31,3 +31,5 @@ Final expert-axis pass: rank sweep capped at E-1 because centering removes one d
 Seventh pass: include a direct factorized routed projection path (shared mean projection plus rank-weighted expert variation projections), rather than benchmarking only a reconstructed dense matrix. Validate it against the reconstructed reference before real checkpoint measurements.
 
 Eighth pass: move the optional Safetensors import into the checkpoint execution path so the numerical factorization unit tests run in the minimal CPU environment without downloading checkpoint dependencies.
+
+Ninth pass: install the small Safetensors dependency in the lightweight CPU test job because the checkpoint key-discovery module imports it; then run all factorization and direct-projection unit tests.
