@@ -131,3 +131,9 @@ jobs:
         run: |
           c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_precomputed_4d_schedule.cpp -o fp4_precomputed_4d_schedule
           ./fp4_precomputed_4d_schedule --tiles 12 --iterations 8 --repeats 9
+      - name: Compile and validate compact 16-bit 4D connection schedule
+        run: python experiments/computational_architecture/test_fp4_compact_4d_schedule.py
+      - name: Benchmark compact 16-bit 4D connection schedule
+        run: |
+          c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_compact_4d_schedule.cpp -o fp4_compact_4d_schedule
+          ./fp4_compact_4d_schedule --tiles 12 --iterations 8 --repeats 9
