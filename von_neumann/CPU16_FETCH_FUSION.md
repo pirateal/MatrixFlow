@@ -189,3 +189,27 @@ PASS: LOADR/STORER indirect addressing; memory_wait=3 baseline=109 fused=101 cyc
 ```
 
 The eight-cycle saving corresponds to the eight register-only LDI instructions. The eight LOADR/STORER requests still use the only memory port, so their latency is not overlapped with instruction fetch.
+
+## Self-modifying unified-memory program — run #290
+
+The CPU now has a directed self-modifying-code test. The program constructs the instruction words `0x1000` (LDI R0,0) and `0xF000` (HALT) using its own ADD operations, writes them through STORER over two instruction words that have already executed, and then jumps back to execute the updated code. This checks that a later instruction fetch observes a prior data write to the same unified memory.
+
+GitHub Actions run [#290](https://github.com/pirateal/MatrixFlow/actions/runs/51596866275) passed with the baseline controller and all four fused variants:
+
+| Memory wait | Baseline cycles | Fused cycles | Cycles saved |
+|---:|---:|---:|---:|
+| 0 | 42 | 24 | 18 |
+| 1 | 65 | 47 | 18 |
+| 3 | 111 | 93 | 18 |
+
+All five CPU versions checked the final PC, halt state, registers, zero flag, modified instruction words and every word in the 256-word memory. The same values were observed at all three wait settings.
+
+Exact RTL log:
+
+```text
+PASS: unified-memory self-modifying code; memory_wait=0 baseline=42 fused=24 cycles
+PASS: unified-memory self-modifying code; memory_wait=1 baseline=65 fused=47 cycles
+PASS: unified-memory self-modifying code; memory_wait=3 baseline=111 fused=93 cycles
+```
+
+The fixed 18-cycle difference corresponds to the 18 register-only instructions in the program whose successor fetch is overlapped. The two STORER operations continue to occupy the shared port. This is a functional single-port stored-program test; it does not include an instruction cache or cache-coherence behavior.
