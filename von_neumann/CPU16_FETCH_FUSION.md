@@ -331,3 +331,39 @@ A separate **no-`execute_done`-gate experiment** was also evaluated in run [#347
 Removing the gate saves some mapped area, but increases the estimated delay substantially (nested: 366.68 to 463.44 ps; one-hot: 365.79 to 376.72 ps). The active controller has therefore restored `execute_done` gating. The early-fetch variant is not promoted.
 
 The default CPU parameter remains `FETCH_ADDRESS_LAYOUT=0`. Both fetch-address layouts remain available for controlled comparison. The current validated CPU controller also retains the execute-completion gate so a future multi-cycle non-memory instruction cannot launch a successor fetch before it has completed.
+
+
+## Independent fetch-address and arbiter-address selection matrix — run #360
+
+The shared-port arbiter now exposes an optional `ADDRESS_LAYOUT=1` mode. It replaces the final fetch/data address mux with a masked-OR selection, but only when `EXCLUSIVE_REQUESTS=1`; the general round-robin arbiter retains its priority mux. The integrated CPU exposes this as `ARBITER_ADDRESS_LAYOUT`.
+
+Together with the existing `FETCH_ADDRESS_LAYOUT`, this creates two independently selectable address stages. The controller-level benchmark maps both layouts × fusion off/on, repeats every combination twice, and checks both request types under memory back-pressure.
+
+GitHub Actions run [#360](https://github.com/pirateal/MatrixFlow/actions/runs/51610000032) passed the full RTL and CPU-reference jobs. All eight controller mappings repeated exactly, all four controller back-pressure combinations passed, and the full CPU suite passed, including nested CALL/RET, stack underflow/overflow, mixed branch workloads, the random 40-instruction program, indirect memory, self-modifying unified memory and all three configured memory-wait settings.
+
+Measured results:
+
+| Fetch address layout | Arbiter address layout | Fusion | Mapped area | ABC delay |
+|---|---|---:|---:|---:|
+| Nested mux (0) | Priority mux (0) | Off | 277.704 | 304.02 ps |
+| Nested mux (0) | Priority mux (0) | On | **282.758** | **359.37 ps** |
+| Nested mux (0) | Masked OR (1) | Off | **251.902** | **271.63 ps** |
+| Nested mux (0) | Masked OR (1) | On | 291.270 | 368.82 ps |
+| One-hot (1) | Priority mux (0) | Off | 275.842 | 302.42 ps |
+| One-hot (1) | Priority mux (0) | On | 290.206 | 413.76 ps |
+| One-hot (1) | Masked OR (1) | Off | 271.320 | **265.63 ps** |
+| One-hot (1) | Masked OR (1) | On | 294.196 | 470.31 ps |
+
+For the fusion-off controller, the masked-OR arbiter is an interesting optimization: with nested fetch selection, area falls from 277.704 to 251.902 (−9.29%) and estimated delay from 304.02 to 271.63 ps (−10.65%). Combining both one-hot stages gives the lowest fusion-off delay (265.63 ps) and still smaller area than the nested/nested reference.
+
+For fusion-on, the result reverses. The nested/nested implementation is the smallest and fastest of the four (282.758 area units, 359.37 ps). Changing only the arbiter to masked OR increases area to 291.270 and delay to 368.82 ps. Enabling both one-hot stages increases the estimates further to 294.196 and 470.31 ps. Therefore the masked-OR arbiter is not promoted as the default for the fused CPU.
+
+The active CPU defaults remain `FETCH_ADDRESS_LAYOUT=0` and `ARBITER_ADDRESS_LAYOUT=0`. Both alternatives remain available for synthesis experiments. The general round-robin arbiter is unchanged and still uses the ordinary mux.
+
+These are isolated controller/arbiter Nangate45 mappings with the pinned library and common IO constraints, not a routed full-CPU PPA result. No placement, routing, extracted parasitics, signoff STA or power numbers are included. The exact same-run repeated values support the internal ranking, but the small controller testbench results should not be generalized directly to silicon.
+
+## Negative result: removing execute-completion gating — run #347
+
+The controller was also tested without `execute_done` in the fused successor-fetch request. The full functional suite passed, but the mapped delay became substantially worse. With nested fetch selection, the fusion-on controller measured 282.492 area units and 463.44 ps versus the completion-gated result of 282.758 and 359.37 ps in the newer matrix. The one-hot fetch configuration without completion gating measured 288.876 and 376.72 ps.
+
+The no-gate candidate saves only a small amount of area and loses significant timing. The completion-gated implementation has been restored; `execute_done` remains in the request condition so a future multi-cycle non-memory instruction cannot issue a successor fetch before retirement.
