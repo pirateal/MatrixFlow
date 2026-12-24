@@ -128,6 +128,61 @@ static std::vector<P4> run_bits_optimized_anf(const std::vector<P4>& src,
  }
  return current;
 }
+// Pass46: shared-subexpression ANF S-box with fewer XOR operations.
+// Pass44's 10 non-linear monomials are retained; five XOR intermediates are shared.
+static inline P4 sbox_anf_shared(const P4& x) {
+ const U64 x01=x[0]&x[1],x02=x[0]&x[2],x12=x[1]&x[2];
+ const U64 x03=x[0]&x[3],x13=x[1]&x[3],x23=x[2]&x[3];
+ const U64 x012=x01&x[2],x013=x01&x[3],x023=x02&x[3],x123=x12&x[3];
+ const U64 z0=x[2]^x[3];
+ const U64 z1=(~U64(0))^x03;
+ const U64 z2=x[1]^x123;
+ const U64 z3=z0^z1;
+ const U64 z4=x02^x12;
+ return {
+  x13^x23^z2^z3,
+  x[0]^x012^z0^z2^z4,
+  x01^x013^x13^x[3]^z4,
+  x01^x02^x023^z3
+ };
+}
+
+static std::vector<P4> run_bits_optimized_anf_shared(const std::vector<P4>& src,
+                                                     const std::vector<P4>& in,
+                                                     int side, int iterations,
+                                                     const Masks& masks) {
+ auto current=src;
+ std::vector<P4> next(src.size());
+ const int stride_a=side*side*side,stride_b=side*side,stride_c=side;
+ const int wrap_a=(side-1)*stride_a,wrap_b=(side-1)*stride_b;
+ const int wrap_c=(side-1)*stride_c,wrap_d=side-1;
+ for(int step=0;step<iterations;++step){
+  int tile=0;
+  for(int a=0;a<side;++a)for(int b=0;b<side;++b)for(int c=0;c<side;++c)for(int d=0;d<side;++d,++tile){
+   const int nb[8]={
+    tile+(a==0?wrap_a:-stride_a),tile+(a+1==side?-wrap_a:stride_a),
+    tile+(b==0?wrap_b:-stride_b),tile+(b+1==side?-wrap_b:stride_b),
+    tile+(c==0?wrap_c:-stride_c),tile+(c+1==side?-wrap_c:stride_c),
+    tile+(d==0?wrap_d:-1),tile+(d+1==side?-wrap_d:1)
+   };
+   P4 value=pxor(current[tile],in[tile]);
+   for(int dir=0;dir<8;++dir){
+    const int axis=dir/2,extent=EXT[axis],stride=STR[axis];
+    P4 term{};
+    for(int bit=0;bit<4;++bit){
+     const U64 shifted=(dir&1)
+      ?plus_axis(current[tile][bit],current[nb[dir]][bit],masks.first[axis],stride,extent)
+      :minus_axis(current[tile][bit],current[nb[dir]][bit],masks.last[axis],stride,extent);
+     term[bit]=shifted;
+    }
+    value=pxor(value,mul_const(term,coefficient(a,b,c,d,dir)));
+   }
+   next[tile]=sbox_anf_shared(value);
+  }
+  current.swap(next);
+ }
+ return current;
+}
 static std::vector<Grid> run_scalar(const std::vector<Grid>&src,const std::vector<Grid>&in,int side,int it){
  auto q=src;const int dims[4]={2*side,2*side,4*side,4*side};const auto&lut=table();
  for(int t=0;t<it;++t){std::vector<Grid>next(q.size());
