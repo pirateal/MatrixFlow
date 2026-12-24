@@ -1,0 +1,26 @@
+{
+  "experiment": "Multi-profile activation calibration under distribution shift",
+  "shape": [8,8,6,6,4,4],
+  "rank": 2,
+  "block_shape": [4,4],
+  "residual_budget": 0.2,
+  "calibration_batches": {"single_profile": 96, "multi_profile": 192},
+  "relative_projection_errors": {
+    "matched_A": {
+      "single_profile_activation": 0.03771136328577995,
+      "multi_profile_activation": 0.04521709308028221,
+      "weight_magnitude": 0.0502806082367897
+    },
+    "reversed_B": {
+      "single_profile_activation": 0.06839744746685028,
+      "multi_profile_activation": 0.041306618601083755,
+      "weight_magnitude": 0.0425676591694355
+    },
+    "uniform": {
+      "single_profile_activation": 0.0715293139219284,
+      "multi_profile_activation": 0.05600808933377266,
+      "weight_magnitude": 0.052137959748506546
+    }
+  },
+  "notes": "Synthetic CP background plus sparse residuals. Multi-profile calibration concatenates two opposing channel-energy profiles. Held-out evaluation uses matched, reversed and uniform profiles. Distribution-specific synthetic result, not a pretrained-model claim."
+}
