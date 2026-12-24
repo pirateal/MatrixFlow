@@ -1,4 +1,4 @@
-timescale 1ns/1ps
+`timescale 1ns/1ps
 module tb_program_counter8;
  reg clk=0, reset=0, load=0, enable=0; reg [7:0] load_value=0;
  wire [7:0] pc_ref, pc_mf; integer cycle; reg [31:0] seed;
