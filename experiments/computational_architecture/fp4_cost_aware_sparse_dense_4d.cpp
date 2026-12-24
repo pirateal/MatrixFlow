@@ -127,13 +127,14 @@ int main(int argc,char**argv) {
         switch_iteration=adaptive.switch_iteration;peak=adaptive.peak_deviations;
         work=adaptive.evaluated_tile_iterations;switched=adaptive.dense;
     }
+    double dense_calibration_ms=0.0; for(double v:dense_step_ms)dense_calibration_ms+=v; dense_calibration_ms/=iterations;
     std::cout<<std::fixed<<std::setprecision(6)
       <<"{\"experiment\":\"pass30_cost_aware_sparse_dense_4d\",\"tiles_per_axis\":"<<side
       <<",\"tiles\":"<<n<<",\"nodes\":"<<n*64<<",\"iterations\":"<<iterations
       <<",\"changed_input_tiles\":"<<changed_tiles<<",\"margin_percent\":"<<margin_percent
       <<",\"repeats\":"<<repeats<<",\"switched_to_dense\":"<<(switched?"true":"false")
       <<",\"switch_iteration\":"<<switch_iteration<<",\"peak_deviation_tiles\":"<<peak
-      <<",\"evaluated_tile_iterations\":"<<work/repeats<<",\"predicted_sparse_future_ms\":"<<check.predicted_sparse_ms<<",\"predicted_dense_future_ms\":"<<check.predicted_dense_ms<<",\"dense_step_calibration_ms\":"<<std::accumulate(dense_step_ms.begin(),dense_step_ms.end(),0.0)/iterations<<",\"conversion_calibration_ms\":"<<conversion_ms
+      <<",\"evaluated_tile_iterations\":"<<work/repeats<<",\"predicted_sparse_future_ms\":"<<check.predicted_sparse_ms<<",\"predicted_dense_future_ms\":"<<check.predicted_dense_ms<<",\"dense_step_calibration_ms\":"<<dense_calibration_ms<<",\"conversion_calibration_ms\":"<<conversion_ms
       <<",\"pass27_sparse_ms\":"<<median25(sparse_ms)
       <<",\"pass30_cost_aware_ms\":"<<median25(adaptive_ms)
       <<",\"pass27_over_pass30\":"<<median25(sparse_ms)/median25(adaptive_ms)
