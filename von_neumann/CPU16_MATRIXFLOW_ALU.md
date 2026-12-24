@@ -208,3 +208,33 @@ Both candidates use the same parameterized partitioned-adder module. Within each
 The expanded testbench instantiates seven carry networks crossed with both selectors (14 implementations total). It retains directed carry-boundary tests, unsupported opcodes, each individual bit position, and 50,000 deterministic randomized vectors per test run. The Nangate45 workflow maps all 14 combinations using the pinned Liberty file and identical Yosys/ABC settings. Results will be recorded only after the workflow completes successfully.
 
 The production CPU ALU remains unchanged; these two candidates are isolated in the experimental comparison module. As with the earlier sweeps, Liberty area sums are synthesis mapping results, not routed area, timing signoff, power, or silicon measurements.
+
+
+## Seven-network comparison: 2-bit and 8-bit partition lanes
+
+GitHub Actions run [#226](https://github.com/pirateal/MatrixFlow/actions/runs/51585030107) passed on commit `08b6b9f8a67ff364cfc737e279f382c44d0c0b76`. Both the RTL simulation and CPU-reference jobs completed successfully. The RTL job passed the complete 14-instance comparison (seven carry networks × two selectors), including directed arithmetic and opcode cases, individual bit-position checks, and 50,000 deterministic randomized vectors. The full integration suite also passed: both register-file tests, four-bank memory, shared instruction/data bus, round-robin arbitration, fetch/execute sequencing, unified-memory CPU integration, and generic synthesis.
+
+The two new topologies are:
+
+- **Layout 5 — 8 groups × 2 bits:** eight short two-bit lanes, each exporting group propagate/generate. The present implementation uses a serial carry recurrence between the eight group summaries and a local recurrence inside each lane.
+- **Layout 6 — 2 groups × 8 bits:** two wider eight-bit lanes using the same group-summary interface and serial group carry.
+
+The measured Nangate45 cell-area sums from the same run are:
+
+| Carry network | Priority-mux area | Masked-OR area | Masked-OR change vs priority |
+|---|---:|---:|---:|
+| Native arithmetic | 171.836 | 137.256 | −20.12% |
+| MatrixFlow 4×4 grouped carry (Layout 1) | 169.442 | 144.172 | −14.91% |
+| Kogge–Stone-style prefix (Layout 2) | 167.314 | 150.024 | −10.33% |
+| Brent–Kung group-prefix (Layout 3) | 160.930 | 139.384 | −13.39% |
+| Direct 4×4 local lookahead (Layout 4) | 163.058 | 140.714 | −13.70% |
+| **8 groups × 2 bits (Layout 5)** | **156.940** | **134.596** | **−14.24%** |
+| 2 groups × 8 bits (Layout 6) | 168.644 | 150.822 | −10.57% |
+
+With the masked-OR selector, Layout 5 maps to **134.596 area units**, 1.94% below the native arithmetic reference in this run, 3.43% below the Brent–Kung option, and 6.64% below the original MatrixFlow 4×4 grouped-carry candidate. It is the smallest of the seven candidates in this sweep. The opposite 2×8 partition maps to 150.822, 9.88% above the native reference; partition width and group count clearly affect the mapped result.
+
+The 8×2 candidate is an **area lead, not yet a speed lead**. Its group carry recurrence is serial across eight lanes, so a smaller cell-area sum may come with a longer carry dependency. The next architectural experiment should retain two-bit local lanes but compute group carries with a balanced prefix tree, then compare both area and a real timing estimate. The current Layout 5 should not be described as a parallel-prefix design.
+
+**Cross-run reproducibility note:** the native arithmetic row differs from the earlier five-network run #219 (160.930/139.650 in #219 versus 171.836/137.256 in #226), while the other four shared topology rows repeat exactly. Both sweeps used the same pinned Nangate45 Liberty commit and mapping recipe, but the native baseline variation means the #226 same-run comparisons should be treated as authoritative for this table; historical native values must not be mixed across runs. A repeated-reference mapping check should be added before drawing cross-run conclusions about the native baseline.
+
+The workflow uses the pinned Nangate45 typical-corner Liberty file from OpenROAD-flow-scripts commit `6db8d4d4e61e09480e439870b1e083476d0304ad`, Yosys 0.52 and the common ABC `-D 1000` mapping target. The reported values are sums of library cell-area attributes after synthesis. The ABC target is not a measured path delay or clock period. No SDC constraints, parasitic extraction, placement, routing, signoff STA, power analysis, or silicon measurements are included. Layouts 5 and 6 remain isolated in the experimental comparison module; the production CPU ALU was not changed.
