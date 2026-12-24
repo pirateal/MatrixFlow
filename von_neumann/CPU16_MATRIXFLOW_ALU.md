@@ -41,8 +41,25 @@ The GitHub Actions workflow ran `proc; flatten; opt; techmap; opt; stat` for all
 
 The 4×4 candidate is close to the reference in generic cell count (+3 cells), but retains more intermediate wire bits (+68). The full prefix candidate uses 69 more cells than the 4×4 design and 69 more than the reference (+33.7% versus reference). This is consistent with its denser prefix network, but generic wire-bit counts are not routed wire length or capacitance.
 
-These measurements do not establish clock frequency, delay, power, energy, standard-cell area or FPGA resource use. The next meaningful comparison is to add the prefix ALU to the integrated CPU equivalence test, then compare alternative prefix topologies (especially Brent–Kung) under a common target and timing constraint.
+These measurements do not establish clock frequency, delay, power, energy, standard-cell area or FPGA resource use. The four-way ALU comparison is now included in the integrated CPU equivalence test, and Brent–Kung has been added to the measured set.
 
+
+### Four-way comparison after Brent–Kung was added
+
+GitHub Actions run [#189](https://github.com/pirateal/MatrixFlow/actions/runs/51569171019) passed on commit `ecc0a9c6f0eb5d5afbfe69e766f232e8ce4a19bc`. The testbench matched all four ALUs on directed cases and 50,000 deterministic randomized cases; the integrated CPU test also verified all eight register-file/ALU combinations against the same program.
+
+Yosys 0.52 `proc; flatten; opt; stat` results before techmap:
+
+| Layout | Description | Generic cells | Wire bits |
+|---|---|---:|---:|
+| 0 | Native arithmetic reference | 205 | 249 |
+| 1 | 4×4 grouped carry lattice | 208 | 317 |
+| 2 | Kogge–Stone-style prefix | 274 | 358 |
+| 3 | Brent–Kung group-prefix | 244 | 548 |
+
+The native reference remains smallest in this pre-techmap view. Brent–Kung uses 30 fewer cells than Kogge–Stone, but has 190 more reported wire bits. The 4×4 lattice is close to native in cell count (+3), with 68 more wire bits.
+
+The workflow also runs `techmap; opt; stat`; those lowered counts are a separate representation and should not be conflated with pre-techmap generic cells or physical area. No timing-constrained technology mapping or place-and-route has been performed yet, so these results do not identify a fastest implementation.
 
 ## Integrated CPU coverage
 
