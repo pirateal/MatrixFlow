@@ -31,26 +31,26 @@ module von_neumann_cpu_bus_controller #(
     localparam STATE_FETCH = 2'd0;
     localparam STATE_EXECUTE = 2'd1;
     localparam STATE_HALTED = 2'd2;
+    localparam STATE_PREFETCH = 2'd3;
     reg [1:0] state;
     // When enabled, use the otherwise-idle memory port during a completed
     // non-memory instruction to fetch its successor in the same execute cycle.
-    // If that fetch stalls, prefetch_pending suppresses duplicate execution.
-    // The PC itself is advanced to the outstanding fetch address, so no
-    // duplicate 8-bit prefetch-address register is required.
-    reg prefetch_pending;
+    // STATE_PREFETCH (the fourth FSM encoding) holds a stalled successor
+    // fetch. Reusing the state register avoids a separate pending flag.
     wire fused_fetch_request = (PIPELINED_FETCH != 0) &&
-        (state == STATE_EXECUTE) && !prefetch_pending &&
+        (state == STATE_EXECUTE) &&
         execute_done && !data_valid && !execute_halt;
-    wire fetch_valid = (state == STATE_FETCH) || prefetch_pending || fused_fetch_request;
+    wire fetch_valid = (state == STATE_FETCH) ||
+        (state == STATE_PREFETCH) || fused_fetch_request;
     wire [7:0] fetch_address =
-        ((state == STATE_FETCH) || prefetch_pending) ? pc :
+        ((state == STATE_FETCH) || (state == STATE_PREFETCH)) ? pc :
         (execute_branch ? execute_branch_target : (pc + 8'd1));
     wire fetch_ready;
     wire [15:0] fetch_read_data;
-    wire arbiter_data_valid = (state == STATE_EXECUTE) && !prefetch_pending && data_valid;
+    wire arbiter_data_valid = (state == STATE_EXECUTE) && data_valid;
     wire arbiter_data_ready;
 
-    assign instruction_valid = (state == STATE_EXECUTE) && !prefetch_pending;
+    assign instruction_valid = (state == STATE_EXECUTE);
     assign halted = (state == STATE_HALTED);
     assign data_ready = arbiter_data_ready;
     assign data_read_data = memory_read_data;
@@ -76,7 +76,6 @@ module von_neumann_cpu_bus_controller #(
             state <= STATE_FETCH;
             pc <= 8'h00;
             instruction <= 16'h0000;
-            prefetch_pending <= 1'b0;
         end else begin
             case (state)
                 STATE_FETCH: begin
@@ -86,35 +85,33 @@ module von_neumann_cpu_bus_controller #(
                     end
                 end
                 STATE_EXECUTE: begin
-                    if (prefetch_pending) begin
-                        // The current instruction has already committed. Wait
-                        // for its held successor fetch without re-executing it.
-                        if (fetch_ready) begin
-                            instruction <= fetch_read_data;
-                            prefetch_pending <= 1'b0;
-                        end
-                    end else if (execute_halt) begin
+                    if (execute_halt) begin
                         state <= STATE_HALTED;
                     end else if (execute_done && (!data_valid || data_ready)) begin
                         if ((PIPELINED_FETCH != 0) && !data_valid) begin
+                            // Retire once and advance PC to the successor fetch.
+                            pc <= fetch_address;
                             if (fetch_ready) begin
-                                // Retire current op and capture next instruction
-                                // at this same edge: no separate FETCH state.
-                                pc <= fetch_address;
+                                // Capture successor immediately: no separate
+                                // FETCH or PREFETCH cycle is needed.
                                 instruction <= fetch_read_data;
                             end else begin
-                                // Retire once and advance PC to the outstanding
-                                // fetch address. PC then holds that address until
-                                // memory accepts the request.
-                                pc <= fetch_address;
-                                prefetch_pending <= 1'b1;
+                                // Hold the PC address in the PREFETCH state.
+                                state <= STATE_PREFETCH;
                             end
                         end else begin
-                            // LOAD/STORE still require the shared port, so their
-                            // successor fetch remains a separate memory cycle.
+                            // LOAD/STORE retain a separate successor-fetch cycle.
                             pc <= execute_branch ? execute_branch_target : (pc + 8'd1);
                             state <= STATE_FETCH;
                         end
+                    end
+                end
+                STATE_PREFETCH: begin
+                    // Current instruction has already retired. Wait for its
+                    // held successor fetch without re-executing the instruction.
+                    if (fetch_ready) begin
+                        instruction <= fetch_read_data;
+                        state <= STATE_EXECUTE;
                     end
                 end
                 STATE_HALTED: state <= STATE_HALTED;
