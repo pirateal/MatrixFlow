@@ -38,9 +38,12 @@ module von_neumann_cpu_bus_controller #(
     // non-memory instruction to fetch its successor in the same execute cycle.
     // STATE_PREFETCH (the fourth FSM encoding) holds a stalled successor
     // fetch. Reusing the state register avoids a separate pending flag.
+    // In this CPU ISA, execute_done = instruction_valid &&
+    // (!data_valid || data_ready). STATE_EXECUTE implies instruction_valid,
+    // and a fused successor fetch is issued only when !data_valid, so the
+    // execute_done term is redundant on this request path.
     wire fused_fetch_request = (PIPELINED_FETCH != 0) &&
-        (state == STATE_EXECUTE) &&
-        execute_done && !data_valid && !execute_halt;
+        (state == STATE_EXECUTE) && !data_valid && !execute_halt;
     wire fetch_valid = (state == STATE_FETCH) ||
         (state == STATE_PREFETCH) || fused_fetch_request;
     wire fetch_pc_select =
