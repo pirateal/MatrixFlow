@@ -129,3 +129,12 @@ The 16-bit execution unit now supports CALL and RET using a descending stack in 
 - [Nested CALL/RET testbench](rtl/tb_von_neumann_cpu16_call_return.v)
 
 The nested-call test checks two stack entries, both return destinations, the final stack pointer, register results and the full memory image at 0, 1 and 3 configured memory wait cycles. The stack shares the unified code/data address space; stack-bound protection is not yet implemented.
+## 16-bit memory-backed subroutine stack
+
+The 16-bit CPU supports nested CALL/RET using a descending stack in unified memory. With the default `STACK_TOP=8'hFF`, CALL pushes the zero-extended `PC+1` to the current stack word and branches; RET reads the saved word at `SP+1` and returns. Both wait for the same shared-memory handshake as LOAD/STORE.
+
+- [CALL/RET design and nested-call results](CPU16_CALL_RETURN.md)
+- [Updated 16-bit ISA](CPU16_ISA.md)
+- [Nested CALL/RET RTL test](rtl/tb_von_neumann_cpu16_call_return.v)
+
+The nested test verifies two simultaneous return entries and stack unwind at 0, 1 and 3 configured memory wait cycles. Stack overflow/underflow detection is not yet implemented.
