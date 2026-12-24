@@ -27,6 +27,20 @@ The CI benchmark uses 16,384 independent rings (1,048,576 nodes) and eight feedb
 
 State payload is 32 bytes per 64-node ring in bit-sliced form versus 64 bytes for byte-per-node state. Report speedup only alongside exact equality and the actual runner details. Encoding/decoding and any external interface overhead are excluded.
 
+## First full CPU result
+
+The GitHub Actions CPU run completed successfully with exact final-state equality for 1,048,576 nodes over eight iterations.
+
+- Scalar reference: 8.712185 ms
+- Bit-sliced recurrence: 0.680692 ms
+- Measured ratio: 12.799×
+- Bit-sliced state payload: 524,288 bytes
+- Byte-per-node state payload: 1,048,576 bytes
+
+The smoke test also passed at 4,288 nodes over five iterations (12.49× in that small run). Full workflow: https://github.com/pirateal/MatrixFlow/actions/runs/51549221691
+
+The scalar feedback baseline uses a precomputed S-box table and explicitly computes the same wraparound neighbour rule. This is a more relevant baseline than the inverse-search scalar implementation used in the first S-box microbenchmark. Still, the bit-sliced implementation and scalar reference have different loop and data-layout characteristics; an optimised byte/SIMD kernel is the next necessary comparison.
+
 ## Limits
 
 The model has a fixed local rule and fixed iteration count. It does not establish global asynchronous or clockless execution. It is a CPU reference for testing whether a MatrixFlow lattice can keep logic state packed while feedback propagates through its structure.
