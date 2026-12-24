@@ -2,7 +2,8 @@
 // Fetch and execution-unit data requests share one physical memory port.
 // The execution unit holds data_valid and its payload until data_ready.
 module von_neumann_cpu_bus_controller #(
-    parameter PIPELINED_FETCH = 0
+    parameter PIPELINED_FETCH = 0,
+    parameter FETCH_ADDRESS_LAYOUT = 0
 ) (
     input wire clk,
     input wire reset,
@@ -42,9 +43,25 @@ module von_neumann_cpu_bus_controller #(
         execute_done && !data_valid && !execute_halt;
     wire fetch_valid = (state == STATE_FETCH) ||
         (state == STATE_PREFETCH) || fused_fetch_request;
-    wire [7:0] fetch_address =
-        ((state == STATE_FETCH) || (state == STATE_PREFETCH)) ? pc :
-        (execute_branch ? execute_branch_target : (pc + 8'd1));
+    wire fetch_pc_select =
+        (state == STATE_FETCH) || (state == STATE_PREFETCH);
+    wire fetch_branch_select =
+        (state == STATE_EXECUTE) && execute_branch;
+    wire fetch_sequential_select =
+        (state == STATE_EXECUTE) && !execute_branch;
+    wire [7:0] incremented_pc = pc + 8'd1;
+    wire [7:0] fetch_address;
+    generate
+        if (FETCH_ADDRESS_LAYOUT == 0) begin : nested_fetch_address
+            assign fetch_address = fetch_pc_select ? pc :
+                (execute_branch ? execute_branch_target : incremented_pc);
+        end else begin : onehot_fetch_address
+            assign fetch_address =
+                (pc & {8{fetch_pc_select}}) |
+                (execute_branch_target & {8{fetch_branch_select}}) |
+                (incremented_pc & {8{fetch_sequential_select}});
+        end
+    endgenerate
     wire fetch_ready;
     wire [15:0] fetch_read_data;
     wire arbiter_data_valid = (state == STATE_EXECUTE) && data_valid;
