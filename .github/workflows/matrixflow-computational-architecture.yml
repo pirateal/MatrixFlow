@@ -27,3 +27,5 @@ jobs:
         run: python experiments/computational_architecture/cross_lattice_4d.py --smoke
       - name: Run nonlinear feedback smoke benchmark
         run: python experiments/computational_architecture/nonlinear_feedback_lattice.py --smoke
+      - name: Run sparse feedback smoke benchmark
+        run: python experiments/computational_architecture/sparse_feedback_lattice.py --smoke
