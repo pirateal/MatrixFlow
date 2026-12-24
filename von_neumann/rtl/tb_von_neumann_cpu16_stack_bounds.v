@@ -16,6 +16,20 @@ module tb_von_neumann_cpu16_stack_bounds #(
     integer cycles = 0;
     integer i;
 
+    // The exclusive CPU arbiter must remain safe through stack traps too.
+    always @(posedge clk) begin
+        if (!reset) begin
+            if (underflow_baseline.controller.fetch_valid && underflow_baseline.controller.arbiter_data_valid)
+                $fatal(1, "underflow_baseline issued simultaneous fetch/data requests");
+            if (underflow_matrixflow.controller.fetch_valid && underflow_matrixflow.controller.arbiter_data_valid)
+                $fatal(1, "underflow_matrixflow issued simultaneous fetch/data requests");
+            if (overflow_baseline.controller.fetch_valid && overflow_baseline.controller.arbiter_data_valid)
+                $fatal(1, "overflow_baseline issued simultaneous fetch/data requests");
+            if (overflow_matrixflow.controller.fetch_valid && overflow_matrixflow.controller.arbiter_data_valid)
+                $fatal(1, "overflow_matrixflow issued simultaneous fetch/data requests");
+        end
+    end
+
     // Empty-stack RET must trap without touching memory.
     von_neumann_cpu16 #(
         .RF_LAYOUT(0), .ALU_LAYOUT(0), .PIPELINED_FETCH(0),
