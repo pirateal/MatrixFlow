@@ -16,6 +16,23 @@ module tb_von_neumann_cpu16_indirect_memory #(
     integer fused_cycles = 0;
     integer i;
 
+    // The CPU-specific arbiter fast path is valid only while these request
+    // channels remain mutually exclusive. Check every variant every cycle.
+    always @(posedge clk) begin
+        if (!reset) begin
+            if (cpu_baseline.controller.fetch_valid && cpu_baseline.controller.arbiter_data_valid)
+                $fatal(1, "cpu_baseline issued simultaneous fetch/data requests");
+            if (cpu_fused_native.controller.fetch_valid && cpu_fused_native.controller.arbiter_data_valid)
+                $fatal(1, "cpu_fused_native issued simultaneous fetch/data requests");
+            if (cpu_fused_plane.controller.fetch_valid && cpu_fused_plane.controller.arbiter_data_valid)
+                $fatal(1, "cpu_fused_plane issued simultaneous fetch/data requests");
+            if (cpu_fused_hybrid.controller.fetch_valid && cpu_fused_hybrid.controller.arbiter_data_valid)
+                $fatal(1, "cpu_fused_hybrid issued simultaneous fetch/data requests");
+            if (cpu_fused_hybrid_plane.controller.fetch_valid && cpu_fused_hybrid_plane.controller.arbiter_data_valid)
+                $fatal(1, "cpu_fused_hybrid_plane issued simultaneous fetch/data requests");
+        end
+    end
+
     von_neumann_cpu16 #(
         .RF_LAYOUT(0), .ALU_LAYOUT(0), .PIPELINED_FETCH(0),
         .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)
