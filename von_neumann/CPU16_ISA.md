@@ -89,3 +89,17 @@ The eight-cycle difference is one fetch/execute boundary removed for each of the
 ## Current scope
 
 This is a deliberately small 16-bit CPU ISA. It currently has no multiply/divide, stack pointer, call/return, interrupts, privilege modes, exceptions, byte enables or memory-mapped I/O specification. Those should be added as separate, verified architectural features rather than inferred from the current opcodes.
+
+## Unified-memory self-modifying code — run #290
+
+A directed CPU program verifies that data writes to words previously used as instructions are visible to later instruction fetches. The program constructs two replacement instruction words using ADD operations: `0x1000` (LDI R0,0) and `0xF000` (HALT). It uses STORER to overwrite instruction words 0 and 1 after those original words have already executed, then executes JMP 0 and must fetch and execute the replacement instructions from the same unified memory.
+
+GitHub Actions run [#290](https://github.com/pirateal/MatrixFlow/actions/runs/51596866275) passed in the baseline controller and all four fused CPU layouts at each memory wait setting:
+
+| Memory wait | Baseline cycles | Fused cycles | Cycles saved |
+|---:|---:|---:|---:|
+| 0 | 42 | 24 | 18 |
+| 1 | 65 | 47 | 18 |
+| 3 | 111 | 93 | 18 |
+
+The test checks the final PC, halt state, registers, zero flag, both modified instruction words and the full 256-word memory image. This verifies the intended stored-program behavior in this RTL model: a later instruction fetch sees a data write to the same address space. There is no instruction cache in this CPU, so cache invalidation is not part of this test.
