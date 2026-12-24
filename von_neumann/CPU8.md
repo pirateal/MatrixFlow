@@ -32,3 +32,10 @@ The parameter `LAYOUT=0` selects conventional word registers and conventional PC
 The RTL test program loads 5 and 7, adds them to produce 12, XORs that result with 12 to set zero, takes a conditional branch over a deliberately incorrect LDI, writes 0x42 to R6, then halts. The testbench checks the expected writeback values, skipped write, PC/halt/flag agreement and continued halt stability.
 
 The testbench is a small integration test, not proof of a full ISA, memory hierarchy, asynchronous operation, or power advantage. The instruction ROM is currently external; the next stage is a defined memory/bus interface and a CPU-level reference simulator.
+
+
+## First integrated RTL validation
+
+GitHub Actions run 51555084852 passed both the CPU-reference and RTL-simulation jobs. The integration test reports: `PASS: both CPU layouts executed LDI/ADD/XOR/JZ/HALT program in 10 cycles`. It verified the expected R3=12 and R5=0 writebacks, skipped the R6=0xEE instruction after the zero-flag branch, wrote R6=0x42, and held the PC at the HALT instruction. Both state layouts agreed cycle by cycle.
+
+This validates this specific instruction sequence and shared control/ALU implementation. It does not yet constitute exhaustive ISA verification or a performance/energy comparison.
