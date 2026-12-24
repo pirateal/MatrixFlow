@@ -24,6 +24,20 @@ The smoke test uses 67 tiles (4,288 nodes), deliberately testing multiple tiles.
 
 The payload is 32 bytes per tile in bit-sliced form versus 64 bytes in byte-per-node form. Conversion/interface overhead is not included.
 
+### GitHub CPU result
+
+Run [51549775587](https://github.com/pirateal/MatrixFlow/actions/runs/51549775587) passed all workflow steps, including the 2D compile/exactness test and benchmark.
+
+- Topology: 8×8 torus per tile; 16,384 independent tiles.
+- Nodes: 1,048,576; iterations: 8.
+- Scalar LUT reference: 11.189314 ms.
+- Four-plane bit-sliced: 0.779034 ms.
+- Observed ratio: 14.363×.
+- State payload: 512 KiB bit-sliced versus 1 MiB byte-per-node.
+- Final state: exact match.
+
+This is a GitHub-hosted CPU result, not a measurement on a user's machine. It compares this bit-sliced kernel with a scalar byte-per-node reference; it is not yet a comparison against an optimized SIMD implementation. The 14.363× result also measures independent 8×8 torus tiles, not a single connected million-node mesh. Pass 11 will remove that topology limitation by exchanging boundary state between adjacent tiles.
+
 ## Why this is a meaningful next step
 
 The earlier feedback lattice connected each node along a one-dimensional ring. This test moves to a two-dimensional topology with four directional neighbour connections. It checks whether bit-plane rotations and masked shifts can propagate local information across a spatial lattice while retaining exact 4-bit nonlinear state.
