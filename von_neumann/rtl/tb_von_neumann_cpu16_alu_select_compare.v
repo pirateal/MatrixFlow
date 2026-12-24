@@ -38,7 +38,7 @@ module tb_von_neumann_cpu16_alu_select_compare;
           default: begin expected=0; expected_carry=0; end
         endcase
         #1;
-        for(k=0;k<8;k=k+1)
+        for(k=0;k<10;k=k+1)
           if(result[k] !== expected || carry[k] !== expected_carry)
             $fatal(1,"Mismatch instance=%0d op=%h a=%h b=%h got=%h carry=%b expected=%h carry=%b",
                    k,op,x,y,result[k],carry[k],expected,expected_carry);
