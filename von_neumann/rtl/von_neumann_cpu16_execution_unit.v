@@ -6,7 +6,8 @@
 module von_neumann_cpu16_execution_unit #(
     parameter RF_LAYOUT = 0,
     parameter ALU_LAYOUT = 0,
-    parameter STACK_TOP = 8'hFF
+    parameter STACK_TOP = 8'hFF,
+    parameter STACK_BOTTOM = 8'hE0
 ) (
     input wire clk, input wire reset,
     input wire instruction_valid, input wire [15:0] instruction,
@@ -17,11 +18,24 @@ module von_neumann_cpu16_execution_unit #(
     output wire [7:0] data_address, output wire [15:0] data_write_data,
     input wire data_ready, input wire [15:0] data_read_data,
     output wire [127:0] debug_registers, output wire debug_zero_flag,
-    output wire [7:0] debug_stack_pointer
+    output wire [7:0] debug_stack_pointer,
+    output wire debug_stack_fault
 );
     reg zero_flag;
     reg [7:0] stack_pointer;
+    reg [8:0] stack_depth;
+    reg stack_fault;
+    localparam integer STACK_CAPACITY =
+        (STACK_TOP >= STACK_BOTTOM) ? (STACK_TOP - STACK_BOTTOM + 1) : 0;
+    wire stack_call = (opcode == 4'hC);
+    wire stack_return = (opcode == 4'hD);
+    wire stack_call_valid = stack_call && (stack_depth < STACK_CAPACITY);
+    wire stack_return_valid = stack_return && (stack_depth != 0);
+    wire stack_fault_request =
+        (stack_call && !stack_call_valid) ||
+        (stack_return && !stack_return_valid);
     assign debug_stack_pointer = stack_pointer;
+    assign debug_stack_fault = stack_fault;
     wire [3:0] opcode = instruction[15:12];
     wire [2:0] rd = instruction[11:9];
     wire [2:0] ra = instruction[8:6];
@@ -48,24 +62,21 @@ module von_neumann_cpu16_execution_unit #(
         (opcode == 4'h1) ? {8'h00, instruction[7:0]} :
         ((opcode == 4'h6) || (opcode == 4'hA)) ? data_read_data : alu_result;
 
-    assign execute_done = instruction_valid &&
-        (((opcode == 4'h6) || (opcode == 4'h7) ||
-          (opcode == 4'hA) || (opcode == 4'hB) ||
-          (opcode == 4'hC) || (opcode == 4'hD)) ? data_ready : 1'b1);
+    assign execute_done = instruction_valid && (!data_valid || data_ready);
     assign execute_branch = instruction_valid &&
         ((opcode == 4'h8) || ((opcode == 4'h9) && zero_flag) ||
-         (opcode == 4'hC) || (opcode == 4'hD));
+         stack_call_valid || stack_return_valid);
     assign execute_branch_target = (opcode == 4'hD) ? data_read_data[7:0] : instruction[7:0];
-    assign execute_halt = instruction_valid && (opcode == 4'hF);
-    assign data_valid = instruction_valid && ((opcode == 4'h6) || (opcode == 4'h7) ||
-         (opcode == 4'hA) || (opcode == 4'hB) ||
-         (opcode == 4'hC) || (opcode == 4'hD));
-    assign data_write_enable = (opcode == 4'h7) || (opcode == 4'hB) || (opcode == 4'hC);
+    assign execute_halt = instruction_valid && ((opcode == 4'hF) || stack_fault_request);
+    assign data_valid = instruction_valid &&
+        ((opcode == 4'h6) || (opcode == 4'h7) || (opcode == 4'hA) || (opcode == 4'hB) ||
+         stack_call_valid || stack_return_valid);
+    assign data_write_enable = (opcode == 4'h7) || (opcode == 4'hB) || stack_call_valid;
     assign data_address =
         (opcode == 4'hA) ? operand_a[7:0] :
         (opcode == 4'hB) ? operand_b[7:0] :
         (opcode == 4'hC) ? stack_pointer :
-        (opcode == 4'hD) ? (stack_pointer + 8'd1) : instruction[7:0];
+        (stack_return) ? (stack_pointer + 8'd1) : instruction[7:0];
     assign data_write_data = (opcode == 4'hC) ?
         {8'h00, (program_counter + 8'd1)} : operand_a;
     assign debug_zero_flag = zero_flag;
@@ -81,12 +92,18 @@ module von_neumann_cpu16_execution_unit #(
     always @(posedge clk) begin
         if (reset) begin
             stack_pointer <= STACK_TOP;
-        end else if (instruction_valid && execute_done &&
-                     ((opcode == 4'hC) || (opcode == 4'hD))) begin
-            if (opcode == 4'hC)
+            stack_depth <= 9'd0;
+            stack_fault <= 1'b0;
+        end else begin
+            if (instruction_valid && stack_fault_request)
+                stack_fault <= 1'b1;
+            if (instruction_valid && execute_done && data_ready && stack_call_valid) begin
                 stack_pointer <= stack_pointer - 8'd1;
-            else
+                stack_depth <= stack_depth + 9'd1;
+            end else if (instruction_valid && execute_done && data_ready && stack_return_valid) begin
                 stack_pointer <= stack_pointer + 8'd1;
+                stack_depth <= stack_depth - 9'd1;
+            end
         end
     end
 
