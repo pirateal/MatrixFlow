@@ -266,9 +266,9 @@ jobs:
         with:
           # Avoid unrelated repository-root names containing ':' that Windows cannot materialize.
           sparse-checkout: |
-            .github/workflows
-            experiments/computational_architecture
-          sparse-checkout-cone-mode: true
+            /.github/workflows/
+            /experiments/computational_architecture/
+          sparse-checkout-cone-mode: false
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Compile Pass35 with native MSVC AVX2
         shell: cmd
