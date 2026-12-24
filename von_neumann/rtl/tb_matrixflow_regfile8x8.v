@@ -28,15 +28,16 @@ module tb_matrixflow_regfile8x8;
     endtask
 
     task check_reads;
+        integer ra, rb;
         begin
-            for (i = 0; i < 8; i = i + 1) begin
-                for (j = 0; j < 8; j = j + 1) begin
-                    read_address_a = i[2:0];
-                    read_address_b = j[2:0];
+            for (ra = 0; ra < 8; ra = ra + 1) begin
+                for (rb = 0; rb < 8; rb = rb + 1) begin
+                    read_address_a = ra[2:0];
+                    read_address_b = rb[2:0];
                     #1;
-                    if (read_data_a !== expected[i] || read_data_b !== expected[j]) begin
+                    if (read_data_a !== expected[ra] || read_data_b !== expected[rb]) begin
                         $display("FAIL read a=%0d b=%0d got=%02x,%02x expected=%02x,%02x",
-                            i, j, read_data_a, read_data_b, expected[i], expected[j]);
+                            ra, rb, read_data_a, read_data_b, expected[ra], expected[rb]);
                         $fatal(1);
                     end
                 end
