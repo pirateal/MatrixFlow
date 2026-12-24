@@ -1,24 +1,29 @@
-# 16-bit MatrixFlow 4x4 carry-lattice ALU experiment
+# 16-bit MatrixFlow ALU topology experiments
 
 ## Purpose
 
-This experiment changes the arithmetic network rather than only transposing storage. It compares a conventional 16-bit addition operator against a 4x4 grouped carry network intended as a small MatrixFlow lattice candidate.
+This experiment compares three functionally equivalent 16-bit ALU implementations. The goal is to test whether deliberately structured carry networks offer useful hardware trade-offs, not to assume that a lattice representation is inherently faster or smaller.
 
-## Candidate structure
+## Implementations
 
-For each bit position:
+- **Layout 0 — native reference:** conventional 17-bit RTL addition.
+- **Layout 1 — 4×4 grouped carry lattice:** sixteen bit positions are partitioned into four groups. Each group computes local generate and propagate terms; group carries are expanded with lookahead equations.
+- **Layout 2 — 16-bit parallel-prefix lattice:** each bit starts with P[i] = A[i] XOR B[i] and G[i] = A[i] AND B[i]. Four prefix stages combine ranges of 1, 2, 4 and 8 bits using (G_hi,P_hi) o (G_lo,P_lo) = (G_hi OR P_hi*G_lo, P_hi*P_lo). The final prefix generate terms supply carry-ins to the sum plane.
 
-- Propagate: P[i] = A[i] XOR B[i]
-- Generate: G[i] = A[i] AND B[i]
-
-Each group contains four adjacent bit positions. A local four-bit carry network computes the group's generate term and the group propagate term is the AND of its four propagate bits. Four group carry terms are then formed with explicit lookahead equations. The sum planes are reconstructed using the incoming group carry and the local bit propagate/generate terms.
-
-The group structure is 4 groups x 4 bit positions. It is not a clockless circuit; it is ordinary combinational Boolean logic with a conventional clocked CPU around it.
+The prefix candidate is Kogge-Stone-style: its abstract carry depth is logarithmic, but it creates more intermediate nodes and wiring. This is an architectural comparison, not a claim of superior physical implementation.
 
 ## Verification
 
-The testbench checks arithmetic edge cases, every individual bit position, and 50,000 deterministic randomized operations across ADD, XOR, AND and OR. Both candidate and reference are compared to an independently computed expected result and carry.
+The testbench checks directed carry boundaries, every individual bit position, and 50,000 deterministic randomized operations across ADD, XOR, AND and OR. All three designs are compared against an independently calculated expected result and carry.
 
-## What this does not establish
+## Synthesis interpretation
 
-A hand-structured carry network is not automatically faster, smaller, lower power or more suitable for an FPGA/ASIC than the synthesis tool's native adder. The workflow collects Yosys generic cell statistics for both variants. Timing and physical claims require technology mapping and timing analysis. This is a testable arithmetic-topology candidate, not evidence of computational amplification.
+The workflow runs Yosys generic statistics before and after techmap lowering. Lowered generic-cell counts are useful for a first structural comparison, but they are not standard-cell area, routed wire cost, maximum frequency, power or energy. A fair physical comparison needs a target library or FPGA device, timing constraints and placement/routing.
+
+## Hypotheses to test
+
+- The 4×4 grouping may trade extra local logic for shorter carry dependency chains.
+- The full prefix candidate may reduce logical carry depth at the cost of more nodes and wiring.
+- Neither claim is accepted until synthesis and timing measurements support it.
+
+No implementation here is clockless. The CPU remains synchronous; these ALUs are combinational datapaths between clocked state elements.
