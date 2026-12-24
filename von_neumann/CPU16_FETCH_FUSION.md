@@ -256,3 +256,42 @@ This maps only the controller and arbiter logic, not the full CPU or memory macr
 The separate pending-prefetch flag has now been removed from the CPU controller candidate. The existing 2-bit state register had one unused encoding, so the stalled successor-fetch condition is represented as `STATE_PREFETCH=2'd3`. The PC still holds the outstanding target address, and `instruction_valid` is asserted only in `STATE_EXECUTE`. A completed instruction therefore cannot be executed again while the successor fetch is pending.
 
 This revision is intended to remove a separate state flip-flop and simplify the pending-fetch control. It remains an experiment until the complete CPU, back-pressure, branch, indirect-memory and stack tests pass and the same pinned-library area/timing mapping is extracted. Fewer RTL registers alone do not establish lower mapped area or faster timing.
+
+
+## Pending-fetch FSM-state encoding — run #330
+
+The separate `prefetch_pending` register has been replaced by the controller's previously unused fourth state encoding, `STATE_PREFETCH=2'd3`. The outstanding successor address remains in the PC register. `instruction_valid` is now simply asserted in `STATE_EXECUTE`; during `STATE_PREFETCH`, the completed instruction is already retired and cannot be presented to the execution unit again.
+
+GitHub Actions run [#330](https://github.com/pirateal/MatrixFlow/actions/runs/51602242896) passed both the CPU-reference and full RTL-simulation jobs. Coverage included CALL/RET nested stack operation, stack underflow/overflow, the production ALUs, 11 carry-network alternatives, generic and Nangate45 synthesis, controller fetch/data back-pressure, the mixed instruction workloads, deterministic 40-instruction program, indirect LOADR/STORER and the complete unified-memory CPU integration. The controller stall test still confirms the target PC, request address and held instruction remain stable while the successor-fetch request is waiting.
+
+The pinned Nangate45 mapping, with the CPU-specific exclusive arbiter, repeated exactly:
+
+| Controller mode | Mapped area | ABC estimated delay |
+|---|---:|---:|
+| Fusion off | 277.704 | 304.02 ps |
+| Fusion on | 291.270 | 367.19 ps |
+| Fusion increment | +13.566 (+4.89%) | +63.17 ps (+20.78%) |
+
+Compared with the earlier PC-reuse controller using the same exclusive-arbiter option in run #321 (289.940 / 301.378 area units and 355.88 / 405.93 ps), the FSM-state implementation reduced mapped area in both modes and reduced absolute estimated delay in both modes. Within the new run, fusion-on still carries a 4.89% area premium and 20.78% delay premium. These are separate-run comparisons of two revisions, not a single-run A/B remap of both RTL implementations.
+
+The end-to-end cycle-count results remain unchanged. Run #330 passed the following benchmark output:
+
+```text
+PASS: fetch-fusion workload sweep memory_wait=0; compute 26->14, branch-taken 14->8, memory 22->20, branch-mixed 12->7 cycles
+PASS: deterministic 40-instruction mixed program; memory_wait=0 baseline=80 fused=57 cycles
+PASS: LOADR/STORER indirect addressing; memory_wait=0 baseline=34 fused=26 cycles
+PASS: fetch-fusion workload sweep memory_wait=1; compute 39->27, branch-taken 21->15, memory 41->39, branch-mixed 18->13 cycles
+PASS: deterministic 40-instruction mixed program; memory_wait=1 baseline=136 fused=113 cycles
+PASS: LOADR/STORER indirect addressing; memory_wait=1 baseline=59 fused=51 cycles
+PASS: fetch-fusion workload sweep memory_wait=3; compute 65->53, branch-taken 35->29, memory 79->77, branch-mixed 30->25 cycles
+PASS: deterministic 40-instruction mixed program; memory_wait=3 baseline=248 fused=225 cycles
+PASS: LOADR/STORER indirect addressing; memory_wait=3 baseline=109 fused=101 cycles
+```
+
+Nested CALL/RET also passed at 0/1/3 configured wait cycles (20→16, 35→31, and 65→61 cycles respectively). Underflow and overflow guards passed at all three wait settings with stack pointer and memory bounds preserved.
+
+**Interpretation:** the unused FSM state was a useful place to encode pending fetch. It removed a separate state bit and produced a smaller/faster mapped controller than the earlier PC-reuse implementation. Fetch fusion remains optional, and the current controller/arbiter mapping still exhibits a larger estimated delay than fusion-off. No physical timing or silicon speed claim is made.
+
+## Next controller timing experiment: successor-address selection
+
+The remaining mapped delay premium is being investigated in the address-selection path. The current controller selects among the held PC, branch target and incremented PC, and the shared-port arbiter then selects between the fetch and data addresses. A separate one-hot/masked address-selection layout will be compared against the existing nested mux layout under the same exclusive-request arbiter, memory-ready model, Nangate45 library and IO constraints. It will remain optional until it passes the branch/back-pressure and full-CPU tests and shows a repeatable improvement.
