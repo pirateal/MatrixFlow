@@ -16,6 +16,11 @@ module tb_von_neumann_cpu_bus_controller;
   wire [7:0] memory_address;
   wire [15:0] memory_write_data;
   wire memory_write_enable, memory_access_kind, memory_valid, memory_ready;
+  wire memory_raw_ready;
+  reg [1:0] wait_remaining=2;
+  reg [7:0] stalled_pc=0, stalled_address=0;
+  reg [15:0] stalled_write_data=0;
+  reg saw_data_stall=0;
   wire [15:0] memory_read_data;
   integer cycles=0, fetch_count=0, store_count=0, load_count=0;
   reg [15:0] load_value_0=0, load_value_1=0;
@@ -47,13 +52,28 @@ module tb_von_neumann_cpu_bus_controller;
     .memory_access_kind(memory_access_kind),.memory_valid(memory_valid),
     .memory_ready(memory_ready),.memory_read_data(memory_read_data));
 
+  // Model a two-cycle first data-memory wait. The memory array only sees
+  // accepted requests; the arbiter must hold the pending request meanwhile.
+  assign memory_ready = !(memory_valid && memory_access_kind && (wait_remaining != 0));
   von_neumann_shared_memory256x16 mem(
-    .clk(clk),.valid(memory_valid),.access_kind(memory_access_kind),
+    .clk(clk),.valid(memory_valid && memory_ready),.access_kind(memory_access_kind),
     .write_enable(memory_write_enable),.address(memory_address),
     .write_data(memory_write_data),.read_data(memory_read_data),
-    .ready(memory_ready));
+    .ready(memory_raw_ready));
 
   always @(posedge clk) begin
+    if (!reset && memory_valid && memory_access_kind && (wait_remaining != 0)) begin
+      if (!saw_data_stall) begin
+        stalled_pc=pc;
+        stalled_address=memory_address;
+        stalled_write_data=memory_write_data;
+        saw_data_stall=1;
+      end else if (pc!==stalled_pc || memory_address!==stalled_address ||
+                   memory_write_data!==stalled_write_data) begin
+        $fatal(1,"CPU or data request changed while shared memory was stalled");
+      end
+      wait_remaining=wait_remaining-1'b1;
+    end
     if (!reset && memory_valid && memory_ready) begin
       if (!memory_access_kind) begin
         if (fetch_count < 5 && memory_address !==
@@ -97,6 +117,7 @@ module tb_von_neumann_cpu_bus_controller;
     if(pc!==8'd5) $fatal(1,"branch/PC result incorrect: %0d",pc);
     if(fetch_count!=5) $fatal(1,"expected 5 instruction fetches, got %0d",fetch_count);
     if(store_count!=1) $fatal(1,"expected one data store, got %0d",store_count);
+    if(!saw_data_stall) $fatal(1,"test did not exercise a stalled data request");
     if(load_count!=2) $fatal(1,"expected two data loads, got %0d",load_count);
     if(load_value_0!==16'hBEEF || load_value_1!==16'hBEEF)
       $fatal(1,"shared-memory load values incorrect: %04x %04x",load_value_0,load_value_1);
