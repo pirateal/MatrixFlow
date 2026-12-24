@@ -420,6 +420,12 @@ jobs:
             von_neumann/rtl/tb_von_neumann_memory_arbiter.v
           vvp /tmp/mf_memory_arbiter_tb
           yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v; hierarchy -top von_neumann_memory_arbiter; proc; flatten; opt; stat"
+      - name: Verify exclusive mux and masked-OR arbiter equivalence
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_exclusive_arbiter_layouts -o /tmp/mf_exclusive_arbiter_layouts_tb \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/tb_von_neumann_exclusive_arbiter_layouts.v
+          vvp /tmp/mf_exclusive_arbiter_layouts_tb
       - name: Verify CPU fetch execute sequencing over shared memory
         run: |
           iverilog -g2012 -Wall -s tb_von_neumann_cpu_bus_controller -o /tmp/mf_vn_controller_tb \
