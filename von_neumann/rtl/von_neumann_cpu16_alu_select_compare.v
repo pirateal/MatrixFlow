@@ -238,6 +238,26 @@ module von_neumann_cpu16_alu_select_compare #(
                 ({16{select_and_or}} & g);
             end
             assign carry_out = select_add & group_carry[4];
+        end else if (ALU_LAYOUT == 8) begin : matrixflow_sparse_8x2_prefix_lattice
+            wire [15:0] sparse_sum;
+            wire sparse_carry;
+            matrixflow_sparse_partitioned16 sparse_adder (
+                .a(operand_a), .b(operand_b),
+                .sum(sparse_sum), .carry_out(sparse_carry)
+            );
+            if (SELECT_LAYOUT == 0) begin : priority_mux
+                assign result =
+                select_add ? sparse_sum :
+                select_xor ? bitwise_p :
+                select_and ? bitwise_g :
+                select_or ? (bitwise_p | bitwise_g) : 16'h0000;
+            end else begin : masked_or
+                assign result =
+                ({16{select_add}} & sparse_sum) |
+                ({16{select_xor_or}} & bitwise_p) |
+                ({16{select_and_or}} & bitwise_g);
+            end
+            assign carry_out = select_add & sparse_carry;
         end else if (ALU_LAYOUT == 7) begin : matrixflow_balanced_8x2_lattice
             wire [15:0] balanced_sum;
             wire balanced_carry;
@@ -393,5 +413,74 @@ module matrixflow_balanced_partitioned16 (
             assign lane_carry[lane+1] = g4[lane];
         end
     endgenerate
+    assign carry_out = lane_carry[8];
+endmodule
+
+
+// Experimental sparse hierarchical prefix over eight 2-bit lanes.
+// Four lane pairs form two 4-lane summaries, then an 8-lane summary.
+// A downsweep derives the intermediate lane carries with fewer prefix nodes
+// than the dense distance-1/2/4 network in matrixflow_balanced_partitioned16.
+module matrixflow_sparse_partitioned16 (
+    input wire [15:0] a,
+    input wire [15:0] b,
+    output wire [15:0] sum,
+    output wire carry_out
+);
+    wire [15:0] p = a ^ b;
+    wire [15:0] g = a & b;
+    wire [7:0] lane_p, lane_g;
+    wire [3:0] pair_p, pair_g;
+    wire [1:0] quad_p, quad_g;
+    wire [8:0] lane_carry;
+    genvar lane;
+
+    generate
+        for (lane = 0; lane < 8; lane = lane + 1) begin : lanes
+            wire carry_bit1;
+            assign lane_p[lane] = p[lane*2] & p[lane*2+1];
+            assign lane_g[lane] = g[lane*2+1] |
+                (p[lane*2+1] & g[lane*2]);
+            assign carry_bit1 = g[lane*2] |
+                (p[lane*2] & lane_carry[lane]);
+            assign sum[lane*2] = p[lane*2] ^ lane_carry[lane];
+            assign sum[lane*2+1] = p[lane*2+1] ^ carry_bit1;
+        end
+    endgenerate
+
+    // Upsweep level 1: four adjacent lane-pair summaries.
+    genvar pair_index;
+    generate
+        for (pair_index = 0; pair_index < 4; pair_index = pair_index + 1) begin : pairs
+            assign pair_p[pair_index] =
+                lane_p[pair_index*2] & lane_p[pair_index*2+1];
+            assign pair_g[pair_index] =
+                lane_g[pair_index*2+1] |
+                (lane_p[pair_index*2+1] & lane_g[pair_index*2]);
+        end
+    endgenerate
+
+    // Upsweep level 2: two four-lane summaries.
+    genvar quad_index;
+    generate
+        for (quad_index = 0; quad_index < 2; quad_index = quad_index + 1) begin : quads
+            assign quad_p[quad_index] =
+                pair_p[quad_index*2] & pair_p[quad_index*2+1];
+            assign quad_g[quad_index] =
+                pair_g[quad_index*2+1] |
+                (pair_p[quad_index*2+1] & pair_g[quad_index*2]);
+        end
+    endgenerate
+
+    // Downsweep: prefix carries at every two-bit lane boundary.
+    assign lane_carry[0] = 1'b0;
+    assign lane_carry[1] = lane_g[0];
+    assign lane_carry[2] = pair_g[0];
+    assign lane_carry[3] = lane_g[2] | (lane_p[2] & pair_g[0]);
+    assign lane_carry[4] = quad_g[0];
+    assign lane_carry[5] = lane_g[4] | (lane_p[4] & quad_g[0]);
+    assign lane_carry[6] = pair_g[2] | (pair_p[2] & quad_g[0]);
+    assign lane_carry[7] = lane_g[6] | (lane_p[6] & lane_carry[6]);
+    assign lane_carry[8] = quad_g[1] | (quad_p[1] & quad_g[0]);
     assign carry_out = lane_carry[8];
 endmodule
