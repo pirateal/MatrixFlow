@@ -258,6 +258,7 @@ module von_neumann_cpu16_alu_select_compare #(
                 ({16{select_and_or}} & bitwise_g);
             end
             assign carry_out = select_add & partition_carry;
+        end
     endgenerate
 endmodule
 
