@@ -1,4 +1,4 @@
-name: MatrixFlow Von Neumann CPU reference
+name: MatrixFlow Von Neumann CPU and RTL verification
 
 on:
   push:
@@ -22,8 +22,27 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile reference
-        run: |
-          python -m py_compile von_neumann/reference/cpu8.py
-          python -m py_compile von_neumann/reference/test_cpu8.py
+        run: python -m compileall -q von_neumann/reference
       - name: Run golden-model tests
         run: python -m unittest discover -s von_neumann/reference -v
+
+  rtl-simulation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install RTL tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog yosys
+      - name: Compile and run exhaustive ALU testbench
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_alu8 -o /tmp/mf_alu8_tb \
+            von_neumann/rtl/full_adder_cell.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/matrixflow_alu8.v \
+            von_neumann/rtl/tb_matrixflow_alu8.v
+          vvp /tmp/mf_alu8_tb
+      - name: Generic synthesis statistics
+        run: |
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/matrixflow_alu8.v; hierarchy -top matrixflow_alu8; proc; opt; stat"
