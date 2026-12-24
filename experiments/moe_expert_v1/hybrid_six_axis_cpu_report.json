@@ -1,0 +1,23 @@
+{
+  "experiment": "Hybrid six-axis CP + sparse INT4 residual v0.1",
+  "backend": "NumPy CPU FP32 reference",
+  "shape": [8, 8, 6, 6, 4, 4],
+  "rank": 2,
+  "batch": 8,
+  "keep_fraction": 0.25,
+  "dense_weight_bytes": 147456,
+  "hybrid_estimated_bytes": 6624,
+  "storage_fraction": 0.044921875,
+  "storage_ratio": 22.26086956521739,
+  "base_reconstruction_relative_error": 0.9615498781204224,
+  "hybrid_reconstruction_relative_error": 0.23843605816364288,
+  "projection_relative_error": 0.2540527880191803,
+  "dense_median_ms": 0.09433200000330544,
+  "hybrid_median_ms": 0.8726030000048013,
+  "selected_blocks": 144,
+  "timings_ms": {
+    "dense": [0.10808300004327975, 0.09314999999787688, 0.08930400002782335, 0.0819730000216623, 0.10073100003182844, 0.21458300000176678, 0.09086699998306358, 0.1777069999775449, 0.09433200000330544],
+    "hybrid": [0.9909209999818813, 0.779552999972223, 0.7618070000035004, 0.995298000020739, 0.8630379999772231, 0.8286369999837007, 1.0693589999846154, 0.9176709999678678, 0.8726030000048013]
+  },
+  "notes": "Synthetic CP-plus-sparse-perturbation workload. Storage estimate includes packed INT4 payload and per-block scale/coordinates, excludes allocator/object overhead and alignment. NumPy CPU reference only; no real model or CUDA validation."
+}
