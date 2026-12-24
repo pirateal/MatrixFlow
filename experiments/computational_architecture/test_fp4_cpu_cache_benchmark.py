@@ -21,7 +21,10 @@ class CpuCacheBenchmarkTests(unittest.TestCase):
                 check=True, capture_output=True, text=True, timeout=90,
             )
             lines = result.stdout.splitlines()
-            self.assertTrue(any(x.startswith("MATRIXFLOW_PASS34_CPU_INFO ") for x in lines))
+            info = next((x for x in lines if x.startswith("MATRIXFLOW_PASS34_CPU_INFO ")), None)
+            self.assertIsNotNone(info)
+            self.assertRegex(info, r"cache_source=(CPUID|Linux sysfs|Windows API)")
+            self.assertRegex(info, r"l3_kb=[1-9][0-9]*")
             rows = [x for x in lines if re.match(r"^\d+,\d+,\d+,", x)]
             self.assertEqual(len(rows), 9)
             for row in rows:
