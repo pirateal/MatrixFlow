@@ -1,0 +1,29 @@
+name: MatrixFlow Von Neumann CPU reference
+
+on:
+  push:
+    branches:
+      - mf-von-neumann-architecture
+    paths:
+      - "von_neumann/**"
+      - ".github/workflows/matrixflow-von-neumann.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile reference
+        run: |
+          python -m py_compile von_neumann/reference/cpu8.py
+          python -m py_compile von_neumann/reference/test_cpu8.py
+      - name: Run golden-model tests
+        run: python -m unittest discover -s von_neumann/reference -v
