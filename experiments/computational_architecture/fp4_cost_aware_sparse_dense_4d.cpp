@@ -85,6 +85,7 @@ static State23 output30(const AdaptiveResult30& r,const State23& final_backgroun
     return r.dense?r.dense_state:materialize25(final_background,r.delta);
 }
 
+#ifndef MATRIXFLOW_PASS30_LIBRARY_ONLY
 int main(int argc,char**argv) {
     int side=8,iterations=8,changed_tiles=1,repeats=5,margin_percent=5;
     for(int i=1;i<argc;++i) {
@@ -151,3 +152,4 @@ int main(int argc,char**argv) {
       <<",\"pass27_over_pass30\":"<<median25(sparse_ms)/median25(adaptive_ms)
       <<",\"exact_match\":true,\"background_precomputed\":true,\"checksum\":"<<checksum<<"}\n";
 }
+#endif // MATRIXFLOW_PASS30_LIBRARY_ONLY
