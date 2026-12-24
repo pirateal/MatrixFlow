@@ -51,3 +51,8 @@ The next datapath component is an 8 x 8-bit register file with two asynchronous 
 - Equivalence testbench: [rtl/tb_matrixflow_regfile8x8.v](rtl/tb_matrixflow_regfile8x8.v)
 
 The comparison deliberately keeps the state capacity equal (56 writable bits). The question is whether the transposed layout changes muxing, fan-out, or routing after synthesis.
+
+
+## Program-counter experiment
+
+The 8-bit PC now has conventional and MatrixFlow bit-plane RTL implementations, with matching Python state models and directed/randomized equivalence tests. See [PROGRAM_COUNTER.md](PROGRAM_COUNTER.md), [Python model](reference/program_counter.py), and [RTL testbench](rtl/tb_program_counter8.v). The control priority is reset, load, increment, hold.
