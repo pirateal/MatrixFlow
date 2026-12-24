@@ -4,6 +4,7 @@ Run date: 2026-12-24
 
 - Base workflow: [MatrixFlow Computational Architecture, run 14](https://github.com/pirateal/MatrixFlow/actions/runs/51545351636)
 - Sparse-feedback workflow: [MatrixFlow Computational Architecture, run 21](https://github.com/pirateal/MatrixFlow/actions/runs/51545626486)
+- Algebra-validation workflow: [MatrixFlow Computational Architecture, run 27](https://github.com/pirateal/MatrixFlow/actions/runs/51545840038)
 - Runner: GitHub-hosted Linux CPU runner, Python 3.11, NumPy 2.4.6.
 
 These are tiny smoke-test shapes intended to check execution and accounting. They are not performance benchmarks and must not be generalized to larger matrices or user hardware.
@@ -14,6 +15,17 @@ These are tiny smoke-test shapes intended to check execution and accounting. The
 | 4D cross-lattice | O=4, I=5, OL=3, IL=4, rank 2, batch 2 | 2.15e-6 | 480 | 288 | 240 → 128 | dense 0.01837 ms; factor 0.03479 ms |
 | Nonlinear feedback | batch 2, input 7, state 8, output 3 | 4.77e-7 vs stricter fixed-point reference | — | 1,440 total | 144 parameters | 0.14969 ms |
 | Sparse feedback | batch 2, state 8, ring radius 1, 24 edges | 0.0 dense/sparse output difference | 1,280 | 480 | dense G 256 B → CSR 228 B | dense 0.19022 ms; sparse 0.86296 ms |
+
+## Pass 4 — Exhaustive 4-bit algebra validation
+
+The CI run exhaustively checked five 16×16 operator tables (256 entries each) and all 16^3 GF(16) multiplication associativity triples. It confirmed:
+
+- GF(16) has 15 nonzero elements and all 15 have multiplicative inverses.
+- Z16 has 8 multiplicative units.
+- XOR is self-inverse.
+- The operator outputs differ for 255 of the 256 input pairs across the five compared operators.
+
+This verifies the selected algebra definitions; it does not benchmark an FPGA implementation or define IEEE FP4.
 
 ## Interpretation
 
