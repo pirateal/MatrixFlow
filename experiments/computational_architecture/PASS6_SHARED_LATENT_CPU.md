@@ -43,6 +43,17 @@ c++ -O3 -std=c++17 experiments/computational_architecture/shared_latent_cpu.cpp 
 ./shared_latent_cpu --repeats 11
 ```
 
+## Initial GitHub CPU result
+
+The first default-shape run (B=16, H=8, O=128, I=256, R=16) produced:
+
+- Dense MACs: 4,194,304; shared-latent MACs: 327,680 (12.8× reduction).
+- Dense weight bank: 1,048,576 bytes; factors: 81,920 bytes (12.8× reduction).
+- Maximum absolute output error: 0.0000381.
+- Dense median: 3.114 ms; shared-latent median: 0.121 ms; measured ratio: 25.84×.
+
+This is one constructed shared-basis workload on a GitHub runner. It is a strong signal for this structure, not a general speed claim for arbitrary model weights. The dense bank is pre-materialised before timing, as it would be after model loading; materialisation is not charged to per-inference latency.
+
 ## Limits and next steps
 
-The current kernel is deliberately simple and single-threaded. It does not yet tile batches, pack INT4, or measure hardware counters. The next iteration should compare batch tiling and cache reuse, then test quantised latent factors with explicit scale/zero-point semantics. Preserve a dense exact reference and report quality error separately from speed.
+The current kernel is deliberately simple and single-threaded. It does not yet tile batches, pack INT4, or measure hardware counters. CI now sweeps batch sizes 1, 16 and 64 to test whether reuse holds across inference batch regimes. Next, test quantised latent factors with explicit scale/zero-point semantics. Preserve a dense exact reference and report quality error separately from speed.
