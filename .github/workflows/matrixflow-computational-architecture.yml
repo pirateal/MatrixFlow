@@ -21,5 +21,7 @@ jobs:
       - name: Run exactness and accounting tests
         working-directory: experiments/computational_architecture
         run: python -m unittest -v
-      - name: Run deterministic smoke benchmark
+      - name: Run shared-latent smoke benchmark
         run: python experiments/computational_architecture/shared_latent_fanout.py --smoke
+      - name: Run 4D cross-lattice smoke benchmark
+        run: python experiments/computational_architecture/cross_lattice_4d.py --smoke
