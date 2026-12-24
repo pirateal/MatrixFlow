@@ -69,3 +69,27 @@ In this generic pre-technology-mapping view, the fetch-fusion controller adds 20
 - A physical timing comparison would still need a defined target library, complete timing constraints, placement/routing, extracted interconnect parasitics and signoff STA.
 
 The next useful benchmark is to vary instruction mix and memory wait states, measuring cycles per instruction for the baseline and fused modes with identical programs and memory behavior.
+
+
+## Instruction-mix workload sweep — run #266
+
+GitHub Actions run [#266](https://github.com/pirateal/MatrixFlow/actions/runs/51592514059) completed successfully on commit `3f94faa52ef78f7d65d7fca9db477d18cc6dc0f9`. The workload sweep ran three separate programs against the baseline controller and four fused variants (conventional/MatrixFlow register files crossed with native/hybrid ALUs). Every variant had to match the baseline's final PC, halt state, registers, zero flag and all 256 words of memory. All three cases passed.
+
+| Instruction mix | Baseline cycles | Fused cycles | Cycles saved | Reduction |
+|---|---:|---:|---:|---:|
+| ALU-heavy | 26 | 14 | 12 | 46.2% |
+| Branch-heavy | 14 | 8 | 6 | 42.9% |
+| Memory-heavy | 22 | 20 | 2 | 9.1% |
+
+The ALU-heavy program is mostly register-only arithmetic/logic, so successor fetch can be overlapped with most execute cycles. The branch-heavy program contains taken JZ/JMP operations; the fused controller fetches the branch target directly in the branch execute cycle. The memory-heavy program performs four LOADs and four STOREs. Each data operation still occupies the shared memory port, so the following instruction fetch must remain a separate cycle. This is why the measured saving is smaller for the memory-heavy case.
+
+The CI log reports:
+
+```text
+PASS: workload=1 baseline=14 fused=8 cycles saved=6
+PASS: workload=2 baseline=22 fused=20 cycles saved=2
+PASS: workload=0 baseline=26 fused=14 cycles saved=12
+PASS: fetch-fusion workload sweep complete; compute 26->14, branch 14->8, memory 22->20 cycles
+```
+
+These are cycle counts for three defined short programs with the CPU's current zero-wait internal shared-memory model. They should not be generalized into a universal CPI or speedup claim. The separate controller back-pressure test remains the evidence that a stalled successor fetch is held stable and the completed instruction is not re-executed; that test also retains a two-cycle data-memory wait. A future throughput study should repeat longer loops and sweep realistic instruction/data memory wait states with identical delays for baseline and fused modes.
