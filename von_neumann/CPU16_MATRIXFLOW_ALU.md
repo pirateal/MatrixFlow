@@ -369,3 +369,39 @@ Layout 9 combines two ideas that were previously tested separately:
 This is intended to test whether direct local equations can reduce the carry-generation duplication in Layout 1 while preserving its parallel inter-group carry structure. It is an isolated candidate in the comparison module only.
 
 The testbench and both Nangate45 mapping sweeps are expanded to ten carry networks × two selector implementations (20 combinations). The same directed/default-opcode checks, per-bit tests, 50,000 deterministic randomized vectors, native mapping repeatability check, and full CPU integration suite remain enabled. Layout 9 has no measured result yet; no production CPU RTL is changed.
+
+
+## Ten-network ALU sweep including hybrid 4×4 candidate — run #243
+
+GitHub Actions run [#243](https://github.com/pirateal/MatrixFlow/actions/runs/51588237134) completed successfully. Both CPU-reference and RTL jobs passed. The RTL testbench reported:
+
+```text
+PASS: 20 combinations (10 carry networks x 2 selectors), directed/default-opcode and 50000 randomized vectors
+```
+
+All 20 Nangate45 area mappings and all 20 constrained ABC timing mappings completed. The native reference was repeated twice per selector and matched exactly. The full memory, register-file, bus, arbitration, fetch/execute, unified-memory CPU and generic-synthesis checks passed as well.
+
+Layout 9 — **direct 4-bit local equations with parallel four-group lookahead** — produced:
+
+| Candidate | Priority area | Masked-OR area | Priority delay (ps) | Masked-OR delay (ps) |
+|---|---:|---:|---:|---:|
+| Native arithmetic | 160.398 | 138.586 | 636.12 | 694.63 |
+| MatrixFlow 4×4 grouped carry (Layout 1) | 169.442 | 144.172 | **518.72** | **580.43** |
+| Kogge–Stone-style prefix (Layout 2) | 167.314 | 150.024 | 685.53 | 616.05 |
+| Brent–Kung group-prefix (Layout 3) | 159.068 | 139.384 | 686.35 | 655.31 |
+| Direct 4×4 local lookahead (Layout 4) | 163.058 | 140.714 | 655.13 | 677.27 |
+| 8 groups × 2 bits, serial group carry (Layout 5) | 159.334 | **134.596** | 653.64 | 652.20 |
+| 2 groups × 8 bits, serial group carry (Layout 6) | 168.644 | 150.822 | 643.02 | 665.61 |
+| 8 groups × 2 bits, dense balanced prefix (Layout 7) | 162.260 | 140.182 | 614.36 | 654.02 |
+| 8 groups × 2 bits, sparse hierarchical prefix (Layout 8) | 164.122 | 139.650 | 593.19 | 673.60 |
+| **Hybrid direct 4×4 local + parallel group prefix (Layout 9)** | **165.186** | **141.512** | **555.27** | **684.87** |
+
+For the priority-mux selector, Layout 9 is **12.71% faster by ABC's estimated delay** than native (555.27 versus 636.12 ps). It is also 2.51% smaller than Layout 1's area (165.186 versus 169.442), but it is 2.99% larger than the native area reference. In other words, Layout 9 gives up some of Layout 1's speed lead while reducing its mapped area.
+
+With masked-OR, Layout 9 estimates 684.87 ps, only 1.40% below native (694.63 ps), and maps to 141.512 area units—2.11% above native. It does not approach the strongest masked-OR timing candidate, Layout 1 at 580.43 ps, or the area leader, Layout 5 at 134.596.
+
+The hybrid therefore appears most interesting as a **priority-mux compromise**: it is not the fastest or smallest implementation, but it improves on the Layout 1 area while retaining a substantial estimated delay reduction relative to the native reference. The two selector modes should continue to be evaluated separately; the same carry network can rank quite differently depending on the selector.
+
+**Cross-run caution:** in this run, the Brent–Kung priority area was 159.068 and the 8×2 serial priority area was 159.334. Those differ from the corresponding values in run #239 (160.930 and 156.940), even though those candidate RTL branches were not intentionally modified. The within-run native repeat check still matched exactly. The reason for these candidate-specific cross-run differences is not established, so use the run #243 table for within-run comparisons and avoid mixing area values from different runs without remapping a pinned source revision in one controlled job.
+
+Timing assumptions and limitations are unchanged: Yosys 0.52 and ABC use the pinned Nangate45 typical Liberty file, `INV_X1` input drive, 1.0 fF primary-output load, no wire-load model, and the common 1000 ps mapping target. Delays are pre-layout ABC estimates, not routed timing, a clock-period measurement, signoff STA, power or silicon results. All candidates remain experimental; production CPU ALU RTL is unchanged.
