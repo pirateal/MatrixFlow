@@ -106,6 +106,22 @@ jobs:
             von_neumann/rtl/matrixflow_cpu8.v \
             von_neumann/rtl/tb_matrixflow_cpu8_memory.v
           vvp /tmp/mf_cpu8_memory_tb
+      - name: Verify CPU indirect banked LOADR and STORER
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_cpu8_banked -o /tmp/mf_cpu8_banked_tb \
+            von_neumann/rtl/full_adder_cell.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/matrixflow_alu8.v \
+            von_neumann/rtl/conventional_regfile8x8.v \
+            von_neumann/rtl/matrixflow_regfile8x8.v \
+            von_neumann/rtl/conventional_program_counter8.v \
+            von_neumann/rtl/matrixflow_program_counter8.v \
+            von_neumann/rtl/conventional_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_banked_memory4x16x8.v \
+            von_neumann/rtl/matrixflow_cpu8.v \
+            von_neumann/rtl/tb_matrixflow_cpu8_banked.v
+          vvp /tmp/mf_cpu8_banked_tb
       - name: Verify conventional and MatrixFlow 16x8 data RAMs
         run: |
           iverilog -g2012 -Wall -s tb_data_ram16x8 -o /tmp/mf_data_ram_tb \
