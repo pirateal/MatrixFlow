@@ -56,7 +56,7 @@ def capture(args):
         captured_inputs.append(inputs[0].detach().cpu())
 
     handle = moe.register_forward_pre_hook(pre_hook)
-    all_x, all_indices, all_weights, all_mask = [], [], [], []
+    all_x, all_indices, all_weights, all_prompt_ids = [], [], [], []
     prompts = DEFAULT_PROMPTS[:args.prompts]
     try:
         for start in range(0, len(prompts), args.batch_size):
@@ -90,13 +90,15 @@ def capture(args):
             all_x.append(hidden[mask])
             all_indices.append(indices[mask])
             all_weights.append(weights[mask])
-            all_mask.append(mask)
+            prompt_ids = torch.arange(start, start + len(batch_text)).unsqueeze(1).expand_as(mask)
+            all_prompt_ids.append(prompt_ids[mask])
     finally:
         handle.remove()
 
     x = torch.cat(all_x, dim=0).numpy().astype(np.float32)
     expert_indices = torch.cat(all_indices, dim=0).numpy().astype(np.int64)
     routing_weights = torch.cat(all_weights, dim=0).numpy().astype(np.float32)
+    prompt_ids = torch.cat(all_prompt_ids, dim=0).numpy().astype(np.int64)
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
@@ -104,6 +106,7 @@ def capture(args):
         activations=x,
         expert_indices=expert_indices,
         routing_weights=routing_weights,
+        prompt_ids=prompt_ids,
     )
     summary = {
         "model": "FlameF0X/TinyMoE-100m-2x8-retrained",
@@ -114,6 +117,7 @@ def capture(args):
         "expert_token_assignments": np.bincount(expert_indices.reshape(-1), minlength=model.config.num_local_experts).tolist(),
         "mean_router_weight_by_slot": routing_weights.mean(axis=0).tolist(),
         "prompt_count": len(prompts),
+        "prompt_token_counts": np.bincount(prompt_ids, minlength=len(prompts)).tolist(),
         "max_length": args.max_length,
         "activation_source": "captured from the actual pretrained MixtralForCausalLM forward pass",
         "routing_source": "actual layer router logits; softmax, top-k, then top-k renormalization",
