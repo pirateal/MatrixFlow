@@ -119,3 +119,13 @@ The CPU can set `PIPELINED_FETCH=1` to use the shared memory port during a compl
 - [Deterministic generated-program differential test](rtl/tb_von_neumann_cpu16_fetch_fusion_random.v)
 
 The measured short-program sweeps show fewer cycles for ALU-heavy, taken-branch-heavy, mixed-branch and LOAD/STORE-heavy programs, including tests with 0, 1 and 3 configured memory wait cycles. These are RTL cycle-count comparisons, not physical clock-frequency or silicon-speed measurements.
+
+## 16-bit memory-backed CALL/RET stack
+
+The 16-bit execution unit now supports CALL and RET using a descending stack in the unified memory. The default stack top is `0xFF`; CALL pushes the zero-extended `PC+1`, decrements the stack pointer, and branches to an absolute target. RET reads the top entry, branches to its saved PC and increments the stack pointer. Both are shared-memory transactions and wait for the arbiter handshake.
+
+- [ISA and stack semantics](CPU16_ISA.md)
+- [Integrated CPU specification](UNIFIED_CPU16.md)
+- [Nested CALL/RET testbench](rtl/tb_von_neumann_cpu16_call_return.v)
+
+The nested-call test checks two stack entries, both return destinations, the final stack pointer, register results and the full memory image at 0, 1 and 3 configured memory wait cycles. The stack shares the unified code/data address space; stack-bound protection is not yet implemented.
