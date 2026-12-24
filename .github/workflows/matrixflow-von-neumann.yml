@@ -94,6 +94,7 @@ jobs:
           iverilog -g2012 -Wall -s tb_data_ram16x8 -o /tmp/mf_data_ram_tb \
             von_neumann/rtl/conventional_data_ram16x8.v \
             von_neumann/rtl/matrixflow_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_data_ram16x8_decoded.v \
             von_neumann/rtl/tb_data_ram16x8.v
           vvp /tmp/mf_data_ram_tb
       - name: Verify MatrixFlow 8x8 register file
