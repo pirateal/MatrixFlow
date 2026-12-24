@@ -3,7 +3,7 @@ import unittest
 
 import torch
 
-from analyze_real_moe_expert_axis import factor_expert_axis, relative_error
+from analyze_real_moe_expert_axis import factor_expert_axis, relative_error, expert_axis_routed_forward
 
 
 class ExpertAxisFactorizationTests(unittest.TestCase):
@@ -30,6 +30,23 @@ class ExpertAxisFactorizationTests(unittest.TestCase):
         rank2, *_ = factor_expert_axis(bank, 2)
         self.assertGreater(relative_error(bank, rank1), relative_error(bank, rank2))
         self.assertLess(relative_error(bank, rank2), 0.001)
+
+
+    def test_direct_routed_factor_path_matches_reconstructed_bank(self):
+        torch.manual_seed(34)
+        experts, out_features, in_features = 6, 12, 10
+        bank = torch.randn(experts, out_features, in_features)
+        reconstructed, mean16, coeff16, basis16 = factor_expert_axis(bank, 3)
+        x = torch.randn(5, in_features)
+        indices = torch.tensor([[0, 1], [1, 3], [2, 5], [0, 4], [3, 5]])
+        route = torch.rand(5, 2)
+        route = route / route.sum(dim=1, keepdim=True)
+        dense = (torch.einsum("bi,bkoi->bko", x, reconstructed[indices]) *
+                 route.unsqueeze(-1)).sum(dim=1)
+        factorized = expert_axis_routed_forward(
+            x, indices, route, mean16, coeff16, basis16, out_features, in_features
+        )
+        self.assertLess(relative_error(dense, factorized), 1e-6)
 
     def test_centered_rank_cannot_exceed_experts_minus_one(self):
         torch.manual_seed(33)
