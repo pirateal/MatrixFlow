@@ -33,3 +33,5 @@ Seventh pass: include a direct factorized routed projection path (shared mean pr
 Eighth pass: move the optional Safetensors import into the checkpoint execution path so the numerical factorization unit tests run in the minimal CPU environment without downloading checkpoint dependencies.
 
 Ninth pass: install the small Safetensors dependency in the lightweight CPU test job because the checkpoint key-discovery module imports it; then run all factorization and direct-projection unit tests.
+
+Tenth pass: clamp the rank sweep to E−1 for smaller user-selected expert subsets, so the CLI remains valid when --max-experts is below eight.
