@@ -101,6 +101,7 @@ static State23 materialize25(const State23& final_background,const Sparse25& del
     return result;
 }
 static double median25(std::vector<double> v){std::sort(v.begin(),v.end());return v[v.size()/2];}
+#ifndef MATRIXFLOW_PASS25_LIBRARY_ONLY
 int main(int argc,char**argv) {
     int side=8,iterations=8,changed_tiles=1,repeats=5;
     for(int i=1;i<argc;++i){std::string x=argv[i];
@@ -164,3 +165,5 @@ int main(int argc,char**argv) {
       <<",\"full_over_sparse_e2e\":"<<fm/(dm+rm)
       <<",\"exact_match\":true,\"background_precomputed\":true,\"checksum\":"<<checksum<<"}\n";
 }
+
+#endif // MATRIXFLOW_PASS25_LIBRARY_ONLY
