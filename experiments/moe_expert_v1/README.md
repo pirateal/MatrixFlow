@@ -492,7 +492,7 @@ interleaved six-axis MatrixFlow layout, and compares dense CPU projection with
 six-axis CP projection.
 
 See `REAL_MOE_CHECKPOINT_VALIDATION.md` for checkpoint metadata, setup,
-reproduction commands, and validation gates. Four shape/layout unit tests pass.
+reproduction commands, and validation gates. Five shape/layout/key-parser unit tests pass.
 Important: the 399 MB checkpoint could not be downloaded in the isolated
 execution environment, so no actual learned-weight result is claimed yet.
 The harness uses Gaussian probe inputs unless later extended with captured
