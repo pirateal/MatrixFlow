@@ -63,6 +63,7 @@ jobs:
           iverilog -g2012 -Wall -s tb_multidim_prefix -o /tmp/mf_multidim_tb \
             von_neumann/rtl/cla4_cell.v \
             von_neumann/rtl/multidim_prefix_adder.v \
+            von_neumann/rtl/brent_kung_prefix_adder.v \
             von_neumann/rtl/tb_multidim_prefix.v
           vvp /tmp/mf_multidim_tb
       - name: Generic synthesis comparison
