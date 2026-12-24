@@ -274,7 +274,7 @@ jobs:
         shell: cmd
         run: >-
           cl /nologo /O2 /arch:AVX2 /std:c++17 /EHsc
-          experiments\computational_architecture\fp4_same_operation_cache_compare.cpp
+          fp4_same_operation_cache_compare.cpp
           /Fe:fp4_same_operation_cache_compare.exe
       - name: Run Pass35 MSVC smoke matrix and check exactness
         shell: cmd
