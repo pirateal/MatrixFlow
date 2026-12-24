@@ -53,7 +53,7 @@ jobs:
           vvp /tmp/mf_adders_tb
       - name: Generic synthesis comparison
         run: |
-          yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_ripple_adder8; proc; opt; stat"
-          yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_block_cla_adder8; proc; opt; stat"
-          yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_prefix_adder8; proc; opt; stat"
-          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/matrixflow_alu8.v; hierarchy -top matrixflow_alu8; proc; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_ripple_adder8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_block_cla_adder8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_prefix_adder8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/matrixflow_alu8.v; hierarchy -top matrixflow_alu8; proc; flatten; opt; stat"
