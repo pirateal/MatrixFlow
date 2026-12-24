@@ -1,7 +1,7 @@
 // Pass50: compare outer-axis slice partitioning with balanced contiguous tile ranges.
-#define main pass49_embedded_main
+#define PASS49_NO_MAIN
 #include "fp4_weighted_4d_parallel.cpp"
-#undef main
+#undef PASS49_NO_MAIN
 
 static void update_flat_range50(const std::vector<P4>& current,
                                const std::vector<P4>& input,
