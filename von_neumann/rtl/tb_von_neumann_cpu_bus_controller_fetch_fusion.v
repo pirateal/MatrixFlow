@@ -73,6 +73,12 @@ module tb_von_neumann_cpu_bus_controller_fetch_fusion #(
     .ready(memory_raw_ready));
 
   always @(posedge clk) begin
+    // The CPU's single-cycle non-memory operations must complete whenever
+    // the controller is in EXECUTE and there is no data request.
+    if (!reset && dut.state == 2'd1 && !data_valid &&
+        !execute_halt && !execute_done)
+      $fatal(1,"non-memory instruction did not assert execute_done");
+
     // CPU controller guarantees fetch and data clients never request
     // simultaneously; this invariant justifies EXCLUSIVE_REQUESTS mode.
     if (!reset && dut.fetch_valid && dut.arbiter_data_valid)
