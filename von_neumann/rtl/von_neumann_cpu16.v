@@ -5,8 +5,8 @@ module von_neumann_cpu16 #(
     parameter ALU_LAYOUT = 0,
     parameter PIPELINED_FETCH = 0,
     parameter MEMORY_WAIT_CYCLES = 0,
-    parameter FETCH_ADDRESS_LAYOUT = 0,
-    parameter ARBITER_ADDRESS_LAYOUT = 0,
+    parameter FETCH_ADDRESS_LAYOUT = 2,
+    parameter ARBITER_ADDRESS_LAYOUT = 2,
     parameter STACK_TOP = 8'hFF,
     parameter STACK_BOTTOM = 8'hE0
 ) (
