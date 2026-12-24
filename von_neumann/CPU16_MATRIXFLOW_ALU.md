@@ -130,26 +130,6 @@ This is an important architectural distinction: isolating the carry network expo
 As with the standalone mapping, these are Liberty cell-area sums after synthesis, not physical die area. ABC's `-D 1000` is a mapping target, not measured timing. There are no SDC constraints, parasitics, placement, routing, signoff timing, or power results in this experiment.
 
 
-## Shared one-hot decode and masked-OR selector experiment
-
-Commit `d2060fc144f3999db7ad277711cc1db3006e2b58`, validated by GitHub Actions run [#205](https://github.com/pirateal/MatrixFlow/actions/runs/51576816638), replaces the ALU result-selection conditional chain in all four layouts with shared opcode decode terms and parallel masked-OR selection. Both the CPU-reference and RTL-simulation jobs passed, including the integrated eight register-file/ALU combinations executing the same shared-memory program.
-
-The complete-ALU Nangate45 mapped areas from the run are:
-
-| Layout | Topology | Previous area | Shared-decode/masked-OR area |
-|---|---|---:|---:|
-| 0 | Conventional arithmetic reference | 161.994 | 169.176 |
-| 1 | 4×4 MatrixFlow grouped carry lattice | 177.156 | 180.348 |
-| 2 | Kogge–Stone-style prefix | 178.220 | 173.698 |
-| 3 | Brent–Kung group-prefix | 165.718 | 168.378 |
-
-This particular rewrite did **not** reduce area for the MatrixFlow ALU: its mapped area increased by about 1.8% relative to the previous version, and it remains about 6.6% larger than the previous conventional reference. Kogge–Stone improved by about 2.5% against its previous result, but remains larger than the conventional baseline. Brent–Kung increased by about 1.6%. The conventional candidate also increased by about 4.4%, so the rewrite is not a universal area improvement.
-
-The result is a useful negative experiment: writing the decode as shared one-hot terms and the result as masked-OR does not guarantee that ABC maps the whole ALU more compactly. The next design iteration should inspect the mapped logic and test a more targeted structure—such as factoring common Boolean terms or specializing the arithmetic result path—while preserving the same exhaustive equivalence and CPU integration gates.
-
-All areas are Yosys-reported sums of Nangate45 Liberty cell-area attributes under the same synthesis flow and ABC `-D 1000` mapping target. They are not routed physical area, measured timing, power, or silicon results.
-
-
 ### Shared decode and masked-OR result-selection experiment
 
 GitHub Actions run [#205](https://github.com/pirateal/MatrixFlow/actions/runs/51576816638) passed on commit `d2060fc144f3999db7ad277711cc1db3006e2b58`. Both the CPU reference and RTL simulation jobs completed successfully. The RTL job also completed the four-way standalone-adder and full-ALU Nangate45 mapping steps.
