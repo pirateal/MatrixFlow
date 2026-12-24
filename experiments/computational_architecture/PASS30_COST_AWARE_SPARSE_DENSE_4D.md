@@ -16,10 +16,14 @@ This is an online empirical controller, not a theoretically optimal predictor. T
 
 - Dense step calibration is measured while generating the common background trajectory, which remains outside the sparse/adaptive timed comparison.
 - Conversion calibration measures materializing an empty overlay over one background frame; it estimates copy cost but does not perfectly represent a large deviation overlay.
-- The controller's decision uses current measured sparse step cost and a one-step frontier projection, extrapolated over remaining iterations.
+- The controller's decision uses the complete measured sparse-iteration cost divided by the current candidate count, then scales that per-candidate estimate by a one-step frontier projection over the remaining iterations.
 - Exact output is checked against both Pass27 sparse execution and full perturbed recomputation.
 - Reported sparse/adaptive timings exclude the shared background generation and one-time calibration. They are therefore perturbed-update policy comparisons, not cold-start end-to-end timings.
 - Calibration error and frontier growth can cause a suboptimal switch; measured decisions must not be presented as universally optimal.
+
+## First-run diagnosis and measurement correction
+
+The first successful CI run passed all exactness tests but systematically underestimated sparse cost at higher change densities. Inspection showed the timer began only after overlay construction and candidate-frontier generation, while the reported sparse policy timing included those operations. The controller was therefore comparing a partial sparse-step measurement against a full dense-step measurement. The timer boundary has been moved to the start of each sparse iteration so both estimates include the work they are intended to represent. The corrected controller requires a fresh full CI benchmark before any performance conclusion.
 
 ## Reproduction
 
