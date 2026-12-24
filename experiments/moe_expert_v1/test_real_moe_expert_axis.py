@@ -31,10 +31,12 @@ class ExpertAxisFactorizationTests(unittest.TestCase):
         self.assertGreater(relative_error(bank, rank1), relative_error(bank, rank2))
         self.assertLess(relative_error(bank, rank2), 0.001)
 
-    def test_rank_validation_is_left_to_torch_dimensions(self):
+    def test_centered_rank_cannot_exceed_experts_minus_one(self):
         torch.manual_seed(33)
         bank = torch.randn(4, 2, 3)
-        reconstructed, *_ = factor_expert_axis(bank, 4)
+        with self.assertRaises(ValueError):
+            factor_expert_axis(bank, 4)
+        reconstructed, *_ = factor_expert_axis(bank, 3)
         self.assertEqual(tuple(reconstructed.shape), tuple(bank.shape))
 
 
