@@ -48,9 +48,13 @@ The theoretical arithmetic ratio is H*O*I / (R*I + H*O*R). The harness also repo
 - Benchmark output contains dimensions, rank, numerical error, MAC counts, storage counts and median timings.
 - A speedup is claimed only if the same process measures it and the result is repeatable.
 
+## Pass 2 — 4D cross-lattice projection
+
+Implemented in `cross_lattice_4d.py`. The tensor axes are output-cell, input-cell, output-local and input-local. A shared outer basis and interaction core allow the input projection to be computed once and reused across output cells. The dense and factorized paths are compared for numerical equivalence, arithmetic count, storage and same-process latency. See `PASS2_4D_CROSS_LATTICE.md`.
+
 ## Next research passes
 
-- Pass 2 — Cross-lattice coupling: explicit outer-cell / inner-coordinate tensor axes; compare separable versus coupled contractions.
+- Pass 3 — Nonlinear feedback: define s[t+1] = phi(G*s[t] + U*x); measure stability, convergence, useful work per iteration and energy proxies.
 - Pass 3 — Nonlinear feedback: define s[t+1] = phi(G*s[t] + U*x); measure stability, convergence, useful work per iteration and energy proxies.
 - Pass 4 — Discrete state logic: test 4-bit states with separately specified arithmetic over Z16 and Boolean logic over GF(2). These are different algebras.
 - Pass 5 — Hardware mapping: map useful dataflow to CPU SIMD, FPGA spatial logic and eventually CUDA/ASIC estimates.
