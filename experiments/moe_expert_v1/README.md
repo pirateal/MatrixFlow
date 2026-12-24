@@ -531,20 +531,26 @@ factor traffic, dispatch, conversion, and fusion costs.
 
 ## Adaptive Region Execution CPU prototype
 
-The first executable ARE slice compares dense FP32, symmetric row-wise INT4,
-and truncated-SVD factor candidates for an individual neural-network region.
-Selection enforces held-out output-error and storage budgets, then chooses the
-fastest eligible candidate from repeated CPU measurements. The dense path is
-the exact reference and safe fallback.
+The first executable ARE slice compares dense FP32, genuinely nibble-packed
+symmetric row-wise INT4, and truncated-SVD factor candidates for an individual
+neural-network region. Selection enforces held-out output-error and storage
+budgets, then chooses the fastest eligible candidate from repeated CPU
+measurements. The dense path is the exact reference and safe fallback.
 
 Run from the repository root:
 
     python -m unittest -v experiments.moe_expert_v1.test_matrixflow_adaptive_region
     python experiments/moe_expert_v1/benchmark_adaptive_region.py --warmup 1 --repeats 5 --output experiments/moe_expert_v1/adaptive_region_cpu_report.json
 
+The CPU INT4 reference stores packed nibbles but unpacks them to a temporary
+FP32 matrix for NumPy multiplication on each call. The report charges the
+packed representation's resident bytes and separately reports the decode
+temporary; its latency is not a native INT4-kernel result. The tournament tests
+batch-1 decode and larger prefill batch profiles independently, because the
+best representation/kernel may differ with reuse and dispatch overhead.
+
 This is an initial candidate tournament, not yet a full graph compiler. Its
 seeded synthetic tests validate selector constraints and low-rank recovery.
-The benchmark records CPU timing, output error and storage. SVD fitting is
-offline and excluded from per-call timing. Real checkpoint weights and
-representative activations remain the next validation gate; CPU correctness
-does not establish CUDA speed.
+SVD fitting is offline and excluded from per-call timing. Real checkpoint
+weights and representative activations remain the next validation gate; CPU
+correctness does not establish CUDA speed.
