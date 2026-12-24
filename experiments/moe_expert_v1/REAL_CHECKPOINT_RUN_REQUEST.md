@@ -19,3 +19,5 @@ Second pass: balanced axes and rank-6 CP with 40 ALS iterations.
 Third pass: compare balanced rank-6 six-axis CP with 4D MCLP on the same real expert weights.
 
 Fourth pass: compare the 5D shared-expert basis across all eight experts, with top-2 routed projection probes.
+
+Fifth pass: test an expert-axis decomposition, W[e] = mean(W) + sum_r A[e,r] B[r], across all eight real experts. This isolates cross-expert low-dimensional structure rather than assuming shared row/column tile bases. Triggered by commit `[real-checkpoint] test expert-axis low-rank basis`.
