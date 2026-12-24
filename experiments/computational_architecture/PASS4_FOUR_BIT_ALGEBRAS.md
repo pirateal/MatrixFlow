@@ -14,16 +14,17 @@ These are not IEEE FP4. FP4 is a floating-point encoding with sign/exponent/mant
 
 The same 4-bit lattice node can support different hardware meanings depending on the selected operator plane. A MatrixFlow fabric could carry 4-bit symbols while selecting distinct operator layers for modular accumulation, bitwise logic, or finite-field transforms. The algebra cannot be silently switched mid-computation: each tensor/lattice region needs an explicit operator contract.
 
-## Exhaustive validation
+## Exhaustive validation result
 
-The module builds 16×16 lookup tables for Z16 addition, Z16 multiplication, bitwise XOR, bitwise AND and GF(16) multiplication. It validates identity behavior, the GF(16) nonzero inverses, and exhaustive associativity of GF(16) multiplication over all 16^3 triples.
+[GitHub Actions run 27](https://github.com/pirateal/MatrixFlow/actions/runs/51545840038) passed. It built five 16×16 lookup tables (256 entries per operator), checked all 16^3 GF(16) multiplication associativity triples, and confirmed:
 
-Expected structural facts:
+- Z16 addition identity is 0; Z16 multiplication identity is 1.
+- Z16 has 8 multiplicative units.
+- GF(16) multiplication identity is 1 and all 15 nonzero elements have inverses.
+- XOR is self-inverse.
+- The five operator tables are not interchangeable: for 255 of 256 input pairs, the five operations produce more than one distinct output.
 
-- Z16 has 8 multiplicative units (odd values), not 15.
-- GF(16) has 15 nonzero elements and all 15 have multiplicative inverses.
-- XOR is self-inverse: a XOR a = 0.
-- Different operators produce different truth tables even though all inputs and outputs are 4-bit symbols.
+These are algebraic validation results, not a hardware speed or power result.
 
 ## Run
 
