@@ -138,9 +138,11 @@ jobs:
           vvp /tmp/mf_cpu16_alu_tb
           yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 0 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 1 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 2 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; stat"
           # Lower arithmetic and Boolean cells before comparing gate-level generic counts.
           yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 0 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 1 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 2 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; stat"
       - name: Verify conventional and MatrixFlow 8x16 CPU register files
         run: |
           iverilog -g2012 -Wall -s tb_von_neumann_cpu16_register_file -o /tmp/mf_cpu16_regfile_tb \
