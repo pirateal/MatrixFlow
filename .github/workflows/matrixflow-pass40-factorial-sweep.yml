@@ -1,0 +1,109 @@
+name: MatrixFlow Pass40 weighted 4D factorial kernel sweep
+
+on:
+  push:
+    branches:
+      - mf-computational-architecture
+    paths:
+      - ".github/workflows/matrixflow-pass40-factorial-sweep.yml"
+      - "experiments/computational_architecture/fp4_weighted_4d_mesh.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_factorial_kernels.cpp"
+      - "experiments/computational_architecture/test_fp4_weighted_4d_factorial_kernels.py"
+
+permissions:
+  contents: read
+
+jobs:
+  pass40-linux-gcc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Report hosted Linux CPU and compiler
+        run: |
+          uname -a
+          lscpu | grep -E 'Model name|CPU\\(s\\)|L[123] cache|Flags' | head -n 8
+          c++ --version | head -n 1
+
+      - name: Compile Pass40
+        run: |
+          c++ -O3 -std=c++17 -fno-tree-vectorize -fno-tree-slp-vectorize -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_factorial_kernels.cpp -o fp4_weighted_4d_factorial_kernels
+
+      - name: Run exactness tests
+        run: python experiments/computational_architecture/test_fp4_weighted_4d_factorial_kernels.py
+
+      - name: Run six-size factorial sweep
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > pass40_linux_factorial_sweep.jsonl
+          for side in 8 12 16 20 22 24; do
+            echo "===== Pass40 Linux/GCC side=$side ====="
+            ./fp4_weighted_4d_factorial_kernels --tiles "$side" --iterations 4 --repeats 5 | tee -a pass40_linux_factorial_sweep.jsonl
+          done
+
+      - name: Upload Linux measurements
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass40-linux-factorial-sweep
+          path: pass40_linux_factorial_sweep.jsonl
+          if-no-files-found: error
+          retention-days: 30
+
+  pass40-windows-msvc:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Report hosted Windows CPU
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | Format-List
+
+      - name: Prepare MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Fetch exact benchmark sources without checkout
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "https://raw.githubusercontent.com/pirateal/MatrixFlow/$env:GITHUB_SHA/experiments/computational_architecture"
+          curl.exe -fsSL "$base/fp4_weighted_4d_mesh.cpp" -o fp4_weighted_4d_mesh.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fsSL "$base/fp4_weighted_4d_factorial_kernels.cpp" -o fp4_weighted_4d_factorial_kernels.cpp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compile Pass40 with MSVC
+        shell: pwsh
+        run: |
+          cl /nologo /O2 /std:c++17 /EHsc fp4_weighted_4d_factorial_kernels.cpp /Fe:fp4_weighted_4d_factorial_kernels.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run scalar and multi-side exactness checks
+        shell: pwsh
+        run: |
+          .\\fp4_weighted_4d_factorial_kernels.exe --smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\\fp4_weighted_4d_factorial_kernels.exe --tiles 3 --iterations 3 --repeats 3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run six-size factorial sweep
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item pass40_windows_factorial_sweep.jsonl -ErrorAction SilentlyContinue
+          foreach ($side in @(8,12,16,20,22,24)) {
+            Write-Host "===== Pass40 Windows/MSVC side=$side ====="
+            .\\fp4_weighted_4d_factorial_kernels.exe --tiles $side --iterations 4 --repeats 5 | Tee-Object -FilePath pass40_windows_factorial_sweep.jsonl -Append
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Upload Windows measurements
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass40-windows-factorial-sweep
+          path: pass40_windows_factorial_sweep.jsonl
+          if-no-files-found: error
+          retention-days: 30
