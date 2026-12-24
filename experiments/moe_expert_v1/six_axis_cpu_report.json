@@ -1,0 +1,21 @@
+{
+  "experiment": "Six-Axis Cross-Braid CP Lattice v0.1",
+  "backend": "NumPy CPU FP32",
+  "shape": [8, 8, 6, 6, 4, 4],
+  "rank": 3,
+  "batch": 8,
+  "dense_weight_bytes": 147456,
+  "cp_factor_bytes": 432,
+  "storage_fraction": 0.0029296875,
+  "storage_reduction": 341.3333333333333,
+  "fit_relative_l2_error": 2.9168032318738052e-8,
+  "projection_relative_l2_error": 2.8137537810835056e-7,
+  "random_control_relative_l2_error": 0.9966538851551361,
+  "dense_median_ms": 0.07213799997884962,
+  "six_axis_median_ms": 0.13049700001488418,
+  "timings": {
+    "dense_ms": [0.07213799997884962, 0.0944920000165439, 0.06936399998380693, 0.06789200000412166, 0.1045170000111284, 0.07080699998596174, 0.092738999995845],
+    "six_axis_ms": [0.13182799997995835, 0.1376069999992069, 0.12817299997891496, 0.1229449999868848, 0.13049700001488418, 0.12839299998290699, 0.13090600000964514]
+  },
+  "notes": "Synthetic CP-generated tensor. CPU NumPy reference only; timing is host-specific. No speedup or real-model quality claim."
+}
