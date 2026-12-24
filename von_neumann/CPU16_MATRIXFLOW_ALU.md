@@ -110,3 +110,21 @@ Within this mapping run, the grouped carry lattice has 24.2% less reported cell 
 This is a stronger comparison than the earlier CMOS2 generic gate count because the mapper is using a characterized standard-cell library. However, it remains a synthesis result, not a timing signoff or physical implementation. The `-D 1000` value is a common ABC mapping delay target; it is not a measured maximum frequency or proof that every candidate meets a 1 ns path. No input/output delays, clock constraints, wire parasitics, placement, routing, or power analysis are included. Nangate45 is a research/educational library and does not represent a manufacturable production process.
 
 The standalone adder result is promising enough to justify a second stage: export mapped netlists and run a consistent static-timing/physical flow with explicit constraints. The earlier whole-ALU CMOS2 result remains separate and is not superseded by this adder-only table.
+
+
+## Nangate45 mapping: complete 16-bit ALUs
+
+GitHub Actions run [#203](https://github.com/pirateal/MatrixFlow/actions/runs/51576367333) passed, including the RTL simulation, CPU reference checks, and the new four-way complete-ALU mapping step. Each ALU was mapped with the same Nangate45 typical-corner Liberty file, Yosys/ABC passes, and ABC `-D 1000` target.
+
+| Layout | Topology | Nangate45 mapped cell area (library units) |
+|---|---|---:|
+| 0 | Conventional arithmetic reference | 161.994 |
+| 1 | 4×4 MatrixFlow grouped carry lattice | 177.156 |
+| 2 | Kogge–Stone-style prefix | 178.220 |
+| 3 | Brent–Kung group-prefix | 165.718 |
+
+For the complete ALU, the MatrixFlow grouped-carry implementation is 9.4% larger than the conventional reference in this mapping run. Brent–Kung is 2.3% larger, while Kogge–Stone is 10.0% larger. The MatrixFlow grouped carry result is therefore **not** an area win at the complete-ALU level, despite its strong standalone-adder result (98.952 versus 130.606 library area units).
+
+This is an important architectural distinction: isolating the carry network exposes a compact grouped-carry implementation, but the ALU's surrounding decode, Boolean operations, and result-selection logic change the total mapped result. The next optimization should target the integrated ALU structure—especially shared decode and result selection—rather than assuming the adder-only gain carries through unchanged.
+
+As with the standalone mapping, these are Liberty cell-area sums after synthesis, not physical die area. ABC's `-D 1000` is a mapping target, not measured timing. There are no SDC constraints, parasitics, placement, routing, signoff timing, or power results in this experiment.
