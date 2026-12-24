@@ -3,10 +3,10 @@ module tb_von_neumann_cpu16;
     reg clk = 1'b0;
     always #5 clk = ~clk;
     reg reset = 1'b1;
-    wire [7:0] pc0, pc1, pc2, pc3, pc4, pc5, pc6, pc7, pc8, pc9;
-    wire h0, h1, h2, h3, h4, h5, h6, h7, h8, h9;
-    wire [127:0] r0, r1, r2, r3, r4, r5, r6, r7, r8, r9;
-    wire z0, z1, z2, z3, z4, z5, z6, z7, z8, z9;
+    wire [7:0] pc0, pc1, pc2, pc3, pc4, pc5, pc6, pc7, pc8, pc9, pc10;
+    wire h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10;
+    wire [127:0] r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10;
+    wire z0, z1, z2, z3, z4, z5, z6, z7, z8, z9, z10;
     integer cycles = 0;
     integer i;
 
@@ -55,6 +55,12 @@ module tb_von_neumann_cpu16;
         .debug_registers(r9), .debug_zero_flag(z9)
     );
 
+    // RF_LAYOUT=2 uses MatrixFlow bit planes with one-hot masked-OR reads.
+    von_neumann_cpu16 #(.RF_LAYOUT(2), .ALU_LAYOUT(4)) cpu_onehot_plane_hybrid (
+        .clk(clk), .reset(reset), .debug_pc(pc10), .debug_halted(h10),
+        .debug_registers(r10), .debug_zero_flag(z10)
+    );
+
     initial begin
         for (i = 0; i < 256; i = i + 1) begin
             cpu_reference.memory.mem[i] = 16'h0000;
@@ -67,6 +73,7 @@ module tb_von_neumann_cpu16;
             cpu_plane_brent_kung.memory.mem[i] = 16'h0000;
             cpu_hybrid_alu.memory.mem[i] = 16'h0000;
             cpu_plane_hybrid.memory.mem[i] = 16'h0000;
+            cpu_onehot_plane_hybrid.memory.mem[i] = 16'h0000;
         end
         // LDI R1,25; LDI R2,17; ADD R3,R1,R2; STORE R3,[80];
         // LOAD R4,[80]; XOR R5,R4,R2; AND R6,R1,R2; STORE R6,[81];
@@ -96,11 +103,12 @@ module tb_von_neumann_cpu16;
             cpu_plane_brent_kung.memory.mem[i] = cpu_reference.memory.mem[i];
             cpu_hybrid_alu.memory.mem[i] = cpu_reference.memory.mem[i];
             cpu_plane_hybrid.memory.mem[i] = cpu_reference.memory.mem[i];
+            cpu_onehot_plane_hybrid.memory.mem[i] = cpu_reference.memory.mem[i];
         end
 
         repeat (2) @(negedge clk);
         reset = 1'b0;
-        while ((!h0 || !h1 || !h2 || !h3 || !h4 || !h5 || !h6 || !h7 || !h8 || !h9) && cycles < 100) begin
+        while ((!h0 || !h1 || !h2 || !h3 || !h4 || !h5 || !h6 || !h7 || !h8 || !h9 || !h10) && cycles < 100) begin
             @(posedge clk);
             #1;
             cycles = cycles + 1;
@@ -112,10 +120,11 @@ module tb_von_neumann_cpu16;
                 pc0 !== pc6 || h0 !== h6 || r0 !== r6 || z0 !== z6 ||
                 pc0 !== pc7 || h0 !== h7 || r0 !== r7 || z0 !== z7 ||
                 pc0 !== pc8 || h0 !== h8 || r0 !== r8 || z0 !== z8 ||
-                pc0 !== pc9 || h0 !== h9 || r0 !== r9 || z0 !== z9)
+                pc0 !== pc9 || h0 !== h9 || r0 !== r9 || z0 !== z9 ||
+                pc0 !== pc10 || h0 !== h10 || r0 !== r10 || z0 !== z10)
                 $fatal(1, "CPU layout mismatch at cycle %0d", cycles);
         end
-        if (!h0 || !h1 || !h2 || !h3 || !h4 || !h5 || !h6 || !h7 || !h8 || !h9) $fatal(1, "CPU configurations failed to halt");
+        if (!h0 || !h1 || !h2 || !h3 || !h4 || !h5 || !h6 || !h7 || !h8 || !h9 || !h10) $fatal(1, "CPU configurations failed to halt");
         if (pc0 !== 8'd13) $fatal(1, "unexpected halt PC %0d", pc0);
         if (r0[31:16] !== 16'h0025) $fatal(1, "R1 incorrect: %h", r0[31:16]);
         if (r0[47:32] !== 16'h0017) $fatal(1, "R2 incorrect: %h", r0[47:32]);
@@ -133,7 +142,8 @@ module tb_von_neumann_cpu16;
             cpu_brent_kung.memory.mem[8'h80] !== 16'h003C ||
             cpu_plane_brent_kung.memory.mem[8'h80] !== 16'h003C ||
             cpu_hybrid_alu.memory.mem[8'h80] !== 16'h003C ||
-            cpu_plane_hybrid.memory.mem[8'h80] !== 16'h003C)
+            cpu_plane_hybrid.memory.mem[8'h80] !== 16'h003C ||
+            cpu_onehot_plane_hybrid.memory.mem[8'h80] !== 16'h003C)
             $fatal(1, "shared data memory did not retain ADD/STORE result");
         if (cpu_reference.memory.mem[8'h81] !== 16'h0005 ||
             cpu_plane_rf.memory.mem[8'h81] !== 16'h0005 ||
@@ -144,7 +154,8 @@ module tb_von_neumann_cpu16;
             cpu_brent_kung.memory.mem[8'h81] !== 16'h0005 ||
             cpu_plane_brent_kung.memory.mem[8'h81] !== 16'h0005 ||
             cpu_hybrid_alu.memory.mem[8'h81] !== 16'h0005 ||
-            cpu_plane_hybrid.memory.mem[8'h81] !== 16'h0005)
+            cpu_plane_hybrid.memory.mem[8'h81] !== 16'h0005 ||
+            cpu_onehot_plane_hybrid.memory.mem[8'h81] !== 16'h0005)
             $fatal(1, "shared data memory did not retain AND/STORE result");
         if (cpu_reference.memory.mem[8'h82] !== 16'h0037 ||
             cpu_plane_rf.memory.mem[8'h82] !== 16'h0037 ||
@@ -155,10 +166,11 @@ module tb_von_neumann_cpu16;
             cpu_brent_kung.memory.mem[8'h82] !== 16'h0037 ||
             cpu_plane_brent_kung.memory.mem[8'h82] !== 16'h0037 ||
             cpu_hybrid_alu.memory.mem[8'h82] !== 16'h0037 ||
-            cpu_plane_hybrid.memory.mem[8'h82] !== 16'h0037)
+            cpu_plane_hybrid.memory.mem[8'h82] !== 16'h0037 ||
+            cpu_onehot_plane_hybrid.memory.mem[8'h82] !== 16'h0037)
             $fatal(1, "shared data memory did not retain OR/STORE result");
         if (z0 !== 1'b1) $fatal(1, "zero flag should remain set after XOR R4,R4");
-        $display("PASS: ten CPU configurations execute ADD/XOR/AND/OR, LOAD/STORE and branch program in %0d cycles", cycles);
+        $display("PASS: eleven CPU configurations execute ADD/XOR/AND/OR, LOAD/STORE and branch program in %0d cycles", cycles);
         $finish;
     end
 endmodule
