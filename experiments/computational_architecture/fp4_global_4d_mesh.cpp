@@ -10,7 +10,6 @@
 #include <vector>
 using U64=uint64_t;using P4=std::array<U64,4>;using Grid=std::array<uint8_t,64>;using Clock=std::chrono::steady_clock;
 static constexpr int EXT[4]={2,2,4,4},STR[4]={32,16,4,1};
-static constexpr U64 gf_reduce_dummy=0; // Keeps the tile geometry constants visibly separate from field arithmetic.
 struct Masks{U64 first[4]{},last[4]{};Masks(){for(int i=0;i<64;++i){int c[4]={i/32,(i/16)%2,(i/4)%4,i%4};for(int a=0;a<4;++a){if(c[a]==0)first[a]|=U64(1)<<i;if(c[a]==EXT[a]-1)last[a]|=U64(1)<<i;}}}};
 static inline P4 gf_mul(const P4&a,const P4&b){U64 p[7]={};for(int i=0;i<4;++i)for(int j=0;j<4;++j)p[i+j]^=a[i]&b[j];for(int k=6;k>=4;--k){U64 v=p[k];p[k-4]^=v;p[k-3]^=v;}return {p[0],p[1],p[2],p[3]};}
 static inline P4 sbox(const P4&x){P4 x2=gf_mul(x,x),x4=gf_mul(x2,x2),x8=gf_mul(x4,x4),iv=gf_mul(gf_mul(x2,x4),x8);return {~iv[3],iv[0],iv[1],~iv[2]};}
