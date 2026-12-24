@@ -481,3 +481,19 @@ multi-profile calibration reduces projection error from 6.84% to 4.13% versus
 single-profile activation selection, while slightly sacrificing matched-profile
 accuracy. This motivates robust multi-profile or worst-case calibration rather
 than tuning residuals to one activation batch.
+
+
+## Real MoE checkpoint inspection harness
+
+A first real-weight validation harness now targets the public
+`FlameF0X/TinyMoE-100m-2x8-retrained` Mixtral-style checkpoint. It lazily scans
+safetensors expert projection tensors, maps each 2D projection into the
+interleaved six-axis MatrixFlow layout, and compares dense CPU projection with
+six-axis CP projection.
+
+See `REAL_MOE_CHECKPOINT_VALIDATION.md` for checkpoint metadata, setup,
+reproduction commands, and validation gates. Four shape/layout unit tests pass.
+Important: the 399 MB checkpoint could not be downloaded in the isolated
+execution environment, so no actual learned-weight result is claimed yet.
+The harness uses Gaussian probe inputs unless later extended with captured
+expert activations; this is a projection stress test, not model-quality proof.
