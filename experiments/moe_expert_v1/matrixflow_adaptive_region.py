@@ -145,6 +145,92 @@ def _svd_fit(
     }
 
 
+def _mclp_fit(
+    w: np.ndarray, tile_out: int = 32, tile_in: int = 32,
+    rank_out: int = 8, rank_in: int = 8, alternating_passes: int = 1,
+) -> tuple[Callable, int, dict]:
+    """Fit a 4D cross-lattice shared-basis candidate for one matrix region.
+
+    W is viewed as [output_cell, input_cell, local_output, local_input].
+    Output and input bases are shared along their respective outer axes;
+    each cell stores a small interaction core.
+    """
+    wf = np.asarray(w, dtype=np.float32)
+    rows, cols = wf.shape
+    if rows % tile_out or cols % tile_in:
+        raise ValueError("MCLP tile dimensions must divide the region shape")
+    if not (1 <= rank_out <= tile_out and 1 <= rank_in <= tile_in):
+        raise ValueError("MCLP ranks must fit within their tile dimensions")
+    nrow, ncol = rows // tile_out, cols // tile_in
+    blocks = [[wf[i*tile_out:(i+1)*tile_out, j*tile_in:(j+1)*tile_in]
+               for j in range(ncol)] for i in range(nrow)]
+
+    def left_basis(matrix):
+        u, _, _ = np.linalg.svd(matrix, full_matrices=False)
+        return u[:, :rank_out].astype(np.float32, copy=False)
+
+    def right_basis(matrix):
+        _, _, vt = np.linalg.svd(matrix, full_matrices=False)
+        return vt[:rank_in].astype(np.float32, copy=False)
+
+    row_bases = [
+        left_basis(np.concatenate(blocks[i], axis=1))
+        for i in range(nrow)
+    ]
+    col_bases = [
+        right_basis(np.concatenate([blocks[i][j] for i in range(nrow)], axis=0))
+        for j in range(ncol)
+    ]
+    for _ in range(max(0, alternating_passes)):
+        row_bases = [
+            left_basis(np.concatenate(
+                [blocks[i][j] @ col_bases[j].T for j in range(ncol)], axis=1))
+            for i in range(nrow)
+        ]
+        col_bases = [
+            right_basis(np.concatenate(
+                [row_bases[i].T @ blocks[i][j] for i in range(nrow)], axis=0))
+            for j in range(ncol)
+        ]
+
+    stored_rows = [a.astype(np.float16) for a in row_bases]
+    stored_cols = [b.astype(np.float16) for b in col_bases]
+    cores = np.empty((nrow, ncol, rank_out, rank_in), dtype=np.float16)
+    for i in range(nrow):
+        for j in range(ncol):
+            cores[i, j] = row_bases[i].T @ blocks[i][j] @ col_bases[j].T
+
+    storage = sum(a.nbytes for a in stored_rows + stored_cols) + cores.nbytes
+    row_exec = [a.astype(np.float32) for a in stored_rows]
+    col_exec = [b.astype(np.float32) for b in stored_cols]
+    core_exec = cores.astype(np.float32)
+
+    def run(x):
+        activations = np.asarray(x, dtype=np.float32)
+        input_latents = [
+            activations[:, j*tile_in:(j+1)*tile_in] @ col_exec[j].T
+            for j in range(ncol)
+        ]
+        output_cells = []
+        for i in range(nrow):
+            latent = np.zeros((activations.shape[0], rank_out), dtype=np.float32)
+            for j in range(ncol):
+                latent += input_latents[j] @ core_exec[i, j].T
+            output_cells.append(latent @ row_exec[i].T)
+        return np.concatenate(output_cells, axis=1)
+
+    return run, storage, {
+        "format": "4d_cross_lattice_shared_basis",
+        "tile_shape": [tile_out, tile_in],
+        "cell_grid": [nrow, ncol],
+        "ranks": [rank_out, rank_in],
+        "alternating_passes": int(alternating_passes),
+        "basis_dtype": "float16",
+        "core_dtype": "float16",
+        "fit_note": "Offline shared-basis fitting; runtime projects input cells, applies cell cores, and expands output cells.",
+    }
+
+
 def _measure(fn: Callable, x: np.ndarray, warmup: int, repeats: int) -> tuple[np.ndarray, float]:
     for _ in range(warmup):
         y = fn(x)
@@ -182,6 +268,8 @@ def evaluate_region(
     fits.append(("int4_groupwise_g64", _int4_fit(w, group_size=64)))
     for rank in svd_ranks:
         fits.append((f"svd_rank_{rank}", _svd_fit(w, rank)))
+    if w.shape[0] % 32 == 0 and w.shape[1] % 32 == 0:
+        fits.append(("mclp_4d_t32_r8", _mclp_fit(w, 32, 32, 8, 8)))
     for name, (fn, storage, details) in fits:
         y, median_ms = _measure(fn, x, warmup, repeats)
         candidates.append(CandidateResult(
