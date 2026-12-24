@@ -80,11 +80,11 @@ Indirect test cycle counts:
 
 | Memory wait | Baseline | Fused |
 |---:|---:|---:|
-| 0 | 22 | 16 |
-| 1 | 37 | 31 |
-| 3 | 67 | 61 |
+| 0 | 34 | 26 |
+| 1 | 59 | 51 |
+| 3 | 109 | 101 |
 
-The six-cycle difference is the six register-only instructions in that seven-instruction program. The two indirect memory instructions still serialize with instruction fetch on the single shared port.
+The eight-cycle difference is one fetch/execute boundary removed for each of the eight LDI instructions in the 17-instruction program. All eight indirect data operations still serialize with instruction fetch on the single shared port.
 
 ## Current scope
 
