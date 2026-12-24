@@ -4,11 +4,13 @@ module von_neumann_cpu16 #(
     parameter RF_LAYOUT = 0,
     parameter ALU_LAYOUT = 0,
     parameter PIPELINED_FETCH = 0,
-    parameter MEMORY_WAIT_CYCLES = 0
+    parameter MEMORY_WAIT_CYCLES = 0,
+    parameter STACK_TOP = 8'hFF
 ) (
     input wire clk, input wire reset,
     output wire [7:0] debug_pc, output wire debug_halted,
-    output wire [127:0] debug_registers, output wire debug_zero_flag
+    output wire [127:0] debug_registers, output wire debug_zero_flag,
+    output wire [7:0] debug_stack_pointer
 );
     wire [15:0] instruction;
     wire instruction_valid;
@@ -65,15 +67,17 @@ module von_neumann_cpu16 #(
         .memory_ready(memory_ready), .memory_read_data(memory_read_data)
     );
 
-    von_neumann_cpu16_execution_unit #(.RF_LAYOUT(RF_LAYOUT), .ALU_LAYOUT(ALU_LAYOUT)) execute (
+    von_neumann_cpu16_execution_unit #(.RF_LAYOUT(RF_LAYOUT), .ALU_LAYOUT(ALU_LAYOUT), .STACK_TOP(STACK_TOP)) execute (
         .clk(clk), .reset(reset), .instruction_valid(instruction_valid),
-        .instruction(instruction), .execute_done(execute_done),
+        .instruction(instruction), .program_counter(debug_pc),
+        .execute_done(execute_done),
         .execute_branch(execute_branch), .execute_branch_target(execute_branch_target),
         .execute_halt(execute_halt), .data_valid(data_valid),
         .data_write_enable(data_write_enable), .data_address(data_address),
         .data_write_data(data_write_data), .data_ready(data_ready),
         .data_read_data(data_read_data), .debug_registers(debug_registers),
-        .debug_zero_flag(debug_zero_flag)
+        .debug_zero_flag(debug_zero_flag),
+        .debug_stack_pointer(debug_stack_pointer)
     );
 
     von_neumann_shared_memory256x16 memory (
