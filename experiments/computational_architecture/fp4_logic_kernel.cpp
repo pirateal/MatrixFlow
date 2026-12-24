@@ -64,10 +64,41 @@ static Bytes byte_kernel(const Bytes& a,const Bytes& b,Op op) {
     for(std::size_t i=0;i<a.size();++i) out[i]=apply(op,a[i],b.empty()?0:b[i]);
     return out;
 }
+static const uint8_t (&gf_table())[16][16] {
+    static uint8_t table[16][16];
+    static bool ready=false;
+    if(!ready) { for(uint8_t x=0;x<16;++x) for(uint8_t y=0;y<16;++y) table[x][y]=gf16_mul(x,y); ready=true; }
+    return table;
+}
+static const uint8_t (&sbox_table())[16] {
+    static uint8_t table[16];
+    static bool ready=false;
+    if(!ready) { for(uint8_t x=0;x<16;++x) table[x]=nonlinear(x); ready=true; }
+    return table;
+}
 static Bytes packed_kernel(const Bytes& a,const Bytes& b,std::size_t n,Op op) {
     Bytes out((n+1)/2,0);
-    // Deliberately explicit nibble lanes: no cross-lane carry is permitted.
-    for(std::size_t i=0;i<n;++i) set4(out,i,apply(op,get4(a,i),b.empty()?0:get4(b,i)));
+    const std::size_t bytes=out.size();
+    // Two independent 4-bit lanes per byte; never allow a carry across lanes.
+    if(op==XOR_OP || op==AND_OP) {
+        for(std::size_t i=0;i<bytes;++i) out[i]=(op==XOR_OP)?static_cast<uint8_t>(a[i]^b[i]):static_cast<uint8_t>(a[i]&b[i]);
+        return out;
+    }
+    if(op==ADD_Z16) {
+        for(std::size_t i=0;i<bytes;++i) {
+            const uint8_t lo=static_cast<uint8_t>((a[i]&15)+(b[i]&15));
+            const uint8_t hi=static_cast<uint8_t>((a[i]>>4)+(b[i]>>4));
+            out[i]=static_cast<uint8_t>((lo&15)|((hi&15)<<4));
+        }
+        return out;
+    }
+    if(op==MUL_GF16) {
+        const auto& table=gf_table();
+        for(std::size_t i=0;i<n;++i) set4(out,i,table[get4(a,i)][get4(b,i)]);
+        return out;
+    }
+    const auto& table=sbox_table();
+    for(std::size_t i=0;i<n;++i) set4(out,i,table[get4(a,i)]);
     return out;
 }
 static double median(std::vector<double> v) {
