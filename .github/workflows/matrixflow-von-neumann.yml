@@ -265,6 +265,34 @@ jobs:
             done
           done
           echo "PASS: all eighteen manual/AUTO address-layout/fusion controller mappings repeat exactly"
+      - name: Map conventional and MatrixFlow CPU register-file layouts to Nangate45
+        run: |
+          set -euo pipefail
+          cat > /tmp/mf-lib/REGISTER_FILE.constr <<'EOF'
+          set_driving_cell INV_X1
+          set_load 1.0
+          EOF
+          for rf in 0 1 2; do
+            for repeat in 1 2; do
+              area_log="/tmp/register_file_${rf}_area_${repeat}.log"
+              timing_log="/tmp/register_file_${rf}_timing_${repeat}.log"
+              yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT ${rf} von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; memory; opt; techmap; opt; dfflibmap -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${area_log}"
+              area=$(grep "Chip area for module" "${area_log}" | tail -1 | awk '{print $NF}')
+              yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT ${rf} von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; memory; opt; techmap; opt; dfflibmap -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -constr /tmp/mf-lib/REGISTER_FILE.constr -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${timing_log}"
+              delay=$(grep 'WireLoad = "none"' "${timing_log}" | tail -1 | sed -E 's/.*Delay = *([0-9.]+) ps.*/\1/')
+              test -n "${area}"
+              test -n "${delay}"
+              echo "REGISTER_FILE layout=${rf} repeat=${repeat} area=${area} delay_ps=${delay}"
+              if [ "${repeat}" = "1" ]; then
+                first_area="${area}"
+                first_delay="${delay}"
+              else
+                test "${area}" = "${first_area}"
+                test "${delay}" = "${first_delay}"
+              fi
+            done
+          done
+          echo "PASS: all three CPU register-file layouts map to repeatable Nangate45 area/timing results"
       - name: Map full unified-memory CPU across register-file and fetch-fusion layouts
         run: |
           set -euo pipefail
