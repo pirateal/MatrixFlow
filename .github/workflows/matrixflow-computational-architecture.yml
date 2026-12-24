@@ -201,3 +201,12 @@ jobs:
           for changed in 1 8 32 64 128 256; do
             ./fp4_adaptive_hysteresis_4d --tiles 12 --iterations 8 --changed-tiles "$changed" --threshold-percent 50 --min-remaining 2 --repeats 7
           done
+
+      - name: Compile and validate Pass30 measured cost-aware sparse/dense controller
+        run: python experiments/computational_architecture/test_fp4_cost_aware_sparse_dense_4d.py
+      - name: Benchmark Pass30 measured cost-aware sparse/dense controller
+        run: |
+          c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_cost_aware_sparse_dense_4d.cpp -o fp4_cost_aware_sparse_dense_4d
+          for changed in 1 8 32 64 128 256; do
+            ./fp4_cost_aware_sparse_dense_4d --tiles 12 --iterations 8 --changed-tiles "$changed" --margin-percent 5 --repeats 7
+          done
