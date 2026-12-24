@@ -23,3 +23,5 @@ Fourth pass: compare the 5D shared-expert basis across all eight experts, with t
 Fifth pass: test an expert-axis decomposition, W[e] = mean(W) + sum_r A[e,r] B[r], across all eight real experts. This isolates cross-expert low-dimensional structure rather than assuming shared row/column tile bases. Triggered by commit `[real-checkpoint] test expert-axis low-rank basis`.
 
 Re-trigger after wiring the expert-axis analyzer into the checkpoint workflow. Commit message: `[real-checkpoint] run expert-axis sweep`.
+
+Sixth pass: include synthetic exact-recovery tests for the expert-axis factorization and rerun the real-checkpoint rank sweep against the final analyzer/test revision.
