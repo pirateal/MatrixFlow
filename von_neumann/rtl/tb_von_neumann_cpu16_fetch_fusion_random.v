@@ -7,10 +7,10 @@ module tb_von_neumann_cpu16_fetch_fusion_random #(
     always #5 clk = ~clk;
     reg reset = 1'b1;
 
-    wire [7:0] pc_base, pc_f0, pc_f1, pc_h0, pc_h1;
-    wire h_base, h_f0, h_f1, h_h0, h_h1;
-    wire [127:0] r_base, r_f0, r_f1, r_h0, r_h1;
-    wire z_base, z_f0, z_f1, z_h0, z_h1;
+    wire [7:0] pc_base, pc_f0, pc_f1, pc_h0, pc_h1, pc_h2;
+    wire h_base, h_f0, h_f1, h_h0, h_h1, h_h2;
+    wire [127:0] r_base, r_f0, r_f1, r_h0, r_h1, r_h2;
+    wire z_base, z_f0, z_f1, z_h0, z_h1, z_h2;
 
     integer base_cycles = 0;
     integer fused_cycles = 0;
@@ -31,6 +31,8 @@ module tb_von_neumann_cpu16_fetch_fusion_random #(
                 $fatal(1, "cpu_fused_hybrid issued simultaneous fetch/data requests");
             if (cpu_fused_hybrid_plane.controller.fetch_valid && cpu_fused_hybrid_plane.controller.arbiter_data_valid)
                 $fatal(1, "cpu_fused_hybrid_plane issued simultaneous fetch/data requests");
+            if (cpu_fused_hybrid_onehot_rf.controller.fetch_valid && cpu_fused_hybrid_onehot_rf.controller.arbiter_data_valid)
+                $fatal(1, "cpu_fused_hybrid_onehot_rf issued simultaneous fetch/data requests");
         end
     end
     reg [31:0] rng;
@@ -76,6 +78,14 @@ module tb_von_neumann_cpu16_fetch_fusion_random #(
         .debug_registers(r_h1), .debug_zero_flag(z_h1)
     );
 
+    von_neumann_cpu16 #(
+        .RF_LAYOUT(2), .ALU_LAYOUT(4), .PIPELINED_FETCH(1),
+        .MEMORY_WAIT_CYCLES(MEMORY_WAIT_CYCLES)
+    ) cpu_fused_hybrid_onehot_rf (
+        .clk(clk), .reset(reset), .debug_pc(pc_h2), .debug_halted(h_h2),
+        .debug_registers(r_h2), .debug_zero_flag(z_h2)
+    );
+
     task initialize_program;
         begin
             for (i = 0; i < 256; i = i + 1) begin
@@ -84,6 +94,7 @@ module tb_von_neumann_cpu16_fetch_fusion_random #(
                 cpu_fused_plane.memory.mem[i] = 16'h0000;
                 cpu_fused_hybrid.memory.mem[i] = 16'h0000;
                 cpu_fused_hybrid_plane.memory.mem[i] = 16'h0000;
+                cpu_fused_hybrid_onehot_rf.memory.mem[i] = 16'h0000;
             end
 
             rng = 32'h6D617472;
@@ -136,13 +147,14 @@ module tb_von_neumann_cpu16_fetch_fusion_random #(
                 cpu_fused_plane.memory.mem[i] = cpu_baseline.memory.mem[i];
                 cpu_fused_hybrid.memory.mem[i] = cpu_baseline.memory.mem[i];
                 cpu_fused_hybrid_plane.memory.mem[i] = cpu_baseline.memory.mem[i];
+                cpu_fused_hybrid_onehot_rf.memory.mem[i] = cpu_baseline.memory.mem[i];
             end
         end
     endtask
 
     function all_fused_halted;
         begin
-            all_fused_halted = h_f0 && h_f1 && h_h0 && h_h1;
+            all_fused_halted = h_f0 && h_f1 && h_h0 && h_h1 && h_h2;
         end
     endfunction
 
@@ -150,19 +162,20 @@ module tb_von_neumann_cpu16_fetch_fusion_random #(
         begin
             if (pc_base !== 8'd39 ||
                 pc_base !== pc_f0 || pc_base !== pc_f1 ||
-                pc_base !== pc_h0 || pc_base !== pc_h1)
+                pc_base !== pc_h0 || pc_base !== pc_h1 || pc_base !== pc_h2)
                 $fatal(1, "random program final PC mismatch: %0d", pc_base);
             if (r_base !== r_f0 || r_base !== r_f1 ||
-                r_base !== r_h0 || r_base !== r_h1)
+                r_base !== r_h0 || r_base !== r_h1 || r_base !== r_h2)
                 $fatal(1, "random program register state differs");
             if (z_base !== z_f0 || z_base !== z_f1 ||
-                z_base !== z_h0 || z_base !== z_h1)
+                z_base !== z_h0 || z_base !== z_h1 || z_base !== z_h2)
                 $fatal(1, "random program zero flag differs");
             for (i = 0; i < 256; i = i + 1) begin
                 if (cpu_baseline.memory.mem[i] !== cpu_fused_native.memory.mem[i] ||
                     cpu_baseline.memory.mem[i] !== cpu_fused_plane.memory.mem[i] ||
                     cpu_baseline.memory.mem[i] !== cpu_fused_hybrid.memory.mem[i] ||
-                    cpu_baseline.memory.mem[i] !== cpu_fused_hybrid_plane.memory.mem[i])
+                    cpu_baseline.memory.mem[i] !== cpu_fused_hybrid_plane.memory.mem[i] ||
+                    cpu_baseline.memory.mem[i] !== cpu_fused_hybrid_onehot_rf.memory.mem[i])
                     $fatal(1, "random program memory differs at %02x", i);
             end
         end
@@ -186,7 +199,9 @@ module tb_von_neumann_cpu16_fetch_fusion_random #(
                 pc_f0 !== pc_h0 || h_f0 !== h_h0 ||
                 r_f0 !== r_h0 || z_f0 !== z_h0 ||
                 pc_f0 !== pc_h1 || h_f0 !== h_h1 ||
-                r_f0 !== r_h1 || z_f0 !== z_h1)
+                r_f0 !== r_h1 || z_f0 !== z_h1 ||
+                pc_f0 !== pc_h2 || h_f0 !== h_h2 ||
+                r_f0 !== r_h2 || z_f0 !== z_h2)
                 $fatal(1, "fused random-program variants diverged at cycle %0d",
                     global_cycles);
         end
