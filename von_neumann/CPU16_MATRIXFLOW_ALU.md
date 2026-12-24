@@ -357,3 +357,15 @@ This is a useful middle point for the priority-mux design: the sparse hierarchy 
 The overall timing leader remains Layout 1 (MatrixFlow 4×4 grouped carry) under both selector models. The overall area leader remains Layout 5 (serial 8×2) under both selector models. Layout 8 remains an experiment; no production CPU ALU was changed.
 
 The delay values use the same pre-layout ABC model documented above (`INV_X1` primary-input driver, 1.0 fF output load, `WireLoad = "none"`, pinned Nangate45 Liberty). They are not routed or extracted timing, not a clock-period measurement, and not silicon delay. Repeated native area mappings matched exactly within this run: 160.398 twice for priority mux and 138.586 twice for masked-OR.
+
+
+## Tenth carry candidate: direct 4-bit lanes with parallel group prefix
+
+Layout 9 combines two ideas that were previously tested separately:
+
+- Each 4-bit lane computes group propagate/generate with closed-form Boolean equations and derives local sum carries directly from the lane's incoming carry.
+- The four lane summaries are joined by explicit parallel group-carry equations, rather than a serial group-carry chain.
+
+This is intended to test whether direct local equations can reduce the carry-generation duplication in Layout 1 while preserving its parallel inter-group carry structure. It is an isolated candidate in the comparison module only.
+
+The testbench and both Nangate45 mapping sweeps are expanded to ten carry networks × two selector implementations (20 combinations). The same directed/default-opcode checks, per-bit tests, 50,000 deterministic randomized vectors, native mapping repeatability check, and full CPU integration suite remain enabled. Layout 9 has no measured result yet; no production CPU RTL is changed.
