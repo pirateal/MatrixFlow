@@ -1,0 +1,78 @@
+{
+  "experiment": "MatrixFlow tiled low-rank lattice + packed INT4 residual",
+  "date": "2026-12-24",
+  "backend": "NumPy CPU; no GPU",
+  "tile_size": 32,
+  "ranks": [
+    4,
+    8,
+    16
+  ],
+  "matrix_sizes": [
+    128,
+    256,
+    512
+  ],
+  "notes": [
+    "FP16 factors; packed signed INT4 residual; one FP32 scale per tile.",
+    "Storage excludes Python object/allocator overhead.",
+    "Approximate representation is lossy, not lossless.",
+    "The Python tiled implementation was slower than dense NumPy matvec; no speedup demonstrated."
+  ],
+  "results": [
+    {
+      "n": 128,
+      "rank": 4,
+      "storage_ratio": 0.251,
+      "relative_l2_output_error": 0.1261
+    },
+    {
+      "n": 256,
+      "rank": 4,
+      "storage_ratio": 0.251,
+      "relative_l2_output_error": 0.1103
+    },
+    {
+      "n": 512,
+      "rank": 4,
+      "storage_ratio": 0.251,
+      "relative_l2_output_error": 0.1025
+    },
+    {
+      "n": 128,
+      "rank": 8,
+      "storage_ratio": 0.376,
+      "relative_l2_output_error": 0.099
+    },
+    {
+      "n": 256,
+      "rank": 8,
+      "storage_ratio": 0.376,
+      "relative_l2_output_error": 0.0794
+    },
+    {
+      "n": 512,
+      "rank": 8,
+      "storage_ratio": 0.376,
+      "relative_l2_output_error": 0.0828
+    },
+    {
+      "n": 128,
+      "rank": 16,
+      "storage_ratio": 0.626,
+      "relative_l2_output_error": 0.0491
+    },
+    {
+      "n": 256,
+      "rank": 16,
+      "storage_ratio": 0.626,
+      "relative_l2_output_error": 0.0466
+    },
+    {
+      "n": 512,
+      "rank": 16,
+      "storage_ratio": 0.626,
+      "relative_l2_output_error": 0.0434
+    }
+  ]
+}
