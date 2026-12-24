@@ -161,7 +161,7 @@ module von_neumann_cpu16_alu_select_compare #(
                 ({16{select_and_or}} & g0);
             end
             assign carry_out = select_add & g4[15];
-        end else begin : matrixflow_brent_kung16
+        end else if (ALU_LAYOUT == 3) begin : matrixflow_brent_kung16
             wire [15:0] prefix_sum;
             wire prefix_carry;
             matrixflow_brent_kung_adder #(.WIDTH(16)) prefix_adder (
@@ -181,6 +181,64 @@ module von_neumann_cpu16_alu_select_compare #(
                 ({16{select_and_or}} & bitwise_g);
             end
             assign carry_out = select_add & prefix_carry;
+        end else begin : matrixflow_4x4_local_lookahead
+            wire [15:0] p = bitwise_p;
+            wire [15:0] g = bitwise_g;
+            wire [3:0] group_p;
+            wire [3:0] group_g;
+            wire [4:0] group_carry;
+            wire [15:0] lookahead_sum;
+            assign group_carry[0] = 1'b0;
+
+            genvar group_index;
+            for (group_index = 0; group_index < 4; group_index = group_index + 1) begin : groups
+                wire p0, p1, p2, p3;
+                wire g0, g1, g2, g3;
+                wire c0, c1, c2, c3, c4;
+                assign p0 = p[group_index*4+0];
+                assign p1 = p[group_index*4+1];
+                assign p2 = p[group_index*4+2];
+                assign p3 = p[group_index*4+3];
+                assign g0 = g[group_index*4+0];
+                assign g1 = g[group_index*4+1];
+                assign g2 = g[group_index*4+2];
+                assign g3 = g[group_index*4+3];
+
+                assign group_p[group_index] = p0 & p1 & p2 & p3;
+                // Closed-form local group generate; no ripple chain is used.
+                assign group_g[group_index] =
+                    g3 | (p3 & g2) | (p3 & p2 & g1) |
+                    (p3 & p2 & p1 & g0);
+
+                assign c0 = group_carry[group_index];
+                assign c1 = g0 | (p0 & c0);
+                assign c2 = g1 | (p1 & g0) | (p1 & p0 & c0);
+                assign c3 = g2 | (p2 & g1) | (p2 & p1 & g0) |
+                    (p2 & p1 & p0 & c0);
+                assign c4 = group_g[group_index] |
+                    (group_p[group_index] & c0);
+
+                assign lookahead_sum[group_index*4+0] = p0 ^ c0;
+                assign lookahead_sum[group_index*4+1] = p1 ^ c1;
+                assign lookahead_sum[group_index*4+2] = p2 ^ c2;
+                assign lookahead_sum[group_index*4+3] = p3 ^ c3;
+                assign group_carry[group_index+1] = c4;
+            end
+
+            if (SELECT_LAYOUT == 0) begin : priority_mux
+                assign result =
+                select_add ? lookahead_sum :
+                select_xor ? bitwise_p :
+                select_and ? bitwise_g :
+                select_or ? (bitwise_p | bitwise_g) : 16'h0000;
+            end else begin : masked_or
+                assign result =
+                ({16{select_add}} & lookahead_sum) |
+                ({16{select_xor_or}} & p) |
+                ({16{select_and_or}} & g);
+            end
+            assign carry_out = select_add & group_carry[4];
         end
+    end
     endgenerate
 endmodule
