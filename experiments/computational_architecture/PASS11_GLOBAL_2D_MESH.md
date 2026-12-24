@@ -30,3 +30,16 @@ The scalar oracle indexes global node coordinates independently. It is deliberat
 ## Interpretation limits
 
 This is a deterministic cellular update rule on a globally connected torus, not yet a general neural network or a physical asynchronous processor. The benchmark compares bit-sliced C++ with a scalar byte-per-node oracle, not an optimized SIMD baseline. It measures CPU time, not energy. The result will tell us whether cross-tile communication can be implemented correctly and efficiently in the same bit-plane representation.
+
+## First GitHub CPU validation
+
+The initial full workflow run [51550011194](https://github.com/pirateal/MatrixFlow/actions/runs/51550011194) passed, including the cross-tile exactness test and benchmark.
+
+- Global mesh: 16×16 tiles, each 8×8 nodes = 128×128 = 16,384 nodes.
+- Iterations: 8; final state exact match.
+- Scalar global-coordinate oracle: 0.986982 ms.
+- Bit-sliced cross-tile kernel: 0.046192 ms.
+- Observed ratio: 21.367×.
+- State payload: 8 KiB bit-sliced versus 16 KiB byte-per-node.
+
+This establishes correct boundary exchange across tile seams and the global torus wrap. The first timing is a small 16K-node workload. The next CI sweep scales the same connected topology to 128×128 tiles (1,048,576 nodes) so the result can be compared with the earlier million-node isolated-tile experiments. As before, this is a scalar-reference comparison, not a SIMD-vs-bit-slice comparison, and it is not an energy measurement.
