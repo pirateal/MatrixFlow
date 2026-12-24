@@ -134,7 +134,7 @@ module von_neumann_cpu16_alu #(
                 ({16{select_xor_or}} & p0) |
                 ({16{select_and_or}} & g0);
             assign carry_out = select_add & g4[15];
-        end else begin : matrixflow_brent_kung16
+        end else if (ALU_LAYOUT == 3) begin : matrixflow_brent_kung16
             wire [15:0] prefix_sum;
             wire prefix_carry;
             matrixflow_brent_kung_adder #(.WIDTH(16)) prefix_adder (
@@ -146,6 +146,77 @@ module von_neumann_cpu16_alu #(
                 ({16{select_xor_or}} & bitwise_p) |
                 ({16{select_and_or}} & bitwise_g);
             assign carry_out = select_add & prefix_carry;
+        end else begin : matrixflow_hybrid_direct_local_parallel_prefix
+            wire [15:0] hybrid_sum;
+            wire hybrid_carry;
+            matrixflow_hybrid_4x4_prefix16 hybrid_adder (
+                .a(operand_a), .b(operand_b),
+                .sum(hybrid_sum), .carry_out(hybrid_carry)
+            );
+            assign result =
+                ({16{select_add}} & hybrid_sum) |
+                ({16{select_xor_or}} & bitwise_p) |
+                ({16{select_and_or}} & bitwise_g);
+            assign carry_out = select_add & hybrid_carry;
         end
     endgenerate
+endmodule
+
+// Experimental Layout 4: direct local 4-bit carry equations with
+// parallel lookahead across four group propagate/generate summaries.
+module matrixflow_hybrid_4x4_prefix16 (
+    input wire [15:0] a,
+    input wire [15:0] b,
+    output wire [15:0] sum,
+    output wire carry_out
+);
+    wire [15:0] p = a ^ b;
+    wire [15:0] g = a & b;
+    wire [3:0] group_p, group_g;
+    wire [4:0] group_carry;
+    genvar group_index;
+
+    generate
+        for (group_index = 0; group_index < 4; group_index = group_index + 1) begin : groups
+            wire p0, p1, p2, p3;
+            wire g0, g1, g2, g3;
+            wire c0, c1, c2, c3;
+            assign p0 = p[group_index*4+0];
+            assign p1 = p[group_index*4+1];
+            assign p2 = p[group_index*4+2];
+            assign p3 = p[group_index*4+3];
+            assign g0 = g[group_index*4+0];
+            assign g1 = g[group_index*4+1];
+            assign g2 = g[group_index*4+2];
+            assign g3 = g[group_index*4+3];
+
+            assign group_p[group_index] = p0 & p1 & p2 & p3;
+            assign group_g[group_index] =
+                g3 | (p3 & g2) | (p3 & p2 & g1) |
+                (p3 & p2 & p1 & g0);
+
+            assign c0 = group_carry[group_index];
+            assign c1 = g0 | (p0 & c0);
+            assign c2 = g1 | (p1 & g0) | (p1 & p0 & c0);
+            assign c3 = g2 | (p2 & g1) | (p2 & p1 & g0) |
+                (p2 & p1 & p0 & c0);
+            assign sum[group_index*4+0] = p0 ^ c0;
+            assign sum[group_index*4+1] = p1 ^ c1;
+            assign sum[group_index*4+2] = p2 ^ c2;
+            assign sum[group_index*4+3] = p3 ^ c3;
+        end
+    endgenerate
+
+    // Explicit parallel carry equations between the four 4-bit groups.
+    assign group_carry[0] = 1'b0;
+    assign group_carry[1] = group_g[0];
+    assign group_carry[2] = group_g[1] | (group_p[1] & group_g[0]);
+    assign group_carry[3] = group_g[2] |
+        (group_p[2] & group_g[1]) |
+        (group_p[2] & group_p[1] & group_g[0]);
+    assign group_carry[4] = group_g[3] |
+        (group_p[3] & group_g[2]) |
+        (group_p[3] & group_p[2] & group_g[1]) |
+        (group_p[3] & group_p[2] & group_p[1] & group_g[0]);
+    assign carry_out = group_carry[4];
 endmodule
