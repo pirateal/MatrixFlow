@@ -166,18 +166,26 @@ PASS: deterministic 40-instruction mixed program; memory_wait=3 baseline=248 fus
 This is deterministic generated-program differential testing, not exhaustive verification over all 16-bit instruction streams. The program intentionally has no branches; taken and not-taken branch handling is covered separately by the branch-heavy and mixed-branch directed programs.
 
 
-## Register-indirect memory operations — run #280
+## Register-indirect memory operations — run #286
 
-The CPU ISA now includes **LOADR** (opcode A) and **STORER** (opcode B). Both compute an 8-bit word address from the low byte of a base register. LOADR selects the base through register-file read port A and writes the returned memory word into `rd`. STORER uses read port A for its source data in `rd` and read port B for its base address in `ra`, so both values are available in parallel.
+The CPU ISA includes **LOADR** (opcode A) and **STORER** (opcode B). LOADR obtains its effective address from the low byte of the register selected by `ra`; STORER uses register-file read port A for source data in `rd` and read port B for the base in `ra`. Both use the same shared-memory ready/valid request channel.
 
-A dedicated test stores `0x005A` and `0x00A5` through two register-held addresses, then loads each value into a destination register. It compares a baseline CPU against four fused variants (both register-file layouts and both native/hybrid ALUs) at all three memory wait settings. PC, registers, zero flag and all 256 memory words are checked.
+The expanded test exercises three base-register cases: R1, R7 (highest register) and hardwired-zero R0. It stores and reloads three distinct values through R1 and R7, then stores to address zero through R0 after the original instruction at word zero has already been fetched, and loads that word back. The baseline and four fused CPU variants must match for final PC, halt, every register, zero flag and all 256 memory words.
 
-GitHub Actions run [#280](https://github.com/pirateal/MatrixFlow/actions/runs/51595419498) passed:
+GitHub Actions run [#286](https://github.com/pirateal/MatrixFlow/actions/runs/51596204799) passed the full CPU-reference and RTL workflow:
+
+| Memory wait | Baseline cycles | Fused cycles | Cycles saved |
+|---:|---:|---:|---:|
+| 0 | 34 | 26 | 8 |
+| 1 | 59 | 51 | 8 |
+| 3 | 109 | 101 | 8 |
+
+Exact RTL log:
 
 ```text
-PASS: LOADR/STORER indirect addressing; memory_wait=0 baseline=22 fused=16 cycles
-PASS: LOADR/STORER indirect addressing; memory_wait=1 baseline=37 fused=31 cycles
-PASS: LOADR/STORER indirect addressing; memory_wait=3 baseline=67 fused=61 cycles
+PASS: LOADR/STORER indirect addressing; memory_wait=0 baseline=34 fused=26 cycles
+PASS: LOADR/STORER indirect addressing; memory_wait=1 baseline=59 fused=51 cycles
+PASS: LOADR/STORER indirect addressing; memory_wait=3 baseline=109 fused=101 cycles
 ```
 
-The six-cycle saving is from the six non-memory instructions in the program. LOADR and STORER still occupy the shared port, and fetch fusion does not overlap a data transaction with an instruction fetch.
+The eight-cycle saving corresponds to the eight register-only LDI instructions. The eight LOADR/STORER requests still use the only memory port, so their latency is not overlapped with instruction fetch.
