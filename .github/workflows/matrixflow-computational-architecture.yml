@@ -57,3 +57,9 @@ jobs:
         run: |
           c++ -O3 -std=c++17 experiments/computational_architecture/fused_feedback_lattice.cpp -o fp4_feedback
           ./fp4_feedback --blocks 16384 --iterations 8 --repeats 7
+      - name: Compile and validate 2D toroidal FP4 lattice
+        run: python experiments/computational_architecture/test_fp4_2d_torus.py
+      - name: Benchmark 2D toroidal FP4 lattice
+        run: |
+          c++ -O3 -std=c++17 experiments/computational_architecture/fp4_2d_torus.cpp -o fp4_2d_torus
+          ./fp4_2d_torus --blocks 16384 --iterations 8 --repeats 7
