@@ -4,10 +4,10 @@ module tb_von_neumann_cpu16_fetch_fusion;
     always #5 clk = ~clk;
     reg reset = 1'b1;
 
-    wire [7:0] pc_base, pc_fused0, pc_fused1, pc_hybrid0, pc_hybrid1;
-    wire h_base, h_fused0, h_fused1, h_hybrid0, h_hybrid1;
-    wire [127:0] r_base, r_fused0, r_fused1, r_hybrid0, r_hybrid1;
-    wire z_base, z_fused0, z_fused1, z_hybrid0, z_hybrid1;
+    wire [7:0] pc_base, pc_fused0, pc_fused1, pc_hybrid0, pc_hybrid1, pc_hybrid2;
+    wire h_base, h_fused0, h_fused1, h_hybrid0, h_hybrid1, h_hybrid2;
+    wire [127:0] r_base, r_fused0, r_fused1, r_hybrid0, r_hybrid1, r_hybrid2;
+    wire z_base, z_fused0, z_fused1, z_hybrid0, z_hybrid1, z_hybrid2;
 
     integer global_cycles = 0;
     integer baseline_cycles = 0;
@@ -51,6 +51,13 @@ module tb_von_neumann_cpu16_fetch_fusion;
         .debug_registers(r_hybrid1), .debug_zero_flag(z_hybrid1)
     );
 
+    von_neumann_cpu16 #(
+        .RF_LAYOUT(2), .ALU_LAYOUT(4), .PIPELINED_FETCH(1)
+    ) cpu_fused_hybrid_onehot_rf (
+        .clk(clk), .reset(reset), .debug_pc(pc_hybrid2), .debug_halted(h_hybrid2),
+        .debug_registers(r_hybrid2), .debug_zero_flag(z_hybrid2)
+    );
+
     task initialize_program;
         begin
             for (i = 0; i < 256; i = i + 1) begin
@@ -59,6 +66,7 @@ module tb_von_neumann_cpu16_fetch_fusion;
                 cpu_fused_plane.memory.mem[i] = 16'h0000;
                 cpu_fused_hybrid.memory.mem[i] = 16'h0000;
                 cpu_fused_hybrid_plane.memory.mem[i] = 16'h0000;
+                cpu_fused_hybrid_onehot_rf.memory.mem[i] = 16'h0000;
             end
 
             // LDI R1,25; LDI R2,17; ADD R3,R1,R2; STORE R3,[80];
@@ -85,6 +93,7 @@ module tb_von_neumann_cpu16_fetch_fusion;
                 cpu_fused_plane.memory.mem[i] = cpu_baseline.memory.mem[i];
                 cpu_fused_hybrid.memory.mem[i] = cpu_baseline.memory.mem[i];
                 cpu_fused_hybrid_plane.memory.mem[i] = cpu_baseline.memory.mem[i];
+                cpu_fused_hybrid_onehot_rf.memory.mem[i] = cpu_baseline.memory.mem[i];
             end
         end
     endtask
@@ -93,16 +102,16 @@ module tb_von_neumann_cpu16_fetch_fusion;
         begin
             if (pc_base !== 8'd13 || pc_fused0 !== 8'd13 ||
                 pc_fused1 !== 8'd13 || pc_hybrid0 !== 8'd13 ||
-                pc_hybrid1 !== 8'd13)
+                pc_hybrid1 !== 8'd13 || pc_hybrid2 !== 8'd13)
                 $fatal(1, "fetch-fusion PC mismatch: %0d/%0d/%0d/%0d/%0d",
                     pc_base,pc_fused0,pc_fused1,pc_hybrid0,pc_hybrid1);
 
             if (r_base !== r_fused0 || r_base !== r_fused1 ||
-                r_base !== r_hybrid0 || r_base !== r_hybrid1)
+                r_base !== r_hybrid0 || r_base !== r_hybrid1 || r_base !== r_hybrid2)
                 $fatal(1, "baseline and fused CPU register states differ");
 
             if (z_base !== z_fused0 || z_base !== z_fused1 ||
-                z_base !== z_hybrid0 || z_base !== z_hybrid1)
+                z_base !== z_hybrid0 || z_base !== z_hybrid1 || z_base !== z_hybrid2)
                 $fatal(1, "baseline and fused CPU zero flags differ");
 
             if (r_base[31:16] !== 16'h0025 ||
@@ -118,24 +127,27 @@ module tb_von_neumann_cpu16_fetch_fusion;
                 cpu_fused_native.memory.mem[8'h80] !== 16'h003C ||
                 cpu_fused_plane.memory.mem[8'h80] !== 16'h003C ||
                 cpu_fused_hybrid.memory.mem[8'h80] !== 16'h003C ||
-                cpu_fused_hybrid_plane.memory.mem[8'h80] !== 16'h003C)
+                cpu_fused_hybrid_plane.memory.mem[8'h80] !== 16'h003C ||
+                cpu_fused_hybrid_onehot_rf.memory.mem[8'h80] !== 16'h003C)
                 $fatal(1, "ADD/STORE result differs across CPU implementations");
 
             if (cpu_baseline.memory.mem[8'h81] !== 16'h0005 ||
                 cpu_fused_native.memory.mem[8'h81] !== 16'h0005 ||
                 cpu_fused_plane.memory.mem[8'h81] !== 16'h0005 ||
                 cpu_fused_hybrid.memory.mem[8'h81] !== 16'h0005 ||
-                cpu_fused_hybrid_plane.memory.mem[8'h81] !== 16'h0005)
+                cpu_fused_hybrid_plane.memory.mem[8'h81] !== 16'h0005 ||
+                cpu_fused_hybrid_onehot_rf.memory.mem[8'h81] !== 16'h0005)
                 $fatal(1, "AND/STORE result differs across CPU implementations");
 
             if (cpu_baseline.memory.mem[8'h82] !== 16'h0037 ||
                 cpu_fused_native.memory.mem[8'h82] !== 16'h0037 ||
                 cpu_fused_plane.memory.mem[8'h82] !== 16'h0037 ||
                 cpu_fused_hybrid.memory.mem[8'h82] !== 16'h0037 ||
-                cpu_fused_hybrid_plane.memory.mem[8'h82] !== 16'h0037)
+                cpu_fused_hybrid_plane.memory.mem[8'h82] !== 16'h0037 ||
+                cpu_fused_hybrid_onehot_rf.memory.mem[8'h82] !== 16'h0037)
                 $fatal(1, "OR/STORE result differs across CPU implementations");
 
-            if (!h_base || !h_fused0 || !h_fused1 || !h_hybrid0 || !h_hybrid1)
+            if (!h_base || !h_fused0 || !h_fused1 || !h_hybrid0 || !h_hybrid1 || !h_hybrid2)
                 $fatal(1, "one or more CPU configurations did not halt");
         end
     endtask
@@ -146,9 +158,9 @@ module tb_von_neumann_cpu16_fetch_fusion;
         reset = 1'b0;
 
         while ((!h_base || !h_fused0 || !h_fused1 ||
-                !h_hybrid0 || !h_hybrid1) && global_cycles < 100) begin
+                !h_hybrid0 || !h_hybrid1 || !h_hybrid2) && global_cycles < 100) begin
             if (!h_base) baseline_cycles = baseline_cycles + 1;
-            if (!h_fused0 || !h_fused1 || !h_hybrid0 || !h_hybrid1)
+            if (!h_fused0 || !h_fused1 || !h_hybrid0 || !h_hybrid1 || !h_hybrid2)
                 fused_cycles = fused_cycles + 1;
 
             @(posedge clk);
@@ -162,7 +174,9 @@ module tb_von_neumann_cpu16_fetch_fusion;
                 pc_fused0 !== pc_hybrid0 || h_fused0 !== h_hybrid0 ||
                 r_fused0 !== r_hybrid0 || z_fused0 !== z_hybrid0 ||
                 pc_fused0 !== pc_hybrid1 || h_fused0 !== h_hybrid1 ||
-                r_fused0 !== r_hybrid1 || z_fused0 !== z_hybrid1)
+                r_fused0 !== r_hybrid1 || z_fused0 !== z_hybrid1 ||
+                pc_fused0 !== pc_hybrid2 || h_fused0 !== h_hybrid2 ||
+                r_fused0 !== r_hybrid2 || z_fused0 !== z_hybrid2)
                 $fatal(1, "fused CPU layout mismatch at global cycle %0d",global_cycles);
         end
 
