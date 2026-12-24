@@ -155,6 +155,19 @@ jobs:
           yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 1 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
           yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 2 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
           yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 3 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+      - name: Isolate and compare four standalone 16-bit adders
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_adder16_compare -o /tmp/mf_adder16_compare_tb \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/group_prefix_adder16.v \
+            von_neumann/rtl/brent_kung_prefix_adder.v \
+            von_neumann/rtl/matrixflow_adder16_compare.v \
+            von_neumann/rtl/tb_matrixflow_adder16_compare.v
+          vvp /tmp/mf_adder16_compare_tb
+          yosys -p "read_verilog von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 0 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/group_prefix_adder16.v von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 1 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+          yosys -p "read_verilog von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 2 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 3 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
       - name: Verify conventional and MatrixFlow 8x16 CPU register files
         run: |
           iverilog -g2012 -Wall -s tb_von_neumann_cpu16_register_file -o /tmp/mf_cpu16_regfile_tb \
