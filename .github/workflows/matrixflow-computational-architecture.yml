@@ -31,3 +31,5 @@ jobs:
         run: python experiments/computational_architecture/sparse_feedback_lattice.py --smoke
       - name: Run exhaustive 4-bit algebra validation
         run: python experiments/computational_architecture/four_bit_algebras.py --smoke
+      - name: Compile and validate native CPU cache kernel
+        run: python experiments/computational_architecture/test_cpu_cache_kernel.py
