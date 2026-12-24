@@ -399,6 +399,21 @@ jobs:
               von_neumann/rtl/von_neumann_cpu16.v \
               von_neumann/rtl/tb_von_neumann_cpu16_indirect_memory.v
             vvp /tmp/mf_vn_indirect_${wait_cycles}_tb
+            iverilog -g2012 -Wall \
+              -Ptb_von_neumann_cpu16_self_modifying_code.MEMORY_WAIT_CYCLES=${wait_cycles} \
+              -s tb_von_neumann_cpu16_self_modifying_code \
+              -o /tmp/mf_vn_selfmod_${wait_cycles}_tb \
+              von_neumann/rtl/von_neumann_shared_memory256x16.v \
+              von_neumann/rtl/von_neumann_memory_arbiter.v \
+              von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+              von_neumann/rtl/von_neumann_cpu16_register_file.v \
+              von_neumann/rtl/cla4_cell.v \
+              von_neumann/rtl/brent_kung_prefix_adder.v \
+              von_neumann/rtl/von_neumann_cpu16_alu.v \
+              von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+              von_neumann/rtl/von_neumann_cpu16.v \
+              von_neumann/rtl/tb_von_neumann_cpu16_self_modifying_code.v
+            vvp /tmp/mf_vn_selfmod_${wait_cycles}_tb
           done
       - name: Verify integrated 16-bit CPU on unified von Neumann memory
         run: |
