@@ -61,3 +61,8 @@ The 8-bit PC now has conventional and MatrixFlow bit-plane RTL implementations, 
 ## Integrated CPU core
 
 A first 8-bit stored-program CPU now connects the PC, register file, instruction decoder/control, and ALU. Set `LAYOUT=0` for conventional register/PC storage or `LAYOUT=1` for MatrixFlow bit-plane storage. See [CPU8.md](CPU8.md), [RTL core](rtl/matrixflow_cpu8.v), and [integration testbench](rtl/tb_matrixflow_cpu8.v). The instruction ROM is external at this stage.
+
+
+## Data-memory layout experiment
+
+A matching 16 x 8-bit RAM pair now compares conventional word storage with eight MatrixFlow bit planes. Both expose asynchronous read and synchronous write semantics and are checked against a common expected-memory model. See [data RAM specification and results](DATA_RAM.md), [conventional RTL](rtl/conventional_data_ram16x8.v), [MatrixFlow RTL](rtl/matrixflow_data_ram16x8.v), and [testbench](rtl/tb_data_ram16x8.v). CI also gathers generic Yosys statistics for both implementations.
