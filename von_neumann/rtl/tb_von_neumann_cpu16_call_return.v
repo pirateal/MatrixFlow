@@ -16,6 +16,39 @@ module tb_von_neumann_cpu16_call_return #(
     integer baseline_cycles = 0;
     integer fused_cycles = 0;
     integer i;
+    reg stack_request_waiting = 1'b0;
+    reg [7:0] held_stack_pointer = 8'h00;
+    reg [7:0] held_stack_address = 8'h00;
+    reg [15:0] held_stack_payload = 16'h0000;
+    reg held_stack_write = 1'b0;
+
+    // Sample the baseline CPU's shared-memory stack transaction at each edge.
+    // Its pointer, address, direction and payload must remain stable until the
+    // arbiter accepts CALL/RET, including the acceptance edge itself.
+    always @(posedge clk) begin
+        if (reset) begin
+            stack_request_waiting <= 1'b0;
+        end else begin
+            if (stack_request_waiting) begin
+                if (cpu_baseline.debug_stack_pointer !== held_stack_pointer ||
+                    cpu_baseline.data_address !== held_stack_address ||
+                    cpu_baseline.data_write_data !== held_stack_payload ||
+                    cpu_baseline.data_write_enable !== held_stack_write)
+                    $fatal(1, "CALL/RET stack request changed while waiting for memory");
+            end
+            if (cpu_baseline.data_valid && !cpu_baseline.data_ready) begin
+                if (!stack_request_waiting) begin
+                    held_stack_pointer <= cpu_baseline.debug_stack_pointer;
+                    held_stack_address <= cpu_baseline.data_address;
+                    held_stack_payload <= cpu_baseline.data_write_data;
+                    held_stack_write <= cpu_baseline.data_write_enable;
+                end
+                stack_request_waiting <= 1'b1;
+            end else begin
+                stack_request_waiting <= 1'b0;
+            end
+        end
+    end
 
     von_neumann_cpu16 #(
         .RF_LAYOUT(0), .ALU_LAYOUT(0), .PIPELINED_FETCH(0),
