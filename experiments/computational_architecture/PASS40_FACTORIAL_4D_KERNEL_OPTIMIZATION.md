@@ -74,7 +74,9 @@ Pass40 supports keeping the combined implementation as the candidate optimized p
 - The result remains a CPU microbenchmark; neither GitHub-hosted runner is the user's local i5-10400.
 - The kernel performs the same arithmetic and stores the same 4-bit node symbols. No compression, approximation, or numerical behavior change is involved.
 
-The results are encouraging but are not yet a reason to replace every caller's baseline. The next integration step should expose the optimized kernel as a separate callable path and retain the original scalar/bit-sliced oracles for differential testing.
+The factorial result was subsequently integrated as the separate callable \`run_bits_optimized\` in \`fp4_weighted_4d_mesh.cpp\`. The original \`run_bits\` remains unchanged. Pass40's final validation run (#4) was updated to call the production candidate directly and assert \`production_kernel_exact=true\` in the smoke and six-size comparison. The main computational-architecture workflow and the Pass40 GCC/MSVC workflow both passed for that integrated source in [run #4](https://github.com/pirateal/MatrixFlow/actions/runs/51595915603).
+
+The baseline remains available as a differential oracle. Existing Pass14/Pass38 callers have not been silently redirected; integration into additional call sites should be deliberate and retain exactness checks.
 
 ## Reproduction
 
