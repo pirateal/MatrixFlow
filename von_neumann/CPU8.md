@@ -64,3 +64,19 @@ The test runs three configurations in parallel:
 - MatrixFlow register file and PC with MatrixFlow bit-plane RAM.
 
 It verifies two stores, two loads (`R2=0xA5`, `R4=0x5A`), downstream XOR results (`R5=0xFF`, `R7=0x00`), a taken zero-flag branch, skipped bad instruction, and stable HALT. Control, PC, register writeback and memory-write signals are compared cycle by cycle. This is a directed integration test; exhaustive address/data and instruction verification remain future work.
+
+
+## Banked memory bus and indirect addressing
+
+The CPU can optionally instantiate the four-bank, 64-byte memory subsystem using `MEM_BANKED=1`. The memory bus is a single zero-wait request channel. The 6-bit address maps as `[5:4] = bank` and `[3:0] = word within bank`. Direct `LOAD` and `STORE` instructions retain their existing 4-bit address encoding and therefore access bank 0.
+
+Two register-indirect operations expose the full banked address space:
+
+| Opcode | Mnemonic | Operation |
+|---|---|---|
+| A | LOADR | `rd = memory[register[ra][5:0]]` |
+| B | STORER | `memory[register[ra][5:0]] = register[rd]` |
+
+For these instructions, `[11:9]` selects the destination/source register and `[8:6]` selects the register holding the byte address. The CPU uses its second register-file read port for the address while the first read port supplies STORE data. Since the current memory bus is zero-wait, the CPU does not insert wait cycles. A future variable-latency memory must add explicit stall/ready handling before it can be safely connected.
+
+The banked integration test runs three CPU configurations: conventional register/PC state with conventional banked RAM; MatrixFlow register/PC state with conventional banked RAM; and MatrixFlow state with MatrixFlow bit-plane banked RAM. It writes and reads addresses 3 and 48 (bank 0 and bank 3), checks store addresses/data, checks loaded values and downstream ALU results, and verifies branch and HALT behaviour. This test is intended to prove address routing and layout equivalence, not increased parallel bandwidth.
