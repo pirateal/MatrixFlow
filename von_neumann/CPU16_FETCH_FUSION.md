@@ -450,3 +450,53 @@ Comparing the register-file architectures directly, the bit-plane implementation
 **Engineering conclusion:** retain the MatrixFlow bit-plane register file as a valid alternative, but do not infer that it is automatically faster because its storage is transposed into bit planes. The current implementation uses variable-index selection from each bit plane for the two read ports. The next experiment should compare that mux-style selection with an explicit shared one-hot register-address decoder and masked-OR read network, and measure the register file both in isolation and inside the full CPU.
 
 The full CPU delay values are pre-layout ABC estimates after mapping the behavioral memory to standard cells. They are not SRAM-macro PPA, placed/routed timing, signoff STA, clock frequency or power measurements.
+
+
+## MatrixFlow one-hot bit-plane register file — RF_LAYOUT=2, run #384
+
+A third 8×16 register-file implementation has been added without replacing the earlier variants:
+
+- `RF_LAYOUT=0`: conventional word-major 8×16 register file.
+- `RF_LAYOUT=1`: original MatrixFlow bit-plane storage with variable-index read selection.
+- `RF_LAYOUT=2`: MatrixFlow bit-plane storage with one-hot decoded register addresses and masked-OR reads.
+
+The new layout decodes each of the two read addresses to one of seven one-hot bits, masks each 7-entry bit plane and OR-reduces the selected bit. The write address is also decoded once and shared across all sixteen bit planes; each plane uses a single synchronous vector-update process. R0 decodes to all zeroes, preserving its hardwired-zero semantics. The original RF_LAYOUT=1 remains available as a reference.
+
+GitHub Actions run [#384](https://github.com/pirateal/MatrixFlow/actions/runs/51616754431) passed both CPU-reference and full RTL-simulation jobs. The three register-file versions were compared after directed walking-one/walking-zero traffic, attempted writes to R0 and 3,000 deterministic random writes. Both read ports were checked across all 64 address pairs after each write, and the complete 128-bit debug-register view was compared:
+
+```text
+PASS: conventional, mux bit-plane and one-hot bit-plane 8x16 register files equivalent; directed patterns and 3000 randomized writes verified
+```
+
+The 11-configuration CPU instruction test also passed, adding the RF_LAYOUT=2/hybrid-ALU core to ADD, XOR, AND, OR, LOAD, STORE, branch and HALT checks. The random 40-instruction CPU and indirect LOADR/STORER test both exercised the new fused RF_LAYOUT=2/hybrid-ALU CPU at 0, 1 and 3 memory-wait cycles, comparing registers, flags, PC and all 256 memory words against the baseline.
+
+### Isolated register-file Nangate45 mapping
+
+All three RF layouts were mapped twice with the pinned Nangate45 library and the same input-drive/output-load constraints. Repeated area and delay figures matched exactly:
+
+| Register-file layout | Mapped area | ABC estimated delay |
+|---|---:|---:|
+| Conventional word-major (0) | 1,278.662 | 321.64 ps |
+| MatrixFlow bit planes, variable-index read (1) | 1,156.036 | 313.64 ps |
+| MatrixFlow bit planes, one-hot masked-OR read (2) | **996.702** | 315.72 ps |
+
+RF_LAYOUT=2 reduces the isolated mapped area by **13.78%** versus RF_LAYOUT=1 and **22.05%** versus conventional. Its delay is 2.08 ps (0.66%) above RF_LAYOUT=1, but 5.92 ps (1.84%) below conventional. This is a strong area reduction with effectively similar delay to the earlier bit-plane layout.
+
+### Full 256×16 CPU mapping
+
+The complete CPU was also mapped with the hybrid ALU, AUTO controller address policy, all three register-file layouts, and fusion off/on. The 256×16 behavioral unified memory is expanded to standard-cell logic by the synthesis flow; it is not a compiled SRAM macro. All four repeated mappings for each RF/fusion configuration matched exactly:
+
+| Register file | Fusion | Full CPU area | ABC estimated delay |
+|---|---:|---:|---:|
+| Conventional (0) | Off | 35,275.590 | 1,017.42 ps |
+| Conventional (0) | On | 35,333.046 | 1,024.06 ps |
+| Variable-index bit planes (1) | Off | 35,132.748 | 1,115.34 ps |
+| Variable-index bit planes (1) | On | 35,171.318 | 1,127.72 ps |
+| One-hot bit planes (2) | Off | **35,143.388** | **1,003.40 ps** |
+| One-hot bit planes (2) | On | **35,180.096** | 1,138.38 ps |
+
+With fusion disabled, RF_LAYOUT=2 is **10.64% faster** by the ABC estimate than RF_LAYOUT=1 (1,003.40 versus 1,115.34 ps), while the complete CPU area is only 0.03% larger. It is also 1.38% faster and 0.37% smaller than the conventional CPU in this mapping.
+
+With fusion enabled, RF_LAYOUT=2 is 10.66 ps (0.95%) slower than RF_LAYOUT=1 and 114.32 ps (11.16%) slower than conventional, although still 0.43% smaller in area than conventional. This interaction suggests that the critical path depends on the combination of RF read selection and fused successor-fetch control; the isolated RF delay alone does not predict the full CPU timing for every mode.
+
+**Current decision:** keep RF_LAYOUT=2 as a verified, selectable MatrixFlow alternative. It is particularly promising for the non-fused CPU, where it is both smaller and faster than RF_LAYOUT=1 in the current full-CPU mapping. Do not globally replace RF_LAYOUT=1 or claim that the new RF is always faster: fusion-on results are mixed and need a timing-path diagnosis. The full CPU’s behavioral-memory mapping and ABC delay remain pre-layout estimates, not physical SRAM, routed timing, signoff STA, frequency or power results.
