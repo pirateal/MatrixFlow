@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from auth import GitHubOIDCVerifier
 from protocol import (
     DEFAULT_MAX_PAYLOAD_BYTES,
     FrameError,
@@ -45,6 +46,7 @@ class ControllerState:
         max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES,
         max_queue_depth: int = DEFAULT_QUEUE_DEPTH,
         presence_ttl_seconds: int = DEFAULT_PRESENCE_TTL_SECONDS,
+        oidc_verifier: GitHubOIDCVerifier | None = None,
     ) -> None:
         if not 1 <= max_payload_bytes <= DEFAULT_MAX_PAYLOAD_BYTES:
             raise ValueError("max_payload_bytes must be between 1 and 262144")
@@ -58,6 +60,7 @@ class ControllerState:
         self.max_payload_bytes = max_payload_bytes
         self.max_queue_depth = max_queue_depth
         self.presence_ttl_seconds = presence_ttl_seconds
+        self.oidc_verifier = oidc_verifier
         self.lock = threading.RLock()
         self.condition = threading.Condition(self.lock)
         self.users: dict[str, dict[str, Any]] = {}
@@ -73,19 +76,30 @@ class ControllerState:
             if not isinstance(config, dict):
                 raise ValueError(f"user config for {user_id} must be an object")
             token = config.get("token")
-            if not isinstance(token, str) or len(token) < 24:
-                raise ValueError(f"user {user_id} requires a token of at least 24 characters")
-            if token in self.token_to_user:
-                raise ValueError("each user must have a unique token")
+            audience = config.get("audience")
+            if token is None and audience is None:
+                raise ValueError(f"user {user_id} requires a local token or OIDC audience")
+            if token is not None and (not isinstance(token, str) or len(token) < 24):
+                raise ValueError(f"user {user_id} token must contain at least 24 characters")
+            if audience is not None and (
+                not isinstance(audience, str) or not audience.startswith("mfc-user-")
+            ):
+                raise ValueError(f"user {user_id} has an invalid OIDC audience")
+            if token is not None and token in self.token_to_user:
+                raise ValueError("each local user token must be unique")
+            if audience is not None and oidc_verifier is None:
+                raise ValueError(f"user {user_id} uses OIDC but no verifier is configured")
             allowed = config.get("allow", [])
             if not isinstance(allowed, list) or any(
                 not isinstance(peer, str) or not USER_ID_PATTERN.fullmatch(peer)
                 for peer in allowed
             ):
                 raise ValueError(f"user {user_id} has an invalid allow list")
-            self.token_to_user[token] = user_id
+            if token is not None:
+                self.token_to_user[token] = user_id
             self.users[user_id] = {
                 "token": token,
+                "audience": audience,
                 "allowed": set(allowed),
                 "last_seen": 0.0,
                 "agent_name": "",
@@ -110,6 +124,11 @@ class ControllerState:
         for candidate, user_id in self.token_to_user.items():
             if hmac.compare_digest(token, candidate):
                 match = user_id
+        if self.oidc_verifier is not None:
+            for user_id, user in self.users.items():
+                audience = user.get("audience")
+                if audience and self.oidc_verifier.validate(token, audience):
+                    match = user_id
         return match
 
     def connect(self, user_id: str, agent_name: str = "") -> dict[str, Any]:
@@ -333,10 +352,13 @@ def make_handler(state: ControllerState):
             self._send_json(404, {"ok": False, "error": "not_found"})
 
         def do_GET(self) -> None:
+            parsed = urlsplit(self.path)
+            if parsed.path == "/health":
+                self._send_json(200, {"ok": True, "service": "matrixflow-network-controller"})
+                return
             user_id = self._authenticate()
             if user_id is None:
                 return
-            parsed = urlsplit(self.path)
             if parsed.path == "/v1/status":
                 self._send_json(200, state.status(user_id))
                 return
@@ -370,7 +392,7 @@ class NetworkControllerServer(ThreadingHTTPServer):
         super().__init__(address, make_handler(state))
 
 
-def load_config(path: str) -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
+def load_config(path: str) -> tuple[dict[str, dict[str, Any]], dict[str, int], GitHubOIDCVerifier | None]:
     try:
         config = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -380,11 +402,26 @@ def load_config(path: str) -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
     limits = config.get("limits", {})
     if not isinstance(limits, dict):
         raise ValueError("limits must be an object")
+    oidc_config = config.get("oidc")
+    verifier = None
+    if oidc_config is not None:
+        if not isinstance(oidc_config, dict):
+            raise ValueError("oidc config must be an object")
+        required = ("repository", "repository_id", "ref", "workflow_ref", "run_id")
+        if any(not isinstance(oidc_config.get(key), str) or not oidc_config[key] for key in required):
+            raise ValueError("oidc config is missing a required string claim")
+        verifier = GitHubOIDCVerifier(
+            oidc_config["repository"],
+            oidc_config["repository_id"],
+            oidc_config["ref"],
+            oidc_config["workflow_ref"],
+            oidc_config["run_id"],
+        )
     return config["users"], {
         "max_payload_bytes": int(limits.get("max_payload_bytes", DEFAULT_MAX_PAYLOAD_BYTES)),
         "max_queue_depth": int(limits.get("max_queue_depth", DEFAULT_QUEUE_DEPTH)),
         "presence_ttl_seconds": int(limits.get("presence_ttl_seconds", DEFAULT_PRESENCE_TTL_SECONDS)),
-    }
+    }, verifier
 
 
 def main() -> int:
@@ -396,8 +433,8 @@ def main() -> int:
     if args.host not in ("127.0.0.1", "::1", "localhost"):
         parser.error("the prototype binds to loopback only; expose it through a TLS tunnel or TLS proxy")
     try:
-        users, limits = load_config(args.config)
-        state = ControllerState(users, **limits)
+        users, limits, verifier = load_config(args.config)
+        state = ControllerState(users, oidc_verifier=verifier, **limits)
     except (ValueError, TypeError) as exc:
         parser.error(str(exc))
     server = NetworkControllerServer((args.host, args.port), state)
