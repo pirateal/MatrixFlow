@@ -421,6 +421,7 @@ def select_representation(
         "selected_final_test_median_ms": selected_ms,
         "selected_speed_ratio_vs_dense": dense_ms / max(selected_ms, 1e-12),
         "rejection_reasons": sorted(set(rejection_reasons)),
+        "selection_used_final_test": False,
         "selection_protocol": (
             "fit on calibration only; select minimum-storage candidate on validation; "
             "evaluate the frozen choice once on final held-out prompts"
