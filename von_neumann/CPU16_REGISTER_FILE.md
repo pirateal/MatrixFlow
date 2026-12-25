@@ -23,12 +23,14 @@ The one-hot forms are not assumed to be smaller or faster in every context. Thei
 
 The integrated CPU accepts `RF_LAYOUT=4` as a compile-time AUTO policy:
 
-| Fetch policy | Effective RF layout | Measured objective |
+| Fetch policy | Effective RF layout | Latest measured trade-off |
 |---|---:|---|
-| Fused fetch off | 2 — bit-plane one-hot | Lowest full-CPU area |
-| Fused fetch on | 3 — word-major one-hot | Lowest full-CPU delay |
+| Fused fetch off | 2 — bit-plane one-hot | Near-minimum area (0.10% above layout 3 off), with 115 ps lower estimated delay |
+| Fused fetch on | 3 — word-major one-hot | Lowest mapped area among fused configurations; 16 ps slower than the fastest fused layout (layout 1) |
 
-Explicit layouts 0-3 remain available and override AUTO. The selection is based on the measured full-CPU Nangate45 sweep, not on an assumption that one representation is universally superior. A dedicated integrated test compares AUTO against the corresponding explicit layout in both fetch modes.
+The latest full-CPU sweep is [run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449); its complete repeated-mapping table is in [FULL_CPU_MAPPING.md](FULL_CPU_MAPPING.md). The Pareto results show that no single physical layout is fastest and smallest in every mode: layout 0 off is the fastest overall non-fused configuration, layout 3 off is the smallest overall, layout 1 on is the fastest fused configuration, and layout 3 on is the smallest fused configuration. The AUTO choices are deliberate Pareto compromises, not universal speed winners.
+
+Explicit layouts 0–3 remain available and override AUTO. A dedicated integrated test compares AUTO against the corresponding explicit layout in both fetch modes.
 
 The integrated AUTO-policy test and the full CPU RTL suite passed in [GitHub Actions run #428](https://github.com/pirateal/MatrixFlow/actions/runs/51710066499).
 
