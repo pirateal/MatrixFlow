@@ -76,6 +76,55 @@ jobs:
               vvp /tmp/mf_vn_reset_abort_${wait_cycles}_${test_kind}_tb
             done
           done
+      - name: Verify reset during back-pressure and recovery after latched faults
+        run: |
+          set -euo pipefail
+          for test_kind in 0 1 2; do
+            if [ "${test_kind}" = "0" ]; then
+              waits=(3)
+            else
+              waits=(0 3)
+            fi
+            for wait_cycles in "${waits[@]}"; do
+              iverilog -g2012 -Wall \
+                -Ptb_von_neumann_cpu16_reset_recovery.MEMORY_WAIT_CYCLES=${wait_cycles} \
+                -Ptb_von_neumann_cpu16_reset_recovery.TEST_KIND=${test_kind} \
+                -s tb_von_neumann_cpu16_reset_recovery \
+                -o /tmp/mf_vn_reset_recovery_${test_kind}_${wait_cycles}_tb \
+                von_neumann/rtl/von_neumann_shared_memory256x16.v \
+                von_neumann/rtl/von_neumann_memory_arbiter.v \
+                von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+                von_neumann/rtl/von_neumann_cpu16_register_file.v \
+                von_neumann/rtl/cla4_cell.v \
+                von_neumann/rtl/brent_kung_prefix_adder.v \
+                von_neumann/rtl/von_neumann_cpu16_alu.v \
+                von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+                von_neumann/rtl/von_neumann_cpu16.v \
+                von_neumann/rtl/tb_von_neumann_cpu16_reset_recovery.v
+              vvp /tmp/mf_vn_reset_recovery_${test_kind}_${wait_cycles}_tb
+            done
+          done
+      - name: Verify CPU data request stability and exactly-once side effects
+        run: |
+          set -euo pipefail
+          for rf_layout in 0 2; do
+            iverilog -g2012 -Wall \
+              -Ptb_von_neumann_cpu16_request_contract.MEMORY_WAIT_CYCLES=3 \
+              -Ptb_von_neumann_cpu16_request_contract.RF_LAYOUT=${rf_layout} \
+              -s tb_von_neumann_cpu16_request_contract \
+              -o /tmp/mf_vn_request_contract_${rf_layout}_tb \
+              von_neumann/rtl/von_neumann_shared_memory256x16.v \
+              von_neumann/rtl/von_neumann_memory_arbiter.v \
+              von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+              von_neumann/rtl/von_neumann_cpu16_register_file.v \
+              von_neumann/rtl/cla4_cell.v \
+              von_neumann/rtl/brent_kung_prefix_adder.v \
+              von_neumann/rtl/von_neumann_cpu16_alu.v \
+              von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+              von_neumann/rtl/von_neumann_cpu16.v \
+              von_neumann/rtl/tb_von_neumann_cpu16_request_contract.v
+            vvp /tmp/mf_vn_request_contract_${rf_layout}_tb
+          done
       - name: Verify nested CALL and RET stack before topology sweeps
         run: |
           set -euo pipefail
