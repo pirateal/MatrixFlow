@@ -78,7 +78,7 @@ jobs:
           PORT=8766
           python3 experiments/nat_traversal/cluster_gateway.py \
             --token "$PROBE_TOKEN" --run-id "$GITHUB_RUN_ID" \
-            --host 127.0.0.1 --port "$PORT" --workers 8 --payload-bytes 8192 \
+            --host 127.0.0.1 --port "$PORT" --workers 8 --payload-bytes 131072 \
             > /tmp/mfrc-cluster-gateway.log 2>&1 &
           SERVER_PID=$!
           echo "$SERVER_PID" > /tmp/mfrc-cluster-server.pid
@@ -204,8 +204,8 @@ jobs:
           echo "EIGHT_WORKER_CLUSTER=PASS"
           echo "DISTRIBUTED_OPERATION=INT8_MATVEC_V1"
           echo "PAYLOAD_ENCODING=raw-signed-int8"
-          echo "EXPECTED_MATRIX_SHAPE=256x256"
-          echo "EXPECTED_MACS=65536"
+          echo "EXPECTED_MATRIX_SHAPE=1024x1024"
+          echo "EXPECTED_MACS=1048576"
           jq '{
             expected_workers,
             registered_workers,
