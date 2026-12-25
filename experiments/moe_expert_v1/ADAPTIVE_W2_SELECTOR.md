@@ -3,7 +3,7 @@
 **Branch:** `mf-npu-w2-adaptive-selector-v1`  
 **Target checkpoint:** `FlameF0X/TinyMoE-100m-2x8-retrained`  
 **Execution:** GitHub-hosted CPU runners  
-**State:** selector prototype and synthetic tests implemented; real 64-prompt validation pending
+**State:** selector prototype and synthetic tests implemented; exact-head unit gate passed; 64-prompt real-checkpoint run requested by the current branch commit.
 
 ## Why a per-layer selector is needed
 
