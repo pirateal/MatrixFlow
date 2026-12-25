@@ -1,0 +1,66 @@
+name: Start MatrixFlow Copilot Coding Agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: Existing MatrixFlow issue number to assign to Copilot
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  assign-copilot:
+    name: Assign issue to Copilot cloud agent
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate token and issue number
+        env:
+          COPILOT_ASSIGNMENT_TOKEN: ${{ secrets.COPILOT_ASSIGNMENT_TOKEN }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${COPILOT_ASSIGNMENT_TOKEN}" ]]; then
+            echo "::error::Missing repository Actions secret COPILOT_ASSIGNMENT_TOKEN. See AGENT_FACTORY.md for setup."
+            exit 1
+          fi
+          if [[ ! "${ISSUE_NUMBER}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::issue_number must be a positive integer."
+            exit 1
+          fi
+      - name: Assign Copilot and start its coding task
+        env:
+          COPILOT_ASSIGNMENT_TOKEN: ${{ secrets.COPILOT_ASSIGNMENT_TOKEN }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+        run: |
+          set -euo pipefail
+          payload="$(jq -n \
+            --arg repo "pirateal/MatrixFlow" \
+            --arg instructions "Work in an isolated branch. Inspect MatrixFlow architecture and existing engineering notes first. Implement only the task in the issue. Run relevant CPU-only tests and report exact commands and evidence. Do not merge, force-push, weaken tests, or add secrets. Open a reviewable pull request." \
+            '{assignees:["copilot-swe-agent[bot]"], agent_assignment:{target_repo:$repo, base_branch:"main", custom_instructions:$instructions, custom_agent:"", model:""}}')"
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          status="$(curl --silent --show-error --output "$response_file" --write-out "%{http_code}" \
+            --request POST \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer ${COPILOT_ASSIGNMENT_TOKEN}" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --header "Content-Type: application/json" \
+            --data "$payload" \
+            "https://api.github.com/repos/pirateal/MatrixFlow/issues/${ISSUE_NUMBER}/assignees")"
+          if [[ "$status" -lt 200 || "$status" -ge 300 ]]; then
+            echo "::error::GitHub Copilot assignment failed (HTTP $status). Check Copilot plan/repository enablement and token permissions."
+            cat "$response_file"
+            exit 1
+          fi
+          if ! jq -e 'any(.assignees[]?; .login == "copilot-swe-agent[bot]")' "$response_file" >/dev/null; then
+            echo "::error::GitHub accepted the request but the response does not show copilot-swe-agent[bot] assigned."
+            jq '{number, assignees}' "$response_file"
+            exit 1
+          fi
+          jq '{number, title, assignees: [.assignees[].login]}' "$response_file"
+          echo "Copilot assignment request accepted. Track the agent session and resulting PR in GitHub."
