@@ -36,7 +36,7 @@ jobs:
             experiments/network_controller/test_network_controller.py
           (
             cd experiments/network_controller
-            python3 -m unittest -v test_network_controller.py
+            python3 -m unittest -v test_network_controller.py test_ip_packet.py
           )
 
   rendezvous:
