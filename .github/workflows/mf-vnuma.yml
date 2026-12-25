@@ -1,0 +1,34 @@
+name: MatrixFlow MF-vNUMA CPU Validation
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - ".github/workflows/mf-vnuma.yml"
+      - "experiments/mf_vnuma/**"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mf-vnuma-cpu-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  cpu-reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and test shared-address-space model
+        run: |
+          set -euo pipefail
+          python3 -m py_compile experiments/mf_vnuma/runtime.py experiments/mf_vnuma/test_runtime.py
+          cd experiments/mf_vnuma
+          python3 -m unittest -v
+          python3 - <<'PY'
+          import json
+          from runtime import benchmark
+          result=benchmark(8,128)
+          print("MF_VNUMA_BENCHMARK="+json.dumps(result,sort_keys=True))
+          assert result["memory"]["allocated_pages"]==128
+          assert result["memory"]["nodes"]==8
+          print("MF_VNUMA_CPU_VALIDATION=PASS")
+          PY
