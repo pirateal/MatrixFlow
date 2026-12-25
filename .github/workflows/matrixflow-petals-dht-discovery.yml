@@ -46,6 +46,21 @@ jobs:
           def unwrap(value):
               return getattr(value, "value", value)
 
+          async def inspect_network(_dht, node):
+              # DHTNode owns the P2P object; DHT is a process wrapper.
+              peers = await node.p2p.list_peers()
+              routing = node.protocol.routing_table.get_nearest_neighbors(node.node_id, 20)
+              return {
+                  "p2p_peers": [
+                      {"peer_id": str(peer.peer_id), "addrs": [str(addr) for addr in peer.addrs]}
+                      for peer in peers
+                  ],
+                  "routing_table_peers": [
+                      {"dht_id": str(node_id), "peer_id": str(peer_id)}
+                      for node_id, peer_id in routing
+                  ],
+              }
+
           print("MATRIXFLOW_PETALS_PUBLIC_DHT_PROBE=START", flush=True)
           print("PUBLIC_BOOTSTRAP_PEERS=" + json.dumps(PUBLIC_INITIAL_PEERS), flush=True)
 
@@ -69,30 +84,42 @@ jobs:
               print("DHT_PEER_ID=" + str(dht.peer_id), flush=True)
               print("DHT_BOOTSTRAP=PASS", flush=True)
 
+              network = dht.run_coroutine(inspect_network)
+              print("P2P_NETWORK_SNAPSHOT=" + json.dumps(network, default=str), flush=True)
+              print("P2P_CONNECTED_PEER_COUNT=" + str(len(network["p2p_peers"])), flush=True)
+              print("DHT_ROUTING_PEER_COUNT=" + str(len(network["routing_table_peers"])), flush=True)
+
               try:
                   visible = dht.get_visible_maddrs(latest=True)
                   print("DHT_VISIBLE_MULTIADDRS=" + json.dumps([str(x) for x in visible]), flush=True)
               except Exception as exc:
                   print("DHT_VISIBLE_MULTIADDRS_ERROR=" + repr(exc), flush=True)
 
-              # Petals writes a subkey named by its public DHT prefix ("petals")
-              # beneath the parent key "_petals.models". The Hivemind get()
-              # operation retrieves the parent record; subkey is store-side only.
+              # Petals stores subkeys under this parent key. Hivemind get()
+              # retrieves the parent record; subkey is supplied to store(), not get().
               record = dht.get("_petals.models", latest=True)
               print("PETALS_MODEL_METADATA_RECORD=" + repr(record), flush=True)
               if record is None:
                   print("PETALS_DHT_MODEL_METADATA=EMPTY", flush=True)
+                  print("PETALS_MODEL_COUNT=0", flush=True)
               else:
                   payload = unwrap(record)
                   print("PETALS_MODEL_METADATA=" + json.dumps(payload, default=str), flush=True)
-                  if isinstance(payload, dict):
-                      entries = {str(prefix): unwrap(entry) for prefix, entry in payload.items()}
+                  if hasattr(payload, "items"):
+                      entries = {}
+                      for prefix, stored in payload.items():
+                          metadata = unwrap(stored)
+                          entries[str(prefix)] = metadata
                       print("PETALS_MODEL_PREFIXES=" + json.dumps(sorted(entries.keys())), flush=True)
                       print("PETALS_MODEL_ENTRIES=" + json.dumps(entries, default=str), flush=True)
-                      print("PETALS_DHT_MODEL_METADATA=FOUND", flush=True)
+                      print("PETALS_MODEL_COUNT=" + str(len(entries)), flush=True)
+                      print("PETALS_DHT_MODEL_METADATA=FOUND" if entries else "PETALS_DHT_MODEL_METADATA=EMPTY", flush=True)
                   else:
                       print("PETALS_DHT_MODEL_METADATA=FOUND_NONMAPPING", flush=True)
 
+              if not network["routing_table_peers"]:
+                  print("MATRIXFLOW_PETALS_DHT_ROUTING=EMPTY", flush=True)
+                  raise SystemExit(3)
               print("MATRIXFLOW_PETALS_PUBLIC_DHT=PASS", flush=True)
           except Exception as exc:
               print("MATRIXFLOW_PETALS_PUBLIC_DHT=FAILED", flush=True)
