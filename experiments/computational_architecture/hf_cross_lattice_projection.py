@@ -1,4 +1,4 @@
-"""Pass42: shared-local-basis cross-lattice projection for real model weights.
+"""Pass43: shared-local-basis cross-lattice projection for real model weights.
 
 A matrix is reshaped into output-cell x input-cell x local-output x local-input.
 One local output basis and one local input basis are shared by every outer cell;
@@ -248,7 +248,7 @@ def run_case(
     digest = hashlib.sha256(dense_output.tobytes()).hexdigest()
 
     return CrossLatticeRecord(
-        experiment="pass42_hf_cross_lattice_shared_local_bases_int4_residual",
+        experiment="pass43_hf_cross_lattice_shared_local_bases_int4_residual",
         model_id=model_id,
         model_revision=model_revision,
         model_file_sha256=model_file_sha256,

@@ -594,7 +594,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p tucker-production
-          python experiments/computational_architecture/hf_production_batch_gate.py --results-dir tucker-results --output-dir tucker-production --expected-cases 90 --max-output-error 0.01 --min-storage-ratio 1.0 --min-apply-speedup 1.0 --experiment-name pass42_hf_weight_tucker_4d_int4_residual | tee tucker-production/gate.jsonl
+          python experiments/computational_architecture/hf_production_batch_gate.py --results-dir tucker-results --output-dir tucker-production --expected-cases 36 --max-output-error 0.01 --min-storage-ratio 1.0 --min-apply-speedup 1.0 --experiment-name pass42_hf_weight_tucker_4d_int4_residual | tee tucker-production/gate.jsonl
           cat tucker-production/PRODUCTION_BATCH_REPORT.md
       - uses: actions/upload-artifact@v4
         if: always()
@@ -604,7 +604,7 @@ jobs:
           retention-days: 90
 
   hf-cross-lattice-projection:
-    name: SmolLM2 cross-lattice — ${{ matrix.projection }} / block ${{ matrix.block_size }} / rank ${{ matrix.rank }}
+    name: Pass43 SmolLM2 shared-basis lattice — ${{ matrix.projection }} / block ${{ matrix.block_size }} / rank ${{ matrix.rank }}
     needs: [hf-model-sample]
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -632,7 +632,7 @@ jobs:
         run: |
           python -m unittest -v test_hf_cross_lattice_projection.py
           python -m unittest -v test_hf_production_batch_gate.py
-      - name: Measure shared-basis cross-lattice projection
+      - name: Measure Pass43 shared-basis cross-lattice projection
         run: |
           set -euo pipefail
           mkdir -p research-results
@@ -785,7 +785,7 @@ jobs:
           mkdir -p production-batch
           echo "Downloaded real-weight result files: $(find hf-results -type f -name '*.jsonl' | wc -l)"
           find hf-results -type f -name '*.jsonl' -print | sort
-          python experiments/computational_architecture/hf_production_batch_gate.py --results-dir hf-results --output-dir production-batch --expected-cases 36 --max-output-error 0.01 --min-storage-ratio 1.0 --min-apply-speedup 1.0 | tee production-batch/gate.jsonl
+          python experiments/computational_architecture/hf_production_batch_gate.py --results-dir hf-results --output-dir production-batch --expected-cases 90 --max-output-error 0.01 --min-storage-ratio 1.0 --min-apply-speedup 1.0 | tee production-batch/gate.jsonl
           cat production-batch/PRODUCTION_BATCH_REPORT.md
       - uses: actions/upload-artifact@v4
         if: always()
@@ -797,7 +797,7 @@ jobs:
   aggregate:
     name: Aggregate experiment artifacts and campaign status
     if: always()
-    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, queue-scan-spatial-pattern, queue-scan-spatial-policy, queue-end-to-end-reuse, structured-rank-residual, hf-model-sample, hf-weight-rank-residual, hf-production-batch, hf-tucker-cross-lattice, hf-tucker-production-batch, unequal-dimensional-lattice, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
+    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, queue-scan-spatial-pattern, queue-scan-spatial-policy, queue-end-to-end-reuse, structured-rank-residual, hf-model-sample, hf-weight-rank-residual, hf-cross-lattice-projection, hf-production-batch, hf-tucker-cross-lattice, hf-tucker-production-batch, unequal-dimensional-lattice, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
