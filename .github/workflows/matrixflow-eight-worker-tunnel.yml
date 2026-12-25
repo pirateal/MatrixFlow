@@ -15,6 +15,11 @@ permissions:
   contents: read
   issues: write
 
+# Keep only the newest validation run active while code is being iterated.
+concurrency:
+  group: mfrc-eight-worker-tunnel-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   selftest:
     runs-on: ubuntu-latest
