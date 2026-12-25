@@ -131,7 +131,8 @@ class KnowledgeFabricTests(unittest.TestCase):
         import random
 
         rng = random.Random(90210)
-        indexed = MultidimensionalKnowledgeFabric()
+        indexed = MultidimensionalKnowledgeFabric(hierarchy_index_strategy="rarest")
+        first_anchor = MultidimensionalKnowledgeFabric(hierarchy_index_strategy="first")
         linear = MultidimensionalKnowledgeFabric(use_hierarchy_index=False)
         for i in range(300):
             pattern = [None] * 6
@@ -144,6 +145,7 @@ class KnowledgeFabricTests(unittest.TestCase):
             payload = ("payload", rng.randrange(5))
             context = "ctx-a" if i % 3 else "ctx-b"
             indexed.add_hierarchical_answer(pattern, context, payload)
+            first_anchor.add_hierarchical_answer(pattern, context, payload)
             linear.add_hierarchical_answer(pattern, context, payload)
 
         for _ in range(500):
@@ -151,10 +153,10 @@ class KnowledgeFabricTests(unittest.TestCase):
             context = rng.choice(("ctx-a", "ctx-b", "ctx-missing"))
             left = indexed.lookup(query, context)
             right = linear.lookup(query, context)
-            self.assertEqual(
-                (left.hit, left.mode, left.payload),
-                (right.hit, right.mode, right.payload),
-            )
+            first = first_anchor.lookup(query, context)
+            signature = (left.hit, left.mode, left.payload)
+            self.assertEqual(signature, (right.hit, right.mode, right.payload))
+            self.assertEqual(signature, (first.hit, first.mode, first.payload))
 
     def test_composition_reassembles_precomputed_components(self):
         self.fabric.add_answer(self.a, "ctx", "component-A")
