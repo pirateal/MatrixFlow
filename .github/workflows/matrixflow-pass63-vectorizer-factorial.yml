@@ -27,6 +27,8 @@ jobs:
           uname -a
           lscpu | grep -E 'Model name|CPU\\(s\\)|L[123] cache' | head -n 8
           c++ --version | head -n 1
+          echo "=== GCC vectorizer defaults at -O3 ==="
+          c++ -O3 -Q --help=optimizers | grep -E 'tree-(vectorize|loop-vectorize|slp-vectorize)' || true
       - name: Run exactness and scalar-oracle tests
         run: python experiments/computational_architecture/test_fp4_weighted_4d_codegen_modes.py
       - name: Compile GCC vectorizer factorial
@@ -34,7 +36,7 @@ jobs:
           SRC=experiments/computational_architecture/fp4_weighted_4d_codegen_modes.cpp
           COMMON="-O3 -std=c++17 -pthread -Wall -Wextra -Wno-return-type -pedantic"
           c++ $COMMON "$SRC" -o pass63_default
-          c++ $COMMON -fno-tree-vectorize "$SRC" -o pass63_no_loop_vectorize
+          c++ $COMMON -fno-tree-loop-vectorize "$SRC" -o pass63_no_loop_vectorize
           c++ $COMMON -fno-tree-slp-vectorize "$SRC" -o pass63_no_slp_vectorize
           c++ $COMMON -fno-tree-vectorize -fno-tree-slp-vectorize "$SRC" -o pass63_no_vectorization
           c++ $COMMON -fopt-info-vec-optimized=pass63_vectorization.txt -S -masm=intel "$SRC" -o pass63_default.s
