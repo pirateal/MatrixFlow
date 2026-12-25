@@ -129,7 +129,6 @@ def main() -> int:
         work_sha256 = digest.hex()
         compute_ms = (time.perf_counter_ns() - compute_started) / 1_000_000
 
-        before_result = time.perf_counter_ns()
         ack, result_ms = post_json(
             args.url, args.token, "/v1/result",
             {
@@ -141,19 +140,26 @@ def main() -> int:
                     "register_rtt_ms": round(register_ms, 3),
                     "task_wait_ms": round(poll_ms, 3),
                     "compute_ms": round(compute_ms, 3),
-                    "result_rtt_ms": round(result_ms if False else 0.0, 3),
-                    "worker_total_ms": 0.0,
                 },
             },
             timeout=args.timeout,
         )
-        # The first result post records timing values measured up to the send. To report the
-        # result RTT and total accurately, the worker sends a compact second timing update
-        # is intentionally not supported; retain measured values from this client process
-        # in the ack log and use gateway timings for aggregation.
         total_ms = (time.perf_counter_ns() - worker_started) / 1_000_000
         if ack.get("accepted") is not True:
             raise RuntimeError(f"gateway did not accept result: {ack}")
+
+        timing_ack, _timing_post_ms = post_json(
+            args.url, args.token, "/v1/timing",
+            {
+                "worker_id": worker_id,
+                "task_id": task["task_id"],
+                "result_rtt_ms": round(result_ms, 3),
+                "worker_total_ms": round(total_ms, 3),
+            },
+            timeout=args.timeout,
+        )
+        if timing_ack.get("timing_accepted") is not True:
+            raise RuntimeError(f"gateway did not accept timing metrics: {timing_ack}")
 
         print(f"WORKER_ID={worker_id}")
         print("WORKER_REGISTER=PASS")
