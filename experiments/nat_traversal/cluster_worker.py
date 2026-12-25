@@ -261,8 +261,6 @@ def main() -> int:
         result_raw = json.dumps(partial_y, separators=(",", ":")).encode("utf-8")
         result_sha256 = hashlib.sha256(result_raw).hexdigest()
         work_sha256 = hashlib.sha256(payload + result_raw).hexdigest()
-        compute_ms = (time.perf_counter_ns() - compute_started) / 1_000_000
-
         status, ack, result_ms = client.request_json(
             "POST", "/v1/result",
             {
