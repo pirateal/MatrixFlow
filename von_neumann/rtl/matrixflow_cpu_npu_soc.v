@@ -215,7 +215,7 @@ module matrixflow_cpu_npu_soc #(
         .WAIT_CYCLES(RAM_WAIT_CYCLES)
     ) shared_memory (
         .clk(clk), .reset(reset),
-        .valid(ram_valid && ram_ready && !reset),
+        .valid(ram_valid && !reset),
         .access_kind(ram_access_kind), .write_enable(ram_write_enable),
         .address(ram_address), .write_data(ram_write_data),
         .read_data(ram_read_data), .ready(ram_ready)
