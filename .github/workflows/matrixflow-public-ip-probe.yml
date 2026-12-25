@@ -71,7 +71,7 @@ jobs:
           echo "LISTENER_PORT=$PORT"
           echo "LISTENER_PID=$SERVER_PID"
           api="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
-          body="MFRC_IP_PROBE_$GITHUB_RUN_ID_LISTENER | ip=$IP | port=$PORT | token=$TOKEN"
+          body="MFRC_IP_PROBE_${GITHUB_RUN_ID}_LISTENER | ip=$IP | port=$PORT | token=$TOKEN"
           payload=$(jq -n --arg body "$body" '{body:$body}')
           curl --fail --silent --show-error -X POST "$api" \
             -H "Authorization: Bearer $GH_TOKEN" \
@@ -92,7 +92,7 @@ jobs:
         run: |
           set -euo pipefail
           api="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
-          marker="MFRC_IP_PROBE_$GITHUB_RUN_ID_LISTENER"
+          marker="MFRC_IP_PROBE_${GITHUB_RUN_ID}_LISTENER"
           found=""
           for attempt in $(seq 1 25); do
             comments=$(curl --fail --silent --show-error "$api?per_page=100" \
@@ -124,7 +124,7 @@ jobs:
             echo "DETAIL=$response"
             outcome="FAIL"
           fi
-          body="MFRC_IP_PROBE_$GITHUB_RUN_ID_PEER | outcome=$outcome | curl_exit=$code | target=$ip:$port"
+          body="MFRC_IP_PROBE_${GITHUB_RUN_ID}_PEER | outcome=$outcome | curl_exit=$code | target=$ip:$port"
           payload=$(jq -n --arg body "$body" '{body:$body}')
           curl --fail --silent --show-error -X POST "$api" \
             -H "Authorization: Bearer $GH_TOKEN" \
