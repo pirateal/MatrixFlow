@@ -36,7 +36,7 @@
 
 ## Required before v1 sign-off
 
-- [ ] Add an independent 16-bit architectural interpreter. The existing Python reference directory covers the 8-bit reference CPU and datapath models; it is not a substitute for a 16-bit ISA interpreter.
+- [x] Add an independent instruction-level 16-bit architectural interpreter and focused unit tests. The model captures architectural effects, not clock cycles or bus latency.
 - [ ] Differentially compare all implemented 16-bit opcodes against that independent interpreter, including invalid encodings, reset, wait states and stack faults.
 - [ ] Complete independent reset/fault/ready-valid/handshake verification with explicit sensitivity tests.
 - [ ] Complete independent architecture and hazard review; resolve or document every blocker.
