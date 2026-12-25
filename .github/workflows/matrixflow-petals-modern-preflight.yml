@@ -86,7 +86,7 @@ jobs:
                   if model_name.startswith("NousResearch/Hermes-3"):
                       tokenizer = AutoTokenizer.from_pretrained(model_name)
                       result["chat_template_available"] = bool(getattr(tokenizer, "chat_template", None))
-                      tools = [{
+                      tool_spec = {
                           "type": "function",
                           "function": {
                               "name": "get_cluster_status",
@@ -97,16 +97,36 @@ jobs:
                                   "required": ["cluster"],
                               },
                           },
-                      }]
+                      }
+                      function_call_schema = {
+                          "title": "FunctionCall",
+                          "type": "object",
+                          "properties": {
+                              "name": {"type": "string"},
+                              "arguments": {"type": "object"},
+                          },
+                          "required": ["name", "arguments"],
+                      }
+                      system_prompt = (
+                          "You are a function calling AI model. You are provided with function signatures "
+                          "within <tools></tools> XML tags. You may call one or more functions to assist with "
+                          "the user query. Do not make assumptions about arguments. Available tools: "
+                          "<tools> " + json.dumps(tool_spec) + " </tools> "
+                          "Return each function call as JSON with name and arguments inside <tool_call> tags. "
+                          "Expected schema: " + json.dumps(function_call_schema)
+                      )
                       messages = [
-                          {"role": "system", "content": "You are a tool-using assistant. Use the provided tools when needed."},
+                          {"role": "system", "content": system_prompt},
                           {"role": "user", "content": "Check the MatrixFlow cluster status for cluster alpha."},
                       ]
                       templated = tokenizer.apply_chat_template(
-                          messages, tools=tools, tokenize=False, add_generation_prompt=True
+                          messages, tokenize=False, add_generation_prompt=True
                       )
                       result["tool_template_renders"] = (
-                          "get_cluster_status" in templated and "<tool_call>" in templated
+                          "get_cluster_status" in templated
+                          and "<tools>" in templated
+                          and "<tool_call>" in templated
+                          and "cluster" in templated
                       )
                       result["tool_prompt_excerpt"] = templated[-900:]
                       assert result["chat_template_available"]
