@@ -253,3 +253,26 @@ The first isolated benchmark run, [51798493586](https://github.com/pirateal/Matr
 The continuations were corrected to one backslash in commit `2b925506947b33289c63ba2ea6b70b951a9b781c`. The client was then aligned to use the same TCP-verified bootstrap1 peer as both model workers in commit `28079326d34e62d8fa33e72433d9d9297a1bf0c2`. The model test now requires a run-specific DHT prefix, both named remote workers, and online coverage of all 24 transformer blocks before attempting the benchmark.
 
 The corrected attempt is [run 51798732009](https://github.com/pirateal/MatrixFlow/actions/runs/51798732009). At the time of this note it is queued; no inference or token-speed result has been recorded yet.
+
+
+## Network diagnosis and one-CPU baseline — 26 December 2026
+
+The previous Petals client log showed two separate conditions:
+
+1. The client discovered the two advertised model ranges in DHT and formed a route across the two peer IDs.
+2. Subsequent data-plane RPCs hit `P2PDaemonError('failed to find peers: routing: not found')`, followed by timeouts. A separate earlier client failed with `RuntimeError('Numpy is not available')` because Petals dependency resolution installed NumPy 2.2.6 next to CPU PyTorch 2.1.2, whose NumPy bridge expected the NumPy 1.x ABI.
+
+This does not look like a total runner IP/connectivity outage. MatrixFlow's independent eight-worker reverse-tunnel workflow has passed worker registration, binary task delivery, and checksummed result return. The remaining issue is the Petals/libp2p inbound peer path (relay reservation/address publication/discovery) rather than ordinary outbound HTTPS access.
+
+A new workflow, [run 51799725576](https://github.com/pirateal/MatrixFlow/actions/runs/51799725576), separates those questions:
+
+- **Single CPU speed baseline:** downloads the real 82M-parameter `distilgpt2` model, forces PyTorch intra-op/inter-op thread counts to one, runs a warm-up, then measures first-token latency and steady-state cached decode tokens/second.
+- **Actual two-worker libp2p transport:** worker A creates a binary-stream handler and publishes its peer ID plus visible multiaddresses; worker B retrieves those addresses, explicitly bootstraps to them and attempts to send a 256 KiB binary payload; worker A returns the SHA-256 digest. A matching digest and successful completion record prove a real libp2p data-plane exchange, not just DHT record storage.
+- Both peers use the same reachable public Petals bootstrap and enable libp2p relay and auto-relay. They explicitly bind to `/ip4/0.0.0.0/tcp/0` rather than relying on the loopback-only default listen address. Logs capture the advertised multiaddresses and connected peers.
+
+Interpretation:
+- If the binary stream succeeds, NAT traversal works for the explicit address/relay path and remaining BLOOM failures are more likely Petals' own routing/discovery or model RPC behavior.
+- If DHT succeeds but the binary stream fails with routing/peer-not-found, the blocker is specifically peer address publication or relay connectivity.
+- The one-CPU DistilGPT2 result is a local baseline only; it is not a distributed result and is not directly comparable to BLOOM-560M until prompt length, model, dtype, and generation settings are matched.
+
+No distributed token rate is accepted until generated output is produced through both MatrixFlow worker ranges.
