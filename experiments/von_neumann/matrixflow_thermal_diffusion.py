@@ -93,10 +93,12 @@ def fp32_step(state: Sequence[float], width: int = GRID_W,
     for y in range(height):
         for x in range(width):
             c, l, r, u, d = neighbour_indices(x, y, width, height)
-            value = 0.5 * float(state[c]) + DIFFUSION_R * (
-                float(state[l]) + float(state[r]) + float(state[u]) + float(state[d])
-            )
-            out.append(_float32(value))
+            centre_term = _float32(0.5 * _float32(state[c]))
+            neighbour_sum = 0.0
+            for index in (l, r, u, d):
+                neighbour_sum = _float32(neighbour_sum + _float32(state[index]))
+            neighbour_term = _float32(DIFFUSION_R * neighbour_sum)
+            out.append(_float32(centre_term + neighbour_term))
     return out
 
 

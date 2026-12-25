@@ -53,6 +53,13 @@ uses the wider accumulator, not the rounded FP4 result.
 Five of each PE's sixteen lanes are active for this stencil: 60 active
 products out of 192 available lane products per 4x3 batch.
 
+The current loader still transfers a full 8-byte activation and 8-byte weight
+vector for every PE. Consequently each batch reads 192 bytes, including eleven
+zero lanes and repeated coefficient weights. Four-bit values are one-eighth
+the size of FP32 values individually, but this padded memory interface does
+not yet deliver an eightfold reduction in total system traffic. The counters
+below expose that overhead rather than assuming it away.
+
 ## CPU, NPU, memory and lattice path
 
 The 16-bit CPU programs the activation and weight base registers, starts the
