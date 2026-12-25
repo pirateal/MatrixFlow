@@ -32,7 +32,7 @@ echo.
 for %%S in (8 12 16 20 22 24) do (
   for %%I in (1 2 4 8 16 32) do (
     echo ==== Pass65 side %%S iterations %%I ====
-    "%EXE%" --tiles %%S --iterations %%I --repeats 9 >> "%OUT%"
+    "%EXE%" --tiles %%S --iterations %%I --repeats 15 >> "%OUT%"
     if errorlevel 1 exit /b 1
   )
 )
