@@ -26,7 +26,7 @@ module matrixflow_thermal_resident_feedback (
     reg [5:0] steps_remaining;
 
     wire [95:0] source_bank = active_bank ? bank_b : bank_a;
-    wire [47:0] computed_codes;
+    wire [95:0] computed_state_q2;
 
     assign result_state_q2 = active_bank ? bank_b : bank_a;
     assign active_bank_debug = active_bank;
@@ -93,15 +93,6 @@ module matrixflow_thermal_resident_feedback (
         end
     endfunction
 
-    function [7:0] fp4_to_q2;
-        input [3:0] code;
-        reg signed [5:0] q;
-        begin
-            q = decode_e2m1(code);
-            fp4_to_q2 = q * 2;
-        end
-    endfunction
-
     function [63:0] make_activations;
         input [95:0] bank;
         input integer cell_index;
@@ -140,7 +131,7 @@ module matrixflow_thermal_resident_feedback (
                 .accum_q2(accum_q2), .fp4_result(fp4_result),
                 .overflow(overflow), .inexact(inexact), .underflow(underflow)
             );
-            assign computed_codes[4*cell_id +: 4] = fp4_result;
+            assign computed_state_q2[8*cell_id +: 8] = accum_q2[7:0];
         end
     endgenerate
 
@@ -182,10 +173,10 @@ module matrixflow_thermal_resident_feedback (
                 COMPUTE: begin
                     if (!active_bank) begin
                         for (c=0;c<12;c=c+1)
-                            bank_b[8*c +: 8] <= fp4_to_q2(computed_codes[4*c +: 4]);
+                            bank_b[8*c +: 8] <= computed_state_q2[8*c +: 8];
                     end else begin
                         for (c=0;c<12;c=c+1)
-                            bank_a[8*c +: 8] <= fp4_to_q2(computed_codes[4*c +: 4]);
+                            bank_a[8*c +: 8] <= computed_state_q2[8*c +: 8];
                     end
                     cell_done_mask <= 12'hfff;
                     step_event_valid <= 1'b1;
