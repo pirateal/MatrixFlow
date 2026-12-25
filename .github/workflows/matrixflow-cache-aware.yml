@@ -27,6 +27,8 @@ jobs:
         run: |
           gcc -O3 -march=native -Wall -Wextra -std=c11 -o /tmp/mf-cache experiments/cache_aware/cache_bench.c
           /tmp/mf-cache | tee cache-aware-results.csv
+      - name: Test outbound internet access
+        run: python3 experiments/cache_aware/internet_probe.py
       - name: Upload results
         uses: actions/upload-artifact@v4
         with:
