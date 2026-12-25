@@ -17,13 +17,14 @@ It is deliberately a research harness, not a replacement for correctness gates o
 |---|---|---|
 | Core correctness | Ubuntu CPU | Existing computational-architecture unit suite and representative algebra, weighted 4D, packed end-to-end and matrix-multiplier checks |
 | FP4 size sweep | Six parallel Ubuntu jobs | Pass64 calculated-residue vs precomputed-residue benchmark at 8, 12, 16, 20, 22 and 24 tiles per axis |
-| Queue-delta density sweep | Five parallel Ubuntu jobs | Compare exact queue, scan-delta and full recomputation at 1, 8, 32, 128 and 512 changed tiles on a 12^4 tile lattice |
+| Queue-delta density sweep | Nine parallel Ubuntu jobs | Compare exact queue, scan-delta and full recomputation at 1, 8, 32, 48, 64, 80, 96, 128 and 512 changed tiles on a 12^4 tile lattice |
+| Queue/scan controller sweep | 25 parallel Ubuntu jobs | Five dirty densities × five queue cutoffs; verifies queue, scan and selected policy against full reference and records policy regret |
 | Adaptive controller | Ubuntu CPU | Sparse/dense, hysteresis, cost-aware and spatial-controller exactness suites |
 | Windows portability | Windows/MSVC | Independent compile, smoke exactness and representative benchmark |
 | MoE/NPU CPU | Ubuntu CPU, checked out from `mf-npu/olmoe-expert-v1` | FP4 reversible/GF16 lattice, adaptive/interaction/multiscale/unified-fabric tests and CPU expert smoke path |
 | Aggregate | Ubuntu | Collects lane artifacts and writes a campaign report |
 
-The six FP4 jobs and five queue-delta density jobs run independently with `fail-fast: false`, so one failed point does not erase useful results from the others. The workflow retains individual artifacts for 30 days and the aggregate report for 90 days.
+The six FP4 jobs, nine queue-delta density jobs and 25 queue/scan policy jobs run independently with `fail-fast: false`, so one failed point does not erase useful results from the others. The workflow retains individual artifacts for 30 days and the aggregate report for 90 days.
 
 ## Launch
 
@@ -116,3 +117,16 @@ Queue remains faster through 96 changed tiles in this run, but its margin has ne
 All scan and queue delta timings reuse a precomputed background trajectory. They are fair for comparing the two delta algorithms, but neither is an end-to-end speedup against full recomputation unless background construction and controller/setup costs are included. Hosted-runner timings are shortlist evidence only; confirm on the target i5-10400 before making hardware-specific claims.
 
 Other candidate conclusions remain unchanged: Morton ordering was slower, topology/operator separation was effectively neutral, compact 4D scheduling remains promising, and the event-driven sparse update shows a large benefit only when the precomputed-background boundary is respected.
+
+
+## Factory backlog and automated queue/scan controller
+
+The prioritized engineering backlog is maintained in [RESEARCH_FACTORY_BACKLOG.md](RESEARCH_FACTORY_BACKLOG.md). It records each work item, priority, automation state and the evidence required before marking it complete.
+
+Pass35 adds a configurable queue-versus-scan policy experiment in `fp4_queue_scan_controller_4d.cpp`. The workflow sweeps five dirty densities (48, 64, 80, 96, 128) against five queue cutoffs (48, 64, 80, 96, 112), for 25 independent jobs. Each run:
+- computes queue and scan outputs and checks both against the full recomputation reference;
+- runs the selected policy and checks it against the same reference;
+- includes queue dependency-table construction in the timed queue path;
+- reports selected engine, queue/scan/adaptive timings, and regret relative to the faster measured engine.
+
+The cutoff is an experimental parameter, not a production setting. This first pass is a static policy sweep; it does not yet implement a dynamic calibration/hysteresis policy. The next backlog items are spatial-pattern testing, end-to-end background/setup accounting, and a robust selector that can justify its calibration overhead.
