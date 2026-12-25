@@ -1,0 +1,127 @@
+name: MatrixFlow Agent Factory v2
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [agent-factory-v2]
+    paths:
+      - "MatrixFlowResearch/**"
+      - ".github/workflows/matrixflow-agent-factory-v2.yml"
+      - "AGENT_FACTORY.md"
+  pull_request:
+    paths:
+      - "MatrixFlowResearch/**"
+      - ".github/workflows/matrixflow-agent-factory-v2.yml"
+      - "AGENT_FACTORY.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-agent-factory-v2-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  shared-validation:
+    name: Shared regression gate (run once)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip numpy pytest
+      - name: Run shared test suite once
+        run: python -m pytest MatrixFlowResearch/tests -q
+
+  experiment-workers:
+    name: Worker — ${{ matrix.experiment }}
+    needs: shared-validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        experiment: [lattice, holographic, dna, logic, controller]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install runtime dependency
+        run: python -m pip install numpy
+      - name: Execute assigned experiment
+        run: python -m MatrixFlowResearch.run --experiment ${{ matrix.experiment }} --output-dir worker-results
+      - name: Validate worker report schema
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("worker-results") / "${{ matrix.experiment }}.json"
+          r = json.loads(p.read_text())
+          required = {"experiment", "status", "elapsed_seconds", "python", "numpy", "platform"}
+          missing = required - r.keys()
+          if missing:
+              raise SystemExit(f"missing report fields: {sorted(missing)}")
+          expected_experiment = {
+              "lattice": "lattice",
+              "holographic": "holographic_xor",
+              "dna": "dna_four_state",
+              "logic": "fp4_logic",
+              "controller": "controller_integration",
+          }["${{ matrix.experiment }}"]
+          if r["experiment"] != expected_experiment or r["status"] != "passed":
+              raise SystemExit(f"invalid worker result: {r}")
+          if not isinstance(r["elapsed_seconds"], (int, float)) or r["elapsed_seconds"] < 0:
+              raise SystemExit("invalid elapsed_seconds")
+          print(json.dumps(r, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-worker-${{ matrix.experiment }}
+          path: worker-results/*.json
+          if-no-files-found: error
+          retention-days: 30
+
+  aggregate:
+    name: Aggregate and gate complete worker set
+    needs: experiment-workers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agent-worker-*
+          path: combined-results
+          merge-multiple: true
+      - name: Verify all expected workers reported
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          expected = {"lattice", "holographic_xor", "dna_four_state", "fp4_logic", "controller_integration"}
+          files = list(Path("combined-results").glob("*.json"))
+          records = [json.loads(p.read_text()) for p in files]
+          actual = {r.get("experiment") for r in records}
+          if actual != expected:
+              raise SystemExit(f"worker set mismatch; missing={sorted(expected-actual)}, extra={sorted(actual-expected)}")
+          failed = [r for r in records if r.get("status") != "passed"]
+          if failed:
+              raise SystemExit(f"failed workers: {[r.get('experiment') for r in failed]}")
+          print(f"All {len(records)} expected workers passed.")
+          PY
+      - name: Build combined report
+        run: python MatrixFlowResearch/aggregate.py combined-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-agent-factory-v2-summary
+          path: combined-results/factory-summary.json
+          if-no-files-found: error
+          retention-days: 90
