@@ -93,3 +93,16 @@ The factory now has a one-time sampling job for HuggingFaceTB/SmolLM2-135M and a
 ## Production batching policy
 
 Pass41 now culminates in `hf-production-batch`, which gathers the full real-model matrix and emits a candidate manifest only if all three MLP projections have a qualifying rank/residual configuration and the full 36-case matrix completed. The initial limits are output relative error <=1%, storage ratio >=1.0x and measured apply speedup >=1.0x. An incomplete or failed sweep results in `dense-fallback`. No automatic deployment or production-weight replacement occurs. The next deliverable after a candidate is selected is a native runtime implementation and full-model inference validation.
+
+
+## Pass42 — real-weight two-axis 4D Tucker cross-lattice
+
+| F-023 | P1 | Test shared output/input outer bases plus a local 4D interaction core against imported model weights | New 36-case sweep queued | Exact reference, FP16 A/B/core factors, signed INT4 residuals with four-coordinate costs, output error, storage, MACs, factor-build time and measured apply timing |
+
+Pass41 outcome: all 36 SmolLM2-135M layer-15 gate/up/down cases completed. Output relative errors were approximately 0.66–0.98, even where storage ratios reached roughly 4.3x–52.4x. No case met the 1% output-error requirement. Some large speed ratios belonged to the least accurate configurations and are not usable model acceleration. Dense fallback is the correct outcome.
+
+The first Pass41 production-gate attempt also exposed an artifact-collection issue: `merge-multiple: true` flattened 36 identically named JSONL results, leaving only one observed case. The workflow now keeps each artifact in its own directory, and the gate checks unique case keys as well as exact case count. The report directory is created before tee opens its output file.
+
+Pass42 tests a two-sided outer Tucker factorization:
+`T[o_cell,i_cell,o_local,i_local] ~= A[o_cell,r_out] * G[r_out,r_in,o_local,i_local] * B[i_cell,r_in]`.
+This is an approximation of arbitrary imported tensors, not a lossless identity. The same strict gate applies: all 36 unique configurations, <=1% output relative error, >=1.0x coordinate-inclusive storage ratio, and >=1.0x measured apply speedup for every projection. Otherwise retain dense fallback.

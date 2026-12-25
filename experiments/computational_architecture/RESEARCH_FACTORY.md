@@ -263,3 +263,12 @@ Only one middle layer and its three MLP matrices are sampled in this first pass.
 The real-model matrix is followed by an automatic production-candidate gate. It downloads the 36 projection/rank/residual result artifacts and selects at most one configuration per MLP projection. Initial acceptance criteria: output relative error <=1%, storage ratio >=1.0x, and measured apply speedup >=1.0x. The full 36-case sweep and successful model-sample job are required, and all three projections must each have a passing configuration.
 
 If any requirement is missing, the report explicitly selects **dense fallback**. The gate emits a candidate manifest and report only; it does not deploy weights or modify production code. This avoids promoting a configuration merely because it has a high compression ratio while missing the quality target. The next step after the gate passes is to implement a native runtime for the selected configurations and validate full model outputs.
+
+
+## Pass42 — imported-weight 4D Tucker cross-lattice
+
+Pass41 established a negative result on real SmolLM2-135M layer-15 weights: all 36 tested 2D FP16 low-rank plus 0/1/5% signed-INT4 residual configurations missed the 1% output-relative-error target. Output errors were roughly 0.66–0.98. Storage and timing ratios at these settings do not constitute usable model acceleration.
+
+Pass42 tests a two-sided 4D shared-basis representation rather than relaxing the accuracy requirement. The matrix is reshaped as [output_cell,input_cell,output_local,input_local]; shared output and input outer bases are extracted independently, and a local interaction core couples their latent coordinates. The measured path is input-basis projection, local-core interaction, and output-basis projection. A sparse signed-INT4 residual is included with all four coordinate widths and its scale charged to storage.
+
+The first sweep covers all three imported MLP projections, four asymmetric/symmetric outer-rank pairs, and residual densities 0/1/5%: 36 cases. The gate requires <=1% output-relative error, >=1.0x coordinate-inclusive storage, and >=1.0x measured apply speedup for every projection. Every case is recorded; no configuration is deployed automatically. Dense fallback remains mandatory when no candidate qualifies.

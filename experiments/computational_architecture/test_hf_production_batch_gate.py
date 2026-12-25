@@ -41,6 +41,24 @@ class ProductionBatchGateTests(unittest.TestCase):
         self.assertFalse(selected["all_projections_have_candidate"])
         self.assertIsNone(selected["selected_by_projection"]["down_proj"])
 
+    def test_duplicate_cases_do_not_satisfy_complete_sweep(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = []
+            for projection in ("gate_proj", "up_proj", "down_proj"):
+                for rank in (8, 16, 32, 64):
+                    for density in (0.0, 0.01, 0.05):
+                        item = record(projection, rank, 0.005, 2.0, 1.2)
+                        item["residual_density_requested"] = density
+                        rows.append(item)
+            rows.append(dict(rows[0]))
+            (root / "duplicates.jsonl").write_text("\\n".join(json.dumps(x) for x in rows) + "\\n", encoding="utf-8")
+            report = build_report(root, expected_cases=36, max_output_error=0.01,
+                min_storage_ratio=1.0, min_apply_speedup=1.0, sample_result="success", matrix_result="success")
+            self.assertFalse(report["candidate_ready"])
+            self.assertEqual(report["duplicate_matrix_cases"], 1)
+            self.assertEqual(report["unique_matrix_cases"], 36)
+
     def test_incomplete_sweep_keeps_dense_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
