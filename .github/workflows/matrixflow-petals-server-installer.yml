@@ -50,7 +50,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install "setuptools<81" wheel grpcio-tools
-          echo 'torch==2.1.2' > /tmp/petals-constraints.txt
+          printf 'torch==2.1.2\nnumpy<2\n' > /tmp/petals-constraints.txt
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt petals pyyaml psutil
           python -m pip install "huggingface_hub==0.23.5"
@@ -99,7 +99,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install "setuptools<81" wheel grpcio-tools
-          echo 'torch==2.1.2' > /tmp/petals-constraints.txt
+          printf 'torch==2.1.2\nnumpy<2\n' > /tmp/petals-constraints.txt
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt petals pyyaml psutil
           python -m pip install "huggingface_hub==0.23.5"
@@ -150,7 +150,7 @@ jobs:
           TOKENIZERS_PARALLELISM: "false"
         run: |
           set +e
-          timeout --foreground --signal=TERM --kill-after=3s 35s python -u -m petals.cli.run_dht             --initial_peers             /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY             /dns/bootstrap2.petals.dev/tcp/31338/p2p/QmQGTqmM7NKjV6ggU1ZCap8zWiyKR89RViDXiqehSiCpY5             --use_auto_relay             --refresh_period 10 > petals-dht.log 2>&1
+          timeout --foreground --signal=TERM --kill-after=3s 35s python -u -m petals.cli.run_dht             --initial_peers /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY             --use_auto_relay             --refresh_period 10 > petals-dht.log 2>&1
           status=$?
           set -e
           cat petals-dht.log
@@ -191,7 +191,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install "setuptools<81" wheel grpcio-tools
-          echo 'torch==2.1.2' > /tmp/petals-constraints.txt
+          printf 'torch==2.1.2\nnumpy<2\n' > /tmp/petals-constraints.txt
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt petals "huggingface_hub==0.23.5"
       - name: Serve assigned BLOOM-560M blocks on CPU
@@ -213,10 +213,14 @@ jobs:
           set -e
           echo "SERVER_EXIT=$status"
           echo "DIAGNOSTIC: explicit public bootstrap peers; fixed throughput avoids startup auto-benchmark; live log streamed to Actions."
-          if grep -Eqi "ready|online|announced that blocks|module container" bloom-worker.log; then
-            echo "BLOOM_WORKER_STARTUP=OBSERVED"
+          if [ "$status" -ne 124 ]; then
+            echo "BLOOM_WORKER_STARTUP=FAILED_BEFORE_TIMEOUT"
+            exit 1
+          fi
+          if grep -Eqi "announced.*blocks|announcing.*blocks|serving.*blocks" bloom-worker.log; then
+            echo "BLOOM_WORKER_BLOCK_ANNOUNCEMENT=OBSERVED"
           else
-            echo "BLOOM_WORKER_STARTUP=NOT_CONFIRMED"
+            echo "BLOOM_WORKER_BLOCK_ANNOUNCEMENT=NOT_CONFIRMED"
             exit 1
           fi
 
@@ -238,7 +242,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install "setuptools<81" wheel grpcio-tools
-          echo 'torch==2.1.2' > /tmp/petals-constraints.txt
+          printf 'torch==2.1.2\nnumpy<2\n' > /tmp/petals-constraints.txt
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt petals "huggingface_hub==0.23.5"
       - name: Wait for two CPU workers and run a short generation
