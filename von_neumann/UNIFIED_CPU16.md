@@ -30,8 +30,11 @@ Zero flag is updated by LDI, arithmetic/logic operations and LOAD/LOADR. Stores 
 
 The register file provides two asynchronous read ports and one synchronous write port:
 
-- RF_LAYOUT=0 selects conventional word-major storage.
-- RF_LAYOUT=1 selects MatrixFlow bit-plane storage (16 bit planes × 7 writable registers).
+- RF_LAYOUT=0 selects conventional word-major storage with variable-index reads.
+- RF_LAYOUT=1 selects MatrixFlow bit-plane storage with variable-index reads.
+- RF_LAYOUT=2 selects bit-plane storage with shared one-hot decode and masked-OR reads.
+- RF_LAYOUT=3 selects word-major storage with shared one-hot decode and masked-OR reads.
+- RF_LAYOUT=4 selects the measured AUTO policy: layout 2 without fetch fusion, layout 3 with fetch fusion.
 
 Both layouts preserve the same 112 writable state bits and hardwired-zero R0 behavior. For STORER, read port A supplies source data from rd while read port B supplies the base address from ra.
 
@@ -102,7 +105,7 @@ GitHub Actions run [#290](https://github.com/pirateal/MatrixFlow/actions/runs/51
 
 - Eight 16-bit registers; R0 is hardwired to zero.
 - 8-bit word addresses and 16-bit memory words.
-- No multiply/divide, shifts, compare instruction, stack overflow/underflow traps, interrupts, exceptions, privilege modes, byte enables or memory-mapped I/O specification yet.
+- No multiply/divide, full NZCV flags, interrupts, privilege modes, general exception model, byte enables or memory-mapped I/O specification yet.
 - No instruction cache, data cache or cache-coherence machinery.
 - The shared-memory RTL is a functional inferred-array model, not a timing-closed physical SRAM subsystem.
 - Fetch-fusion results are cycle counts for specified RTL programs, not measured clock-frequency, area, power or silicon-speed gains.
