@@ -42,7 +42,7 @@ jobs:
           for side in 8 12 16 20 22 24; do
             for iterations in 1 2 4 8 16 32; do
               echo "===== Pass65 Linux/GCC side=$side iterations=$iterations ====="
-              ./pass65_residue_amortization --tiles "$side" --iterations "$iterations" --repeats 9 | tee -a pass65_linux_residue_amortization.jsonl
+              ./pass65_residue_amortization --tiles "$side" --iterations "$iterations" --repeats 15 | tee -a pass65_linux_residue_amortization.jsonl
             done
           done
       - uses: actions/upload-artifact@v4
@@ -85,7 +85,7 @@ jobs:
           foreach ($side in @(8,12,16,20,22,24)) {
             foreach ($iterations in @(1,2,4,8,16,32)) {
               Write-Host "===== Pass65 Windows/MSVC side=$side iterations=$iterations ====="
-              .\pass65_residue_amortization.exe --tiles $side --iterations $iterations --repeats 9 | Tee-Object -FilePath pass65_windows_residue_amortization.jsonl -Append
+              .\pass65_residue_amortization.exe --tiles $side --iterations $iterations --repeats 15 | Tee-Object -FilePath pass65_windows_residue_amortization.jsonl -Append
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
           }
