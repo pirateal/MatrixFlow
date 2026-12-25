@@ -43,16 +43,17 @@ Each runner has its own memory limit, filesystem/cache, network connection, NAT/
 - Verify the server CLI help and imports before downloading model weights.
 
 
-### Phase 1a — Public DHT connectivity probe (in progress)
+### Phase 1a — Public DHT connectivity probe (peer discovery confirmed)
 
-A two-runner matrix job was added in workflow run [51795625691](https://github.com/pirateal/MatrixFlow/actions/runs/51795625691). Both workers completed Python setup and CPU-only Petals installation, but the original DHT process step remained in progress beyond its intended 100-second bound. No peer-discovery success is claimed from that run.
+Workflow run [51796054324](https://github.com/pirateal/MatrixFlow/actions/runs/51796054324) completed the CPU-only Petals installation and bootstrap checks on both workers. Both workers independently started a Petals DHT process and logged:
 
-The workflow was revised in commit `0e77acb341c7e660e84c85bace8bbcfce28d2797` to separate:
-- DNS resolution for the two published Petals bootstrap hosts.
-- TCP connection attempts to their advertised ports.
-- A shorter DHT startup probe with a hard step timeout and captured output.
+`4 DHT nodes (including this one) are in the local routing table`
 
-This separates basic egress/bootstrap reachability from Petals DHT membership. A successful TCP connection is not proof of DHT membership, and DHT membership is not proof that worker-a can directly reach worker-b. The next acceptance test must explicitly verify worker-to-worker peer routing before model hosting is attempted.
+This is positive evidence that both runners joined the public Petals DHT and discovered multiple routing peers. The jobs were marked failed only because the shell grep expression was over-escaped and did not match the actual log line. The 35-second process timeout then stopped each DHT process as intended; it was not an indefinite hang.
+
+Both runners resolved bootstrap1 and bootstrap2. TCP to bootstrap1:31337 succeeded. The bootstrap2 test reported a network-unreachable error for its resolved address, while Petals still discovered four DHT nodes through its configured peer set. The diagnostic has been corrected in commit `f6f2db7f75ec61dbe79ed8213c7380ab2588799b` to recognise the actual log format and report per-address TCP errors.
+
+Important boundary: public DHT membership is not proof of direct worker-a-to-worker-b connectivity. The next acceptance test must exchange each worker's peer identity/multiaddress and explicitly test peer-to-peer routing or relayed reachability before model hosting is attempted.
 
 ### Phase 1 — One-runner server smoke test
 - Start with a tiny compatible causal language model or small converted test model.
@@ -109,8 +110,10 @@ Compare every MatrixFlow transformation against unmodified Petals for output cor
 - [x] Petals server runtime installed on Python 3.10 in a validation run.
 - [x] Compatible CPU PyTorch/Hivemind server CLI import check: [run 51795192388](https://github.com/pirateal/MatrixFlow/actions/runs/51795192388).
 - [ ] One-runner CPU server startup.
-- [ ] Public bootstrap DNS/TCP and DHT probe (bounded diagnostic workflow committed; result pending).
-- [ ] Two-runner private swarm and peer discovery.
+- [x] Public bootstrap DNS resolution on both workers.
+- [x] Public Petals DHT membership and multi-peer routing-table discovery on both workers (four DHT nodes observed).
+- [ ] Direct or relayed worker-a-to-worker-b peer reachability.
+- [ ] Two-runner private swarm and model-block announcement.
 - [ ] Two-runner distributed inference.
 - [ ] Four/eight-runner inference and benchmark.
 
