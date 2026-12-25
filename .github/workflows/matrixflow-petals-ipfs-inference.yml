@@ -1,0 +1,173 @@
+name: MatrixFlow Eight-Worker Petals IPFS Distributed Inference
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-petals-ipfs-inference.yml"
+      - "experiments/petals-eight-worker/ipfs_hivemind_patch.py"
+      - "experiments/petals-eight-worker/run_server_ipfs.py"
+      - "experiments/petals-eight-worker/run_client_ipfs.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-petals-ipfs-inference-${{ github.run_id }}
+  cancel-in-progress: false
+
+env:
+  MODEL_NAME: bigscience/bloom-560m
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+  MF_DHT_PREFIX: matrixflow-petals-ipfs-${{ github.run_id }}
+
+jobs:
+  petals-cpu-workers:
+    name: Petals BLOOM-560M CPU worker (${{ matrix.worker.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker:
+          - { name: worker-0, blocks: "0:3" }
+          - { name: worker-1, blocks: "3:6" }
+          - { name: worker-2, blocks: "6:9" }
+          - { name: worker-3, blocks: "9:12" }
+          - { name: worker-4, blocks: "12:15" }
+          - { name: worker-5, blocks: "15:18" }
+          - { name: worker-6, blocks: "18:21" }
+          - { name: worker-7, blocks: "21:24" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install original Petals/Hivemind CPU runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \
+            "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import numpy, torch, petals, hivemind
+          assert torch.tensor([1.0, 2.0]).numpy().tolist() == [1.0, 2.0]
+          torch.set_num_threads(1)
+          print("PETALS_VERSION=" + petals.__version__)
+          print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "installed"))
+          print("NUMPY_VERSION=" + numpy.__version__)
+          print("TORCH_NUMPY_BRIDGE=PASS")
+          PY
+      - name: Report CPU resources and assigned model blocks
+        run: |
+          echo "WORKER=${{ matrix.worker.name }}"
+          echo "MODEL=$MODEL_NAME"
+          echo "DHT_PREFIX=$MF_DHT_PREFIX"
+          echo "BLOCK_RANGE=${{ matrix.worker.blocks }}"
+          echo "CPU_THREADS=$(nproc)"
+          free -h
+          df -h .
+      - name: Serve three BLOOM-560M blocks through IPFS-bootstrapped Petals
+        timeout-minutes: 19
+        run: |
+          set +e
+          timeout --foreground --signal=TERM --kill-after=12s 1080s \
+            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+              --initial_peers "$BOOTSTRAP_PEER" \
+              --dht_prefix "$MF_DHT_PREFIX" \
+              --public_name "${{ matrix.worker.name }}" \
+              --daemon_startup_timeout 240 \
+              --throughput 1.0 \
+              --device cpu \
+              --torch_dtype float32 \
+              --block_indices "${{ matrix.worker.blocks }}" \
+              --num_handlers 1 \
+              --sender_threads 1 \
+              --max_batch_size 1 \
+              --inference_max_length 64 \
+              --max_disk_space 4GB \
+              --update_period 30 \
+              --expiration 180 \
+              --balance_quality 0 2>&1 | tee petals-worker.log
+          server_status=${PIPESTATUS[0]}
+          set -e
+          echo "SERVER_EXIT=$server_status"
+          if [ "$server_status" -ne 124 ] && [ "$server_status" -ne 137 ]; then
+            echo "PETALS_SERVER_EXITED_UNEXPECTEDLY"
+            exit 1
+          fi
+          if ! grep -Eqi "Announced that blocks range|Loaded .* block" petals-worker.log; then
+            echo "PETALS_MODEL_BLOCKS_NOT_CONFIRMED"
+            exit 1
+          fi
+          grep -Ei "IPFS|relay|Running a server|Announced that blocks range|Loaded .* block|accessible via relays" petals-worker.log || true
+          echo "PETALS_WORKER_MODEL_BLOCKS=PASS"
+      - name: Upload Petals worker log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-ipfs-${{ matrix.worker.name }}-log
+          path: petals-worker.log
+          if-no-files-found: ignore
+          retention-days: 5
+
+  distributed-generation:
+    name: Generate tokens through eight Petals CPU workers
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
+    needs: petals-cpu-workers
+    env:
+      MF_EXPECTED_BLOCKS: "24"
+      MF_EXPECTED_WORKERS: "8"
+      MF_ROUTE_TIMEOUT: "420"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install original Petals/Hivemind client runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \
+            "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import numpy, torch, petals, hivemind
+          assert torch.tensor([1.0, 2.0]).numpy().tolist() == [1.0, 2.0]
+          print("PETALS_VERSION=" + petals.__version__)
+          print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "installed"))
+          print("NUMPY_VERSION=" + numpy.__version__)
+          print("TORCH_NUMPY_BRIDGE=PASS")
+          PY
+      - name: Verify all eight workers and run live model generation
+        timeout-minutes: 18
+        run: |
+          python -u experiments/petals-eight-worker/run_client_ipfs.py 2>&1 | tee petals-client.log
+      - name: Upload distributed inference metrics and client log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-ipfs-eight-worker-generation
+          path: |
+            petals_eight_worker_metrics.json
+            petals-client.log
+          if-no-files-found: ignore
+          retention-days: 30
