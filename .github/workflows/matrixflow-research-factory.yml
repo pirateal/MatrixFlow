@@ -627,6 +627,11 @@ jobs:
         with:
           name: research-factory-smollm2-135m-mlp-sample
           path: model-sample/
+      - name: Run cross-lattice and production-gate unit tests
+        working-directory: experiments/computational_architecture
+        run: |
+          python -m unittest -v test_hf_cross_lattice_projection.py
+          python -m unittest -v test_hf_production_batch_gate.py
       - name: Measure shared-basis cross-lattice projection
         run: |
           set -euo pipefail
