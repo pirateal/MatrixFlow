@@ -13,6 +13,8 @@ on:
       - "von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v"
       - "von_neumann/rtl/matrixflow_neural_logic_recurrent_4x4.v"
       - "von_neumann/rtl/tb_matrixflow_neural_logic_recurrent_4x4.v"
+      - "von_neumann/rtl/matrixflow_two_layer_recurrent_fp4_4x4.v"
+      - "von_neumann/rtl/tb_matrixflow_two_layer_recurrent_fp4_4x4.v"
       - ".github/workflows/matrixflow-neural-logic.yml"
   pull_request:
     paths:
@@ -64,6 +66,16 @@ jobs:
             von_neumann/rtl/matrixflow_neural_logic_recurrent_4x4.v \
             von_neumann/rtl/tb_matrixflow_neural_logic_recurrent_4x4.v
           vvp /tmp/mf_neural_logic_tb
+      - name: Simulate two-layer recurrent FP4 RTL against reference vector
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_two_layer_recurrent_fp4_4x4 -o /tmp/mf_two_layer_tb \\
+            von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v \\
+            von_neumann/rtl/matrixflow_two_layer_recurrent_fp4_4x4.v \\
+            von_neumann/rtl/tb_matrixflow_two_layer_recurrent_fp4_4x4.v
+          vvp /tmp/mf_two_layer_tb
+      - name: Synthesize two-layer recurrent FP4 RTL
+        run: |
+          yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_two_layer_recurrent_fp4_4x4.v; hierarchy -check -top matrixflow_two_layer_recurrent_fp4_4x4; proc; opt; check; synth -top matrixflow_two_layer_recurrent_fp4_4x4; check; stat"
       - name: Synthesize recurrent FP4 RTL
         run: |
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_neural_logic_recurrent_4x4.v; hierarchy -check -top matrixflow_neural_logic_recurrent_4x4; proc; opt; check; synth -top matrixflow_neural_logic_recurrent_4x4; check; stat"
