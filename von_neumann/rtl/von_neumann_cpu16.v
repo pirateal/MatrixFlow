@@ -107,34 +107,31 @@ module von_neumann_cpu16 #(
         .debug_stack_fault(debug_stack_fault), .debug_fault(debug_fault)
     );
 
-    // EXTERNAL_MEMORY exposes the exact CPU request contract to a SoC-level
-    // arbiter. The default generate branch is the original self-contained CPU.
-    generate
-        if (EXTERNAL_MEMORY != 0) begin : external_memory_mode
-            assign external_memory_address = memory_address;
-            assign external_memory_write_data = memory_write_data;
-            assign external_memory_write_enable = memory_write_enable;
-            assign external_memory_access_kind = memory_access_kind;
-            assign external_memory_valid = memory_valid && !reset;
-            assign memory_read_data = external_memory_read_data;
-            assign memory_ram_ready = external_memory_ready;
-        end else begin : internal_memory_mode
-            wire [15:0] internal_memory_read_data;
-            assign external_memory_address = 8'b0;
-            assign external_memory_write_data = 16'b0;
-            assign external_memory_write_enable = 1'b0;
-            assign external_memory_access_kind = 1'b0;
-            assign external_memory_valid = 1'b0;
-            assign memory_read_data = internal_memory_read_data;
-            // A synchronous reset aborts any in-flight bus transaction. In
-            // particular, do not allow a STORE or CALL stack push to commit
-            // on the same rising edge that resets controller/execution state.
-            von_neumann_shared_memory256x16 memory (
-                .clk(clk), .valid(memory_valid && memory_ready && !reset),
-                .access_kind(memory_access_kind), .write_enable(memory_write_enable),
-                .address(memory_address), .write_data(memory_write_data),
-                .read_data(internal_memory_read_data), .ready(memory_ram_ready)
-            );
-        end
-    endgenerate
+    // Keep the historical root-level instance name "memory": existing
+    // CPU testbenches use cpu.memory.mem[] to load and inspect programs.
+    // In external-memory mode this local RAM is held inactive and optimized
+    // away; the exact same CPU request channel is presented to the SoC.
+    wire [15:0] internal_memory_read_data;
+    assign external_memory_address =
+        (EXTERNAL_MEMORY != 0) ? memory_address : 8'b0;
+    assign external_memory_write_data =
+        (EXTERNAL_MEMORY != 0) ? memory_write_data : 16'b0;
+    assign external_memory_write_enable =
+        (EXTERNAL_MEMORY != 0) ? memory_write_enable : 1'b0;
+    assign external_memory_access_kind =
+        (EXTERNAL_MEMORY != 0) ? memory_access_kind : 1'b0;
+    assign external_memory_valid =
+        (EXTERNAL_MEMORY != 0) ? (memory_valid && !reset) : 1'b0;
+
+    assign memory_read_data =
+        (EXTERNAL_MEMORY != 0) ? external_memory_read_data :
+                                 internal_memory_read_data;
+
+    von_neumann_shared_memory256x16 memory (
+        .clk(clk),
+        .valid(memory_valid && memory_ready && !reset && (EXTERNAL_MEMORY == 0)),
+        .access_kind(memory_access_kind), .write_enable(memory_write_enable),
+        .address(memory_address), .write_data(memory_write_data),
+        .read_data(internal_memory_read_data), .ready(memory_ram_ready)
+    );
 endmodule
