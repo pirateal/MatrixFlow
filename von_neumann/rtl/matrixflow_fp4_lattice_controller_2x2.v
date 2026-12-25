@@ -98,7 +98,7 @@ module matrixflow_fp4_lattice_controller_2x2 (
 
     matrixflow_lattice_mesh_4b #(.GRID_W(2), .GRID_H(2)) control_mesh (
         .clk(clk), .rst_n(rst_n),
-        .in_valid(dispatch_fire), .in_ready(mesh_in_ready),
+        .in_valid(have_dispatch), .in_ready(mesh_in_ready),
         .in_node({1'b0, selected_pe}), .in_value(mesh_in_value),
         .out_valid(mesh_out_valid), .out_ready(control_ready),
         .out_node(mesh_out_node), .out_value(mesh_out_value),
