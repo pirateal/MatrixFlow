@@ -262,7 +262,12 @@ jobs:
               von_neumann/rtl/von_neumann_cpu16.v
             )
           fi
-          iverilog -g2012 -Wall -s "$TB" \
-            -P"$TB.MEMORY_WAIT_CYCLES=$WAIT_CYCLES" \
+          parameter_args=()
+          case "$TB" in
+            tb_von_neumann_cpu16_call_return|tb_von_neumann_cpu16_indirect_memory)
+              parameter_args+=("-P$TB.MEMORY_WAIT_CYCLES=$WAIT_CYCLES")
+              ;;
+          esac
+          iverilog -g2012 -Wall -s "$TB" "${parameter_args[@]}" \
             -o "/tmp/$TB" "${sources[@]}" "von_neumann/rtl/$TB.v"
           vvp "/tmp/$TB"
