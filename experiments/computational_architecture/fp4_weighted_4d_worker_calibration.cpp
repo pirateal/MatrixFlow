@@ -80,11 +80,20 @@ static bool run_case52(int side,int iterations,int repeats) {
     for(int i=0;i<count;++i) medians[i]=median52(samples[i]);
     const double serial_ms=medians[0];
 
-    int best_index=0;
+    // Report the raw fastest result, but never recommend oversubscription.
+    // Candidates above hardware_concurrency remain useful diagnostic samples.
+    const int raw_best_index=static_cast<int>(
+        std::min_element(medians.begin(),medians.end())-medians.begin());
+    const unsigned int reported_logical=std::thread::hardware_concurrency();
+    const int worker_limit=static_cast<int>(reported_logical?reported_logical:1u);
+
+    int best_index=0; // Worker option 1 is always eligible.
     for(int i=1;i<count;++i) {
-        if(medians[i]<medians[best_index]) best_index=i;
+        if(WORKER_OPTIONS52[i]<=worker_limit && medians[i]<medians[best_index])
+            best_index=i;
     }
     const double best_speedup=serial_ms/medians[best_index];
+    const double raw_best_speedup=serial_ms/medians[raw_best_index];
     const int recommended_workers=(best_speedup>=MINIMUM_GAIN52)
         ?WORKER_OPTIONS52[best_index]:1;
 
@@ -117,7 +126,10 @@ static bool run_case52(int side,int iterations,int repeats) {
       <<",\"available_logical_processors\":"<<std::thread::hardware_concurrency()
       <<",\"recommended_workers\":"<<recommended_workers
       <<",\"best_measured_workers\":"<<WORKER_OPTIONS52[best_index]
+      <<",\"worker_limit_from_logical_processors\":"<<worker_limit
       <<",\"best_speedup_vs_serial\":"<<best_speedup
+      <<",\"raw_fastest_workers_including_oversubscription\":"<<WORKER_OPTIONS52[raw_best_index]
+      <<",\"raw_fastest_speedup_including_oversubscription\":"<<raw_best_speedup
       <<",\"minimum_gain_threshold\":"<<MINIMUM_GAIN52
       <<",\"serial_ms\":"<<serial_ms
       <<",\"exact_match\":true"
