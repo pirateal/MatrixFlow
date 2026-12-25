@@ -91,11 +91,15 @@ async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs
         raise
 
 
-DHTNode.create = classmethod(_matrixflow_dhtnode_create)
-
-
 class MatrixFlowIPFSDHT(_HivemindDHT):
     """Original Hivemind DHT with IPFS bootstrap and explicit Petals peer dials."""
+
+    def run(self):
+        # Hivemind runs its DHT in a dedicated multiprocessing child. Install
+        # the adapter here so it is active regardless of fork/spawn semantics.
+        DHTNode.create = classmethod(_matrixflow_dhtnode_create)
+        print("MFC_DHT_CHILD_PATCH_INSTALLED=PASS", flush=True)
+        super().run()
 
     def __init__(self, *args, **kwargs):
         kwargs.setdefault("use_ipfs", True)
