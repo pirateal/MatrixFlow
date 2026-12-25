@@ -51,6 +51,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y iverilog yosys
+      - name: Differentially compare CPU16 RTL with independent Python reference
+        run: python experiments/von_neumann/cpu16_reference_diff.py
       - name: Verify nested CALL and RET stack before topology sweeps
         run: |
           set -euo pipefail
