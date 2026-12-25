@@ -142,3 +142,37 @@ Next milestones:
 6. Reuse the same authenticated routing core for worker control messages and MatrixFlow compute tasks.
 
 **Acceptance for milestone 2:** two independent network environments, each initiating only outbound HTTPS, exchange a 16 KiB binary payload through the controller, validate the exact SHA-256 digest, and acknowledge delivery.
+
+
+## Verified two-runner user-to-user relay
+
+[Workflow run #51804381481](https://github.com/pirateal/MatrixFlow/actions/runs/51804381481) passed with three independent GitHub-hosted runners:
+
+- The gateway runner hosted the controller on loopback and exposed it through a temporary Cloudflare HTTPS tunnel.
+- Alice ran on a second runner and submitted a 16 KiB binary payload to Bob.
+- Bob ran on a third runner, received the frame over his own outbound HTTPS poll, checked the complete payload and SHA-256 digest, and acknowledged it.
+
+Recorded acceptance markers:
+
+| Check | Result |
+|---|---|
+| Gateway public URL discovery | PASS |
+| Alice OIDC audience authentication | PASS |
+| Bob OIDC audience authentication | PASS |
+| Alice message queued | PASS |
+| Bob received 16,384 bytes | PASS |
+| Exact byte-for-byte comparison | PASS |
+| SHA-256 comparison | PASS |
+| Recipient acknowledgement | PASS |
+| Temporary gateway shutdown | PASS |
+| Rendezvous cleanup | PASS |
+
+Verified payload SHA-256:
+
+`7d703dafa555ad940cce58b9854f468b1217b4ff3410808e355b273dd891b48e`
+
+The rendezvous issue contained only the temporary tunnel URL and readiness/completion markers. It did not contain either user's OIDC credential. The controller verified each token against a different audience (`mfc-user-alice` and `mfc-user-bob`) and checked the repository, branch, workflow reference and run ID.
+
+A separate concurrent attempt, [run #51804430917](https://github.com/pirateal/MatrixFlow/actions/runs/51804430917), failed on Bob's first HTTPS connection with `OSError: [Errno 101] Network is unreachable`; the runner had selected an unusable IPv6 route. The client was then changed to use IPv4 explicitly, matching the previously tested MatrixFlow worker transport. The IPv4-hardened repeat is [run #51804543218](https://github.com/pirateal/MatrixFlow/actions/runs/51804543218).
+
+This is now proof of application-level user-to-user communication through a MatrixFlow relay controller, not direct peer-to-peer sockets. Both users initiated outbound connections; the controller routed the message between their mailboxes.
