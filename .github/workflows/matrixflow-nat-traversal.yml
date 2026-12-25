@@ -61,13 +61,7 @@ jobs:
             > /tmp/mfrc-tunnel-server.log 2>&1 &
           SERVER_PID=$!
           echo "$SERVER_PID" > /tmp/mfrc-server.pid
-          cleanup_local() {
-            kill "$SERVER_PID" 2>/dev/null || true
-            if [ -n "${CLOUDFLARED_PID:-}" ]; then
-              kill "$CLOUDFLARED_PID" 2>/dev/null || true
-            fi
-          }
-          trap cleanup_local EXIT
+          # Keep both daemons alive across workflow steps; stop them in the final gateway step.
 
           for attempt in $(seq 1 20); do
             if curl --fail --silent "http://127.0.0.1:$PORT/health" >/dev/null; then
@@ -88,6 +82,7 @@ jobs:
             --url "http://127.0.0.1:$PORT" --output json \
             > /tmp/mfrc-cloudflared.log 2>&1 &
           CLOUDFLARED_PID=$!
+          echo "$CLOUDFLARED_PID" > /tmp/mfrc-cloudflared.pid
 
           TUNNEL_URL=""
           for attempt in $(seq 1 45); do
@@ -144,6 +139,18 @@ jobs:
           echo "RENDEZVOUS_ENDPOINT_PUBLISHED=PASS"
           # Keep the connector alive while the peer discovers and tests the endpoint.
           sleep 45
+
+      - name: Stop temporary listener and tunnel
+        if: always()
+        run: |
+          set +e
+          for pidfile in /tmp/mfrc-cloudflared.pid /tmp/mfrc-server.pid; do
+            if [ -f "$pidfile" ]; then
+              pid=$(cat "$pidfile")
+              kill "$pid" 2>/dev/null || true
+            fi
+          done
+          echo "TEMPORARY_GATEWAY_PROCESSES_STOPPED=PASS"
 
   peer:
     needs: rendezvous
