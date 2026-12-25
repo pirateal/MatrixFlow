@@ -66,6 +66,7 @@ class ControllerState:
         self.users: dict[str, dict[str, Any]] = {}
         self.token_to_user: dict[str, str] = {}
         self.accepted_ids: set[tuple[str, str]] = set()
+        self.acknowledged_ids: set[tuple[str, str]] = set()
         self.total_queued = 0
         self.total_delivered = 0
         self.total_acknowledged = 0
@@ -228,11 +229,15 @@ class ControllerState:
         with self.condition:
             user = self.users[user_id]
             inflight = user["inflight"]
+            ack_key = (user_id, message_id)
             if inflight is None:
+                if ack_key in self.acknowledged_ids:
+                    return 200, {"ok": True, "acknowledged": message_id, "duplicate": True}
                 return 404, {"ok": False, "error": "no_inflight_message"}
             if inflight["message_id"] != message_id:
                 return 409, {"ok": False, "error": "message_id_mismatch"}
             user["inflight"] = None
+            self.acknowledged_ids.add(ack_key)
             self.total_acknowledged += 1
             self.condition.notify_all()
             return 200, {"ok": True, "acknowledged": message_id}
