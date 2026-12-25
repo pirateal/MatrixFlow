@@ -274,3 +274,16 @@ The RAM arrays are deliberately not reset. Resetting every memory location would
 Added `matrixflow_six_axis_bucket_lookup_frontend.v`, which directly connects the registered six-bank read outputs to the bounded candidate gather. Its `response_valid` marks the cycle in which the gathered candidates and overflow metadata belong to the request. The test exercises duplicate candidate suppression across axes, a two-entry unique union, and propagation of a bucket's incomplete-list flag.
 
 This frontend has no response back-pressure yet; it is a one-cycle read interface with a combinational gather result. A production path still needs an elastic response register, pattern-record memory with bounded multi-read strategy, and end-to-end latency/throughput tests. The packed-word memory shape is a synthesis-friendly RTL intent, not proof that a particular FPGA/ASIC tool maps it to BRAM/SRAM. Target-specific synthesis and timing remain required.
+
+
+#### Directory bit budget and timing contract
+
+For axis width (A), bucket depth (D), and candidate-ID width (I), the six-bank directory's logical storage is:
+
+[
+B = 6 \cdot 2^A \cdot (D I + D + 1) \text{ bits}
+]
+
+The terms are candidate IDs, one valid bit per slot, and one overflow bit per bucket. With the default (A=8, D=4, I=8), this is 56,832 bits (7,104 bytes) before implementation overhead. This is only the anchor directory; pattern records and their storage are separate. It is a logical capacity estimate, not a measured BRAM/ASIC area.
+
+The bucket-memory read latency is one rising edge. The frontend exposes `response_valid` alongside the gathered candidate vector after that edge. The current frontend can accept a lookup every cycle and therefore has a nominal one-request-per-cycle initiation interval when the consumer samples every valid response. It has no output-ready input: a stalled consumer will lose later responses. Add an elastic response stage before treating it as a general streaming interface.
