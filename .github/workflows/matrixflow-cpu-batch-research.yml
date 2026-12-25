@@ -1,0 +1,96 @@
+name: MatrixFlow CPU Batch Research
+
+on:
+  workflow_dispatch:
+    inputs:
+      batch_size:
+        description: Cases per CPU worker
+        required: true
+        default: "64"
+        type: string
+  schedule:
+    - cron: "17 */6 * * *"
+  push:
+    branches: [matrixflow-cpu-batch-research-v1]
+    paths:
+      - "MatrixFlowResearch/cpu_batch.py"
+      - "MatrixFlowResearch/batch_aggregate.py"
+      - "MatrixFlowResearch/tests/**"
+      - ".github/workflows/matrixflow-cpu-batch-research.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-cpu-batch-research-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validation:
+    name: CPU batch regression gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip numpy pytest
+      - run: python -m pytest MatrixFlowResearch/tests -q
+
+  cpu-batches:
+    name: CPU batch — ${{ matrix.family }} / ${{ matrix.batch_id }}
+    needs: validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        family: [lattice, fp4_logic, nonlinear_tensor, feedback]
+        batch_id: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install numpy
+      - name: Process deterministic CPU batch
+        env:
+          BATCH_SIZE: ${{ inputs.batch_size || '64' }}
+        run: |
+          python -m MatrixFlowResearch.cpu_batch \
+            --family "${{ matrix.family }}" \
+            --batch-id "${{ matrix.batch_id }}" \
+            --batch-size "$BATCH_SIZE" \
+            --output-dir batch-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpu-batch-${{ matrix.family }}-${{ matrix.batch_id }}
+          path: batch-results/*.json
+          if-no-files-found: error
+          retention-days: 30
+
+  aggregate:
+    name: Aggregate CPU batch evidence
+    needs: cpu-batches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cpu-batch-*
+          path: combined-batches
+          merge-multiple: true
+      - name: Verify and summarize all 16 batches
+        run: python -m MatrixFlowResearch.batch_aggregate combined-batches
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-cpu-batch-summary
+          path: combined-batches/cpu-batch-summary.json
+          if-no-files-found: error
+          retention-days: 90
