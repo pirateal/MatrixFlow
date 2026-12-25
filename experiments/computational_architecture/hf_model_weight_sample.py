@@ -11,6 +11,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import ml_dtypes  # register BF16 with NumPy before safetensors decodes tensors
 import numpy as np
 from huggingface_hub import HfApi, hf_hub_download
 from safetensors import safe_open
