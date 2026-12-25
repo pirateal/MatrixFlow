@@ -407,3 +407,45 @@ Validation is running in:
 - [Eight-worker BLOOM-560M inference #51810058070](https://github.com/pirateal/MatrixFlow/actions/runs/51810058070)
 
 Both were queued at the last status check. The static-relay mode is therefore implemented but not yet counted as validated. The only confirmed Petals DHT binary exchange remains [two-worker run #51807915541](https://github.com/pirateal/MatrixFlow/actions/runs/51807915541). No eight-worker BLOOM token-generation pass has been recorded yet.
+
+
+## Llama 2 7B eight-worker experiment
+
+Workflow: `.github/workflows/matrixflow-petals-llama2-inference.yml`.
+
+The selected checkpoint is `meta-llama/Llama-2-7b-hf`. Petals 2.2.0 contains a dedicated `DistributedLlamaForCausalLM` implementation and exposes its remote layer sequence through the compatibility property `transformer.h`, so the existing route-inspection client can be reused. The checkpoint's model card identifies it as a gated Llama 2 7B model; Meta license acceptance and Hugging Face repository access are required before the files can be downloaded.
+
+### Worker placement
+
+The checkpoint configuration is expected to report 32 transformer blocks. The workflow validates that via the authenticated Hugging Face config before launching any worker.
+
+| Worker | Petals block range |
+|---|---:|
+| worker-0 | 0–3 |
+| worker-1 | 4–7 |
+| worker-2 | 8–11 |
+| worker-3 | 12–15 |
+| worker-4 | 16–19 |
+| worker-5 | 20–23 |
+| worker-6 | 24–27 |
+| worker-7 | 28–31 |
+
+The server command requests CPU float32 execution and limits each worker to four blocks, one handler, one sender thread and a 64-token inference context. The client requires all 32 blocks online from eight distinct peers before it sends a generation request for eight new tokens.
+
+### Required Hugging Face credential
+
+Before model loading, add a Hugging Face read token as the repository Actions secret named `HF_TOKEN`:
+
+1. Accept Meta's Llama 2 license and obtain access to `meta-llama/Llama-2-7b-hf` on Hugging Face.
+2. Create a read token in Hugging Face settings.
+3. Add it under GitHub repository Settings → Secrets and variables → Actions → New repository secret, with name `HF_TOKEN`.
+
+The workflow checks this secret and the gated config access in a single preflight job. If the token is absent or does not have access, it stops before spawning the eight CPU workers. The token is passed to each Petals server through `--token` and exposed to the client through the Hugging Face token environment variables; it is never printed.
+
+### Evidence boundary
+
+Petals source at v2.2.0 registers Llama-specific distributed model classes and its `DistributedLlamaModel.transformer.h` compatibility property resolves to the remote sequence manager. This confirms architectural integration in the library, not a completed live inference test.
+
+The new run is [#51812467977](https://github.com/pirateal/MatrixFlow/actions/runs/51812467977). Its outcome must be read from the preflight and client logs. Only `HF_MODEL_ACCESS=PASS`, eight worker model-block announcements, 32/32 remote block coverage, and `DISTRIBUTED_PETALS_INFERENCE=PASS` together count as a successful distributed generation run.
+
+Model source: [Hugging Face Llama 2 7B model card](https://huggingface.co/meta-llama/Llama-2-7b-hf). Petals source: [v2.2.0 Llama distributed model implementation](https://github.com/bigscience-workshop/petals/blob/v2.2.0/src/petals/models/llama/model.py).
