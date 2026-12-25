@@ -79,6 +79,7 @@ module tb_matrixflow_fp4_lattice_controller_2x2;
                 req_valid=4'hf;
                 result_ready=0;
                 batch_done_ready=0;
+                #1;
                 if (req_ready!==4'hf) $fatal(1,"controller did not accept full batch");
                 @(posedge clk);
                 @(negedge clk);
