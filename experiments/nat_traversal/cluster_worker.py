@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Bounded worker client for the MatrixFlow eight-worker tunnel test."""
+"""MatrixFlow worker using one reusable IPv4 HTTPS connection to the gateway."""
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import http.client
 import json
@@ -11,10 +12,16 @@ import socket
 import ssl
 import sys
 import time
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 
 class IPv4HTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection that records and uses IPv4 socket connections."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.connect_count = 0
+
     def connect(self) -> None:
         addresses = socket.getaddrinfo(
             self.host, self.port, socket.AF_INET, socket.SOCK_STREAM
@@ -24,8 +31,11 @@ class IPv4HTTPSConnection(http.client.HTTPSConnection):
             sock = socket.socket(family, socktype, proto)
             try:
                 sock.settimeout(self.timeout)
+                if self.source_address:
+                    sock.bind(self.source_address)
                 sock.connect(sockaddr)
                 self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+                self.connect_count += 1
                 return
             except OSError as exc:
                 last_error = exc
@@ -35,54 +45,68 @@ class IPv4HTTPSConnection(http.client.HTTPSConnection):
         raise OSError(f"No IPv4 address available for {self.host}")
 
 
-def post_json(url, token, path, payload, timeout=20.0):
-    parsed = urlsplit(url)
-    conn = IPv4HTTPSConnection(
-        parsed.hostname, parsed.port or 443,
-        timeout=timeout, context=ssl.create_default_context()
-    )
-    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    started = time.perf_counter_ns()
-    try:
-        conn.request("POST", path, body=body, headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "Connection": "close",
-        })
-        response = conn.getresponse()
-        raw = response.read(64 * 1024)
-        elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
-        data = json.loads(raw)
-        if response.status != 200:
-            raise RuntimeError(f"POST {path} returned HTTP {response.status}: {data}")
-        return data, elapsed_ms
-    finally:
-        conn.close()
+class GatewayClient:
+    """Reuses one TLS/TCP connection for registration, poll, result and timing."""
 
+    def __init__(self, url: str, token: str, timeout: float):
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise ValueError("gateway URL must be HTTPS with a hostname")
+        if parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ValueError("gateway URL cannot contain credentials, query or fragment")
+        self.path_prefix = parsed.path.rstrip("/")
+        self.token = token
+        self.connection = IPv4HTTPSConnection(
+            parsed.hostname,
+            parsed.port or 443,
+            timeout=timeout,
+            context=ssl.create_default_context(),
+        )
+        self.request_count = 0
 
-def get_json(url, token, path, timeout=30.0):
-    parsed = urlsplit(url)
-    conn = IPv4HTTPSConnection(
-        parsed.hostname, parsed.port or 443,
-        timeout=timeout, context=ssl.create_default_context()
-    )
-    started = time.perf_counter_ns()
-    try:
-        conn.request("GET", path, headers={
-            "Authorization": f"Bearer {token}",
+    def request_json(self, method: str, path: str, payload: dict | None = None,
+                     timeout: float | None = None) -> tuple[int, dict, float]:
+        body = None if payload is None else json.dumps(
+            payload, separators=(",", ":")
+        ).encode("utf-8")
+        headers = {
+            "Authorization": f"Bearer {self.token}",
             "Accept": "application/json",
-            "Connection": "close",
-        })
-        response = conn.getresponse()
-        raw = response.read(64 * 1024)
-        elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
-        data = json.loads(raw)
-        if response.status not in (200, 202):
-            raise RuntimeError(f"GET {path} returned HTTP {response.status}: {data}")
-        return response.status, data, elapsed_ms
-    finally:
-        conn.close()
+            "Connection": "keep-alive",
+        }
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+
+        previous_timeout = self.connection.timeout
+        if timeout is not None:
+            self.connection.timeout = timeout
+            if self.connection.sock is not None:
+                self.connection.sock.settimeout(timeout)
+
+        started = time.perf_counter_ns()
+        try:
+            self.connection.request(
+                method,
+                f"{self.path_prefix}{path}",
+                body=body,
+                headers=headers,
+            )
+            response = self.connection.getresponse()
+            raw = response.read(64 * 1024)
+            status = response.status
+            elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
+            data = json.loads(raw)
+            self.request_count += 1
+            if response.will_close:
+                self.connection.close()
+            return status, data, elapsed_ms
+        finally:
+            self.connection.timeout = previous_timeout
+            if self.connection.sock is not None:
+                self.connection.sock.settimeout(previous_timeout)
+
+    def close(self) -> None:
+        self.connection.close()
 
 
 def main() -> int:
@@ -93,46 +117,46 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=25.0)
     args = parser.parse_args()
 
-    if not args.url.startswith("https://"):
-        parser.error("gateway URL must use HTTPS")
     if len(args.token) < 32:
         parser.error("token is too short")
 
-    worker_id = args.worker_id
     worker_started = time.perf_counter_ns()
+    client = GatewayClient(args.url, args.token, args.timeout)
     try:
-        _, register_ms = post_json(
-            args.url, args.token, "/v1/register",
-            {"worker_id": worker_id, "cpu_count": 1},
-            timeout=args.timeout,
+        status, registration, register_ms = client.request_json(
+            "POST", "/v1/register",
+            {"worker_id": args.worker_id, "cpu_count": 1},
         )
-        poll_path = f"/v1/poll?worker_id={quote(worker_id)}&wait=22"
-        status, task_response, poll_ms = get_json(
-            args.url, args.token, poll_path, timeout=args.timeout + 5
+        if status != 200 or registration.get("ok") is not True:
+            raise RuntimeError(f"registration rejected: {registration}")
+
+        poll_started = time.perf_counter_ns()
+        poll_path = f"/v1/poll?worker_id={args.worker_id}&wait=22"
+        status, task_response, poll_ms = client.request_json(
+            "GET", poll_path, timeout=args.timeout + 5
         )
         if status != 200 or task_response.get("task_ready") is not True:
             raise RuntimeError(f"broadcast task not ready: {task_response}")
 
         task = task_response["task"]
         compute_started = time.perf_counter_ns()
-        payload = __import__("base64").b64decode(task["payload_b64"], validate=True)
+        payload = base64.b64decode(task["payload_b64"], validate=True)
         if len(payload) != task["payload_bytes"]:
             raise RuntimeError("broadcast payload length mismatch")
         payload_sha256 = hashlib.sha256(payload).hexdigest()
         if payload_sha256 != task["payload_sha256"]:
             raise RuntimeError("broadcast payload checksum mismatch")
 
-        # Small deterministic CPU work: repeated SHA-256 over an 8 KiB broadcast block.
         digest = b"MFRC-WORKER-v1"
         for _ in range(128):
             digest = hashlib.sha256(payload + digest).digest()
         work_sha256 = digest.hex()
         compute_ms = (time.perf_counter_ns() - compute_started) / 1_000_000
 
-        ack, result_ms = post_json(
-            args.url, args.token, "/v1/result",
+        status, ack, result_ms = client.request_json(
+            "POST", "/v1/result",
             {
-                "worker_id": worker_id,
+                "worker_id": args.worker_id,
                 "task_id": task["task_id"],
                 "payload_sha256": payload_sha256,
                 "work_sha256": work_sha256,
@@ -142,26 +166,26 @@ def main() -> int:
                     "compute_ms": round(compute_ms, 3),
                 },
             },
-            timeout=args.timeout,
         )
-        total_ms = (time.perf_counter_ns() - worker_started) / 1_000_000
-        if ack.get("accepted") is not True:
+        if status != 200 or ack.get("accepted") is not True:
             raise RuntimeError(f"gateway did not accept result: {ack}")
 
-        timing_ack, _timing_post_ms = post_json(
-            args.url, args.token, "/v1/timing",
+        worker_total_ms = (time.perf_counter_ns() - worker_started) / 1_000_000
+        status, timing_ack, timing_ms = client.request_json(
+            "POST", "/v1/timing",
             {
-                "worker_id": worker_id,
+                "worker_id": args.worker_id,
                 "task_id": task["task_id"],
                 "result_rtt_ms": round(result_ms, 3),
-                "worker_total_ms": round(total_ms, 3),
+                "worker_total_ms": round(worker_total_ms, 3),
+                "tls_connections": client.connection.connect_count,
+                "http_requests_per_worker": client.request_count + 1,
             },
-            timeout=args.timeout,
         )
-        if timing_ack.get("timing_accepted") is not True:
+        if status != 200 or timing_ack.get("timing_accepted") is not True:
             raise RuntimeError(f"gateway did not accept timing metrics: {timing_ack}")
 
-        print(f"WORKER_ID={worker_id}")
+        print(f"WORKER_ID={args.worker_id}")
         print("WORKER_REGISTER=PASS")
         print("BROADCAST_RECEIVE=PASS")
         print(f"PAYLOAD_BYTES={len(payload)}")
@@ -170,12 +194,18 @@ def main() -> int:
         print(f"REGISTER_RTT_MS={register_ms:.3f}")
         print(f"TASK_POLL_RTT_MS={poll_ms:.3f}")
         print(f"RESULT_POST_RTT_MS={result_ms:.3f}")
-        print(f"WORKER_TOTAL_MS={total_ms:.3f}")
+        print(f"TIMING_POST_RTT_MS={timing_ms:.3f}")
+        print(f"WORKER_TOTAL_MS={worker_total_ms:.3f}")
+        print(f"TLS_CONNECTIONS={client.connection.connect_count}")
+        print(f"HTTP_REQUESTS={client.request_count}")
+        print("CONNECTION_REUSE=PASS" if client.connection.connect_count == 1 else "CONNECTION_REUSE=PARTIAL")
         print("WORKER_RESULT_ACK=PASS")
         return 0
     except Exception as exc:
-        print(f"WORKER_FAIL worker={worker_id} reason={type(exc).__name__}: {exc}", file=sys.stderr)
+        print(f"WORKER_FAIL worker={args.worker_id} reason={type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
+    finally:
+        client.close()
 
 
 if __name__ == "__main__":
