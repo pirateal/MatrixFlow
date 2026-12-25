@@ -81,7 +81,7 @@ The deterministic benchmark uses a fixed seed and 64, 256, and 1,024 stored reco
 - conventional evaluation of a small deterministic six-axis integer function;
 - a flat Python exact dictionary;
 - the fabric's exact lookup;
-- wildcard hierarchy matching;
+- wildcard hierarchy matching, both linear-scan and indexed;
 - two-component reconstruction;
 - one-hop relationship routing.
 
@@ -108,6 +108,24 @@ The first serialized-size estimates (64 / 256 / 1,024 records) were:
 - hierarchy patterns: 2,084 / 8,036 / 32,614 bytes;
 - composition records: 4,726 / 18,934 / 78,081 bytes;
 - routing edges plus answer records: 5,890 / 23,362 / 95,567 bytes.
+
+### Indexed hierarchy follow-up
+
+The next CPU experiment added a six-bucket candidate index. Each pattern is stored once under its first constrained axis and value. A query probes the six axis/value buckets for its coordinate; a matching pattern must appear in the bucket corresponding to its first constrained axis. The normal wildcard, specificity, context, and ambiguity checks are still applied to those candidates. A linear-scan mode remains available as a reference.
+
+The follow-up run used the same 400 queries per size for both implementations:
+
+| Stored records | Linear scan median | Indexed median | Observed reduction |
+|---:|---:|---:|---:|
+| 64 | 33,700 ns | 3,625 ns | 9.3× |
+| 256 | 122,645 ns | 3,616 ns | 33.9× |
+| 1,024 | 490,532 ns | 3,836 ns | 127.9× |
+
+All correctness checks passed, including a new test comparing indexed and linear results across all six possible anchor axes, contexts, hits, and misses. In this synthetic workload the X-axis anchor values are unique, so the index produces very small candidate lists. The observed reduction is workload-specific; heavily overlapping patterns or poor anchor distributions can produce larger candidate buckets and worse results.
+
+The serialized index estimates were 2,788 / 10,852 / 44,646 bytes for 64 / 256 / 1,024 patterns, compared with 2,084 / 8,036 / 32,614 bytes for the pattern records alone. This is an index-space trade-off, not a physical memory measurement. Even with indexing, the Python fabric's hierarchy path remains slower than a flat dictionary lookup in this benchmark.
+
+The result supports a hardware direction worth testing: a banked anchor decoder feeding a smaller candidate-comparator set. The next benchmark should vary anchor-axis distribution and overlap deliberately, then include misses and mixed traffic before drawing broader conclusions.
 
 These results do **not** disprove the architectural idea. They show that the current Python implementation is not an accelerator and that a linear hierarchy scan is unsuitable as the lookup structure. The next experiment should index patterns by a constrained anchor axis (or a banked prefix) so a request examines a small candidate set rather than every stored pattern. The indexed implementation must preserve specificity, ambiguity, and context semantics, and be benchmarked against the scan implementation on the same query set.
 
