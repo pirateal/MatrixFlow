@@ -319,6 +319,7 @@ class ProductionBatchGateTests(unittest.TestCase):
                 refinement_result="success", activation_subspace_result="success",
                 activation_weighted_svd_result="success", output_block_svd_result="success",
                 balanced_activation_result="success",
+                balanced_activation_svd_result="success",
             )
             self.assertTrue(report["candidate_ready"])
             self.assertEqual(report["unique_matrix_cases"], 198)
