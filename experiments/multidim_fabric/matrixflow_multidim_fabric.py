@@ -71,11 +71,17 @@ class LookupResult:
 class MultidimensionalKnowledgeFabric:
     """Sparse six-axis store with exact, hierarchical, composed and routed lookup."""
 
-    def __init__(self, use_hierarchy_index: bool = True) -> None:
+    def __init__(
+        self, use_hierarchy_index: bool = True,
+        hierarchy_index_strategy: str = "rarest",
+    ) -> None:
+        if hierarchy_index_strategy not in ("first", "rarest"):
+            raise ValueError("hierarchy_index_strategy must be 'first' or 'rarest'")
         self._answers: Dict[Tuple[Coordinate, Context], object] = {}
         self._edges: Dict[Tuple[Coordinate, Context], List[Relationship]] = defaultdict(list)
         self._hierarchy: List[HierarchicalAnswer] = []
         self._use_hierarchy_index = use_hierarchy_index
+        self._hierarchy_index_strategy = hierarchy_index_strategy
         self._hierarchy_index: Dict[Tuple[int, int, Context], List[HierarchicalAnswer]] = defaultdict(list)
         self._compositions: Dict[Tuple[Coordinate, Context], Composition] = {}
         self.requests = 0
@@ -96,10 +102,21 @@ class MultidimensionalKnowledgeFabric:
     ) -> None:
         record = HierarchicalAnswer(_pattern(pattern), context, payload)
         self._hierarchy.append(record)
-        # Store each pattern once, under its first constrained axis. A matching
-        # query is guaranteed to share that axis/value, so six bucket probes
-        # find every possible match without scanning unrelated patterns.
-        anchor_axis = next(i for i, value in enumerate(record.pattern) if value is not None)
+        # Store each pattern once under one constrained axis. The "first"
+        # strategy is the original baseline. "rarest" chooses the currently
+        # least-populated eligible bucket, reducing avoidable anchor skew.
+        constrained = [
+            i for i, value in enumerate(record.pattern) if value is not None
+        ]
+        if self._hierarchy_index_strategy == "first":
+            anchor_axis = constrained[0]
+        else:
+            anchor_axis = min(
+                constrained,
+                key=lambda axis: len(self._hierarchy_index.get(
+                    (axis, record.pattern[axis], context), ()
+                )),
+            )
         anchor_value = record.pattern[anchor_axis]
         self._hierarchy_index[(anchor_axis, anchor_value, context)].append(record)
 
