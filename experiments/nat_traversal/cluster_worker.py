@@ -246,6 +246,7 @@ def main() -> int:
                     "register_rtt_ms": round(register_ms, 3),
                     "task_wait_ms": round(poll_ms, 3),
                     "compute_ms": round(compute_ms, 3),
+                    "kernel_backend": kernel_backend,
                 },
                 "row_start": row_start,
                 "partial_y": partial_y,
