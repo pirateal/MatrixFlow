@@ -1,28 +1,29 @@
 """Bit-plane operations over shared packed FP4 storage.
 
 Each byte holds two FP4 cells. A selected bit plane is extracted into one
-bit per cell (four cells per byte), operated on, and returned as a compact
-derived result. The source cubes are never expanded into per-cell objects.
+bit per cell (eight cells per output byte), operated on, and returned as a
+compact derived result. The source cubes are never expanded into per-cell
+objects.
 """
 from __future__ import annotations
 
-from overlapping_cube import CELL_COUNT, STORAGE_BYTES, PackedFP4Cube
+from overlapping_cube import CELL_COUNT, PackedFP4Cube
 
 
 def pack_plane_pairs(cube: PackedFP4Cube, plane: int) -> bytearray:
-    """Pack the selected bit from two FP4 nibbles into two adjacent bits.
+    """Pack the selected bit from FP4 cells into one bit per cell.
 
-    Output is a temporary 32 KiB view: four cells per output byte.
+    Output is a temporary 32 KiB view: eight cells per output byte.
     """
     if not 0 <= plane < 4:
         raise ValueError("FP4 plane must be 0..3")
-    out = bytearray(CELL_COUNT // 4)
+    out = bytearray(CELL_COUNT // 8)
     for byte_index, packed in enumerate(cube.data):
         low = (packed >> plane) & 1
         high = (packed >> (4 + plane)) & 1
         pair = low | (high << 1)
-        out_index = byte_index >> 1
-        shift = (byte_index & 1) * 2
+        out_index = byte_index >> 2
+        shift = (byte_index & 3) * 2
         out[out_index] |= pair << shift
     return out
 
@@ -49,5 +50,4 @@ def plane_result_bit(result: bytearray, index: int) -> int:
 
 def projection_collision_count():
     """Drop Z from a 64^3 cube: count how many cells share each (X,Y)."""
-    # Each of the 64*64 projected coordinates receives exactly 64 source cells.
     return 64 * 64, 64, CELL_COUNT
