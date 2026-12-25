@@ -62,7 +62,8 @@ The four-cycle saving corresponds to four register-only instructions whose succe
 ## Limits
 
 - The stack shares address space with code and data. Software must reserve its stack region and avoid collisions.
-- The stack pointer is 8 bits and wraps naturally. Stack overflow/underflow detection, guard regions and exceptions are not implemented.
+- The legal stack range is configurable with `STACK_TOP` and `STACK_BOTTOM`. Defaults are `0xFF` and `0xE0`, giving 32 words. A 9-bit depth counter detects an empty-stack RET and a full-stack CALL before either can issue a memory transaction. The fault is latched on `debug_stack_fault` until reset. After 32 accepted pushes, SP is `0xDF` (one below the legal range); a further CALL faults without writing there.
+- [Stack-bound testbench](rtl/tb_von_neumann_cpu16_stack_bounds.v) compares the baseline with MatrixFlow register-file variants, checks the complete memory image, and runs at configured waits 0, 1 and 3.
 - CALL/RET store and restore only an 8-bit word PC; the memory word is zero-extended to 16 bits.
 - There is no separate call stack RAM or second memory port.
 - This remains synchronous RTL; no clockless behavior is claimed.
