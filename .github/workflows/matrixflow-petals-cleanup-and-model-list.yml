@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           curl --fail --silent --show-error --location \
-            --retry 2 --retry-delay 2 --max-time 90 \
+            --connect-timeout 5 --max-time 20 \
             https://health.petals.dev/api/v1/state \
             --output petals-state.json
           python - <<'PY'
