@@ -27,18 +27,15 @@ def compact_json(value: object) -> bytes:
 
 
 class ClusterState:
-    def __init__(self, run_id: str, token: str, expected_workers: int, payload_bytes: int):
+    def __init__(self, run_id: str, oidc_verifier, expected_workers: int, payload_bytes: int):
         if expected_workers < 1 or expected_workers > 8:
             raise ValueError("expected_workers must be between 1 and 8")
         if payload_bytes < COLUMN_COUNT or payload_bytes > 256 * 1024:
             raise ValueError("payload_bytes must be between 1024 and 262144")
         if payload_bytes % COLUMN_COUNT:
             raise ValueError("payload_bytes must be divisible by 256")
-        if len(token) < 32:
-            raise ValueError("token must contain at least 32 characters")
-
         self.run_id = run_id
-        self.token = token
+        self.oidc_verifier = oidc_verifier
         self.expected_workers = expected_workers
         self.column_count = COLUMN_COUNT
         self.matrix_bytes_per_worker = payload_bytes
@@ -384,6 +381,51 @@ class ClusterState:
             return True, report
 
 
+class GitHubOIDCVerifier:
+    """Fail-closed verifier for job-scoped GitHub Actions OIDC tokens."""
+
+    ISSUER = "https://token.actions.githubusercontent.com"
+    JWKS_URL = "https://token.actions.githubusercontent.com/.well-known/jwks"
+    AUDIENCE = "mfrc-matrixflow"
+
+    def __init__(self, repository: str, repository_id: str, ref: str,
+                 workflow_ref: str, run_id: str, jwks_client=None):
+        try:
+            import jwt
+        except ImportError as exc:
+            raise RuntimeError("PyJWT[crypto] is required for OIDC verification") from exc
+        self.jwt = jwt
+        self.repository = repository
+        self.repository_id = str(repository_id)
+        self.ref = ref
+        self.workflow_ref = workflow_ref
+        self.run_id = str(run_id)
+        self.jwks_client = jwks_client or jwt.PyJWKClient(self.JWKS_URL)
+
+    def validate(self, token: str) -> bool:
+        if not isinstance(token, str) or token.count(".") != 2:
+            return False
+        try:
+            key = self.jwks_client.get_signing_key_from_jwt(token).key
+            claims = self.jwt.decode(
+                token, key, algorithms=["RS256"],
+                audience=self.AUDIENCE, issuer=self.ISSUER,
+                leeway=30,
+                options={"require": ["exp", "iat", "nbf", "iss", "aud"]},
+            )
+        except Exception:
+            return False
+        return (
+            claims.get("repository") == self.repository
+            and str(claims.get("repository_id", "")) == self.repository_id
+            and claims.get("ref") == self.ref
+            and str(claims.get("run_id", "")) == self.run_id
+            and claims.get("workflow_ref") == self.workflow_ref
+            and claims.get("runner_environment") == "github-hosted"
+            and claims.get("event_name") in ("push", "workflow_dispatch")
+        )
+
+
 def make_handler(state: ClusterState):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -414,7 +456,7 @@ def make_handler(state: ClusterState):
             prefix = "Bearer "
             if not header.startswith(prefix):
                 return False
-            return hmac.compare_digest(header[len(prefix):], state.token)
+            return state.oidc_verifier.validate(header[len(prefix):])
 
         def read_json(self) -> tuple[dict | None, int]:
             try:
@@ -526,16 +568,24 @@ class ClusterGatewayServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address, run_id: str, token: str,
-                 expected_workers: int = 8, payload_bytes: int = 8192):
-        self.state = ClusterState(run_id, token, expected_workers, payload_bytes)
+    def __init__(self, address, run_id: str, repository: str,
+                 repository_id: str, ref: str, workflow_ref: str,
+                 expected_workers: int = 8, payload_bytes: int = 8192,
+                 oidc_verifier=None):
+        verifier = oidc_verifier or GitHubOIDCVerifier(
+            repository, repository_id, ref, workflow_ref, run_id
+        )
+        self.state = ClusterState(run_id, verifier, expected_workers, payload_bytes)
         super().__init__(address, make_handler(self.state))
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--token", required=True)
     parser.add_argument("--run-id", required=True)
+    parser.add_argument("--repository", required=True)
+    parser.add_argument("--repository-id", required=True)
+    parser.add_argument("--ref", required=True)
+    parser.add_argument("--workflow-ref", required=True)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--workers", type=int, default=8)
@@ -543,7 +593,8 @@ def main() -> int:
     args = parser.parse_args()
 
     server = ClusterGatewayServer(
-        (args.host, args.port), args.run_id, args.token,
+        (args.host, args.port), args.run_id, args.repository,
+        args.repository_id, args.ref, args.workflow_ref,
         expected_workers=args.workers, payload_bytes=args.payload_bytes,
     )
     print(

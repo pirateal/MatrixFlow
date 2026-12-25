@@ -25,16 +25,19 @@ jobs:
       - name: Compile native kernel and run bounded protocol tests
         run: |
           set -euo pipefail
+          python3 -m pip install --disable-pip-version-check --no-input \
+            -r experiments/nat_traversal/requirements.txt
           cc -O3 -std=c11 -Wall -Wextra -Werror -fPIC -shared \
             experiments/nat_traversal/int8_matvec.c -o /tmp/libmfrc_int8_matvec.so
           python3 -m py_compile \
             experiments/nat_traversal/cluster_gateway.py \
             experiments/nat_traversal/cluster_worker.py \
             experiments/nat_traversal/test_cluster_gateway.py \
+            experiments/nat_traversal/test_oidc_auth.py \
             experiments/nat_traversal/test_int8_matvec_native.py
           (
             cd experiments/nat_traversal
             MFRC_MATVEC_LIB=/tmp/libmfrc_int8_matvec.so \
-              python3 -m unittest -v test_cluster_gateway.py test_int8_matvec_native.py
+              python3 -m unittest -v test_cluster_gateway.py test_oidc_auth.py test_int8_matvec_native.py
           )
           echo "NAT_TRAVERSAL_UNIT_TESTS=PASS"

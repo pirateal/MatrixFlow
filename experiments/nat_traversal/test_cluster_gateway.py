@@ -12,12 +12,42 @@ import unittest
 from cluster_gateway import ClusterGatewayServer
 
 
+class StaticOIDCVerifier:
+    def validate(self, token: str) -> bool:
+        return token == "local-self-test-token"
+
+
 class GatewayEightWorkerTest(unittest.TestCase):
-    def test_eight_workers_register_receive_broadcast_and_return(self):
-        token = "self-test-token-" + ("x" * 40)
+    def test_invalid_oidc_bearer_is_rejected(self):
         server = ClusterGatewayServer(
-            ("127.0.0.1", 0), "local-self-test", token,
+            ("127.0.0.1", 0), "auth-self-test",
+            "local/MatrixFlow", "0", "refs/heads/test",
+            "local/MatrixFlow/.github/workflows/test.yml@refs/heads/test",
+            expected_workers=1, payload_bytes=1024,
+            oidc_verifier=StaticOIDCVerifier(),
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+            conn.request("GET", "/v1/report", headers={"Authorization": "Bearer invalid-token"})
+            response = conn.getresponse()
+            response.read()
+            self.assertEqual(response.status, 401)
+            conn.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+    def test_eight_workers_register_receive_broadcast_and_return(self):
+        token = "local-self-test-token"
+        server = ClusterGatewayServer(
+            ("127.0.0.1", 0), "local-self-test",
+            "local/MatrixFlow", "0", "refs/heads/test",
+            "local/MatrixFlow/.github/workflows/test.yml@refs/heads/test",
             expected_workers=8, payload_bytes=8192,
+            oidc_verifier=StaticOIDCVerifier(),
         )
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()

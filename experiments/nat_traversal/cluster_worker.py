@@ -96,14 +96,14 @@ class IPv4HTTPSConnection(http.client.HTTPSConnection):
 class GatewayClient:
     """Reuses one TLS/TCP connection for registration, poll, result and timing."""
 
-    def __init__(self, url: str, token: str, timeout: float):
+    def __init__(self, url: str, oidc_token: str, timeout: float):
         parsed = urlsplit(url)
         if not parsed.hostname:
             raise ValueError("gateway URL must contain a hostname")
         if parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError("gateway URL cannot contain credentials, query or fragment")
         self.path_prefix = parsed.path.rstrip("/")
-        self.token = token
+        self.oidc_token = oidc_token
         if parsed.scheme == "https":
             self.connection = IPv4HTTPSConnection(
                 parsed.hostname,
@@ -128,7 +128,7 @@ class GatewayClient:
             payload, separators=(",", ":")
         ).encode("utf-8")
         headers = {
-            "Authorization": f"Bearer {self.token}",
+            "Authorization": f"Bearer {self.oidc_token}",
             "Accept": "application/json, application/vnd.matrixflow.frame",
             "Connection": "keep-alive",
         }
@@ -171,19 +171,19 @@ class GatewayClient:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", required=True)
-    parser.add_argument("--token", required=True)
     parser.add_argument("--worker-id", required=True)
     parser.add_argument("--role", choices=("remote", "gateway-local"), default="remote")
     parser.add_argument("--timeout", type=float, default=25.0)
     args = parser.parse_args()
 
-    if len(args.token) < 32:
-        parser.error("token is too short")
+    oidc_token = os.environ.get("MFRC_OIDC_TOKEN", "")
+    if not oidc_token or oidc_token.count(".") != 2:
+        parser.error("MFRC_OIDC_TOKEN must contain a GitHub Actions OIDC JWT")
 
     native_kernel, native_library = load_native_matvec()
     kernel_backend = "native-c" if native_kernel is not None else "python-fallback"
     worker_started = time.perf_counter_ns()
-    client = GatewayClient(args.url, args.token, args.timeout)
+    client = GatewayClient(args.url, oidc_token, args.timeout)
     try:
         status, registration, register_ms = client.request_json(
             "POST", "/v1/register",
