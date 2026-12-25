@@ -1,0 +1,62 @@
+name: MatrixFlow CPU v1 independent Nangate45 PPA audit
+
+on:
+  pull_request:
+    branches:
+      - mf-von-neumann-architecture
+    paths:
+      - "experiments/von_neumann/cpu_v1_signoff_audit.py"
+      - "von_neumann/CPU_V1_PPA_AUDIT.md"
+      - ".github/workflows/matrixflow-cpu-v1-ppa-audit.yml"
+      - "von_neumann/rtl/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-cpu-v1-ppa-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  full-cpu-ppa-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Yosys
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y yosys
+
+      - name: Fetch pinned Nangate45 typical Liberty
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/mf-nangate45
+          curl -fL --retry 3 \
+            https://raw.githubusercontent.com/The-OpenROAD-Project/OpenROAD-flow-scripts/6db8d4d4e61e09480e439870b1e083476d0304ad/flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib \
+            -o /tmp/mf-nangate45/NangateOpenCellLibrary_typical.lib
+          grep -q 'time_unit' /tmp/mf-nangate45/NangateOpenCellLibrary_typical.lib
+
+      - name: Self-test parsers, configuration coverage and repeatability gates
+        run: python experiments/von_neumann/cpu_v1_signoff_audit.py --self-test
+
+      - name: Re-run all eight full-CPU mappings twice
+        run: |
+          python experiments/von_neumann/cpu_v1_signoff_audit.py \
+            --run-mapping \
+            --liberty /tmp/mf-nangate45/NangateOpenCellLibrary_typical.lib \
+            --output-dir cpu-v1-ppa-audit
+
+      - name: Upload independent PPA audit report and mapping logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpu-v1-ppa-audit
+          path: cpu-v1-ppa-audit/
+          if-no-files-found: error
+          retention-days: 90
