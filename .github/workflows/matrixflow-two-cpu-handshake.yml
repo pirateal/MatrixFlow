@@ -1,5 +1,6 @@
 name: MatrixFlow Two-CPU Internet Handshake
 # Two independent hosted runners exchange a ping and pong through GitHub's HTTPS API.
+# Include boot IDs and public egress addresses to distinguish runner sessions.
 
 on:
   push:
