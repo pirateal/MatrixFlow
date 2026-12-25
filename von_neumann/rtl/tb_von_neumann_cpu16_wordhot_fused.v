@@ -152,9 +152,10 @@ module tb_von_neumann_cpu16;
             cpu_plane_brent_kung.memory.mem[8'h80] !== 16'h003C ||
             cpu_hybrid_alu.memory.mem[8'h80] !== 16'h003C ||
             cpu_plane_hybrid.memory.mem[8'h80] !== 16'h003C ||
-            cpu_onehot_plane_hybrid.memory.mem[8'h80] !== 16'h003C ||
-            cpu_wordhot_fused.memory.mem[8'h80] !== 16'h003C)
+            cpu_onehot_plane_hybrid.memory.mem[8'h80] !== 16'h003C)
             $fatal(1, "shared data memory did not retain ADD/STORE result");
+        if (cpu_wordhot_fused.memory.mem[8'h80] !== 16'h003C)
+            $fatal(1, "word-hot fused CPU did not retain ADD/STORE result");
         if (cpu_reference.memory.mem[8'h81] !== 16'h0005 ||
             cpu_plane_rf.memory.mem[8'h81] !== 16'h0005 ||
             cpu_lattice_alu.memory.mem[8'h81] !== 16'h0005 ||
@@ -165,9 +166,10 @@ module tb_von_neumann_cpu16;
             cpu_plane_brent_kung.memory.mem[8'h81] !== 16'h0005 ||
             cpu_hybrid_alu.memory.mem[8'h81] !== 16'h0005 ||
             cpu_plane_hybrid.memory.mem[8'h81] !== 16'h0005 ||
-            cpu_onehot_plane_hybrid.memory.mem[8'h81] !== 16'h0005 ||
-            cpu_wordhot_fused.memory.mem[8'h81] !== 16'h0005)
+            cpu_onehot_plane_hybrid.memory.mem[8'h81] !== 16'h0005)
             $fatal(1, "shared data memory did not retain AND/STORE result");
+        if (cpu_wordhot_fused.memory.mem[8'h81] !== 16'h0005)
+            $fatal(1, "word-hot fused CPU did not retain AND/STORE result");
         if (cpu_reference.memory.mem[8'h82] !== 16'h0037 ||
             cpu_plane_rf.memory.mem[8'h82] !== 16'h0037 ||
             cpu_lattice_alu.memory.mem[8'h82] !== 16'h0037 ||
@@ -178,9 +180,10 @@ module tb_von_neumann_cpu16;
             cpu_plane_brent_kung.memory.mem[8'h82] !== 16'h0037 ||
             cpu_hybrid_alu.memory.mem[8'h82] !== 16'h0037 ||
             cpu_plane_hybrid.memory.mem[8'h82] !== 16'h0037 ||
-            cpu_onehot_plane_hybrid.memory.mem[8'h82] !== 16'h0037 ||
-            cpu_wordhot_fused.memory.mem[8'h82] !== 16'h0037)
+            cpu_onehot_plane_hybrid.memory.mem[8'h82] !== 16'h0037)
             $fatal(1, "shared data memory did not retain OR/STORE result");
+        if (cpu_wordhot_fused.memory.mem[8'h82] !== 16'h0037)
+            $fatal(1, "word-hot fused CPU did not retain OR/STORE result");
         if (z0 !== 1'b1) $fatal(1, "zero flag should remain set after XOR R4,R4");
         $display("PASS: twelve CPU configurations execute ADD/XOR/AND/OR, LOAD/STORE and branch program in %0d cycles", cycles);
         $finish;
