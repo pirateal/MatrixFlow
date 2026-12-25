@@ -1,4 +1,4 @@
-\`timescale 1ns/1ps
+`timescale 1ns/1ps
 module tb_matrixflow_thermal_diffusion_4x3;
     localparam integer PE_COUNT=12;
     reg clk=0;
