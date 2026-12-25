@@ -98,7 +98,7 @@ class GatewayClient:
                 method, f"{self.path_prefix}{path}", body=body, headers=headers
             )
             response = self.connection.getresponse()
-            raw = response.read(64 * 1024)
+            raw = response.read(2 * 1024 * 1024)
             status = response.status
             elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
             self.request_count += 1
