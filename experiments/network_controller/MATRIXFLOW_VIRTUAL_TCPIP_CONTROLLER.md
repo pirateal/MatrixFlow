@@ -1,6 +1,6 @@
 # MatrixFlow Virtual TCP/IP Controller (MVTCP) — Architecture Proposal
 
-**Status:** M1 packet-envelope and route-policy prototype implemented; live IP overlay/TUN is not yet implemented or validated.
+**Status:** M1 packet envelope, route policy and two-agent relay integration pass CI. A minimal Linux TUN file-descriptor adapter and unit tests are implemented; privileged TUN creation and real OS TCP/UDP/ICMP forwarding remain unvalidated.
 **Base:** MatrixFlow Network Reverse Controller, MFC1, branch `cache-aware-matrixflow-lab`.
 
 ## Goal
@@ -11,7 +11,7 @@ This is an overlay network, not a merger of physical subnets. It does not bypass
 
 ## Important boundary
 
-The current MFC1 prototype transports application messages using HTTPS request/response and recipient mailboxes. It has verified two-user binary relay and an eight-worker logical message mesh. It has **not** yet transported arbitrary IP packets, created virtual network interfaces, or provided transparent TCP/IP connectivity. This proposal defines that next milestone.
+The current MFC1 prototype transports application messages using HTTPS request/response and recipient mailboxes. It has verified two-user binary relay, an eight-worker logical message mesh, and a synthetic MVT1 IP packet frame crossing the relay byte-for-byte. The TUN adapter now wraps the Linux `/dev/net/tun` interface, but no live TUN interface or transparent OS TCP/IP connectivity has yet been demonstrated.
 
 ## Proposed layers
 
@@ -85,6 +85,14 @@ The physical topology remains hub-and-spoke relay; the logical topology is IP-ro
 - MTU must account for encapsulation overhead. Start with conservative MTU and test PMTU; do not silently fragment arbitrary packets.
 - GitHub-hosted runner success proves a test topology only; it is not a persistent production network service.
 
+## M2 implementation record (adapter foundation)
+
+- `tun_adapter.py` — minimal Linux TUN descriptor adapter using `TUNSETIFF`, `IFF_TUN` and `IFF_NO_PI`; exposes packet read/write and explicit close/context-manager lifecycle. It does not alter host addresses or routes automatically.
+- `test_tun_adapter.py` — mocked unit tests for ioctl flags, descriptor cleanup, packet I/O, platform checks and input validation.
+- The GitHub Actions self-test compiles the adapter and runs its unit tests alongside the relay tests. These tests do not require elevated privileges and do not prove that `/dev/net/tun` is available on hosted runners.
+
+**Next M2 acceptance gate:** create a disposable TUN device with narrowly scoped `sudo ip tuntap`, configure only an isolated test prefix, then prove real UDP/TCP packet delivery through two TUN endpoints. If GitHub-hosted runners block TUN or required capabilities, move this test to a dedicated self-hosted Linux VM rather than weakening runner security.
+
 ## M1 implementation record
 
 The first packet-plane primitive is now in:
@@ -92,10 +100,10 @@ The first packet-plane primitive is now in:
 - `OverlayRouter` — longest-prefix destination lookup plus authenticated-node source-prefix checks, duplicate-route rejection and hop-limit enforcement.
 - `test_ip_packet.py` — deterministic round-trip, corruption, truncation, size-limit, route-selection and anti-spoofing tests.
 
-The network-controller GitHub Actions self-test now compiles these modules and runs both the existing MFC1 integration suite and the new packet-plane suite.
+The network-controller GitHub Actions self-test compiles the packet and TUN adapter modules and runs the MFC1, MVT1 packet, relay integration and TUN-adapter unit suites.
 
-**Important:** MVT1 currently frames and routes packet objects inside a Python test process. It does not yet connect two agents with packet frames, create a TUN device, or make operating-system TCP/IP traffic traverse the overlay. M1's full acceptance still requires a two-agent relay integration test. M2 remains the first real OS-level IP connectivity milestone.
+**M1 acceptance:** complete for the current prototype. The `test_mvtcp_relay.py` test connects two real `NetworkAgent` instances to a local controller, routes a synthetic IPv4 packet from Alice to Bob, sends its MVT1 frame through MFC1, verifies byte-exact receipt and decoded packet equality, then checks the acknowledgement. CI also verifies the eight-worker 56/56 exchange. This remains an application-level relay test: the packet is synthetic and is not read from or injected into an OS network interface. M2 remains the first real OS-level IP connectivity milestone.
 
 ## First implementation target
 
-Build M1 as a pure-Python packet-envelope/router library with deterministic tests, then add a two-agent integration test over the existing MFC1 relay. Only after that passes should we add TUN privileges and site routing. This avoids conflating relay correctness with OS networking configuration.
+M1 is complete for the prototype: packet-envelope/router tests plus two-agent MVT1-over-MFC1 relay integration. M2 now has a minimal Linux TUN adapter and unprivileged unit tests. Next, validate actual kernel TUN creation and isolated TCP/UDP traffic before attempting multi-runner transparent routing. Keep interface creation and route changes explicit and tightly scoped.
