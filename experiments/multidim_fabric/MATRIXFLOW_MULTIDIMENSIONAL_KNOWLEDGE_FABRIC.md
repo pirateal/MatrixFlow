@@ -202,6 +202,15 @@ This is close to linear growth for this implementation and synthesis flow. These
 
 The RTL proof demonstrates the matching and priority semantics, not a complete memory fabric. The next hardware step is to implement the bank decoder and compare serial candidate evaluation against several bounded parallel comparator banks, including arbitration and request back-pressure.
 
+
+### Request/response interface and back-pressure proof
+
+The next RTL increment adds `matrixflow_hierarchy_lookup_port.v`, a registered ready/valid wrapper around the comparator bank. It atomically captures the six-axis query and candidate bundle, then holds the resulting hit/miss/ambiguity and payload stable until the consumer asserts `resp_ready`. While a response is stalled, `req_ready` is deasserted so a new request cannot overwrite the in-flight result. When a response is consumed, a replacement request may be accepted on the same clock edge.
+
+The Icarus testbench checks a successful lookup, response stability across multiple stalled cycles, rejection of an overwrite while stalled, simultaneous consume/replace, and retirement of the final response.
+
+**Scope boundary:** this is the protocol boundary and comparator integration, not yet the physical bank directory or candidate-list memory. Candidate bundles are still supplied by an upstream selector. The next hardware increment must implement lossless candidate gathering across the six anchor-axis buckets, with explicit overflow handling; silently truncating a bucket would risk false misses.
+
 ## Hardware implications and next experiments
 
 A useful hardware path is to compare a banked prefix decoder, parallel pattern comparators, and a small composition directory. The benchmark now includes mixed hit/miss traffic, balanced/skewed anchor distributions, first/rarest placement policies, and candidate-comparison counts. Next isolate populated-context misses, then compare serial scanning with bounded parallel comparator groups before RTL. A nonlinear coordinate transform should be explored only with exact inverse and collision checks.
