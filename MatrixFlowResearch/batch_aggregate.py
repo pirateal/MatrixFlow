@@ -21,6 +21,9 @@ def main():
     failed = [r for r in reports if r.get("status") != "passed" or r.get("exact") is not True]
     if failed:
         raise SystemExit(f"failed or inexact batches: {[(r.get('family'), r.get('batch_id')) for r in failed]}")
+    logic_pairs = sum(int(r.get("input_pairs", 0)) for r in reports if r.get("family") == "fp4_logic")
+    if logic_pairs != 256:
+        raise SystemExit(f"FP4 logic campaign did not cover all 256 input pairs: {logic_pairs}")
     summary = {
         "campaign": "matrixflow-cpu-batch-research",
         "status": "passed",
