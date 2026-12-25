@@ -50,7 +50,13 @@ async def _wait_for_circuits(p2p, timeout_seconds: int, label: str):
 
 async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs):
     use_ipfs = bool(kwargs.get("use_ipfs", False))
-    if p2p is not None or not use_ipfs or not initial_peers:
+    static_relay_text = os.environ.get("MFC_STATIC_RELAY_ADDRESSES", "").strip()
+    static_relay_addresses = [
+        address.strip()
+        for address in static_relay_text.split(",")
+        if address.strip()
+    ]
+    if p2p is not None or (not use_ipfs and not static_relay_addresses) or not initial_peers:
         return await _ORIGINAL_DHTNODE_CREATE(
             cls, p2p=p2p, initial_peers=initial_peers, **kwargs
         )
@@ -81,48 +87,52 @@ async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs
     operational_p2p = None
 
     try:
-        # Phase 1: IPFS is used only to discover public relay infrastructure.
-        discovery_p2p = await P2P.create(
-            use_ipfs=True,
-            use_relay=True,
-            use_auto_relay=True,
-            host_maddrs=p2p_options["host_maddrs"],
-            startup_timeout=p2p_options["startup_timeout"],
-            force_reachability="private",
-            dht_mode="client",
-            idle_timeout=p2p_options["idle_timeout"],
-        )
-        print("MFC_RELAY_DISCOVERY_PEER_ID=" + str(discovery_p2p.peer_id), flush=True)
-        visible, circuits, _peers = await _wait_for_circuits(
-            discovery_p2p, 180, "MFC_IPFS_DISCOVERY"
-        )
-
-        # A relay may advertise TCP, QUIC, WebRTC and DNS variants for the
-        # same peer ID. Keep one simple IPv4/TCP endpoint per distinct relay;
-        # duplicate peer IDs with multiple transport variants caused p2pd
-        # startup failures in the first trusted-relay attempt.
-        relay_by_peer = {}
-        for address in circuits:
-            relay_address = address.split("/p2p-circuit", 1)[0]
-            if "/ip4/" not in relay_address or "/tcp/" not in relay_address:
-                continue
-            if "/p2p/" not in relay_address:
-                continue
-            relay_peer_id = relay_address.rsplit("/p2p/", 1)[-1]
-            relay_by_peer.setdefault(relay_peer_id, relay_address)
-        relay_addresses = list(relay_by_peer.values())[:3]
-        if not relay_addresses:
-            raise RuntimeError(
-                "IPFS discovered circuits but no distinct IPv4/TCP relay peer addresses"
+        if use_ipfs:
+            # Dynamic mode: use public IPFS/libp2p only to discover relay nodes.
+            discovery_p2p = await P2P.create(
+                use_ipfs=True,
+                use_relay=True,
+                use_auto_relay=True,
+                host_maddrs=p2p_options["host_maddrs"],
+                startup_timeout=p2p_options["startup_timeout"],
+                force_reachability="private",
+                dht_mode="client",
+                idle_timeout=p2p_options["idle_timeout"],
             )
+            print("MFC_RELAY_DISCOVERY_PEER_ID=" + str(discovery_p2p.peer_id), flush=True)
+            _visible, circuits, _peers = await _wait_for_circuits(
+                discovery_p2p, 180, "MFC_IPFS_DISCOVERY"
+            )
+
+            # Prefer one IPv4/TCP multiaddress per relay identity.
+            relay_by_peer = {}
+            for address in circuits:
+                relay_address = address.split("/p2p-circuit", 1)[0]
+                if "/ip4/" not in relay_address or "/tcp/" not in relay_address:
+                    continue
+                if "/p2p/" not in relay_address:
+                    continue
+                relay_peer_id = relay_address.rsplit("/p2p/", 1)[-1]
+                relay_by_peer.setdefault(relay_peer_id, relay_address)
+            relay_addresses = list(relay_by_peer.values())[:3]
+            if not relay_addresses:
+                raise RuntimeError(
+                    "IPFS discovered circuits but no distinct IPv4/TCP relay peer addresses"
+                )
+            print("MFC_TRUSTED_RELAY_SOURCE=dynamic-ipfs", flush=True)
+            await discovery_p2p.shutdown()
+            discovery_p2p = None
+        else:
+            # Static mode: use relay peers already proven in a previous
+            # two-worker Petals/Hivemind DHT exchange; no IPFS discovery phase.
+            relay_addresses = static_relay_addresses
+            print("MFC_TRUSTED_RELAY_SOURCE=static-tested", flush=True)
 
         print("MFC_TRUSTED_RELAY_PEER_COUNT=" + str(len(relay_addresses)), flush=True)
         print("MFC_TRUSTED_RELAY_ADDRESSES=" + repr(relay_addresses), flush=True)
-        await discovery_p2p.shutdown()
-        discovery_p2p = None
 
-        # Phase 2: preserve the original Petals bootstrap swarm and trust
-        # explicitly discovered public relay nodes for NAT traversal.
+        # Preserve the original Petals bootstrap swarm and use the known
+        # public relay peers as trusted AutoRelay candidates.
         operational_p2p = await P2P.create(
             initial_peers=initial_peers,
             trusted_relays=[Multiaddr(addr) for addr in relay_addresses],
@@ -221,7 +231,7 @@ class MatrixFlowIPFSDHT(_HivemindDHT):
         super().run()
 
     def __init__(self, *args, **kwargs):
-        kwargs.setdefault("use_ipfs", True)
+        kwargs.setdefault("use_ipfs", not bool(os.environ.get("MFC_STATIC_RELAY_ADDRESSES")) )
         kwargs.setdefault("use_relay", True)
         kwargs.setdefault("use_auto_relay", True)
         kwargs.setdefault("host_maddrs", ["/ip4/0.0.0.0/tcp/0"])
