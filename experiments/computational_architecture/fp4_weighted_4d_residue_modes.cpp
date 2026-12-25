@@ -37,7 +37,7 @@ static P4* run_pointer64(const P4* src,const P4* input,P4* buffer0,P4* buffer1,
     }
     return current;
 }
-static double median64(std::vector<double> v) {
+static uint64_t checksum64(const std::vector<P4>& values) {\n    uint64_t h=0x9e3779b97f4a7c15ULL;\n    for(const auto& p:values) for(uint64_t x:p) h^=x+0x9e3779b97f4a7c15ULL+(h<<6)+(h>>2);\n    return h;\n}\nstatic double median64(std::vector<double> v) {
     std::sort(v.begin(),v.end()); return v[v.size()/2];
 }
 static double measure64(const P4* src,const P4* input,P4* b0,P4* b1,
@@ -87,7 +87,7 @@ int main(int argc,char** argv) {
           <<(pre?"precomputed_residue":"computed_residue")<<"\",\"tiles_per_axis\":"<<side
           <<",\"nodes\":"<<(count*64)<<",\"iterations\":"<<it<<",\"repeats\":"<<reps
           <<",\"residue_table_bytes\":"<<(pre?count:0)<<",\"kernel_ms\":"<<median64(samples)
-          <<",\"exact_match\":true,\"checksum\":"<<checksum62(expected.data(),expected.size())
+          <<",\"exact_match\":true,\"checksum\":"<<checksum64(expected)
           <<"}\n";
     }
     return 0;
