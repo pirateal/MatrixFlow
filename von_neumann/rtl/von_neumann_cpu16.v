@@ -6,6 +6,8 @@ module von_neumann_cpu16 #(
     parameter ALU_LAYOUT = 0,
     parameter PIPELINED_FETCH = 0,
     parameter MEMORY_WAIT_CYCLES = 0,
+    // 0 keeps the original internal 256x16 RAM; 1 exposes its request port.
+    parameter EXTERNAL_MEMORY = 0,
     parameter FETCH_ADDRESS_LAYOUT = 2,
     parameter ARBITER_ADDRESS_LAYOUT = 2,
     parameter STACK_TOP = 8'hFF,
@@ -15,7 +17,14 @@ module von_neumann_cpu16 #(
     output wire [7:0] debug_pc, output wire debug_halted,
     output wire [127:0] debug_registers, output wire debug_zero_flag,
     output wire [7:0] debug_stack_pointer, output wire debug_stack_fault,
-    output wire debug_fault
+    output wire debug_fault,
+    output wire [7:0] external_memory_address,
+    output wire [15:0] external_memory_write_data,
+    output wire external_memory_write_enable,
+    output wire external_memory_access_kind,
+    output wire external_memory_valid,
+    input wire external_memory_ready,
+    input wire [15:0] external_memory_read_data
 );
     // Current Pareto compromises from the latest full-CPU Nangate45 sweep:
     // RF_LAYOUT=2 without fusion is near-minimum area and much faster than
@@ -41,8 +50,9 @@ module von_neumann_cpu16 #(
 
     // Optional deterministic ready/valid wait-state model. The default zero
     // preserves the original immediate-ready shared-memory behavior.
-    assign memory_ready = (MEMORY_WAIT_CYCLES == 0) ? memory_valid :
+    wire modeled_memory_ready = (MEMORY_WAIT_CYCLES == 0) ? memory_valid :
         (memory_valid && memory_wait_busy && (memory_wait_counter == 0));
+    assign memory_ready = (EXTERNAL_MEMORY != 0) ? external_memory_ready : modeled_memory_ready;
 
     always @(posedge clk) begin
         if (reset) begin
@@ -97,13 +107,35 @@ module von_neumann_cpu16 #(
         .debug_stack_fault(debug_stack_fault), .debug_fault(debug_fault)
     );
 
-    // A synchronous reset aborts any in-flight bus transaction. In
-    // particular, do not allow a STORE or CALL stack push to commit on the
-    // same rising edge that resets the controller/execution-unit state.
-    von_neumann_shared_memory256x16 memory (
-        .clk(clk), .valid(memory_valid && memory_ready && !reset), .access_kind(memory_access_kind),
-        .write_enable(memory_write_enable), .address(memory_address),
-        .write_data(memory_write_data), .read_data(memory_read_data),
-        .ready(memory_ram_ready)
-    );
+    // EXTERNAL_MEMORY exposes the exact CPU request contract to a SoC-level
+    // arbiter. The default generate branch is the original self-contained CPU.
+    generate
+        if (EXTERNAL_MEMORY != 0) begin : external_memory_mode
+            assign external_memory_address = memory_address;
+            assign external_memory_write_data = memory_write_data;
+            assign external_memory_write_enable = memory_write_enable;
+            assign external_memory_access_kind = memory_access_kind;
+            assign external_memory_valid = memory_valid && !reset;
+            assign memory_read_data = external_memory_read_data;
+            assign memory_ram_ready = external_memory_ready;
+        end else begin : internal_memory_mode
+            assign external_memory_address = 8'b0;
+            assign external_memory_write_data = 16'b0;
+            assign external_memory_write_enable = 1'b0;
+            assign external_memory_access_kind = 1'b0;
+            assign external_memory_valid = 1'b0;
+            assign memory_read_data = internal_memory_read_data;
+
+            wire [15:0] internal_memory_read_data;
+            // A synchronous reset aborts any in-flight bus transaction. In
+            // particular, do not allow a STORE or CALL stack push to commit
+            // on the same rising edge that resets controller/execution state.
+            von_neumann_shared_memory256x16 memory (
+                .clk(clk), .valid(memory_valid && memory_ready && !reset),
+                .access_kind(memory_access_kind), .write_enable(memory_write_enable),
+                .address(memory_address), .write_data(memory_write_data),
+                .read_data(internal_memory_read_data), .ready(memory_ram_ready)
+            );
+        end
+    endgenerate
 endmodule
