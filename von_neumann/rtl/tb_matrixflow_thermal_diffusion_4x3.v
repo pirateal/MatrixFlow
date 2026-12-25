@@ -94,7 +94,7 @@ module tb_matrixflow_thermal_diffusion_4x3;
         dut.shared_memory.mem[7]  = 16'h1601; // LDI R3, 1
         dut.shared_memory.mem[8]  = 16'h1801; // LDI R4, 1 word per result
         dut.shared_memory.mem[9]  = 16'h1401; // LDI R2, 1
-        dut.shared_memory.mem[10] = 16'h72E0; // STORE [E0], R2: start NPU
+        dut.shared_memory.mem[10] = 16'h74E0; // STORE [E0], R2: start NPU
         dut.shared_memory.mem[11] = 16'h1E08; // LDI R7, done mask 8
         dut.shared_memory.mem[12] = 16'h64E0; // LOAD R2, [E0]
         dut.shared_memory.mem[13] = 16'h44B8; // AND R2, R2, R7 done mask
