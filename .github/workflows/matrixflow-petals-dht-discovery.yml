@@ -1,0 +1,107 @@
+name: MatrixFlow Petals public DHT discovery probe
+
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-petals-dht-discovery.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  public-dht-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PIP_NO_CACHE_DIR: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals and CPU Hivemind stack
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \
+            "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Join the public Petals DHT and query model metadata
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          timeout 240s python -u - <<'PY'
+          import json
+          import time
+          import traceback
+          from hivemind import DHT
+          from petals.constants import PUBLIC_INITIAL_PEERS
+
+          print("MATRIXFLOW_PETALS_PUBLIC_DHT_PROBE=START", flush=True)
+          print("PUBLIC_BOOTSTRAP_PEERS=" + json.dumps(PUBLIC_INITIAL_PEERS), flush=True)
+
+          dht = None
+          try:
+              dht = DHT(
+                  initial_peers=PUBLIC_INITIAL_PEERS,
+                  start=True,
+                  num_workers=1,
+                  use_relay=True,
+                  use_auto_relay=False,
+                  client_mode=True,
+                  startup_timeout=45,
+              )
+              print("DHT_PEER_ID=" + str(dht.peer_id), flush=True)
+              deadline = time.time() + 90
+              peers = []
+              while time.time() < deadline:
+                  try:
+                      peers = dht.run_coroutine(dht.p2p.list_peers())
+                      peer_ids = [str(peer.peer_id) for peer in peers]
+                      print("CONNECTED_PEERS=" + json.dumps(peer_ids), flush=True)
+                      if peer_ids:
+                          break
+                  except Exception as exc:
+                      print("PEER_LIST_RETRY=" + repr(exc), flush=True)
+                  time.sleep(3)
+
+              print("BOOTSTRAP_PEER_COUNT=" + str(len(peers)), flush=True)
+              try:
+                  models = dht.get("_petals.models", subkey="petals", latest=True)
+                  print("PETALS_MODEL_METADATA_RAW=" + repr(models), flush=True)
+                  if models is not None:
+                      value = getattr(models, "value", models)
+                      print("PETALS_MODEL_METADATA=" + json.dumps(value, default=str), flush=True)
+                      print("PETALS_DHT_MODEL_METADATA=FOUND", flush=True)
+                  else:
+                      print("PETALS_DHT_MODEL_METADATA=EMPTY", flush=True)
+              except Exception as exc:
+                  print("PETALS_DHT_MODEL_QUERY_ERROR=" + type(exc).__name__ + ": " + str(exc), flush=True)
+                  traceback.print_exc()
+              if peers:
+                  print("MATRIXFLOW_PETALS_PUBLIC_DHT=CONNECTED", flush=True)
+              else:
+                  print("MATRIXFLOW_PETALS_PUBLIC_DHT=NO_BOOTSTRAP_PEERS", flush=True)
+                  raise SystemExit(2)
+          except Exception as exc:
+              print("MATRIXFLOW_PETALS_PUBLIC_DHT=FAILED", flush=True)
+              print("DHT_ERROR=" + type(exc).__name__ + ": " + str(exc), flush=True)
+              traceback.print_exc()
+              raise
+          finally:
+              if dht is not None:
+                  try:
+                      dht.shutdown()
+                      dht.join()
+                      print("DHT_SHUTDOWN=PASS", flush=True)
+                  except Exception as exc:
+                      print("DHT_SHUTDOWN_ERROR=" + repr(exc), flush=True)
+          PY
