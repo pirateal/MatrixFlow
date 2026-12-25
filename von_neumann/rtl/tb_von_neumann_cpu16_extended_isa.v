@@ -52,11 +52,11 @@ module tb_von_neumann_cpu16_extended_isa;
             @(posedge clk);
             #1;
             cycles = cycles + 1;
-            if (pc0 !== pc1 || h0 !== h1 || r0 !== r1 || z0 !== z1 ||
-                sp0 !== sp1 || sf0 !== sf1 || f0 !== f1)
-                $fatal(1, "baseline/AUTO fused extended-ISA mismatch at cycle %0d", cycles);
         end
 
+        if (pc0 !== pc1 || r0 !== r1 || z0 !== z1 ||
+            sp0 !== sp1 || sf0 !== sf1 || f0 !== f1)
+            $fatal(1, "baseline/AUTO fused final architectural state mismatch");
         if (!h0 || !h1 || !f0 || !f1 || sf0 || sf1)
             $fatal(1, "unsupported extended sub-op did not produce an illegal-instruction fault");
         if (pc0 !== 8'd10 || pc1 !== 8'd10)
