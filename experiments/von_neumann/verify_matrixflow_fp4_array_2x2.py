@@ -10,6 +10,7 @@ from matrixflow_fp4_dot16_reference import dot16, generate_test_vectors, pack_la
 
 ROOT = Path(__file__).resolve().parents[2]
 RTL = ROOT / "von_neumann" / "rtl"
+CORE = RTL / "matrixflow_fp4_lattice_array.v"
 ARRAY = RTL / "matrixflow_fp4_array_2x2.v"
 DOT = RTL / "matrixflow_fp4_dot16_e2m1.v"
 TB = RTL / "tb_matrixflow_fp4_array_2x2.v"
