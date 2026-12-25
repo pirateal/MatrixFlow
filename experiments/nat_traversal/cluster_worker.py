@@ -3,15 +3,64 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 import http.client
 import json
+import os
 import secrets
 import socket
 import ssl
 import sys
 import time
 from urllib.parse import urlsplit
+
+
+def load_native_matvec():
+    """Load the optional compiled C kernel once per worker process."""
+    library_path = os.environ.get("MFRC_MATVEC_LIB", "")
+    if not library_path or not os.path.isfile(library_path):
+        return None, None
+
+    library = ctypes.CDLL(library_path)
+    function = library.mfrc_int8_matvec
+    int8_pointer = ctypes.POINTER(ctypes.c_int8)
+    int64_pointer = ctypes.POINTER(ctypes.c_int64)
+    function.argtypes = [
+        int8_pointer, int8_pointer, ctypes.c_int32, ctypes.c_int32, int64_pointer
+    ]
+    function.restype = ctypes.c_int
+    return function, library
+
+
+def compute_int8_matvec(matrix_raw: bytes, vector_raw: bytes,
+                        rows: int, columns: int, native_function=None):
+    """Return exact int64 outputs and the implementation used."""
+    if native_function is not None:
+        matrix_buffer = (ctypes.c_int8 * len(matrix_raw)).from_buffer_copy(matrix_raw)
+        vector_buffer = (ctypes.c_int8 * len(vector_raw)).from_buffer_copy(vector_raw)
+        output_buffer = (ctypes.c_int64 * rows)()
+        status = native_function(
+            matrix_buffer, vector_buffer, ctypes.c_int32(rows),
+            ctypes.c_int32(columns), output_buffer
+        )
+        if status != 0:
+            raise RuntimeError(f"native INT8 MatVec kernel returned status {status}")
+        return list(output_buffer), "native-c"
+
+    def signed_values(raw: bytes) -> list[int]:
+        return [value if value < 128 else value - 256 for value in raw]
+
+    matrix = signed_values(matrix_raw)
+    vector = signed_values(vector_raw)
+    output = []
+    for row in range(rows):
+        offset = row * columns
+        accumulator = 0
+        for col in range(columns):
+            accumulator += matrix[offset + col] * vector[col]
+        output.append(accumulator)
+    return output, "python-fallback"
 
 
 class IPv4HTTPSConnection(http.client.HTTPSConnection):
@@ -131,6 +180,8 @@ def main() -> int:
     if len(args.token) < 32:
         parser.error("token is too short")
 
+    native_kernel, native_library = load_native_matvec()
+    kernel_backend = "native-c" if native_kernel is not None else "python-fallback"
     worker_started = time.perf_counter_ns()
     client = GatewayClient(args.url, args.token, args.timeout)
     try:
@@ -173,18 +224,11 @@ def main() -> int:
         if len(payload) != matrix_bytes + vector_bytes:
             raise RuntimeError("matrix/vector payload size mismatch")
 
-        def signed_values(raw: bytes) -> list[int]:
-            return [value if value < 128 else value - 256 for value in raw]
-
-        matrix = signed_values(payload[:matrix_bytes])
-        vector = signed_values(payload[matrix_bytes:])
-        partial_y = []
-        for row in range(row_count):
-            offset = row * column_count
-            accumulator = 0
-            for col in range(column_count):
-                accumulator += matrix[offset + col] * vector[col]
-            partial_y.append(accumulator)
+        matrix_raw = payload[:matrix_bytes]
+        vector_raw = payload[matrix_bytes:]
+        partial_y, kernel_backend = compute_int8_matvec(
+            matrix_raw, vector_raw, row_count, column_count, native_kernel
+        )
 
         result_raw = json.dumps(partial_y, separators=(",", ":")).encode("utf-8")
         result_sha256 = hashlib.sha256(result_raw).hexdigest()
@@ -239,6 +283,7 @@ def main() -> int:
         print(f"RESULT_SHA256={result_sha256}")
         print(f"PAYLOAD_SHA256={payload_sha256}")
         print(f"COMPUTE_MS={compute_ms:.3f}")
+        print(f"KERNEL_BACKEND={kernel_backend}")
         print(f"REGISTER_RTT_MS={register_ms:.3f}")
         print(f"TASK_POLL_RTT_MS={poll_ms:.3f}")
         print(f"RESULT_POST_RTT_MS={result_ms:.3f}")
