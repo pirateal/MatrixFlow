@@ -1,0 +1,283 @@
+name: MatrixFlow Eight-Worker NAT Tunnel Cluster
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-eight-worker-tunnel.yml"
+      - "experiments/nat_traversal/cluster_gateway.py"
+      - "experiments/nat_traversal/cluster_worker.py"
+      - "experiments/nat_traversal/test_cluster_gateway.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run bounded local eight-worker protocol test
+        run: |
+          set -euo pipefail
+          python3 -m py_compile \
+            experiments/nat_traversal/cluster_gateway.py \
+            experiments/nat_traversal/cluster_worker.py \
+            experiments/nat_traversal/test_cluster_gateway.py
+          (
+            cd experiments/nat_traversal
+            python3 -m unittest -v test_cluster_gateway.py
+          )
+
+  rendezvous:
+    needs: selftest
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      issue_number: ${{ steps.box.outputs.issue_number }}
+    steps:
+      - id: box
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          result=$(gh api "repos/$GITHUB_REPOSITORY/issues" \
+            -f title="MFRC eight-worker tunnel $GITHUB_RUN_ID" \
+            -f body="Temporary rendezvous for the eight-worker reverse-tunnel validation. Cleanup removes all run comments and closes this issue.")
+          number=$(printf '%s' "$result" | jq -r .number)
+          echo "issue_number=$number" >> "$GITHUB_OUTPUT"
+          echo "RENDEZVOUS_CREATED=PASS"
+
+  gateway:
+    needs: rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create one-run gateway credential
+        id: token
+        run: |
+          set -euo pipefail
+          token=$(python3 -c 'import secrets; print(secrets.token_urlsafe(36))')
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+
+      - name: Start MatrixFlow gateway and public tunnel
+        id: tunnel
+        env:
+          PROBE_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          set -euo pipefail
+          PORT=8766
+          python3 experiments/nat_traversal/cluster_gateway.py \
+            --token "$PROBE_TOKEN" --run-id "$GITHUB_RUN_ID" \
+            --host 127.0.0.1 --port "$PORT" --workers 8 --payload-bytes 8192 \
+            > /tmp/mfrc-cluster-gateway.log 2>&1 &
+          SERVER_PID=$!
+          echo "$SERVER_PID" > /tmp/mfrc-cluster-server.pid
+
+          HEALTH=0
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent "http://127.0.0.1:$PORT/health" \
+              | jq -e '.ok == true' >/dev/null; then
+              HEALTH=1
+              break
+            fi
+            sleep 1
+          done
+          test "$HEALTH" -eq 1
+          echo "LOCAL_CLUSTER_GATEWAY=PASS"
+
+          curl --fail --silent --show-error --location \
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" \
+            --output /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared --version
+
+          /tmp/cloudflared tunnel --no-autoupdate \
+            --url "http://127.0.0.1:$PORT" --output json \
+            > /tmp/mfrc-cluster-cloudflared.log 2>&1 &
+          CLOUDFLARED_PID=$!
+          echo "$CLOUDFLARED_PID" > /tmp/mfrc-cluster-cloudflared.pid
+
+          TUNNEL_URL=""
+          for attempt in $(seq 1 45); do
+            TUNNEL_URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' \
+              /tmp/mfrc-cluster-cloudflared.log | tail -n 1 || true)
+            [ -n "$TUNNEL_URL" ] && break
+            kill -0 "$CLOUDFLARED_PID" 2>/dev/null || break
+            sleep 2
+          done
+          if [ -z "$TUNNEL_URL" ]; then
+            echo "QUICK_TUNNEL=FAIL"
+            tail -n 40 /tmp/mfrc-cluster-cloudflared.log || true
+            exit 1
+          fi
+
+          PUBLIC_HEALTH=0
+          for attempt in $(seq 1 20); do
+            if curl --ipv4 --fail --silent --show-error --connect-timeout 4 --max-time 8 \
+              "$TUNNEL_URL/health" -o /tmp/mfrc-public-health.json \
+              2>/tmp/mfrc-public-health.err \
+              && jq -e '.ok == true' /tmp/mfrc-public-health.json >/dev/null; then
+              PUBLIC_HEALTH=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$PUBLIC_HEALTH" -ne 1 ]; then
+            echo "PUBLIC_TUNNEL_HEALTH=FAIL"
+            cat /tmp/mfrc-public-health.err || true
+            tail -n 30 /tmp/mfrc-cluster-cloudflared.log || true
+            exit 1
+          fi
+
+          echo "QUICK_TUNNEL=READY"
+          echo "PUBLIC_TUNNEL_HEALTH=PASS"
+          echo "tunnel_url=$TUNNEL_URL" >> "$GITHUB_OUTPUT"
+          echo "PUBLIC_ENDPOINT=$TUNNEL_URL"
+
+      - name: Publish temporary gateway endpoint
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+          PROBE_TOKEN: ${{ steps.token.outputs.token }}
+          TUNNEL_URL: ${{ steps.tunnel.outputs.tunnel_url }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$PROBE_TOKEN"
+          marker="MFRC_CLUSTER_${GITHUB_RUN_ID}_GATEWAY"
+          body="$marker | url=$TUNNEL_URL | token=$PROBE_TOKEN"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="$body" >/dev/null
+          echo "GATEWAY_ENDPOINT_PUBLISHED=PASS"
+
+      - name: Wait for eight workers and collect performance report
+        env:
+          PROBE_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$PROBE_TOKEN"
+          READY=0
+          for attempt in $(seq 1 90); do
+            code=$(curl --silent --show-error --ipv4 --max-time 8 \
+              -H "Authorization: Bearer $PROBE_TOKEN" \
+              -o /tmp/mfrc-cluster-report.json -w '%{http_code}' \
+              "http://127.0.0.1:8766/v1/report" || true)
+            if [ "$code" = "200" ] \
+              && jq -e '.ready == true and .registered_workers == 8 and .completed_workers == 8' \
+                /tmp/mfrc-cluster-report.json >/dev/null; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "EIGHT_WORKER_CLUSTER=FAIL"
+            cat /tmp/mfrc-cluster-report.json || true
+            cat /tmp/mfrc-cluster-gateway.log || true
+            exit 1
+          fi
+          cp /tmp/mfrc-cluster-report.json mfrc-eight-worker-report.json
+          echo "EIGHT_WORKER_CLUSTER=PASS"
+          jq '{
+            expected_workers,
+            registered_workers,
+            completed_workers,
+            all_payload_checksums_valid,
+            registration_spread_ms,
+            broadcast_to_last_ack_ms,
+            gateway_elapsed_ms,
+            worker_timing,
+            transport_counters
+          }' mfrc-eight-worker-report.json
+
+      - name: Upload performance report
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mfrc-eight-worker-tunnel-report-${{ github.run_id }}
+          path: mfrc-eight-worker-report.json
+          retention-days: 7
+
+      - name: Stop temporary gateway and tunnel
+        if: always()
+        run: |
+          set +e
+          for pidfile in /tmp/mfrc-cluster-cloudflared.pid /tmp/mfrc-cluster-server.pid; do
+            if [ -f "$pidfile" ]; then
+              pid=$(cat "$pidfile")
+              kill "$pid" 2>/dev/null || true
+            fi
+          done
+          echo "TEMPORARY_GATEWAY_STOPPED=PASS"
+
+  workers:
+    needs: rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker: [0, 1, 2, 3, 4, 5, 6, 7]
+    name: worker-${{ matrix.worker }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Discover gateway and execute broadcast task
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
+          marker="MFRC_CLUSTER_${GITHUB_RUN_ID}_GATEWAY"
+          found=""
+          for attempt in $(seq 1 60); do
+            comments=$(gh api "$api?per_page=100")
+            found=$(printf '%s' "$comments" | jq -r --arg marker "$marker" \
+              '[.[] | select(.body | contains($marker)) | .body] | first // empty')
+            [ -n "$found" ] && break
+            sleep 2
+          done
+          test -n "$found" || { echo "GATEWAY_DISCOVERY=FAIL"; exit 1; }
+
+          url=$(printf '%s' "$found" | sed -n 's/.*url=\([^ |]*\).*/\1/p')
+          token=$(printf '%s' "$found" | sed -n 's/.*token=\([^ |]*\).*/\1/p')
+          test -n "$url" && test -n "$token"
+          echo "::add-mask::$token"
+          echo "GATEWAY_DISCOVERY=PASS"
+          echo "WORKER_ID=worker-${{ matrix.worker }}"
+          timeout 150s python3 experiments/nat_traversal/cluster_worker.py \
+            --url "$url" --token "$token" \
+            --worker-id "worker-${{ matrix.worker }}" --timeout 25
+
+  cleanup:
+    if: always()
+    needs: [rendezvous, gateway, workers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Remove temporary gateway details and close rendezvous
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ISSUE_NUMBER:-}" ]; then
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100" || echo '[]')
+            printf '%s' "$comments" | jq -r --arg marker "MFRC_CLUSTER_${GITHUB_RUN_ID}_" \
+              '.[] | select(.body | contains($marker)) | .id' | while read -r id; do
+                [ -n "$id" ] || continue
+                gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$id" >/dev/null || true
+              done
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" \
+              -f state=closed >/dev/null
+            echo "TEMPORARY_RENDEZVOUS_CLEANED=PASS"
+          fi
