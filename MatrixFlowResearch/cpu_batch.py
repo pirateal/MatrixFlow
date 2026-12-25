@@ -53,7 +53,7 @@ def run_lattice_batch(batch_id: int, batch_size: int):
     return _base_report(
         "lattice", batch_id, start, batch_size, cells=cells,
         packed_bytes=packed_bytes, logical_bits=cells * 4,
-        exact_round_trips=batch_size, sha256=digest.hexdigest(),
+        exact_round_trips=batch_size, exact=True, sha256=digest.hexdigest(),
     )
 
 
