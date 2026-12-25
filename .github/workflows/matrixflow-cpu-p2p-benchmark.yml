@@ -146,8 +146,8 @@ jobs:
         role: [worker-a, worker-b]
     env:
       MF_ROLE: ${{ matrix.role }}
-      MF_DHT_KEY: matrixflow-libp2p-binary-fixed
-      MF_DONE_KEY: matrixflow-libp2p-binary-done-fixed
+      MF_DHT_KEY: matrixflow-libp2p-binary-${{ github.run_id }}
+      MF_DONE_KEY: matrixflow-libp2p-binary-done-${{ github.run_id }}
       MF_BOOTSTRAP: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
     steps:
       - name: Set up Python 3.10
@@ -206,7 +206,7 @@ jobs:
                   start=True,
                   use_relay=True,
                   use_auto_relay=True,
-                  client_mode=False,
+                  client_mode=True,
               )
               p2p = None
               try:
@@ -214,15 +214,35 @@ jobs:
                   p2p = await P2P.create(
                       initial_peers=[bootstrap],
                       host_maddrs=["/ip4/0.0.0.0/tcp/0"],
+                      force_reachability="private",
+                      dht_mode="client",
                       use_relay=True,
                       use_auto_relay=True,
                       startup_timeout=120,
                       idle_timeout=120,
                   )
                   print(f"LIBP2P_PEER_ID={p2p.peer_id}", flush=True)
-                  maddrs = await p2p.get_visible_maddrs(latest=True)
-                  maddrs_text = [str(addr) for addr in maddrs]
+                  # Explicitly declare this GitHub runner NAT-bound. AutoNAT may
+                  # otherwise misclassify the private 10.x interface as reachable.
+                  relay_deadline = time.monotonic() + 90
+                  maddrs_text = []
+                  while time.monotonic() < relay_deadline:
+                      maddrs = await p2p.get_visible_maddrs(latest=True)
+                      maddrs_text = [str(addr) for addr in maddrs]
+                      circuits = [addr for addr in maddrs_text if "/p2p-circuit/" in addr]
+                      print(
+                          f"RELAY_ADDRESS_CHECK={len(circuits)} VISIBLE_MADDRS={maddrs_text}",
+                          flush=True,
+                      )
+                      if circuits:
+                          break
+                      await asyncio.sleep(5)
                   print("LIBP2P_VISIBLE_MADDRS=" + repr(maddrs_text), flush=True)
+                  print(
+                      "LIBP2P_RELAY_CIRCUITS=" +
+                      repr([addr for addr in maddrs_text if "/p2p-circuit/" in addr]),
+                      flush=True,
+                  )
 
                   if role == "worker-a":
                       await p2p.add_binary_stream_handler(handler_name, echo_handler)
@@ -267,6 +287,8 @@ jobs:
                       client = await P2P.create(
                           initial_peers=[bootstrap] + peer_maddrs,
                           host_maddrs=["/ip4/0.0.0.0/tcp/0"],
+                          force_reachability="private",
+                          dht_mode="client",
                           use_relay=True,
                           use_auto_relay=True,
                           startup_timeout=120,
