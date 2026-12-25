@@ -5,8 +5,8 @@
 // stream to a fair two-master RAM arbiter. The NPU requests 16-bit words via
 // its 64-to-16 bridge. MMIO is decoded on CPU data transactions only.
 module matrixflow_cpu_npu_soc #(
-    parameter integer GRID_W = 2,
-    parameter integer GRID_H = 2,
+    parameter integer GRID_W = 4,
+    parameter integer GRID_H = 3,
     parameter integer PE_COUNT = GRID_W * GRID_H,
     parameter integer RF_LAYOUT = 0,
     parameter integer ALU_LAYOUT = 0
@@ -132,7 +132,7 @@ module matrixflow_cpu_npu_soc #(
         (cpu_mem_addr == MMIO_ACCUM) ?
             selected_accum :
         (cpu_mem_addr == MMIO_EVENT) ?
-            {8'b0, last_event_valid, last_event_node[2:0], last_event_state} :
+            {7'b0, last_event_valid, last_event_node[3:0], last_event_state} :
             16'h0000;
 
     // Existing CPU bus controller continues to serialize instruction fetch
