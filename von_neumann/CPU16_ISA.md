@@ -22,7 +22,7 @@ Every instruction is one 16-bit word.
 | Destination/source register | [11:9] | `rd` |
 | Register A | [8:6] | `ra` |
 | Register B | [5:3] | `rb` |
-| Reserved | [2:0] | Must be zero for R-type arithmetic instructions |
+| Reserved / sub-opcode | [2:0] | Must be zero for opcodes 2–5; selects the opcode-E extended operation otherwise |
 | Immediate/address | [7:0] | 8-bit value for LDI, direct memory, JMP, JZ or CALL |
 | Indirect reserved | [5:0] | Reserved for LOADR/STORER |
 
@@ -49,7 +49,7 @@ R-type arithmetic encoding is `{opcode, rd, ra, rb, 3'b000}`. Direct memory and 
 | E | Extended | `instruction[2:0]` selects SUB, SHL, SHR or CMP; other sub-opcodes are illegal. |
 | F | HALT | Enter the halted state. |
 
-The zero flag is updated by LDI, ADD/XOR/AND/OR and LOAD/LOADR. Stores, JMP, JZ, CALL and RET do not modify it. JZ tests the most recent zero-flag value.
+The zero flag is updated by LDI, ADD/XOR/AND/OR, SUB/SHL/SHR/CMP and LOAD/LOADR. Stores, JMP, JZ, CALL and RET do not modify it. JZ tests the most recent zero-flag value.
 
 ### Direct versus register-indirect memory
 
