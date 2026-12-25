@@ -25,7 +25,7 @@ class FullCpuMappingReportTests(unittest.TestCase):
     def test_collects_all_six_configs_and_requires_exact_repeats(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for rf in range(3):
+            for rf in range(4):
                 for fusion in range(2):
                     for repeat in (1, 2):
                         (root / f"full_cpu_rf_{rf}_fusion_{fusion}_area_{repeat}.log").write_text(
@@ -35,8 +35,8 @@ class FullCpuMappingReportTests(unittest.TestCase):
                             TIMING_SAMPLE, encoding="utf-8"
                         )
             rows = collect(root)
-            self.assertEqual(len(rows), 6)
-            (root / "full_cpu_rf_2_fusion_1_timing_2.log").write_text(
+            self.assertEqual(len(rows), 8)
+            (root / "full_cpu_rf_3_fusion_1_timing_2.log").write_text(
                 TIMING_SAMPLE.replace("996.19", "997.19"), encoding="utf-8"
             )
             with self.assertRaises(ValueError):
