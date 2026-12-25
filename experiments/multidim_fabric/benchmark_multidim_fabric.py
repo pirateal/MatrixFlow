@@ -171,7 +171,8 @@ def run_size(size: int, rng: random.Random) -> dict:
 
 def run_hierarchy_stress(pattern_count: int, anchor_mode: str, rng: random.Random) -> dict:
     """Compare indexed and scan lookup under balanced/skewed anchors and misses."""
-    indexed = MultidimensionalKnowledgeFabric()
+    indexed = MultidimensionalKnowledgeFabric(hierarchy_index_strategy="rarest")
+    first_anchor = MultidimensionalKnowledgeFabric(hierarchy_index_strategy="first")
     linear = MultidimensionalKnowledgeFabric(use_hierarchy_index=False)
     domain = 16
     for i in range(pattern_count):
@@ -189,6 +190,7 @@ def run_hierarchy_stress(pattern_count: int, anchor_mode: str, rng: random.Rando
         pattern[second_axis] = (i * 7) % domain
         payload = ("pattern-family", anchor_axis, anchor_value, pattern[second_axis])
         indexed.add_hierarchical_answer(pattern, CONTEXT, payload)
+        first_anchor.add_hierarchical_answer(pattern, CONTEXT, payload)
         linear.add_hierarchical_answer(pattern, CONTEXT, payload)
 
     queries = []
@@ -205,7 +207,9 @@ def run_hierarchy_stress(pattern_count: int, anchor_mode: str, rng: random.Rando
 
     # Differential correctness gate across every query before timing.
     for item in queries:
-        assert invoke(indexed, item) == invoke(linear, item)
+        expected = invoke(linear, item)
+        assert invoke(indexed, item) == expected
+        assert invoke(first_anchor, item) == expected
 
     def indexed_call(item):
         return invoke(indexed, item)
@@ -215,6 +219,7 @@ def run_hierarchy_stress(pattern_count: int, anchor_mode: str, rng: random.Rando
 
     indexed_timing = timed_ns(indexed_call, queries)
     linear_timing = timed_ns(linear_call, queries)
+    first_anchor_timing = timed_ns(lambda item: invoke(first_anchor, item), queries)
     hit_count = sum(invoke(indexed, item)[0] for item in queries)
     return {
         "pattern_count": pattern_count,
@@ -223,7 +228,8 @@ def run_hierarchy_stress(pattern_count: int, anchor_mode: str, rng: random.Rando
         "hit_rate": hit_count / len(queries),
         "correctness": "PASS",
         "linear_scan": linear_timing,
-        "indexed": indexed_timing,
+        "first_anchor_index": first_anchor_timing,
+        "adaptive_rarest_anchor_index": indexed_timing,
         "observed_reduction": round(
             linear_timing["median_ns_per_request"] /
             max(1, indexed_timing["median_ns_per_request"]), 2
