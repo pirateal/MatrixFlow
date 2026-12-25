@@ -62,11 +62,26 @@ class GatewayEightWorkerTest(unittest.TestCase):
                 header_size = int.from_bytes(frame[4:8], "big")
                 task = json.loads(frame[8:8 + header_size])
                 payload = frame[8 + header_size:]
-                self.assertEqual(task["payload_encoding"], "raw")
+                self.assertEqual(task["payload_encoding"], "raw-signed-int8")
                 self.assertEqual(len(payload), task["payload_bytes"])
                 checksum = hashlib.sha256(payload).hexdigest()
                 self.assertEqual(checksum, task["payload_sha256"])
-                work = hashlib.sha256(payload + worker_id.encode()).hexdigest()
+                matrix_bytes = task["matrix_payload_bytes"]
+                columns = task["column_count"]
+                rows = task["row_count"]
+                matrix_raw, vector_raw = payload[:matrix_bytes], payload[matrix_bytes:]
+                to_signed = lambda raw: [x if x < 128 else x - 256 for x in raw]
+                matrix_values = to_signed(matrix_raw)
+                vector_values = to_signed(vector_raw)
+                partial_y = []
+                for row in range(rows):
+                    partial_y.append(sum(
+                        matrix_values[row * columns + col] * vector_values[col]
+                        for col in range(columns)
+                    ))
+                result_raw = json.dumps(partial_y, separators=(",", ":")).encode()
+                result_hash = hashlib.sha256(result_raw).hexdigest()
+                work = hashlib.sha256(payload + result_raw).hexdigest()
                 status, ack = request("POST", "/v1/result", {
                     "worker_id": worker_id,
                     "task_id": task["task_id"],
@@ -76,9 +91,10 @@ class GatewayEightWorkerTest(unittest.TestCase):
                         "register_rtt_ms": 1.0,
                         "task_wait_ms": 1.0,
                         "compute_ms": 0.1,
-                        "result_rtt_ms": 1.0,
-                        "worker_total_ms": 3.1,
                     },
+                    "row_start": task["row_start"],
+                    "partial_y": partial_y,
+                    "result_sha256": result_hash,
                 }, conn=conn)
                 self.assertEqual(status, 200, ack)
                 self.assertTrue(ack["accepted"])
@@ -87,7 +103,7 @@ class GatewayEightWorkerTest(unittest.TestCase):
                     "task_id": task["task_id"],
                     "result_rtt_ms": 1.0,
                     "worker_total_ms": 3.1,
-                    "tls_connections": 1,
+                    "tls_connections": 0,
                     "http_requests_per_worker": 4,
                 }, conn=conn)
                 self.assertEqual(status, 200, timing_ack)
@@ -112,16 +128,23 @@ class GatewayEightWorkerTest(unittest.TestCase):
             self.assertEqual(report["registered_workers"], 8)
             self.assertEqual(report["completed_workers"], 8)
             self.assertTrue(report["all_payload_checksums_valid"])
+            self.assertTrue(report["all_result_checksums_valid"])
+            self.assertTrue(report["matvec"]["distributed_equals_serial"])
+            self.assertEqual(report["matvec"]["multiply_accumulates"], 128 * 256)
+            self.assertEqual(report["matvec"]["output_elements"], 128)
             self.assertEqual(report["transport_counters"]["http_requests"], 32)
-            self.assertEqual(report["connection_stats"]["tls_sessions_total"], 8)
-            self.assertEqual(report["connection_stats"]["tls_sessions_per_worker_max"], 1)
+            self.assertEqual(report["connection_stats"]["tls_sessions_total"], 0)
+            self.assertEqual(report["connection_stats"]["tls_sessions_per_worker_max"], 0)
             print(json.dumps({
                 "LOCAL_EIGHT_WORKER_SELFTEST": "PASS",
                 "THREAD_WALL_MS": round(elapsed * 1000, 3),
                 "REGISTERED": report["registered_workers"],
                 "COMPLETED": report["completed_workers"],
                 "HTTP_REQUESTS": report["transport_counters"]["http_requests"],
-                "PAYLOAD_BYTES_PER_WORKER": report["payload_bytes_per_worker"],
+                "MATRIX_SHAPE": report["matrix_shape"],
+                "MACS": report["matvec"]["multiply_accumulates"],
+                "MATVEC_CORRECT": report["matvec"]["distributed_equals_serial"],
+                "MATRIX_BYTES_PER_WORKER": report["matrix_bytes_per_worker"],
             }, indent=2))
         finally:
             server.shutdown()
