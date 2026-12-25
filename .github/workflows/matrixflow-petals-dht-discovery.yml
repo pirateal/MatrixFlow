@@ -30,9 +30,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "setuptools<81" wheel grpcio-tools
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
-          printf 'numpy==1.26.4\\n' > /tmp/petals-constraints.txt
-          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \\
-            "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          echo numpy==1.26.4 > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
       - name: Join the public Petals DHT and query model metadata
         timeout-minutes: 5
@@ -64,8 +63,9 @@ jobs:
                   ensure_bootstrap_success=True,
                   startup_timeout=45,
               )
-              # DHTNode.create defaults to ensure_bootstrap_success=True; reaching
-              # this point means at least one configured initial peer answered.
+              # Hivemind's DHTNode.create raises if no configured initial peer
+              # responds when ensure_bootstrap_success=True. Constructor success
+              # therefore verifies at least one public bootstrap handshake.
               print("DHT_PEER_ID=" + str(dht.peer_id), flush=True)
               print("DHT_BOOTSTRAP=PASS", flush=True)
 
@@ -75,30 +75,23 @@ jobs:
               except Exception as exc:
                   print("DHT_VISIBLE_MULTIADDRS_ERROR=" + repr(exc), flush=True)
 
-              try:
-                  # Petals stores its public model registry at this key and uses
-                  # the DHT subkey for the public prefix ("petals"). Hivemind's
-                  # get() retrieves the parent key; subkey is a store-side arg.
-                  record = dht.get("_petals.models", latest=True)
-                  print("PETALS_MODEL_METADATA_RECORD=" + repr(record), flush=True)
-                  if record is None:
-                      print("PETALS_DHT_MODEL_METADATA=EMPTY", flush=True)
+              # Petals writes a subkey named by its public DHT prefix ("petals")
+              # beneath the parent key "_petals.models". The Hivemind get()
+              # operation retrieves the parent record; subkey is store-side only.
+              record = dht.get("_petals.models", latest=True)
+              print("PETALS_MODEL_METADATA_RECORD=" + repr(record), flush=True)
+              if record is None:
+                  print("PETALS_DHT_MODEL_METADATA=EMPTY", flush=True)
+              else:
+                  payload = unwrap(record)
+                  print("PETALS_MODEL_METADATA=" + json.dumps(payload, default=str), flush=True)
+                  if isinstance(payload, dict):
+                      entries = {str(prefix): unwrap(entry) for prefix, entry in payload.items()}
+                      print("PETALS_MODEL_PREFIXES=" + json.dumps(sorted(entries.keys())), flush=True)
+                      print("PETALS_MODEL_ENTRIES=" + json.dumps(entries, default=str), flush=True)
+                      print("PETALS_DHT_MODEL_METADATA=FOUND", flush=True)
                   else:
-                      payload = unwrap(record)
-                      print("PETALS_MODEL_METADATA=" + json.dumps(payload, default=str), flush=True)
-                      if isinstance(payload, dict):
-                          entries = {}
-                          for prefix, entry in payload.items():
-                              entries[str(prefix)] = unwrap(entry)
-                          print("PETALS_MODEL_PREFIXES=" + json.dumps(sorted(entries.keys())), flush=True)
-                          print("PETALS_MODEL_ENTRIES=" + json.dumps(entries, default=str), flush=True)
-                          print("PETALS_DHT_MODEL_METADATA=FOUND", flush=True)
-                      else:
-                          print("PETALS_DHT_MODEL_METADATA=FOUND_NONMAPPING", flush=True)
-              except Exception as exc:
-                  print("PETALS_DHT_MODEL_QUERY_ERROR=" + type(exc).__name__ + ": " + str(exc), flush=True)
-                  traceback.print_exc()
-                  raise
+                      print("PETALS_DHT_MODEL_METADATA=FOUND_NONMAPPING", flush=True)
 
               print("MATRIXFLOW_PETALS_PUBLIC_DHT=PASS", flush=True)
           except Exception as exc:
