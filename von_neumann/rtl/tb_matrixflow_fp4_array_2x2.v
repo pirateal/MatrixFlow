@@ -5,7 +5,7 @@ module tb_matrixflow_fp4_array_2x2;
     reg rst_n = 0;
     reg [3:0] req_valid = 0;
     wire [3:0] req_ready;
-    reg [255:0] activations = 0, weights = 0;
+    reg [255:0] activations, weights;
     wire [3:0] done_valid;
     reg [3:0] done_ready = 0;
     wire [63:0] accum_q2;
@@ -67,11 +67,6 @@ module tb_matrixflow_fp4_array_2x2;
                 done_ready=4'h0;
                 event_ready=0;
                 #1;
-                if (count==0)
-                    $display("ARRAY_DEBUG inputs=%h weights=%h pe0_dot_accum=%h pe0_dot_fp4=%h",
-                             activations[63:0],weights[63:0],
-                             dut.gen_fp4_pe[0].dot.accum_q2,
-                             dut.gen_fp4_pe[0].dot.fp4_result);
                 if (req_ready !== 4'hf) $fatal(1,"array not ready");
                 @(posedge clk);
                 @(negedge clk);
