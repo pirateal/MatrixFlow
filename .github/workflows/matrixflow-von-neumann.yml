@@ -53,6 +53,29 @@ jobs:
           sudo apt-get install -y iverilog yosys
       - name: Differentially compare CPU16 RTL with independent Python reference
         run: python experiments/von_neumann/cpu16_reference_diff.py
+      - name: Verify reset aborts in-flight STORE and CALL memory writes
+        run: |
+          set -euo pipefail
+          for wait_cycles in 0 1 3; do
+            for test_kind in 0 1; do
+              iverilog -g2012 -Wall \
+                -Ptb_von_neumann_cpu16_reset_abort.MEMORY_WAIT_CYCLES=${wait_cycles} \
+                -Ptb_von_neumann_cpu16_reset_abort.TEST_KIND=${test_kind} \
+                -s tb_von_neumann_cpu16_reset_abort \
+                -o /tmp/mf_vn_reset_abort_${wait_cycles}_${test_kind}_tb \
+                von_neumann/rtl/von_neumann_shared_memory256x16.v \
+                von_neumann/rtl/von_neumann_memory_arbiter.v \
+                von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+                von_neumann/rtl/von_neumann_cpu16_register_file.v \
+                von_neumann/rtl/cla4_cell.v \
+                von_neumann/rtl/brent_kung_prefix_adder.v \
+                von_neumann/rtl/von_neumann_cpu16_alu.v \
+                von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+                von_neumann/rtl/von_neumann_cpu16.v \
+                von_neumann/rtl/tb_von_neumann_cpu16_reset_abort.v
+              vvp /tmp/mf_vn_reset_abort_${wait_cycles}_${test_kind}_tb
+            done
+          done
       - name: Verify nested CALL and RET stack before topology sweeps
         run: |
           set -euo pipefail
