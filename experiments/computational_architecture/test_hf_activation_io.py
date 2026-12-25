@@ -5,7 +5,11 @@ from pathlib import Path
 
 import numpy as np
 
-from hf_activation_io import load_projection_activations, sha256_file
+from hf_activation_io import (
+    load_projection_activations,
+    load_projection_activation_split,
+    sha256_file,
+)
 
 
 class ActivationIOTests(unittest.TestCase):
@@ -16,14 +20,36 @@ class ActivationIOTests(unittest.TestCase):
             "up_proj": np.full((12, 6), 2.0, dtype=np.float32),
             "down_proj": np.full((12, 16), 3.0, dtype=np.float32),
         }
+        split_arrays = {}
+        split_metadata = {}
+        for name, value in arrays.items():
+            train = value[:8].copy()
+            holdout = value[8:].copy()
+            split_arrays[f"{name}_train"] = train
+            split_arrays[f"{name}_holdout"] = holdout
+            split_metadata[name] = {
+                "train_shape": list(train.shape),
+                "holdout_shape": list(holdout.shape),
+                "train_rows": int(train.shape[0]),
+                "holdout_rows": int(holdout.shape[0]),
+                "features": int(value.shape[1]),
+            }
         archive = root / "activations.npz"
-        np.savez_compressed(archive, **arrays)
+        np.savez_compressed(archive, **arrays, **split_arrays)
         manifest = {
             "experiment": "pass44_smollm2_layer15_forward_activations",
             "model_revision": revision,
             "model_file_sha256": model_hash,
             "layer_index": 15,
             "activation_file_sha256": sha256_file(archive),
+            "prompt_split": {
+                "method": "fixed disjoint prompt split; first two-thirds train, final one-third holdout",
+                "train_prompt_indices": [0, 1],
+                "holdout_prompt_indices": [2],
+                "train_prompt_count": 2,
+                "holdout_prompt_count": 1,
+                "projections": split_metadata,
+            },
             "projections": {
                 name: {"shape": list(value.shape)} for name, value in arrays.items()
             },
@@ -78,6 +104,37 @@ class ActivationIOTests(unittest.TestCase):
                     expected_model_file_sha256="b" * 64,
                 )
 
+
+
+    def test_loads_disjoint_train_holdout_split(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "activation-data"
+            arrays, _ = self.make_dataset(root)
+            train, holdout, manifest = load_projection_activation_split(
+                root, "gate_proj", 6,
+                expected_model_revision="a" * 40,
+                expected_model_file_sha256="b" * 64,
+            )
+            np.testing.assert_array_equal(train, arrays["gate_proj"][:8])
+            np.testing.assert_array_equal(holdout, arrays["gate_proj"][8:])
+            split = manifest["prompt_split"]
+            self.assertEqual(split["train_prompt_indices"], [0, 1])
+            self.assertEqual(split["holdout_prompt_indices"], [2])
+
+    def test_rejects_missing_or_overlapping_prompt_indices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "activation-data"
+            self.make_dataset(root)
+            manifest_path = root / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["prompt_split"]["holdout_prompt_indices"] = [1]
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "disjoint"):
+                load_projection_activation_split(
+                    root, "gate_proj", 6,
+                    expected_model_revision="a" * 40,
+                    expected_model_file_sha256="b" * 64,
+                )
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

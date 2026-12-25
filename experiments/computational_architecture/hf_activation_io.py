@@ -64,3 +64,56 @@ def load_projection_activations(
     if not np.isfinite(inputs).all():
         raise ValueError("activation dataset contains non-finite values")
     return inputs, manifest
+
+
+
+def load_projection_activation_split(
+    activation_dir: Path,
+    projection: str,
+    input_width: int,
+    *,
+    expected_model_revision: str,
+    expected_model_file_sha256: str,
+) -> tuple[np.ndarray, np.ndarray, dict]:
+    """Load disjoint prompt train/holdout activations for one projection."""
+    _, manifest = load_projection_activations(
+        activation_dir, projection, input_width,
+        expected_model_revision=expected_model_revision,
+        expected_model_file_sha256=expected_model_file_sha256,
+    )
+    split = manifest.get("prompt_split")
+    expected_method = (
+        "fixed disjoint prompt split; first two-thirds train, final one-third holdout"
+    )
+    if not isinstance(split, dict) or split.get("method") != expected_method:
+        raise ValueError("activation manifest has no recognized train/holdout prompt split")
+    metadata = split.get("projections", {}).get(projection)
+    if not isinstance(metadata, dict):
+        raise KeyError(f"activation split manifest has no {projection!r} split")
+
+    with np.load(activation_dir / "activations.npz", allow_pickle=False) as archive:
+        train_key, holdout_key = f"{projection}_train", f"{projection}_holdout"
+        if train_key not in archive.files or holdout_key not in archive.files:
+            raise KeyError(f"activation archive is missing {train_key!r} or {holdout_key!r}")
+        train = np.asarray(archive[train_key], dtype=np.float32)
+        holdout = np.asarray(archive[holdout_key], dtype=np.float32)
+
+    if list(train.shape) != metadata.get("train_shape"):
+        raise ValueError("training activation shape does not match manifest metadata")
+    if list(holdout.shape) != metadata.get("holdout_shape"):
+        raise ValueError("holdout activation shape does not match manifest metadata")
+    if train.ndim != 2 or holdout.ndim != 2:
+        raise ValueError("activation split arrays must be 2D")
+    if train.shape[0] < 1 or holdout.shape[0] < 1:
+        raise ValueError("activation train/holdout split must both be non-empty")
+    if train.shape[1] != input_width or holdout.shape[1] != input_width:
+        raise ValueError("activation split arrays have incompatible feature widths")
+    if not np.isfinite(train).all() or not np.isfinite(holdout).all():
+        raise ValueError("activation split contains non-finite values")
+    train_indices = split.get("train_prompt_indices")
+    holdout_indices = split.get("holdout_prompt_indices")
+    if not isinstance(train_indices, list) or not isinstance(holdout_indices, list):
+        raise ValueError("activation split prompt-index metadata is malformed")
+    if not train_indices or not holdout_indices or set(train_indices) & set(holdout_indices):
+        raise ValueError("activation prompt train/holdout indices must be disjoint and non-empty")
+    return train, holdout, manifest

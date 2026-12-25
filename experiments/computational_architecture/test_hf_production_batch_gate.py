@@ -27,6 +27,12 @@ def record(
         "input_distribution": "smollm2_layer15_forward_activation",
         "activation_rows": 128,
         "activation_data_sha256": "c" * 64,
+        "train_prompt_indices": [0, 1, 2, 3],
+        "holdout_prompt_indices": [4, 5],
+        "train_prompt_count": 4,
+        "holdout_prompt_count": 2,
+        "train_activation_rows": 80,
+        "holdout_activation_rows": 48,
     }
 
 
@@ -201,6 +207,98 @@ class ProductionBatchGateTests(unittest.TestCase):
                 sample_result="success", activation_result="failure",
                 matrix_result="success",
                 experiment_name="pass41_hf_weight_fp16_factor_int4_residual",
+            )
+            self.assertFalse(report["candidate_ready"])
+            self.assertTrue(report["dense_fallback_required"])
+
+
+    def test_pass46_activation_subspace_requires_disjoint_prompt_holdout(self):
+        item = record(
+            "gate_proj", 96, 0.007, 2.4, 1.2,
+            experiment="pass46_smollm2_activation_conditioned_input_subspace",
+        )
+        item["residual_density_requested"] = 0.0
+        selected = select_candidates(
+            [item], max_output_error=0.01,
+            min_storage_ratio=1.0, min_apply_speedup=1.0,
+        )
+        picked = selected["selected_by_projection"]["gate_proj"]
+        self.assertIsNotNone(picked)
+        self.assertEqual(picked["method"], "activation-conditioned-input-subspace")
+        self.assertEqual(picked["rank"], 96)
+        self.assertEqual(picked["holdout_prompt_indices"], [4, 5])
+
+        item["holdout_prompt_indices"] = [3, 4]
+        rejected = select_candidates(
+            [item], max_output_error=0.01,
+            min_storage_ratio=1.0, min_apply_speedup=1.0,
+        )
+        self.assertIsNone(rejected["selected_by_projection"]["gate_proj"])
+
+    def test_complete_144_case_batch_passes_only_with_all_four_lanes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = []
+            projections = ("gate_proj", "up_proj", "down_proj")
+            for projection in projections:
+                for rank in (8, 16, 32, 64):
+                    for density in (0.0, 0.01, 0.05):
+                        item = record(projection, rank, 0.005, 2.0, 1.2)
+                        item["residual_density_requested"] = density
+                        rows.append(item)
+                for block in (64, 96):
+                    for rank in (4, 8, 16):
+                        for density in (0.0, 0.01, 0.05):
+                            item = record(
+                                projection, rank, 0.005, 2.0, 1.2,
+                                experiment="pass43_hf_cross_lattice_shared_local_bases_int4_residual",
+                            )
+                            item["block_size"] = block
+                            item["residual_density_requested"] = density
+                            rows.append(item)
+                    for rank in (24, 32, 48):
+                        for density in (0.05, 0.10):
+                            item = record(
+                                projection, rank, 0.005, 2.0, 1.2,
+                                experiment="pass45_hf_cross_lattice_rank_residual_refinement",
+                            )
+                            item["block_size"] = block
+                            item["residual_density_requested"] = density
+                            rows.append(item)
+                for rank in (16, 32, 48, 64, 96, 128):
+                    item = record(
+                        projection, rank, 0.005, 2.0, 1.2,
+                        experiment="pass46_smollm2_activation_conditioned_input_subspace",
+                    )
+                    item["residual_density_requested"] = 0.0
+                    rows.append(item)
+            self.assertEqual(len(rows), 144)
+            (root / "complete.jsonl").write_text(
+                "\n".join(json.dumps(x) for x in rows) + "\n",
+                encoding="utf-8",
+            )
+            report = build_report(
+                root, expected_cases=144, max_output_error=0.01,
+                min_storage_ratio=1.0, min_apply_speedup=1.0,
+                sample_result="success", activation_result="success",
+                matrix_result="success", cross_lattice_result="success",
+                refinement_result="success", activation_subspace_result="success",
+            )
+            self.assertTrue(report["candidate_ready"])
+            self.assertEqual(report["unique_matrix_cases"], 144)
+            self.assertEqual(
+                report["case_count_by_experiment"]["pass46_smollm2_activation_conditioned_input_subspace"],
+                18,
+            )
+
+    def test_failed_activation_subspace_lane_fails_combined_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = build_report(
+                Path(tmp), expected_cases=144, max_output_error=0.01,
+                min_storage_ratio=1.0, min_apply_speedup=1.0,
+                sample_result="success", activation_result="success",
+                matrix_result="success", cross_lattice_result="success",
+                refinement_result="success", activation_subspace_result="failure",
             )
             self.assertFalse(report["candidate_ready"])
             self.assertTrue(report["dense_fallback_required"])

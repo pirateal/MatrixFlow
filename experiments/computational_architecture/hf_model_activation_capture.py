@@ -80,6 +80,12 @@ def capture_activations(
 
     mlp = model.get_submodule(f"model.layers.{layer_index}.mlp")
     captured: dict[str, list[np.ndarray]] = defaultdict(list)
+    captured_splits: dict[str, dict[str, list[np.ndarray]]] = {
+        "train": defaultdict(list),
+        "holdout": defaultdict(list),
+    }
+    active_prompt_split = {"name": "train"}
+    train_prompt_count = max(1, (2 * len(PROMPTS)) // 3)
     handles = []
 
     def make_hook(name: str):
@@ -89,7 +95,9 @@ def capture_activations(
             value = inputs[0].detach().to(device="cpu", dtype=torch.float32)
             value = value.reshape(-1, value.shape[-1]).contiguous().numpy()
             if value.shape[0]:
-                captured[name].append(value.copy())
+                chunk = value.copy()
+                captured[name].append(chunk)
+                captured_splits[active_prompt_split["name"]][name].append(chunk)
         return hook
 
     for projection in ("gate_proj", "up_proj", "down_proj"):
@@ -102,7 +110,10 @@ def capture_activations(
     start = time.perf_counter()
     try:
         with torch.inference_mode():
-            for prompt in PROMPTS:
+            for prompt_index, prompt in enumerate(PROMPTS):
+                active_prompt_split["name"] = (
+                    "train" if prompt_index < train_prompt_count else "holdout"
+                )
                 encoded = tokenizer(
                     prompt,
                     return_tensors="pt",
@@ -119,18 +130,32 @@ def capture_activations(
     capture_ms = (time.perf_counter() - start) * 1000.0
     arrays: dict[str, np.ndarray] = {}
     projection_metadata: dict[str, dict] = {}
+    split_metadata: dict[str, dict] = {}
     for projection in ("gate_proj", "up_proj", "down_proj"):
         chunks = captured.get(projection, [])
-        if not chunks:
-            raise RuntimeError(f"no activations were captured for {projection}")
+        train_chunks = captured_splits["train"].get(projection, [])
+        holdout_chunks = captured_splits["holdout"].get(projection, [])
+        if not chunks or not train_chunks or not holdout_chunks:
+            raise RuntimeError(f"missing full/train/holdout activations for {projection}")
         value = np.concatenate(chunks, axis=0).astype(np.float32, copy=False)
-        if not np.isfinite(value).all():
+        train_value = np.concatenate(train_chunks, axis=0).astype(np.float32, copy=False)
+        holdout_value = np.concatenate(holdout_chunks, axis=0).astype(np.float32, copy=False)
+        if not np.isfinite(value).all() or not np.isfinite(train_value).all() or not np.isfinite(holdout_value).all():
             raise FloatingPointError(f"non-finite activations captured for {projection}")
         arrays[projection] = value
+        arrays[f"{projection}_train"] = train_value
+        arrays[f"{projection}_holdout"] = holdout_value
         projection_metadata[projection] = {
             "shape": list(value.shape),
             "dtype": str(value.dtype),
             "rows": int(value.shape[0]),
+            "features": int(value.shape[1]),
+        }
+        split_metadata[projection] = {
+            "train_shape": list(train_value.shape),
+            "holdout_shape": list(holdout_value.shape),
+            "train_rows": int(train_value.shape[0]),
+            "holdout_rows": int(holdout_value.shape[0]),
             "features": int(value.shape[1]),
         }
 
@@ -153,6 +178,14 @@ def capture_activations(
         "torch_threads": torch.get_num_threads(),
         "prompt_count": len(PROMPTS),
         "prompt_set_sha256": prompts_digest,
+        "prompt_split": {
+            "method": "fixed disjoint prompt split; first two-thirds train, final one-third holdout",
+            "train_prompt_indices": list(range(train_prompt_count)),
+            "holdout_prompt_indices": list(range(train_prompt_count, len(PROMPTS))),
+            "train_prompt_count": train_prompt_count,
+            "holdout_prompt_count": len(PROMPTS) - train_prompt_count,
+            "projections": split_metadata,
+        },
         "tokens_per_prompt": token_counts,
         "total_prompt_tokens": int(sum(token_counts)),
         "capture_ms": capture_ms,

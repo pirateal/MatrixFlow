@@ -303,3 +303,16 @@ The activation-aware Pass44 run completed successfully and collected the full 90
 Pass45 extends the shared-local-basis sweep to ranks 24, 32 and 48, block sizes 64 and 96, and signed-INT4 residual densities 5% and 10%. It runs on the same pinned SmolLM2 layer-15 activation archive, using the same FP16-round-tripped shared bases and per-cell cores and charging residual coordinates and scale to storage. This is a 36-case targeted refinement, not a change to the acceptance standard.
 
 The combined production gate now requires exactly 126 unique cases: 36 global-low-rank, 54 Pass43 shared-local-basis, and 36 Pass45 high-rank-refinement cases. It also requires successful real activation capture, matching activation hashes, and all three original numerical/storage/runtime thresholds. If Pass45 still fails, the evidence will point toward a different representation or a fuller block-local method rather than ever larger global/shared ranks.
+
+
+## Pass46 — activation-conditioned input subspace with disjoint prompt holdout
+
+Pass46 changes the approximation objective. Rather than asking a low-rank representation to reconstruct a whole weight matrix uniformly, it learns the right-hand input subspace from layer-15 activation rows produced by eight training prompts. The remaining four prompts are held out and never participate in basis construction.
+
+For each projection weight matrix (W\in\mathbb{R}^{m\times n}), training activations (X_{train}\in\mathbb{R}^{s\times n}) produce a rank-(k) right singular basis (Q\in\mathbb{R}^{n\times k}). The stored representation is (Q\) and (B=WQ\), both rounded to FP16 before evaluation. The application is (Y\approx(XQ)B^T\). Error is evaluated over every training and holdout token, but the acceptance gate uses holdout error only. Timing uses a fixed batch of up to 32 holdout rows.
+
+The activation loader verifies the immutable model revision, source-weight SHA256, compressed archive SHA256, array shapes, and non-overlapping prompt indices. The same archive hash is recorded in all result rows, so train and holdout arrays cannot silently come from a different checkpoint or prompt-capture run.
+
+The Pass46 sweep covers three MLP projections and ranks 16, 32, 48, 64, 96 and 128: 18 cases. The combined candidate gate now requires exactly 144 unique results (36 Pass41 global low-rank + 54 Pass43 shared-local-basis + 36 Pass45 high-rank refinement + 18 Pass46 activation-conditioned subspace). Every selected projection must satisfy holdout output relative error ≤1%, storage ratio ≥1× and measured apply speedup ≥1×. The activation capture and all four numerical lanes must succeed; otherwise dense fallback remains mandatory.
+
+Pass46 is a data-conditioned projection baseline, not yet the final MatrixFlow/FP4 hardware path. It identifies whether the real token-input distribution has a compact subspace worth encoding in a later packed lattice. The next step after a successful candidate is full SiLU-gated MLP output comparison, packed factor/residual serialization, native CPU execution and target-machine benchmarking. No deployment occurs in this experiment.

@@ -15,11 +15,13 @@ SUPPORTED_EXPERIMENTS = {
     "pass42_hf_weight_tucker_4d_int4_residual": "4D-Tucker-cross-lattice",
     "pass43_hf_cross_lattice_shared_local_bases_int4_residual": "shared-local-basis-cross-lattice",
     "pass45_hf_cross_lattice_rank_residual_refinement": "shared-local-basis-high-rank-refinement",
+    "pass46_smollm2_activation_conditioned_input_subspace": "activation-conditioned-input-subspace",
 }
 COMBINED_EXPERIMENTS = {
     "pass41_hf_weight_fp16_factor_int4_residual": 36,
     "pass43_hf_cross_lattice_shared_local_bases_int4_residual": 54,
     "pass45_hf_cross_lattice_rank_residual_refinement": 36,
+    "pass46_smollm2_activation_conditioned_input_subspace": 18,
 }
 
 
@@ -85,6 +87,18 @@ def select_candidates(
             and activation_rows is not None and activation_rows > 0
             and isinstance(activation_hash, str) and len(activation_hash) == 64
         )
+        if item.get("experiment") == "pass46_smollm2_activation_conditioned_input_subspace":
+            train_indices = item.get("train_prompt_indices")
+            holdout_indices = item.get("holdout_prompt_indices")
+            real_activation = (
+                real_activation
+                and isinstance(train_indices, list) and bool(train_indices)
+                and isinstance(holdout_indices, list) and bool(holdout_indices)
+                and all(isinstance(x, int) for x in train_indices + holdout_indices)
+                and set(train_indices).isdisjoint(holdout_indices)
+                and (_finite(item, "train_activation_rows") or 0) > 0
+                and (_finite(item, "holdout_activation_rows") or 0) > 0
+            )
         acceptable = (
             real_activation
             and error is not None and error <= max_output_error
@@ -130,6 +144,11 @@ def select_candidates(
             "input_distribution": best["input_distribution"],
             "activation_rows": best["activation_rows"],
             "activation_data_sha256": best["activation_data_sha256"],
+            "train_prompt_indices": best.get("train_prompt_indices"),
+            "holdout_prompt_indices": best.get("holdout_prompt_indices"),
+            "train_prompt_count": best.get("train_prompt_count"),
+            "holdout_prompt_count": best.get("holdout_prompt_count"),
+            "holdout_output_relative_error": best.get("holdout_output_relative_error"),
         }
         if "block_size" in best:
             candidate["block_size"] = best["block_size"]
@@ -156,6 +175,7 @@ def build_report(
     experiment_name: str | None = None,
     cross_lattice_result: str = "success",
     refinement_result: str = "unknown",
+    activation_subspace_result: str = "unknown",
     activation_result: str = "unknown",
 ) -> dict[str, Any]:
     records = load_records(results_dir, experiment_name)
@@ -173,8 +193,9 @@ def build_report(
             matrix_result == "success"
             and cross_lattice_result == "success"
             and refinement_result == "success"
+            and activation_subspace_result == "success"
         )
-        report_name = "pass41_pass43_pass45_real_model_production_batch_gate"
+        report_name = "pass41_pass43_pass45_pass46_real_model_production_batch_gate"
     else:
         required_counts = {experiment_name: expected_cases}
         matrix_jobs_ok = matrix_result == "success"
@@ -216,7 +237,7 @@ def build_report(
     })
     return {
         "experiment": report_name,
-        "candidate_experiment": experiment_name or "pass41+pass43",
+        "candidate_experiment": experiment_name or "pass41+pass43+pass45+pass46",
         "status": "candidate-ready" if candidate_ready else "dense-fallback",
         "candidate_ready": candidate_ready,
         "production_deployment_performed": False,
@@ -234,6 +255,7 @@ def build_report(
             "matrix_job_result": matrix_result,
             "cross_lattice_job_result": cross_lattice_result if experiment_name is None else "not-applicable",
             "rank_refinement_job_result": refinement_result if experiment_name is None else "not-applicable",
+            "activation_subspace_job_result": activation_subspace_result if experiment_name is None else "not-applicable",
             "required_experiments": required_counts,
             "maximum_output_relative_error": max_output_error,
             "minimum_storage_ratio": min_storage_ratio,
@@ -268,6 +290,7 @@ def main() -> None:
         experiment_name=args.experiment_name,
         cross_lattice_result=os.environ.get("HF_CROSS_LATTICE_RESULT", "success"),
         refinement_result=os.environ.get("HF_REFINEMENT_RESULT", "unknown"),
+        activation_subspace_result=os.environ.get("HF_SUBSPACE_RESULT", "unknown"),
     )
     (args.output_dir / "production_batch_manifest.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -282,6 +305,7 @@ def main() -> None:
         f"- **Activation capture job:** {report['criteria']['activation_capture_job_result']}",
         f"- **Real activation data valid:** {report['criteria']['activation_inputs_valid']}",
         f"- **High-rank refinement job:** {report['criteria']['rank_refinement_job_result']}",
+        f"- **Activation-conditioned subspace job:** {report['criteria']['activation_subspace_job_result']}",
         f"- **Error limit:** {args.max_output_error:.3%}",
         f"- **Minimum storage ratio:** {args.min_storage_ratio:.2f}x",
         f"- **Minimum apply speedup:** {args.min_apply_speedup:.2f}x", "",
