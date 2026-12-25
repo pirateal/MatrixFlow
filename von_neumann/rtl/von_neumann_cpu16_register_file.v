@@ -82,7 +82,7 @@ module von_neumann_cpu16_register_file #(
             assign read_data_a = read_a;
             assign read_data_b = read_b;
             assign debug_registers = debug_pack;
-        end else begin : matrixflow_bitplane_onehot
+        end else if (LAYOUT == 2) begin : matrixflow_bitplane_onehot
             reg [6:0] planes [0:15];
             reg [15:0] read_a;
             reg [15:0] read_b;
@@ -123,6 +123,39 @@ module von_neumann_cpu16_register_file #(
                         debug_pack[dr*16+db] = planes[db][dr-1];
             end
 
+            assign read_data_a = read_a;
+            assign read_data_b = read_b;
+            assign debug_registers = debug_pack;
+        end else begin : word_major_onehot
+            reg [15:0] words [0:7];
+            reg [15:0] read_a;
+            reg [15:0] read_b;
+            reg [127:0] debug_pack;
+            wire [7:0] read_select_a = (read_address_a == 3'd0) ? 8'b0 : (8'b1 << read_address_a);
+            wire [7:0] read_select_b = (read_address_b == 3'd0) ? 8'b0 : (8'b1 << read_address_b);
+            wire [7:0] write_select = (write_address == 3'd0) ? 8'b0 : (8'b1 << write_address);
+            integer wi;
+            integer ri;
+            always @(posedge clk) begin
+                if (reset) begin
+                    for (wi = 0; wi < 8; wi = wi + 1)
+                        words[wi] <= 16'h0000;
+                end else begin
+                    for (wi = 1; wi < 8; wi = wi + 1)
+                        if (write_enable && write_select[wi])
+                            words[wi] <= write_data;
+                end
+            end
+            always @* begin
+                read_a = 16'h0000;
+                read_b = 16'h0000;
+                debug_pack = 128'h0;
+                for (ri = 1; ri < 8; ri = ri + 1) begin
+                    read_a = read_a | (words[ri] & {16{read_select_a[ri]}});
+                    read_b = read_b | (words[ri] & {16{read_select_b[ri]}});
+                    debug_pack[ri*16 +: 16] = words[ri];
+                end
+            end
             assign read_data_a = read_a;
             assign read_data_b = read_b;
             assign debug_registers = debug_pack;
