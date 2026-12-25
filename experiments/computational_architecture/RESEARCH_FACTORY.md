@@ -316,3 +316,14 @@ The activation loader verifies the immutable model revision, source-weight SHA25
 The Pass46 sweep covers three MLP projections and ranks 16, 32, 48, 64, 96 and 128: 18 cases. The combined candidate gate now requires exactly 144 unique results (36 Pass41 global low-rank + 54 Pass43 shared-local-basis + 36 Pass45 high-rank refinement + 18 Pass46 activation-conditioned subspace). Every selected projection must satisfy holdout output relative error ≤1%, storage ratio ≥1× and measured apply speedup ≥1×. The activation capture and all four numerical lanes must succeed; otherwise dense fallback remains mandatory.
 
 Pass46 is a data-conditioned projection baseline, not yet the final MatrixFlow/FP4 hardware path. It identifies whether the real token-input distribution has a compact subspace worth encoding in a later packed lattice. The next step after a successful candidate is full SiLU-gated MLP output comparison, packed factor/residual serialization, native CPU execution and target-machine benchmarking. No deployment occurs in this experiment.
+
+
+## Pass47 — activation-weighted output SVD
+
+Pass46 selected input directions using the activation covariance alone. That minimizes activation reconstruction error, but does not necessarily prioritize directions that contribute most to the projection outputs. Pass47 changes the objective.
+
+For each projection, it forms the training output matrix (Y_{train}=X_{train}W^T), takes its optimal rank-(k) truncated SVD (U_k\Sigma_kV_k^T), and solves (X_{train}A\approx U_k\Sigma_k). The candidate stores (A) and (V_k), with both factors rounded to FP16 before evaluation. Its inference path is (x\mapsto(xA)V_k^T). This is the optimal rank-(k) output approximation on training tokens (up to the least-squares numerical tolerance); the disjoint prompt holdout measures whether that approximation generalizes beyond calibration data.
+
+The Pass47 sweep covers three MLP projections and ranks 32, 64, 96, 128, 160 and 192: 18 cases. The combined real-model gate now requires exactly 162 unique records across Pass41, Pass43, Pass45, Pass46 and Pass47, plus successful sampler and activation capture and a consistent pinned activation hash. Holdout output relative error must remain ≤1%, actual FP16 factor storage must save space, and measured apply speed must beat dense. If no method passes all requirements for every projection, dense fallback remains mandatory.
+
+This experiment is more directly aligned with the target projection outputs than selecting high-variance input directions alone. It still measures projection-level outputs; full SiLU-gated MLP validation and native runtime execution remain subsequent acceptance stages.

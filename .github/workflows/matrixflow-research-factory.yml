@@ -50,6 +50,7 @@ jobs:
           python -m unittest -v
           python -m unittest -v test_hf_activation_io.py
           python -m unittest -v test_hf_activation_subspace.py
+          python -m unittest -v test_hf_activation_weighted_svd.py
       - name: Run independent lattice and algebra exactness checks
         run: |
           set -euo pipefail
@@ -769,6 +770,43 @@ jobs:
           path: research-results/
           retention-days: 30
 
+  hf-activation-weighted-svd:
+    name: Pass47 activation-weighted output SVD — ${{ matrix.projection }} / rank ${{ matrix.rank }}
+    needs: [hf-model-sample, hf-activation-capture]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        projection: [gate_proj, up_proj, down_proj]
+        rank: [32, 64, 96, 128, 160, 192]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install numeric runtime
+        run: python -m pip install --upgrade pip numpy
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-mlp-sample
+          path: model-sample/
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-layer15-activations
+          path: activation-data/
+      - name: Measure activation-weighted SVD on disjoint prompt holdout
+        run: |
+          set -euo pipefail
+          mkdir -p research-results
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python experiments/computational_architecture/hf_activation_weighted_svd.py --sample-dir model-sample --activation-dir activation-data --projection ${{ matrix.projection }} --rank ${{ matrix.rank }} --repeats 7 --batch-size 32 | tee "research-results/${{ matrix.projection }}-r${{ matrix.rank }}.jsonl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-pass47-${{ matrix.projection }}-r${{ matrix.rank }}
+          path: research-results/
+          retention-days: 30
+
   adaptive-controller:
     name: Adaptive sparse/dense controller validation
     runs-on: ubuntu-latest
@@ -881,7 +919,7 @@ jobs:
 
   hf-production-batch:
     name: Production batch gate — real model weights
-    needs: [hf-model-sample, hf-activation-capture, hf-weight-rank-residual, hf-cross-lattice-projection, hf-cross-lattice-rank-refinement, hf-activation-subspace]
+    needs: [hf-model-sample, hf-activation-capture, hf-weight-rank-residual, hf-cross-lattice-projection, hf-cross-lattice-rank-refinement, hf-activation-subspace, hf-activation-weighted-svd]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -902,12 +940,13 @@ jobs:
           HF_CROSS_LATTICE_RESULT: ${{ needs.hf-cross-lattice-projection.result }}
           HF_REFINEMENT_RESULT: ${{ needs.hf-cross-lattice-rank-refinement.result }}
           HF_SUBSPACE_RESULT: ${{ needs.hf-activation-subspace.result }}
+          HF_WEIGHTED_SVD_RESULT: ${{ needs.hf-activation-weighted-svd.result }}
         run: |
           set -euo pipefail
           mkdir -p production-batch
           echo "Downloaded real-weight result files: $(find hf-results -type f -name '*.jsonl' | wc -l)"
           find hf-results -type f -name '*.jsonl' -print | sort
-          python experiments/computational_architecture/hf_production_batch_gate.py --results-dir hf-results --output-dir production-batch --expected-cases 144 --max-output-error 0.01 --min-storage-ratio 1.0 --min-apply-speedup 1.0 | tee production-batch/gate.jsonl
+          python experiments/computational_architecture/hf_production_batch_gate.py --results-dir hf-results --output-dir production-batch --expected-cases 162 --max-output-error 0.01 --min-storage-ratio 1.0 --min-apply-speedup 1.0 | tee production-batch/gate.jsonl
           cat production-batch/PRODUCTION_BATCH_REPORT.md
       - uses: actions/upload-artifact@v4
         if: always()
@@ -919,7 +958,7 @@ jobs:
   aggregate:
     name: Aggregate experiment artifacts and campaign status
     if: always()
-    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, queue-scan-spatial-pattern, queue-scan-spatial-policy, queue-end-to-end-reuse, structured-rank-residual, hf-model-sample, hf-activation-capture, hf-weight-rank-residual, hf-cross-lattice-projection, hf-cross-lattice-rank-refinement, hf-activation-subspace, hf-production-batch, hf-tucker-cross-lattice, hf-tucker-production-batch, unequal-dimensional-lattice, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
+    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, queue-scan-spatial-pattern, queue-scan-spatial-policy, queue-end-to-end-reuse, structured-rank-residual, hf-model-sample, hf-activation-capture, hf-weight-rank-residual, hf-cross-lattice-projection, hf-cross-lattice-rank-refinement, hf-activation-subspace, hf-activation-weighted-svd, hf-production-batch, hf-tucker-cross-lattice, hf-tucker-production-batch, unequal-dimensional-lattice, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -945,6 +984,7 @@ jobs:
           HF_CROSS_LATTICE_RESULT: ${{ needs.hf-cross-lattice-projection.result }}
           HF_REFINEMENT_RESULT: ${{ needs.hf-cross-lattice-rank-refinement.result }}
           HF_SUBSPACE_RESULT: ${{ needs.hf-activation-subspace.result }}
+          HF_WEIGHTED_SVD_RESULT: ${{ needs.hf-activation-weighted-svd.result }}
           HF_PRODUCTION_BATCH_RESULT: ${{ needs.hf-production-batch.result }}
           HF_TUCKER_RESULT: ${{ needs.hf-tucker-cross-lattice.result }}
           HF_TUCKER_GATE_RESULT: ${{ needs.hf-tucker-production-batch.result }}
@@ -972,6 +1012,7 @@ jobs:
             "hf_cross_lattice_projection": os.environ["HF_CROSS_LATTICE_RESULT"],
             "hf_cross_lattice_rank_refinement": os.environ["HF_REFINEMENT_RESULT"],
             "hf_activation_subspace": os.environ["HF_SUBSPACE_RESULT"],
+            "hf_activation_weighted_svd": os.environ["HF_WEIGHTED_SVD_RESULT"],
             "hf_production_batch": os.environ["HF_PRODUCTION_BATCH_RESULT"],
             "hf_tucker_cross_lattice": os.environ["HF_TUCKER_RESULT"],
             "hf_tucker_production_batch": os.environ["HF_TUCKER_GATE_RESULT"],

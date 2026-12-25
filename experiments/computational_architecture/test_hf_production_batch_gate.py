@@ -272,33 +272,47 @@ class ProductionBatchGateTests(unittest.TestCase):
                     )
                     item["residual_density_requested"] = 0.0
                     rows.append(item)
-            self.assertEqual(len(rows), 144)
+            for rank in (32, 64, 96, 128, 160, 192):
+                for projection in projections:
+                    item = record(
+                        projection, rank, 0.005, 2.0, 1.2,
+                        experiment="pass47_smollm2_activation_weighted_output_svd",
+                    )
+                    item["residual_density_requested"] = 0.0
+                    rows.append(item)
+            self.assertEqual(len(rows), 162)
             (root / "complete.jsonl").write_text(
                 "\n".join(json.dumps(x) for x in rows) + "\n",
                 encoding="utf-8",
             )
             report = build_report(
-                root, expected_cases=144, max_output_error=0.01,
+                root, expected_cases=162, max_output_error=0.01,
                 min_storage_ratio=1.0, min_apply_speedup=1.0,
                 sample_result="success", activation_result="success",
                 matrix_result="success", cross_lattice_result="success",
                 refinement_result="success", activation_subspace_result="success",
+                activation_weighted_svd_result="success",
             )
             self.assertTrue(report["candidate_ready"])
-            self.assertEqual(report["unique_matrix_cases"], 144)
+            self.assertEqual(report["unique_matrix_cases"], 162)
             self.assertEqual(
                 report["case_count_by_experiment"]["pass46_smollm2_activation_conditioned_input_subspace"],
                 18,
             )
+            self.assertEqual(
+                report["case_count_by_experiment"]["pass47_smollm2_activation_weighted_output_svd"],
+                18,
+            )
 
-    def test_failed_activation_subspace_lane_fails_combined_gate(self):
+    def test_failed_activation_weighted_svd_lane_fails_combined_gate(self):
         with tempfile.TemporaryDirectory() as tmp:
             report = build_report(
                 Path(tmp), expected_cases=144, max_output_error=0.01,
                 min_storage_ratio=1.0, min_apply_speedup=1.0,
                 sample_result="success", activation_result="success",
                 matrix_result="success", cross_lattice_result="success",
-                refinement_result="success", activation_subspace_result="failure",
+                refinement_result="success", activation_subspace_result="success",
+                activation_weighted_svd_result="failure",
             )
             self.assertFalse(report["candidate_ready"])
             self.assertTrue(report["dense_fallback_required"])

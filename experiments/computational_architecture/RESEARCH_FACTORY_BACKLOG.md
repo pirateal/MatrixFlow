@@ -126,3 +126,6 @@ Pass45 expands local rank to 24/32/48 and residual density to 5/10%, across bloc
 
 
 | F-026 | P1 | Test activation-conditioned input subspaces on disjoint real SmolLM2 prompt splits | Pass46 code and 18-case factory lane added; CI pending | Build basis only from training prompts; evaluate holdout token outputs, FP16 factor storage, actual apply timing, pinned archive integrity, and 1%/1x/1x gate |
+
+
+| F-027 | P1 | Test activation-weighted output SVD on disjoint SmolLM2 prompt holdout | Pass47 implementation, tests and 18-case factory lane added; CI pending | Truncated SVD of training projection outputs, least-squares input lift, FP16 factors, holdout error, storage and actual apply timing |
