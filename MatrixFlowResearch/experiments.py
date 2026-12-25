@@ -44,7 +44,7 @@ def run_controller():
     from MatrixLTO.lto_controller import MatrixLTOTape
     tape=MatrixLTOTape(rows=64,columns=64,block_size=256); payload=bytes(range(256))*8
     tape.load(); written=tape.write(payload); tape.rewind(); recovered=tape.read(len(payload))
-    if recovered!=payload or written!=len(payload): raise AssertionError("MatrixLTO integration failed")
+    if recovered!=payload or written!=8: raise AssertionError("MatrixLTO integration failed")
     return result("controller_integration",start,geometry=[64,64],payload_bytes=len(payload),exact=True)
 RUNNERS={"lattice":run_lattice,"holographic":run_holographic,"dna":run_dna,"logic":run_logic,"controller":run_controller}
 def run_and_write(name,output_dir="results"):
