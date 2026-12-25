@@ -100,22 +100,23 @@ The new `matrixflow_fp4_lattice_memory` module uses a simple, CPU-testable proto
 - On a memory error, the operation reports an error and flushes the partially staged fabric before a subsequent job can begin.
 - Successful completion is reported only after the compute fabric drains.
 
-This is a portable handshake contract, not a DMA engine. Version 1 does not provide bursts, multiple outstanding reads, cache coherency, address translation, interrupts, or a system-wide memory arbiter.
+This is a portable handshake contract, not a DMA engine. The `matrixflow_memory16_to_npu64_bridge` and `matrixflow_fp4_lattice_memory16` now adapt this path to the CPU's 16-bit, 256-word RAM interface. A 64-bit vector is reconstructed from four sequential 16-bit words in little-endian order. The bridge rejects unaligned addresses and any 64-bit block outside the 512-byte RAM range. Version 1 still does not provide bursts, multiple outstanding reads, cache coherency, address translation, interrupts, or a system-wide memory arbiter.
 
 ## 6. CPU-to-NPU integration boundary
 
 The CPU and NPU prototypes are not yet connected. In particular:
 
 - CPU memory is 256 × 16 bits with an 8-bit word address.
-- The NPU loader currently expects 32-bit byte addresses and 64-bit read data.
-- The CPU top level owns its memory internally.
-- There is no NPU MMIO register bank, doorbell, interrupt, shared-memory arbiter, or 16-to-64-bit bridge in the current branch.
+- The NPU loader uses 32-bit byte addresses and 64-bit vectors; the new width bridge converts each vector into four 16-bit word requests.
+- The `matrixflow_fp4_lattice_memory16` wrapper exposes a standard 16-bit RAM request port, ready signal and read data input, making it suitable as a second memory client.
+- The CPU top level still owns its memory internally and does not expose that port to the SoC.
+- There is still no NPU MMIO register bank, doorbell, interrupt, CPU/NPU shared-memory arbiter, or combined CPU/NPU top-level module.
 
 The next integration layer must choose and verify one of these topologies:
 
 ### A. Shared-memory SoC
 
-Refactor the CPU top level to expose its memory request channel, add a second NPU memory client, and arbitrate fetch, CPU data and NPU DMA requests. Add a bridge that assembles four 16-bit memory words into one 64-bit NPU vector, with a documented byte/word ordering and alignment rule.
+Refactor the CPU top level to expose its memory request channel, add the existing NPU 16-bit memory client, and arbitrate CPU fetch/data traffic with NPU vector loads. The width bridge is now implemented; the remaining work is the shared arbitration, external-memory CPU core and MMIO/command interface.
 
 ### B. Separate NPU memory with explicit host loading
 
@@ -128,7 +129,7 @@ The first implementation should favor deterministic handshakes and data-integrit
 The complete architecture is not sign-off complete until all of these are done:
 
 1. **Memory front-end CI:** compile, simulate the RAM protocol, verify errors/retry and synthesize the wrapper.
-2. **Memory bridge:** implement and test 16-bit CPU-memory to 64-bit NPU-vector transfer, including address alignment and endianness.
+2. **Shared-memory SoC bus:** expose the CPU memory port and arbitrate CPU fetch/data requests against the NPU's 16-bit memory requests.
 3. **Command/status interface:** define start, dimensions, activation base, weight base, busy, done and error semantics.
 4. **Top-level SoC:** connect the CPU, memory subsystem, NPU loader, FP4 array and symbolic mesh without bypassing ready/valid contracts.
 5. **Contention and abort tests:** test CPU fetch/data and NPU memory traffic concurrently; verify fairness, no duplicate writes, no dropped responses, reset during every protocol phase, and recovery after faults.
@@ -154,4 +155,6 @@ No performance, power, density or energy advantage is claimed from the current g
 | FP4/lattice controller | Batch controller, PE event dispatch, result/control separation | 2×2 and 4×3 tests passed |
 | Stream adapter | Per-PE activation/weight staging | 4×3 test committed; CI currently pending |
 | Memory front end | 64-bit read protocol, error flush/retry | Added with testbench; CI validation pending |
-| CPU/NPU SoC | Shared memory/bridge/command block/top-level | Not yet implemented |
+| Width bridge | Four 16-bit RAM reads → one 64-bit NPU vector | Added with directed stall/alignment test; CI validation pending |
+| NPU-on-CPU-width RAM wrapper | Loader + bridge + external 8-bit word-address RAM port | Added with 2×2 end-to-end RAM test; CI validation pending |
+| CPU/NPU SoC | External-memory CPU, shared arbiter, MMIO and top-level | Not yet implemented |
