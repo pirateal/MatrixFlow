@@ -97,6 +97,35 @@ class KnowledgeFabricTests(unittest.TestCase):
         self.assertFalse(result.hit)
         self.assertEqual(result.mode, "ambiguous")
 
+    def test_indexed_and_linear_hierarchy_match_across_all_anchor_axes(self):
+        indexed = MultidimensionalKnowledgeFabric()
+        linear = MultidimensionalKnowledgeFabric(use_hierarchy_index=False)
+        patterns = [
+            (7, None, None, None, None, None),
+            (None, 8, None, None, None, None),
+            (None, None, 9, None, None, None),
+            (None, None, None, 10, None, None),
+            (None, None, None, None, 11, None),
+            (None, None, None, None, None, 12),
+            (7, 8, None, None, None, None),
+        ]
+        for pattern in patterns:
+            payload = ("shared", sum(value is not None for value in pattern))
+            indexed.add_hierarchical_answer(pattern, "ctx", payload)
+            linear.add_hierarchical_answer(pattern, "ctx", payload)
+        for query in (
+            (7, 8, 9, 10, 11, 12),
+            (7, 0, 0, 0, 0, 0),
+            (0, 8, 0, 0, 0, 0),
+            (0, 0, 9, 0, 0, 0),
+            (0, 0, 0, 10, 0, 0),
+            (0, 0, 0, 0, 11, 0),
+            (0, 0, 0, 0, 0, 12),
+            (99, 99, 99, 99, 99, 99),
+        ):
+            self.assertEqual(indexed.lookup(query, "ctx"), linear.lookup(query, "ctx"))
+            self.assertEqual(indexed.lookup(query, "other"), linear.lookup(query, "other"))
+
     def test_composition_reassembles_precomputed_components(self):
         self.fabric.add_answer(self.a, "ctx", "component-A")
         self.fabric.add_hierarchical_answer((None, 1, 2, None, None, None), "ctx", "component-B")
