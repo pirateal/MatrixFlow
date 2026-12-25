@@ -129,7 +129,7 @@ module tb_von_neumann_cpu16_external_memory #(
         // CALL 6; HALT; RET.
         backend_mem[0] = 16'h122A;
         backend_mem[1] = 16'h7280;
-        backend_mem[2] = 16'h6280;
+        backend_mem[2] = 16'h6480;
         backend_mem[3] = 16'hC006;
         backend_mem[4] = 16'hF000;
         backend_mem[6] = 16'hD000;
