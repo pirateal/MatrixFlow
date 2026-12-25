@@ -1,5 +1,12 @@
 # RTL verification and generic synthesis results
 
+## Current verification status — 2026-12-25
+
+- Latest full Von Neumann CPU/RTL workflow observed before this documentation refresh: [run #438](https://github.com/pirateal/MatrixFlow/actions/runs/51714348864), successful. Both `cpu-reference` and `rtl-simulation` jobs completed successfully on commit `08155ffead8f6f5d791598ef374bf515f82a8238`.
+- The branch tip at the start of this refresh was `b698c4f2d2395833f24b5846f74631c38a84b108`; [Research Factory run #31](https://github.com/pirateal/MatrixFlow/actions/runs/51721861567) passed on that tip. That factory run is useful regression evidence but is not a substitute for the complete Von Neumann CPU/RTL workflow.
+- The current documentation and release-checklist changes are being made on `mf-von-neumann-architecture`. The full Von Neumann workflow is being configured to run on changes under `von_neumann/**/*.md`, so the new exact branch head will receive its own CPU/RTL validation.
+- Until that exact-head run passes, retain the previous full run as the latest verified RTL result and do not claim release sign-off.
+
 Date: 2026-12-24  
 Branch: `mf-von-neumann-architecture`  
 Latest complete verification run: https://github.com/pirateal/MatrixFlow/actions/runs/51549182015
