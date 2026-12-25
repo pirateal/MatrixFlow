@@ -209,3 +209,16 @@ The server test now uses only bootstrap1 (the peer that passed TCP reachability 
 The eight-runner DHT-only matrix is running as [run 51797274262](https://github.com/pirateal/MatrixFlow/actions/runs/51797274262). It installs and checks the Petals commands on workers A–H and tests DHT discovery without downloading model weights. This is the right low-cost way to establish whether the eight ephemeral runners can join the same Petals routing network before attempting an eight-way model split.
 
 A DHT routing-table count is still not a proof that every pair of workers can exchange model activations. The next stronger test is a direct/relayed peer handshake, followed by a one-layer server smoke test, then a two-worker BLOOM generation. Only after that should we assign model blocks across all eight.
+
+
+## Two-worker communication milestone
+
+Run [51797274262](https://github.com/pirateal/MatrixFlow/actions/runs/51797274262) completed the eight-runner DHT discovery matrix successfully: workers A–H each reported at least two DHT nodes in their local routing table. For the two original workers, the DHT logs also showed shared DHT storage activity (worker B observed two stored keys). This proves both runners can join and exchange records through the public DHT; it does not prove a direct activation-data stream between their libp2p peers.
+
+A focused `two-worker-dht-mailbox-handshake` job has now been added. Worker A publishes a run-specific identity record using Hivemind's DHT API; Worker B must retrieve that exact record and report `TWO_WORKER_DHT_HANDSHAKE=PASS`. Both DHT instances explicitly enable relay and auto-relay. This is the next low-risk test before loading a model.
+
+Networking interpretation:
+- A conventional NAT router on GitHub-hosted runners is not under our control and cannot be configured.
+- Petals/Hivemind's libp2p relay mechanism is the appropriate NAT traversal route to test first.
+- The DHT handshake proves shared discovery/storage only. After it passes, the next step is an actual libp2p peer connection or a tiny activation payload, then a one-block Petals server, then BLOOM inference.
+- Do not treat the earlier two-worker BLOOM job as successful: its server jobs were still running without confirmed block announcements, and its client had not generated tokens.
