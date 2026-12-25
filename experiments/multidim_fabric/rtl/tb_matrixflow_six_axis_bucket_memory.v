@@ -60,9 +60,22 @@ module tb_matrixflow_six_axis_bucket_memory;
         clear_bucket(3,0);
         clear_bucket(4,0);
         clear_bucket(5,0);
-        write_entry(0,5,0,8'h17,0);
+        // Two different axis banks accept writes on the same clock edge.
+        @(negedge clk);
+        write_enable[0]=1;
+        write_enable[2]=1;
+        write_coordinate[0*AXW +: AXW]=5;
+        write_coordinate[2*AXW +: AXW]=9;
+        write_slot[0*SLOTW +: SLOTW]=0;
+        write_slot[2*SLOTW +: SLOTW]=0;
+        write_candidate_id[0*IDW +: IDW]=8'h17;
+        write_candidate_id[2*IDW +: IDW]=8'h29;
+        write_bucket_overflow[2]=1;
+        @(posedge clk); #1;
+        @(negedge clk);
+        write_enable=0;
+        write_bucket_overflow=0;
         write_entry(0,5,1,8'h18,0);
-        write_entry(2,9,0,8'h29,1);
 
         lookup_coordinate[0*AXW +: AXW]=5;
         lookup_coordinate[2*AXW +: AXW]=9;
