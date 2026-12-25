@@ -16,6 +16,9 @@ on:
       - "experiments/von_neumann/verify_matrixflow_fp4_array_4x4.py"
       - "von_neumann/rtl/matrixflow_fp4_lattice_controller_2x2.v"
       - "von_neumann/rtl/matrixflow_fp4_lattice_controller.v"
+      - "von_neumann/rtl/matrixflow_fp4_lattice_stream.v"
+      - "von_neumann/rtl/tb_matrixflow_fp4_lattice_stream_4x3.v"
+      - "experiments/von_neumann/verify_matrixflow_fp4_lattice_stream_4x3.py"
       - "von_neumann/rtl/tb_matrixflow_fp4_lattice_controller_4x3.v"
       - "experiments/von_neumann/verify_matrixflow_fp4_lattice_controller_4x3.py"
       - "von_neumann/rtl/tb_matrixflow_fp4_lattice_controller_2x2.v"
@@ -48,6 +51,9 @@ on:
       - "von_neumann/rtl/tb_matrixflow_fp4_array_4x4.v"
       - "experiments/von_neumann/verify_matrixflow_fp4_array_4x4.py"
       - "von_neumann/rtl/matrixflow_fp4_lattice_controller.v"
+      - "von_neumann/rtl/matrixflow_fp4_lattice_stream.v"
+      - "von_neumann/rtl/tb_matrixflow_fp4_lattice_stream_4x3.v"
+      - "experiments/von_neumann/verify_matrixflow_fp4_lattice_stream_4x3.py"
       - "von_neumann/rtl/matrixflow_fp4_lattice_controller_2x2.v"
       - "von_neumann/rtl/tb_matrixflow_fp4_lattice_controller_4x3.v"
       - "von_neumann/rtl/tb_matrixflow_fp4_lattice_controller_2x2.v"
@@ -122,6 +128,10 @@ jobs:
         run: |
           python experiments/von_neumann/verify_matrixflow_fp4_lattice_controller_4x3.py
 
+      - name: Verify streamed activation and weight input on 4x3 fabric
+        run: |
+          python experiments/von_neumann/verify_matrixflow_fp4_lattice_stream_4x3.py
+
       - name: Synthesize and structurally check tile, mesh and FP4 dot unit
         run: |
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_lattice_tile_4b.v; hierarchy -check -top matrixflow_lattice_tile_4b; proc; opt; check; synth -top matrixflow_lattice_tile_4b; check; stat"
@@ -132,3 +142,4 @@ jobs:
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_fp4_lattice_array.v; chparam -set GRID_W 4 -set GRID_H 4 matrixflow_fp4_lattice_array; hierarchy -check -top matrixflow_fp4_lattice_array; proc; opt; check; synth -top matrixflow_fp4_lattice_array; check; stat"
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_fp4_lattice_array.v von_neumann/rtl/matrixflow_fp4_array_2x2.v von_neumann/rtl/matrixflow_lattice_mesh_4b.v von_neumann/rtl/matrixflow_fp4_lattice_controller.v von_neumann/rtl/matrixflow_fp4_lattice_controller_2x2.v; hierarchy -check -top matrixflow_fp4_lattice_controller_2x2; proc; opt; check; synth -top matrixflow_fp4_lattice_controller_2x2; check; stat"
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_fp4_lattice_array.v von_neumann/rtl/matrixflow_lattice_mesh_4b.v von_neumann/rtl/matrixflow_fp4_lattice_controller.v; chparam -set GRID_W 4 -set GRID_H 3 matrixflow_fp4_lattice_controller; hierarchy -check -top matrixflow_fp4_lattice_controller; proc; opt; check; synth -top matrixflow_fp4_lattice_controller; check; stat"
+          yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_fp4_lattice_array.v von_neumann/rtl/matrixflow_lattice_mesh_4b.v von_neumann/rtl/matrixflow_fp4_lattice_controller.v von_neumann/rtl/matrixflow_fp4_lattice_stream.v; chparam -set GRID_W 4 -set GRID_H 3 matrixflow_fp4_lattice_stream; hierarchy -check -top matrixflow_fp4_lattice_stream; proc; opt; check; synth -top matrixflow_fp4_lattice_stream; check; stat"
