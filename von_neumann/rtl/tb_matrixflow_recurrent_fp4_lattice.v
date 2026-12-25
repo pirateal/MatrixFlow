@@ -23,7 +23,7 @@ module tb_matrixflow_recurrent_fp4_lattice # (parameter integer LAYERS=1);
    repeat(3) @(negedge clk); reset=0;
    @(negedge clk); step_count=8; start=1;
    @(negedge clk); start=0;
-   wait(valid);
+   wait(valid); #1;
    if(done_mask!=={LAYERS*16{1'b1}}) $fatal(1,"completion mask incomplete");
    repeat(3) begin @(negedge clk); if(!valid||steps_completed!=0||active_bank!=0) $fatal(1,"state advanced under back-pressure"); end
    ready=1; wait(done); @(negedge clk);
