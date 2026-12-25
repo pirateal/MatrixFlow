@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 
 MAX_REQUEST_BYTES = 32 * 1024
 MAX_POLL_WAIT_SECONDS = 25
+COLUMN_COUNT = 256
 
 
 def compact_json(value: object) -> bytes:
