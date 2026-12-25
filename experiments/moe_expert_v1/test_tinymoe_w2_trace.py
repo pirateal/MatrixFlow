@@ -47,6 +47,24 @@ class TinyMoEW2TraceTests(unittest.TestCase):
         self.assertEqual(result["expert_ids"].tolist(), [0, 0, 1, 1])
         self.assertNotIn(2, result["expert_ids"].tolist())
 
+    def test_padded_dispatch_rows_are_checked_then_filtered(self):
+        indices = torch.tensor([[0, 1], [1, 0]])
+        weights = torch.tensor([[0.6, 0.4], [0.7, 0.3]])
+        prompts = torch.tensor([4, 4])
+        # Token 0 is valid; token 1 is a padded sequence position.
+        tokens = torch.tensor([10, -1])
+        captured = [
+            [torch.tensor([[1.0, 2.0], [3.0, 4.0]])],
+            [torch.tensor([[5.0, 6.0], [7.0, 8.0]])],
+        ]
+        result = align_expert_w2_capture(
+            indices, weights, prompts, tokens, captured, intermediate_size=2
+        )
+        self.assertEqual(result["expert_ids"].tolist(), [0, 1])
+        self.assertEqual(result["token_ids"].tolist(), [10, 10])
+        self.assertEqual(result["top_k_slots"].tolist(), [0, 1])
+        self.assertEqual(result["activations"].shape, (2, 2))
+
     def test_missing_or_extra_hook_rows_are_rejected(self):
         indices = torch.tensor([[0, 1], [1, 0]])
         weights = torch.full((2, 2), 0.5)
