@@ -42,6 +42,18 @@ Each runner has its own memory limit, filesystem/cache, network connection, NAT/
 - Pin a PyTorch version compatible with the Petals/Hivemind combination.
 - Verify the server CLI help and imports before downloading model weights.
 
+
+### Phase 1a — Public DHT connectivity probe (in progress)
+
+A two-runner matrix job was added in workflow run [51795625691](https://github.com/pirateal/MatrixFlow/actions/runs/51795625691). Both workers completed Python setup and CPU-only Petals installation, but the original DHT process step remained in progress beyond its intended 100-second bound. No peer-discovery success is claimed from that run.
+
+The workflow was revised in commit `0e77acb341c7e660e84c85bace8bbcfce28d2797` to separate:
+- DNS resolution for the two published Petals bootstrap hosts.
+- TCP connection attempts to their advertised ports.
+- A shorter DHT startup probe with a hard step timeout and captured output.
+
+This separates basic egress/bootstrap reachability from Petals DHT membership. A successful TCP connection is not proof of DHT membership, and DHT membership is not proof that worker-a can directly reach worker-b. The next acceptance test must explicitly verify worker-to-worker peer routing before model hosting is attempted.
+
 ### Phase 1 — One-runner server smoke test
 - Start with a tiny compatible causal language model or small converted test model.
 - Explicitly set --device cpu.
@@ -97,6 +109,7 @@ Compare every MatrixFlow transformation against unmodified Petals for output cor
 - [x] Petals server runtime installed on Python 3.10 in a validation run.
 - [x] Compatible CPU PyTorch/Hivemind server CLI import check: [run 51795192388](https://github.com/pirateal/MatrixFlow/actions/runs/51795192388).
 - [ ] One-runner CPU server startup.
+- [ ] Public bootstrap DNS/TCP and DHT probe (bounded diagnostic workflow committed; result pending).
 - [ ] Two-runner private swarm and peer discovery.
 - [ ] Two-runner distributed inference.
 - [ ] Four/eight-runner inference and benchmark.
