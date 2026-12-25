@@ -1,9 +1,12 @@
 """Synthetic tests for validation-driven TinyMoE w2 representation selection."""
+import tempfile
 import unittest
+from pathlib import Path
 
+import numpy as np
 import torch
 
-from select_w2_adaptive_representation import select_representation
+from select_w2_adaptive_representation import _load_splits, select_representation
 
 
 def _make_bank(seed=11, low_rank=True):
@@ -143,13 +146,25 @@ class AdaptiveW2SelectorTests(unittest.TestCase):
         )
 
     def test_rejects_overlapping_prompt_ranges_in_trace_splitter(self):
-        # The CLI loader is separately tested through its prompt-range checks;
-        # this selector-level test confirms candidate output is fully shaped.
-        result = _select(
-            self.bank, self.calibration, self.validation, self.final_test
-        )
-        self.assertIn("selection_used_final_test", result)
-        self.assertFalse(result["selection_used_final_test"])
+        with tempfile.TemporaryDirectory() as temp:
+            trace_path = Path(temp) / "trace.npz"
+            np.savez_compressed(
+                trace_path,
+                w2_activations=np.ones((3, 4), dtype=np.float32),
+                w2_expert_ids=np.array([0, 1, 0], dtype=np.int64),
+                w2_token_ids=np.array([0, 1, 2], dtype=np.int64),
+                w2_prompt_ids=np.array([0, 1, 2], dtype=np.int64),
+                w2_routing_weights=np.ones(3, dtype=np.float32),
+            )
+            with self.assertRaisesRegex(ValueError, "prompt ranges overlap"):
+                _load_splits(
+                    str(trace_path),
+                    {
+                        "calibration": (0, 2),
+                        "validation": (1, 3),
+                        "final_test": (3, 4),
+                    },
+                )
 
 
 if __name__ == "__main__":
