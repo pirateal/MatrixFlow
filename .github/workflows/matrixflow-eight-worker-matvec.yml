@@ -1,0 +1,161 @@
+name: MatrixFlow Eight-Worker Distributed MatVec
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-eight-worker-matvec.yml"
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  rendezvous:
+    name: Create temporary result mailbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      issue_number: \${{ steps.mailbox.outputs.issue_number }}
+    steps:
+      - name: Create mailbox
+        id: mailbox
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          result=$(gh api "repos/$GITHUB_REPOSITORY/issues" -f title="MF-MATVEC-$GITHUB_RUN_ID" -f body="Temporary mailbox for the MatrixFlow eight-worker distributed matrix-vector test.")
+          issue_number=$(printf '%s' "$result" | jq -r '.number')
+          echo "issue_number=$issue_number" >> "$GITHUB_OUTPUT"
+          echo "MAILBOX_ISSUE=$issue_number"
+
+  workers:
+    name: Matrix partition worker \${{ matrix.worker }}
+    needs: rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - name: Compute 8 rows and send partial result
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: \${{ needs.rendezvous.outputs.issue_number }}
+          WORKER: \${{ matrix.worker }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=$(python3 - <<'PY'
+          import json, os, platform, socket
+          worker = int(os.environ["WORKER"])
+          start, stop = worker * 8, (worker + 1) * 8
+          x = [(j % 7) - 3 for j in range(64)]
+          y = []
+          for i in range(start, stop):
+              total = 0
+              for j in range(64):
+                  a = ((i * 17 + j * 13) % 19) - 9
+                  total += a * x[j]
+              y.append(total)
+          print(json.dumps({
+              "worker": worker, "start_row": start, "end_row": stop,
+              "partial_y": y, "rows": stop-start, "columns": 64,
+              "host": socket.gethostname(), "cpu": platform.processor()
+          }, separators=(",", ":")))
+          PY
+          )
+          marker="MF_MATVEC_RUN_\${GITHUB_RUN_ID}_WORKER_\${WORKER}"
+          body="$marker $result"
+          payload=$(jq -n --arg body "$body" '{body:$body}')
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
+          curl --fail --silent --show-error -X POST "$api" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            -H "Content-Type: application/json" -d "$payload" >/dev/null
+          echo "WORKER=$WORKER ROWS=$((stop-start))"
+          echo "PARTIAL_RESULT=$result"
+          echo "WORKER_\${WORKER}_COMPUTE_AND_SEND=PASS"
+
+  verify:
+    name: Coordinator gathers and verifies all eight partitions
+    needs: [rendezvous, workers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Gather results and compare with serial reference
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: \${{ needs.rendezvous.outputs.issue_number }}
+          RUN_ID: \${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
+          comments=$(curl --fail --silent --show-error "$api?per_page=100" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json")
+          export COMMENTS_JSON="$comments"
+          python3 - <<'PY'
+          import json, os
+          run_id = os.environ["RUN_ID"]
+          comments = json.loads(os.environ["COMMENTS_JSON"])
+          found = {}
+          prefix = f"MF_MATVEC_RUN_{run_id}_WORKER_"
+          for c in comments:
+              body = c.get("body", "")
+              if not body.startswith(prefix):
+                  continue
+              try:
+                  payload = json.loads(body.split(" ", 1)[1])
+                  found[int(payload["worker"])] = payload
+              except (ValueError, KeyError, IndexError, json.JSONDecodeError):
+                  raise SystemExit("Malformed worker result comment")
+          missing = sorted(set(range(8)) - set(found))
+          if missing:
+              raise SystemExit(f"Missing worker results: {missing}")
+          distributed = []
+          for worker in range(8):
+              p = found[worker]
+              expected_start, expected_end = worker * 8, (worker + 1) * 8
+              if (p["start_row"], p["end_row"]) != (expected_start, expected_end):
+                  raise SystemExit(f"Worker {worker} returned wrong row range")
+              if len(p["partial_y"]) != 8:
+                  raise SystemExit(f"Worker {worker} returned wrong result length")
+              distributed.extend(p["partial_y"])
+          x = [(j % 7) - 3 for j in range(64)]
+          serial = []
+          for i in range(64):
+              serial.append(sum((((i * 17 + j * 13) % 19) - 9) * x[j] for j in range(64)))
+          mismatches = [(i, a, b) for i, (a, b) in enumerate(zip(distributed, serial)) if a != b]
+          if mismatches:
+              raise SystemExit(f"Numerical mismatch: {mismatches[:5]}")
+          print("WORKERS_RECEIVED=8")
+          print("MATRIX_SHAPE=64x64")
+          print("PARTITION=8 workers x 8 rows")
+          print("OUTPUT_ELEMENTS=64")
+          print("DISTRIBUTED_EQUALS_SERIAL=YES")
+          print("MATRIXFLOW_DISTRIBUTED_MATVEC=PASS")
+          print("RESULT_CHECKSUM=sum(y)=%d" % sum(distributed))
+          PY
+
+  cleanup:
+    name: Close temporary result mailbox
+    if: always()
+    needs: [rendezvous, workers, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Close mailbox
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: \${{ needs.rendezvous.outputs.issue_number }}
+        run: |
+          if [ -n "\${ISSUE_NUMBER:-}" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" -f state=closed >/dev/null
+            echo "Closed temporary mailbox issue #$ISSUE_NUMBER"
+          fi
