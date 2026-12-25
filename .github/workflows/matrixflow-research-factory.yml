@@ -443,15 +443,15 @@ jobs:
             rank_in: 32
             residual_density: 0.05
           - projection: gate_proj
-            rank_out: 64
+            rank_out: 16
             rank_in: 32
             residual_density: 0.0
           - projection: gate_proj
-            rank_out: 64
+            rank_out: 16
             rank_in: 32
             residual_density: 0.01
           - projection: gate_proj
-            rank_out: 64
+            rank_out: 16
             rank_in: 32
             residual_density: 0.05
           - projection: up_proj
@@ -491,15 +491,15 @@ jobs:
             rank_in: 32
             residual_density: 0.05
           - projection: up_proj
-            rank_out: 64
+            rank_out: 16
             rank_in: 32
             residual_density: 0.0
           - projection: up_proj
-            rank_out: 64
+            rank_out: 16
             rank_in: 32
             residual_density: 0.01
           - projection: up_proj
-            rank_out: 64
+            rank_out: 16
             rank_in: 32
             residual_density: 0.05
           - projection: down_proj
@@ -539,15 +539,15 @@ jobs:
             rank_in: 32
             residual_density: 0.05
           - projection: down_proj
-            rank_out: 64
+            rank_out: 16
             rank_in: 32
             residual_density: 0.0
           - projection: down_proj
-            rank_out: 64
+            rank_out: 16
             rank_in: 32
             residual_density: 0.01
           - projection: down_proj
-            rank_out: 64
+            rank_out: 16
             rank_in: 32
             residual_density: 0.05
     steps:

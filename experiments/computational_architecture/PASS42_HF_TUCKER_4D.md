@@ -14,7 +14,7 @@ For input X[b,i,d], inference contracts:
 
 The residual charges four coordinate indices, four bits per value, and its scale to storage. Factor creation and residual extraction are reported separately from steady-state application.
 
-The initial imported-weight sweep tests SmolLM2-135M layer-15 gate/up/down matrices; rank pairs (16,16), (32,16), (32,32), (64,32); and residual densities 0%, 1%, 5%. All 36 unique cases must complete. Each projection must meet <=1% output relative error, >=1.0x coordinate-inclusive storage ratio, and >=1.0x measured apply speedup. Otherwise the acceptance report selects dense fallback. No candidate is deployed automatically.
+The initial imported-weight sweep tests SmolLM2-135M layer-15 gate/up/down matrices; rank pairs (16,16), (32,16), (16,32), (32,32); and residual densities 0%, 1%, 5%. All 36 unique cases must complete. Each projection must meet <=1% output relative error, >=1.0x coordinate-inclusive storage ratio, and >=1.0x measured apply speedup. Otherwise the acceptance report selects dense fallback. No candidate is deployed automatically.
 
 Run the test with:
 

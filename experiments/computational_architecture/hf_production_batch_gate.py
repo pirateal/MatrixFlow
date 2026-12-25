@@ -178,8 +178,13 @@ def main() -> None:
         if selected is None:
             summary.append(f"- **{projection}:** no configuration passed; retain dense fallback")
         else:
+            rank_label = (
+                f"outer ranks {selected['rank_out']}/{selected['rank_in']}"
+                if selected.get("rank_out") is not None
+                else f"rank {selected.get('rank')}"
+            )
             summary.append(
-                f"- **{projection}:** rank {selected['rank']}, residual {selected['residual_density']:.1%}, "
+                f"- **{projection}:** {rank_label}, residual {selected['residual_density']:.1%}, "
                 f"output error {selected['output_relative_error']:.4%}, "
                 f"storage {selected['storage_ratio']:.2f}x, apply {selected['apply_speedup']:.2f}x"
             )
