@@ -33,10 +33,14 @@ jobs:
             experiments/multidim_fabric/rtl/matrixflow_hierarchy_comparator_bank.v \
             experiments/multidim_fabric/rtl/tb_matrixflow_hierarchy_comparator_bank.v
           vvp /tmp/mf-hierarchy-bank.vvp
-      - name: Synthesize hierarchy comparator
+      - name: Synthesize hierarchy comparator scaling
         run: |
-          yosys -Q -p "read_verilog experiments/multidim_fabric/rtl/matrixflow_hierarchy_comparator_bank.v; hierarchy -top matrixflow_hierarchy_comparator_bank; proc; opt; check; synth -top matrixflow_hierarchy_comparator_bank; check; stat" > /tmp/mf-hierarchy-bank-yosys.log
-          tail -n 35 /tmp/mf-hierarchy-bank-yosys.log
+          : > /tmp/mf-hierarchy-bank-yosys.log
+          for candidates in 4 8 16 32; do
+            echo "=== CANDIDATES=$candidates ===" | tee -a /tmp/mf-hierarchy-bank-yosys.log
+            yosys -Q -p "read_verilog experiments/multidim_fabric/rtl/matrixflow_hierarchy_comparator_bank.v; chparam -set CANDIDATES $candidates matrixflow_hierarchy_comparator_bank; hierarchy -top matrixflow_hierarchy_comparator_bank; proc; opt; check; synth -top matrixflow_hierarchy_comparator_bank; check; stat" >> /tmp/mf-hierarchy-bank-yosys.log
+          done
+          grep -E "CANDIDATES=|=== matrixflow_hierarchy_comparator_bank ===|Number of cells:|Found and reported" /tmp/mf-hierarchy-bank-yosys.log
       - name: Run deterministic CPU tests
         run: python -m unittest discover -s experiments/multidim_fabric -p "test_*.py" -v
       - name: Run demonstration
