@@ -5,11 +5,7 @@ on:
     branches:
       - mf-npu-w2-activation-trace-v1
     paths:
-      - "experiments/moe_expert_v1/tinymoe_w2_trace.py"
-      - "experiments/moe_expert_v1/test_tinymoe_w2_trace.py"
-      - "experiments/moe_expert_v1/capture_tinymoe_router_trace.py"
-      - "experiments/moe_expert_v1/analyze_w2_activation_residual.py"
-      - "experiments/moe_expert_v1/test_w2_activation_residual.py"
+      - "experiments/moe_expert_v1/**"
       - ".github/workflows/matrixflow-moe-w2-trace-v1.yml"
   workflow_dispatch:
     inputs:
