@@ -306,7 +306,11 @@ jobs:
               )
               ;;
             alu-select)
-              sources=(von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v)
+              sources=(
+                von_neumann/rtl/cla4_cell.v
+                von_neumann/rtl/brent_kung_prefix_adder.v
+                von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v
+              )
               ;;
             bus-controller)
               sources=(
