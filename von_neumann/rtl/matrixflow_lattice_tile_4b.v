@@ -52,7 +52,8 @@ module matrixflow_lattice_tile_4b (
     reg       have_notify;
     reg [2:0] selected_notify_node;
 
-    integer scan_index;
+    integer work_scan_index;
+    integer notify_scan_index;
     integer mix_index;
     integer reset_index;
 
@@ -112,10 +113,10 @@ module matrixflow_lattice_tile_4b (
     always @* begin
         have_work = 1'b0;
         work_node = 3'd0;
-        for (scan_index = 0; scan_index < 5; scan_index = scan_index + 1) begin
-            if (!have_work && work_pending[scan_index]) begin
+        for (work_scan_index = 0; work_scan_index < 5; work_scan_index = work_scan_index + 1) begin
+            if (!have_work && work_pending[work_scan_index]) begin
                 have_work = 1'b1;
-                work_node = scan_index[2:0];
+                work_node = work_scan_index[2:0];
             end
         end
 
@@ -144,10 +145,10 @@ module matrixflow_lattice_tile_4b (
             selected_notify_node = out_lock_node;
             have_notify = notify_pending[out_lock_node];
         end else begin
-            for (scan_index = 0; scan_index < 5; scan_index = scan_index + 1) begin
-                if (!have_notify && notify_pending[scan_index]) begin
+            for (notify_scan_index = 0; notify_scan_index < 5; notify_scan_index = notify_scan_index + 1) begin
+                if (!have_notify && notify_pending[notify_scan_index]) begin
                     have_notify = 1'b1;
-                    selected_notify_node = scan_index[2:0];
+                    selected_notify_node = notify_scan_index[2:0];
                 end
             end
         end
