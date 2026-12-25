@@ -153,7 +153,7 @@ jobs:
       - name: Compile Pass64
         shell: cmd
         run: |
-          cl /nologo /O2 /std:c++17 /EHsc experiments\computational_architecture\fp4_weighted_4d_residue_modes.cpp /Fe:pass64.exe
+          cl /nologo /O2 /std:c++17 /EHsc fp4_weighted_4d_residue_modes.cpp /Fe:pass64.exe
           if errorlevel 1 exit /b 1
       - name: Verify exactness
         shell: cmd
