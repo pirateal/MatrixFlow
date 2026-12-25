@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           : > pass64_linux.jsonl
           for side in 8 12 16 20 22 24; do
-            ./pass64 --tiles "$side" --iterations 4 --repeats 7 | tee -a pass64_linux.jsonl
+            ./pass64 --tiles "$side" --iterations 4 --repeats 15 | tee -a pass64_linux.jsonl
           done
       - uses: actions/upload-artifact@v4
         with:
@@ -79,7 +79,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           Remove-Item pass64_windows.jsonl -ErrorAction SilentlyContinue
           foreach ($side in @(8,12,16,20,22,24)) {
-            .\\pass64.exe --tiles $side --iterations 4 --repeats 7 | Tee-Object -FilePath pass64_windows.jsonl -Append
+            .\\pass64.exe --tiles $side --iterations 4 --repeats 15 | Tee-Object -FilePath pass64_windows.jsonl -Append
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - uses: actions/upload-artifact@v4
