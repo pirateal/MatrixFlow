@@ -5,18 +5,22 @@ from pathlib import Path
 from full_cpu_mapping_report import collect, pareto, read_measurement
 
 
-SAMPLE = """
-Chip area for module '\\von_neumann_cpu16': 35308.042000
+AREA_SAMPLE = """
+Chip area for module cpu: 35308.042000
+"""
+TIMING_SAMPLE = """
 ABC: WireLoad = "none"  Gates = 100  Cap = 3.3 ff  Area = 123.0  Delay = 996.19 ps
 """
 
 
 class FullCpuMappingReportTests(unittest.TestCase):
-    def test_reads_area_and_constrained_delay(self):
+    def test_reads_area_only_and_timing_only_logs(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "map.log"
-            path.write_text(SAMPLE, encoding="utf-8")
-            self.assertEqual(read_measurement(path), (35308.042, 996.19))
+            path.write_text(AREA_SAMPLE, encoding="utf-8")
+            self.assertEqual(read_measurement(path), (35308.042, None))
+            path.write_text(TIMING_SAMPLE, encoding="utf-8")
+            self.assertEqual(read_measurement(path), (None, 996.19))
 
     def test_collects_all_six_configs_and_requires_exact_repeats(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -25,15 +29,15 @@ class FullCpuMappingReportTests(unittest.TestCase):
                 for fusion in range(2):
                     for repeat in (1, 2):
                         (root / f"full_cpu_rf_{rf}_fusion_{fusion}_area_{repeat}.log").write_text(
-                            SAMPLE, encoding="utf-8"
+                            AREA_SAMPLE, encoding="utf-8"
                         )
                         (root / f"full_cpu_rf_{rf}_fusion_{fusion}_timing_{repeat}.log").write_text(
-                            SAMPLE, encoding="utf-8"
+                            TIMING_SAMPLE, encoding="utf-8"
                         )
             rows = collect(root)
             self.assertEqual(len(rows), 6)
             (root / "full_cpu_rf_2_fusion_1_timing_2.log").write_text(
-                SAMPLE.replace("996.19", "997.19"), encoding="utf-8"
+                TIMING_SAMPLE.replace("996.19", "997.19"), encoding="utf-8"
             )
             with self.assertRaises(ValueError):
                 collect(root)
