@@ -44,7 +44,7 @@ def combine_plane(a: PackedFP4Cube, b: PackedFP4Cube, plane: int,
 def plane_result_bit(result: bytearray, index: int) -> int:
     if not 0 <= index < CELL_COUNT:
         raise IndexError(index)
-    return (result[index >> 2] >> ((index & 3) * 2)) & 1
+    return (result[index >> 3] >> (index & 7)) & 1
 
 
 def projection_collision_count():
