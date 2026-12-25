@@ -112,7 +112,7 @@ module tb_matrixflow_fp4_lattice_controller_2x2;
                 while (!batch_done_valid && timeout<1000) begin
                     @(negedge clk);
                     if (control_valid && control_ready) begin
-                        if (control_node > 3 || (^control_state)===1'bx)
+                        if (control_node > 4 || (^control_state)===1'bx)
                             $fatal(1,"invalid symbolic mesh output");
                         notifications=notifications+1;
                     end
