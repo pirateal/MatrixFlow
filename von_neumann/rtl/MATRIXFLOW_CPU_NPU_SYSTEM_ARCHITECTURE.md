@@ -1,0 +1,157 @@
+# MatrixFlow CPU/NPU System Architecture
+
+**Status:** compositional engineering prototype; CPU and NPU are not yet a single integrated SoC.
+
+This document records the implemented blocks, their real interfaces, the integration boundary, and the remaining sign-off gates. It deliberately separates verified RTL behavior from target-hardware claims.
+
+## 1. System intent
+
+MatrixFlow combines a deterministic stored-program CPU with a data-parallel FP4 processing fabric and a multidimensional symbolic control mesh.
+
+The intended system is:
+
+```text
+                 CPU software / runtime
+                          |
+                  CPU command + status
+                          |
+       +------------------+-------------------+
+       |                                      |
++------v-------+                       +------v-------+
+| 16-bit CPU   |                       | NPU control  |
+| fetch/execute|                       | + scheduler  |
++------+-------+                       +------+-------+
+       |                                      |
+       |                         +------------v-----------+
+       |                         | activation/weight load |
+       |                         | 64-bit read interface  |
+       |                         +------------+-----------+
+       |                                      |
+       |                         +------------v-----------+
+       |                         | FP4 vector staging     |
+       |                         | one vector pair per PE |
+       |                         +------------+-----------+
+       |                                      |
+       |                 +--------------------v------------------+
+       |                 | rectangular FP4 processing array     |
+       |                 | 16-lane E2M1 dot product per PE       |
+       |                 +--------------------+------------------+
+       |                                      |
+       |                         +------------v-----------+
+       |                         | numerical result path  |
+       |                         +------------------------+
+       |
+       |                         +------------------------+
+       +------------------------>| symbolic lattice mesh  |
+                                 | nonlinear event/control |
+                                 +------------------------+
+```
+
+The diagram expresses the target composition, not a claim that a combined CPU/NPU chip-level top module already exists.
+
+## 2. CPU subsystem
+
+The CPU branch is maintained separately on `mf-von-neumann-architecture`.
+
+Implemented CPU characteristics:
+- 16-bit stored-program instruction and data words.
+- Single-issue fetch/execute controller.
+- Eight 16-bit architectural registers.
+- 256 × 16-bit unified memory in the current standalone top level.
+- One physical memory request path shared by instruction fetch and data access.
+- Ready/valid request behavior, with tests for stalled requests, reset abort/recovery, stack bounds, CALL/RET, loads/stores, and fetch fusion.
+- Configurable register-file and ALU structural layouts for controlled comparison.
+
+The current CPU top level instantiates its shared memory internally. Its memory address is 8 bits and its data path is 16 bits. The CPU does not yet expose a general external memory port or an NPU command/status interface.
+
+## 3. NPU numerical datapath
+
+The NPU numerical path currently consists of:
+
+1. **E2M1 FP4 format.** Four-bit finite floating-point encoding with one sign bit, two exponent bits, one fraction bit and exponent bias 1. All 16 encodings are finite.
+2. **16-lane dot unit.** Exact integer products are accumulated before one final FP4 rounding step. The unit exports the integer accumulator and overflow/inexact/underflow flags.
+3. **Rectangular PE array.** Independent dot-product PEs with per-PE result valid/ready handshakes.
+4. **Batch controller.** Launches a complete rectangular batch, tracks completion dispatch, and waits for numerical results and control-mesh work to drain.
+5. **Stream adapter.** Stages one activation/weight vector pair per PE and launches when the whole configured batch is present.
+6. **Memory front end.** Loads those vectors through an explicit read request/response interface.
+
+The current integration tests cover 2×2 and 4×3 configurations. The v1 lattice/controller/memory interfaces limit the fine mesh to at most 15 PEs plus one parent node. A 4×3 fabric therefore contains 12 numerical PEs and one symbolic parent node.
+
+## 4. Symbolic lattice/control path
+
+The symbolic mesh is a separate control plane. Its four-bit node state is a bit-set/control value; it is not the FP4 floating-point representation.
+
+PE completion is translated into a symbolic token containing the completion marker and arithmetic status flags. A PE's numeric result remains on the numerical output path. The mesh handles propagation, neighbour interaction, coarse/fine feedback and notifications with back-pressure.
+
+This separation is intentional: numerical values are not silently reinterpreted as symbolic lattice state.
+
+## 5. Memory front-end contract (v1)
+
+The new `matrixflow_fp4_lattice_memory` module uses a simple, CPU-testable protocol:
+
+- 32-bit **byte** addresses.
+- One 64-bit read response per request.
+- At most one read outstanding.
+- An activation region and a weight region, each contiguous by PE.
+- One 16-lane vector occupies 8 bytes.
+- For PE index `p`, addresses are `activation_base + 8*p` and `weight_base + 8*p`.
+- Request valid/address remain stable until request ready.
+- Response valid/data/error are accepted only in the matching response-wait state.
+- On a memory error, the operation reports an error and flushes the partially staged fabric before a subsequent job can begin.
+- Successful completion is reported only after the compute fabric drains.
+
+This is a portable handshake contract, not a DMA engine. Version 1 does not provide bursts, multiple outstanding reads, cache coherency, address translation, interrupts, or a system-wide memory arbiter.
+
+## 6. CPU-to-NPU integration boundary
+
+The CPU and NPU prototypes are not yet connected. In particular:
+
+- CPU memory is 256 × 16 bits with an 8-bit word address.
+- The NPU loader currently expects 32-bit byte addresses and 64-bit read data.
+- The CPU top level owns its memory internally.
+- There is no NPU MMIO register bank, doorbell, interrupt, shared-memory arbiter, or 16-to-64-bit bridge in the current branch.
+
+The next integration layer must choose and verify one of these topologies:
+
+### A. Shared-memory SoC
+
+Refactor the CPU top level to expose its memory request channel, add a second NPU memory client, and arbitrate fetch, CPU data and NPU DMA requests. Add a bridge that assembles four 16-bit memory words into one 64-bit NPU vector, with a documented byte/word ordering and alignment rule.
+
+### B. Separate NPU memory with explicit host loading
+
+Keep the CPU's internal memory intact initially. Add a host-visible command and status block plus a deterministic loader path into NPU-local SRAM/BRAM. This is easier to validate as a first combined top level, but requires an explicit host transport.
+
+The first implementation should favor deterministic handshakes and data-integrity tests over speculative throughput optimization.
+
+## 7. Required CPU/NPU sign-off gates
+
+The complete architecture is not sign-off complete until all of these are done:
+
+1. **Memory front-end CI:** compile, simulate the RAM protocol, verify errors/retry and synthesize the wrapper.
+2. **Memory bridge:** implement and test 16-bit CPU-memory to 64-bit NPU-vector transfer, including address alignment and endianness.
+3. **Command/status interface:** define start, dimensions, activation base, weight base, busy, done and error semantics.
+4. **Top-level SoC:** connect the CPU, memory subsystem, NPU loader, FP4 array and symbolic mesh without bypassing ready/valid contracts.
+5. **Contention and abort tests:** test CPU fetch/data and NPU memory traffic concurrently; verify fairness, no duplicate writes, no dropped responses, reset during every protocol phase, and recovery after faults.
+6. **Numerical acceptance:** compare real model-layer workloads against an independent reference, including accumulation precision and conversion boundaries.
+7. **Scaling:** test larger PE counts, partial batches, tiling, and weight/activation reuse.
+8. **Implementation evidence:** run target FPGA synthesis/place-and-route or ASIC library mapping/timing/power analysis. Generic Yosys cell counts alone are not PPA.
+9. **Hardware validation:** demonstrate the design on a specified FPGA or silicon platform before claiming real hardware speed, energy, or throughput.
+
+## 8. Clocking and physical interpretation
+
+All RTL described here is synchronous and clocked. The lattice topology is a structural computation/control organization, but the present RTL is not a physical clockless implementation. Any asynchronous or event-driven circuit version requires a separate handshake, timing and metastability design, plus independent verification.
+
+No performance, power, density or energy advantage is claimed from the current generic synthesis data. Those claims require measured comparisons on the same target, constraints and workload.
+
+## 9. Current implementation map
+
+| Block | Current implementation | State |
+|---|---|---|
+| 16-bit CPU | `von_neumann_cpu16`, CPU bus controller, shared 256×16 RAM | Independently validated on CPU branch |
+| Symbolic tile/mesh | Four-bit tile and rectangular mesh RTL | Validated on CPU-only CI |
+| FP4 arithmetic | E2M1 16-lane dot unit | RTL/Python differential validation passed |
+| FP4 array | Parameterized rectangular array | 2×2 and 4×4 tests passed |
+| FP4/lattice controller | Batch controller, PE event dispatch, result/control separation | 2×2 and 4×3 tests passed |
+| Stream adapter | Per-PE activation/weight staging | 4×3 test committed; CI currently pending |
+| Memory front end | 64-bit read protocol, error flush/retry | Added with testbench; CI validation pending |
+| CPU/NPU SoC | Shared memory/bridge/command block/top-level | Not yet implemented |
