@@ -222,3 +222,25 @@ Networking interpretation:
 - Petals/Hivemind's libp2p relay mechanism is the appropriate NAT traversal route to test first.
 - The DHT handshake proves shared discovery/storage only. After it passes, the next step is an actual libp2p peer connection or a tiny activation payload, then a one-block Petals server, then BLOOM inference.
 - Do not treat the earlier two-worker BLOOM job as successful: its server jobs were still running without confirmed block announcements, and its client had not generated tokens.
+
+
+## Isolated two-worker BLOOM benchmark — 26 December 2026
+
+The DHT identity handshake passed on both workers in [run 51797650529](https://github.com/pirateal/MatrixFlow/actions/runs/51797650529). That is a discovery/storage handshake, not proof of model activation transport. At the last inspection, the BLOOM worker and inference jobs were still active; no generated-token result or tokens/sec figure was available, so this run is not counted as distributed inference success.
+
+The next benchmark iteration is committed as `85f8b42bc9a74f51c32de41fd034a49c35efe7e0`. Its workflow run is [51798493586](https://github.com/pirateal/MatrixFlow/actions/runs/51798493586).
+
+Changes in this iteration:
+
+- Model workers now use only bootstrap1, the bootstrap endpoint that passed the earlier TCP reachability test. The intermittently unreachable bootstrap2 endpoint is removed from the model-server command.
+- Both workers and the client use the same run-specific DHT prefix (`matrixflow-bloom560m-<run_id>`). This isolates this experiment from unrelated public BLOOM servers and prevents a false-positive connection to somebody else's model blocks.
+- Each worker publishes a `public_name` (`worker-a` or `worker-b`) and still serves disjoint ranges: 0–11 and 12–23.
+- The client explicitly checks that all 24 transformer blocks are ONLINE and that both named workers are present before generation begins.
+- It performs a two-token warm-up, then a 16-token generation measurement and prints `END_TO_END_TOKENS_PER_SECOND`, generation duration, generated text, unique remote peers, and each worker's block range.
+- The throughput number includes prompt prefill and network/remote-layer transport. It is an end-to-end single-request figure, not isolated kernel throughput.
+- The eight-runner discovery matrix and DHT-only handshake are retained for manual dispatch; push-triggered iterations focus on validation plus the two-worker model trial to avoid repeatedly consuming extra runners.
+- A workflow concurrency group prevents future pushes from stacking this validation workflow on top of itself.
+
+Acceptance criteria: the client must show 24/24 ONLINE blocks across worker-a and worker-b, generate non-empty output, and report a measured tokens/sec value. A successful Python install, DHT join, server process start, or DHT record exchange alone is not accepted as model inference.
+
+No token-speed result is recorded until the benchmark run completes successfully.
