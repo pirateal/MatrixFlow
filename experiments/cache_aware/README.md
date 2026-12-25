@@ -28,3 +28,29 @@ The runner's CPU/cache topology is recorded on every run because GitHub-hosted r
 - Sweep tiles around measured L1/L2 boundaries.
 - Add 1/2/4-thread scaling only after single-thread results are stable.
 - Add a MatrixFlow lattice traversal with identical mathematical work and explicit bytes-read/bytes-written accounting.
+
+
+## First GitHub CPU result
+
+Run [#51788950191](https://github.com/pirateal/MatrixFlow/actions/runs/51788950191) completed successfully on a four-vCPU Intel Xeon Platinum 8573C guest. The reported cache topology was 96 KiB L1 data, 64 KiB L1 instruction, 4 MiB L2, and 260 MiB shared L3 (guest-visible).
+
+All nine INT8 matrix multiplication cases matched exactly. In this first run, the blocked i-k-j traversal measured approximately:
+
+| Matrix | Tile 8 | Tile 16 | Tile 32 |
+|---|---:|---:|---:|
+| 64×64 | 2.22× | 4.81× | 8.91× |
+| 128×128 | 2.33× | 5.10× | 9.43× |
+| 256×256 | 2.30× | 4.88× | 8.99× |
+
+These are single-run microbenchmark results, not universal speedup claims. The improvement combines better locality and a more favorable loop order; it is not attributable to cache capacity alone. The 32×32 tile was best among the tested sizes.
+
+All three FP4 matrix-vector correctness checks also passed. However, the initial timing indicates a substantial cost for scalar nibble extraction compared with the compiler-vectorized INT8 path. The smallest reference timings round to 0.000 ms, so the printed FP4 speedup ratios are not reliable precision measurements. Treat this as evidence that packing saves storage, not evidence that the current scalar decoder accelerates compute.
+
+## Engineering decision
+
+The next FP4 test should decode a small packed tile into an L1-sized scratch buffer once, then reuse that decoded tile for multiple operations. Compare:
+- direct scalar nibble reads;
+- decode-once into a contiguous signed-byte tile;
+- a lookup-table-assisted decode path.
+
+Measure total bytes read/written, decode cost, and repeated-use count. The aim is to find the reuse threshold where the packed representation's lower memory traffic repays its decode overhead.
