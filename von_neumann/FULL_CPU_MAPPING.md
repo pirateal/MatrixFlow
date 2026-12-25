@@ -38,4 +38,4 @@ The full-CPU result is specific to ALU layout 4 and this Nangate45 mapping flow.
 
 The workflow maps all eight configurations twice, rejects any non-identical repeat, parses separate area and constrained-timing logs, writes CSV and Markdown Pareto reports, and uploads the `full-cpu-mapping-report` artifact.
 
-The eight-configuration mapping sweep passed in [GitHub Actions run #414](https://github.com/pirateal/MatrixFlow/actions/runs/51705369389). The integrated layout-3 plus fused-fetch CPU differential test is added separately and is pending its own CI run.
+The eight-configuration mapping sweep passed again, with exact repeat equality, in [GitHub Actions run #422](https://github.com/pirateal/MatrixFlow/actions/runs/51708903022); the same run also passed the integrated layout-3 plus fused-fetch CPU differential test. The integrated test compares cycle-by-cycle against the baseline for the non-fused configurations, then compares the fused CPU's architectural state at halt because fetch fusion intentionally changes intermediate cycle timing. The earlier mapping sweep is recorded in [run #414](https://github.com/pirateal/MatrixFlow/actions/runs/51705369389).
