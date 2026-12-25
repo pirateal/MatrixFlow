@@ -2,7 +2,6 @@
 """Tests for the optional native signed-INT8 MatrixFlow CPU kernel."""
 from __future__ import annotations
 
-import os
 import unittest
 
 from cluster_worker import compute_int8_matvec, load_native_matvec
@@ -40,7 +39,7 @@ class NativeMatVecTest(unittest.TestCase):
         self.assertEqual(backend, "native-c")
         self.assertEqual(actual, expected)
 
-    def test_extreme_int8_values_accumulate_without_int32_overflow(self):
+    def test_extreme_signed_int8_values_match_reference(self):
         rows, columns = 2, 1024
         matrix = [127 if index % 2 else -128 for index in range(rows * columns)]
         vector = [-128 if index % 3 else 127 for index in range(columns)]
