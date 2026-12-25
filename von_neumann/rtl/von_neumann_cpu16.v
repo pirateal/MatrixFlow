@@ -124,22 +124,30 @@ module von_neumann_cpu16 #(
         .debug_stack_fault(debug_stack_fault), .debug_fault(debug_fault)
     );
 
-    // Default backend: inferred 256x16 memory. Writes commit only when
-    // the delayed request is actually accepted, and never on a reset edge.
+    wire internal_memory_ready;
+    wire [15:0] internal_memory_read_data;
+
+    // Keep the original top-level memory instance name and hierarchy so
+    // existing simulation benches can inspect or load dut.memory.mem[].
+    // In external mode this inferred array is disabled and its outputs are
+    // not selected; synthesis can remove the unused backend.
+    von_neumann_shared_memory256x16 memory (
+        .clk(clk), .valid((USE_EXTERNAL_MEMORY == 0) ? mem_req_valid : 1'b0),
+        .access_kind(mem_req_access_kind), .write_enable(mem_req_write_enable),
+        .address(mem_req_address), .write_data(mem_req_write_data),
+        .read_data(internal_memory_read_data), .ready(internal_memory_ready)
+    );
+
     generate
-        if (USE_EXTERNAL_MEMORY == 0) begin : internal_memory_backend
-            von_neumann_shared_memory256x16 memory (
-                .clk(clk), .valid(mem_req_valid), .access_kind(mem_req_access_kind),
-                .write_enable(mem_req_write_enable), .address(mem_req_address),
-                .write_data(mem_req_write_data), .read_data(memory_backend_read_data),
-                .ready(memory_backend_ready)
-            );
-        end else begin : external_memory_backend
+        if (USE_EXTERNAL_MEMORY != 0) begin : external_memory_backend
             // External SRAM/BRAM/controller must honor valid/ready and keep
             // read_data valid for the acceptance edge. The CPU holds request
             // fields until mem_req_ready; reset withdraws mem_req_valid.
             assign memory_backend_ready = mem_req_ready;
             assign memory_backend_read_data = mem_rsp_read_data;
+        end else begin : internal_memory_backend_select
+            assign memory_backend_ready = internal_memory_ready;
+            assign memory_backend_read_data = internal_memory_read_data;
         end
     endgenerate
 endmodule
