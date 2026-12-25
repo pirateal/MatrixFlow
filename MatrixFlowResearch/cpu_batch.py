@@ -79,7 +79,7 @@ def run_fp4_logic_batch(batch_id: int, batch_size: int):
         if actual != expected:
             raise AssertionError(f"FP4 logic mismatch for pair ({x}, {y}): {actual} != {expected}")
         digest.update(bytes((x, y, *actual)))
-        checked += len(checks)
+        checked += 5
     return _base_report(
         "fp4_logic", batch_id, start, batch_size, input_pairs=batch_size,
         checked_operations=checked,
