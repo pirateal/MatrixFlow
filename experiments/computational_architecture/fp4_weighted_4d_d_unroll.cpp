@@ -63,7 +63,7 @@ static void update_unrolled55(const std::vector<P4>& current,
                     MF_PASS55_PROCESS_D(d);
                     if constexpr(UNROLL>=2) MF_PASS55_PROCESS_D(d+1);
                     if constexpr(UNROLL>=4) MF_PASS55_PROCESS_D(d+2);
-                    if constexpr(UNROLL>=8) MF_PASS55_PROCESS_D(d+3);
+                    if constexpr(UNROLL>=4) MF_PASS55_PROCESS_D(d+3);
                     if constexpr(UNROLL>=8) MF_PASS55_PROCESS_D(d+4);
                     if constexpr(UNROLL>=8) MF_PASS55_PROCESS_D(d+5);
                     if constexpr(UNROLL>=8) MF_PASS55_PROCESS_D(d+6);
