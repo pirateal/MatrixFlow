@@ -19,3 +19,27 @@ Install numpy and pytest, then run the test suite with python -m pytest MatrixFl
 - Three data shards plus one XOR parity shard use 4/3 physical overhead and recover one erased shard. This is conventional erasure coding, not yet holographic storage.
 - Correctness does not establish a speed or density advantage. Compare against byte arrays, NumPy arrays and ordinary files.
 - Software emulation does not establish optical holography, biological DNA storage, FPGA timing closure or physical hardware feasibility.
+
+
+## Parallel CPU batch campaign
+
+The `.github/workflows/matrixflow-cpu-batch-research.yml` workflow runs a deterministic batch campaign on GitHub-hosted CPU runners. It is manually dispatchable and scheduled every six hours. The campaign has four families, each split into four independent batches (16 jobs total, up to eight concurrent workers):
+
+- **lattice** — FP4 nibble round-trips across 2D through 6D shapes, with exactness and packed-byte accounting.
+- **fp4_logic** — disjoint portions of the complete 16×16 FP4 operand space, checking AND, OR, XOR, modulo-16 addition, and a nonlinear composition against independent scalar references.
+- **nonlinear_tensor** — two-stage nonlinear maps over 4D 4×4×4×4 tensors, checked against scalar reference points.
+- **feedback** — 4-bit nonlinear state-transition sweeps over all 16 initial states and 32 iterations per rule.
+
+Every worker writes a JSON evidence report. The aggregator requires all 16 expected batch IDs, checks every result is exact, and writes `cpu-batch-summary.json`. Artifacts are retained for inspection. The campaign reports CPU software-reference correctness and elapsed time; it does not claim a hardware speedup or prove that these transforms outperform conventional implementations.
+
+Run one batch locally with:
+
+```bash
+python -m MatrixFlowResearch.cpu_batch --family nonlinear_tensor --batch-id 0 --batch-size 64
+```
+
+Aggregate a complete campaign's downloaded JSON reports with:
+
+```bash
+python -m MatrixFlowResearch.batch_aggregate combined-batches
+```
