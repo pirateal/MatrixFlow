@@ -1,1 +1,1 @@
-"""MatrixFlow MatrixLTO package."""\n
+"""MatrixFlow MatrixLTO package."""
