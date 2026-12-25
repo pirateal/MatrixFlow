@@ -7,7 +7,10 @@ on:
     paths:
       - "experiments/von_neumann/matrixflow_neural_logic.py"
       - "experiments/von_neumann/test_matrixflow_neural_logic.py"
+      - "experiments/von_neumann/matrixflow_two_layer_neural_lattice.py"
+      - "experiments/von_neumann/test_matrixflow_two_layer_neural_lattice.py"
       - "experiments/von_neumann/matrixflow_fp4_dot16_reference.py"
+      - "von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v"
       - "von_neumann/rtl/matrixflow_neural_logic_recurrent_4x4.v"
       - "von_neumann/rtl/tb_matrixflow_neural_logic_recurrent_4x4.v"
       - ".github/workflows/matrixflow-neural-logic.yml"
@@ -15,7 +18,12 @@ on:
     paths:
       - "experiments/von_neumann/matrixflow_neural_logic.py"
       - "experiments/von_neumann/test_matrixflow_neural_logic.py"
+      - "experiments/von_neumann/matrixflow_two_layer_neural_lattice.py"
+      - "experiments/von_neumann/test_matrixflow_two_layer_neural_lattice.py"
       - "experiments/von_neumann/matrixflow_fp4_dot16_reference.py"
+      - "von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v"
+      - "von_neumann/rtl/matrixflow_neural_logic_recurrent_4x4.v"
+      - "von_neumann/rtl/tb_matrixflow_neural_logic_recurrent_4x4.v"
       - ".github/workflows/matrixflow-neural-logic.yml"
   workflow_dispatch:
 
@@ -35,12 +43,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Compile demonstrator
+      - name: Compile original demonstrator
         run: python -m py_compile experiments/von_neumann/matrixflow_neural_logic.py
-      - name: Run recurrent FP4 lattice tests
+      - name: Run original recurrent FP4 tests
         run: python -m unittest discover -s experiments/von_neumann -p 'test_matrixflow_neural_logic.py' -v
-      - name: Run eight-step demonstration
+      - name: Run original eight-step demonstration
         run: python experiments/von_neumann/matrixflow_neural_logic.py --steps 8
+      - name: Compile two-layer lattice
+        run: python -m py_compile experiments/von_neumann/matrixflow_two_layer_neural_lattice.py
+      - name: Run two-layer recurrent FP4 tests
+        run: python -m unittest discover -s experiments/von_neumann -p 'test_matrixflow_two_layer_neural_lattice.py' -v
+      - name: Run two-layer demonstration
+        run: python experiments/von_neumann/matrixflow_two_layer_neural_lattice.py --steps 8
       - name: Simulate 4x4 recurrent FP4 RTL and verify event-gated bank swaps
         run: |
           sudo apt-get update
