@@ -5,7 +5,7 @@
 
 #define MF_PASS55_PROCESS_D(D_EXPR) do { \
     const int d_value=(D_EXPR); \
-    const int tile=((a*side+b)*side+c)*side+d_value; \
+    const int tile=tile_row+d_value; \
     const int residue=(a*3+b*5+c*7+d_value*11)%15; \
     const int neighbours[8]={ \
         tile+(a==0?wrap_a:-stride_a), \
@@ -57,6 +57,7 @@ static void update_unrolled55(const std::vector<P4>& current,
     for(int a=0;a<side;++a) {
         for(int b=0;b<side;++b) {
             for(int c=0;c<side;++c) {
+                const int tile_row=((a*side+b)*side+c)*side;
                 int d=0;
                 // Compile-time expansion repeats the complete tile body directly.
                 for(;d+UNROLL<=side;d+=UNROLL) {
