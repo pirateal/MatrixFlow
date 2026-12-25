@@ -1,0 +1,172 @@
+name: MatrixFlow Nine-Node Control Plane
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-nine-node-control-plane.yml"
+      - "experiments/network_controller/**"
+
+permissions:
+  contents: read
+  issues: write
+  id-token: write
+
+concurrency:
+  group: matrixflow-nine-node-control-plane-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  rendezvous:
+    name: Create temporary rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      issue_number: ${{ steps.issue.outputs.number }}
+    steps:
+      - id: issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          result=$(gh api --method POST "repos/$GITHUB_REPOSITORY/issues" \
+            -f title="MatrixFlow nine-node control plane $GITHUB_RUN_ID" \
+            -f body="Temporary run-scoped rendezvous. Contains a short-lived HTTPS endpoint only; no credentials are posted.")
+          number=$(printf '%s' "$result" | jq -r .number)
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+  control:
+    name: CPU 9 — public control server
+    needs: rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install controller dependency
+        run: python -m pip install --disable-pip-version-check "PyJWT[crypto]==2.15.1"
+      - name: Configure nine authenticated identities
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os
+          workers=[f"worker-{i}" for i in range(8)]
+          users={"control":{"audience":"mfc-user-control","admin":True,"allow":workers}}
+          users.update({w:{"audience":"mfc-user-"+w,"allow":["control"]} for w in workers})
+          config={"oidc":{"repository":os.environ["GITHUB_REPOSITORY"],
+            "repository_id":os.environ["GITHUB_REPOSITORY_ID"],"ref":os.environ["GITHUB_REF"],
+            "workflow_ref":os.environ["GITHUB_WORKFLOW_REF"],"run_id":os.environ["GITHUB_RUN_ID"]},
+            "users":users,"limits":{"max_payload_bytes":262144,"max_queue_depth":16,"presence_ttl_seconds":120}}
+          with open("/tmp/mfc-users.json","w") as f: json.dump(config,f)
+          PY
+          python experiments/network_controller/controller.py --config /tmp/mfc-users.json --host 127.0.0.1 --port 8767 >/tmp/mfc-controller.log 2>&1 &
+          echo $! >/tmp/mfc-controller.pid
+          for n in $(seq 1 30); do curl -fsS http://127.0.0.1:8767/health >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8767/health
+          echo "MFC_CONTROL_SERVER=READY"
+      - name: Start public HTTPS tunnel
+        id: tunnel
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" -o /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8767 --output json >/tmp/cloudflared.log 2>&1 &
+          echo $! >/tmp/cloudflared.pid
+          URL=""
+          for n in $(seq 1 45); do
+            URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | tail -1 || true)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          test -n "$URL"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "MFC_CONTROL_PUBLIC_ENDPOINT=READY"
+      - name: Publish endpoint for eight workers
+        env:
+          MFC_URL: ${{ steps.tunnel.outputs.url }}
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="MFC_${GITHUB_RUN_ID}_CONTROL_URL=$MFC_URL" >/dev/null
+      - name: Obtain control identity and collect eight worker reports
+        env:
+          MFC_URL: ${{ steps.tunnel.outputs.url }}
+        run: |
+          set -euo pipefail
+          oidc=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-control" | jq -r .value)
+          echo "::add-mask::$oidc"
+          MFC_TOKEN="$oidc" python experiments/network_controller/cluster_control.py --url "$MFC_URL" --expected-workers 8 --timeout 360
+      - name: Stop control server and tunnel
+        if: always()
+        run: |
+          set +e
+          for f in /tmp/cloudflared.pid /tmp/mfc-controller.pid; do [ ! -f "$f" ] || kill "$(cat "$f")" 2>/dev/null; done
+
+  workers:
+    name: CPU ${{ matrix.worker }} — register and report hardware
+    needs: rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [worker-0, worker-1, worker-2, worker-3, worker-4, worker-5, worker-6, worker-7]
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+      MFC_USER_ID: ${{ matrix.worker }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Discover control endpoint
+        id: discover
+        run: |
+          set -euo pipefail
+          marker="MFC_${GITHUB_RUN_ID}_CONTROL_URL="
+          URL=""
+          for n in $(seq 1 120); do
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
+            URL=$(printf '%s' "$comments" | jq -r --arg marker "$marker" '[.[] | .body | select(contains($marker))] | last // ""' | sed -n "s/.*$marker//p" | tail -1)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          test -n "$URL"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+      - name: Verify public endpoint
+        env:
+          MFC_URL: ${{ steps.discover.outputs.url }}
+        run: |
+          set -euo pipefail
+          curl --ipv4 -fsS --connect-timeout 5 "$MFC_URL/health"
+          echo "MFC_CONTROL_ENDPOINT_REACHABLE=PASS"
+      - name: Obtain worker OIDC identity and register hardware
+        env:
+          MFC_URL: ${{ steps.discover.outputs.url }}
+        run: |
+          set -euo pipefail
+          oidc=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-$MFC_USER_ID" | jq -r .value)
+          echo "::add-mask::$oidc"
+          MFC_TOKEN="$oidc" python experiments/network_controller/cluster_agent.py --url "$MFC_URL"
+
+  cleanup:
+    name: Close rendezvous issue
+    if: always()
+    needs: [rendezvous, control, workers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Close temporary issue
+        if: ${{ needs.rendezvous.outputs.issue_number != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+        run: |
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" -f state=closed >/dev/null || true
