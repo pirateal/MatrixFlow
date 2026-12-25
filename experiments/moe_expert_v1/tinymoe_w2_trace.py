@@ -15,7 +15,7 @@ def align_expert_w2_capture(
     *,
     intermediate_size: int,
 ) -> dict[str, torch.Tensor]:
-    """Flatten per-expert w2 hook outputs with exact routing metadata."""
+    """Flatten per-expert w2 hook outputs with exact routing metadata. Mixtral dispatches rows in top-k slot order, then token order."""
     indices = torch.as_tensor(expert_indices, dtype=torch.long, device="cpu")
     weights = torch.as_tensor(routing_weights, dtype=torch.float32, device="cpu")
     prompts = torch.as_tensor(prompt_ids, dtype=torch.long, device="cpu")
@@ -44,7 +44,7 @@ def align_expert_w2_capture(
     weight_parts = []
 
     for expert_id, chunks in enumerate(captured_by_expert):
-        token_rows, slots = torch.where(indices == expert_id)
+        slots, token_rows = torch.where(indices.transpose(0, 1) == expert_id)
         expected_rows = int(token_rows.numel())
         if chunks:
             normalized = []
