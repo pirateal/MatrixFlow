@@ -1,6 +1,7 @@
-"""Six-axis sparse relationship fabric: deterministic CPU reference model.
+"""Six-axis hierarchical relationship fabric: deterministic CPU reference model.
 
-This is a lookup/routing prototype, not a claim of zero-cost computation.
+Exact retrieval avoids evaluating the stored result. Hierarchical matching and
+component assembly are explicit extra work; this is not a zero-cost model.
 """
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from dataclasses import dataclass
 from typing import Dict, Hashable, Iterable, List, Optional, Tuple
 
 Coordinate = Tuple[int, int, int, int, int, int]
+Pattern = Tuple[Optional[int], Optional[int], Optional[int], Optional[int], Optional[int], Optional[int]]
 Context = Hashable
 
 
@@ -21,11 +23,38 @@ def _coordinate(value: Iterable[int]) -> Coordinate:
     return result  # type: ignore[return-value]
 
 
+def _pattern(value: Iterable[Optional[int]]) -> Pattern:
+    result = tuple(value)
+    if len(result) != 6:
+        raise ValueError("hierarchy patterns must contain exactly six axes")
+    if all(axis is None for axis in result):
+        raise ValueError("a hierarchy pattern must constrain at least one axis")
+    if any(axis is not None and (
+        not isinstance(axis, int) or isinstance(axis, bool) or axis < 0
+    ) for axis in result):
+        raise ValueError("pattern axes must be non-negative integers or None")
+    return result  # type: ignore[return-value]
+
+
 @dataclass(frozen=True)
 class Relationship:
     source: Coordinate
     relation: int
     destination: Coordinate
+    context: Context
+
+
+@dataclass(frozen=True)
+class HierarchicalAnswer:
+    pattern: Pattern
+    context: Context
+    payload: object
+
+
+@dataclass(frozen=True)
+class Composition:
+    target: Coordinate
+    components: Tuple[Coordinate, ...]
     context: Context
 
 
@@ -40,21 +69,43 @@ class LookupResult:
 
 
 class MultidimensionalKnowledgeFabric:
-    """Sparse six-axis answer store with context-safe relationship routing."""
+    """Sparse six-axis store with exact, hierarchical, composed and routed lookup."""
 
     def __init__(self) -> None:
         self._answers: Dict[Tuple[Coordinate, Context], object] = {}
         self._edges: Dict[Tuple[Coordinate, Context], List[Relationship]] = defaultdict(list)
+        self._hierarchy: List[HierarchicalAnswer] = []
+        self._compositions: Dict[Tuple[Coordinate, Context], Composition] = {}
         self.requests = 0
         self.direct_hits = 0
+        self.hierarchical_hits = 0
+        self.composed_hits = 0
         self.routed_hits = 0
         self.misses = 0
+        self.ambiguous_matches = 0
         self.total_hops = 0
         self.total_records_visited = 0
 
     def add_answer(self, coordinate: Iterable[int], context: Context, payload: object) -> None:
-        key = (_coordinate(coordinate), context)
-        self._answers[key] = payload
+        self._answers[(_coordinate(coordinate), context)] = payload
+
+    def add_hierarchical_answer(
+        self, pattern: Iterable[Optional[int]], context: Context, payload: object,
+    ) -> None:
+        self._hierarchy.append(HierarchicalAnswer(_pattern(pattern), context, payload))
+
+    def add_composition(
+        self, target: Iterable[int], components: Iterable[Iterable[int]], context: Context,
+    ) -> None:
+        target_key = _coordinate(target)
+        component_keys = tuple(_coordinate(item) for item in components)
+        if not component_keys:
+            raise ValueError("a composition must contain at least one component")
+        if target_key in component_keys:
+            raise ValueError("a composition cannot directly contain its own target")
+        self._compositions[(target_key, context)] = Composition(
+            target_key, component_keys, context,
+        )
 
     def add_relationship(
         self, source: Iterable[int], relation: int,
@@ -68,6 +119,30 @@ class MultidimensionalKnowledgeFabric:
         if edge not in bucket:
             bucket.append(edge)
             bucket.sort(key=lambda item: (item.relation, item.destination))
+
+    def _hierarchical_match(self, coordinate: Coordinate, context: Context):
+        matches = []
+        for record in self._hierarchy:
+            if record.context != context:
+                continue
+            if all(expected is None or expected == actual
+                   for expected, actual in zip(record.pattern, coordinate)):
+                specificity = sum(axis is not None for axis in record.pattern)
+                matches.append((specificity, record.payload))
+        if not matches:
+            return "miss", None, 0
+        best = max(item[0] for item in matches)
+        payloads = [payload for score, payload in matches if score == best]
+        if any(payload != payloads[0] for payload in payloads[1:]):
+            return "ambiguous", None, len(matches)
+        return "hit", payloads[0], len(matches)
+
+    def _component_value(self, coordinate: Coordinate, context: Context):
+        key = (coordinate, context)
+        if key in self._answers:
+            return True, self._answers[key], 1
+        status, payload, visited = self._hierarchical_match(coordinate, context)
+        return status == "hit", payload, visited
 
     def lookup(
         self, coordinate: Iterable[int], context: Context, max_hops: int = 8,
@@ -83,9 +158,38 @@ class MultidimensionalKnowledgeFabric:
             self.total_records_visited += 1
             return LookupResult(True, "direct", self._answers[direct_key], (start,), 0, 1)
 
+        status, payload, hierarchy_records = self._hierarchical_match(start, context)
+        if status == "hit":
+            self.hierarchical_hits += 1
+            self.total_records_visited += hierarchy_records
+            return LookupResult(True, "hierarchical", payload, (start,), 0, hierarchy_records)
+        if status == "ambiguous":
+            self.ambiguous_matches += 1
+            self.misses += 1
+            self.total_records_visited += hierarchy_records
+            return LookupResult(False, "ambiguous", None, (), 0, hierarchy_records)
+
+        composition = self._compositions.get(direct_key)
+        if composition is not None:
+            values = []
+            visited_components = 1
+            for component in composition.components:
+                found, value, visited = self._component_value(component, context)
+                visited_components += visited
+                if not found:
+                    break
+                values.append(value)
+            else:
+                self.composed_hits += 1
+                self.total_records_visited += visited_components
+                return LookupResult(
+                    True, "composed", tuple(values),
+                    (start,) + composition.components, 0, visited_components,
+                )
+
         queue = deque([(start, (start,), 0)])
         visited = {start}
-        records_visited = 0
+        records_visited = hierarchy_records
         while queue:
             node, path, hops = queue.popleft()
             if hops >= max_hops:
@@ -108,6 +212,19 @@ class MultidimensionalKnowledgeFabric:
                         True, "routed", self._answers[answer_key],
                         next_path, next_hops, records_visited,
                     )
+                h_status, h_payload, h_visited = self._hierarchical_match(nxt, context)
+                records_visited += h_visited
+                if h_status == "ambiguous":
+                    self.ambiguous_matches += 1
+                    continue
+                if h_status == "hit":
+                    self.routed_hits += 1
+                    self.total_hops += next_hops
+                    self.total_records_visited += records_visited
+                    return LookupResult(
+                        True, "routed-hierarchical", h_payload,
+                        next_path, next_hops, records_visited,
+                    )
                 queue.append((nxt, next_path, next_hops))
 
         self.misses += 1
@@ -119,11 +236,20 @@ class MultidimensionalKnowledgeFabric:
         return {
             "requests": self.requests,
             "direct_hits": self.direct_hits,
+            "hierarchical_hits": self.hierarchical_hits,
+            "composed_hits": self.composed_hits,
             "routed_hits": self.routed_hits,
             "misses": self.misses,
+            "ambiguous_matches": self.ambiguous_matches,
             "relationships": edge_count,
             "answers": len(self._answers),
+            "hierarchy_records": len(self._hierarchy),
+            "compositions": len(self._compositions),
             "total_hops": self.total_hops,
             "records_visited": self.total_records_visited,
-            "estimated_payload_bytes": len(self._answers) * 32 + edge_count * 40,
+            "estimated_payload_bytes": (
+                len(self._answers) * 32 + edge_count * 40
+                + len(self._hierarchy) * 48
+                + sum(len(item.components) for item in self._compositions.values()) * 24
+            ),
         }
