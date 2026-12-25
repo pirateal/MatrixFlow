@@ -1,6 +1,6 @@
 # MatrixFlow Virtual TCP/IP Controller (MVTCP) — Architecture Proposal
 
-**Status:** design proposal; not yet implemented or validated as an IP overlay.
+**Status:** M1 packet-envelope and route-policy prototype implemented; live IP overlay/TUN is not yet implemented or validated.
 **Base:** MatrixFlow Network Reverse Controller, MFC1, branch `cache-aware-matrixflow-lab`.
 
 ## Goal
@@ -85,6 +85,17 @@ The physical topology remains hub-and-spoke relay; the logical topology is IP-ro
 - MTU must account for encapsulation overhead. Start with conservative MTU and test PMTU; do not silently fragment arbitrary packets.
 - GitHub-hosted runner success proves a test topology only; it is not a persistent production network service.
 
+## M1 implementation record
+
+The first packet-plane primitive is now in:
+- `ip_packet.py` — versioned MVT1 binary envelope for synthetic IPv4/IPv6 packets, bounded payloads, SHA-256 corruption detection, packet IDs and hop limits.
+- `OverlayRouter` — longest-prefix destination lookup plus authenticated-node source-prefix checks, duplicate-route rejection and hop-limit enforcement.
+- `test_ip_packet.py` — deterministic round-trip, corruption, truncation, size-limit, route-selection and anti-spoofing tests.
+
+The network-controller GitHub Actions self-test now compiles these modules and runs both the existing MFC1 integration suite and the new packet-plane suite.
+
+**Important:** MVT1 currently frames and routes packet objects inside a Python test process. It does not yet connect two agents with packet frames, create a TUN device, or make operating-system TCP/IP traffic traverse the overlay. M1's full acceptance still requires a two-agent relay integration test. M2 remains the first real OS-level IP connectivity milestone.
+
 ## First implementation target
 
-Build M1 first: a pure-Python packet-envelope/router library with deterministic unit tests and a GitHub Actions two-agent integration test. Only after that passes should we add TUN privileges and site routing. This avoids conflating relay correctness with OS networking configuration.
+Build M1 as a pure-Python packet-envelope/router library with deterministic tests, then add a two-agent integration test over the existing MFC1 relay. Only after that passes should we add TUN privileges and site routing. This avoids conflating relay correctness with OS networking configuration.
