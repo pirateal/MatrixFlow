@@ -29,9 +29,9 @@ Agents must not push directly to protected/mainline branches, force-push, delete
 
 ## Important capability boundary
 
-The GitHub Actions workers in this repository are deterministic experiment runners. They execute the research code and validate results; they do **not** independently reason, write new code, or delegate tasks to other AI agents. A true AI coding-agent layer requires an explicitly configured provider/runtime and credentials (for example, a repository-approved GitHub Copilot coding-agent workflow or a separately hosted agent service). No provider credentials are assumed or embedded here.
+The GitHub Actions workers in this repository are deterministic CPU experiment and validation jobs. They execute the specified code, check correctness, and publish reports; they do **not** independently reason, write new code, or delegate tasks to AI coding agents.
 
-Until that layer is configured, the factory can continuously test and report, while engineering tasks are prepared as reviewable issues/PRs rather than pretending that test jobs are autonomous developers.
+The current project operating mode is deliberately CPU-only: no Copilot coding agent, no external coding-agent service, and no provider credentials. Engineering work is described in bounded GitHub issues and reviewed pull requests. GitHub-hosted CPU runners perform the reproducible batch computation and verification when the relevant push, pull-request or manual workflow trigger occurs. Runners stop when each workflow finishes; this is event-driven execution, not a continuously running process.
 
 ## Next expansion stages
 
