@@ -33,6 +33,8 @@ jobs:
       - name: Verify packages and run MatrixFlow worker smoke test
         env:
           WORKER: ${{ matrix.worker }}
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
         run: |
           python - <<'PY'
           import os, platform, socket, sys, time
@@ -72,6 +74,7 @@ jobs:
       - name: Report cluster package validation
         run: |
           echo "PACKAGE_WORKERS=8"
+          echo "CPU_THREADS_PER_WORKER=1"
           echo "NUMPY_SCIPY_INSTALLATION=PASS"
           echo "ALL_WORKERS_NUMERICAL_SMOKE_TEST=PASS"
           echo "MATRIXFLOW_PACKAGE_ENVIRONMENT=PASS"
