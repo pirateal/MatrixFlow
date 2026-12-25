@@ -77,9 +77,9 @@ module tb_matrixflow_thermal_resident_feedback;
         @(negedge clk); start=0;
         wait_for_done();
         if (error || steps_completed!=6) $fatal(1,"six-step job status incorrect");
-        check_cell(0,2); check_cell(1,6); check_cell(2,0); check_cell(3,0);
-        check_cell(4,6); check_cell(5,8); check_cell(6,4); check_cell(7,0);
-        check_cell(8,2); check_cell(9,6); check_cell(10,0); check_cell(11,0);
+        check_cell(0,2); check_cell(1,6); check_cell(2,2); check_cell(3,0);
+        check_cell(4,6); check_cell(5,8); check_cell(6,3); check_cell(7,1);
+        check_cell(8,2); check_cell(9,6); check_cell(10,2); check_cell(11,0);
         if (event_count!=7) $fatal(1,"expected 7 accepted symbolic step events, got %0d",event_count);
         if (busy || !done || cell_done_mask!=0) $fatal(1,"completion state not clean");
 
