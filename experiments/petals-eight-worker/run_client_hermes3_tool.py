@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Run a Hermes 3 function-call generation test through a private Petals swarm.
+
+The generated tool call is parsed and validated only. This script never executes
+an external function or performs a real cluster-management action.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+import torch
+from transformers import AutoTokenizer
+
+from ipfs_hivemind_patch import MatrixFlowIPFSDHT
+
+# Keep Petals' original model and RPC implementation; replace only its
+# Hivemind DHT transport constructor with the MatrixFlow relay bridge.
+import petals.client.routing.sequence_manager as sequence_manager_module
+sequence_manager_module.DHT = MatrixFlowIPFSDHT
+
+from petals import AutoDistributedModelForCausalLM
+
+
+MODEL_NAME = os.environ.get("MODEL_NAME", "NousResearch/Hermes-3-Llama-3.2-3B")
+DHT_PREFIX = os.environ["MF_DHT_PREFIX"]
+BOOTSTRAP = (
+    "/dns/bootstrap1.petals.dev/tcp/31337/p2p/"
+    "QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY"
+)
+EXPECTED_BLOCKS = int(os.environ.get("MF_EXPECTED_BLOCKS", "28"))
+EXPECTED_WORKERS = int(os.environ.get("MF_EXPECTED_WORKERS", "7"))
+ROUTE_TIMEOUT = int(os.environ.get("MF_ROUTE_TIMEOUT", "600"))
+
+
+def is_online(server_info) -> bool:
+    state = getattr(server_info, "state", None)
+    name = getattr(state, "name", str(state)).upper()
+    return name.endswith("ONLINE") or name == "ONLINE"
+
+
+def inspect_routes(manager):
+    block_infos = manager.state.sequence_info.block_infos
+    missing_blocks = []
+    workers = {}
+    for block_index, block_info in enumerate(block_infos):
+        online_here = []
+        for peer_id, server_info in block_info.servers.items():
+            if not is_online(server_info):
+                continue
+            peer_key = str(peer_id)
+            entry = workers.setdefault(
+                peer_key,
+                {
+                    "name": getattr(server_info, "public_name", None) or peer_key,
+                    "blocks": [],
+                },
+            )
+            entry["blocks"].append(block_index)
+            online_here.append(peer_key)
+        if not online_here:
+            missing_blocks.append(block_index)
+    return len(block_infos), missing_blocks, workers
+
+
+def make_tool_prompt(tokenizer):
+    tool_spec = {
+        "type": "function",
+        "function": {
+            "name": "get_cluster_status",
+            "description": "Return the current status of a distributed compute cluster.",
+            "parameters": {
+                "type": "object",
+                "properties": {"cluster": {"type": "string"}},
+                "required": ["cluster"],
+            },
+        },
+    }
+    function_call_schema = {
+        "properties": {
+            "arguments": {"title": "Arguments", "type": "object"},
+            "name": {"title": "Name", "type": "string"},
+        },
+        "required": ["arguments", "name"],
+        "title": "FunctionCall",
+        "type": "object",
+    }
+    system_prompt = (
+        "You are a function calling AI model. You are provided with function signatures within "
+        "<tools></tools> XML tags. You may call one or more functions to assist with the user query. "
+        "Do not make assumptions about what values to plug into functions. Available tools: "
+        "<tools> " + json.dumps(tool_spec, separators=(",", ":")) + " </tools> "
+        "Use this JSON schema for each call: " + json.dumps(function_call_schema, separators=(",", ":")) + " "
+        "Return each function call as a JSON object with name and arguments inside <tool_call></tool_call> tags. "
+        "Example: <tool_call>{\"arguments\":{\"cluster\":\"alpha\"},"
+        "\"name\":\"get_cluster_status\"}</tool_call>"
+    )
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": "Check the MatrixFlow cluster status for cluster alpha."},
+    ]
+    if not getattr(tokenizer, "chat_template", None):
+        raise RuntimeError("Hermes tokenizer has no chat_template; refusing an unformatted tool-call test")
+    input_ids = tokenizer.apply_chat_template(
+        messages,
+        tokenize=True,
+        add_generation_prompt=True,
+        return_tensors="pt",
+    )
+    return messages, input_ids
+
+
+def parse_tool_call(generated_text: str):
+    match = re.search(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", generated_text, re.DOTALL)
+    if not match:
+        # Some decoders may stop after the JSON body without emitting the closing tag.
+        match = re.search(r"<tool_call>\s*(\{.*\})", generated_text, re.DOTALL)
+    if not match:
+        return None
+    decoder = json.JSONDecoder()
+    payload, _end = decoder.raw_decode(match.group(1).strip())
+    return payload
+
+
+def main() -> int:
+    torch.set_num_threads(1)
+    torch.set_num_interop_threads(1)
+
+    print("MODEL=" + MODEL_NAME, flush=True)
+    print("DHT_PREFIX=" + DHT_PREFIX, flush=True)
+    print("TOOL_CALL_TEST=STRUCTURED_OUTPUT_ONLY", flush=True)
+
+    print("TOKENIZER_LOAD=START", flush=True)
+    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
+    print("TOKENIZER_LOAD=PASS", flush=True)
+    print("TOKENIZER_CHAT_TEMPLATE=" + str(bool(getattr(tokenizer, "chat_template", None))), flush=True)
+
+    print("DISTRIBUTED_MODEL_LOAD=START", flush=True)
+    model = AutoDistributedModelForCausalLM.from_pretrained(
+        MODEL_NAME,
+        initial_peers=[BOOTSTRAP],
+        dht_prefix=DHT_PREFIX,
+        torch_dtype=torch.float32,
+        low_cpu_mem_usage=True,
+    )
+    print("DISTRIBUTED_MODEL_LOAD=PASS", flush=True)
+
+    manager = model.transformer.h.sequence_manager
+    print("ROUTE_MANAGER_CREATED=PASS", flush=True)
+    deadline = time.monotonic() + ROUTE_TIMEOUT
+    last_snapshot = None
+    while time.monotonic() < deadline:
+        print("ROUTE_REFRESH=START", flush=True)
+        manager.update(wait=True)
+        block_count, missing, workers = inspect_routes(manager)
+        last_snapshot = (block_count, missing, workers)
+        names = sorted({entry["name"] for entry in workers.values()})
+        print(
+            f"ROUTE_STATUS blocks={block_count}/{EXPECTED_BLOCKS} "
+            f"missing={missing} peer_count={len(workers)} workers={names}",
+            flush=True,
+        )
+        if block_count == EXPECTED_BLOCKS and not missing and len(workers) == EXPECTED_WORKERS:
+            break
+        time.sleep(5)
+    else:
+        block_count, missing, workers = last_snapshot or (0, list(range(EXPECTED_BLOCKS)), {})
+        raise RuntimeError(
+            f"Expected {EXPECTED_BLOCKS} online blocks from {EXPECTED_WORKERS} workers; "
+            f"found blocks={block_count}, missing={missing}, peers={len(workers)}"
+        )
+
+    print("REMOTE_BLOCK_COVERAGE=" + str(EXPECTED_BLOCKS) + "/" + str(EXPECTED_BLOCKS), flush=True)
+    print("REMOTE_WORKER_COUNT=" + str(len(workers)), flush=True)
+
+    messages, input_ids = make_tool_prompt(tokenizer)
+    prompt_tokens = int(input_ids.shape[1])
+    print("TOOL_PROMPT_TOKENS=" + str(prompt_tokens), flush=True)
+    print("TOOL_NAME_EXPECTED=get_cluster_status", flush=True)
+    print("TOOL_ARGUMENT_CLUSTER_EXPECTED=alpha", flush=True)
+
+    start = time.perf_counter()
+    with torch.inference_mode():
+        outputs = model.generate(
+            input_ids=input_ids,
+            max_new_tokens=160,
+            do_sample=False,
+            use_cache=True,
+        )
+    elapsed = time.perf_counter() - start
+
+    generated_tokens = int(outputs.shape[1] - prompt_tokens)
+    generated_text = tokenizer.decode(
+        outputs[0][prompt_tokens:],
+        skip_special_tokens=False,
+        clean_up_tokenization_spaces=False,
+    )
+    tool_call = parse_tool_call(generated_text)
+    valid = (
+        isinstance(tool_call, dict)
+        and tool_call.get("name") == "get_cluster_status"
+        and isinstance(tool_call.get("arguments"), dict)
+        and tool_call["arguments"].get("cluster") == "alpha"
+    )
+
+    metrics = {
+        "model": MODEL_NAME,
+        "transport": "Hivemind DHT + MatrixFlow static relay peers",
+        "dht_prefix": DHT_PREFIX,
+        "workers": len(workers),
+        "remote_blocks": EXPECTED_BLOCKS,
+        "prompt_tokens": prompt_tokens,
+        "generated_tokens": generated_tokens,
+        "generation_seconds": elapsed,
+        "end_to_end_tokens_per_second": generated_tokens / elapsed if elapsed > 0 else None,
+        "generated_text": generated_text,
+        "parsed_tool_call": tool_call,
+        "tool_call_valid": valid,
+        "tool_executed": False,
+    }
+    Path("petals_hermes3_tool_metrics.json").write_text(
+        json.dumps(metrics, indent=2) + "\n", encoding="utf-8"
+    )
+    print("GENERATED_TEXT=" + generated_text, flush=True)
+    print("PARSED_TOOL_CALL=" + json.dumps(tool_call, sort_keys=True), flush=True)
+    print("GENERATED_TOKENS=" + str(generated_tokens), flush=True)
+    print(f"GENERATION_SECONDS={elapsed:.6f}", flush=True)
+    print(f"END_TO_END_TOKENS_PER_SECOND={generated_tokens / elapsed:.6f}", flush=True)
+    print("TOOL_CALL_EXECUTED=False", flush=True)
+
+    try:
+        manager.shutdown()
+    except Exception:
+        pass
+    try:
+        manager.dht.shutdown()
+        manager.dht.join()
+    except Exception:
+        pass
+
+    if not valid:
+        print("HERMES_TOOL_CALL_FORMAT=FAIL", flush=True)
+        raise RuntimeError("Hermes did not emit the expected get_cluster_status tool call")
+    print("HERMES_TOOL_CALL_FORMAT=PASS", flush=True)
+    print("DISTRIBUTED_PETALS_INFERENCE=PASS", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
