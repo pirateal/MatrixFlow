@@ -66,7 +66,14 @@ jobs:
           missing = required - r.keys()
           if missing:
               raise SystemExit(f"missing report fields: {sorted(missing)}")
-          if r["experiment"] != "${{ matrix.experiment }}" or r["status"] != "passed":
+          expected_experiment = {
+    "lattice": "lattice",
+    "holographic": "holographic_xor",
+    "dna": "dna_four_state",
+    "logic": "fp4_logic",
+    "controller": "controller_integration",
+}[ "${{ matrix.experiment }}" ]
+if r["experiment"] != expected_experiment or r["status"] != "passed":
               raise SystemExit(f"invalid worker result: {r}")
           if not isinstance(r["elapsed_seconds"], (int, float)) or r["elapsed_seconds"] < 0:
               raise SystemExit("invalid elapsed_seconds")
@@ -99,7 +106,7 @@ jobs:
           python - <<'PY'
           import json
           from pathlib import Path
-          expected = {"lattice", "holographic", "dna", "logic", "controller"}
+          expected = {"lattice", "holographic_xor", "dna_four_state", "fp4_logic", "controller_integration"}
           files = list(Path("combined-results").glob("*.json"))
           records = [json.loads(p.read_text()) for p in files]
           actual = {r.get("experiment") for r in records}
