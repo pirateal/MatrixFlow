@@ -62,9 +62,9 @@ def main():
                                "application/vnd.matrixflow.vnuma.page",message_id=reply_id)
                     served.add(sender)
                 elif kind=="application/vnd.matrixflow.vnuma.page":
-                    expected=("r"+f"v{a.run_id}-{int(sender.rsplit('-',1)[1])}-get-{a.worker_id}")
+                    expected=("r"+f"v{a.run_id}-{me}-get-{sender}")
                     if sender not in peers or mid!=expected or payload!=page_for(sender):
-                        raise RuntimeError("remote page contents or message identity mismatch")
+                        raise RuntimeError(f"remote page mismatch sender={sender} id_ok={mid==expected} len={len(payload)} sha={hashlib.sha256(payload).hexdigest()} expected_sha={hashlib.sha256(page_for(sender)).hexdigest()}")
                     if sender in responses: raise RuntimeError("duplicate page response")
                     responses.add(sender)
                 else:
