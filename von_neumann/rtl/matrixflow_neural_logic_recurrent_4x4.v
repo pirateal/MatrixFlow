@@ -43,6 +43,8 @@ module matrixflow_neural_logic_recurrent_4x4 (
             wire [3:0] right_value;
             wire [3:0] up_value;
             wire [3:0] down_value;
+            wire [3:0] fp4_result_cell;
+            wire signed [15:0] accum_cell;
 
             assign centre = active_bank_debug ? bank1[i] : bank0[i];
 
@@ -77,12 +79,15 @@ module matrixflow_neural_logic_recurrent_4x4 (
             matrixflow_fp4_dot16_e2m1 dot (
                 .activations(activation_lanes[i]),
                 .weights(64'h0000000000019192),
-                .accum_q2(unused_accumulators[16*i +: 16]),
-                .fp4_result(fp4_results[4*i +: 4]),
+                .accum_q2(accum_cell),
+                .fp4_result(fp4_result_cell),
                 .overflow(),
                 .inexact(),
                 .underflow()
             );
+
+            assign unused_accumulators[16*i +: 16] = accum_cell;
+            assign fp4_results[4*i +: 4] = fp4_result_cell;
 
             assign result_state[4*i +: 4] =
                 active_bank_debug ? bank1[i] : bank0[i];
