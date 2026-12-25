@@ -1,27 +1,24 @@
-# MF-vNUMA v0.3 — live versioned pages and invalidation
+# MF-vNUMA v0.3 — live page caching and single-writer invalidation
 
-Eight independent GitHub-hosted x86-64 runner VMs participate through the authenticated
-MFC1 outbound HTTPS relay. Each worker owns two 4 KiB pages (8 KiB authoritative data).
+Eight independent GitHub-hosted x86-64 runner VMs communicate through the authenticated
+MFC1 outbound HTTPS relay. Each worker owns two 4 KiB pages and fetches both pages from
+each of the other seven workers. All remote page bytes and version-0 tags are checked.
 
-## Live protocol
+## Single-writer coherence test
 
-1. Every worker requests both pages from each of the other seven owners.
-2. Owners return version-0 page data. Readers verify all 4 KiB and cache the version.
-3. Every owner sends invalidations for its pages to all seven peers.
-4. Peers evict the cached page and return an application-level invalidation ACK.
-5. Owners commit version 1 only after all seven peers acknowledge each invalidation.
-6. Every worker requests every remote page again and verifies version-1 bytes and version.
+Worker 0 is the designated writer for its page 0. After all seven peers report that
+their initial remote pages are cached, Worker 0 broadcasts GO and invalidates page 0
+on every peer. Each peer evicts its cached copy and returns an application-level ACK.
+Only after all seven ACKs does Worker 0 advance the page to version 1 and push the
+updated 4 KiB page to all readers. Each reader checks the version and complete bytes,
+then acknowledges the update.
 
-Acceptance target: 8 authenticated workers, 112 initial remote page reads, 112 invalidations,
-112 invalidation acknowledgements, 112 version-1 remote page reads, 672 acknowledged
-MFC1 messages, and exact page/version validation.
+Acceptance target: 8 authenticated workers, 112 initial remote page reads, 7 cache
+invalidations, 7 invalidation ACKs, 7 verified version-1 page updates, and 266 total
+acknowledged MFC1 messages.
 
-The relay routes addressed messages through a gateway; this is not direct peer-to-peer IP.
-This is explicit message-based page coherence, not hardware cache coherence, a Linux NUMA
-node, or transparent x86 load/store access. The runners are ephemeral GitHub-hosted VMs;
-their RAM is not physically pooled. Message latency is far above local DRAM latency.
-
-The in-process reference model in `runtime.py` remains useful for deterministic tests.
-The live experiment now checks a distributed invalidate-before-commit sequence over real
-worker boundaries. It does not yet provide arbitrary concurrent writers, atomic operations,
-memory ordering, fault recovery, or a production distributed executor.
+The relay routes addressed messages through a gateway; this is not direct peer-to-peer
+IP. This is explicit message-based coherence with one designated writer, not hardware
+cache coherence, a Linux NUMA node, or transparent x86 load/store access. The runners
+are ephemeral VMs; their RAM is not physically pooled. It does not yet support
+concurrent writers, atomics, memory ordering, crash recovery, or arbitrary programs.

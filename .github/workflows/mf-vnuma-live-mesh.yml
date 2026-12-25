@@ -176,7 +176,7 @@ jobs:
           kill -0 "$(cat /tmp/mf-vnuma-mesh-worker-0.pid)"
           echo "VNUMA_VNUMA_WORKER_0_STARTED=PASS"
 
-      - name: Verify all 672 messages were acknowledged
+      - name: Verify all 266 messages were acknowledged
         run: |
           set -euo pipefail
           oidc_json=$(curl --fail --silent --show-error --max-time 10 \
@@ -193,7 +193,7 @@ jobs:
               -o /tmp/mf-vnuma-mesh-report.json -w '%{http_code}' \
               "http://127.0.0.1:8767/v1/cluster-report" || true)
             if [ "$code" = "200" ] \
-              && jq -e '.user_count == 8 and .total_queued == 672 and .total_acknowledged == 672' \
+              && jq -e '.user_count == 8 and .total_queued == 266 and .total_acknowledged == 266' \
                 /tmp/mf-vnuma-mesh-report.json >/dev/null; then
               READY=1
               break

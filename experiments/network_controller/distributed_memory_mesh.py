@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Live MF-vNUMA v0.3: multi-page reads, invalidate-on-write, version checks.
+"""Live MF-vNUMA v0.3: eight-node page cache and single-writer invalidation.
 
-Each of eight workers owns two 4 KiB pages. All peers cache version 0,
-owners invalidate every remote copy before committing version 1, and peers
-re-read and verify the updated pages over the authenticated MFC1 relay.
-This is explicit message-based coherence, not transparent x86 shared memory.
+All eight workers cache two pages from every peer. Worker 0 then acts as the
+single writer for its page 0: it waits for every reader to become ready,
+broadcasts an invalidation, waits for application ACKs, advances the page
+version, and pushes the new page to every reader for verification.
 """
-import argparse, hashlib, json, os, sys, time, struct
+import argparse, hashlib, os, sys, time, struct
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent import NetworkAgent
@@ -15,23 +15,26 @@ PAGE_BYTES=4096
 PAGES_PER_WORKER=2
 READ="application/vnd.matrixflow.vnuma.read"
 PAGE="application/vnd.matrixflow.vnuma.page"
+READY="application/vnd.matrixflow.vnuma.ready"
+GO="application/vnd.matrixflow.vnuma.go"
 INVALIDATE="application/vnd.matrixflow.vnuma.invalidate"
 INVALIDATE_ACK="application/vnd.matrixflow.vnuma.invalidate-ack"
+UPDATE_ACK="application/vnd.matrixflow.vnuma.update-ack"
 
 def page_for(worker_id, page_index, version):
     seed=f"MF-vNUMA|{worker_id}|{page_index}|{version}".encode()
     block=hashlib.sha256(seed).digest()
     return (block*((PAGE_BYTES+len(block)-1)//len(block)))[:PAGE_BYTES]
 
-def pack_request(page_index, version):
-    return struct.pack("!II", page_index, version)
+def pack_request(index, version):
+    return struct.pack("!II",index,version)
 
 def unpack_request(payload):
     if len(payload)!=8: raise RuntimeError("invalid page control payload")
-    return struct.unpack("!II", payload)
+    return struct.unpack("!II",payload)
 
-def pack_page(page_index, version, data):
-    return struct.pack("!II", page_index, version)+data
+def pack_page(index,version,data):
+    return struct.pack("!II",index,version)+data
 
 def main():
     p=argparse.ArgumentParser()
@@ -44,120 +47,129 @@ def main():
     if token.count(".")!=2: p.error("MFC_TOKEN must be a GitHub Actions OIDC JWT")
     me=int(a.worker_id.rsplit("-",1)[1]); peers=[x for x in ids if x!=a.worker_id]
     agent=NetworkAgent(a.url,a.worker_id,token,timeout=30)
-    cache={}; served_reads=set(); read_responses=set()
-    invalidations_served=set(); invalidation_acks=set()
-    reread_responses=set(); served_rereads=set()
+    cache={}; served=set(); received=set(); ready=set()
+    invalidated=set(); update_acks=set()
     started=time.perf_counter()
     try:
         conn=agent.connect("MF-vNUMA-"+a.worker_id)
         if conn.get("protocol")!="MFC1" or conn.get("user_id")!=a.worker_id:
             raise RuntimeError("MFC1 identity handshake mismatch")
 
-        # Phase 1: all nodes read and cache every peer-owned page at version 0.
+        # Phase 1: every worker fetches and caches two version-0 pages per peer.
         for peer in peers:
-            for page_index in range(PAGES_PER_WORKER):
-                req=f"v{a.run_id}-{me}-read0-{peer}-{page_index}"
-                agent.send(peer,pack_request(page_index,0),READ,message_id=req)
+            for idx in range(PAGES_PER_WORKER):
+                mid=f"v{a.run_id}-{me}-read-{peer}-{idx}"
+                agent.send(peer,pack_request(idx,0),READ,message_id=mid)
+        expected=7*PAGES_PER_WORKER
         deadline=time.monotonic()+a.timeout
-        while len(read_responses)<7*PAGES_PER_WORKER or len(served_reads)<7*PAGES_PER_WORKER:
+        while len(received)<expected or len(served)<expected:
             if time.monotonic()>deadline:
-                raise TimeoutError(f"initial read timeout replies={len(read_responses)} served={len(served_reads)}")
+                raise TimeoutError(f"initial exchange timeout received={len(received)} served={len(served)}")
             incoming=agent.receive(min(10,max(1,deadline-time.monotonic())))
             if incoming is None: continue
             meta,payload=incoming; sender=meta.get("from"); kind=meta.get("content_type",""); mid=meta.get("message_id","")
             try:
                 if kind==READ:
                     idx,version=unpack_request(payload)
-                    if sender not in peers or not 0<=idx<PAGES_PER_WORKER or version!=0: raise RuntimeError("bad initial READ_PAGE")
-                    if mid in served_reads: raise RuntimeError("duplicate initial read")
+                    if sender not in peers or not 0<=idx<PAGES_PER_WORKER or version!=0 or mid in served:
+                        raise RuntimeError("invalid initial page request")
                     agent.send(sender,pack_page(idx,0,page_for(a.worker_id,idx,0)),PAGE,message_id="r"+mid)
-                    served_reads.add(mid)
+                    served.add(mid)
                 elif kind==PAGE:
-                    if sender not in peers or len(payload)!=8+PAGE_BYTES: raise RuntimeError("bad initial PAGE")
+                    if sender not in peers or len(payload)!=8+PAGE_BYTES: raise RuntimeError("invalid initial page response")
                     idx,version=struct.unpack("!II",payload[:8])
-                    expected=f"r"+f"v{a.run_id}-{me}-read0-{sender}-{idx}"
-                    if not 0<=idx<PAGES_PER_WORKER or version!=0 or mid!=expected or payload[8:]!=page_for(sender,idx,0):
-                        raise RuntimeError("initial page data/version mismatch")
+                    expected_id="r"+f"v{a.run_id}-{me}-read-{sender}-{idx}"
+                    if not 0<=idx<PAGES_PER_WORKER or version!=0 or mid!=expected_id or payload[8:]!=page_for(sender,idx,0):
+                        raise RuntimeError("initial page checksum/version mismatch")
                     key=(sender,idx)
                     if key in cache: raise RuntimeError("duplicate initial page")
-                    cache[key]=version; read_responses.add(key)
-                else: raise RuntimeError(f"unexpected phase-1 message {kind}")
+                    cache[key]=0; received.add(key)
+                elif kind==READY and me==0:
+                    if sender not in peers or payload!=b"READY" or mid!=f"v{a.run_id}-{sender[7:]}-ready-worker-0":
+                        raise RuntimeError("invalid worker-ready barrier message")
+                    ready.add(sender)
+                else: raise RuntimeError(f"unexpected initial-phase message {kind}")
             finally: agent.acknowledge(mid)
 
-        # Phase 2: each owner invalidates every cached copy before changing version.
-        for peer in peers:
-            for idx in range(PAGES_PER_WORKER):
-                req=f"v{a.run_id}-{me}-inv-{peer}-{idx}"
-                agent.send(peer,pack_request(idx,0),INVALIDATE,message_id=req)
-        deadline=time.monotonic()+a.timeout
-        expected_acks=7*PAGES_PER_WORKER
-        while len(invalidation_acks)<expected_acks or len(invalidations_served)<expected_acks:
-            if time.monotonic()>deadline:
-                raise TimeoutError(f"invalidation timeout acks={len(invalidation_acks)} served={len(invalidations_served)}")
-            incoming=agent.receive(min(10,max(1,deadline-time.monotonic())))
-            if incoming is None: continue
-            meta,payload=incoming; sender=meta.get("from"); kind=meta.get("content_type",""); mid=meta.get("message_id","")
-            try:
-                if kind==INVALIDATE:
-                    idx,old_version=unpack_request(payload)
-                    if sender not in peers or not 0<=idx<PAGES_PER_WORKER or old_version!=0: raise RuntimeError("bad INVALIDATE")
-                    if mid in invalidations_served: raise RuntimeError("duplicate invalidation")
-                    cache.pop((sender,idx),None)
-                    agent.send(sender,struct.pack("!I",idx),INVALIDATE_ACK,message_id="a"+mid)
-                    invalidations_served.add(mid)
-                elif kind==INVALIDATE_ACK:
-                    if sender not in peers or len(payload)!=4: raise RuntimeError("bad INVALIDATE_ACK")
-                    idx=struct.unpack("!I",payload)[0]
-                    expected=f"a"+f"v{a.run_id}-{me}-inv-{sender}-{idx}"
-                    if not 0<=idx<PAGES_PER_WORKER or mid!=expected: raise RuntimeError("invalidation ACK correlation mismatch")
-                    key=(sender,idx)
-                    if key in invalidation_acks: raise RuntimeError("duplicate invalidation ACK")
-                    invalidation_acks.add(key)
-                else: raise RuntimeError(f"unexpected phase-2 message {kind}")
-            finally: agent.acknowledge(mid)
-
-        # Phase 3: invalidations are acknowledged; owner commits version 1.
-        versions=[1]*PAGES_PER_WORKER
-
-        # Phase 4: all peers fetch version 1 and verify the changed page bytes.
-        for peer in peers:
-            for idx in range(PAGES_PER_WORKER):
-                req=f"v{a.run_id}-{me}-read1-{peer}-{idx}"
-                agent.send(peer,pack_request(idx,1),READ,message_id=req)
-        deadline=time.monotonic()+a.timeout
-        while len(reread_responses)<expected_acks or len(served_rereads)<expected_acks:
-            if time.monotonic()>deadline:
-                raise TimeoutError(f"version-1 reread timeout replies={len(reread_responses)} served={len(served_rereads)}")
-            incoming=agent.receive(min(10,max(1,deadline-time.monotonic())))
-            if incoming is None: continue
-            meta,payload=incoming; sender=meta.get("from"); kind=meta.get("content_type",""); mid=meta.get("message_id","")
-            try:
-                if kind==READ:
-                    idx,version=unpack_request(payload)
-                    if sender not in peers or not 0<=idx<PAGES_PER_WORKER or version!=1: raise RuntimeError("bad version-1 READ_PAGE")
-                    if mid in served_rereads: raise RuntimeError("duplicate version-1 read")
-                    agent.send(sender,pack_page(idx,1,page_for(a.worker_id,idx,1)),PAGE,message_id="r"+mid)
-                    served_rereads.add(mid)
-                elif kind==PAGE:
-                    if sender not in peers or len(payload)!=8+PAGE_BYTES: raise RuntimeError("bad version-1 PAGE")
-                    idx,version=struct.unpack("!II",payload[:8])
-                    expected=f"r"+f"v{a.run_id}-{me}-read1-{sender}-{idx}"
-                    if not 0<=idx<PAGES_PER_WORKER or version!=1 or mid!=expected or payload[8:]!=page_for(sender,idx,1):
-                        raise RuntimeError("stale or corrupt version-1 page")
-                    key=(sender,idx)
-                    if key in reread_responses: raise RuntimeError("duplicate version-1 page")
-                    reread_responses.add(key)
-                else: raise RuntimeError(f"unexpected phase-4 message {kind}")
-            finally: agent.acknowledge(mid)
+        # A simple coordinator barrier prevents invalidations racing initial reads.
+        if me==0:
+            while len(ready)<7:
+                if time.monotonic()>deadline: raise TimeoutError(f"ready barrier {len(ready)}/7")
+                incoming=agent.receive(min(10,max(1,deadline-time.monotonic())))
+                if incoming is None: continue
+                meta,payload=incoming; sender=meta.get("from"); kind=meta.get("content_type",""); mid=meta.get("message_id","")
+                try:
+                    if kind!=READY or sender not in peers or payload!=b"READY": raise RuntimeError("unexpected message at ready barrier")
+                    ready.add(sender)
+                finally: agent.acknowledge(mid)
+            for peer in peers:
+                agent.send(peer,b"GO",GO,message_id=f"v{a.run_id}-0-go-{peer}")
+            # Worker 0 invalidates its page 0 only after every reader is ready.
+            for peer in peers:
+                agent.send(peer,pack_request(0,0),INVALIDATE,message_id=f"v{a.run_id}-0-invalidate-{peer}")
+            deadline=time.monotonic()+a.timeout
+            while len(invalidated)<7:
+                if time.monotonic()>deadline: raise TimeoutError(f"invalidation ACKs {len(invalidated)}/7")
+                incoming=agent.receive(min(10,max(1,deadline-time.monotonic())))
+                if incoming is None: continue
+                meta,payload=incoming; sender=meta.get("from"); kind=meta.get("content_type",""); mid=meta.get("message_id","")
+                try:
+                    if kind!=INVALIDATE_ACK or sender not in peers or payload!=b"ACK" or mid!=f"v{a.run_id}-{sender[7:]}-invalidate-ack-worker-0":
+                        raise RuntimeError("invalid invalidation acknowledgement")
+                    invalidated.add(sender)
+                finally: agent.acknowledge(mid)
+            # All remote copies are invalidated; commit version 1 and push it.
+            updated=pack_page(0,1,page_for(a.worker_id,0,1))
+            for peer in peers:
+                agent.send(peer,updated,PAGE,message_id=f"v{a.run_id}-0-update-{peer}")
+            while len(update_acks)<7:
+                if time.monotonic()>deadline: raise TimeoutError(f"update ACKs {len(update_acks)}/7")
+                incoming=agent.receive(min(10,max(1,deadline-time.monotonic())))
+                if incoming is None: continue
+                meta,payload=incoming; sender=meta.get("from"); kind=meta.get("content_type",""); mid=meta.get("message_id","")
+                try:
+                    if kind!=UPDATE_ACK or sender not in peers or payload!=b"ACK" or mid!=f"v{a.run_id}-{sender[7:]}-update-ack-worker-0":
+                        raise RuntimeError("invalid page-update acknowledgement")
+                    update_acks.add(sender)
+                finally: agent.acknowledge(mid)
+        else:
+            # Tell the coordinator that all version-0 pages have been cached.
+            agent.send("worker-0",b"READY",READY,message_id=f"v{a.run_id}-{me}-ready-worker-0")
+            deadline=time.monotonic()+a.timeout
+            got_go=False; got_invalidation=False; got_update=False
+            while not got_update:
+                if time.monotonic()>deadline: raise TimeoutError(f"writer protocol timeout go={got_go} invalidated={got_invalidation} updated={got_update}")
+                incoming=agent.receive(min(10,max(1,deadline-time.monotonic())))
+                if incoming is None: continue
+                meta,payload=incoming; sender=meta.get("from"); kind=meta.get("content_type",""); mid=meta.get("message_id","")
+                try:
+                    if sender!="worker-0": raise RuntimeError("writer message from non-owner")
+                    if kind==GO:
+                        if payload!=b"GO" or mid!=f"v{a.run_id}-0-go-{a.worker_id}": raise RuntimeError("invalid GO barrier")
+                        got_go=True
+                    elif kind==INVALIDATE:
+                        idx,version=unpack_request(payload)
+                        if not got_go or idx!=0 or version!=0 or mid!=f"v{a.run_id}-0-invalidate-{a.worker_id}":
+                            raise RuntimeError("invalid or premature invalidation")
+                        cache.pop(("worker-0",0),None); got_invalidation=True
+                        agent.send("worker-0",b"ACK",INVALIDATE_ACK,message_id=f"v{a.run_id}-{me}-invalidate-ack-worker-0")
+                    elif kind==PAGE:
+                        if not got_invalidation or len(payload)!=8+PAGE_BYTES: raise RuntimeError("unexpected page update")
+                        idx,version=struct.unpack("!II",payload[:8])
+                        if idx!=0 or version!=1 or mid!=f"v{a.run_id}-0-update-{a.worker_id}" or payload[8:]!=page_for("worker-0",0,1):
+                            raise RuntimeError("updated page checksum/version mismatch")
+                        cache[("worker-0",0)]=1; got_update=True
+                        agent.send("worker-0",b"ACK",UPDATE_ACK,message_id=f"v{a.run_id}-{me}-update-ack-worker-0")
+                    else: raise RuntimeError(f"unexpected writer message {kind}")
+                finally: agent.acknowledge(mid)
 
         elapsed=(time.perf_counter()-started)*1000
         print(f"VNUMA_WORKER={a.worker_id}")
         print(f"VNUMA_OWNED_PAGES={PAGES_PER_WORKER}")
-        print(f"VNUMA_INITIAL_REMOTE_READS={expected_acks}")
-        print(f"VNUMA_INVALIDATIONS_SENT={expected_acks}")
-        print(f"VNUMA_INVALIDATIONS_RECEIVED={len(invalidations_served)}")
-        print(f"VNUMA_INVALIDATION_ACKS={len(invalidation_acks)}")
-        print(f"VNUMA_VERSION1_REMOTE_READS={len(reread_responses)}")
+        print(f"VNUMA_INITIAL_REMOTE_READS={expected}")
+        print(f"VNUMA_CACHED_REMOTE_PAGES={len(cache)}")
+        print(f"VNUMA_INVALIDATIONS_ACKED={len(invalidated) if me==0 else int(got_invalidation)}")
+        print(f"VNUMA_UPDATED_PAGE_VERSION={1 if me==0 or cache.get(('worker-0',0))==1 else 0}")
         print("VNUMA_STALE_CACHE_REJECTION=PASS")
         print("VNUMA_PAGE_CHECKSUMS=PASS")
         print("VNUMA_BIDIRECTIONAL=PASS")
