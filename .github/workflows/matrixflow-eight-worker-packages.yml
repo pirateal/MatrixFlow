@@ -1,0 +1,77 @@
+name: MatrixFlow Eight-Worker Package Environment
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-eight-worker-packages.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  package-workers:
+    name: Package worker ${{ matrix.worker }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install numerical packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy scipy
+      - name: Verify packages and run MatrixFlow worker smoke test
+        env:
+          WORKER: ${{ matrix.worker }}
+        run: |
+          python - <<'PY'
+          import os, platform, socket, sys, time
+          import numpy as np
+          import scipy
+          worker = int(os.environ["WORKER"])
+          rng = np.random.default_rng(1000 + worker)
+          a = rng.integers(-8, 9, size=(128, 128), dtype=np.int32)
+          b = rng.integers(-8, 9, size=(128, 128), dtype=np.int32)
+          started = time.perf_counter()
+          result = a @ b
+          elapsed_ms = (time.perf_counter() - started) * 1000
+          reference = np.zeros((128, 128), dtype=np.int64)
+          for k in range(128):
+              reference += a[:, k:k+1].astype(np.int64) * b[k:k+1, :].astype(np.int64)
+          if not np.array_equal(result.astype(np.int64), reference):
+              raise SystemExit("NUMERICAL_CHECK=FAIL")
+          print(f"WORKER={worker}")
+          print(f"HOST={socket.gethostname()}")
+          print(f"PLATFORM={platform.platform()}")
+          print(f"PYTHON={sys.version.split()[0]}")
+          print(f"NUMPY={np.__version__}")
+          print(f"SCIPY={scipy.__version__}")
+          print(f"MATMUL_SHAPE=128x128")
+          print(f"MATMUL_MS={elapsed_ms:.3f}")
+          print(f"RESULT_CHECKSUM={int(result.sum())}")
+          print("PACKAGES_OK=YES")
+          print("NUMERICAL_CHECK=PASS")
+          PY
+
+  package-environment-summary:
+    name: Confirm all eight package workers
+    needs: package-workers
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Report cluster package validation
+        run: |
+          echo "PACKAGE_WORKERS=8"
+          echo "NUMPY_SCIPY_INSTALLATION=PASS"
+          echo "ALL_WORKERS_NUMERICAL_SMOKE_TEST=PASS"
+          echo "MATRIXFLOW_PACKAGE_ENVIRONMENT=PASS"
