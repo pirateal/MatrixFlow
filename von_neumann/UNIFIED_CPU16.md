@@ -74,6 +74,16 @@ Reset is synchronous. On a reset edge, the controller returns to FETCH at PC=0; 
 
 A request that is in flight when reset is asserted is aborted. In particular, the shared-memory write commit is inhibited on any edge where reset is high, so a STORE or CALL stack push cannot modify memory while the CPU architectural state is being reset. Regression coverage asserts reset on the exact edge that an otherwise-ready STORE or CALL would be accepted.
 
+## Internal and external memory backend
+
+The default `USE_EXTERNAL_MEMORY=0` selects the inferred 256 × 16-bit internal memory. Set `USE_EXTERNAL_MEMORY=1` to connect an external SRAM wrapper, FPGA BRAM controller or memory controller through the top-level `mem_req_*` request and `mem_rsp_read_data` response ports.
+
+The external interface is single-outstanding and ready/valid. `mem_req_valid` is asserted only after the optional `MEMORY_WAIT_CYCLES` pre-issue delay. The CPU holds address, access kind, write enable and write data stable until `mem_req_ready` accepts the request. The backend must present read data by the acceptance edge and commit writes only on `valid && ready && access_kind && write_enable`. A request withdrawn by reset before acceptance must not later commit.
+
+The CPU-side acceptance condition combines the deterministic test delay with the backend's actual ready response. The test delay therefore no longer substitutes for backend readiness. The independent backend regression exercises separate CPU and backend wait counters, request stability, exactly-once data effects, LOAD-after-STORE and CALL/RET stack accesses. See [CPU16_MEMORY_BACKEND.md](CPU16_MEMORY_BACKEND.md) and [external-backend testbench](rtl/tb_von_neumann_cpu16_external_memory.v).
+
+The CPU's optimized exclusive-request arbiter also has a simulation-time assertion that fails if fetch and data valid overlap. The current controller is required to preserve that invariant; any future controller that intentionally allows overlap must use the general round-robin arbiter mode instead.
+
 ## Bounded memory-backed CALL/RET stack
 
 The stack grows downward in unified memory, sharing address space with code and ordinary data. Software must reserve the stack region. STACK_TOP defaults to 0xFF and STACK_BOTTOM defaults to 0xE0, providing 32 legal words.
