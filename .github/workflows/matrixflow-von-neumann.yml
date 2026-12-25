@@ -27,6 +27,8 @@ jobs:
         run: python experiments/von_neumann/adder_topology_benchmark.py --random-cases 10000 --seed 20261224
       - name: Compile reference
         run: python -m compileall -q von_neumann/reference
+      - name: Test controller mapping report parser and Pareto ranking
+        run: python -m unittest discover -s experiments/von_neumann -p 'test_controller_mapping_report.py' -v
       - name: Run golden-model tests
         run: python -m unittest discover -s von_neumann/reference -v
 
