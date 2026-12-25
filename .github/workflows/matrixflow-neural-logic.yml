@@ -32,6 +32,10 @@ on:
       - "von_neumann/rtl/tb_matrixflow_neural_logic_recurrent_4x4.v"
       - "von_neumann/rtl/matrixflow_two_layer_recurrent_fp4_4x4.v"
       - "von_neumann/rtl/tb_matrixflow_two_layer_recurrent_fp4_4x4.v"
+      - "experiments/von_neumann/matrixflow_recurrent_lattice_scaling.py"
+      - "experiments/von_neumann/test_matrixflow_recurrent_lattice_scaling.py"
+      - "von_neumann/rtl/matrixflow_recurrent_fp4_lattice.v"
+      - "von_neumann/rtl/tb_matrixflow_recurrent_fp4_lattice.v"
       - ".github/workflows/matrixflow-neural-logic.yml"
   workflow_dispatch:
 
