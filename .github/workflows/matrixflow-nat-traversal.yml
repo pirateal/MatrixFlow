@@ -6,7 +6,8 @@ on:
       - cache-aware-matrixflow-lab
     paths:
       - ".github/workflows/matrixflow-nat-traversal.yml"
-      - "experiments/nat_traversal/**"
+      - "experiments/nat_traversal/tunnel_server.py"
+      - "experiments/nat_traversal/tunnel_client.py"
   workflow_dispatch:
 
 permissions:
