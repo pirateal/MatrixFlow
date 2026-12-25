@@ -66,11 +66,10 @@ jobs:
           import os
           import socket
           import time
-          from contextlib import closing
-
           from hivemind import DHT, P2P, get_dht_time
           from hivemind.p2p.p2p_daemon_bindings.datastructures import PeerID
           from multiaddr import Multiaddr
+          from google.protobuf.wrappers_pb2 import BytesValue
 
           bootstrap = os.environ["MF_BOOTSTRAP"]
           role = os.environ["MF_ROLE"]
@@ -78,15 +77,15 @@ jobs:
           done_key = os.environ["MF_DONE_KEY"]
           handler = "matrixflow-ipfs-relay-binary-v1"
 
-          async def echo_handler(_, reader, writer):
-              with closing(writer):
-                  payload = await P2P.receive_raw_data(reader)
-                  digest = hashlib.sha256(payload).hexdigest().encode("ascii")
-                  await P2P.send_raw_data(digest, writer)
-                  print(
-                      f"RELAY_SERVER_BYTES={len(payload)} RELAY_SERVER_SHA256={digest.decode()}",
-                      flush=True,
-                  )
+          async def echo_handler(request, context):
+              payload = request.value
+              digest = hashlib.sha256(payload).hexdigest().encode("ascii")
+              print(
+                  f"RELAY_SERVER_RECEIVED_BYTES={len(payload)} "
+                  f"RELAY_SERVER_SHA256={digest.decode()}",
+                  flush=True,
+              )
+              return BytesValue(value=digest)
 
           async def main():
               # Keep the proven Petals DHT rendezvous; use IPFS for the
@@ -117,7 +116,7 @@ jobs:
                       return [str(addr) for addr in await p2p.get_visible_maddrs(latest=True)]
 
                   if role == "worker-a":
-                      await p2p.add_binary_stream_handler(handler, echo_handler)
+                      await p2p.add_protobuf_handler(handler, echo_handler, BytesValue)
                       deadline = time.monotonic() + 180
                       addresses = []
                       while time.monotonic() < deadline:
@@ -197,27 +196,26 @@ jobs:
                           flush=True,
                       )
 
-                      _, reader, writer = await p2p.call_binary_stream_handler(peer_id, handler)
-                      with closing(writer):
-                          payload = bytes((i * 37 + 11) & 0xFF for i in range(256 * 1024))
-                          expected = hashlib.sha256(payload).hexdigest().encode("ascii")
-                          started = time.perf_counter()
-                          await P2P.send_raw_data(payload, writer)
-                          received = await P2P.receive_raw_data(reader)
-                          elapsed = time.perf_counter() - started
-                          if received != expected:
-                              raise RuntimeError(
-                                  f"Binary stream checksum mismatch: expected={expected!r} "
-                                  f"received={received!r}"
-                              )
-                          print(f"BINARY_PAYLOAD_BYTES={len(payload)}", flush=True)
-                          print(f"BINARY_PAYLOAD_SHA256={expected.decode()}", flush=True)
-                          print(f"BINARY_STREAM_SECONDS={elapsed:.6f}", flush=True)
-                          print(
-                              f"BINARY_STREAM_MIB_PER_SECOND={(len(payload) / (1024**2)) / elapsed:.4f}",
-                              flush=True,
+                      payload = bytes((i * 37 + 11) & 0xFF for i in range(256 * 1024))
+                      expected = hashlib.sha256(payload).hexdigest().encode("ascii")
+                      started = time.perf_counter()
+                      response = await p2p.call_protobuf_handler(
+                          peer_id, handler, BytesValue(value=payload), BytesValue
+                      )
+                      elapsed = time.perf_counter() - started
+                      if response.value != expected:
+                          raise RuntimeError(
+                              f"Protobuf payload checksum mismatch: expected={expected!r} "
+                              f"received={response.value!r}"
                           )
-                          print("TWO_WORKER_IPFS_RELAY_BINARY_STREAM=PASS", flush=True)
+                      print(f"BINARY_PAYLOAD_BYTES={len(payload)}", flush=True)
+                      print(f"BINARY_PAYLOAD_SHA256={expected.decode()}", flush=True)
+                      print(f"RELAYED_RPC_SECONDS={elapsed:.6f}", flush=True)
+                      print(
+                          f"RELAYED_RPC_MIB_PER_SECOND={(len(payload) / (1024**2)) / elapsed:.4f}",
+                          flush=True,
+                      )
+                      print("TWO_WORKER_IPFS_RELAY_BINARY_RPC=PASS", flush=True)
 
                       dht.store(
                           done_key,
