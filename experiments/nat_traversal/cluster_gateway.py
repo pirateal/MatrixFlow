@@ -335,7 +335,8 @@ def make_handler(state: ClusterState):
                 self.send_json(status, payload, request_bytes)
                 return
             if parsed.path == "/v1/timing":
-                fields = ("worker_id", "task_id", "result_rtt_ms", "worker_total_ms")
+                fields = ("worker_id", "task_id", "result_rtt_ms", "worker_total_ms",
+                          "tls_connections", "http_requests_per_worker")
                 if any(key not in data for key in fields):
                     self.send_json(400, {"ok": False, "error": "missing_timing_field"}, request_bytes)
                     return
