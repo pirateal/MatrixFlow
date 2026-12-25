@@ -108,6 +108,11 @@ class NetworkControllerIntegrationTest(unittest.TestCase):
         self.assertEqual(status, 200, raw)
         self.assertTrue(json.loads(raw)["ok"])
 
+        # A lost ACK response may cause the client to retry; the retry is safe.
+        status, raw = self.request(BOB_TOKEN, "POST", "/v1/ack", ack)
+        self.assertEqual(status, 200, raw)
+        self.assertTrue(json.loads(raw)["duplicate"])
+
         status, raw = self.request(
             BOB_TOKEN, "GET", "/v1/poll-binary?wait=0", None
         )
