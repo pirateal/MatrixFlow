@@ -106,7 +106,9 @@ async def run_mesh():
         for worker in range(WORKERS):
             clients.append(await connect_worker(worker))
         for worker, client in enumerate(clients):
-            await client.subscribe(f"mf.mesh.worker.{worker}.>", cb=lambda msg, w=worker: receive_for(w, msg))
+            async def callback(msg, w=worker):
+                await receive_for(w, msg)
+            await client.subscribe(f"mf.mesh.worker.{worker}.>", cb=callback)
             await client.flush(timeout=10)
 
         # Allow subscription interest to propagate across the seven leaf links.
