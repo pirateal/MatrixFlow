@@ -29,15 +29,18 @@
 - [x] Direct and register-indirect memory tests.
 - [x] CALL/RET nested stack tests at configured memory waits 0, 1 and 3.
 - [x] Stack-bound tests for empty RET and stack overflow at configured memory waits 0, 1 and 3.
+- [x] Reset-abort test proves an otherwise-ready STORE and CALL stack push do not commit on the reset edge, at waits 0, 1 and 3.
 - [x] Self-modifying-code test against the unified memory model.
 - [x] Fetch-fusion workload sweep and architectural comparison.
 - [x] Yosys generic synthesis and Nangate45 Yosys/ABC mapping reports for selected layouts.
 - [x] Controller layout report parser checks repeated measurements and Pareto ranking.
+- [x] Latest eight-configuration full-CPU Nangate45 mapping repeated each area/timing result twice and generated a Pareto artifact in run #51745788449.
 
 ## Required before v1 sign-off
 
 - [x] Add an independent instruction-level 16-bit architectural interpreter and focused unit tests. The model captures architectural effects, not clock cycles or bus latency.
-- [ ] Differentially compare all implemented 16-bit opcodes against that independent interpreter, including invalid encodings, reset, wait states and stack faults.
+- [x] Differentially compare a representative 16-bit instruction/stack/fault program against the independent interpreter after each retirement, including all registers, PC, Z, stack state, faults and full memory, across 21 configurations.
+- [ ] Expand the differential suite to cover every remaining encoding/boundary combination and reset recovery.
 - [ ] Complete independent reset/fault/ready-valid/handshake verification with explicit sensitivity tests.
 - [ ] Complete independent architecture and hazard review; resolve or document every blocker.
 - [ ] Complete the full-CPU synthesis/timing audit with exact repeated measurements and documented constraints.
@@ -46,7 +49,7 @@
 
 ## Reproduction and evidence
 
-The authoritative CI entry point is [`.github/workflows/matrixflow-von-neumann.yml`](../.github/workflows/matrixflow-von-neumann.yml). It runs the Python reference checks, Icarus Verilog testbenches, Yosys synthesis/mapping comparisons, and mapping-report parsers.
+The authoritative CI entry point is [`.github/workflows/matrixflow-von-neumann.yml`](../.github/workflows/matrixflow-von-neumann.yml). The latest complete reset-corrected validation is [run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449), which passed all 51 RTL/synthesis steps and the Python reference job on code commit `35778e4a4c6c0f97a129b00dba8edcd494fb5a7b`. Documentation-only changes after that code commit are being revalidated separately.
 
 Relevant recorded runs:
 
