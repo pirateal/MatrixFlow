@@ -12,6 +12,7 @@ import json
 import os
 import socket
 import ssl
+import time
 import uuid
 from urllib.parse import urlencode, urlsplit
 
@@ -78,25 +79,38 @@ class NetworkAgent:
         if body is not None:
             headers["Content-Type"] = content_type
             headers["Content-Length"] = str(len(body))
-        previous_timeout = self.connection.timeout
         request_timeout = timeout if timeout is not None else self.timeout
-        self.connection.timeout = request_timeout
-        if self.connection.sock is not None:
-            self.connection.sock.settimeout(request_timeout)
-        try:
-            self.connection.request(
-                method, f"{self.path_prefix}{path}", body=body, headers=headers
-            )
-            response = self.connection.getresponse()
-            raw = response.read(self.max_payload_bytes + 8192)
-            status = response.status
-            if response.will_close:
-                self.connection.close()
-            return status, raw
-        finally:
-            self.connection.timeout = previous_timeout
+        # MFC1 send IDs and ACKs are idempotent, so retrying after an edge
+        # timeout/502 cannot enqueue or acknowledge the same message twice.
+        for attempt in range(4):
+            previous_timeout = self.connection.timeout
+            self.connection.timeout = request_timeout
             if self.connection.sock is not None:
-                self.connection.sock.settimeout(previous_timeout)
+                self.connection.sock.settimeout(request_timeout)
+            try:
+                self.connection.request(
+                    method, f"{self.path_prefix}{path}", body=body, headers=headers
+                )
+                response = self.connection.getresponse()
+                raw = response.read(self.max_payload_bytes + 8192)
+                status = response.status
+                if status in (502, 503, 504) and attempt < 3:
+                    self.connection.close()
+                    time.sleep(0.25 * (2 ** attempt))
+                    continue
+                if response.will_close:
+                    self.connection.close()
+                return status, raw
+            except (OSError, http.client.HTTPException):
+                self.connection.close()
+                if attempt == 3:
+                    raise
+                time.sleep(0.25 * (2 ** attempt))
+            finally:
+                self.connection.timeout = previous_timeout
+                if self.connection.sock is not None:
+                    self.connection.sock.settimeout(previous_timeout)
+        raise RuntimeError("unreachable HTTP retry state")
 
     @staticmethod
     def parse_json(status: int, raw: bytes) -> dict:
