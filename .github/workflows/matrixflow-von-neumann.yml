@@ -50,6 +50,8 @@ jobs:
         run: python -m unittest discover -s experiments/von_neumann -p 'test_full_cpu_mapping_report.py' -v
       - name: Run golden-model tests
         run: python -m unittest discover -s von_neumann/reference -v
+      - name: Test resident thermal double-buffer reference invariants
+        run: python -m unittest discover -s experiments/von_neumann -p 'test_matrixflow_thermal_resident_reference.py' -v
 
   rtl-simulation:
     runs-on: ubuntu-latest
