@@ -66,6 +66,7 @@ jobs:
       - name: Run IPFS-bootstrapped Petals DHT test
         timeout-minutes: 8
         run: |
+          set -euo pipefail
           cd experiments/petals-eight-worker
           python -u test_ipfs_dht_bridge.py 2>&1 | tee ipfs-petals-bridge.log
       - name: Upload bridge diagnostics
