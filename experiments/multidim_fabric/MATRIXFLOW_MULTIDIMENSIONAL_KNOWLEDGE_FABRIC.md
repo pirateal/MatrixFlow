@@ -263,3 +263,14 @@ The module defines read-first behaviour for a same-cycle read and write: the loo
 The CPU testbench checks independent axis addressing, multiple entries in one bucket, parallel reads across different axes, registered read-valid timing, and overflow metadata. GitHub Actions now runs this test alongside the existing lookup tests.
 
 **Physical implementation boundary:** this is a synthesizable RTL memory model with six logical read/write banks, not yet a placed FPGA/ASIC memory implementation. Actual BRAM/SRAM inference, port mapping, memory initialization/loading, clock constraints, and timing/area must be checked against a target device. It is only the bucket directory: candidate record fetch is still a separate multi-read problem. The next integration step is to align these synchronous bucket outputs with candidate gathering and then implement a bounded, banked pattern-record fetch stage without reverting to a full-store register snapshot.
+
+
+### Bank-local memory organization and synchronous gather frontend
+
+The bucket directory was refactored from one flat array with six logical read addresses into six generated, independent packed-word memories. Each axis bank stores a complete bucket as one word: candidate IDs, a valid-slot bitmap, and overflow metadata. This is a better inference target than a single flat memory with six unrelated read ports: each generated bank has one synchronous read and one write/clear port. A lookup reads one bucket from each bank in parallel.
+
+The RAM arrays are deliberately not reset. Resetting every memory location would make block-memory inference harder and needlessly turn a memory initialization problem into a large reset network. The directory builder or initialization sweep must clear every bucket that may be queried before use. The testbench was corrected to initialize all six addressed buckets; reading untouched memory is undefined and must not be used to infer an empty bucket.
+
+Added `matrixflow_six_axis_bucket_lookup_frontend.v`, which directly connects the registered six-bank read outputs to the bounded candidate gather. Its `response_valid` marks the cycle in which the gathered candidates and overflow metadata belong to the request. The test exercises duplicate candidate suppression across axes, a two-entry unique union, and propagation of a bucket's incomplete-list flag.
+
+This frontend has no response back-pressure yet; it is a one-cycle read interface with a combinational gather result. A production path still needs an elastic response register, pattern-record memory with bounded multi-read strategy, and end-to-end latency/throughput tests. The packed-word memory shape is a synthesis-friendly RTL intent, not proof that a particular FPGA/ASIC tool maps it to BRAM/SRAM. Target-specific synthesis and timing remain required.
