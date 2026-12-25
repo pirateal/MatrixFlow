@@ -4,8 +4,10 @@ from matrixflow_lattice_mesh_reference import mesh_neighbours, run_mesh_referenc
 
 
 class MatrixFlowLatticeMeshReferenceTests(unittest.TestCase):
+    GEOMETRIES = ((2, 2), (3, 2), (1, 4), (4, 3))
+
     def test_rectangular_topology_has_symmetric_links(self):
-        for grid_w, grid_h in ((2, 2), (3, 2), (1, 4)):
+        for grid_w, grid_h in self.GEOMETRIES:
             neighbours = mesh_neighbours(grid_w, grid_h)
             fine_count = grid_w * grid_h
             self.assertEqual(len(neighbours), fine_count + 1)
@@ -15,7 +17,7 @@ class MatrixFlowLatticeMeshReferenceTests(unittest.TestCase):
                     self.assertIn(source, neighbours[target])
 
     def test_parameterized_meshes_quiesce_for_every_single_event(self):
-        for grid_w, grid_h in ((2, 2), (3, 2), (1, 4)):
+        for grid_w, grid_h in self.GEOMETRIES:
             node_count = grid_w * grid_h + 1
             for node in range(node_count):
                 for value in range(16):
