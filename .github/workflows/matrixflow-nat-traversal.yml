@@ -130,7 +130,7 @@ jobs:
           echo "comment_id=$comment_id" >> "$GITHUB_OUTPUT"
           echo "RENDEZVOUS_ENDPOINT_PUBLISHED=PASS"
           # Keep the connector alive while the peer discovers and tests the endpoint.
-          sleep 100
+          sleep 45
 
   peer:
     needs: rendezvous
