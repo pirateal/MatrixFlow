@@ -7,7 +7,6 @@ on:
       - cache-aware-matrixflow-lab
     paths:
       - ".github/workflows/matrixflow-petals-distributed-inference.yml"
-      - "experiments/petals-eight-worker/**"
 
 permissions:
   contents: read
