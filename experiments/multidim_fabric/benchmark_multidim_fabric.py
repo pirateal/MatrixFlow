@@ -17,7 +17,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from matrixflow_multidim_fabric import MultidimensionalKnowledgeFabric
 
 CONTEXT = "benchmark-v1"
-AXES = 6
 SIZES = (64, 256, 1024)
 QUERY_COUNT = 400
 SEED = 20261225
@@ -65,6 +64,7 @@ def run_size(size: int, rng: random.Random) -> dict:
     flat = dict(expected)
     direct_fabric = MultidimensionalKnowledgeFabric()
     hierarchy_fabric = MultidimensionalKnowledgeFabric()
+    hierarchy_linear_fabric = MultidimensionalKnowledgeFabric(use_hierarchy_index=False)
     composition_fabric = MultidimensionalKnowledgeFabric()
     routing_fabric = MultidimensionalKnowledgeFabric()
 
@@ -75,9 +75,9 @@ def run_size(size: int, rng: random.Random) -> dict:
     for i, coord in enumerate(coords):
         value = expected[coord]
         direct_fabric.add_answer(coord, CONTEXT, value)
-        hierarchy_fabric.add_hierarchical_answer(
-            (coord[0], None, None, None, None, None), CONTEXT, value,
-        )
+        pattern = (coord[0], None, None, None, None, None)
+        hierarchy_fabric.add_hierarchical_answer(pattern, CONTEXT, value)
+        hierarchy_linear_fabric.add_hierarchical_answer(pattern, CONTEXT, value)
 
         a = coordinate(i, 101)
         b = coordinate(i, 202)
@@ -85,7 +85,6 @@ def run_size(size: int, rng: random.Random) -> dict:
         source = coordinate(i, 404)
         component_a[a] = reference_value(a)
         component_b[b] = reference_value(b)
-        component_a[a] = component_a[a]
         composition_fabric.add_answer(a, CONTEXT, component_a[a])
         composition_fabric.add_answer(b, CONTEXT, component_b[b])
         composition_fabric.add_composition(target, (a, b), CONTEXT)
@@ -105,6 +104,11 @@ def run_size(size: int, rng: random.Random) -> dict:
 
     def hierarchy_lookup(query):
         result = hierarchy_fabric.lookup(query, CONTEXT)
+        assert result.hit and result.payload == expected[query]
+        return result.payload
+
+    def hierarchy_linear_lookup(query):
+        result = hierarchy_linear_fabric.lookup(query, CONTEXT)
         assert result.hit and result.payload == expected[query]
         return result.payload
 
@@ -132,6 +136,7 @@ def run_size(size: int, rng: random.Random) -> dict:
         assert direct_lookup(query) == calculate(query)
         assert fabric_direct(query) == calculate(query)
         assert hierarchy_lookup(query) == calculate(query)
+        assert hierarchy_linear_lookup(query) == calculate(query)
         assert len(composition_lookup(query)) == 2
         assert len(routed_lookup(query)) == 2
 
@@ -139,6 +144,7 @@ def run_size(size: int, rng: random.Random) -> dict:
     serialised = {
         "flat_exact_table_pickle_bytes": len(pickle.dumps(flat, protocol=5)),
         "hierarchy_records_pickle_bytes": len(pickle.dumps(hierarchy_fabric._hierarchy, protocol=5)),
+        "hierarchy_index_pickle_bytes": len(pickle.dumps(dict(hierarchy_fabric._hierarchy_index), protocol=5)),
         "composition_records_pickle_bytes": len(pickle.dumps(composition_fabric._compositions, protocol=5)),
         "routing_records_pickle_bytes": len(pickle.dumps(routing_fabric._edges, protocol=5))
             + len(pickle.dumps(routing_fabric._answers, protocol=5)),
@@ -147,7 +153,8 @@ def run_size(size: int, rng: random.Random) -> dict:
         "conventional_calculation": timed_ns(calculate, queries),
         "flat_exact_dict": timed_ns(direct_lookup, queries),
         "fabric_exact_lookup": timed_ns(fabric_direct, queries),
-        "fabric_hierarchical_lookup": timed_ns(hierarchy_lookup, queries),
+        "fabric_hierarchical_linear_scan": timed_ns(hierarchy_linear_lookup, queries),
+        "fabric_hierarchical_indexed": timed_ns(hierarchy_lookup, queries),
         "fabric_composition": timed_ns(composition_lookup, queries),
         "fabric_one_hop_routing": timed_ns(routed_lookup, queries),
     }
