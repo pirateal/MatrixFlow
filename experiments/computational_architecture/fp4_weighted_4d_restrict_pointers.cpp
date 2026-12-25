@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <new>
+#include <thread>
 #ifdef _MSC_VER
 #include <malloc.h>
 #endif
@@ -316,7 +317,7 @@ static bool run_case60(int side,int iterations,int repeats) {
       <<",\"restrict_alignment_interaction\":"<<restrict_alignment_interaction
       <<",\"exact_match\":true"
       <<",\"coefficient_table_bytes\":"<<sizeof(COEFF_TABLE47)
-      <<",\"checksum\":"<<checksum49(expected)
+      <<",\"checksum\":"<<checksum_ptr54(expected.data(),expected.size())
       <<",\"sink\":"<<sink60<<"}\n";
     return true;
 }
