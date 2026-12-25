@@ -158,17 +158,8 @@ class MultidimensionalKnowledgeFabric:
             self.total_records_visited += 1
             return LookupResult(True, "direct", self._answers[direct_key], (start,), 0, 1)
 
-        status, payload, hierarchy_records = self._hierarchical_match(start, context)
-        if status == "hit":
-            self.hierarchical_hits += 1
-            self.total_records_visited += hierarchy_records
-            return LookupResult(True, "hierarchical", payload, (start,), 0, hierarchy_records)
-        if status == "ambiguous":
-            self.ambiguous_matches += 1
-            self.misses += 1
-            self.total_records_visited += hierarchy_records
-            return LookupResult(False, "ambiguous", None, (), 0, hierarchy_records)
-
+        # An explicit composition attached to this exact target takes precedence
+        # over a broader wildcard hierarchy pattern for the same address.
         composition = self._compositions.get(direct_key)
         if composition is not None:
             values = []
@@ -186,6 +177,17 @@ class MultidimensionalKnowledgeFabric:
                     True, "composed", tuple(values),
                     (start,) + composition.components, 0, visited_components,
                 )
+
+        status, payload, hierarchy_records = self._hierarchical_match(start, context)
+        if status == "hit":
+            self.hierarchical_hits += 1
+            self.total_records_visited += hierarchy_records
+            return LookupResult(True, "hierarchical", payload, (start,), 0, hierarchy_records)
+        if status == "ambiguous":
+            self.ambiguous_matches += 1
+            self.misses += 1
+            self.total_records_visited += hierarchy_records
+            return LookupResult(False, "ambiguous", None, (), 0, hierarchy_records)
 
         queue = deque([(start, (start,), 0)])
         visited = {start}
