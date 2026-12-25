@@ -26,6 +26,8 @@ on:
       - "von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v"
       - "von_neumann/rtl/matrixflow_neural_logic_recurrent_4x4.v"
       - "von_neumann/rtl/tb_matrixflow_neural_logic_recurrent_4x4.v"
+      - "von_neumann/rtl/matrixflow_two_layer_recurrent_fp4_4x4.v"
+      - "von_neumann/rtl/tb_matrixflow_two_layer_recurrent_fp4_4x4.v"
       - ".github/workflows/matrixflow-neural-logic.yml"
   workflow_dispatch:
 
@@ -39,7 +41,7 @@ concurrency:
 jobs:
   reference:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -57,25 +59,21 @@ jobs:
         run: python -m unittest discover -s experiments/von_neumann -p 'test_matrixflow_two_layer_neural_lattice.py' -v
       - name: Run two-layer demonstration
         run: python experiments/von_neumann/matrixflow_two_layer_neural_lattice.py --steps 8
-      - name: Simulate 4x4 recurrent FP4 RTL and verify event-gated bank swaps
+      - name: Install RTL tools
         run: |
           sudo apt-get update
           sudo apt-get install -y iverilog yosys
-          iverilog -g2012 -Wall -s tb_matrixflow_neural_logic_recurrent_4x4 -o /tmp/mf_neural_logic_tb \
-            von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v \
-            von_neumann/rtl/matrixflow_neural_logic_recurrent_4x4.v \
-            von_neumann/rtl/tb_matrixflow_neural_logic_recurrent_4x4.v
+      - name: Simulate original recurrent FP4 RTL
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_neural_logic_recurrent_4x4 -o /tmp/mf_neural_logic_tb von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_neural_logic_recurrent_4x4.v von_neumann/rtl/tb_matrixflow_neural_logic_recurrent_4x4.v
           vvp /tmp/mf_neural_logic_tb
       - name: Simulate two-layer recurrent FP4 RTL against reference vector
         run: |
-          iverilog -g2012 -Wall -s tb_matrixflow_two_layer_recurrent_fp4_4x4 -o /tmp/mf_two_layer_tb \\
-            von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v \\
-            von_neumann/rtl/matrixflow_two_layer_recurrent_fp4_4x4.v \\
-            von_neumann/rtl/tb_matrixflow_two_layer_recurrent_fp4_4x4.v
+          iverilog -g2012 -Wall -s tb_matrixflow_two_layer_recurrent_fp4_4x4 -o /tmp/mf_two_layer_tb von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_two_layer_recurrent_fp4_4x4.v von_neumann/rtl/tb_matrixflow_two_layer_recurrent_fp4_4x4.v
           vvp /tmp/mf_two_layer_tb
       - name: Synthesize two-layer recurrent FP4 RTL
         run: |
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_two_layer_recurrent_fp4_4x4.v; hierarchy -check -top matrixflow_two_layer_recurrent_fp4_4x4; proc; opt; check; synth -top matrixflow_two_layer_recurrent_fp4_4x4; check; stat"
-      - name: Synthesize recurrent FP4 RTL
+      - name: Synthesize original recurrent FP4 RTL
         run: |
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_neural_logic_recurrent_4x4.v; hierarchy -check -top matrixflow_neural_logic_recurrent_4x4; proc; opt; check; synth -top matrixflow_neural_logic_recurrent_4x4; check; stat"
