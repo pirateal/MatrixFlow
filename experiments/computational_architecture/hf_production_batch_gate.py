@@ -17,6 +17,7 @@ SUPPORTED_EXPERIMENTS = {
     "pass45_hf_cross_lattice_rank_residual_refinement": "shared-local-basis-high-rank-refinement",
     "pass46_smollm2_activation_conditioned_input_subspace": "activation-conditioned-input-subspace",
     "pass47_smollm2_activation_weighted_output_svd": "activation-weighted-output-svd",
+    "pass48_smollm2_output_block_weighted_svd": "output-block-activation-weighted-svd",
 }
 COMBINED_EXPERIMENTS = {
     "pass41_hf_weight_fp16_factor_int4_residual": 36,
@@ -24,6 +25,7 @@ COMBINED_EXPERIMENTS = {
     "pass45_hf_cross_lattice_rank_residual_refinement": 36,
     "pass46_smollm2_activation_conditioned_input_subspace": 18,
     "pass47_smollm2_activation_weighted_output_svd": 18,
+    "pass48_smollm2_output_block_weighted_svd": 18,
 }
 
 
@@ -65,6 +67,7 @@ def _case_key(item: dict[str, Any]) -> tuple[Any, ...]:
         item.get("rank_out"),
         item.get("rank_in"),
         item.get("block_size"),
+        item.get("output_block_size"),
         float(item.get("residual_density_requested", -1.0)),
     )
 
@@ -89,7 +92,11 @@ def select_candidates(
             and activation_rows is not None and activation_rows > 0
             and isinstance(activation_hash, str) and len(activation_hash) == 64
         )
-        if item.get("experiment") == "pass46_smollm2_activation_conditioned_input_subspace":
+        if item.get("experiment") in {
+            "pass46_smollm2_activation_conditioned_input_subspace",
+            "pass47_smollm2_activation_weighted_output_svd",
+            "pass48_smollm2_output_block_weighted_svd",
+        }:
             train_indices = item.get("train_prompt_indices")
             holdout_indices = item.get("holdout_prompt_indices")
             real_activation = (
@@ -133,6 +140,7 @@ def select_candidates(
             "rank": best.get("rank"),
             "rank_out": best.get("rank_out"),
             "rank_in": best.get("rank_in"),
+            "output_block_size": best.get("output_block_size"),
             "residual_density": best["residual_density_requested"],
             "output_relative_error": best["output_relative_error"],
             "output_cosine_similarity": best["output_cosine_similarity"],
@@ -154,6 +162,8 @@ def select_candidates(
         }
         if "block_size" in best:
             candidate["block_size"] = best["block_size"]
+        if "output_block_size" in best:
+            candidate["output_block_size"] = best["output_block_size"]
         selected[projection] = candidate
 
     return {
@@ -179,6 +189,7 @@ def build_report(
     refinement_result: str = "unknown",
     activation_subspace_result: str = "unknown",
     activation_weighted_svd_result: str = "unknown",
+    output_block_svd_result: str = "unknown",
     activation_result: str = "unknown",
 ) -> dict[str, Any]:
     records = load_records(results_dir, experiment_name)
@@ -198,8 +209,9 @@ def build_report(
             and refinement_result == "success"
             and activation_subspace_result == "success"
             and activation_weighted_svd_result == "success"
+            and output_block_svd_result == "success"
         )
-        report_name = "pass41_pass43_pass45_pass46_pass47_real_model_production_batch_gate"
+        report_name = "pass41_pass43_pass45_pass46_pass47_pass48_real_model_production_batch_gate"
     else:
         required_counts = {experiment_name: expected_cases}
         matrix_jobs_ok = matrix_result == "success"
@@ -241,7 +253,7 @@ def build_report(
     })
     return {
         "experiment": report_name,
-        "candidate_experiment": experiment_name or "pass41+pass43+pass45+pass46+pass47",
+        "candidate_experiment": experiment_name or "pass41+pass43+pass45+pass46+pass47+pass48",
         "status": "candidate-ready" if candidate_ready else "dense-fallback",
         "candidate_ready": candidate_ready,
         "production_deployment_performed": False,
@@ -261,6 +273,7 @@ def build_report(
             "rank_refinement_job_result": refinement_result if experiment_name is None else "not-applicable",
             "activation_subspace_job_result": activation_subspace_result if experiment_name is None else "not-applicable",
             "activation_weighted_svd_job_result": activation_weighted_svd_result if experiment_name is None else "not-applicable",
+            "output_block_svd_job_result": output_block_svd_result if experiment_name is None else "not-applicable",
             "required_experiments": required_counts,
             "maximum_output_relative_error": max_output_error,
             "minimum_storage_ratio": min_storage_ratio,
@@ -297,6 +310,7 @@ def main() -> None:
         refinement_result=os.environ.get("HF_REFINEMENT_RESULT", "unknown"),
         activation_subspace_result=os.environ.get("HF_SUBSPACE_RESULT", "unknown"),
         activation_weighted_svd_result=os.environ.get("HF_WEIGHTED_SVD_RESULT", "unknown"),
+        output_block_svd_result=os.environ.get("HF_OUTPUT_BLOCK_SVD_RESULT", "unknown"),
     )
     (args.output_dir / "production_batch_manifest.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -313,6 +327,7 @@ def main() -> None:
         f"- **High-rank refinement job:** {report['criteria']['rank_refinement_job_result']}",
         f"- **Activation-conditioned subspace job:** {report['criteria']['activation_subspace_job_result']}",
         f"- **Activation-weighted SVD job:** {report['criteria']['activation_weighted_svd_job_result']}",
+        f"- **Output-block weighted SVD job:** {report['criteria']['output_block_svd_job_result']}",
         f"- **Error limit:** {args.max_output_error:.3%}",
         f"- **Minimum storage ratio:** {args.min_storage_ratio:.2f}x",
         f"- **Minimum apply speedup:** {args.min_apply_speedup:.2f}x", "",
@@ -328,6 +343,8 @@ def main() -> None:
             else:
                 rank_label = f"rank {selected['rank']}"
             block = f", block {selected['block_size']}" if "block_size" in selected else ""
+            if "output_block_size" in selected:
+                block += f", output tile {selected['output_block_size']}"
             summary.append(
                 f"- **{projection}:** {selected['method']}, {rank_label}{block}, "
                 f"residual {selected['residual_density']:.1%}, "

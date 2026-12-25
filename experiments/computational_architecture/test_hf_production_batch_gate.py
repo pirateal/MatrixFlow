@@ -235,7 +235,7 @@ class ProductionBatchGateTests(unittest.TestCase):
         )
         self.assertIsNone(rejected["selected_by_projection"]["gate_proj"])
 
-    def test_complete_144_case_batch_passes_only_with_all_four_lanes(self):
+    def test_complete_180_case_batch_passes_only_with_all_six_lanes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             rows = []
@@ -280,27 +280,41 @@ class ProductionBatchGateTests(unittest.TestCase):
                     )
                     item["residual_density_requested"] = 0.0
                     rows.append(item)
-            self.assertEqual(len(rows), 162)
+            for projection in projections:
+                for output_block_size in (64, 128):
+                    for rank in (16, 32, 48):
+                        item = record(
+                            projection, rank, 0.005, 2.0, 1.2,
+                            experiment="pass48_smollm2_output_block_weighted_svd",
+                        )
+                        item["output_block_size"] = output_block_size
+                        item["residual_density_requested"] = 0.0
+                        rows.append(item)
+            self.assertEqual(len(rows), 180)
             (root / "complete.jsonl").write_text(
                 "\n".join(json.dumps(x) for x in rows) + "\n",
                 encoding="utf-8",
             )
             report = build_report(
-                root, expected_cases=162, max_output_error=0.01,
+                root, expected_cases=180, max_output_error=0.01,
                 min_storage_ratio=1.0, min_apply_speedup=1.0,
                 sample_result="success", activation_result="success",
                 matrix_result="success", cross_lattice_result="success",
                 refinement_result="success", activation_subspace_result="success",
-                activation_weighted_svd_result="success",
+                activation_weighted_svd_result="success", output_block_svd_result="success",
             )
             self.assertTrue(report["candidate_ready"])
-            self.assertEqual(report["unique_matrix_cases"], 162)
+            self.assertEqual(report["unique_matrix_cases"], 180)
             self.assertEqual(
                 report["case_count_by_experiment"]["pass46_smollm2_activation_conditioned_input_subspace"],
                 18,
             )
             self.assertEqual(
                 report["case_count_by_experiment"]["pass47_smollm2_activation_weighted_output_svd"],
+                18,
+            )
+            self.assertEqual(
+                report["case_count_by_experiment"]["pass48_smollm2_output_block_weighted_svd"],
                 18,
             )
 
@@ -316,6 +330,36 @@ class ProductionBatchGateTests(unittest.TestCase):
             )
             self.assertFalse(report["candidate_ready"])
             self.assertTrue(report["dense_fallback_required"])
+
+
+    def test_pass48_output_block_candidate_retains_tile_size(self):
+        item = record(
+            "gate_proj", 32, 0.005, 1.8, 1.3,
+            experiment="pass48_smollm2_output_block_weighted_svd",
+        )
+        item["output_block_size"] = 64
+        item["train_prompt_indices"] = [0, 1, 2, 3]
+        item["holdout_prompt_indices"] = [4, 5]
+        item["train_activation_rows"] = 80
+        item["holdout_activation_rows"] = 48
+        selected = select_candidates(
+            [item], max_output_error=0.01,
+            min_storage_ratio=1.0, min_apply_speedup=1.0,
+        )
+        picked = selected["selected_by_projection"]["gate_proj"]
+        self.assertEqual(picked["method"], "output-block-activation-weighted-svd")
+        self.assertEqual(picked["output_block_size"], 64)
+
+    def test_output_block_size_distinguishes_duplicate_case_keys(self):
+        a = record(
+            "gate_proj", 32, 0.005, 1.8, 1.3,
+            experiment="pass48_smollm2_output_block_weighted_svd",
+        )
+        b = dict(a)
+        a["output_block_size"] = 64
+        b["output_block_size"] = 128
+        from hf_production_batch_gate import _case_key
+        self.assertNotEqual(_case_key(a), _case_key(b))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

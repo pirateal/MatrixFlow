@@ -129,3 +129,6 @@ Pass45 expands local rank to 24/32/48 and residual density to 5/10%, across bloc
 
 
 | F-027 | P1 | Test activation-weighted output SVD on disjoint SmolLM2 prompt holdout | Pass47 implementation, tests and 18-case factory lane added; CI pending | Truncated SVD of training projection outputs, least-squares input lift, FP16 factors, holdout error, storage and actual apply timing |
+
+
+| F-028 | P1 | Validate output-tiled activation-weighted projection on real SmolLM2 activations | Pass48 implementation and 18-case batch committed; CI pending | Independent per-output-tile SVD and input lifts, FP16 factors, padded storage/operation costs, disjoint holdout, strict 1%/1x/1x gates |

@@ -327,3 +327,14 @@ For each projection, it forms the training output matrix (Y_{train}=X_{train}W^T
 The Pass47 sweep covers three MLP projections and ranks 32, 64, 96, 128, 160 and 192: 18 cases. The combined real-model gate now requires exactly 162 unique records across Pass41, Pass43, Pass45, Pass46 and Pass47, plus successful sampler and activation capture and a consistent pinned activation hash. Holdout output relative error must remain ≤1%, actual FP16 factor storage must save space, and measured apply speed must beat dense. If no method passes all requirements for every projection, dense fallback remains mandatory.
 
 This experiment is more directly aligned with the target projection outputs than selecting high-variance input directions alone. It still measures projection-level outputs; full SiLU-gated MLP validation and native runtime execution remain subsequent acceptance stages.
+
+
+## Pass48 — output-tiled activation-weighted SVD
+
+Pass47 fits one activation-weighted factor pair for an entire projection. Pass48 partitions output channels into independent tiles; each tile computes its own training output SVD and its own least-squares input lift. This lets different output regions retain different input directions rather than sharing one global basis.
+
+For each output tile (g), it forms (Y_g=X_{train}W_g^T), takes a rank-(k) truncated SVD, and solves (X_{train}A_g\approx U_{g,k}\Sigma_{g,k}). The tile stores (A_g) and (V_{g,k}), both FP16-rounded. Inference computes each tile's latent coordinates and reconstructs its output channels independently. This is a non-symmetric, output-partitioned structure and is a useful bridge toward MatrixFlow's per-cell/per-lattice computation.
+
+Pass48 tests three projections × output tile sizes 64/128 × ranks 16/32/48: 18 cases. The final partial tile is zero-padded in the current runtime buffer, and storage and operation accounting charge the full padded shape. This deliberately avoids hiding padding overhead. Output error is measured on all disjoint holdout prompt tokens; selection also requires at least 1× serialized storage saving and 1× measured apply speedup.
+
+The production candidate matrix now expects exactly 198 records across Pass41, Pass43, Pass45, Pass46, Pass47 and Pass48. Candidate readiness additionally requires successful completion of every lane and one shared immutable model/activation hash. Dense fallback remains the only outcome if any projection has no eligible candidate.
