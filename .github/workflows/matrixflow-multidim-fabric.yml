@@ -37,6 +37,12 @@ jobs:
         run: |
           iverilog -g2012 -s tb_matrixflow_hierarchy_lookup_port -o /tmp/mf-hierarchy-port.vvp experiments/multidim_fabric/rtl/matrixflow_hierarchy_comparator_bank.v experiments/multidim_fabric/rtl/matrixflow_hierarchy_lookup_port.v experiments/multidim_fabric/rtl/tb_matrixflow_hierarchy_lookup_port.v
           vvp /tmp/mf-hierarchy-port.vvp
+      - name: Simulate six-axis candidate gather
+        run: |
+          iverilog -g2012 -s tb_matrixflow_six_axis_candidate_gather -o /tmp/mf-six-axis-gather.vvp \\
+            experiments/multidim_fabric/rtl/matrixflow_six_axis_candidate_gather.v \\
+            experiments/multidim_fabric/rtl/tb_matrixflow_six_axis_candidate_gather.v
+          vvp /tmp/mf-six-axis-gather.vvp
       - name: Synthesize hierarchy comparator scaling
         run: |
           : > /tmp/mf-hierarchy-bank-yosys.log
