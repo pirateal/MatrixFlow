@@ -179,3 +179,18 @@ python -u -m petals.cli.run_server bigscience/bloom-560m \\
 The `--block_indices` syntax is `start:end` (exclusive end). The upstream server implementation confirms that CPU mode requires explicit `--num_blocks` or `--block_indices`; otherwise automatic block placement is GPU-oriented. See [Petals server CLI source](https://github.com/bigscience-workshop/petals/blob/main/src/petals/cli/run_server.py) and [server implementation](https://github.com/bigscience-workshop/petals/blob/main/src/petals/server/server.py).
 
 Next diagnosis is to inspect the live log for the exact last successful stage: config resolution, Hugging Face download, block deserialization/conversion, DHT announce, or inbound reachability. Do not switch to a different architecture/model until we know whether the failure is model loading or networking; BLOOM-560M is already a small supported starting point.
+
+
+## Eight-runner Petals communication probe
+
+The DHT-only matrix has been expanded from two to eight independent GitHub-hosted CPU runners (workers A–H). Each runner installs the same pinned CPU Petals/Hivemind stack, prints the installed command help and runtime versions, then starts a bounded DHT process using the public Petals bootstrap peers. This is deliberately a lightweight networking test; it does not download model weights.
+
+Acceptance evidence per worker:
+- Petals and Hivemind import and report versions.
+- `run_dht --help` and `run_server --help` exit successfully.
+- bootstrap DNS/TCP diagnostics are recorded.
+- DHT log reports a populated routing table.
+
+A populated routing table proves DHT peer discovery, not that all eight workers have direct pairwise transport paths. The next stage must validate activation/peer transport or use a controlled private swarm. The existing eight-runner GitHub Issues mailbox test is separate application-level messaging evidence and must not be described as Petal's inference transport.
+
+More workers do not automatically make autoregressive generation faster. Each token must pass through the model's sequential layer blocks; splitting those blocks across more machines can add network hops and latency. The likely benefit is fitting a larger model or serving more concurrent requests. Benchmark 2, 4, and 8 workers using identical model, prompt, and generation settings before making a speed claim.
