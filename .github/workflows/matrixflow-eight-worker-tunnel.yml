@@ -202,6 +202,9 @@ jobs:
           fi
           cp /tmp/mfrc-cluster-report.json mfrc-eight-worker-report.json
           echo "EIGHT_WORKER_CLUSTER=PASS"
+          echo "DISTRIBUTED_OPERATION=INT8_MATVEC_V1"
+          echo "EXPECTED_MATRIX_SHAPE=256x256"
+          echo "EXPECTED_MACS=65536"
           jq '{
             expected_workers,
             registered_workers,
