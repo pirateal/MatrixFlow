@@ -27,7 +27,8 @@ class CrossLatticeProjectionTests(unittest.TestCase):
             weight, "test/model", "a" * 40, "b" * 64, 0, "gate_proj",
             block_size=8, rank=3, residual_density=0.0, repeats=2, batch_size=4,
         )
-        self.assertLess(record.output_relative_error, 1e-5)
+        self.assertLess(record.output_relative_error, 1e-3)
+        self.assertEqual(record.factor_dtype, "float16")
         self.assertFalse(record.factor_creation_in_apply)
         self.assertTrue(record.residual_coordinates_included)
         self.assertGreater(record.storage_ratio, 1.0)

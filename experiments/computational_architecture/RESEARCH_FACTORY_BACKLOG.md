@@ -97,7 +97,7 @@ Pass41 now culminates in `hf-production-batch`, which gathers the full real-mode
 
 ## Pass42 — real-weight two-axis 4D Tucker cross-lattice
 
-| F-023 | P1 | Test shared output/input outer bases plus a local 4D interaction core against imported model weights | New 36-case sweep queued | Exact reference, FP16 A/B/core factors, signed INT4 residuals with four-coordinate costs, output error, storage, MACs, factor-build time and measured apply timing |
+| F-024 | P2 | Compare two-sided Tucker/HOSVD outer bases plus a local 4D interaction core against imported model weights | Prototype and unit tests available; separate 36-case reference lane | Exact reference, FP16 A/B/core factors, signed INT4 residuals with four-coordinate costs, output error, storage, MACs, factor-build time and measured apply timing |
 
 Pass41 outcome: all 36 SmolLM2-135M layer-15 gate/up/down cases completed. Output relative errors were approximately 0.66–0.98, even where storage ratios reached roughly 4.3x–52.4x. No case met the 1% output-error requirement. Some large speed ratios belonged to the least accurate configurations and are not usable model acceleration. Dense fallback is the correct outcome.
 
@@ -108,6 +108,6 @@ Pass42 tests a two-sided outer Tucker factorization:
 This is an approximation of arbitrary imported tensors, not a lossless identity. The same strict gate applies: all 36 unique configurations, <=1% output relative error, >=1.0x coordinate-inclusive storage ratio, and >=1.0x measured apply speedup for every projection. Otherwise retain dense fallback.
 
 
-| F-023 | P1 | Validate Pass43 shared-local-basis cross-lattice projection on imported model weights | Pass42 implementation and four local unit tests complete; 54-case GitHub batch queued | Compare shared local bases + per-cell interaction cores + INT4 residual against global low-rank; retain dense fallback unless every MLP projection passes accuracy, storage and speed gates |
+| F-023 | P1 | Validate Pass43 shared-local-basis cross-lattice projection on imported model weights | Pass43 implementation and four local unit tests complete; 54-case GitHub batch queued | Compare shared local bases + per-cell interaction cores + INT4 residual against global low-rank; retain dense fallback unless every MLP projection passes accuracy, storage and speed gates |
 
 Pass43 expands the imported-weight research from a single global low-rank approximation to the shared-local-basis cross-lattice method. Pass42's 4D Tucker lane remains independent. The factory now runs both matrices in parallel and combines their 90 records into one fail-closed production batch gate. A passing metadata gate is only a shortlist: packed payload serialization, native CPU execution, full-layer inference, and target-PC measurements remain separate required milestones.

@@ -55,6 +55,8 @@ jobs:
           python experiments/computational_architecture/test_fp4_weighted_4d_e2e.py
           python experiments/computational_architecture/test_fp4_weighted_4d_anf_packed_e2e.py
           python experiments/computational_architecture/test_hf_tucker_4d.py
+          python experiments/computational_architecture/test_hf_cross_lattice_projection.py
+          python experiments/computational_architecture/test_hf_production_batch_gate.py
           python experiments/computational_architecture/test_fp4_weighted_4d_matrix_multiplier.py
       - name: Upload core test record
         if: always()
@@ -627,11 +629,6 @@ jobs:
         with:
           name: research-factory-smollm2-135m-mlp-sample
           path: model-sample/
-      - name: Run cross-lattice and production-gate unit tests
-        working-directory: experiments/computational_architecture
-        run: |
-          python -m unittest -v test_hf_cross_lattice_projection.py
-          python -m unittest -v test_hf_production_batch_gate.py
       - name: Measure Pass43 shared-basis cross-lattice projection
         run: |
           set -euo pipefail
@@ -761,20 +758,13 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Download completed SmolLM2 matrix results
+      - name: Download all model-weight matrix artifacts without flattening
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          pattern: research-factory-smollm2-135m-*-r*-e*
+          pattern: research-factory-smollm2-135m-*
           path: hf-results/
-          merge-multiple: true
-      - name: Download cross-lattice matrix results
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          pattern: research-factory-smollm2-135m-cross-*
-          path: hf-results/
-          merge-multiple: true
+          merge-multiple: false
       - name: Select candidates only when all production gates pass
         env:
           HF_SAMPLE_RESULT: ${{ needs.hf-model-sample.result }}

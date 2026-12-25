@@ -167,6 +167,11 @@ def run_case(
 
     start = time.perf_counter()
     u, v, cores, _ = shared_local_bases(w, block_size, rank)
+    # Round-trip the persisted factors through FP16 before reconstruction and
+    # timed apply; this makes the numerical path match the 16-bit storage model.
+    u = u.astype(np.float16).astype(np.float32)
+    v = v.astype(np.float16).astype(np.float32)
+    cores = cores.astype(np.float16).astype(np.float32)
     base = reconstruct(u, v, cores)
     factor_build_ms = (time.perf_counter() - start) * 1000.0
 
