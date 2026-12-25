@@ -51,6 +51,18 @@ These limits are not defects in the stated v1 simulation scope. They become rele
 
 The full-CPU PPA dataset has since been independently reproduced in [audit run #51748053904](https://github.com/pirateal/MatrixFlow/actions/runs/51748053904) using Yosys 0.52 and the pinned Nangate45 typical library. All eight RF/fetch configurations were repeated twice with exact area/timing equality; the measurements match the main CPU run #51745788449 exactly. This strengthens confidence in the repeatability of the synthesis screen, but does not change the pre-layout limitations above.
 
+## External memory handshake follow-up — prototype validated
+
+The CPU follow-up branch `mf-cpu-v1-memory-backend-v1` has implemented the real memory-ready path as an opt-in external backend, while retaining the internal inferred array as the default (`USE_EXTERNAL_MEMORY=0`). The top-level interface exposes request valid/access kind/write enable/address/write data and backend ready/read data.
+
+**Functional evidence:** [full CPU run #51750638044](https://github.com/pirateal/MatrixFlow/actions/runs/51750638044) passed 55/55 RTL/synthesis steps and 11/11 Python reference steps. The external-backend workload exercised instruction fetch, STORE, LOAD, CALL and RET with backend wait=2; it checked stable request metadata under back-pressure and exactly-once writes across RF_LAYOUT 0/2 and CPU wait 0/2.
+
+**Reset-abort evidence:** [run #51751101372](https://github.com/pirateal/MatrixFlow/actions/runs/51751101372) passed all four RF_LAYOUT 0/2 × CPU wait 0/2 combinations with backend wait=4. A valid but unaccepted external STORE was withdrawn by reset, memory remained unchanged, and only the restarted retry committed.
+
+**Synthesis evidence:** [run #51751389690](https://github.com/pirateal/MatrixFlow/actions/runs/51751389690) passed Yosys `synth`, `check -assert` and `stat` for both internal and external memory modes (7/7 workflow steps).
+
+The original review's physical-memory-ready finding is therefore addressed at the RTL interface and functional-test level. The remaining limitation is target integration: no characterized SRAM/BRAM macro, target-specific timing/latency adapter, FPGA fit or physical implementation is included. The exact merged candidate [#51752430962](https://github.com/pirateal/MatrixFlow/actions/runs/51752430962) is being revalidated before integration.
+
 ## Reset hazard found and corrected
 
 A dedicated reset-edge test reproduced a real side-effect hazard: when reset was asserted on the same rising edge that an otherwise-ready STORE was accepted, CPU state reset but the shared-memory write still committed. The failing evidence was [workflow #51745693488](https://github.com/pirateal/MatrixFlow/actions/runs/51745693488), which reported `memory[80]=002a` instead of the sentinel `abcd`.
