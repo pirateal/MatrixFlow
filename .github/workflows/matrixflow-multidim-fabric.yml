@@ -53,6 +53,10 @@ jobs:
         run: |
           iverilog -g2012 -s tb_matrixflow_six_axis_bucket_memory -o /tmp/mf-six-axis-bucket-memory.vvp experiments/multidim_fabric/rtl/matrixflow_six_axis_bucket_memory.v experiments/multidim_fabric/rtl/tb_matrixflow_six_axis_bucket_memory.v
           vvp /tmp/mf-six-axis-bucket-memory.vvp
+      - name: Simulate synchronous bucket-to-gather frontend
+        run: |
+          iverilog -g2012 -s tb_matrixflow_six_axis_bucket_lookup_frontend -o /tmp/mf-six-axis-frontend.vvp experiments/multidim_fabric/rtl/matrixflow_six_axis_bucket_memory.v experiments/multidim_fabric/rtl/matrixflow_six_axis_candidate_gather.v experiments/multidim_fabric/rtl/matrixflow_six_axis_bucket_lookup_frontend.v experiments/multidim_fabric/rtl/tb_matrixflow_six_axis_bucket_lookup_frontend.v
+          vvp /tmp/mf-six-axis-frontend.vvp
       - name: Synthesize hierarchy comparator scaling
         run: |
           : > /tmp/mf-hierarchy-bank-yosys.log
