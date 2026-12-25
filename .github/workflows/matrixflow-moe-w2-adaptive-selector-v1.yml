@@ -112,6 +112,8 @@ jobs:
               report = json.loads(path.read_text())
               assert report["layer"] == layer
               assert report["selection_used_final_test"] is False
+              assert report["release_recommendation_uses_final_test_gate"] is True
+              assert "excludes metadata" in report["storage_accounting"]
               assert report["release_recommendation"] in (
                   "factorized_plus_activation_residual", "dense_fp16_fallback"
               )
