@@ -162,6 +162,21 @@ jobs:
             -f body="$body" >/dev/null
           echo "GATEWAY_ENDPOINT_PUBLISHED=PASS"
 
+      - name: Start gateway-local CPU as Worker 0
+        env:
+          PROBE_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$PROBE_TOKEN"
+          python3 experiments/nat_traversal/cluster_worker.py \
+            --url "http://127.0.0.1:8766" --token "$PROBE_TOKEN" \
+            --worker-id "worker-0" --role gateway-local --timeout 25 \
+            > /tmp/mfrc-gateway-local-worker.log 2>&1 &
+          echo "$!" > /tmp/mfrc-gateway-local-worker.pid
+          sleep 1
+          kill -0 "$(cat /tmp/mfrc-gateway-local-worker.pid)"
+          echo "GATEWAY_LOCAL_WORKER_STARTED=PASS"
+
       - name: Wait for eight workers and collect performance report
         env:
           PROBE_TOKEN: ${{ steps.token.outputs.token }}
@@ -194,6 +209,7 @@ jobs:
             expected_workers,
             registered_workers,
             completed_workers,
+            worker_nodes,
             all_payload_checksums_valid,
             registration_spread_ms,
             broadcast_to_last_ack_ms,
@@ -215,7 +231,7 @@ jobs:
         if: always()
         run: |
           set +e
-          for pidfile in /tmp/mfrc-cluster-cloudflared.pid /tmp/mfrc-cluster-server.pid; do
+          for pidfile in /tmp/mfrc-gateway-local-worker.pid /tmp/mfrc-cluster-cloudflared.pid /tmp/mfrc-cluster-server.pid; do
             if [ -f "$pidfile" ]; then
               pid=$(cat "$pidfile")
               kill "$pid" 2>/dev/null || true
@@ -229,9 +245,9 @@ jobs:
     timeout-minutes: 5
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 7
       matrix:
-        worker: [0, 1, 2, 3, 4, 5, 6, 7]
+        worker: [1, 2, 3, 4, 5, 6, 7]
     name: worker-${{ matrix.worker }}
     steps:
       - uses: actions/checkout@v4
@@ -262,7 +278,7 @@ jobs:
           echo "WORKER_ID=worker-${{ matrix.worker }}"
           timeout 150s python3 experiments/nat_traversal/cluster_worker.py \
             --url "$url" --token "$token" \
-            --worker-id "worker-${{ matrix.worker }}" --timeout 25
+            --worker-id "worker-${{ matrix.worker }}" --role remote --timeout 25
 
   cleanup:
     if: always()

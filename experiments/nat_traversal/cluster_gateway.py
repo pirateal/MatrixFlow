@@ -65,11 +65,16 @@ class ClusterState:
             self.response_bytes += response_bytes
             self.binary_payload_bytes_sent += binary_payload_bytes
 
-    def register(self, worker_id: str, cpu_count: int) -> tuple[int, dict]:
+    def register(self, worker_id: str, cpu_count: int,
+                 worker_role: str = "remote") -> tuple[int, dict]:
         if worker_id not in self.expected_ids:
             return 400, {"ok": False, "error": "worker_id_out_of_range"}
         if cpu_count < 1 or cpu_count > 4:
             return 400, {"ok": False, "error": "cpu_count_out_of_range"}
+        if worker_role not in ("remote", "gateway-local"):
+            return 400, {"ok": False, "error": "worker_role_out_of_range"}
+        if worker_role == "gateway-local" and worker_id != "worker-0":
+            return 400, {"ok": False, "error": "gateway_local_role_reserved_for_worker_0"}
 
         now = time.perf_counter_ns()
         with self.condition:
@@ -78,6 +83,7 @@ class ClusterState:
             self.registrations[worker_id] = {
                 "worker_id": worker_id,
                 "cpu_count": cpu_count,
+                "worker_role": worker_role,
                 "registered_ns": now,
             }
             if len(self.registrations) == self.expected_workers:
@@ -154,7 +160,7 @@ class ClusterState:
                 return 409, {"ok": False, "error": "duplicate_timing"}
             if not all(0.0 <= value <= 120000.0 for value in (result_rtt_ms, worker_total_ms)):
                 return 400, {"ok": False, "error": "timing_out_of_range"}
-            if tls_connections < 1 or tls_connections > 8:
+            if tls_connections < 0 or tls_connections > 8:
                 return 400, {"ok": False, "error": "tls_connection_count_out_of_range"}
             if http_requests_per_worker < 1 or http_requests_per_worker > 16:
                 return 400, {"ok": False, "error": "http_request_count_out_of_range"}
@@ -211,6 +217,14 @@ class ClusterState:
                 "registered_workers": len(self.registrations),
                 "completed_workers": len(self.results),
                 "worker_ids": sorted(self.results),
+                "worker_nodes": [
+                    {
+                        "worker_id": wid,
+                        "role": self.registrations[wid]["worker_role"],
+                        "cpu_count": self.registrations[wid]["cpu_count"],
+                    }
+                    for wid in sorted(self.registrations)
+                ],
                 "task_id": self.task_id,
                 "payload_bytes_per_worker": len(self.payload),
                 "payload_sha256": self.payload_sha256,
@@ -369,10 +383,12 @@ def make_handler(state: ClusterState):
             if parsed.path == "/v1/register":
                 worker_id = data.get("worker_id")
                 cpu_count = data.get("cpu_count")
-                if not isinstance(worker_id, str) or not isinstance(cpu_count, int):
-                    self.send_json(400, {"ok": False, "error": "worker_id_and_cpu_count_required"}, request_bytes)
+                worker_role = data.get("worker_role", "remote")
+                if (not isinstance(worker_id, str) or not isinstance(cpu_count, int)
+                        or not isinstance(worker_role, str)):
+                    self.send_json(400, {"ok": False, "error": "worker_registration_fields_required"}, request_bytes)
                     return
-                status, payload = state.register(worker_id, cpu_count)
+                status, payload = state.register(worker_id, cpu_count, worker_role)
                 self.send_json(status, payload, request_bytes)
                 return
             if parsed.path == "/v1/timing":

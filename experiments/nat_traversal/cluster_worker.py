@@ -49,18 +49,28 @@ class GatewayClient:
 
     def __init__(self, url: str, token: str, timeout: float):
         parsed = urlsplit(url)
-        if parsed.scheme != "https" or not parsed.hostname:
-            raise ValueError("gateway URL must be HTTPS with a hostname")
+        if not parsed.hostname:
+            raise ValueError("gateway URL must contain a hostname")
         if parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError("gateway URL cannot contain credentials, query or fragment")
         self.path_prefix = parsed.path.rstrip("/")
         self.token = token
-        self.connection = IPv4HTTPSConnection(
-            parsed.hostname,
-            parsed.port or 443,
-            timeout=timeout,
-            context=ssl.create_default_context(),
-        )
+        if parsed.scheme == "https":
+            self.connection = IPv4HTTPSConnection(
+                parsed.hostname,
+                parsed.port or 443,
+                timeout=timeout,
+                context=ssl.create_default_context(),
+            )
+            self.connection_mode = "https-remote"
+        elif parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost"):
+            self.connection = http.client.HTTPConnection(
+                parsed.hostname, parsed.port or 80, timeout=timeout
+            )
+            self.connection.connect_count = 0
+            self.connection_mode = "http-loopback"
+        else:
+            raise ValueError("only HTTPS remote or HTTP loopback gateway URLs are accepted")
         self.request_count = 0
 
     def request_raw(self, method: str, path: str, payload: dict | None = None,
@@ -114,6 +124,7 @@ def main() -> int:
     parser.add_argument("--url", required=True)
     parser.add_argument("--token", required=True)
     parser.add_argument("--worker-id", required=True)
+    parser.add_argument("--role", choices=("remote", "gateway-local"), default="remote")
     parser.add_argument("--timeout", type=float, default=25.0)
     args = parser.parse_args()
 
@@ -125,7 +136,7 @@ def main() -> int:
     try:
         status, registration, register_ms = client.request_json(
             "POST", "/v1/register",
-            {"worker_id": args.worker_id, "cpu_count": 1},
+            {"worker_id": args.worker_id, "cpu_count": 1, "worker_role": args.role},
         )
         if status != 200 or registration.get("ok") is not True:
             raise RuntimeError(f"registration rejected: {registration}")
@@ -189,6 +200,8 @@ def main() -> int:
             raise RuntimeError(f"gateway did not accept timing metrics: {timing_ack}")
 
         print(f"WORKER_ID={args.worker_id}")
+        print(f"WORKER_ROLE={args.role}")
+        print(f"CONNECTION_MODE={client.connection_mode}")
         print("WORKER_REGISTER=PASS")
         print("BROADCAST_RECEIVE=PASS")
         print(f"PAYLOAD_BYTES={len(payload)}")
