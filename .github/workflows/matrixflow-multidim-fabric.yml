@@ -27,3 +27,11 @@ jobs:
         run: python -m unittest discover -s experiments/multidim_fabric -p "test_*.py" -v
       - name: Run demonstration
         run: python experiments/multidim_fabric/run_demo.py
+      - name: Benchmark calculation and fabric lookup modes
+        run: python experiments/multidim_fabric/benchmark_multidim_fabric.py > multidim-fabric-benchmark.json
+      - name: Upload benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: multidim-fabric-cpu-benchmark
+          path: multidim-fabric-benchmark.json
+          if-no-files-found: error
