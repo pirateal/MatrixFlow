@@ -30,16 +30,8 @@ module matrixflow_six_axis_bucket_memory #(
     always @(posedge clk) begin
         if (rst) begin
             read_valid <= 1'b0;
-            read_bucket_valid <= 0;
-            read_candidate_ids <= 0;
-            read_bucket_overflow <= 0;
         end else begin
             read_valid <= lookup_valid;
-            if (!lookup_valid) begin
-                read_bucket_valid <= 0;
-                read_candidate_ids <= 0;
-                read_bucket_overflow <= 0;
-            end
         end
     end
 
