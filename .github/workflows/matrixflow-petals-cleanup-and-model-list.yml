@@ -1,0 +1,72 @@
+name: MatrixFlow Petals cleanup and live model inventory
+
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-petals-cleanup-and-model-list.yml
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup-and-inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Cancel stalled MatrixFlow experiments
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set +e
+          for run_id in 51813422994 51813418827 51812488903 51812479988; do
+            echo "Requesting cancellation of run $run_id"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/cancel"
+            rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "CANCEL_REQUEST_ACCEPTED run=$run_id"
+            else
+              echo "CANCEL_REQUEST_FAILED run=$run_id exit=$rc"
+            fi
+          done
+
+      - name: Query live Petals public swarm model inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            --retry 2 --retry-delay 2 --max-time 90 \
+            https://health.petals.dev/api/v1/state \
+            --output petals-state.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          state = json.loads(Path("petals-state.json").read_text())
+          reports = state.get("model_reports", [])
+          print("PETALS_LIVE_MODEL_INVENTORY")
+          print("bootstrap_states:", state.get("bootstrap_states"))
+          print("models_found:", len(reports))
+          for model in reports:
+              rows = model.get("server_rows", [])
+              counts = {}
+              for row in rows:
+                  status = row.get("state", "unknown")
+                  counts[status] = counts.get(status, 0) + 1
+              online = counts.get("online", 0)
+              print({
+                  "name": model.get("name"),
+                  "short_name": model.get("short_name"),
+                  "state": model.get("state"),
+                  "official": model.get("official"),
+                  "num_blocks": model.get("num_blocks"),
+                  "servers": counts,
+                  "online_servers": online,
+              })
+          print("last_updated:", state.get("last_updated"))
+          if not reports:
+              raise SystemExit("Petals API returned no model_reports")
+          PY
