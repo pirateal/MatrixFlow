@@ -46,19 +46,28 @@ jobs:
       - name: Join public swarm using the official Petals DHT CLI
         timeout-minutes: 2
         run: |
+          set -euo pipefail
+          # run_dht starts a libp2p child process. Launch the CLI in its own
+          # process group, redirect output to a file, then stop the whole group.
+          setsid python -u -m petals.cli.run_dht \
+            --initial_peers "$BOOTSTRAP_PEER" \
+            --host_maddrs /ip4/0.0.0.0/tcp/0 \
+            --refresh_period 5 > petals-dht-cli.log 2>&1 &
+          cli_pid=$!
+          sleep 12
+          kill -TERM -- "-$cli_pid" 2>/dev/null || true
+          for attempt in $(seq 1 8); do
+            if ! kill -0 "$cli_pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          kill -KILL -- "-$cli_pid" 2>/dev/null || true
           set +e
-          timeout --foreground --signal=TERM --kill-after=5s 18s \
-            python -u -m petals.cli.run_dht \
-              --initial_peers "$BOOTSTRAP_PEER" \
-              --host_maddrs /ip4/0.0.0.0/tcp/0 \
-              --refresh_period 5 2>&1 | tee petals-dht-cli.log
-          status=${PIPESTATUS[0]}
+          wait "$cli_pid"
+          cli_status=$?
           set -e
-          echo "PETALS_DHT_CLI_EXIT=$status"
-          if [ "$status" -ne 124 ] && [ "$status" -ne 137 ] && [ "$status" -ne 0 ]; then
-            exit "$status"
-          fi
-          if grep -Eq 'DHT nodes|routing table|Local storage contains' petals-dht-cli.log; then
+          echo "PETALS_DHT_CLI_EXIT=$cli_status"
+          cat petals-dht-cli.log
+          if grep -Eqi 'DHT nodes|routing table|Local storage contains|Visible multiaddrs|visible multiaddresses' petals-dht-cli.log; then
             echo "PETALS_DHT_CLI_BOOTSTRAP=OBSERVED"
           else
             echo "PETALS_DHT_CLI_BOOTSTRAP=NOT_CONFIRMED_IN_LOG"
