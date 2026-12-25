@@ -1,0 +1,37 @@
+name: MatrixFlow NATS Eight-Node Leaf Mesh
+
+on:
+  push:
+    branches:
+      - mf-vnuma-v0-1
+    paths:
+      - ".github/workflows/mf-nats-leaf-mesh.yml"
+      - "experiments/mf_vnuma/nats_leaf_mesh_test.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mf-nats-leaf-mesh
+  cancel-in-progress: true
+
+jobs:
+  nats-leaf-mesh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install NATS Python client
+        run: python -m pip install --disable-pip-version-check "nats-py>=2.9,<3"
+
+      - name: Run eight-server NATS leaf mesh
+        run: |
+          set -euo pipefail
+          python experiments/mf_vnuma/nats_leaf_mesh_test.py --workdir "$RUNNER_TEMP/mf-nats"

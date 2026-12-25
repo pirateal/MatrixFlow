@@ -36,3 +36,23 @@ is not Linux or not x86-64.
 These are ephemeral Linux VMs, not eight guest operating systems installed by
 MatrixFlow onto permanent hardware. They do not share a physical kernel, RAM,
 filesystem, or CPU cache. MFC1 remains the explicit inter-worker message network.
+
+## NATS leaf-node experiment
+
+The separate `mf-nats-leaf-mesh.yml` workflow downloads the current official
+NATS Server release and starts eight independent NATS server processes on one
+Ubuntu runner. Worker 0 is the hub; workers 1–7 are leaf servers that initiate
+outbound WebSocket leaf connections to the hub. Each worker then connects to its
+local NATS server as an ordinary client. The test sends one addressed message
+between every ordered pair of distinct workers (56 messages total) and checks
+delivery and payload identity.
+
+This is a local protocol/integration validation: it proves the NATS server,
+WebSocket leaf transport, and bidirectional subject routing work together. It
+does **not** yet prove cross-VM routing through Cloudflare, nor does it pool RAM
+or provide hardware cache coherence. A later live test will connect separate
+GitHub runner VMs through an authenticated public ingress. The NATS test is
+isolated from the working MFC1 workflow.
+
+NATS reference: https://docs.nats.io/learn/topologies/leaf-nodes
+WebSocket leaf reference: https://beta-docs.nats.io/learn/websocket/leaf-nodes-over-websocket
