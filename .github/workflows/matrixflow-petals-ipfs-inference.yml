@@ -1,4 +1,4 @@
-name: MatrixFlow Eight-Worker Petals IPFS Distributed Inference
+name: MatrixFlow Four-Worker Petals IPFS Distributed Inference
 
 on:
   push:
@@ -38,17 +38,13 @@ jobs:
     timeout-minutes: 23
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 4
       matrix:
         worker:
-          - { name: worker-0, blocks: "0:3" }
-          - { name: worker-1, blocks: "3:6" }
-          - { name: worker-2, blocks: "6:9" }
-          - { name: worker-3, blocks: "9:12" }
-          - { name: worker-4, blocks: "12:15" }
-          - { name: worker-5, blocks: "15:18" }
-          - { name: worker-6, blocks: "18:21" }
-          - { name: worker-7, blocks: "21:24" }
+          - { name: worker-0, blocks: "0:6" }
+          - { name: worker-1, blocks: "6:12" }
+          - { name: worker-2, blocks: "12:18" }
+          - { name: worker-3, blocks: "18:24" }
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python 3.10
@@ -134,7 +130,7 @@ jobs:
     # while the eight worker processes are alive.
     env:
       MF_EXPECTED_BLOCKS: "24"
-      MF_EXPECTED_WORKERS: "8"
+      MF_EXPECTED_WORKERS: "4"
       MF_ROUTE_TIMEOUT: "420"
       MFC_REQUIRE_RELAY_CIRCUIT: "0"
     steps:
@@ -160,7 +156,7 @@ jobs:
           print("NUMPY_VERSION=" + numpy.__version__)
           print("TORCH_NUMPY_BRIDGE=PASS")
           PY
-      - name: Verify all eight workers and run live model generation
+      - name: Verify all four workers and run live model generation
         timeout-minutes: 18
         run: |
           set -euo pipefail
@@ -169,9 +165,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: petals-ipfs-eight-worker-generation
+          name: petals-ipfs-four-worker-generation
           path: |
-            petals_eight_worker_metrics.json
+            petals_distributed_metrics.json
             petals-client.log
           if-no-files-found: ignore
           retention-days: 30
