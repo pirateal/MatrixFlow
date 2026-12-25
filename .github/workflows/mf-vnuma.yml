@@ -1,7 +1,7 @@
 name: MatrixFlow MF-vNUMA CPU Validation
 on:
   push:
-    branches: [cache-aware-matrixflow-lab]
+    branches: [cache-aware-matrixflow-lab, mf-vnuma-v0-1]
     paths:
       - ".github/workflows/mf-vnuma.yml"
       - "experiments/mf_vnuma/**"
