@@ -34,7 +34,9 @@ This is the factory's execution queue. Items are ordered by dependency and value
 | F-016 | P2 | Generate a consolidated report with pass/fail, candidate rankings, missing artifacts and next experiments | Automated baseline | Aggregate report covers every lane and indexes all JSONL artifacts |
 | F-017 | P1 | Select queue or scan using measured geometric frontier plus dirty count | First campaign complete: 15/15 exact; repeatability pending | Pass39: 12/15 selections match isolated faster engine; positive recorded regret max about 1.13%; policy cost 0.002–0.039 ms |
 | F-018 | P1 | Measure background reuse across repeated input changes | First campaign complete: 6/6 exact | Pass38: four-query batches 2.29–3.75x faster; one-query paths slower; expand query counts and validate real persistent-background semantics |
-| F-019 | P1 | Sweep structured basis rank and add INT4 residual correction | Pass40 automated 48-case matrix | Exact GF(16) factor-plus-sparse-residual reconstruction, coordinate-inclusive storage estimates, and apply timings across 2D–5D/rank/density cases |
+| F-019 | P1 | Sweep structured basis rank and add INT4 residual correction | Complete within generated structured-plus-sparse GF(16) family: 48/48 exact | Run 51720034362: 2D–5D, ranks 1/2/4/8, residual 0/1/5%; 2D apply may regress, 3D–5D all cases faster; materialisation excluded from apply |
+| F-020 | P1 | Test low-rank plus sparse INT4 residual on imported public model weights | Planned | Load real Hugging Face tensors, measure captured energy/rank/residual density, exact or bounded reconstruction error, metadata and memory costs |
+| F-021 | P1 | Reproduce shortlist benchmarks on target desktop and compare compiler/CPU paths | Planned | Windows i5-10400 test instructions/results, working-set/cache report; then CUDA path separately on RTX 3060 |
 
 ## Current factory wave
 
@@ -72,3 +74,10 @@ After these two lanes, the factory moves to rank sweeps and residual correction 
 Run 51719366891 completed 90/90 jobs. The frontier-aware selector is exact across all 15 spatial cases and has low first-pass regret, but it is not a production choice until independently repeated. Background reuse is only beneficial in the tested multi-query case: four queries sharing one background beat repeated full recomputation by 2.29–3.75x; a single query did not amortise the setup.
 
 Pass40 adds 48 cases over four unequal-dimensional families, four ranks and three sparse residual densities. It charges residual values and row/column coordinates in the storage model, verifies exact reconstruction and checks apply output equality. All claims remain limited to generated structured-plus-sparse GF(16) weights. Imported model weights and arbitrary dense weights are still open work.
+
+
+## Pass40 outcome and next work
+
+Run 51720034362 completed successfully with all 48 rank/residual jobs and the aggregate report. Exact reconstruction and exact output match passed for every generated case. Across the tested 2D/3D/4D/5D families, storage ratios ranged from 1.70x to 921.6x; apply speed ranged from 0.61x to 424.69x. The 2D residual cases show that scatter overhead can defeat runtime gains even when storage is reduced. Every 3D–5D case in this matrix measured faster apply than dense execution. Factor creation was excluded from apply timing and must be amortised in a real use case.
+
+The next critical validation is F-020: import real public model tensors and measure whether the structure exists in actual weights. Do not assume the generated low-rank family generalises. Record per-layer rank/error curves, residual sparsity, coordinate overhead, actual storage, factor build time, and inference-time apply. Include a dense fallback whenever the representation fails a stated error bound. Then complete F-021 on the user's i5-10400/Windows target; hosted runner timings are not desktop performance claims.

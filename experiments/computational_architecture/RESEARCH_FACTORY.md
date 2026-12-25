@@ -229,3 +229,21 @@ The one-query path is slower because background construction dominates. When fou
 The next 48-case lane sweeps four unequal-dimensional tensor families (2D–5D), ranks 1/2/4/8, and residual densities 0/1/5%. It generates a shared-basis-plus-core GF(16) operator and injects a deterministic sparse residual. Residual values are charged as 4-bit values and row/column coordinates are included in the storage estimate. Dense weights and outputs are compared exactly against factorized execution plus sparse residual correction.
 
 This bounds the experiment to a structured-plus-sparse operator family. It does not claim arbitrary dense or imported language-model weights can be represented this way. Factor creation/materialization is reported separately from apply time; rank, residual density, coordinate overhead, storage ratio, arithmetic ratio and exactness are all recorded.
+
+
+### Pass40 results — run 51720034362
+
+The full campaign completed successfully: **48/48 rank/residual cases passed**, with exact weight reconstruction and exact dense-versus-factor-plus-residual output equality in every case. The enclosing Research Factory run completed successfully and produced its consolidated report.
+
+The shape families were deliberately unequal and grew from 2D through 5D. Each case compared a dense GF(16) operator with a shared-basis/core factorisation plus a sparse 4-bit residual. The residual storage estimate includes both coordinate fields, not just the values.
+
+| Outer family | Storage ratio range | Multiply/XOR operation ratio range | Apply speedup range |
+|---:|---:|---:|---:|
+| 2D | 1.70–20.57x | 2.28–20.57x | 0.61–2.41x |
+| 3D | 2.77–72.0x | 6.21–72.0x | 2.12–11.74x |
+| 4D | 3.10–230.4x | 11.8–230.4x | 3.54–79.76x |
+| 5D | 2.89–921.6x | 17.04–921.6x | 4.24–424.69x |
+
+The 2D family shows the crossover problem clearly: although factor-plus-residual storage remains smaller, residual scatter and Python/numpy dispatch can cost more than the tiny dense operation. The 3D–5D generated families were faster in every tested rank/density combination, including 5% residual density. The best 5D case was rank 1 with no residual (921.6x counted storage and 424.69x measured apply speedup); it is a deliberately favourable synthetic low-rank case, not an arbitrary dense weight result.
+
+All apply timings use already constructed factors and residual coordinates. The benchmark reports base materialisation separately and excludes factor creation from the measured apply path. A real implementation must amortise factor construction over enough inference operations, and its actual device kernels must be measured. The result proves exactness and efficiency for this generated structured-plus-sparse GF(16) family only. It does **not** prove that arbitrary Hugging Face model weights have low rank or can be reconstructed with a sparse residual at these ratios.
