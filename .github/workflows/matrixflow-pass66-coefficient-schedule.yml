@@ -1,0 +1,97 @@
+name: MatrixFlow Pass66 directional coefficient schedule
+
+on:
+  push:
+    branches:
+      - mf-computational-architecture
+    paths:
+      - ".github/workflows/matrixflow-pass66-coefficient-schedule.yml"
+      - "experiments/computational_architecture/fp4_weighted_4d_mesh.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_residue_modes.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_coefficient_schedule.cpp"
+      - "experiments/computational_architecture/test_fp4_weighted_4d_coefficient_schedule.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-pass66-coefficient-schedule-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pass66-linux-gcc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify CPU and compiler
+        run: |
+          uname -a
+          lscpu | grep -E 'Model name|CPU\\(s\\)|L[123] cache' | head -n 8
+          c++ --version | head -n 1
+      - name: Run scalar oracle and schedule exactness tests
+        run: python experiments/computational_architecture/test_fp4_weighted_4d_coefficient_schedule.py
+      - name: Compile Pass66
+        run: |
+          c++ -O3 -std=c++17 -pthread -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_coefficient_schedule.cpp -o pass66_coefficient_schedule
+      - name: Benchmark computed, residue, and coefficient schedules
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > pass66_linux_coefficient_schedule.jsonl
+          for side in 8 12 16 20 22 24; do
+            for iterations in 1 2 4 8 16 32; do
+              echo "===== Pass66 Linux/GCC side=$side iterations=$iterations ====="
+              ./pass66_coefficient_schedule --tiles "$side" --iterations "$iterations" --repeats 9 | tee -a pass66_linux_coefficient_schedule.jsonl
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass66-linux-coefficient-schedule
+          path: pass66_linux_coefficient_schedule.jsonl
+          if-no-files-found: error
+          retention-days: 30
+
+  pass66-windows-msvc:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Identify CPU
+        shell: pwsh
+        run: Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,L3CacheSize | Format-List
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Fetch exact sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "https://raw.githubusercontent.com/pirateal/MatrixFlow/$env:GITHUB_SHA/experiments/computational_architecture"
+          foreach ($file in @("fp4_weighted_4d_mesh.cpp","fp4_weighted_4d_residue_modes.cpp","fp4_weighted_4d_coefficient_schedule.cpp")) {
+            curl.exe -fsSL "$base/$file" -o $file
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Compile Pass66 with MSVC
+        shell: cmd
+        run: cl /nologo /O2 /std:c++17 /EHsc fp4_weighted_4d_coefficient_schedule.cpp /Fe:pass66_coefficient_schedule.exe
+      - name: Run Pass66 scalar-oracle smoke
+        shell: cmd
+        run: pass66_coefficient_schedule.exe --smoke
+      - name: Benchmark computed, residue, and coefficient schedules
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item pass66_windows_coefficient_schedule.jsonl -ErrorAction SilentlyContinue
+          foreach ($side in @(8,12,16,20,22,24)) {
+            foreach ($iterations in @(1,2,4,8,16,32)) {
+              Write-Host "===== Pass66 Windows/MSVC side=$side iterations=$iterations ====="
+              .\pass66_coefficient_schedule.exe --tiles $side --iterations $iterations --repeats 9 | Tee-Object -FilePath pass66_windows_coefficient_schedule.jsonl -Append
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass66-windows-coefficient-schedule
+          path: pass66_windows_coefficient_schedule.jsonl
+          if-no-files-found: error
+          retention-days: 30
