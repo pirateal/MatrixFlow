@@ -162,7 +162,7 @@ class AdaptiveW2SelectorTests(unittest.TestCase):
                     {
                         "calibration": (0, 2),
                         "validation": (1, 3),
-                        "final_test": (3, 4),
+                        "final_test": (2, 3),
                     },
                 )
 
