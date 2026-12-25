@@ -91,6 +91,26 @@ It reports median, p95, and mean nanoseconds per request, plus serialized-size e
 
 The existing `estimated_payload_bytes` metric is also a rough model-level estimate, not a measured physical storage figure. The current hierarchy implementation scans a list of patterns, making its lookup cost depend on the number of stored patterns.
 
+### First GitHub CPU result
+
+The first run (Python 3.12.16, 400 requests per size, 100% hits) produced these median latencies:
+
+| Stored records | Calculation | Flat dict | Fabric exact | Hierarchy scan | Composition | One-hop route |
+|---:|---:|---:|---:|---:|---:|---:|
+| 64 | 621 ns | 110 ns | 2,233 ns | 46,950 ns | 3,725 ns | 4,096 ns |
+| 256 | 641 ns | 110 ns | 2,258 ns | 175,251 ns | 3,861 ns | 4,281 ns |
+| 1,024 | 651 ns | 120 ns | 2,348 ns | 694,255 ns | 4,797 ns | 4,697 ns |
+
+All benchmark correctness checks passed. In this deliberately small scalar calculation, the Python fabric exact path was slower than calculating the value directly, while a native Python dictionary lookup was much faster. The hierarchy scan grew from about 47 microseconds to about 694 microseconds as the pattern count increased sixteen-fold. Composition and route measurements include Python-level resolution and tuple assembly, so they are not a fair scalar arithmetic speedup comparison.
+
+The first serialized-size estimates (64 / 256 / 1,024 records) were:
+- flat exact table: 1,165 / 4,621 / 19,215 bytes;
+- hierarchy patterns: 2,084 / 8,036 / 32,614 bytes;
+- composition records: 4,726 / 18,934 / 78,081 bytes;
+- routing edges plus answer records: 5,890 / 23,362 / 95,567 bytes.
+
+These results do **not** disprove the architectural idea. They show that the current Python implementation is not an accelerator and that a linear hierarchy scan is unsuitable as the lookup structure. The next experiment should index patterns by a constrained anchor axis (or a banked prefix) so a request examines a small candidate set rather than every stored pattern. The indexed implementation must preserve specificity, ambiguity, and context semantics, and be benchmarked against the scan implementation on the same query set.
+
 ## Hardware implications and next experiments
 
 A useful hardware path is to compare a banked prefix decoder, parallel pattern comparators, and a small composition directory. The benchmark should next be extended with controlled misses, mixed hit rates, route depth/branching, query locality, and larger sparse address spaces. A nonlinear coordinate transform should be explored only with exact inverse and collision checks.
