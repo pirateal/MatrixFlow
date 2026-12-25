@@ -225,3 +225,12 @@ The next hardware block is `matrixflow_six_axis_candidate_gather.v`. It accepts 
 The block has an explicit overflow output. It asserts overflow if any bucket reports that its own list was truncated, or if the unique union exceeds `CANDIDATE_LIMIT`. A consumer must treat overflow as an incomplete lookup and must not accept a comparator hit/miss as authoritative. The module intentionally does not claim to implement SRAM/BRAM storage, bucket address decoding, or pattern-record fetch; those remain separate stages.
 
 The Icarus test checks duplicate suppression across axes, compaction, unique-candidate capacity overflow, and propagation of upstream bucket overflow. The next integration step is to connect six bank-read interfaces to this gather stage, fetch the referenced pattern records, then feed the comparator and ready/valid response register. The complete request path must propagate overflow as an explicit retry/slow-path condition.
+
+
+### Integrated six-axis lookup datapath
+
+Added `matrixflow_six_axis_lookup_engine.v`, which composes three RTL stages: (1) gather and deduplicate IDs from six axis buckets, (2) fetch each referenced record from a flat pattern store, and (3) run the existing six-axis wildcard comparator bank. The bucket inputs represent the results of six independent address/decode reads; the physical SRAM/BRAM and address decoder are still outside this module.
+
+A directory pointer to an invalid pattern-store entry is treated as corruption and raises overflow. Any upstream bucket overflow or candidate-union overflow also suppresses the hit and payload. Therefore a partial candidate set cannot produce an authoritative answer. The testbench checks a real lookup with duplicate IDs across buckets, two matching candidates with specificity selection, a nonmatching candidate, invalid record-pointer handling, and upstream overflow propagation.
+
+This is now an integrated combinational lookup datapath, not yet a complete clocked memory subsystem. The next stage is to register the six bucket read results and pattern-store response, add explicit latency/ready-valid handling across the full pipeline, and test throughput and back-pressure end-to-end.
