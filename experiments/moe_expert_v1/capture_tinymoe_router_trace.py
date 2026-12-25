@@ -145,11 +145,19 @@ def capture(args):
                 token_offset, token_offset + valid_count, dtype=torch.long
             )
 
+            # Mixtral dispatches padded positions through experts too.
+            # Pass every flattened position to validate each w2 hook row,
+            # then use -1 token IDs so padding is discarded after alignment.
+            full_indices = indices.reshape(batch * seq, -1)
+            full_weights = weights.reshape(batch * seq, -1)
+            full_prompt_ids = prompt_grid.reshape(-1)
+            full_token_ids = torch.full((batch * seq,), -1, dtype=torch.long)
+            full_token_ids[mask.reshape(-1)] = token_ids
             aligned_w2 = align_expert_w2_capture(
-                indices_valid,
-                weights_valid,
-                prompt_ids,
-                token_ids,
+                full_indices,
+                full_weights,
+                full_prompt_ids,
+                full_token_ids,
                 captured_w2_by_expert,
                 intermediate_size=int(model.config.intermediate_size),
             )
