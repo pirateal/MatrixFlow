@@ -14,6 +14,9 @@ on:
       - "von_neumann/rtl/matrixflow_fp4_lattice_array.v"
       - "von_neumann/rtl/tb_matrixflow_fp4_array_4x4.v"
       - "experiments/von_neumann/verify_matrixflow_fp4_array_4x4.py"
+      - "von_neumann/rtl/matrixflow_fp4_lattice_controller_2x2.v"
+      - "von_neumann/rtl/tb_matrixflow_fp4_lattice_controller_2x2.v"
+      - "experiments/von_neumann/verify_matrixflow_fp4_lattice_controller_2x2.py"
       - "von_neumann/rtl/tb_matrixflow_fp4_array_2x2.v"
       - "experiments/von_neumann/verify_matrixflow_fp4_array_2x2.py"
       - "experiments/von_neumann/matrixflow_lattice_tile_reference.py"
@@ -102,6 +105,10 @@ jobs:
         run: |
           python experiments/von_neumann/verify_matrixflow_fp4_array_4x4.py
 
+      - name: Verify FP4-to-lattice controller integration
+        run: |
+          python experiments/von_neumann/verify_matrixflow_fp4_lattice_controller_2x2.py
+
       - name: Synthesize and structurally check tile, mesh and FP4 dot unit
         run: |
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_lattice_tile_4b.v; hierarchy -check -top matrixflow_lattice_tile_4b; proc; opt; check; synth -top matrixflow_lattice_tile_4b; check; stat"
@@ -110,3 +117,4 @@ jobs:
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v; hierarchy -check -top matrixflow_fp4_dot16_e2m1; proc; opt; check; synth -top matrixflow_fp4_dot16_e2m1; check; stat"
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_fp4_lattice_array.v von_neumann/rtl/matrixflow_fp4_array_2x2.v; hierarchy -check -top matrixflow_fp4_array_2x2; proc; opt; check; synth -top matrixflow_fp4_array_2x2; check; stat"
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_fp4_lattice_array.v; chparam -set GRID_W 4 -set GRID_H 4 matrixflow_fp4_lattice_array; hierarchy -check -top matrixflow_fp4_lattice_array; proc; opt; check; synth -top matrixflow_fp4_lattice_array; check; stat"
+          yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_fp4_lattice_array.v von_neumann/rtl/matrixflow_fp4_array_2x2.v von_neumann/rtl/matrixflow_lattice_mesh_4b.v von_neumann/rtl/matrixflow_fp4_lattice_controller_2x2.v; hierarchy -check -top matrixflow_fp4_lattice_controller_2x2; proc; opt; check; synth -top matrixflow_fp4_lattice_controller_2x2; check; stat"
