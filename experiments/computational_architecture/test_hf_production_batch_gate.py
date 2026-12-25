@@ -77,6 +77,24 @@ class ProductionBatchGateTests(unittest.TestCase):
         self.assertEqual(picked["rank_out"], 32)
         self.assertEqual(picked["rank_in"], 16)
 
+    def test_pass45_high_rank_refinement_is_eligible(self):
+        item = record(
+            "gate_proj", 48, 0.005, 1.8, 1.3,
+            experiment="pass45_hf_cross_lattice_rank_residual_refinement",
+        )
+        item["block_size"] = 96
+        item["residual_density_requested"] = 0.10
+        selected = select_candidates(
+            [item], max_output_error=0.01,
+            min_storage_ratio=1.0, min_apply_speedup=1.0,
+        )
+        picked = selected["selected_by_projection"]["gate_proj"]
+        self.assertIsNotNone(picked)
+        self.assertEqual(picked["method"], "shared-local-basis-high-rank-refinement")
+        self.assertEqual(picked["rank"], 48)
+        self.assertEqual(picked["block_size"], 96)
+        self.assertEqual(picked["residual_density"], 0.10)
+
     def test_missing_projection_fails_closed(self):
         cases = [
             record("gate_proj", 32, 0.005, 4.0, 2.0),
@@ -121,7 +139,7 @@ class ProductionBatchGateTests(unittest.TestCase):
                 encoding="utf-8",
             )
             report = build_report(
-                root, expected_cases=90, max_output_error=0.01,
+                root, expected_cases=126, max_output_error=0.01,
                 min_storage_ratio=1.0, min_apply_speedup=1.0,
                 sample_result="success", activation_result="success", matrix_result="success",
             )
@@ -129,14 +147,27 @@ class ProductionBatchGateTests(unittest.TestCase):
             self.assertTrue(report["dense_fallback_required"])
             self.assertEqual(report["status"], "dense-fallback")
 
+    def test_failed_high_rank_refinement_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = build_report(
+                Path(tmp), expected_cases=126, max_output_error=0.01,
+                min_storage_ratio=1.0, min_apply_speedup=1.0,
+                sample_result="success", activation_result="success",
+                matrix_result="success", cross_lattice_result="success",
+                refinement_result="failure",
+            )
+            self.assertFalse(report["candidate_ready"])
+            self.assertTrue(report["dense_fallback_required"])
+
     def test_failed_cross_lattice_matrix_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             report = build_report(
-                root, expected_cases=90, max_output_error=0.01,
+                root, expected_cases=126, max_output_error=0.01,
                 min_storage_ratio=1.0, min_apply_speedup=1.0,
                 sample_result="success", activation_result="success", matrix_result="success",
                 cross_lattice_result="failure",
+                refinement_result="success",
             )
             self.assertFalse(report["candidate_ready"])
             self.assertTrue(report["dense_fallback_required"])

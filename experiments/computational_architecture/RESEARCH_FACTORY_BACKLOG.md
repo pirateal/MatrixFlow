@@ -114,3 +114,12 @@ Pass43 expands the imported-weight research from a single global low-rank approx
 
 
 | F-024 | P1 | Capture actual SmolLM2 layer-15 MLP inputs for approximation validation | Pass44 CPU hook capture and activation-aware projection evaluation implemented; CI pending | Use pinned checkpoint revision and real token activations for gate/up/down projections; fail closed on Gaussian-only candidates |
+
+
+## Pass45 — high-rank cross-lattice refinement on real activations
+
+| F-025 | P1 | Test whether higher shared-local ranks and 10% residuals recover activation accuracy without losing compactness or apply speed | 36-case matrix committed; CI pending | Three real projections × two block sizes (64/96) × ranks 24/32/48 × residual densities 5/10%; exact activation archive, FP16 factor round-trip, full coordinate cost, fail-closed 1% output error + storage/speed gate |
+
+Pass44 validated the earlier 90 cases against actual SmolLM2 layer-15 forward activations (303 captured rows per projection). No configuration met all acceptance constraints. The highest global low-rank example still had approximately 45.9% output-relative error on gate_proj; Pass43 rank-16 shared-basis examples remained around 76–95% on the sampled high-rank cases. Some factor paths were faster, while others were slower than dense execution.
+
+Pass45 expands local rank to 24/32/48 and residual density to 5/10%, across block sizes 64/96 and all three MLP projections. It reuses the same activation-pinned cross-lattice implementation and FP16 factor path; only the experiment tag and parameter sweep differ. The combined gate now requires exactly 126 unique records (36 Pass41 + 54 Pass43 + 36 Pass45), consistent model/activation hashes, successful sampler/capture/matrix jobs, and the same <=1% output error, >=1x storage, >=1x apply speed thresholds. A higher residual budget is an experimental variable, not permission to relax the error gate.

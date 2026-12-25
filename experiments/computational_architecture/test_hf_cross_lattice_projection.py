@@ -48,6 +48,16 @@ class CrossLatticeProjectionTests(unittest.TestCase):
             expected_index + 4 * record.residual_nonzeros,
         )
 
+    def test_pass45_refinement_experiment_name_is_recorded(self):
+        weight = self.make_exact_weight()
+        record = run_case(
+            weight, "test/model", "a" * 40, "b" * 64, 0, "gate_proj",
+            block_size=8, rank=3, residual_density=0.05, repeats=1, batch_size=2,
+            experiment_name="pass45_hf_cross_lattice_rank_residual_refinement",
+        )
+        self.assertEqual(record.experiment, "pass45_hf_cross_lattice_rank_residual_refinement")
+        self.assertEqual(record.factor_dtype, "float16")
+
     def test_nondivisible_dimensions_rejected(self):
         weight = np.zeros((17, 16), dtype=np.float32)
         with self.assertRaises(ValueError):

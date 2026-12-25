@@ -162,6 +162,7 @@ def run_case(
     seed: int = 42042,
     activation_inputs: np.ndarray | None = None,
     activation_data_sha256: str = "",
+    experiment_name: str = "pass43_hf_cross_lattice_shared_local_bases_int4_residual",
 ) -> CrossLatticeRecord:
     w = np.asarray(weight, dtype=np.float32)
     if w.ndim != 2 or not np.isfinite(w).all():
@@ -275,7 +276,7 @@ def run_case(
     digest = hashlib.sha256(dense_output.tobytes()).hexdigest()
 
     return CrossLatticeRecord(
-        experiment="pass43_hf_cross_lattice_shared_local_bases_int4_residual",
+        experiment=experiment_name,
         model_id=model_id,
         model_revision=model_revision,
         model_file_sha256=model_file_sha256,
@@ -336,6 +337,11 @@ def main() -> None:
     parser.add_argument("--residual-density", type=float, required=True)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--activation-dir", type=Path, default=None)
+    parser.add_argument(
+        "--experiment-name",
+        choices=("pass43_hf_cross_lattice_shared_local_bases_int4_residual", "pass45_hf_cross_lattice_rank_residual_refinement"),
+        default="pass43_hf_cross_lattice_shared_local_bases_int4_residual",
+    )
     args = parser.parse_args()
     manifest = json.loads((args.sample_dir / "manifest.json").read_text(encoding="utf-8"))
     with np.load(args.sample_dir / "smollm2_mlp_layer15.npz") as data:
@@ -362,6 +368,7 @@ def main() -> None:
         repeats=args.repeats,
         activation_inputs=activation_inputs,
         activation_data_sha256=activation_sha256,
+        experiment_name=args.experiment_name,
     )
     print(json.dumps(asdict(record), sort_keys=True))
 

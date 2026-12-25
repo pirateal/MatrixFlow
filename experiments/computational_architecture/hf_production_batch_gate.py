@@ -14,10 +14,12 @@ SUPPORTED_EXPERIMENTS = {
     "pass41_hf_weight_fp16_factor_int4_residual": "global-low-rank",
     "pass42_hf_weight_tucker_4d_int4_residual": "4D-Tucker-cross-lattice",
     "pass43_hf_cross_lattice_shared_local_bases_int4_residual": "shared-local-basis-cross-lattice",
+    "pass45_hf_cross_lattice_rank_residual_refinement": "shared-local-basis-high-rank-refinement",
 }
 COMBINED_EXPERIMENTS = {
     "pass41_hf_weight_fp16_factor_int4_residual": 36,
     "pass43_hf_cross_lattice_shared_local_bases_int4_residual": 54,
+    "pass45_hf_cross_lattice_rank_residual_refinement": 36,
 }
 
 
@@ -153,6 +155,7 @@ def build_report(
     sample_result: str, matrix_result: str,
     experiment_name: str | None = None,
     cross_lattice_result: str = "success",
+    refinement_result: str = "unknown",
     activation_result: str = "unknown",
 ) -> dict[str, Any]:
     records = load_records(results_dir, experiment_name)
@@ -166,8 +169,12 @@ def build_report(
 
     if experiment_name is None:
         required_counts = dict(COMBINED_EXPERIMENTS)
-        matrix_jobs_ok = matrix_result == "success" and cross_lattice_result == "success"
-        report_name = "pass41_pass43_real_model_production_batch_gate"
+        matrix_jobs_ok = (
+            matrix_result == "success"
+            and cross_lattice_result == "success"
+            and refinement_result == "success"
+        )
+        report_name = "pass41_pass43_pass45_real_model_production_batch_gate"
     else:
         required_counts = {experiment_name: expected_cases}
         matrix_jobs_ok = matrix_result == "success"
@@ -226,6 +233,7 @@ def build_report(
             "activation_archive_sha256": activation_hashes,
             "matrix_job_result": matrix_result,
             "cross_lattice_job_result": cross_lattice_result if experiment_name is None else "not-applicable",
+            "rank_refinement_job_result": refinement_result if experiment_name is None else "not-applicable",
             "required_experiments": required_counts,
             "maximum_output_relative_error": max_output_error,
             "minimum_storage_ratio": min_storage_ratio,
@@ -259,6 +267,7 @@ def main() -> None:
         matrix_result=os.environ.get("HF_MATRIX_RESULT", "unknown"),
         experiment_name=args.experiment_name,
         cross_lattice_result=os.environ.get("HF_CROSS_LATTICE_RESULT", "success"),
+        refinement_result=os.environ.get("HF_REFINEMENT_RESULT", "unknown"),
     )
     (args.output_dir / "production_batch_manifest.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -272,6 +281,7 @@ def main() -> None:
         f"- **Unique cases:** {report['unique_matrix_cases']} (duplicates: {report['duplicate_matrix_cases']})",
         f"- **Activation capture job:** {report['criteria']['activation_capture_job_result']}",
         f"- **Real activation data valid:** {report['criteria']['activation_inputs_valid']}",
+        f"- **High-rank refinement job:** {report['criteria']['rank_refinement_job_result']}",
         f"- **Error limit:** {args.max_output_error:.3%}",
         f"- **Minimum storage ratio:** {args.min_storage_ratio:.2f}x",
         f"- **Minimum apply speedup:** {args.min_apply_speedup:.2f}x", "",

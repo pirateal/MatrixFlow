@@ -294,3 +294,12 @@ The new CPU-only activation-capture job loads the same immutable SmolLM2-135M ch
 All Pass41, Pass42 and Pass43 analysis jobs now load and checksum-verify this activation archive against the sampled weight revision. Output error is measured over every captured token row. Runtime comparisons use the first 32 rows per projection, so each candidate's timing batch remains bounded and comparable. Gaussian mode remains available when running the scripts manually, but the production candidate gate explicitly rejects Gaussian-reference records. It also requires a successful activation-capture job and a single consistent activation archive hash across the matrix.
 
 This validation is closer to actual layer use but is still a projection-level test: it does not yet compare the complete SiLU-gated MLP result or evaluate end-to-end language-model quality. The next acceptance step, after an activation-aware candidate exists, is full MLP output comparison and then native CPU inference with a dense fallback.
+
+
+## Pass45 — high-rank shared-basis cross-lattice refinement
+
+The activation-aware Pass44 run completed successfully and collected the full 90 baseline records. It confirmed that some low-rank configurations can improve storage or apply speed, but the observed real-input error remains far outside the 1% gate. The gate correctly retained dense fallback.
+
+Pass45 extends the shared-local-basis sweep to ranks 24, 32 and 48, block sizes 64 and 96, and signed-INT4 residual densities 5% and 10%. It runs on the same pinned SmolLM2 layer-15 activation archive, using the same FP16-round-tripped shared bases and per-cell cores and charging residual coordinates and scale to storage. This is a 36-case targeted refinement, not a change to the acceptance standard.
+
+The combined production gate now requires exactly 126 unique cases: 36 global-low-rank, 54 Pass43 shared-local-basis, and 36 Pass45 high-rank-refinement cases. It also requires successful real activation capture, matching activation hashes, and all three original numerical/storage/runtime thresholds. If Pass45 still fails, the evidence will point toward a different representation or a fuller block-local method rather than ever larger global/shared ranks.
