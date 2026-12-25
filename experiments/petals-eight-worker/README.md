@@ -124,3 +124,18 @@ Compare every MatrixFlow transformation against unmodified Petals for output cor
 - Use a small model and short job timeout.
 - Never commit Hugging Face tokens, peer identity secrets, or credentials to the repository.
 - Treat GitHub Actions runners as disposable test nodes, not persistent production servers.
+
+
+## First real model trial — BLOOM-560M
+
+Workflow run [51796488427](https://github.com/pirateal/MatrixFlow/actions/runs/51796488427) adds the first model-hosting experiment. Two independent CPU workers are assigned disjoint transformer ranges from the same Hugging Face model:
+
+- worker-a: blocks 0–11
+- worker-b: blocks 12–23
+- model: `bigscience/bloom-560m`
+- device: CPU, float32; one request handler and one BLAS/OpenMP thread per worker
+- client: a third runner attempts a short four-token generation after the workers have had time to announce their blocks.
+
+This deliberately uses a small 560M-parameter BLOOM model before scaling up. The two server jobs are time-bounded and use a 4 GB cache ceiling. A successful worker startup is not by itself proof of distributed inference; the client must generate tokens through the two advertised block ranges. Record worker logs, model-download size, startup time, peak RAM, client connection errors, generated text, and generation latency before declaring success.
+
+Petals supports BLOOM-family models and permits CPU servers when explicit block counts/ranges are supplied. See the [Petals custom-model guide](https://github.com/bigscience-workshop/petals/wiki/Run-a-custom-model-with-Petals) and [server CLI](https://github.com/bigscience-workshop/petals/blob/main/src/petals/cli/run_server.py).
