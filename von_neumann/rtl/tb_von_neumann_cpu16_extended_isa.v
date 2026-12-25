@@ -1,4 +1,4 @@
-\`timescale 1ns/1ps
+`timescale 1ns/1ps
 module tb_von_neumann_cpu16_extended_isa;
     reg clk = 1'b0;
     always #5 clk = ~clk;
