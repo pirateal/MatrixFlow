@@ -40,7 +40,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="matrixflow-cpu-npu-soc-") as temp:
         td = Path(temp)
         vector_file = td / "soc_vectors.txt"
-        executable = td / "soc_tb"
+        soc_executable = td / "soc_tb"
+        arbiter_executable = td / "arbiter_tb"
 
         with vector_file.open("w", encoding="ascii") as out:
             for activations, weights in vectors:
@@ -51,6 +52,19 @@ def main() -> None:
                     f"{result.accum_q2 & 0xffff:04x} "
                     f"{result.fp4_result:x} {result.flags:x}\n"
                 )
+
+        # First independently validate fairness and downstream back-pressure.
+        log = run([
+            "iverilog", "-g2012", "-Wall", "-s",
+            "tb_matrixflow_cpu_npu_ram_arbiter", "-o", str(arbiter_executable),
+            str(RTL / "matrixflow_cpu_npu_ram_arbiter.v"),
+            str(RTL / "tb_matrixflow_cpu_npu_ram_arbiter.v"),
+        ])
+        if log.strip():
+            print(log, end="")
+        arbiter_output = run(["vvp", str(arbiter_executable)])
+        if "CPU_NPU_RAM_ARBITER_PASS cpu=10 npu=10" not in arbiter_output:
+            raise AssertionError(f"CPU/NPU RAM arbiter test failed:\n{arbiter_output}")
 
         sources = [
             RTL / "von_neumann_cpu16_register_file.v",
@@ -74,13 +88,13 @@ def main() -> None:
         ]
         compile_log = run([
             "iverilog", "-g2012", "-Wall", "-s",
-            "tb_matrixflow_cpu_npu_soc_2x2", "-o", str(executable),
+            "tb_matrixflow_cpu_npu_soc_2x2", "-o", str(soc_executable),
             *map(str, sources),
         ])
         if compile_log.strip():
             print(compile_log, end="")
 
-        output = run(["vvp", str(executable), f"+vectors={vector_file}"])
+        output = run(["vvp", str(soc_executable), f"+vectors={vector_file}"])
         if not re.search(
             r"CPU_NPU_SOC_2X2_PASS cpu_ram_reads=[1-9]\d* "
             r"npu_ram_reads=32 contention_cycles=[1-9]\d*",
@@ -90,8 +104,9 @@ def main() -> None:
         if "CPU MMIO programs and starts NPU" not in output:
             raise AssertionError(f"CPU MMIO command/result path not proven:\n{output}")
 
+    print("PASS: the two-master RAM arbiter grants CPU and NPU 10 requests each under contention")
     print("PASS: CPU runs real instructions to configure and start the NPU through MMIO")
-    print("PASS: CPU polling waits for NPU completion, then CPU reads FP4 result and accumulator")
+    print("PASS: CPU polling waits for NPU completion, then reads FP4 result and accumulator")
     print("PASS: CPU and NPU share a single 256x16 RAM port under concurrent contention")
     print("PASS: NPU loads 4 FP4 vectors using 32 16-bit word reads and matches Python exactly")
     print("PASS: symbolic lattice event path reaches the SoC status registers")
