@@ -244,3 +244,12 @@ Changes in this iteration:
 Acceptance criteria: the client must show 24/24 ONLINE blocks across worker-a and worker-b, generate non-empty output, and report a measured tokens/sec value. A successful Python install, DHT join, server process start, or DHT record exchange alone is not accepted as model inference.
 
 No token-speed result is recorded until the benchmark run completes successfully.
+
+
+## Worker command correction — 26 December 2026
+
+The first isolated benchmark run, [51798493586](https://github.com/pirateal/MatrixFlow/actions/runs/51798493586), installed Petals successfully but failed before the server started. The emitted shell command contained two trailing backslashes at each continuation, so Bash passed a literal backslash to `run_server.py` and then attempted to execute each `--option` as a separate shell command. This was a workflow quoting error, not a Petals or model failure.
+
+The continuations were corrected to one backslash in commit `2b925506947b33289c63ba2ea6b70b951a9b781c`. The client was then aligned to use the same TCP-verified bootstrap1 peer as both model workers in commit `28079326d34e62d8fa33e72433d9d9297a1bf0c2`. The model test now requires a run-specific DHT prefix, both named remote workers, and online coverage of all 24 transformer blocks before attempting the benchmark.
+
+The corrected attempt is [run 51798732009](https://github.com/pirateal/MatrixFlow/actions/runs/51798732009). At the time of this note it is queued; no inference or token-speed result has been recorded yet.
