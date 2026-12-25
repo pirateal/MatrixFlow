@@ -1,0 +1,98 @@
+name: MatrixFlow Pass52 per-size worker calibration
+
+on:
+  push:
+    branches:
+      - mf-computational-architecture
+    paths:
+      - ".github/workflows/matrixflow-pass52-worker-calibration.yml"
+      - "experiments/computational_architecture/fp4_weighted_4d_mesh.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_parallel.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_bounded_partition.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_worker_calibration.cpp"
+      - "experiments/computational_architecture/test_fp4_weighted_4d_worker_calibration.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-pass52-worker-calibration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pass52-linux-gcc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify CPU and compiler
+        run: |
+          uname -a
+          lscpu | grep -E 'Model name|CPU\(s\)|L[123] cache|Flags' | head -n 10
+          c++ --version | head -n 1
+      - name: Run scalar oracle and calibration tests
+        run: python experiments/computational_architecture/test_fp4_weighted_4d_worker_calibration.py
+      - name: Compile Pass52
+        run: |
+          c++ -O3 -std=c++17 -pthread -fno-tree-vectorize -fno-tree-slp-vectorize -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_worker_calibration.cpp -o fp4_weighted_4d_worker_calibration
+      - name: Calibrate worker count per lattice size
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > pass52_linux_worker_calibration.jsonl
+          for side in 8 12 16 20 22 24; do
+            echo "===== Pass52 Linux/GCC side=$side ====="
+            ./fp4_weighted_4d_worker_calibration --tiles "$side" --iterations 4 --repeats 5 | tee -a pass52_linux_worker_calibration.jsonl
+          done
+      - name: Upload Linux calibration profile
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass52-linux-worker-calibration
+          path: pass52_linux_worker_calibration.jsonl
+          if-no-files-found: error
+          retention-days: 30
+
+  pass52-windows-msvc:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Identify Windows CPU
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,L3CacheSize | Format-List
+      - name: Prepare MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Fetch exact calibration dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "https://raw.githubusercontent.com/pirateal/MatrixFlow/$env:GITHUB_SHA/experiments/computational_architecture"
+          foreach ($file in @("fp4_weighted_4d_mesh.cpp","fp4_weighted_4d_parallel.cpp","fp4_weighted_4d_bounded_partition.cpp","fp4_weighted_4d_worker_calibration.cpp")) {
+            curl.exe -fsSL "$base/$file" -o $file
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Compile Pass52 with MSVC
+        shell: cmd
+        run: cl /nologo /O2 /std:c++17 /EHsc fp4_weighted_4d_worker_calibration.cpp /Fe:fp4_weighted_4d_worker_calibration.exe
+      - name: Run MSVC calibration tests
+        shell: cmd
+        run: fp4_weighted_4d_worker_calibration.exe --smoke
+      - name: Calibrate worker count per lattice size
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item pass52_windows_worker_calibration.jsonl -ErrorAction SilentlyContinue
+          foreach ($side in @(8,12,16,20,22,24)) {
+            Write-Host "===== Pass52 Windows/MSVC side=$side ====="
+            .\fp4_weighted_4d_worker_calibration.exe --tiles $side --iterations 4 --repeats 5 | Tee-Object -FilePath pass52_windows_worker_calibration.jsonl -Append
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Upload Windows calibration profile
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass52-windows-worker-calibration
+          path: pass52_windows_worker_calibration.jsonl
+          if-no-files-found: error
+          retention-days: 30
