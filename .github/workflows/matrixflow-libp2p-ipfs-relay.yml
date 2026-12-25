@@ -78,6 +78,7 @@ jobs:
           handler = "matrixflow-ipfs-relay-binary-v1"
 
           async def echo_handler(request, context):
+              print("RELAY_UNARY_HANDLER_ENTERED=1", flush=True)
               payload = request.value
               digest = hashlib.sha256(payload).hexdigest().encode("ascii")
               print(
@@ -116,7 +117,13 @@ jobs:
                       return [str(addr) for addr in await p2p.get_visible_maddrs(latest=True)]
 
                   if role == "worker-a":
+                      # The pinned Hivemind release only starts its local inbound
+                      # stream listener from the binary-handler helper. Start the
+                      # listener explicitly before registering a unary protobuf RPC.
+                      p2p._start_listening()
+                      print("WORKER_A_P2P_LISTENER_STARTED=PASS", flush=True)
                       await p2p.add_protobuf_handler(handler, echo_handler, BytesValue)
+                      print("WORKER_A_UNARY_HANDLER_REGISTERED=PASS", flush=True)
                       deadline = time.monotonic() + 180
                       addresses = []
                       while time.monotonic() < deadline:
@@ -184,6 +191,7 @@ jobs:
 
                       # Explicitly dial Worker A via its public relay circuit address.
                       await p2p._client.connect(peer_id, peer_maddrs)
+                      print("WORKER_B_EXPLICIT_RELAY_DIAL=PASS", flush=True)
                       deadline = time.monotonic() + 60
                       connected = []
                       while time.monotonic() < deadline:
@@ -199,10 +207,12 @@ jobs:
                       payload = bytes((i * 37 + 11) & 0xFF for i in range(256 * 1024))
                       expected = hashlib.sha256(payload).hexdigest().encode("ascii")
                       started = time.perf_counter()
+                      print("WORKER_B_UNARY_RPC_START=1", flush=True)
                       response = await p2p.call_protobuf_handler(
                           peer_id, handler, BytesValue(value=payload), BytesValue
                       )
                       elapsed = time.perf_counter() - started
+                      print("WORKER_B_UNARY_RPC_RESPONSE=RECEIVED", flush=True)
                       if response.value != expected:
                           raise RuntimeError(
                               f"Protobuf payload checksum mismatch: expected={expected!r} "
