@@ -19,7 +19,7 @@ Use two local banks, each holding 12 signed Q2 bytes (real value = stored intege
 - `state_a[0..11]`: source state for the current timestep.
 - `state_b[0..11]`: destination state for the next timestep.
 
-**Why the banks are Q2 rather than packed FP4:** the existing demo initializes one cell to 12.0, while E2M1 FP4 saturates at +/-6. Storing that initial value directly as FP4 would change the first timestep and break equivalence with the existing oracle. Q2 storage preserves the initial 12.0 and exactly represents every later FP4 result (which is converted to Q2 after the PE's one final FP4 rounding). The arithmetic inputs and PE outputs remain E2M1 FP4.
+**Why the banks are Q2 rather than packed FP4:** the existing demo initializes one cell to 12.0, while E2M1 FP4 saturates at +/-6. Storing that initial value directly as FP4 would change the first timestep and break equivalence with the existing oracle. Q2 storage preserves the initial 12.0. At each step, the five source terms are quantized to E2M1, multiplied by E2M1 weights, and accumulated by the dot16 PE. The reference state update uses the PE's signed quarter-unit `accum_q2` result (real value = `accum_q2 / 4`), before the separate rounded `fp4_result` output. The resident bank therefore stores the low signed Q2 byte of `accum_q2`; it must not store the rounded FP4 output. This preserves the existing thermal oracle's exact quantization point.
 - `active_bank`: selects source/destination roles.
 - `steps_remaining`: decremented only after all twelve cells have committed.
 - `cell_done[0..11]`: prevents early bank swap.
