@@ -9,6 +9,9 @@ JWKS_URL = "https://token.actions.githubusercontent.com/.well-known/jwks"
 class GitHubOIDCVerifier:
     """Validate a job-scoped GitHub Actions JWT against one user audience."""
 
+    ISSUER = ISSUER
+    JWKS_URL = JWKS_URL
+
     def __init__(
         self,
         repository: str,
