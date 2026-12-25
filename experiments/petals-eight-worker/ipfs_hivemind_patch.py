@@ -1,40 +1,31 @@
 #!/usr/bin/env python3
 """Bridge Petals' Hivemind DHT bootstrap to IPFS-bootstrapped libp2p.
 
-Hivemind's DHTNode.create already has a use_ipfs mode. In this mode it creates
-the P2P transport from public IPFS bootstrap peers but intentionally omits
-Petals initial_peers from P2P.create. The Hivemind DHT then separately pings
-its initial_peers by PeerID. We add their multiaddresses to the P2P address
-book first, so those DHT pings can route to the correct Petals bootstrap nodes.
-
-The patch runs inside Hivemind's DHT process and event loop; no P2P child
-process/socket is passed across a multiprocessing boundary.
+IPFS bootstraps the transport and AutoRelay. Petals initial_peers remain the
+Hivemind DHT bootstrap. We explicitly connect the transport to those peers
+before Hivemind issues DHT PING RPCs, and log each stage for diagnosis.
 """
 from __future__ import annotations
 
 from hivemind import DHT as _HivemindDHT, P2P
 from hivemind.dht.node import DHTNode
 from hivemind.p2p.p2p_daemon_bindings.datastructures import PeerID
-from multiaddr import Multiaddr
+from hivemind.utils.multiaddr import Multiaddr
 
 
 _ORIGINAL_DHTNODE_CREATE = DHTNode.create.__func__
 
 
-async def _matrixflow_dhtnode_create(
-    cls,
-    p2p=None,
-    initial_peers=None,
-    **kwargs,
-):
+async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs):
     use_ipfs = bool(kwargs.get("use_ipfs", False))
     if p2p is not None or not use_ipfs or not initial_peers:
         return await _ORIGINAL_DHTNODE_CREATE(
             cls, p2p=p2p, initial_peers=initial_peers, **kwargs
         )
 
-    # P2P-only options are consumed here; DHTNode.create requires kwargs to be
-    # empty when a pre-created P2P instance is passed.
+    print("MFC_IPFS_DHTNODE_PATCH_ENTERED=1", flush=True)
+    print("MFC_PETALS_INITIAL_PEERS=" + repr(list(initial_peers)), flush=True)
+
     p2p_options = {
         "use_ipfs": kwargs.pop("use_ipfs"),
         "use_relay": kwargs.pop("use_relay", True),
@@ -55,15 +46,29 @@ async def _matrixflow_dhtnode_create(
     }
 
     p2p = await P2P.create(**p2p_options)
-
     try:
-        # IPFS bootstrap supplies public relay discovery. Seed the transport's
-        # peer address book with the explicit Petals bootstrap multiaddresses
-        # before Hivemind calls its DHT PING RPCs by PeerID.
+        visible = [str(addr) for addr in await p2p.get_visible_maddrs(latest=True)]
+        circuits = [addr for addr in visible if "/p2p-circuit/" in addr]
+        print("MFC_IPFS_P2P_ID=" + str(p2p.peer_id), flush=True)
+        print("MFC_IPFS_VISIBLE_MADDRS=" + repr(visible), flush=True)
+        print("MFC_IPFS_RELAY_CIRCUIT_COUNT=" + str(len(circuits)), flush=True)
+
         for address in initial_peers:
             multiaddr = Multiaddr(address)
             peer_id = PeerID.from_base58(multiaddr["p2p"])
+            print(
+                f"MFC_PETALS_BOOTSTRAP_DIAL_START peer={peer_id} address={multiaddr}",
+                flush=True,
+            )
             await p2p._client.connect(peer_id, [multiaddr])
+            peers = await p2p.list_peers()
+            peer_ids = [str(peer.peer_id) for peer in peers]
+            print("MFC_P2P_CONNECTED_PEERS=" + repr(peer_ids), flush=True)
+            if not any(peer.peer_id == peer_id for peer in peers):
+                raise RuntimeError(
+                    f"Explicit libp2p dial returned but peer {peer_id} is absent from list_peers"
+                )
+            print("MFC_PETALS_BOOTSTRAP_DIAL=PASS", flush=True)
 
         node = await _ORIGINAL_DHTNODE_CREATE(
             cls,
@@ -71,17 +76,21 @@ async def _matrixflow_dhtnode_create(
             initial_peers=initial_peers,
             **kwargs,
         )
-        # The original code sees a supplied P2P instance and assumes the caller
-        # owns its shutdown. Here we created it inside DHTNode's own process,
-        # so let the node close it on shutdown.
         node._should_shutdown_p2p = True
+        print("MFC_PETALS_DHT_BOOTSTRAP=PASS", flush=True)
         return node
-    except Exception:
-        await p2p.shutdown()
+    except Exception as exc:
+        print(f"MFC_IPFS_DHTNODE_SETUP_ERROR={type(exc).__name__}: {exc}", flush=True)
+        try:
+            await p2p.shutdown()
+        except Exception as shutdown_exc:
+            print(
+                f"MFC_IPFS_P2P_SHUTDOWN_ERROR={type(shutdown_exc).__name__}: {shutdown_exc}",
+                flush=True,
+            )
         raise
 
 
-# Patch the class object used by hivemind.dht.dht's child process.
 DHTNode.create = classmethod(_matrixflow_dhtnode_create)
 
 
