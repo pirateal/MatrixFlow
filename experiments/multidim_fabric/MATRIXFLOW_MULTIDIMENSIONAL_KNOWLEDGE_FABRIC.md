@@ -234,3 +234,21 @@ Added `matrixflow_six_axis_lookup_engine.v`, which composes three RTL stages: (1
 A directory pointer to an invalid pattern-store entry is treated as corruption and raises overflow. Any upstream bucket overflow or candidate-union overflow also suppresses the hit and payload. Therefore a partial candidate set cannot produce an authoritative answer. The testbench checks a real lookup with duplicate IDs across buckets, two matching candidates with specificity selection, a nonmatching candidate, invalid record-pointer handling, and upstream overflow propagation.
 
 This is now an integrated combinational lookup datapath, not yet a complete clocked memory subsystem. The next stage is to register the six bucket read results and pattern-store response, add explicit latency/ready-valid handling across the full pipeline, and test throughput and back-pressure end-to-end.
+
+
+### Registered two-stage lookup pipeline
+
+Added `matrixflow_six_axis_lookup_pipeline.v` as a first clocked integration step. Stage 1 atomically captures the six bucket-result lists, flat pattern-store image, and query coordinate. Stage 2 evaluates the captured bundle through the integrated gather/fetch/compare engine and registers the response. The ready/valid protocol permits a new request to enter the input stage while an older response is stalled, then blocks further requests when both stages are occupied. A consumed response can be replaced by the next completed response on the same edge.
+
+The new Icarus testbench checks:
+- the registered request-to-response latency;
+- the correct most-specific lookup result and counters;
+- acceptance of one buffered request while the output is stalled;
+- stable response data during multiple back-pressure cycles;
+- no over-acceptance while both stages are occupied;
+- same-edge retirement and replacement with an ambiguous response;
+- final response retirement.
+
+**Important physical boundary:** this is a two-stage protocol and register proof, not yet a realistic synchronous SRAM/BRAM implementation. To keep this first test self-contained, it captures the pattern-store image as part of the request bundle. That is intentionally a large register model and must be replaced by banked synchronous memories, address generation, read latency, and memory-response alignment before area or timing claims are meaningful. The bucket lists are still supplied as already-read inputs; the bucket directory and physical memory remain future work.
+
+GitHub CPU workflow now runs this pipeline test after the combinational integrated-engine test. The next hardware increment should replace the captured flat store with a banked synchronous record memory and explicitly pipeline the six bucket reads, candidate union, record fetch, compare, and response stages.
