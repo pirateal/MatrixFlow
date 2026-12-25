@@ -152,10 +152,10 @@ def main() -> int:
             raise RuntimeError("binary task header length is invalid")
         task = json.loads(frame[8:8 + header_size])
         payload = frame[8 + header_size:]
-        if task.get("payload_encoding") != "raw":
+        if task.get("payload_encoding") != "raw-signed-int8":
             raise RuntimeError("unsupported task payload encoding")
         if len(payload) != task.get("payload_bytes"):
-            raise RuntimeError("broadcast payload length mismatch")
+            raise RuntimeError("matrix/vector payload length mismatch")
         compute_started = time.perf_counter_ns()
         payload_sha256 = hashlib.sha256(payload).hexdigest()
         if payload_sha256 != task["payload_sha256"]:
