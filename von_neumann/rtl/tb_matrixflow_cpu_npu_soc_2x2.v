@@ -38,7 +38,7 @@ module tb_matrixflow_cpu_npu_soc_2x2;
 
     matrixflow_cpu_npu_soc #(
         .GRID_W(GRID_W),.GRID_H(GRID_H),.PE_COUNT(PE_COUNT),
-        .RF_LAYOUT(0),.ALU_LAYOUT(0)
+        .RAM_WAIT_CYCLES(2),.RF_LAYOUT(0),.ALU_LAYOUT(0)
     ) dut (
         .clk(clk),.reset(reset),
         .debug_pc(debug_pc),.debug_cpu_halted(debug_cpu_halted),
