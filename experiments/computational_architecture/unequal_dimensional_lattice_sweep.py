@@ -124,6 +124,7 @@ class SweepRecord:
     factorized_apply_ms: float
     dense_end_to_end_ms: float
     factorized_end_to_end_ms: float
+    apply_speedup: float
     measured_speedup: float
     exact_match: bool
     checksum: str
@@ -222,7 +223,8 @@ def run_case(dimensions: int, variant: str, repeats: int = 7, seed: int = 36025)
         factorized_apply_ms=factor_ms,
         dense_end_to_end_ms=transform_ms + dense_ms,
         factorized_end_to_end_ms=transform_ms + factor_ms,
-        measured_speedup=dense_ms / factor_ms if factor_ms else float("inf"),
+        apply_speedup=dense_ms / factor_ms if factor_ms else float("inf"),
+        measured_speedup=(transform_ms + dense_ms) / (transform_ms + factor_ms) if (transform_ms + factor_ms) else float("inf"),
         exact_match=exact,
         checksum=checksum,
     )

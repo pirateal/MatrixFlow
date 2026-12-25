@@ -20,11 +20,11 @@ This is the factory's execution queue. Items are ordered by dependency and value
 | F-002 | P0 | GCC/Linux and MSVC/Windows portability | Automated | Both platform lanes green |
 | F-003 | P0 | FP4 residue/precompute sweep over tile sizes | Automated | All six size artifacts and exactness |
 | F-004 | P0 | Queue-vs-scan density sweep | Automated | Nine density points, exact checksums |
-| F-005 | P0 | Adaptive queue-vs-scan selector threshold sweep | Newly added | 25 combinations (five densities × five thresholds), both engines and selected output match full reference |
-| F-006 | P1 | Quantify controller regret against the faster measured engine; select a conservative threshold with a deadband | Pending F-005 | Repeated threshold comparison; decision overhead included |
-| F-007 | P1 | Add spatial distributions (clustered, evenly spaced, random) to queue/scan comparison | Newly automated; first campaign pending | 15 matched-density pattern jobs, exact queue/scan/full comparison, setup-aware timings |
+| F-005 | P0 | Adaptive queue-vs-scan selector threshold sweep | First sweep completed; exact, policy still experimental | Run 51718303918: 25 density/cutoff combinations, both engines and selected output match full reference |
+| F-006 | P1 | Quantify controller regret against the faster measured engine; select a conservative threshold with a deadband | Static cutoff matrix complete; production policy pending | Queue cutoff 96 is competitive on regular source pattern; spatial results show count-only cutoff is insufficient; next test uses measured frontier coverage |
+| F-007 | P1 | Add spatial distributions (clustered, evenly spaced, random) to queue/scan comparison | First campaign complete: 15/15 exact | Run 51718303918; clustered queues win at all tested densities, while even/random cross toward scan near 96–128 |
 | F-008 | P1 | Compare full recompute, scan-delta, queue-delta, and adaptive policy with background/setup accounting | Extended in spatial campaign; first results pending | Background build and queue-index setup reported separately; delta-only and end-to-end estimates retained |
-| F-009 | P1 | Explore unequal outer lattice dimensions and local tile shapes; include linear/nonlinear interaction variants | Newly automated; first campaign pending | Exact GF(16) factorization over unequal 2D–5D outer axes, local shapes, and nonlinear cross-axis gate |
+| F-009 | P1 | Explore unequal outer lattice dimensions and local tile shapes; include linear/nonlinear interaction variants | First campaign complete: 8/8 variants exact | Run 51718303918; linear and nonlinear-cross-gate modes for unequal 2D–5D outer lattices |
 | F-010 | P1 | Explore 2D→3D→4D→higher-dimensional tensor layouts and alternative traversal schedules | Extended with 2D–5D GF(16) sweep | 8D/12D/16D/20D structured tensor orders, non-symmetric input/output shapes, exact oracle, and timing records |
 | F-011 | P1 | Extend FP4/FP8 and GF(16) packed arithmetic comparisons | Partial | Scalar oracle, packed implementation, randomized and directed tests |
 | F-012 | P1 | CPU MoE/NPU integration and bounded model/fabric workloads | Automated smoke path | CPU tests and benchmark artifacts; no GPU claims |
@@ -39,7 +39,7 @@ The queue/scan controller is a configurable research policy, not a production de
 
 The initial policy uses a fixed threshold solely to make the threshold sweep measurable. It is not assumed to be optimal. The follow-up is to test a conservative deadband or cost model and include any calibration overhead in the total.
 
-The next campaign adds 15 queue/scan spatial cases (three deterministic layouts × five densities) and four unequal-dimensional GF(16) jobs (2D through 5D outer lattices). The spatial candidate checks queue, scan and full recomputation for exact equality. Its queue timing includes dependent-index construction; the shared background build is measured separately so incremental and estimated end-to-end costs can both be inspected. The dimensional sweep constructs a structured FP4/GF(16) tensor from a shared basis and interaction core, then checks dense materialized execution against factorized contraction in both a linear mode and a nonlinear cross-axis input-gate mode. These are research lanes; neither changes a production default.
+The first expanded wave (run 51718303918) completed 69/69 jobs. All 15 queue/scan spatial cases and all eight unequal-dimensional variants passed exactness. Clustered inputs strongly favour queue propagation at the tested densities; even/random inputs approach parity and favour scan slightly at higher densities. This invalidates a universal changed-count threshold. The next iteration adds initial-neighbour-frontier size and its measurement cost as a possible geometric selector feature. The unequal-dimensional cases show large exact operation/storage ratios for the generated structured GF(16) tensor; they do not imply arbitrary dense tensor compression. The one-shot background-plus-delta accounting was slower than full recomputation in all 15 spatial cases, so sparse reuse only has a plausible advantage when the background trajectory persists across multiple updates.
 
 ## Definition of done for a research item
 
@@ -52,4 +52,4 @@ The next campaign adds 15 queue/scan spatial cases (three deterministic layouts 
 
 ## Next-wave selection
 
-After the queue/scan threshold and spatial matrices complete, the factory should prioritise controller regret/deadband and calibration stability, end-to-end cost accounting, deeper unequal-dimensional interaction variants, and FP4/FP8 packed arithmetic. RTL synthesis remains a separate toolchain lane; CUDA remains blocked on a self-hosted NVIDIA runner.
+After the first spatial/dimensional expansion, the factory should prioritise frontier-aware queue/scan selection, repeated-update amortisation of shared backgrounds, higher-rank/multi-core nonlinear interactions, then FP4/FP8 packed arithmetic. RTL synthesis remains a separate toolchain lane; CUDA remains blocked on a self-hosted NVIDIA runner.

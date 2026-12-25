@@ -19,6 +19,8 @@ class UnequalDimensionalLatticeTests(unittest.TestCase):
                     self.assertGreater(result.arithmetic_ratio, 1.0)
                     self.assertGreater(result.storage_ratio, 1.0)
                     self.assertEqual(len(result.checksum), 64)
+                    self.assertGreaterEqual(result.apply_speedup, 0.0)
+                    self.assertAlmostEqual(result.measured_speedup, result.dense_end_to_end_ms / result.factorized_end_to_end_ms, places=6)
 
     def test_invalid_dimension_and_variant_are_rejected(self):
         with self.assertRaises(ValueError):

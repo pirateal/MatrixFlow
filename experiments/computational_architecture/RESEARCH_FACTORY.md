@@ -142,3 +142,49 @@ The next automated wave adds two independent research lanes:
 - **Pass37 — unequal-dimensional FP4/GF(16) cross-lattice.** Four jobs cover 2D, 3D, 4D, and 5D outer-axis families (corresponding to 8D, 12D, 16D, and 20D tensor orders when output/input outer and local axes are written explicitly). Each case uses different input/output outer shapes and local shapes. A shared basis plus interaction core builds a structured tensor over GF(16); dense materialized execution is checked bit-for-bit against factorized contraction. The nonlinear variant applies a GF(16) S-box and a cross-axis gate coupling outer and local input neighbours before projection. This proves equivalence for the generated structured operator, not arbitrary dense tensors or universal compression.
 
 These lanes expand the automated backlog without promoting experimental code into the production path. First-run timing and exactness evidence will determine the next batch.
+
+
+## Pass35–Pass37 factory results — run 51718303918
+
+The expanded campaign completed **69/69 jobs successfully**. All four lanes required for this analysis (queue/scan density, static controller matrix, spatial queue/scan, and unequal-dimensional GF(16)) emitted exact-match records. The aggregate artifact contains 69 benchmark records; no record reported `exact_match=false`.
+
+### Pass35 — queue/scan threshold matrix
+
+The 25 fixed-threshold combinations (48, 64, 80, 96 and 128 changed tiles × five queue cutoffs) all matched the full reference. At 96 changed tiles, queue and scan were essentially tied; at 128, scan's median advantage was still modest and runner variability was visible. A cutoff of 96 is a candidate only for the tested regularly generated input pattern. The selected-policy regret stayed small for most combinations, but the result does not establish a stable production policy.
+
+### Pass36 — spatial distribution changes the answer
+
+All 15 cases passed exact queue/scan/full-reference comparison on the 12^4 tile grid (four iterations, seven repeats). Representative incremental timings, with queue dependency-index construction included:
+
+| Pattern | Changed tiles | Scan delta (ms) | Queue delta (ms) | Scan / queue |
+|---|---:|---:|---:|---:|
+| Clustered | 8 | 4.901 | 3.183 | 1.540x |
+| Clustered | 64 | 9.888 | 8.502 | 1.163x |
+| Clustered | 128 | 11.892 | 10.856 | 1.095x |
+| Even | 8 | 10.474 | 8.340 | 1.256x |
+| Even | 64 | 58.556 | 58.058 | 1.009x |
+| Even | 128 | 77.859 | 78.769 | 0.988x |
+| Random | 8 | 7.834 | 6.401 | 1.224x |
+| Random | 64 | 40.924 | 40.852 | 1.002x |
+| Random | 128 | 69.342 | 69.616 | 0.996x |
+
+The full 15-row data set is retained in the run artifacts. Clustered changes preserve a much smaller overlapping frontier: queue is faster at every tested clustered density, including 128. Even/random patterns approach parity around 64 and favour scan slightly at 96–128. Therefore **dirty tile count alone is not enough** to choose an engine.
+
+A second key finding is the end-to-end boundary. The background trajectory takes roughly 323–442 ms in these cases. Adding that cost to scan/queue update time makes the one-shot background-plus-delta path slower than full recomputation in all 15 samples. Sparse propagation can still be useful when that baseline trajectory is already cached and reused for multiple updates, but it is not a one-shot win in this experiment.
+
+### Pass37 — unequal-dimensional exact GF(16) factorization
+
+All eight variants (linear and nonlinear for each outer dimension) passed bit-for-bit equality between dense materialized execution and factorized contraction. Four outer dimensions were tested: 2D, 3D, 4D and 5D; the corresponding four-axis-group tensor orders are 8D, 12D, 16D and 20D. Input/output outer shapes and local shapes are deliberately unequal.
+
+| Outer dimensions | Tensor order | Output × input elements | Rank | Dense/factor op & storage ratio | Linear apply speedup | Nonlinear end-to-end speedup |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 8 | 36 × 48 | 2 | 10.29x | 1.56x | 1.18x |
+| 3 | 12 | 144 × 144 | 3 | 24.0x | 7.84x | 3.97x |
+| 4 | 16 | 384 × 576 | 3 | 76.8x | 30.22x | 18.67x |
+| 5 | 20 | 1536 × 2304 | 3 | 307.2x | 142.31x | 103.47x |
+
+The dense/factor ratios are exact operation/storage count ratios for the **constructed shared-basis-plus-core tensor**. They are not evidence that arbitrary dense tensors can be represented losslessly at those ratios. The dense materialization cost is a one-time build cost and is excluded from the inference apply measurements. Nonlinear end-to-end speedup includes the nonlinear input gate; kernel-only speedup is reported separately as `apply_speedup`. A follow-up correction changes `measured_speedup` to mean the end-to-end ratio, avoiding an ambiguity in the earlier JSON field.
+
+### Next controller experiment
+
+Pass36 adds an exact initial-neighbour-frontier count and reports the time required to measure it. The next policy experiment should test whether this geometric feature predicts the queue/scan winner more reliably than changed-source count. The measurement cost must be included in controller overhead, and the policy must be compared against both fixed queue and fixed scan engines. No production default is changed.

@@ -112,6 +112,15 @@ int main(int argc,char**argv) {
     const double background_ms=std::chrono::duration<double,std::milli>(Clock::now()-bg_start).count();
 
     const State23 reference=full_perturbed23(initial,changed_input,side,iterations);
+    // Estimate first dependency frontier for a future locality-aware selector.
+    // Keep the measurement separate; this is not yet a production policy.
+    const auto frontier_start=Clock::now();
+    const auto frontier_dependents=build_dependents24(side);
+    std::vector<uint8_t> frontier_mark(n,0);
+    size_t initial_frontier_tiles=0;
+    auto mark_frontier=[&](int tile) { if(!frontier_mark[tile]) { frontier_mark[tile]=1; ++initial_frontier_tiles; } };
+    for(int tile:sources) { mark_frontier(tile); for(int dep:frontier_dependents[tile]) mark_frontier(dep); }
+    const double frontier_measure_ms=std::chrono::duration<double,std::milli>(Clock::now()-frontier_start).count();
     std::vector<double> full_ms,scan_ms,queue_ms,queue_setup_ms;
     uint64_t checksum=0,last_queue_work=0,last_queue_events=0,last_scan_work=0;
     for(int r=0;r<repeats;++r) {
@@ -150,6 +159,9 @@ int main(int argc,char**argv) {
       <<",\"pattern\":\""<<pattern<<"\",\"tiles_per_axis\":"<<side
       <<",\"tiles\":"<<n<<",\"nodes\":"<<n*64<<",\"iterations\":"<<iterations
       <<",\"changed_input_tiles\":"<<changed_tiles<<",\"repeats\":"<<repeats
+      <<",\"initial_frontier_tiles\":"<<initial_frontier_tiles
+      <<",\"initial_frontier_fraction\":"<<(static_cast<double>(initial_frontier_tiles)/n)
+      <<",\"frontier_measure_ms\":"<<frontier_measure_ms
       <<",\"background_build_ms\":"<<background_ms
       <<",\"full_perturbed_ms\":"<<fm<<",\"scan_delta_ms\":"<<sm
       <<",\"queue_delta_including_index_setup_ms\":"<<qm

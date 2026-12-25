@@ -41,6 +41,10 @@ class QueueScanSpatialTests(unittest.TestCase):
                     self.assertGreater(result["queue_delta_including_index_setup_ms"], 0)
                     self.assertGreaterEqual(result["queue_end_to_end_estimate_ms"],
                                             result["background_build_ms"])
+                    self.assertGreaterEqual(result["initial_frontier_tiles"], changed)
+                    self.assertGreaterEqual(result["initial_frontier_fraction"], 0.0)
+                    self.assertLessEqual(result["initial_frontier_fraction"], 1.0)
+                    self.assertGreater(result["frontier_measure_ms"], 0.0)
 
     def test_invalid_pattern_is_rejected(self):
         run = subprocess.run(
