@@ -178,6 +178,31 @@ jobs:
           name: research-factory-queue-density-${{ matrix.changed_tiles }}
           path: research-results/
           retention-days: 30
+  queue-scan-controller:
+    name: Queue/scan controller — ${{ matrix.changed_tiles }} dirty, queue through ${{ matrix.queue_max }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        changed_tiles: [48, 64, 80, 96, 128]
+        queue_max: [48, 64, 80, 96, 112]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile adaptive selector
+        run: c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_queue_scan_controller_4d.cpp -o queue_scan_controller
+      - name: Verify both engines and selected policy against full reference
+        run: |
+          set -euo pipefail
+          mkdir -p research-results
+          ./queue_scan_controller --tiles 12 --iterations 4 --changed-tiles ${{ matrix.changed_tiles }} --queue-max ${{ matrix.queue_max }} --repeats 7 | tee research-results/queue-scan-controller.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-factory-queue-scan-${{ matrix.changed_tiles }}-${{ matrix.queue_max }}
+          path: research-results/
+          retention-days: 30
+
   adaptive-controller:
     name: Adaptive sparse/dense controller validation
     runs-on: ubuntu-latest
@@ -290,7 +315,7 @@ jobs:
   aggregate:
     name: Aggregate experiment artifacts and campaign status
     if: always()
-    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
+    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -305,6 +330,7 @@ jobs:
           FP4_RESULT: ${{ needs.fp4-size-sweep.result }}
           LAYOUT_RESULT: ${{ needs.layout-candidate.result }}
           QUEUE_DENSITY_RESULT: ${{ needs.queue-delta-density.result }}
+          QUEUE_SCAN_RESULT: ${{ needs.queue-scan-controller.result }}
           ADAPTIVE_RESULT: ${{ needs.adaptive-controller.result }}
           WINDOWS_RESULT: ${{ needs.windows-msvc-portability.result }}
           MOE_RESULT: ${{ needs.moe-npu-cpu.result }}
@@ -317,6 +343,7 @@ jobs:
             "fp4_size_sweep": os.environ["FP4_RESULT"],
             "layout_candidate_matrix": os.environ["LAYOUT_RESULT"],
             "queue_delta_density": os.environ["QUEUE_DENSITY_RESULT"],
+            "queue_scan_controller": os.environ["QUEUE_SCAN_RESULT"],
             "adaptive_controller": os.environ["ADAPTIVE_RESULT"],
             "windows_msvc": os.environ["WINDOWS_RESULT"],
             "moe_npu_cpu": os.environ["MOE_RESULT"],
