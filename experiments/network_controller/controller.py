@@ -1,0 +1,419 @@
+#!/usr/bin/env python3
+"""Small NAT-safe MatrixFlow message controller.
+
+Clients initiate outbound HTTPS requests to this loopback-only service.
+The controller queues bounded binary messages by recipient identity and
+delivers them with at-least-once semantics until the recipient acknowledges.
+It is a relay, not a remote shell, arbitrary proxy, or direct peer socket.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import hmac
+import json
+import re
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+from protocol import (
+    DEFAULT_MAX_PAYLOAD_BYTES,
+    FrameError,
+    decode_frame,
+    encode_frame,
+)
+
+USER_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+MESSAGE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$")
+MAX_JSON_BYTES = 16 * 1024
+MAX_POLL_WAIT_SECONDS = 20
+DEFAULT_QUEUE_DEPTH = 32
+DEFAULT_PRESENCE_TTL_SECONDS = 60
+
+
+class ControllerState:
+    """Thread-safe user registry, authorization table and bounded mailboxes."""
+
+    def __init__(
+        self,
+        users: dict[str, dict[str, Any]],
+        *,
+        max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES,
+        max_queue_depth: int = DEFAULT_QUEUE_DEPTH,
+        presence_ttl_seconds: int = DEFAULT_PRESENCE_TTL_SECONDS,
+    ) -> None:
+        if not 1 <= max_payload_bytes <= DEFAULT_MAX_PAYLOAD_BYTES:
+            raise ValueError("max_payload_bytes must be between 1 and 262144")
+        if max_queue_depth < 1:
+            raise ValueError("max_queue_depth must be positive")
+        if presence_ttl_seconds < 5:
+            raise ValueError("presence_ttl_seconds must be at least 5")
+        if not isinstance(users, dict) or not users:
+            raise ValueError("users must be a non-empty object")
+
+        self.max_payload_bytes = max_payload_bytes
+        self.max_queue_depth = max_queue_depth
+        self.presence_ttl_seconds = presence_ttl_seconds
+        self.lock = threading.RLock()
+        self.condition = threading.Condition(self.lock)
+        self.users: dict[str, dict[str, Any]] = {}
+        self.token_to_user: dict[str, str] = {}
+        self.accepted_ids: set[tuple[str, str]] = set()
+        self.total_queued = 0
+        self.total_delivered = 0
+        self.total_acknowledged = 0
+
+        for user_id, config in users.items():
+            if not isinstance(user_id, str) or not USER_ID_PATTERN.fullmatch(user_id):
+                raise ValueError(f"invalid user ID: {user_id!r}")
+            if not isinstance(config, dict):
+                raise ValueError(f"user config for {user_id} must be an object")
+            token = config.get("token")
+            if not isinstance(token, str) or len(token) < 24:
+                raise ValueError(f"user {user_id} requires a token of at least 24 characters")
+            if token in self.token_to_user:
+                raise ValueError("each user must have a unique token")
+            allowed = config.get("allow", [])
+            if not isinstance(allowed, list) or any(
+                not isinstance(peer, str) or not USER_ID_PATTERN.fullmatch(peer)
+                for peer in allowed
+            ):
+                raise ValueError(f"user {user_id} has an invalid allow list")
+            self.token_to_user[token] = user_id
+            self.users[user_id] = {
+                "token": token,
+                "allowed": set(allowed),
+                "last_seen": 0.0,
+                "agent_name": "",
+                "queue": collections.deque(),
+                "inflight": None,
+                "next_sequence": 1,
+            }
+
+        for user_id, entry in self.users.items():
+            unknown = entry["allowed"] - self.users.keys()
+            if unknown:
+                raise ValueError(f"user {user_id} allows unknown users: {sorted(unknown)}")
+
+    def authenticate(self, authorization: str | None) -> str | None:
+        if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
+            return None
+        token = authorization[7:]
+        if not token or len(token) > 4096:
+            return None
+        # Compare against every configured token to avoid a token-dependent early exit.
+        match = None
+        for candidate, user_id in self.token_to_user.items():
+            if hmac.compare_digest(token, candidate):
+                match = user_id
+        return match
+
+    def connect(self, user_id: str, agent_name: str = "") -> dict[str, Any]:
+        with self.condition:
+            user = self.users[user_id]
+            user["last_seen"] = time.monotonic()
+            user["agent_name"] = agent_name[:80] if isinstance(agent_name, str) else ""
+            return {
+                "ok": True,
+                "protocol": "MFC1",
+                "user_id": user_id,
+                "max_payload_bytes": self.max_payload_bytes,
+                "heartbeat_seconds": 20,
+            }
+
+    def send(self, sender: str, metadata: dict[str, Any], payload: bytes
+             ) -> tuple[int, dict[str, Any]]:
+        message_id = metadata.get("message_id")
+        recipient = metadata.get("to")
+        claimed_sender = metadata.get("from")
+        if not isinstance(message_id, str) or not MESSAGE_ID_PATTERN.fullmatch(message_id):
+            return 400, {"ok": False, "error": "invalid_message_id"}
+        if not isinstance(recipient, str) or not USER_ID_PATTERN.fullmatch(recipient):
+            return 400, {"ok": False, "error": "invalid_recipient"}
+        if claimed_sender != sender:
+            return 403, {"ok": False, "error": "sender_identity_mismatch"}
+        if recipient not in self.users:
+            return 404, {"ok": False, "error": "recipient_not_found"}
+
+        key = (sender, message_id)
+        with self.condition:
+            source = self.users[sender]
+            target = self.users[recipient]
+            if recipient not in source["allowed"]:
+                return 403, {"ok": False, "error": "recipient_not_allowed"}
+            if key in self.accepted_ids:
+                return 200, {
+                    "ok": True,
+                    "duplicate": True,
+                    "message_id": message_id,
+                }
+            queued_count = len(target["queue"]) + (1 if target["inflight"] else 0)
+            if queued_count >= self.max_queue_depth:
+                return 429, {"ok": False, "error": "recipient_queue_full"}
+
+            sequence = target["next_sequence"]
+            target["next_sequence"] += 1
+            outgoing = {
+                "version": 1,
+                "message_id": message_id,
+                "from": sender,
+                "to": recipient,
+                "sequence": sequence,
+                "content_type": metadata.get("content_type", "application/octet-stream"),
+            }
+            frame = encode_frame(outgoing, payload, self.max_payload_bytes)
+            target["queue"].append({
+                "message_id": message_id,
+                "frame": frame,
+                "queued_at": time.monotonic(),
+            })
+            self.accepted_ids.add(key)
+            self.total_queued += 1
+            self.condition.notify_all()
+            return 202, {
+                "ok": True,
+                "queued": True,
+                "message_id": message_id,
+                "recipient": recipient,
+                "sequence": sequence,
+            }
+
+    def poll(self, user_id: str, wait_seconds: float) -> bytes | None:
+        wait_seconds = min(max(float(wait_seconds), 0.0), MAX_POLL_WAIT_SECONDS)
+        deadline = time.monotonic() + wait_seconds
+        with self.condition:
+            user = self.users[user_id]
+            while True:
+                user["last_seen"] = time.monotonic()
+                if user["inflight"] is not None:
+                    self.total_delivered += 1
+                    return user["inflight"]["frame"]
+                if user["queue"]:
+                    user["inflight"] = user["queue"].popleft()
+                    self.total_delivered += 1
+                    return user["inflight"]["frame"]
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                self.condition.wait(timeout=remaining)
+
+    def acknowledge(self, user_id: str, message_id: str) -> tuple[int, dict[str, Any]]:
+        with self.condition:
+            user = self.users[user_id]
+            inflight = user["inflight"]
+            if inflight is None:
+                return 404, {"ok": False, "error": "no_inflight_message"}
+            if inflight["message_id"] != message_id:
+                return 409, {"ok": False, "error": "message_id_mismatch"}
+            user["inflight"] = None
+            self.total_acknowledged += 1
+            self.condition.notify_all()
+            return 200, {"ok": True, "acknowledged": message_id}
+
+    def status(self, user_id: str) -> dict[str, Any]:
+        with self.lock:
+            user = self.users[user_id]
+            now = time.monotonic()
+            return {
+                "ok": True,
+                "protocol": "MFC1",
+                "user_id": user_id,
+                "online": now - user["last_seen"] <= self.presence_ttl_seconds,
+                "queued_messages": len(user["queue"]),
+                "inflight_message": (
+                    user["inflight"]["message_id"] if user["inflight"] else None
+                ),
+                "max_payload_bytes": self.max_payload_bytes,
+            }
+
+
+def make_handler(state: ControllerState):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "MatrixFlowController/0.1"
+        sys_version = ""
+
+        def log_message(self, _format: str, *_args) -> None:
+            # Never log authorization headers, message content or request paths.
+            return
+
+        def _send_json(self, status: int, value: dict[str, Any]) -> None:
+            raw = json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _send_binary(self, status: int, raw: bytes) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/vnd.matrixflow.frame")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _authenticate(self) -> str | None:
+            user_id = state.authenticate(self.headers.get("Authorization"))
+            if user_id is None:
+                self._send_json(401, {"ok": False, "error": "unauthorized"})
+            return user_id
+
+        def _read_body(self, limit: int) -> bytes | None:
+            try:
+                length = int(self.headers.get("Content-Length", "-1"))
+            except ValueError:
+                self._send_json(400, {"ok": False, "error": "invalid_content_length"})
+                return None
+            if length < 0:
+                self._send_json(411, {"ok": False, "error": "content_length_required"})
+                return None
+            if length > limit:
+                self._send_json(413, {"ok": False, "error": "request_too_large"})
+                return None
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                self._send_json(400, {"ok": False, "error": "truncated_request_body"})
+                return None
+            return raw
+
+        def do_POST(self) -> None:
+            user_id = self._authenticate()
+            if user_id is None:
+                return
+            path = urlsplit(self.path).path
+            if path == "/v1/connect":
+                raw = self._read_body(MAX_JSON_BYTES)
+                if raw is None:
+                    return
+                try:
+                    payload = json.loads(raw.decode("utf-8") or "{}")
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_json(400, {"ok": False, "error": "invalid_json"})
+                    return
+                if not isinstance(payload, dict):
+                    self._send_json(400, {"ok": False, "error": "json_object_required"})
+                    return
+                self._send_json(200, state.connect(user_id, payload.get("agent_name", "")))
+                return
+
+            if path == "/v1/send-binary":
+                raw = self._read_body(state.max_payload_bytes + 8 + 4096)
+                if raw is None:
+                    return
+                try:
+                    metadata, payload = decode_frame(raw, state.max_payload_bytes)
+                except FrameError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                    return
+                status, result = state.send(user_id, metadata, payload)
+                self._send_json(status, result)
+                return
+
+            if path == "/v1/ack":
+                raw = self._read_body(MAX_JSON_BYTES)
+                if raw is None:
+                    return
+                try:
+                    body = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_json(400, {"ok": False, "error": "invalid_json"})
+                    return
+                if not isinstance(body, dict) or not isinstance(body.get("message_id"), str):
+                    self._send_json(400, {"ok": False, "error": "message_id_required"})
+                    return
+                status, result = state.acknowledge(user_id, body["message_id"])
+                self._send_json(status, result)
+                return
+
+            self._send_json(404, {"ok": False, "error": "not_found"})
+
+        def do_GET(self) -> None:
+            user_id = self._authenticate()
+            if user_id is None:
+                return
+            parsed = urlsplit(self.path)
+            if parsed.path == "/v1/status":
+                self._send_json(200, state.status(user_id))
+                return
+            if parsed.path == "/v1/poll-binary":
+                query = parse_qs(parsed.query)
+                try:
+                    wait = float(query.get("wait", ["20"])[0])
+                except ValueError:
+                    self._send_json(400, {"ok": False, "error": "invalid_wait"})
+                    return
+                frame = state.poll(user_id, wait)
+                if frame is None:
+                    self.send_response(204)
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self._send_binary(200, frame)
+                return
+            self._send_json(404, {"ok": False, "error": "not_found"})
+
+    return Handler
+
+
+class NetworkControllerServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, address, state: ControllerState):
+        self.state = state
+        super().__init__(address, make_handler(state))
+
+
+def load_config(path: str) -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
+    try:
+        config = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"could not read controller config: {exc}") from exc
+    if not isinstance(config, dict) or not isinstance(config.get("users"), dict):
+        raise ValueError("config must contain a users object")
+    limits = config.get("limits", {})
+    if not isinstance(limits, dict):
+        raise ValueError("limits must be an object")
+    return config["users"], {
+        "max_payload_bytes": int(limits.get("max_payload_bytes", DEFAULT_MAX_PAYLOAD_BYTES)),
+        "max_queue_depth": int(limits.get("max_queue_depth", DEFAULT_QUEUE_DEPTH)),
+        "presence_ttl_seconds": int(limits.get("presence_ttl_seconds", DEFAULT_PRESENCE_TTL_SECONDS)),
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="MatrixFlow user-to-user binary relay controller")
+    parser.add_argument("--config", required=True, help="local JSON user/ACL config; keep it private")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8767)
+    args = parser.parse_args()
+    if args.host not in ("127.0.0.1", "::1", "localhost"):
+        parser.error("the prototype binds to loopback only; expose it through a TLS tunnel or TLS proxy")
+    try:
+        users, limits = load_config(args.config)
+        state = ControllerState(users, **limits)
+    except (ValueError, TypeError) as exc:
+        parser.error(str(exc))
+    server = NetworkControllerServer((args.host, args.port), state)
+    print(
+        f"MFC_CONTROLLER_READY host={args.host} port={server.server_address[1]} "
+        f"users={len(users)} protocol=MFC1",
+        flush=True,
+    )
+    try:
+        server.serve_forever(poll_interval=0.25)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
