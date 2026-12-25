@@ -25,7 +25,7 @@ def read_measurement(path: Path) -> tuple[float | None, float | None]:
 
 def collect(log_dir: Path) -> list[dict[str, float | int]]:
     rows = []
-    for rf in range(3):
+    for rf in range(4):
         for fusion in range(2):
             values = {}
             for repeat in (1, 2):
