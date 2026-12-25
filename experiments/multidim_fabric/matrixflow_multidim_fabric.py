@@ -71,10 +71,12 @@ class LookupResult:
 class MultidimensionalKnowledgeFabric:
     """Sparse six-axis store with exact, hierarchical, composed and routed lookup."""
 
-    def __init__(self) -> None:
+    def __init__(self, use_hierarchy_index: bool = True) -> None:
         self._answers: Dict[Tuple[Coordinate, Context], object] = {}
         self._edges: Dict[Tuple[Coordinate, Context], List[Relationship]] = defaultdict(list)
         self._hierarchy: List[HierarchicalAnswer] = []
+        self._use_hierarchy_index = use_hierarchy_index
+        self._hierarchy_index: Dict[Tuple[int, int, Context], List[HierarchicalAnswer]] = defaultdict(list)
         self._compositions: Dict[Tuple[Coordinate, Context], Composition] = {}
         self.requests = 0
         self.direct_hits = 0
@@ -92,7 +94,14 @@ class MultidimensionalKnowledgeFabric:
     def add_hierarchical_answer(
         self, pattern: Iterable[Optional[int]], context: Context, payload: object,
     ) -> None:
-        self._hierarchy.append(HierarchicalAnswer(_pattern(pattern), context, payload))
+        record = HierarchicalAnswer(_pattern(pattern), context, payload)
+        self._hierarchy.append(record)
+        # Store each pattern once, under its first constrained axis. A matching
+        # query is guaranteed to share that axis/value, so six bucket probes
+        # find every possible match without scanning unrelated patterns.
+        anchor_axis = next(i for i, value in enumerate(record.pattern) if value is not None)
+        anchor_value = record.pattern[anchor_axis]
+        self._hierarchy_index[(anchor_axis, anchor_value, context)].append(record)
 
     def add_composition(
         self, target: Iterable[int], components: Iterable[Iterable[int]], context: Context,
@@ -122,7 +131,13 @@ class MultidimensionalKnowledgeFabric:
 
     def _hierarchical_match(self, coordinate: Coordinate, context: Context):
         matches = []
-        for record in self._hierarchy:
+        if self._use_hierarchy_index:
+            candidates = []
+            for axis, value in enumerate(coordinate):
+                candidates.extend(self._hierarchy_index.get((axis, value, context), ()))
+        else:
+            candidates = self._hierarchy
+        for record in candidates:
             if record.context != context:
                 continue
             if all(expected is None or expected == actual
@@ -267,6 +282,8 @@ class MultidimensionalKnowledgeFabric:
             "relationships": edge_count,
             "answers": len(self._answers),
             "hierarchy_records": len(self._hierarchy),
+            "hierarchy_index_buckets": len(self._hierarchy_index),
+            "hierarchy_index_entries": sum(len(bucket) for bucket in self._hierarchy_index.values()),
             "compositions": len(self._compositions),
             "total_hops": self.total_hops,
             "records_visited": self.total_records_visited,
