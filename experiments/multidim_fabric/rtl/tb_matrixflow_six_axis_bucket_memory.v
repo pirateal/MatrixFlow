@@ -71,6 +71,7 @@ module tb_matrixflow_six_axis_bucket_memory;
         if (read_bucket_valid[2*DEPTH] !== 1'b1 ||
             read_candidate_ids[(2*DEPTH)*IDW +: IDW] !== 8'h29)
             $fatal(1,"axis 2 bucket read incorrect");
+        $display("DEBUG overflow=%b expected=000100", read_bucket_overflow);
         if (read_bucket_overflow !== 6'b000100)
             $fatal(1,"per-axis overflow metadata incorrect");
 
