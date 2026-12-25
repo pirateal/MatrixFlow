@@ -207,7 +207,6 @@ def main() -> int:
             raise RuntimeError("unsupported task payload encoding")
         if len(payload) != task.get("payload_bytes"):
             raise RuntimeError("matrix/vector payload length mismatch")
-        compute_started = time.perf_counter_ns()
         payload_sha256 = hashlib.sha256(payload).hexdigest()
         if payload_sha256 != task["payload_sha256"]:
             raise RuntimeError("worker payload checksum mismatch")
@@ -226,9 +225,38 @@ def main() -> int:
 
         matrix_raw = payload[:matrix_bytes]
         vector_raw = payload[matrix_bytes:]
-        partial_y, kernel_backend = compute_int8_matvec(
-            matrix_raw, vector_raw, row_count, column_count, native_kernel
-        )
+        if native_kernel is not None:
+            python_started = time.perf_counter_ns()
+            python_reference_y, _ = compute_int8_matvec(
+                matrix_raw, vector_raw, row_count, column_count, None
+            )
+            python_reference_compute_ms = (
+                time.perf_counter_ns() - python_started
+            ) / 1_000_000
+
+            native_started = time.perf_counter_ns()
+            partial_y, kernel_backend = compute_int8_matvec(
+                matrix_raw, vector_raw, row_count, column_count, native_kernel
+            )
+            native_compute_ms = (time.perf_counter_ns() - native_started) / 1_000_000
+            if partial_y != python_reference_y:
+                raise RuntimeError("native C kernel differs from Python reference")
+            kernel_speedup = (
+                python_reference_compute_ms / native_compute_ms
+                if native_compute_ms > 0 else 0.0
+            )
+            compute_ms = native_compute_ms
+        else:
+            python_started = time.perf_counter_ns()
+            partial_y, kernel_backend = compute_int8_matvec(
+                matrix_raw, vector_raw, row_count, column_count, None
+            )
+            python_reference_compute_ms = (
+                time.perf_counter_ns() - python_started
+            ) / 1_000_000
+            native_compute_ms = 0.0
+            kernel_speedup = 1.0
+            compute_ms = python_reference_compute_ms
 
         result_raw = json.dumps(partial_y, separators=(",", ":")).encode("utf-8")
         result_sha256 = hashlib.sha256(result_raw).hexdigest()
@@ -246,6 +274,9 @@ def main() -> int:
                     "register_rtt_ms": round(register_ms, 3),
                     "task_wait_ms": round(poll_ms, 3),
                     "compute_ms": round(compute_ms, 3),
+                    "python_reference_compute_ms": round(python_reference_compute_ms, 3),
+                    "native_compute_ms": round(native_compute_ms, 3),
+                    "kernel_speedup": round(kernel_speedup, 3),
                     "kernel_backend": kernel_backend,
                 },
                 "row_start": row_start,
@@ -284,6 +315,9 @@ def main() -> int:
         print(f"RESULT_SHA256={result_sha256}")
         print(f"PAYLOAD_SHA256={payload_sha256}")
         print(f"COMPUTE_MS={compute_ms:.3f}")
+        print(f"PYTHON_REFERENCE_COMPUTE_MS={python_reference_compute_ms:.3f}")
+        print(f"NATIVE_COMPUTE_MS={native_compute_ms:.3f}")
+        print(f"KERNEL_SPEEDUP={kernel_speedup:.3f}")
         print(f"KERNEL_BACKEND={kernel_backend}")
         print(f"REGISTER_RTT_MS={register_ms:.3f}")
         print(f"TASK_POLL_RTT_MS={poll_ms:.3f}")
