@@ -164,7 +164,7 @@ def main() -> int:
         "torch_threads": 1,
         "generated_text": generated_text,
     }
-    Path("petals_eight_worker_metrics.json").write_text(
+    Path("petals_distributed_metrics.json").write_text(
         json.dumps(metrics, indent=2) + "\n", encoding="utf-8"
     )
 
