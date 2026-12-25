@@ -161,7 +161,7 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        changed_tiles: [1, 8, 32, 128, 512]
+        changed_tiles: [1, 8, 32, 48, 64, 80, 96, 128, 512]
     steps:
       - uses: actions/checkout@v4
       - name: Compile queue-delta candidate
