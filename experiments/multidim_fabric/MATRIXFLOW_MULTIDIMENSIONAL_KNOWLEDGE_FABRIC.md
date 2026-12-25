@@ -144,10 +144,35 @@ All six stress cases passed the differential correctness gate, and the complete 
 
 The mixed workload also makes an important distinction: a miss still performs address probes and, for known contexts, candidate checks. The absent-context misses are cheap because no context-specific buckets exist; a miss against a populated context with no matching wildcard pattern is more expensive. A future test should isolate those two miss classes and report candidate comparisons, not just elapsed time.
 
+### Adaptive anchor selection and candidate-work accounting
+
+The index now supports two insertion strategies:
+- `first`: use the first constrained axis (the original index);
+- `rarest`: among the pattern's constrained axes, choose the currently least-populated matching bucket.
+
+The default is now `rarest`. A new randomized differential test checks the rarest strategy, first-anchor strategy, and linear reference over 300 overlapping patterns and 500 queries, including conflicting patterns and multiple contexts. The CPU workflow passed all 18 tests.
+
+The latest 4,096-pattern stress results show why the choice should remain configurable:
+
+| Layout | First-anchor median | Rarest-anchor median | Linear median |
+|---|---:|---:|---:|
+| Balanced | 74,940 ns | 130,453 ns | 1,974,804 ns |
+| Skewed | 124,423 ns | 70,040 ns | 1,816,952 ns |
+
+The rarest strategy helped in the skewed case but was slower in the balanced case. The selection heuristic is therefore not universally optimal; it is a workload-dependent placement policy, not a guaranteed speedup. The indexed path remained faster than the linear scan in both cases.
+
+The lookup result's `records_visited` now counts candidate patterns examined, rather than only patterns that matched. For the adaptive index in the same run:
+- balanced: median 126 candidates, p95 257, maximum 259;
+- skewed: median 65 candidates, p95 373, maximum 589.
+
+This is more useful for hardware estimation than elapsed Python time alone: it approximates the number of pattern comparators a serial implementation would need to evaluate. A parallel comparator bank could examine several candidates per cycle, but its area, fan-out, power, and arbitration costs still need RTL measurement.
+
+The next improvement should test alternative placement policies against known query distributions, and compare serial candidate scanning with bounded parallel comparator groups. Do not assume the rarest policy is best for every matrix layout.
+
 These results do **not** disprove the architectural idea. They show that the current Python implementation is not an accelerator and that a linear hierarchy scan is unsuitable as the lookup structure. The next experiment should index patterns by a constrained anchor axis (or a banked prefix) so a request examines a small candidate set rather than every stored pattern. The indexed implementation must preserve specificity, ambiguity, and context semantics, and be benchmarked against the scan implementation on the same query set.
 
 ## Hardware implications and next experiments
 
-A useful hardware path is to compare a banked prefix decoder, parallel pattern comparators, and a small composition directory. The benchmark now includes mixed hit/miss traffic and balanced/skewed anchor distributions. Next isolate populated-context misses, report candidate comparisons and bucket-size distributions, then add route depth/branching, query locality, and larger sparse address spaces. A nonlinear coordinate transform should be explored only with exact inverse and collision checks.
+A useful hardware path is to compare a banked prefix decoder, parallel pattern comparators, and a small composition directory. The benchmark now includes mixed hit/miss traffic, balanced/skewed anchor distributions, first/rarest placement policies, and candidate-comparison counts. Next isolate populated-context misses, then compare serial scanning with bounded parallel comparator groups before RTL. A nonlinear coordinate transform should be explored only with exact inverse and collision checks.
 
 Only after CPU semantics and cost trade-offs are clear should we translate the protocol into RTL with request/ready/valid handshakes, arbitration, and back-pressure.
