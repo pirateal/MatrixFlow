@@ -90,4 +90,29 @@ Queue propagation wins at 1, 8 and 32 changed tiles. Scan-based delta is slightl
 
 Important measurement boundary: both delta timings receive a precomputed background trajectory. They are comparable to each other, but their ratios against `full_ms` do not represent an end-to-end speedup because background construction is outside the timed delta paths. Do not quote `full_over_queue` as a full-workload speedup without adding the background build cost.
 
-The next campaign refines the crossover with 48, 64, 80 and 96 changed tiles. Those points will support a measured queue-versus-scan policy rather than selecting an arbitrary threshold. The current evidence supports a provisional rule only: prefer queue at very low event density, and scan once the dirty frontier becomes large; the exact boundary remains under test.
+Run 51717140962 refined the crossover with 48, 64, 80 and 96 changed tiles. The nine-point campaign completed all 25 jobs successfully, including Linux, Windows/MSVC, FP4, adaptive-controller and MoE/NPU CPU validation. Every queue-density point reported exact output equality.
+
+
+## Refined queue-delta crossover — run 51717140962
+
+All 25 jobs passed. The queue-density lane used a 12^4 tile lattice, four iterations and seven repeats per point. The measured results were:
+
+| Changed tiles | Scan delta (ms) | Queue delta (ms) | Scan / queue |
+|---:|---:|---:|---:|
+| 1 | 4.092 | 1.699 | 2.408x |
+| 8 | 7.583 | 6.172 | 1.229x |
+| 32 | 24.130 | 22.648 | 1.065x |
+| 48 | 32.781 | 31.487 | 1.041x |
+| 64 | 41.359 | 40.324 | 1.026x |
+| 80 | 50.093 | 48.913 | 1.024x |
+| 96 | 59.415 | 58.950 | 1.008x |
+| 128 | 83.361 | 83.563 | 0.998x |
+| 512 | 150.049 | 153.602 | 0.977x |
+
+Queue remains faster through 96 changed tiles in this run, but its margin has nearly disappeared by 96. Scan is marginally faster at 128 and clearly ahead at 512. The practical crossover region is therefore between 96 and 128 changed tiles for this workload. The small differences at 64–128 are within the range where hosted-runner noise and repeat-to-repeat variation matter; they do not justify a hard production threshold by themselves.
+
+**Controller design implication:** use queue propagation in the clearly sparse region; prefer scan in the clearly dense region; treat the intermediate band as uncertain and use a conservative policy or a cost estimate with hysteresis. A candidate controller must measure its own decision overhead, verify output equality against both paths, and repeat the transition points before promotion. The existing controller unit tests passing establishes correctness of those tested policies, not that a particular density threshold is optimal.
+
+All scan and queue delta timings reuse a precomputed background trajectory. They are fair for comparing the two delta algorithms, but neither is an end-to-end speedup against full recomputation unless background construction and controller/setup costs are included. Hosted-runner timings are shortlist evidence only; confirm on the target i5-10400 before making hardware-specific claims.
+
+Other candidate conclusions remain unchanged: Morton ordering was slower, topology/operator separation was effectively neutral, compact 4D scheduling remains promising, and the event-driven sparse update shows a large benefit only when the precomputed-background boundary is respected.
