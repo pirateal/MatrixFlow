@@ -46,6 +46,7 @@ class ClusterState:
         self.condition = threading.Condition(self.lock)
         self.registrations: dict[str, dict] = {}
         self.results: dict[str, dict] = {}
+        self.worker_timings: dict[str, dict] = {}
         self.broadcast_ns: int | None = None
         self.http_requests = 0
         self.request_bytes = 0
@@ -138,9 +139,28 @@ class ClusterState:
                 "expected": self.expected_workers,
             }
 
+    def add_timing(self, worker_id: str, task_id: str, result_rtt_ms: float,
+                   worker_total_ms: float) -> tuple[int, dict]:
+        with self.condition:
+            if worker_id not in self.results:
+                return 409, {"ok": False, "error": "result_not_yet_accepted"}
+            if task_id != self.task_id:
+                return 409, {"ok": False, "error": "unknown_task"}
+            if worker_id in self.worker_timings:
+                return 409, {"ok": False, "error": "duplicate_timing"}
+            if not all(0.0 <= value <= 120000.0 for value in (result_rtt_ms, worker_total_ms)):
+                return 400, {"ok": False, "error": "timing_out_of_range"}
+            self.worker_timings[worker_id] = {
+                **self.results[worker_id]["client_timing"],
+                "result_rtt_ms": round(result_rtt_ms, 3),
+                "worker_total_ms": round(worker_total_ms, 3),
+            }
+            self.condition.notify_all()
+            return 200, {"ok": True, "timing_accepted": True}
+
     def report(self) -> tuple[bool, dict]:
         with self.lock:
-            complete = len(self.registrations) == self.expected_workers and len(self.results) == self.expected_workers
+            complete = (len(self.registrations) == self.expected_workers\n                        and len(self.results) == self.expected_workers\n                        and len(self.worker_timings) == self.expected_workers)
             if not complete:
                 return False, {
                     "ok": True,
@@ -153,8 +173,8 @@ class ClusterState:
             registration_times = [v["registered_ns"] for v in self.registrations.values()]
             result_times = [v["completed_ns"] for v in self.results.values()]
             worker_timings = [
-                {"worker_id": wid, **self.results[wid]["client_timing"]}
-                for wid in sorted(self.results)
+                {"worker_id": wid, **self.worker_timings[wid]}
+                for wid in sorted(self.worker_timings)
             ]
 
             def timing_stats(key: str) -> dict:
@@ -210,7 +230,7 @@ class ClusterState:
                         "worker_id": wid,
                         "payload_sha256": self.results[wid]["payload_sha256"],
                         "work_sha256": self.results[wid]["work_sha256"],
-                        "client_timing": self.results[wid]["client_timing"],
+                        "client_timing": self.worker_timings[wid],
                     }
                     for wid in sorted(self.results)
                 ],
@@ -297,6 +317,20 @@ def make_handler(state: ClusterState):
                     self.send_json(400, {"ok": False, "error": "worker_id_and_cpu_count_required"}, request_bytes)
                     return
                 status, payload = state.register(worker_id, cpu_count)
+                self.send_json(status, payload, request_bytes)
+                return
+            if parsed.path == "/v1/timing":
+                fields = ("worker_id", "task_id", "result_rtt_ms", "worker_total_ms")
+                if any(key not in data for key in fields):
+                    self.send_json(400, {"ok": False, "error": "missing_timing_field"}, request_bytes)
+                    return
+                try:
+                    status, payload = state.add_timing(
+                        str(data["worker_id"]), str(data["task_id"]),
+                        float(data["result_rtt_ms"]), float(data["worker_total_ms"]),
+                    )
+                except (TypeError, ValueError):
+                    status, payload = 400, {"ok": False, "error": "invalid_timing_value"}
                 self.send_json(status, payload, request_bytes)
                 return
             if parsed.path == "/v1/result":
