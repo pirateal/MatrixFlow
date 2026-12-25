@@ -57,6 +57,7 @@ static double measure64(const P4* src,const P4* input,P4* b0,P4* b1,
     sink^=out[0][0]+out[expected.size()-1][3];
     return std::chrono::duration<double,std::milli>(t1-t0).count();
 }
+#ifndef PASS64_NO_MAIN
 int main(int argc,char** argv) {
     int side=12,it=4,reps=7; bool smoke=false;
     for(int i=1;i<argc;++i) {
@@ -136,3 +137,4 @@ int main(int argc,char** argv) {
       <<",\"sink\":"<<sink<<"}\n";
     return 0;
 }
+#endif // PASS64_NO_MAIN
