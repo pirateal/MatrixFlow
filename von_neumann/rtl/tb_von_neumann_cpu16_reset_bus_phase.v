@@ -1,4 +1,4 @@
-\`timescale 1ns/1ps
+`timescale 1ns/1ps
 module tb_von_neumann_cpu16_reset_bus_phase #(
     parameter integer MEMORY_WAIT_CYCLES = 3,
     parameter integer TEST_KIND = 0 // 0=FETCH, 1=PREFETCH, 2=CALL, 3=RET
