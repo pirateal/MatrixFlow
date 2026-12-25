@@ -95,8 +95,11 @@ module von_neumann_cpu16 #(
         .debug_stack_fault(debug_stack_fault), .debug_fault(debug_fault)
     );
 
+    // A synchronous reset aborts any in-flight bus transaction. In
+    // particular, do not allow a STORE or CALL stack push to commit on the
+    // same rising edge that resets the controller/execution-unit state.
     von_neumann_shared_memory256x16 memory (
-        .clk(clk), .valid(memory_valid && memory_ready), .access_kind(memory_access_kind),
+        .clk(clk), .valid(memory_valid && memory_ready && !reset), .access_kind(memory_access_kind),
         .write_enable(memory_write_enable), .address(memory_address),
         .write_data(memory_write_data), .read_data(memory_read_data),
         .ready(memory_ram_ready)
