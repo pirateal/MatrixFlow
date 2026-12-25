@@ -139,3 +139,43 @@ Workflow run [51796488427](https://github.com/pirateal/MatrixFlow/actions/runs/5
 This deliberately uses a small 560M-parameter BLOOM model before scaling up. The two server jobs are time-bounded and use a 4 GB cache ceiling. A successful worker startup is not by itself proof of distributed inference; the client must generate tokens through the two advertised block ranges. Record worker logs, model-download size, startup time, peak RAM, client connection errors, generated text, and generation latency before declaring success.
 
 Petals supports BLOOM-family models and permits CPU servers when explicit block counts/ranges are supplied. See the [Petals custom-model guide](https://github.com/bigscience-workshop/petals/wiki/Run-a-custom-model-with-Petals) and [server CLI](https://github.com/bigscience-workshop/petals/blob/main/src/petals/cli/run_server.py).
+
+
+## Startup diagnosis update
+
+The first BLOOM-560M run ( [run 51796488427](https://github.com/pirateal/MatrixFlow/actions/runs/51796488427) ) remained in the two server steps and the client wait/generation step. The validation and public DHT probes completed, but the server logs were not retrievable while the jobs were still running. This is not accepted as a successful model launch.
+
+The worker command has now been changed for the next run:
+
+- Explicitly supplies both known public Petals bootstrap multiaddresses rather than relying on defaults.
+- Sets `--throughput 1.0` to avoid an automatic startup throughput-evaluation path obscuring the actual model load.
+- Streams stdout/stderr through `tee` so model download, block loading, DHT announcements, and exceptions appear live in the Actions log.
+- Reduces batch size and inference context for this first smoke test.
+
+Useful terminal diagnostics on a runner with the same pinned environment:
+
+```bash
+python -m petals.cli.run_server --help
+python -m petals.cli.run_dht --help
+python - <<'PY'
+import torch, petals, hivemind
+print("torch", torch.__version__)
+print("petals", getattr(petals, "__version__", "unknown"))
+print("hivemind", getattr(hivemind, "__version__", "unknown"))
+print("cuda_available", torch.cuda.is_available())
+PY
+```
+
+For a controlled server startup, first run a single worker with a narrow block range and a fixed throughput value, and retain the full unfiltered log:
+
+```bash
+python -u -m petals.cli.run_server bigscience/bloom-560m \\
+  --initial_peers /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY \\
+                 /dns/bootstrap2.petals.dev/tcp/31338/p2p/QmQGTqmM7NKjV6ggU1ZCap8zWiyKR89RViDXiqehSiCpY5 \\
+  --throughput 1.0 --device cpu --torch_dtype float32 --block_indices 0:1 \\
+  --num_handlers 1 --sender_threads 1 --max_batch_size 1 --inference_max_length 32
+```
+
+The `--block_indices` syntax is `start:end` (exclusive end). The upstream server implementation confirms that CPU mode requires explicit `--num_blocks` or `--block_indices`; otherwise automatic block placement is GPU-oriented. See [Petals server CLI source](https://github.com/bigscience-workshop/petals/blob/main/src/petals/cli/run_server.py) and [server implementation](https://github.com/bigscience-workshop/petals/blob/main/src/petals/server/server.py).
+
+Next diagnosis is to inspect the live log for the exact last successful stage: config resolution, Hugging Face download, block deserialization/conversion, DHT announce, or inbound reachability. Do not switch to a different architecture/model until we know whether the failure is model loading or networking; BLOOM-560M is already a small supported starting point.
