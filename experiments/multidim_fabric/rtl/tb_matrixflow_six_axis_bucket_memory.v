@@ -15,7 +15,7 @@ module tb_matrixflow_six_axis_bucket_memory;
 
     matrixflow_six_axis_bucket_memory #(
         .AXIS_WIDTH(AXW), .AXIS_CARDINALITY(CARD),
-        .BUCKET_DEPTH(DEPTH), .ID_WIDTH(IDW)
+        .BUCKET_DEPTH(DEPTH), .ID_WIDTH(IDW), .SLOT_WIDTH(SLOTW)
     ) dut (
         .clk(clk), .rst(rst), .lookup_valid(lookup_valid),
         .lookup_coordinate(lookup_coordinate), .read_valid(read_valid),
