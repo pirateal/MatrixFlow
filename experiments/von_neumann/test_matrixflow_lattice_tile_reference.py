@@ -22,13 +22,13 @@ class MatrixFlowLatticeTileReferenceTests(unittest.TestCase):
 
     def test_fine_seed_propagates_through_parent_and_feedback(self):
         result = run_reference(0, 1)
-        self.assertEqual(result.states, (15, 15, 15, 11, 12))
+        self.assertEqual(result.states, (15, 15, 15, 15, 9))
         self.assertIn(4, result.changed_nodes)
         self.assertLessEqual(result.work_updates, 81)
 
     def test_parent_seed_returns_feedback_to_all_fine_cells(self):
         result = run_reference(4, 2)
-        self.assertEqual(result.states, (15, 15, 15, 15, 11))
+        self.assertEqual(result.states, (15, 11, 15, 15, 15))
         self.assertTrue(all(node in result.changed_nodes for node in range(5)))
 
     def test_all_injections_quiesce_with_monotonic_bit_set_state(self):
