@@ -1,0 +1,233 @@
+name: MatrixFlow Public IPFS Relay Binary Stream
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-libp2p-ipfs-relay.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-libp2p-ipfs-relay-cache-aware-matrixflow-lab
+  cancel-in-progress: true
+
+env:
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+  MF_BOOTSTRAP: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+
+jobs:
+  ipfs-relay-binary-stream:
+    name: IPFS relay binary stream (${{ matrix.role }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [worker-a, worker-b]
+    env:
+      MF_ROLE: ${{ matrix.role }}
+      MF_DHT_KEY: matrixflow-ipfs-relay-route-${{ github.run_id }}
+      MF_DONE_KEY: matrixflow-ipfs-relay-done-${{ github.run_id }}
+    steps:
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install compatible Hivemind runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          python -m pip install "numpy==1.26.4"
+          python -m pip install --no-build-isolation "hivemind==1.1.10.post2"
+          python - <<'PY'
+          import numpy, torch, hivemind
+          assert torch.tensor([1.0]).numpy().tolist() == [1.0]
+          print("NUMPY_VERSION=" + numpy.__version__)
+          print("TORCH_VERSION=" + torch.__version__)
+          print("HIVEMIND_RUNTIME=PASS")
+          PY
+      - name: Discover IPFS relays and exchange a real binary payload
+        timeout-minutes: 12
+        env:
+          GOLOG_LOG_LEVEL: debug
+        run: |
+          python -u - <<'PY'
+          import asyncio
+          import hashlib
+          import os
+          import socket
+          import time
+          from contextlib import closing
+
+          from hivemind import DHT, P2P, get_dht_time
+          from hivemind.p2p.p2p_daemon_bindings.datastructures import PeerID
+          from hivemind.utils.multiaddr import Multiaddr
+
+          bootstrap = os.environ["MF_BOOTSTRAP"]
+          role = os.environ["MF_ROLE"]
+          dht_key = os.environ["MF_DHT_KEY"]
+          done_key = os.environ["MF_DONE_KEY"]
+          handler = "matrixflow-ipfs-relay-binary-v1"
+
+          async def echo_handler(_, reader, writer):
+              with closing(writer):
+                  payload = await P2P.receive_raw_data(reader)
+                  digest = hashlib.sha256(payload).hexdigest().encode("ascii")
+                  await P2P.send_raw_data(digest, writer)
+                  print(
+                      f"RELAY_SERVER_BYTES={len(payload)} RELAY_SERVER_SHA256={digest.decode()}",
+                      flush=True,
+                  )
+
+          async def main():
+              # Keep the proven Petals DHT rendezvous; use IPFS for the
+              # transport daemon's wider public libp2p relay discovery.
+              dht = DHT(
+                  initial_peers=[bootstrap],
+                  start=True,
+                  use_relay=True,
+                  use_auto_relay=True,
+                  client_mode=False,
+              )
+              p2p = None
+              try:
+                  print(f"ROLE={role} HOST={socket.gethostname()}", flush=True)
+                  p2p = await P2P.create(
+                      use_ipfs=True,
+                      host_maddrs=["/ip4/0.0.0.0/tcp/0"],
+                      force_reachability="private",
+                      dht_mode="client",
+                      use_relay=True,
+                      use_auto_relay=True,
+                      startup_timeout=180,
+                      idle_timeout=180,
+                  )
+                  print(f"IPFS_P2P_PEER_ID={p2p.peer_id}", flush=True)
+
+                  async def get_addresses():
+                      return [str(addr) for addr in await p2p.get_visible_maddrs(latest=True)]
+
+                  if role == "worker-a":
+                      await p2p.add_binary_stream_handler(handler, echo_handler)
+                      deadline = time.monotonic() + 180
+                      addresses = []
+                      while time.monotonic() < deadline:
+                          addresses = await get_addresses()
+                          circuits = [addr for addr in addresses if "/p2p-circuit/" in addr]
+                          print(
+                              f"IPFS_RELAY_CHECK circuits={len(circuits)} addresses={addresses}",
+                              flush=True,
+                          )
+                          if circuits:
+                              record = {
+                                  "role": role,
+                                  "peer_id": str(p2p.peer_id),
+                                  "visible_maddrs": addresses,
+                                  "has_relay": True,
+                                  "hostname": socket.gethostname(),
+                              }
+                              if not dht.store(
+                                  dht_key, record, expiration_time=get_dht_time() + 300
+                              ):
+                                  raise RuntimeError("Petals DHT rejected Worker A relay route")
+                              print("WORKER_A_PUBLIC_RELAY_ROUTE=PASS", flush=True)
+                              break
+                          await asyncio.sleep(5)
+                      else:
+                          raise TimeoutError(
+                              "IPFS AutoRelay did not publish a /p2p-circuit address in 180 seconds"
+                          )
+
+                      deadline = time.monotonic() + 240
+                      while time.monotonic() < deadline:
+                          result = dht.get(done_key)
+                          if result is not None and result.value.get("ok") is True:
+                              print("WORKER_A_BINARY_STREAM_COMPLETION=PASS", flush=True)
+                              return
+                          await asyncio.sleep(3)
+                      raise TimeoutError("Worker A timed out waiting for Worker B's binary stream")
+                  else:
+                      deadline = time.monotonic() + 240
+                      record = None
+                      while time.monotonic() < deadline:
+                          result = dht.get(dht_key)
+                          if result is not None:
+                              candidate = result.value
+                              if candidate.get("role") == "worker-a" and candidate.get("has_relay"):
+                                  record = candidate
+                                  break
+                          await asyncio.sleep(3)
+                      if record is None:
+                          raise TimeoutError("Worker B did not receive a relay-advertising Worker A route")
+
+                      peer_id = PeerID.from_base58(record["peer_id"])
+                      peer_maddrs = [
+                          Multiaddr(value)
+                          for value in record["visible_maddrs"]
+                          if "/p2p-circuit/" in value
+                      ]
+                      if not peer_maddrs:
+                          raise RuntimeError("Worker A supplied no circuit multiaddress")
+                      print("WORKER_A_PEER_ID=" + str(peer_id), flush=True)
+                      print(
+                          "WORKER_A_RELAY_MADDRS=" + repr([str(addr) for addr in peer_maddrs]),
+                          flush=True,
+                      )
+
+                      # Explicitly dial Worker A via its public relay circuit address.
+                      await p2p._client.connect(peer_id, peer_maddrs)
+                      deadline = time.monotonic() + 60
+                      connected = []
+                      while time.monotonic() < deadline:
+                          connected = await p2p.list_peers()
+                          if any(peer.peer_id == peer_id for peer in connected):
+                              break
+                          await asyncio.sleep(2)
+                      print(
+                          "IPFS_CONNECTED_PEERS=" + repr([str(peer) for peer in connected]),
+                          flush=True,
+                      )
+
+                      _, reader, writer = await p2p.call_binary_stream_handler(peer_id, handler)
+                      with closing(writer):
+                          payload = bytes((i * 37 + 11) & 0xFF for i in range(256 * 1024))
+                          expected = hashlib.sha256(payload).hexdigest().encode("ascii")
+                          started = time.perf_counter()
+                          await P2P.send_raw_data(payload, writer)
+                          received = await P2P.receive_raw_data(reader)
+                          elapsed = time.perf_counter() - started
+                          if received != expected:
+                              raise RuntimeError(
+                                  f"Binary stream checksum mismatch: expected={expected!r} "
+                                  f"received={received!r}"
+                              )
+                          print(f"BINARY_PAYLOAD_BYTES={len(payload)}", flush=True)
+                          print(f"BINARY_PAYLOAD_SHA256={expected.decode()}", flush=True)
+                          print(f"BINARY_STREAM_SECONDS={elapsed:.6f}", flush=True)
+                          print(
+                              f"BINARY_STREAM_MIB_PER_SECOND={(len(payload) / (1024**2)) / elapsed:.4f}",
+                              flush=True,
+                          )
+                          print("TWO_WORKER_IPFS_RELAY_BINARY_STREAM=PASS", flush=True)
+
+                      dht.store(
+                          done_key,
+                          {"ok": True, "bytes": len(payload), "sha256": expected.decode()},
+                          expiration_time=get_dht_time() + 180,
+                      )
+              finally:
+                  if p2p is not None:
+                      await p2p.shutdown()
+                  dht.shutdown()
+
+          asyncio.run(main())
+          PY
