@@ -16,13 +16,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Cancel stale jobs and release runners for Hermes inference
+      - name: Cancel duplicate Petals model runs and reserve runners for the DHT compatibility test
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          for run_id in 51818089557 51818436550 51818380094 51818180397; do
+          for run_id in 51821728763 51821728756 51821728806 51821728834 51821728770; do
             status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .status)
             echo "TARGET_RUN=$run_id STATUS=$status"
             if [ "$status" = "in_progress" ] || [ "$status" = "queued" ] || [ "$status" = "waiting" ]; then
