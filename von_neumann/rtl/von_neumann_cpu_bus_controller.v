@@ -38,8 +38,11 @@ module von_neumann_cpu_bus_controller #(
     reg [1:0] state;
     // AUTO is a compile-time selection from the measured controller sweep:
     // one-hot address selection for the baseline CPU, nested muxes for fusion.
+    // AUTO uses the best measured pair, not one shared layout for both
+    // address paths: baseline prefers nested fetch + masked-OR arbiter;
+    // fused fetch prefers one-hot fetch + nested-mux arbiter.
     localparam EFFECTIVE_FETCH_ADDRESS_LAYOUT =
-        (FETCH_ADDRESS_LAYOUT == 2) ? ((PIPELINED_FETCH != 0) ? 0 : 1) :
+        (FETCH_ADDRESS_LAYOUT == 2) ? ((PIPELINED_FETCH != 0) ? 1 : 0) :
         FETCH_ADDRESS_LAYOUT;
     localparam EFFECTIVE_ARBITER_ADDRESS_LAYOUT =
         (ARBITER_ADDRESS_LAYOUT == 2) ? ((PIPELINED_FETCH != 0) ? 0 : 1) :
