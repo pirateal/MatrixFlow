@@ -34,6 +34,7 @@ module tb_matrixflow_cpu_npu_soc_2x2;
     reg [3:0] expected_fp4 [0:PE_COUNT-1];
     reg [2:0] expected_flags [0:PE_COUNT-1];
     reg [15:0] expected_mmio_result;
+    reg [15:0] expected_mmio_event;
 
     matrixflow_cpu_npu_soc #(
         .GRID_W(GRID_W),.GRID_H(GRID_H),.PE_COUNT(PE_COUNT),
@@ -96,7 +97,8 @@ module tb_matrixflow_cpu_npu_soc_2x2;
         dut.shared_memory.mem[9]  = 16'h9007; // JZ 7 (wait for done bit)
         dut.shared_memory.mem[10] = 16'h64E4; // LOAD R2, [0xE4] result/flags
         dut.shared_memory.mem[11] = 16'h66E5; // LOAD R3, [0xE5] accumulator
-        dut.shared_memory.mem[12] = 16'hF000; // HALT
+        dut.shared_memory.mem[12] = 16'h68E6; // LOAD R4, [0xE6] last lattice event
+        dut.shared_memory.mem[13] = 16'hF000; // HALT
 
         // Each 64-bit vector is four consecutive little-endian 16-bit words.
         for (lane=0;lane<PE_COUNT;lane=lane+1) begin
@@ -159,6 +161,10 @@ module tb_matrixflow_cpu_npu_soc_2x2;
         if (debug_cpu_registers[63:48] !== expected_accum[0])
             $fatal(1,"CPU MMIO accumulator readback mismatch: got=%h expected=%h",
                    debug_cpu_registers[63:48],expected_accum[0]);
+        expected_mmio_event = {7'b0,1'b1,dut.last_event_node,dut.last_event_state};
+        if (debug_cpu_registers[79:64] !== expected_mmio_event)
+            $fatal(1,"CPU MMIO lattice-event readback mismatch: got=%h expected=%h",
+                   debug_cpu_registers[79:64],expected_mmio_event);
 
         if (npu_word_reads != 32)
             $fatal(1,"expected 32 NPU RAM words, observed %0d",npu_word_reads);
