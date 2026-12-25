@@ -194,7 +194,7 @@ jobs:
               -o /tmp/mfrc-cluster-report.json -w '%{http_code}' \
               "http://127.0.0.1:8766/v1/report" || true)
             if [ "$code" = "200" ] \
-              && jq -e '.ready == true and .registered_workers == 8 and .completed_workers == 8 and .all_payload_checksums_valid == true and .all_result_checksums_valid == true and .matvec.distributed_equals_serial == true and .matrix_shape == [1024,1024] and .matvec.result_sum == 124' \
+              && jq -e '.ready == true and .registered_workers == 8 and .completed_workers == 8 and .all_payload_checksums_valid == true and .all_result_checksums_valid == true and .matvec.distributed_equals_serial == true and .matrix_shape == [1024,1024] and .matvec.result_sum == 124 and .all_workers_used_native_kernel == true' \
                 /tmp/mfrc-cluster-report.json >/dev/null; then
               READY=1
               break
@@ -226,6 +226,8 @@ jobs:
             raw_binary_payload_bytes_per_worker,
             all_payload_checksums_valid,
             all_result_checksums_valid,
+            kernel_backends,
+            all_workers_used_native_kernel,
             matvec,
             registration_spread_ms,
             broadcast_to_last_ack_ms,
