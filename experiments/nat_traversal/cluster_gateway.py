@@ -140,7 +140,8 @@ class ClusterState:
             }
 
     def add_timing(self, worker_id: str, task_id: str, result_rtt_ms: float,
-                   worker_total_ms: float) -> tuple[int, dict]:
+                   worker_total_ms: float, tls_connections: int,
+                   http_requests_per_worker: int) -> tuple[int, dict]:
         with self.condition:
             if worker_id not in self.results:
                 return 409, {"ok": False, "error": "result_not_yet_accepted"}
@@ -150,10 +151,16 @@ class ClusterState:
                 return 409, {"ok": False, "error": "duplicate_timing"}
             if not all(0.0 <= value <= 120000.0 for value in (result_rtt_ms, worker_total_ms)):
                 return 400, {"ok": False, "error": "timing_out_of_range"}
+            if tls_connections < 1 or tls_connections > 8:
+                return 400, {"ok": False, "error": "tls_connection_count_out_of_range"}
+            if http_requests_per_worker < 1 or http_requests_per_worker > 16:
+                return 400, {"ok": False, "error": "http_request_count_out_of_range"}
             self.worker_timings[worker_id] = {
                 **self.results[worker_id]["client_timing"],
                 "result_rtt_ms": round(result_rtt_ms, 3),
                 "worker_total_ms": round(worker_total_ms, 3),
+                "tls_connections": tls_connections,
+                "http_requests_per_worker": http_requests_per_worker,
             }
             self.condition.notify_all()
             return 200, {"ok": True, "timing_accepted": True}
@@ -224,6 +231,12 @@ class ClusterState:
                     "result_rtt": timing_stats("result_rtt_ms"),
                     "worker_total": timing_stats("worker_total_ms"),
                 },
+                "connection_stats": {
+                    "tls_sessions_total": sum(item["tls_connections"] for item in self.worker_timings.values()),
+                    "tls_sessions_per_worker_min": min(item["tls_connections"] for item in self.worker_timings.values()),
+                    "tls_sessions_per_worker_max": max(item["tls_connections"] for item in self.worker_timings.values()),
+                    "http_requests_per_worker": min(item["http_requests_per_worker"] for item in self.worker_timings.values()),
+                },
                 "transport_counters": {
                     "http_requests": self.http_requests,
                     "request_body_bytes": self.request_bytes,
@@ -254,10 +267,8 @@ def make_handler(state: ClusterState):
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(body)
-            self.close_connection = True
 
         def authorized(self) -> bool:
             header = self.headers.get("Authorization", "")
@@ -332,6 +343,7 @@ def make_handler(state: ClusterState):
                     status, payload = state.add_timing(
                         str(data["worker_id"]), str(data["task_id"]),
                         float(data["result_rtt_ms"]), float(data["worker_total_ms"]),
+                        int(data["tls_connections"]), int(data["http_requests_per_worker"]),
                     )
                 except (TypeError, ValueError):
                     status, payload = 400, {"ok": False, "error": "invalid_timing_value"}
