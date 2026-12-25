@@ -1,0 +1,98 @@
+name: Linux CPU Cache Probe
+
+on:
+  push:
+    branches:
+      - cpu-cache-probe-lab
+    paths:
+      - ".github/workflows/cpu-cache-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cache-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify CPU and cache topology
+        run: |
+          echo "=== DATE ==="
+          date -u
+          echo "=== LSCU ==="
+          lscpu
+          echo "=== CACHE SUMMARY ==="
+          lscpu -C || true
+          echo "=== CACHE SYSFS ==="
+          for d in /sys/devices/system/cpu/cpu0/cache/index*; do
+            [ -d "$d" ] || continue
+            echo "--- $d ---"
+            for f in level type size coherency_line_size number_of_sets ways_of_associativity shared_cpu_list; do
+              [ -r "$d/$f" ] && printf "%s=" "$f" && cat "$d/$f"
+            done
+          done
+          echo "=== MEMORY ==="
+          grep -E 'MemTotal|MemAvailable' /proc/meminfo
+          echo "=== CPU FLAGS ==="
+          grep -m1 '^flags' /proc/cpuinfo
+      - name: Compile bounded cache microbenchmarks
+        run: |
+          cat > /tmp/cache_probe.c <<'EOF'
+          #define _GNU_SOURCE
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <stdint.h>
+          #include <time.h>
+          #include <string.h>
+          #include <unistd.h>
+          static double now(void) {
+            struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+            return t.tv_sec + t.tv_nsec * 1e-9;
+          }
+          int main(void) {
+            const size_t sizes[] = {4096, 16384, 32768, 49152, 65536, 131072, 262144, 524288,
+              1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864};
+            puts("bytes,sequential_GB_s,random_pointer_ns_per_access");
+            volatile uint64_t sink = 0;
+            for (size_t si=0; si<sizeof(sizes)/sizeof(sizes[0]); si++) {
+              size_t bytes=sizes[si], n=bytes/sizeof(uint32_t);
+              uint32_t *a=NULL;
+              if (posix_memalign((void**)&a, 64, bytes)) return 2;
+              size_t words=bytes/sizeof(uint64_t);
+              uint64_t *v=(uint64_t*)a;
+              for(size_t i=0;i<words;i++) v[i]=i+1<words?i+1:0;
+              double t0=now();
+              for(int r=0;r<8;r++) for(size_t i=0;i<words;i++) sink += v[i];
+              double dt=now()-t0;
+              double gb=(double)bytes*8.0/dt/1e9;
+              // One dependent pointer per 64-byte line, shuffled into a single cycle.
+              size_t lines=bytes/64; if(lines<2) lines=2;
+              uint32_t *next=malloc(lines*sizeof(uint32_t));
+              uint32_t *perm=malloc(lines*sizeof(uint32_t));
+              if(!next || !perm) return 3;
+              for(size_t i=0;i<lines;i++) perm[i]=(uint32_t)i;
+              srand(1234);
+              for(size_t i=lines-1;i>0;i--){ size_t j=(size_t)rand()%(i+1); uint32_t x=perm[i];perm[i]=perm[j];perm[j]=x; }
+              for(size_t i=0;i<lines;i++) next[perm[i]]=perm[(i+1)%lines];
+              uint32_t p=perm[0]; size_t steps=lines*8;
+              t0=now();
+              for(size_t i=0;i<steps;i++) p=next[p];
+              dt=now()-t0; sink += p;
+              printf("%zu,%.3f,%.2f\n",bytes,gb,dt*1e9/steps);
+              free(next); free(perm); free(a);
+            }
+            fprintf(stderr,"anti-optimization checksum=%llu\n",(unsigned long long)sink);
+            return 0;
+          }
+          EOF
+          gcc -O2 -march=native -o /tmp/cache_probe /tmp/cache_probe.c
+          echo "=== CACHE PERFORMANCE SWEEP ==="
+          /tmp/cache_probe | tee cache-probe.csv
+      - name: Save probe report
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-cpu-cache-probe
+          path: cache-probe.csv
+          if-no-files-found: error
