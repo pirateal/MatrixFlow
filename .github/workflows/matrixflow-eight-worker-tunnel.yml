@@ -8,6 +8,7 @@ on:
       - ".github/workflows/matrixflow-eight-worker-tunnel.yml"
       - "experiments/nat_traversal/cluster_gateway.py"
       - "experiments/nat_traversal/cluster_worker.py"
+      - "experiments/nat_traversal/worker_probe.py"
   workflow_dispatch:
 
 permissions:
@@ -37,7 +38,8 @@ jobs:
             experiments/nat_traversal/cluster_worker.py \
             experiments/nat_traversal/test_cluster_gateway.py \
             experiments/nat_traversal/test_oidc_auth.py \
-            experiments/nat_traversal/test_int8_matvec_native.py
+            experiments/nat_traversal/test_int8_matvec_native.py \
+            experiments/nat_traversal/worker_probe.py
           (
             cd experiments/nat_traversal
             MFRC_MATVEC_LIB=/tmp/libmfrc_int8_matvec.so \
@@ -99,6 +101,9 @@ jobs:
           done
           test "$HEALTH" -eq 1
           echo "LOCAL_CLUSTER_GATEWAY=PASS"
+          python3 experiments/nat_traversal/worker_probe.py \
+            --worker-id worker-0 --gateway-url "http://127.0.0.1:$PORT" \
+            --output /tmp/mfrc-worker-probe-worker-0.json
 
           curl --fail --silent --show-error --location \
             "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" \
@@ -298,6 +303,9 @@ jobs:
             exit 1
           fi
           echo "REMOTE_TUNNEL_HEALTH=PASS"
+          python3 experiments/nat_traversal/worker_probe.py \
+            --worker-id "worker-${{ matrix.worker }}" --gateway-url "$url" \
+            --output "/tmp/mfrc-worker-probe-worker-${{ matrix.worker }}.json"
 
           oidc_json=$(curl --fail --silent --show-error --max-time 10 \
             -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
