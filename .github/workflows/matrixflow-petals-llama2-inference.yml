@@ -1,0 +1,243 @@
+name: MatrixFlow Eight-Worker Petals Llama 2 7B Inference
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-petals-llama2-inference.yml"
+      - "experiments/petals-eight-worker/ipfs_hivemind_patch.py"
+      - "experiments/petals-eight-worker/run_server_ipfs.py"
+      - "experiments/petals-eight-worker/run_client_ipfs.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-petals-llama2-${{ github.run_id }}
+  cancel-in-progress: false
+
+env:
+  MODEL_NAME: meta-llama/Llama-2-7b-hf
+  MODEL_BLOCKS: "32"
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+  HF_TOKEN: ${{ secrets.HF_TOKEN }}
+  HUGGING_FACE_HUB_TOKEN: ${{ secrets.HF_TOKEN }}
+  HUGGINGFACE_HUB_TOKEN: ${{ secrets.HF_TOKEN }}
+  MF_DHT_PREFIX: matrixflow-petals-llama2-${{ github.run_id }}
+  MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY,/ip4/169.58.130.16/tcp/4001/p2p/12D3KooWGZjwcCwixACHtQJGs6bWbNJvy2TMKRu1p1xGk3yCgY9q"
+
+jobs:
+  preflight:
+    name: Validate Petals Llama support and gated model access
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals CPU runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \
+            "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Check Hugging Face access and Llama architecture
+        run: |
+          set -euo pipefail
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::error::Missing repository Actions secret HF_TOKEN. Accept Meta's Llama 2 license and request access on Hugging Face, then add a read token as Settings > Secrets and variables > Actions > New repository secret (name: HF_TOKEN)."
+            exit 2
+          fi
+          python - <<'PY'
+          import json
+          import os
+          from huggingface_hub import HfApi, hf_hub_download
+          import petals
+          from petals.models.llama.model import DistributedLlamaForCausalLM
+          repo = "meta-llama/Llama-2-7b-hf"
+          token = os.environ["HF_TOKEN"]
+          info = HfApi().model_info(repo, token=token)
+          config_path = hf_hub_download(repo_id=repo, filename="config.json", token=token)
+          with open(config_path, encoding="utf-8") as f:
+              config = json.load(f)
+          architecture = (config.get("architectures") or [""])[0]
+          layers = int(config.get("num_hidden_layers", -1))
+          print("PETALS_VERSION=" + petals.__version__)
+          print("MODEL_REPO=" + repo)
+          print("MODEL_TYPE=" + str(config.get("model_type")))
+          print("MODEL_ARCHITECTURE=" + architecture)
+          print("MODEL_BLOCKS=" + str(layers))
+          print("MODEL_REVISION=" + str(info.sha))
+          assert config.get("model_type") == "llama", config
+          assert architecture == "LlamaForCausalLM", config
+          assert layers == 32, config
+          assert DistributedLlamaForCausalLM is not None
+          print("HF_MODEL_ACCESS=PASS")
+          print("PETALS_LLAMA_ARCHITECTURE=PASS")
+          PY
+
+  petals-cpu-workers:
+    name: Llama 2 7B CPU worker (${{ matrix.worker.name }})
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker:
+          - { name: worker-0, blocks: "0:4" }
+          - { name: worker-1, blocks: "4:8" }
+          - { name: worker-2, blocks: "8:12" }
+          - { name: worker-3, blocks: "12:16" }
+          - { name: worker-4, blocks: "16:20" }
+          - { name: worker-5, blocks: "20:24" }
+          - { name: worker-6, blocks: "24:28" }
+          - { name: worker-7, blocks: "28:32" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install original Petals/Hivemind CPU runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \
+            "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import numpy, torch, petals, hivemind
+          from petals.models.llama.model import DistributedLlamaForCausalLM
+          assert torch.tensor([1.0, 2.0]).numpy().tolist() == [1.0, 2.0]
+          torch.set_num_threads(1)
+          print("PETALS_VERSION=" + petals.__version__)
+          print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "installed"))
+          print("NUMPY_VERSION=" + numpy.__version__)
+          print("PETALS_LLAMA_IMPORT=PASS")
+          print("TORCH_NUMPY_BRIDGE=PASS")
+          PY
+      - name: Report CPU resources and assigned Llama blocks
+        run: |
+          echo "WORKER=${{ matrix.worker.name }}"
+          echo "MODEL=$MODEL_NAME"
+          echo "DHT_PREFIX=$MF_DHT_PREFIX"
+          echo "BLOCK_RANGE=${{ matrix.worker.blocks }}"
+          echo "CPU_THREADS=$(nproc)"
+          free -h
+          df -h .
+      - name: Serve four Llama 2 blocks through the Petals relay bridge
+        timeout-minutes: 21
+        run: |
+          set +e
+          timeout --foreground --signal=TERM --kill-after=12s 1200s \
+            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+              --token "$HF_TOKEN" \
+              --initial_peers "$BOOTSTRAP_PEER" \
+              --dht_prefix "$MF_DHT_PREFIX" \
+              --public_name "${{ matrix.worker.name }}" \
+              --daemon_startup_timeout 240 \
+              --throughput 1.0 \
+              --device cpu \
+              --torch_dtype float32 \
+              --block_indices "${{ matrix.worker.blocks }}" \
+              --num_handlers 1 \
+              --sender_threads 1 \
+              --max_batch_size 1 \
+              --inference_max_length 64 \
+              --max_disk_space 8GB \
+              --update_period 30 \
+              --expiration 180 \
+              --balance_quality 0 2>&1 | tee petals-llama2-worker.log
+          server_status=${PIPESTATUS[0]}
+          set -e
+          echo "SERVER_EXIT=$server_status"
+          if [ "$server_status" -ne 124 ] && [ "$server_status" -ne 137 ]; then
+            echo "PETALS_LLAMA_SERVER_EXITED_UNEXPECTEDLY"
+            exit 1
+          fi
+          if ! grep -Eqi "Announced that blocks range|Loaded .* block" petals-llama2-worker.log; then
+            echo "PETALS_LLAMA_BLOCKS_NOT_CONFIRMED"
+            exit 1
+          fi
+          grep -Ei "Llama|IPFS|relay|Running a server|Announced that blocks range|Loaded .* block|accessible via relays" petals-llama2-worker.log || true
+          echo "PETALS_LLAMA_WORKER_BLOCKS=PASS"
+      - name: Upload Llama worker log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-llama2-${{ matrix.worker.name }}-log
+          path: petals-llama2-worker.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  distributed-generation:
+    name: Generate tokens through eight Llama 2 CPU workers
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MF_EXPECTED_BLOCKS: "32"
+      MF_EXPECTED_WORKERS: "8"
+      MF_ROUTE_TIMEOUT: "600"
+      MFC_REQUIRE_RELAY_CIRCUIT: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install original Petals/Hivemind client runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \
+            "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import numpy, torch, petals, hivemind
+          from petals.models.llama.model import DistributedLlamaForCausalLM
+          assert torch.tensor([1.0, 2.0]).numpy().tolist() == [1.0, 2.0]
+          print("PETALS_VERSION=" + petals.__version__)
+          print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "installed"))
+          print("NUMPY_VERSION=" + numpy.__version__)
+          print("PETALS_LLAMA_IMPORT=PASS")
+          print("TORCH_NUMPY_BRIDGE=PASS")
+          PY
+      - name: Verify 32 remote Llama blocks and generate tokens
+        timeout-minutes: 21
+        run: |
+          set -euo pipefail
+          python -u experiments/petals-eight-worker/run_client_ipfs.py 2>&1 | tee petals-llama2-client.log
+      - name: Upload Llama inference metrics and client log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-llama2-eight-worker-generation
+          path: |
+            petals_eight_worker_metrics.json
+            petals-llama2-client.log
+          if-no-files-found: ignore
+          retention-days: 30
