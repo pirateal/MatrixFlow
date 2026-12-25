@@ -88,6 +88,7 @@ def main() -> None:
             RTL / "matrixflow_fp4_lattice_memory.v",
             RTL / "matrixflow_memory16_to_npu64_bridge.v",
             RTL / "matrixflow_fp4_lattice_memory16.v",
+            RTL / "matrixflow_thermal_resident_feedback.v",
             RTL / "matrixflow_cpu_npu_soc.v",
         ]
 
