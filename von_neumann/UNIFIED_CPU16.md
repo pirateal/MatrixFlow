@@ -1,112 +1,109 @@
 # Integrated 16-bit von Neumann CPU
 
-## Scope
+## Scope and machine model
 
-The 16-bit CPU connects a fetch/execute controller, an eight-register execution unit, an ALU, a round-robin memory arbiter and one unified 256 × 16-bit memory. Instruction fetches and data accesses use the same physical request channel. The reference controller is synchronous and keeps the classic fetch-then-execute sequence by default.
+The integrated CPU is a synchronous, single-issue, 16-bit stored-program machine. It contains an execution unit, selectable register file and ALU, a fetch/execute controller, a shared-memory arbiter, and one unified 256 × 16-bit memory. Instruction fetches and data transactions use the same physical request channel.
+
+| Property | Current v1 implementation |
+|---|---|
+| Instruction width | 16 bits |
+| Data width | 16 bits |
+| Address width | 8-bit word address |
+| Unified memory | 256 words × 16 bits |
+| Registers | Eight 16-bit registers; R0 hardwired to zero |
+| Register-file ports | Two asynchronous read ports, one synchronous write port |
+| Condition state | One zero flag (Z) |
+| Execution | Synchronous, single issue |
+
+The machine's canonical instruction encodings and exact field semantics are specified in [CPU16_ISA.md](CPU16_ISA.md). Non-canonical values in fields that an opcode does not consume are ignored by the current RTL; software should use the canonical zero-filled encodings. The defined illegal-instruction trap is opcode E with sub-opcode 4–7.
 
 ## Instruction set
 
-The current compact ISA is specified in [CPU16_ISA.md](CPU16_ISA.md). It includes NOP, LDI, ADD, XOR, AND, OR, direct LOAD/STORE, JMP, JZ, register-indirect LOADR/STORER, memory-backed CALL/RET and HALT. All instructions are 16 bits. The CPU uses eight 16-bit registers; R0 is hardwired to zero. Immediate values, program addresses and data addresses are eight bits.
-
-| Opcode | Mnemonic | Semantics |
+| Opcode | Mnemonic | Architectural operation |
 |---:|---|---|
-| 0 | NOP | No architectural state change. |
-| 1 | LDI | R[rd] ← zero-extend(imm8). |
-| 2 | ADD | R[rd] ← R[ra] + R[rb]. |
+| 0 | NOP | No architectural state change; advance PC. |
+| 1 | LDI | Zero-extend the 8-bit immediate into R[rd]. |
+| 2 | ADD | R[rd] ← R[ra] + R[rb] (16-bit modular result). |
 | 3 | XOR | R[rd] ← R[ra] XOR R[rb]. |
 | 4 | AND | R[rd] ← R[ra] AND R[rb]. |
 | 5 | OR | R[rd] ← R[ra] OR R[rb]. |
 | 6 | LOAD | R[rd] ← MEM[address8]. |
 | 7 | STORE | MEM[address8] ← R[rd]. |
 | 8 | JMP | PC ← target8. |
-| 9 | JZ | Branch to target8 when zero flag is set. |
+| 9 | JZ | Branch to target8 when Z=1; otherwise advance. |
 | A | LOADR | R[rd] ← MEM[R[ra][7:0]]. |
 | B | STORER | MEM[R[ra][7:0]] ← R[rd]. |
-| F | HALT | Enter halted state. |
+| C | CALL | Push zero-extended PC+1 to the bounded memory stack and branch. |
+| D | RET | Pop the saved return PC from the bounded memory stack. |
+| E | Extended | Sub-opcodes 0–3: SUB, SHL, SHR, CMP; 4–7 fault. |
+| F | HALT | Enter the halted state. |
 
-Zero flag is updated by LDI, arithmetic/logic operations and LOAD/LOADR. Stores and branches do not modify it. R0 ignores writes and always reads as zero.
+LDI, arithmetic/logic operations, extended arithmetic/compare and LOAD/LOADR update Z. Stores, branches, CALL and RET do not update Z. CMP sets Z when its two source registers are equal and does not write a destination register. There are no carry, negative or signed-overflow architectural flags in v1.
 
-## Datapath and selectable layouts
+## Register-file and ALU layouts
 
-The register file provides two asynchronous read ports and one synchronous write port:
+The register file has four physical implementations plus an AUTO policy:
 
-- RF_LAYOUT=0 selects conventional word-major storage with variable-index reads.
-- RF_LAYOUT=1 selects MatrixFlow bit-plane storage with variable-index reads.
-- RF_LAYOUT=2 selects bit-plane storage with shared one-hot decode and masked-OR reads.
-- RF_LAYOUT=3 selects word-major storage with shared one-hot decode and masked-OR reads.
-- RF_LAYOUT=4 selects the measured AUTO policy: layout 2 without fetch fusion, layout 3 with fetch fusion.
+- RF_LAYOUT=0: conventional word-major storage with variable-index reads.
+- RF_LAYOUT=1: MatrixFlow bit-plane storage with variable-index reads.
+- RF_LAYOUT=2: MatrixFlow bit-plane storage with shared one-hot decode and masked-OR reads.
+- RF_LAYOUT=3: word-major storage with shared one-hot decode and masked-OR reads.
+- RF_LAYOUT=4: compile-time AUTO choice; layout 2 without fetch fusion, layout 3 with fetch fusion.
 
-Both layouts preserve the same 112 writable state bits and hardwired-zero R0 behavior. For STORER, read port A supplies source data from rd while read port B supplies the base address from ra.
+All physical layouts preserve the same 112 writable state bits (R1–R7); R0 always reads as zero and ignores writes. See [CPU16_REGISTER_FILE.md](CPU16_REGISTER_FILE.md).
 
-The ALU is selectable with ALU_LAYOUT:
+The five production ALU choices are:
 
-- 0: native arithmetic reference.
-- 1: 4×4 grouped-carry lattice.
-- 2: Kogge–Stone-style prefix.
-- 3: Brent–Kung group-prefix.
-- 4: direct local 4-bit equations with parallel group prefix.
+- ALU_LAYOUT=0: native arithmetic reference.
+- ALU_LAYOUT=1: 4×4 grouped-carry lattice.
+- ALU_LAYOUT=2: Kogge–Stone-style prefix.
+- ALU_LAYOUT=3: Brent–Kung group-prefix.
+- ALU_LAYOUT=4: direct local 4-bit equations with parallel group prefix.
 
-These implementations are combinational datapaths between synchronous state elements. Correctness and synthesis comparisons are in [CPU16_MATRIXFLOW_ALU.md](CPU16_MATRIXFLOW_ALU.md). The ABC timing results are pre-layout estimates, not routed timing or silicon measurements.
+These are combinational logic structures between synchronous state elements. ALU correctness and topology results are in [CPU16_MATRIXFLOW_ALU.md](CPU16_MATRIXFLOW_ALU.md).
 
-## Unified memory and controller
+## Unified memory and request protocol
 
-The inferred memory contains 256 words of 16 bits, with asynchronous reads and synchronous writes in the functional model. Instruction fetches are read-only; data accesses may read or write. A two-client arbiter accepts at most one request at a time and uses ready/valid handshakes. LOAD, STORE, LOADR, STORER, CALL and RET hold their requests until accepted.
+The functional memory model is an inferred 256 × 16-bit array with asynchronous reads and synchronous writes. Instruction fetches are read-only; data accesses may read or write. The CPU controller guarantees mutually exclusive fetch and data requests and instantiates the arbiter in exclusive-request mode. The general arbiter remains parameterized for independent two-client round-robin use.
 
-Direct LOAD/STORE take the address from instruction bits [7:0]. LOADR/STORER take the effective address from the low byte of register ra. LOADR writes the returned word to rd. STORER uses the two register-file read ports in parallel to obtain both the source word (rd) and the address base (ra).
+LOAD, STORE, LOADR, STORER, CALL and RET hold the data request and its address/payload stable until the shared-memory ready handshake is accepted. The CPU exposes a deterministic MEMORY_WAIT_CYCLES model for simulation; it defaults to zero and does not represent a characterized SRAM, DRAM or cache.
 
+### Reset and transaction abort semantics
 
-## Memory-backed call stack
+Reset is synchronous. On a reset edge, the controller returns to FETCH at PC=0; the execution unit clears registers, Z/fault state, stack pointer and stack depth; and the wait-state counter is cleared. Unified memory contents are preserved.
 
-The execution unit contains an 8-bit stack pointer initialized to the configurable `STACK_TOP` parameter, which defaults to `8'hFF`. The stack grows downward in the same unified memory as code and data.
+A request that is in flight when reset is asserted is aborted. In particular, the shared-memory write commit is inhibited on any edge where reset is high, so a STORE or CALL stack push cannot modify memory while the CPU architectural state is being reset. Regression coverage asserts reset on the exact edge that an otherwise-ready STORE or CALL would be accepted.
 
-- CALL uses the immediate target in instruction bits [7:0]. It writes the zero-extended sequential return address (PC+1) to `MEM[SP]`, decrements SP after the write is accepted, and branches to the target.
-- RET reads `MEM[SP+1]`, branches to the low eight bits of that saved word, and increments SP after the read is accepted.
+## Bounded memory-backed CALL/RET stack
 
-Both operations use the shared-memory ready/valid path, so a memory wait holds the operation and prevents the PC update until the transaction completes. They do not overlap instruction fetch. The current stack pointer is exposed as `debug_stack_pointer`.
+The stack grows downward in unified memory, sharing address space with code and ordinary data. Software must reserve the stack region. STACK_TOP defaults to 0xFF and STACK_BOTTOM defaults to 0xE0, providing 32 legal words.
 
-The stack shares address space with code and ordinary data. Software must reserve sufficient words and avoid collisions. The current 8-bit stack has no overflow/underflow trap or bounds checking.
-## Memory-backed nested CALL/RET
+- CALL writes zero-extended PC+1 to MEM[SP], decrements SP and branches only after the write is accepted.
+- RET reads MEM[SP+1], branches to the low 8 bits of that word and increments SP only after the read is accepted.
+- A 9-bit depth counter distinguishes empty from full. An empty RET or a CALL beyond the configured capacity halts before issuing a memory request and latches debug_stack_fault.
+- debug_stack_fault is sticky until reset. The illegal extended-opcode trap latches debug_fault, also sticky until reset.
 
-The execution unit includes an 8-bit descending stack pointer. `STACK_TOP` defaults to `8'hFF`. CALL (opcode C) pushes the zero-extended sequential return PC to `MEM[SP]`, decrements SP after the shared-memory write is accepted, then branches to the absolute target in instruction bits [7:0]. RET (opcode D) reads `MEM[SP+1]`, branches to its low eight bits and increments SP after the read is accepted.
-
-The stack shares the unified memory address space with code and data. Both operations use the ordinary data request channel, so a memory wait holds the PC and stack pointer until acceptance. CALL/RET do not overlap instruction fetch and do not change the zero flag. The current SP is exposed as `debug_stack_pointer`. Stack overflow/underflow traps and bounds checks are not implemented.
-
-See [CPU16_CALL_RETURN.md](CPU16_CALL_RETURN.md) and [nested CALL/RET test](rtl/tb_von_neumann_cpu16_call_return.v) for details.
+The nested-call and stack-bound testbenches check return order, memory integrity and the empty/full boundaries at configured memory waits 0, 1 and 3. See [CPU16_CALL_RETURN.md](CPU16_CALL_RETURN.md).
 
 ## Optional execute/fetch fusion
 
-PIPELINED_FETCH defaults to 0, retaining the original separate fetch and execute phases. With PIPELINED_FETCH=1, a completed non-memory instruction can fetch its successor during the execute cycle through the otherwise-idle shared port. Sequential addresses and taken branch targets are both supported. If successor fetch is stalled, the controller records the target, holds the current PC and instruction stable, and suppresses instruction_valid so that the completed instruction is not executed twice.
+PIPELINED_FETCH defaults to zero. When enabled, a completed non-memory instruction requests its successor instruction through the otherwise-idle shared port. A taken branch uses its target; other instructions use PC+1. If the successor fetch is stalled, the controller advances PC to that successor and enters STATE_PREFETCH. In that state instruction_valid is suppressed, the instruction register is held, and the request address remains stable. On acceptance the successor instruction is captured and execution resumes. There is no separate prefetch_pc register or prefetch_pending flag.
 
-Data-memory and stack operations still serialize with instruction fetch because there is one physical memory port. Fetch fusion does not add a second port or overlap a LOAD/STORE/LOADR/STORER/CALL/RET request with an instruction fetch.
+Data-memory and stack operations still serialize with instruction fetch: fetch fusion does not create a second memory port and does not overlap a LOAD/STORE/LOADR/STORER/CALL/RET transaction with an instruction fetch. See [CPU16_FETCH_FUSION.md](CPU16_FETCH_FUSION.md).
 
-MEMORY_WAIT_CYCLES optionally enables a deterministic ready/valid delay model for RTL experiments; its default is 0. It is not a characterized SRAM, DRAM or cache timing model.
+## Verification evidence
 
-See [CPU16_FETCH_FUSION.md](CPU16_FETCH_FUSION.md) for cycle counts, wait-state sweeps and the controller back-pressure test.
+The latest complete CPU/RTL and mapping run for the reset-corrected implementation is [GitHub Actions run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449), on commit 35778e4a4c6c0f97a129b00dba8edcd494fb5a7b. Both the CPU-reference and RTL-simulation jobs passed; the RTL job completed all 51 steps.
 
-## Verification
+Coverage includes the independent CPU16 Python reference, Python-to-RTL retirement-state comparison, STORE/CALL reset-abort tests at memory waits 0/1/3, nested CALL/RET, stack underflow/overflow, direct/indirect memory, self-modifying code, fetch-fusion back-pressure, ALU layouts, carry networks, register-file layouts and Nangate45 mapping sweeps. The Python-to-RTL differential checks PC, HALT, all registers, Z, stack pointer, fault outputs and all 256 memory words after each architectural instruction in 21 configurations.
 
-The standard integrated program checks ADD/XOR/AND/OR, LDI, direct LOAD/STORE, a taken branch and HALT across ten configurations (two register-file layouts × five production ALU layouts). The test compares PC, halt state, registers and zero flag cycle by cycle.
-
-Additional tests cover:
-
-- **Fetch fusion:** baseline versus four fused combinations of register-file and ALU layouts.
-- **Instruction mixes:** ALU-heavy, taken-branch-heavy, mixed taken/not-taken branch and LOAD/STORE-heavy programs.
-- **Memory wait states:** the same workload sweep at 0, 1 and 3 configured wait cycles.
-- **Generated program:** a deterministic 40-instruction mixed program compares final state and all 256 memory words.
-- **Indirect memory:** LOADR/STORER tests use R0, R1 and R7 as base registers; baseline and fused results compare all memory words.
-- **Nested subroutines:** CALL/RET push and pop two return addresses; the test verifies both stack words, the final SP, register results and complete memory equivalence at 0, 1 and 3 wait cycles.
-- **Self-modifying code:** STORER replaces instruction words that have already executed; a later JMP fetches and executes the modified words from unified memory.
-- **Nested subroutines:** two CALL levels push two return PCs; RET unwinds them and restores SP at memory waits of 0, 1 and 3 cycles.
-- **Back-pressure:** a branch-target fetch is deliberately stalled; the controller must hold the PC, request and current instruction stable and must not repeat execution.
-
-GitHub Actions run [#290](https://github.com/pirateal/MatrixFlow/actions/runs/51596866275) passed the full RTL and CPU-reference workflow, including self-modifying-code tests at all three wait settings.
+The run uploads full-CPU and controller mapping reports. Full-CPU mapping results are documented in [FULL_CPU_MAPPING.md](FULL_CPU_MAPPING.md).
 
 ## Current limitations
 
-- Eight 16-bit registers; R0 is hardwired to zero.
-- 8-bit word addresses and 16-bit memory words.
-- No multiply/divide, full NZCV flags, interrupts, privilege modes, general exception model, byte enables or memory-mapped I/O specification yet.
-- No instruction cache, data cache or cache-coherence machinery.
-- The shared-memory RTL is a functional inferred-array model, not a timing-closed physical SRAM subsystem.
-- Fetch-fusion results are cycle counts for specified RTL programs, not measured clock-frequency, area, power or silicon-speed gains.
-- The CPU remains synchronous; no clockless behavior is claimed.
+- The CPU is synchronous and single issue; no clockless or asynchronous execution is implemented.
+- Only Z is architectural condition state; full NZCV flags are not implemented.
+- Multiply/divide, interrupts, privilege modes, a general exception model, byte enables, memory-mapped I/O and cache hierarchy are out of v1 scope.
+- The 256 × 16-bit memory is a behavioral inferred array, not a characterized SRAM macro or complete physical memory subsystem.
+- Nangate45 Yosys/ABC numbers are pre-layout technology-mapping estimates, not placed-and-routed STA, FPGA fit, silicon area, frequency, power or energy measurements.
+- Fetch-fusion savings are workload-specific RTL cycle counts, not physical frequency or wall-clock speedup claims.
