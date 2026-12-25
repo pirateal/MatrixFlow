@@ -1,0 +1,190 @@
+name: MatrixFlow modern Petals model compatibility preflight
+
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-petals-modern-preflight.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  modern-model-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PIP_NO_CACHE_DIR: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install CPU PyTorch and current Petals source
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo "numpy==1.26.4" > /tmp/matrixflow-constraints.txt
+          python -m pip install -c /tmp/matrixflow-constraints.txt \
+            "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Validate current Llama, tool-calling Llama, and Mixtral adapters
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          timeout 420s python -u - <<'PY'
+          import json
+          import traceback
+          import torch
+          import transformers
+          import petals
+          from transformers import AutoTokenizer
+          from petals.utils import AutoDistributedConfig
+
+          from petals.models.llama.model import DistributedLlamaForCausalLM
+          from petals.models.mixtral.model import DistributedMixtralForCausalLM
+
+          torch.set_num_threads(1)
+          print("PETALS_VERSION=" + str(petals.__version__), flush=True)
+          print("TRANSFORMERS_VERSION=" + str(transformers.__version__), flush=True)
+          print("TORCH_VERSION=" + str(torch.__version__), flush=True)
+          assert tuple(int(part) for part in transformers.__version__.split(".")[:2]) == (4, 43)
+          assert DistributedLlamaForCausalLM is not None
+          assert DistributedMixtralForCausalLM is not None
+          print("PETALS_LLAMA_ADAPTER=AVAILABLE", flush=True)
+          print("PETALS_MIXTRAL_MOE_ADAPTER=AVAILABLE", flush=True)
+
+          CANDIDATES = [
+              "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+              "HuggingFaceTB/SmolLM2-1.7B-Instruct",
+              "NousResearch/Hermes-3-Llama-3.2-3B",
+              "mistralai/Mixtral-8x7B-Instruct-v0.1",
+          ]
+
+          summaries = []
+          for model_name in CANDIDATES:
+              result = {"model": model_name}
+              try:
+                  config = AutoDistributedConfig.from_pretrained(model_name)
+                  result.update({
+                      "status": "CONFIG_PASS",
+                      "model_type": getattr(config, "model_type", None),
+                      "architectures": getattr(config, "architectures", None),
+                      "hidden_size": getattr(config, "hidden_size", None),
+                      "layers": int(config.num_hidden_layers),
+                      "experts": getattr(config, "num_local_experts", None),
+                      "experts_per_token": getattr(config, "num_experts_per_tok", None),
+                      "dht_prefix": str(config.dht_prefix),
+                  })
+                  if model_name.startswith("NousResearch/Hermes-3"):
+                      tokenizer = AutoTokenizer.from_pretrained(model_name)
+                      result["chat_template_available"] = bool(getattr(tokenizer, "chat_template", None))
+                      tools = [{
+                          "type": "function",
+                          "function": {
+                              "name": "get_cluster_status",
+                              "description": "Return the current status of a distributed compute cluster.",
+                              "parameters": {
+                                  "type": "object",
+                                  "properties": {"cluster": {"type": "string"}},
+                                  "required": ["cluster"],
+                              },
+                          },
+                      }]
+                      messages = [
+                          {"role": "system", "content": "You are a tool-using assistant. Use the provided tools when needed."},
+                          {"role": "user", "content": "Check the MatrixFlow cluster status for cluster alpha."},
+                      ]
+                      templated = tokenizer.apply_chat_template(
+                          messages, tools=tools, tokenize=False, add_generation_prompt=True
+                      )
+                      result["tool_template_renders"] = (
+                          "get_cluster_status" in templated and "<tool_call>" in templated
+                      )
+                      result["tool_prompt_excerpt"] = templated[-900:]
+                      assert result["chat_template_available"]
+                      assert result["tool_template_renders"]
+                      result["status"] = "TOOL_TEMPLATE_PASS"
+              except Exception as exc:
+                  result["status"] = "CONFIG_FAIL"
+                  result["error"] = type(exc).__name__ + ": " + str(exc)
+                  traceback.print_exc()
+              summaries.append(result)
+              print("MATRIXFLOW_MODEL_PREFLIGHT=" + json.dumps(result, default=str), flush=True)
+
+          print("MATRIXFLOW_MODEL_PREFLIGHT_SUMMARY=" + json.dumps(summaries, default=str), flush=True)
+          expected = {"NousResearch/Hermes-3-Llama-3.2-3B", "mistralai/Mixtral-8x7B-Instruct-v0.1"}
+          passed = {x["model"] for x in summaries if x["status"] in ("CONFIG_PASS", "TOOL_TEMPLATE_PASS")}
+          missing = sorted(expected - passed)
+          if missing:
+              print("MATRIXFLOW_MODERN_MODEL_PREFLIGHT=PARTIAL", flush=True)
+              print("MATRIXFLOW_UNSUPPORTED_OR_FAILED=" + json.dumps(missing), flush=True)
+          else:
+              print("MATRIXFLOW_MODERN_MODEL_PREFLIGHT=PASS", flush=True)
+          PY
+      - name: Query public Petals blocks for modern models
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          timeout 150s python -u - <<'PY'
+          import json
+          from hivemind import DHT
+          from petals.constants import PUBLIC_INITIAL_PEERS
+          from petals.data_structures import ServerState
+          from petals.utils import AutoDistributedConfig, get_remote_module_infos
+
+          candidates = [
+              "NousResearch/Hermes-3-Llama-3.2-3B",
+              "mistralai/Mixtral-8x7B-Instruct-v0.1",
+          ]
+          dht = DHT(
+              initial_peers=PUBLIC_INITIAL_PEERS,
+              start=True,
+              num_workers=1,
+              client_mode=True,
+              use_relay=True,
+              use_auto_relay=False,
+              wait_timeout=5,
+              bootstrap_timeout=30,
+              ensure_bootstrap_success=True,
+              startup_timeout=45,
+          )
+          try:
+              print("PUBLIC_PETALS_BOOTSTRAP=PASS", flush=True)
+              for model in candidates:
+                  config = AutoDistributedConfig.from_pretrained(model)
+                  uids = [f"{config.dht_prefix}.{i}" for i in range(config.num_hidden_layers)]
+                  infos = get_remote_module_infos(dht, uids, latest=True)
+                  available = [
+                      {
+                          "uid": info.uid,
+                          "servers": [
+                              {"peer_id": peer.to_base58(), "state": server.state.name}
+                              for peer, server in info.servers.items()
+                          ],
+                      }
+                      for info in infos if info.servers
+                  ]
+                  print("PUBLIC_MODEL_ROUTE_SCAN=" + json.dumps({
+                      "model": model,
+                      "dht_prefix": config.dht_prefix,
+                      "blocks": config.num_hidden_layers,
+                      "blocks_with_servers": len(available),
+                      "online_blocks": sum(
+                          any(s["state"] == ServerState.ONLINE.name for s in block["servers"])
+                          for block in available
+                      ),
+                      "servers": available,
+                  }), flush=True)
+          finally:
+              dht.shutdown()
+              dht.join()
+              print("PUBLIC_PETALS_DHT_SHUTDOWN=PASS", flush=True)
+          PY
