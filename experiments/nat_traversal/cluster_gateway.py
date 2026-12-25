@@ -311,6 +311,14 @@ class ClusterState:
                     item["result_sha256"] == hashlib.sha256(compact_json(item["partial_y"])).hexdigest()
                     for item in self.results.values()
                 ),
+                "kernel_backends": sorted({
+                    str(item["client_timing"].get("kernel_backend", "unknown"))
+                    for item in self.results.values()
+                }),
+                "all_workers_used_native_kernel": all(
+                    item["client_timing"].get("kernel_backend") == "native-c"
+                    for item in self.results.values()
+                ),
                 "matvec": {
                     "operation": "INT8_MATVEC_V1",
                     "multiply_accumulates": self.total_rows * self.column_count,
