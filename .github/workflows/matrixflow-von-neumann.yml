@@ -276,7 +276,7 @@ jobs:
           set_driving_cell INV_X1
           set_load 1.0
           EOF
-          for rf in 0 1 2; do
+          for rf in 0 1 2 3; do
             for repeat in 1 2; do
               area_log="/tmp/register_file_${rf}_area_${repeat}.log"
               timing_log="/tmp/register_file_${rf}_timing_${repeat}.log"
@@ -404,6 +404,8 @@ jobs:
           vvp /tmp/mf_cpu16_regfile_tb
           yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT 0 von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT 1 von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT 2 von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT 3 von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; stat"
       - name: Verify MatrixFlow 8x8 register file
         run: |
           iverilog -g2012 -Wall -s tb_matrixflow_regfile8x8 -o /tmp/mf_regfile_tb \
