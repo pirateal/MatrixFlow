@@ -213,6 +213,7 @@ jobs:
           echo "EXPECTED_MATRIX_SHAPE=1024x1024"
           echo "EXPECTED_MACS=1048576"
           echo "EXPECTED_RESULT_SUM=124"
+          echo "KERNEL_BENCHMARK=PAIRED_PYTHON_VS_NATIVE_C_ON_EACH_WORKER"
           jq '{
             expected_workers,
             registered_workers,
