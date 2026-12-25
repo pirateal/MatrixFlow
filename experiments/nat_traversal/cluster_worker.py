@@ -159,12 +159,36 @@ def main() -> int:
         compute_started = time.perf_counter_ns()
         payload_sha256 = hashlib.sha256(payload).hexdigest()
         if payload_sha256 != task["payload_sha256"]:
-            raise RuntimeError("broadcast payload checksum mismatch")
+            raise RuntimeError("worker payload checksum mismatch")
+        if task.get("operation") != "INT8_MATVEC_V1" or task.get("payload_encoding") != "raw-signed-int8":
+            raise RuntimeError("unsupported MatrixFlow operation or payload encoding")
 
-        digest = b"MFRC-WORKER-v1"
-        for _ in range(128):
-            digest = hashlib.sha256(payload + digest).digest()
-        work_sha256 = digest.hex()
+        row_start = int(task["row_start"])
+        row_count = int(task["row_count"])
+        column_count = int(task["column_count"])
+        matrix_bytes = int(task["matrix_payload_bytes"])
+        vector_bytes = int(task["vector_payload_bytes"])
+        if matrix_bytes != row_count * column_count or vector_bytes != column_count:
+            raise RuntimeError("matrix/vector partition dimensions are inconsistent")
+        if len(payload) != matrix_bytes + vector_bytes:
+            raise RuntimeError("matrix/vector payload size mismatch")
+
+        def signed_values(raw: bytes) -> list[int]:
+            return [value if value < 128 else value - 256 for value in raw]
+
+        matrix = signed_values(payload[:matrix_bytes])
+        vector = signed_values(payload[matrix_bytes:])
+        partial_y = []
+        for row in range(row_count):
+            offset = row * column_count
+            accumulator = 0
+            for col in range(column_count):
+                accumulator += matrix[offset + col] * vector[col]
+            partial_y.append(accumulator)
+
+        result_raw = json.dumps(partial_y, separators=(",", ":")).encode("utf-8")
+        result_sha256 = hashlib.sha256(result_raw).hexdigest()
+        work_sha256 = hashlib.sha256(payload + result_raw).hexdigest()
         compute_ms = (time.perf_counter_ns() - compute_started) / 1_000_000
 
         status, ack, result_ms = client.request_json(
@@ -179,6 +203,9 @@ def main() -> int:
                     "task_wait_ms": round(poll_ms, 3),
                     "compute_ms": round(compute_ms, 3),
                 },
+                "row_start": row_start,
+                "partial_y": partial_y,
+                "result_sha256": result_sha256,
             },
         )
         if status != 200 or ack.get("accepted") is not True:
@@ -205,7 +232,11 @@ def main() -> int:
         print("WORKER_REGISTER=PASS")
         print("BROADCAST_RECEIVE=PASS")
         print(f"PAYLOAD_BYTES={len(payload)}")
-        print("PAYLOAD_ENCODING=raw-binary-frame")
+        print("PAYLOAD_ENCODING=raw-binary-int8-matvec")
+        print(f"MATRIX_ROWS={row_count}")
+        print(f"MATRIX_COLUMNS={column_count}")
+        print(f"OUTPUT_ELEMENTS={len(partial_y)}")
+        print(f"RESULT_SHA256={result_sha256}")
         print(f"PAYLOAD_SHA256={payload_sha256}")
         print(f"COMPUTE_MS={compute_ms:.3f}")
         print(f"REGISTER_RTT_MS={register_ms:.3f}")
