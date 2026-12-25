@@ -1,0 +1,143 @@
+name: MatrixFlow Research Factory
+
+on:
+  workflow_dispatch:
+    inputs:
+      random_cases:
+        description: Random vectors per width, per worker
+        required: true
+        default: "25000"
+        type: string
+  push:
+    branches:
+      - mf-von-neumann-architecture
+    paths:
+      - "experiments/von_neumann/**"
+      - "von_neumann/reference/**"
+      - ".github/workflows/matrixflow-research-factory.yml"
+
+concurrency:
+  group: matrixflow-research-factory-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  adder-sweep:
+    name: Adder sweep / seed ${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        seed: [20261225, 20261226, 20261227, 20261228]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run independent correctness and timing sweep
+        env:
+          RANDOM_CASES: ${{ inputs.random_cases || '25000' }}
+          SEED: ${{ matrix.seed }}
+        run: |
+          mkdir -p research-results
+          python experiments/von_neumann/adder_topology_benchmark.py \
+            --random-cases "$RANDOM_CASES" --seed "$SEED" \
+            > "research-results/adder-seed-$SEED.json"
+          python -m json.tool "research-results/adder-seed-$SEED.json" > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adder-seed-${{ matrix.seed }}
+          path: research-results/adder-seed-${{ matrix.seed }}.json
+          if-no-files-found: error
+          retention-days: 14
+
+  reference-validation:
+    name: Python golden-model validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile reference implementation
+        run: python -m compileall -q von_neumann/reference
+      - name: Run all golden-model tests
+        run: python -m unittest discover -s von_neumann/reference -v
+
+  report-validation:
+    name: Research report parser validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Test mapping report parsers and Pareto ranking
+        run: |
+          python -m unittest discover -s experiments/von_neumann \
+            -p 'test_controller_mapping_report.py' -v
+          python -m unittest discover -s experiments/von_neumann \
+            -p 'test_full_cpu_mapping_report.py' -v
+
+  aggregate:
+    name: Aggregate research results
+    runs-on: ubuntu-latest
+    needs: [adder-sweep, reference-validation, report-validation]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: adder-seed-*
+          path: research-results
+          merge-multiple: true
+      - name: Build cross-seed summary
+        run: |
+          python - <<'PY'
+          import glob, json, statistics
+          from collections import defaultdict
+          files = sorted(glob.glob("research-results/adder-seed-*.json"))
+          if len(files) != 4:
+              raise SystemExit(f"Expected 4 seed reports, found {len(files)}")
+          grouped = defaultdict(list)
+          seeds = []
+          for path in files:
+              with open(path, encoding="utf-8") as stream:
+                  report = json.load(stream)
+              seeds.append(report["seed"])
+              for row in report["results"]:
+                  if row["status"] != "PASS":
+                      raise SystemExit(f"Non-PASS result in {path}: {row}")
+                  grouped[(row["width"], row["algorithm"])].append(
+                      row["vectors_per_second"])
+          lines = [
+              "# MatrixFlow Research Factory summary",
+              "",
+              f"- Independent seeds: {', '.join(map(str, seeds))}",
+              f"- Configurations measured: {len(grouped)}",
+              "- All worker reports passed functional equivalence.",
+              "- Throughput is a Python-model measurement, not synthesized hardware PPA.",
+              "",
+              "| Width | Algorithm | Mean vectors/s | Min | Max |",
+              "|---:|---|---:|---:|---:|",
+          ]
+          for (width, algorithm), values in sorted(grouped.items()):
+              lines.append(
+                  f"| {width} | {algorithm} | {statistics.mean(values):,.0f} "
+                  f"| {min(values):,} | {max(values):,} |")
+          with open("research-results/FACTORY-SUMMARY.md", "w", encoding="utf-8") as out:
+              out.write("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-research-factory-summary
+          path: research-results/
+          if-no-files-found: error
+          retention-days: 30
