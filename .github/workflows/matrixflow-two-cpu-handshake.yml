@@ -46,9 +46,13 @@ jobs:
           api="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
           host=$(hostname)
           cpu=$(lscpu | awk -F: '/Model name/ {sub(/^[ \t]+/, "", $2); print $2; exit}')
+          boot_id=$(cat /proc/sys/kernel/random/boot_id)
+          public_ip=$(curl --fail --silent --show-error https://api.ipify.org)
           echo "WORKER_A_HOST=$host"
           echo "WORKER_A_CPU=$cpu"
-          ping="MFRC_PING_$GITHUB_RUN_ID from worker A | host=$host | cpu=$cpu"
+          echo "WORKER_A_BOOT_ID=$boot_id"
+          echo "WORKER_A_PUBLIC_IP=$public_ip"
+          ping="MFRC_PING_$GITHUB_RUN_ID from worker A | host=$host | cpu=$cpu | boot_id=$boot_id | public_ip=$public_ip"
           payload=$(jq -n --arg body "$ping" '{body:$body}')
           curl --fail --silent --show-error -X POST "$api" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "Content-Type: application/json" -d "$payload" >/dev/null
           echo "PING_SENT via api.github.com"
@@ -80,14 +84,18 @@ jobs:
           api="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
           host=$(hostname)
           cpu=$(lscpu | awk -F: '/Model name/ {sub(/^[ \t]+/, "", $2); print $2; exit}')
+          boot_id=$(cat /proc/sys/kernel/random/boot_id)
+          public_ip=$(curl --fail --silent --show-error https://api.ipify.org)
           echo "WORKER_B_HOST=$host"
           echo "WORKER_B_CPU=$cpu"
+          echo "WORKER_B_BOOT_ID=$boot_id"
+          echo "WORKER_B_PUBLIC_IP=$public_ip"
           for attempt in $(seq 1 30); do
             comments=$(curl --fail --silent --show-error "$api?per_page=100" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
             ping=$(printf '%s' "$comments" | jq -r --arg marker "MFRC_PING_$GITHUB_RUN_ID" '[.[] | select(.body | contains($marker)) | .body] | first // empty')
             if [ -n "$ping" ]; then
               echo "PING_RECEIVED: $ping"
-              pong="MFRC_PONG_$GITHUB_RUN_ID from worker B | host=$host | cpu=$cpu"
+              pong="MFRC_PONG_$GITHUB_RUN_ID from worker B | host=$host | cpu=$cpu | boot_id=$boot_id | public_ip=$public_ip"
               payload=$(jq -n --arg body "$pong" '{body:$body}')
               curl --fail --silent --show-error -X POST "$api" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "Content-Type: application/json" -d "$payload" >/dev/null
               echo "PONG_SENT via api.github.com"
