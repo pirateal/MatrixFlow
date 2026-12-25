@@ -21,11 +21,11 @@ class TinyMoEW2TraceTests(unittest.TestCase):
         )
         self.assertEqual(result["activations"].shape, (6, 2))
         self.assertEqual(result["expert_ids"].tolist(), [0, 0, 1, 1, 2, 2])
-        self.assertEqual(result["token_ids"].tolist(), [101, 102, 100, 101, 100, 102])
+        self.assertEqual(result["token_ids"].tolist(), [101, 102, 101, 100, 100, 102])
         self.assertEqual(result["prompt_ids"].tolist(), [10, 11, 10, 10, 10, 11])
-        self.assertEqual(result["top_k_slots"].tolist(), [1, 1, 1, 0, 0, 0])
+        self.assertEqual(result["top_k_slots"].tolist(), [1, 1, 0, 1, 0, 0])
         self.assertTrue(torch.allclose(
-            result["routing_weights"], torch.tensor([0.4, 0.3, 0.2, 0.6, 0.8, 0.7])
+            result["routing_weights"], torch.tensor([0.4, 0.3, 0.6, 0.2, 0.8, 0.7])
         ))
         self.assertTrue(torch.equal(
             result["activations"],
