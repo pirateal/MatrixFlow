@@ -8,12 +8,13 @@ Working branch: `mf-multidim-fabric-rtl-v1`
 - [x] Confirm comparator, ready/valid port, candidate gather, integrated lookup engine, and registered lookup pipeline all pass.
 - [x] Diagnose the overflow assertion: the test queried untouched, uninitialized RAM buckets. Added explicit bucket clears; RAM arrays remain unreset to preserve memory inference.
 - [x] Confirm the corrected memory test on GitHub CPU (run #51785863266 passed).
-- [ ] Extend bucket-memory tests for empty buckets, clear/rewrite, invalid slot writes, and simultaneous writes to independent axes.
+- [x] Extend bucket-memory tests for simultaneous writes to independent axes (run #51786043464 passed).
+- [ ] Confirm the added invalid-slot and clear/rewrite checks on the latest CPU run.
 - [x] Refactor the directory into six independent packed-word memories (one synchronous read/write port per axis bank).
-- [ ] Check synthesizability and memory inference assumptions; Yosys memory inference step has been added and is awaiting CPU validation.
+- [x] Run the Yosys generic memory inference/check step (run #51786043464 passed; this is not target-specific BRAM/ASIC signoff).
 - [x] Connect registered bucket outputs to candidate gathering; add a frontend test for deduplication and overflow alignment.
-- [ ] Update the architecture document with verified behaviour, limits, and next hardware steps.
-- [ ] Run the complete GitHub CPU workflow and record the final result.
+- [x] Update the architecture document with memory organization, initialization requirements, bit budget, latency, throughput and back-pressure limitations.
+- [x] Run the complete CPU workflow through benchmark/artifact upload (run #51786043464 passed). A newer run is validating the additional edge-case assertions.
 
 ## Design constraints
 
