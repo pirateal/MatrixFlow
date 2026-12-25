@@ -247,3 +247,12 @@ The shape families were deliberately unequal and grew from 2D through 5D. Each c
 The 2D family shows the crossover problem clearly: although factor-plus-residual storage remains smaller, residual scatter and Python/numpy dispatch can cost more than the tiny dense operation. The 3D–5D generated families were faster in every tested rank/density combination, including 5% residual density. The best 5D case was rank 1 with no residual (921.6x counted storage and 424.69x measured apply speedup); it is a deliberately favourable synthetic low-rank case, not an arbitrary dense weight result.
 
 All apply timings use already constructed factors and residual coordinates. The benchmark reports base materialisation separately and excludes factor creation from the measured apply path. A real implementation must amortise factor construction over enough inference operations, and its actual device kernels must be measured. The result proves exactness and efficiency for this generated structured-plus-sparse GF(16) family only. It does **not** prove that arbitrary Hugging Face model weights have low rank or can be reconstructed with a sparse residual at these ratios.
+
+
+## Pass41 — imported Hugging Face model weights
+
+The next real-data gate uses the public HuggingFaceTB/SmolLM2-135M model, whose model card reports Apache-2.0 licensing and a 269 MB model.safetensors file. Its configuration declares 30 transformer layers, hidden size 576 and intermediate size 1536. The sampler resolves the model commit once, downloads only the single safetensors file, records its immutable revision and SHA-256, and extracts the three MLP projection matrices from layer 15.
+
+Pass41 fans out 36 cases: gate_proj, up_proj, and down_proj; ranks 8/16/32/64; and residual densities 0/1/5%. This tests a real BF16 weight source with FP16 low-rank factors and signed INT4 residual values plus a scale. It is numerical approximate matrix arithmetic, not GF(16) field multiplication. The benchmark reports weight Frobenius error, output relative error/cosine similarity, maximum errors, storage including row/column coordinates and residual scale, operation estimates, factor-build cost and apply timing. It includes whether each case meets a configurable 1% output-error target.
+
+Only one middle layer and its three MLP matrices are sampled in this first pass. Results cannot be generalized to every layer or the whole model until the follow-up layer sweep. Factor creation is excluded from apply timing and must be amortised in a real inference path.
