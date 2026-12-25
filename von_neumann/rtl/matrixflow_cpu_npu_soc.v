@@ -8,6 +8,7 @@ module matrixflow_cpu_npu_soc #(
     parameter integer GRID_W = 4,
     parameter integer GRID_H = 3,
     parameter integer PE_COUNT = GRID_W * GRID_H,
+    parameter integer RAM_WAIT_CYCLES = 0,
     parameter integer RF_LAYOUT = 0,
     parameter integer ALU_LAYOUT = 0
 ) (
@@ -210,8 +211,11 @@ module matrixflow_cpu_npu_soc #(
 
     // Shared unified 256 x 16-bit RAM. MMIO accesses are decoded before this
     // point, so addresses E0-E7 are never consumed as RAM data transactions.
-    von_neumann_shared_memory256x16 shared_memory (
-        .clk(clk), .valid(ram_valid && ram_ready && !reset),
+    von_neumann_shared_memory256x16 #(
+        .WAIT_CYCLES(RAM_WAIT_CYCLES)
+    ) shared_memory (
+        .clk(clk), .reset(reset),
+        .valid(ram_valid && ram_ready && !reset),
         .access_kind(ram_access_kind), .write_enable(ram_write_enable),
         .address(ram_address), .write_data(ram_write_data),
         .read_data(ram_read_data), .ready(ram_ready)
