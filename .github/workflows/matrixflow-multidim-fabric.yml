@@ -35,10 +35,7 @@ jobs:
           vvp /tmp/mf-hierarchy-bank.vvp
       - name: Simulate ready-valid lookup port
         run: |
-          iverilog -g2012 -s tb_matrixflow_hierarchy_lookup_port -o /tmp/mf-hierarchy-port.vvp \\
-            experiments/multidim_fabric/rtl/matrixflow_hierarchy_comparator_bank.v \\
-            experiments/multidim_fabric/rtl/matrixflow_hierarchy_lookup_port.v \\
-            experiments/multidim_fabric/rtl/tb_matrixflow_hierarchy_lookup_port.v
+          iverilog -g2012 -s tb_matrixflow_hierarchy_lookup_port -o /tmp/mf-hierarchy-port.vvp experiments/multidim_fabric/rtl/matrixflow_hierarchy_comparator_bank.v experiments/multidim_fabric/rtl/matrixflow_hierarchy_lookup_port.v experiments/multidim_fabric/rtl/tb_matrixflow_hierarchy_lookup_port.v
           vvp /tmp/mf-hierarchy-port.vvp
       - name: Synthesize hierarchy comparator scaling
         run: |
