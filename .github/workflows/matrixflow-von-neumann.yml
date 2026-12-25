@@ -304,7 +304,7 @@ jobs:
           set_driving_cell INV_X1
           set_load 1.0
           EOF
-          for rf in 0 1 2; do
+          for rf in 0 1 2 3; do
             for fusion in 0 1; do
               for repeat in 1 2; do
               area_log="/tmp/full_cpu_rf_${rf}_fusion_${fusion}_area_${repeat}.log"
