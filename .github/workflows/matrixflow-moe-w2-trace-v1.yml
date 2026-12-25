@@ -131,13 +131,23 @@ jobs:
           import json
           from pathlib import Path
           report = json.loads(Path("real_tinymoe_w2_activation_residual_layer0.json").read_text())
+          import math
           assert report["projection"] == "w2"
           assert len(report["expert_coverage"]) == 8
+          assert [row["expert"] for row in report["expert_coverage"]] == list(range(8))
+          assert isinstance(report["coverage_complete"], bool)
           assert len(report["residual_rank_cases"]) == 5
           for case in report["residual_rank_cases"]:
-              assert case["heldout_token_output_relative_error"] >= 0
+              metric = case["corrected_heldout_token_output_relative_error"]
+              assert math.isfinite(metric) and metric >= 0
+              assert case["total_storage_bytes_fp16"] > 0
+              assert case["dense_fp16_storage_bytes"] > 0
+          validated = [row["expert"] for row in report["expert_coverage"] if row["validated"]]
+          unvalidated = [row["expert"] for row in report["expert_coverage"] if not row["validated"]]
           print(json.dumps({
               "coverage_complete": report["coverage_complete"],
+              "validated_experts": validated,
+              "unvalidated_experts": unvalidated,
               "expert_coverage": report["expert_coverage"],
               "rank_cases": report["residual_rank_cases"],
               "warning": report["warning"],
