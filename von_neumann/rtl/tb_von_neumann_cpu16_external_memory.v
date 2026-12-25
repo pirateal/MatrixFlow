@@ -1,4 +1,4 @@
-timescale 1ns/1ps
+`timescale 1ns/1ps
 module tb_von_neumann_cpu16_external_memory #(
     parameter integer CPU_WAIT_CYCLES = 0,
     parameter integer RF_LAYOUT = 0,
