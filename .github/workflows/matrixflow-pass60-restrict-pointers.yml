@@ -1,0 +1,98 @@
+name: MatrixFlow Pass60 restrict-pointer alias analysis
+
+on:
+  push:
+    branches:
+      - mf-computational-architecture
+    paths:
+      - ".github/workflows/matrixflow-pass60-restrict-pointers.yml"
+      - "experiments/computational_architecture/fp4_weighted_4d_mesh.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_parallel.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_bounded_partition.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_aligned_storage.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_restrict_pointers.cpp"
+      - "experiments/computational_architecture/test_fp4_weighted_4d_restrict_pointers.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-pass60-restrict-pointers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pass60-linux-gcc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify CPU and compiler
+        run: |
+          uname -a
+          lscpu | grep -E 'Model name|CPU\(s\)|L[123] cache|Flags' | head -n 10
+          c++ --version | head -n 1
+      - name: Run scalar-oracle and alias-contract exactness tests
+        run: python experiments/computational_architecture/test_fp4_weighted_4d_restrict_pointers.py
+      - name: Compile Pass60
+        run: |
+          c++ -O3 -std=c++17 -pthread -fno-tree-vectorize -fno-tree-slp-vectorize -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_restrict_pointers.cpp -o fp4_weighted_4d_restrict_pointers
+      - name: Benchmark direct versus restrict-qualified pointers
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > pass60_linux_restrict_pointers.jsonl
+          for side in 8 12 16 20 22 24; do
+            echo "===== Pass60 Linux/GCC side=$side ====="
+            ./fp4_weighted_4d_restrict_pointers --tiles "$side" --iterations 4 --repeats 7 | tee -a pass60_linux_restrict_pointers.jsonl
+          done
+      - name: Upload Linux results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass60-linux-restrict-pointers
+          path: pass60_linux_restrict_pointers.jsonl
+          if-no-files-found: error
+          retention-days: 30
+
+  pass60-windows-msvc:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Identify CPU
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,L3CacheSize | Format-List
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Fetch exact sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "https://raw.githubusercontent.com/pirateal/MatrixFlow/$env:GITHUB_SHA/experiments/computational_architecture"
+          foreach ($file in @("fp4_weighted_4d_mesh.cpp","fp4_weighted_4d_parallel.cpp","fp4_weighted_4d_bounded_partition.cpp","fp4_weighted_4d_aligned_storage.cpp","fp4_weighted_4d_restrict_pointers.cpp")) {
+            curl.exe -fsSL "$base/$file" -o $file
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Compile Pass60 with MSVC
+        shell: cmd
+        run: cl /nologo /O2 /std:c++17 /EHsc fp4_weighted_4d_restrict_pointers.cpp /Fe:fp4_weighted_4d_restrict_pointers.exe
+      - name: Run MSVC exactness smoke
+        shell: cmd
+        run: fp4_weighted_4d_restrict_pointers.exe --smoke
+      - name: Benchmark direct versus restrict-qualified pointers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item pass60_windows_restrict_pointers.jsonl -ErrorAction SilentlyContinue
+          foreach ($side in @(8,12,16,20,22,24)) {
+            Write-Host "===== Pass60 Windows/MSVC side=$side ====="
+            .\fp4_weighted_4d_restrict_pointers.exe --tiles $side --iterations 4 --repeats 7 | Tee-Object -FilePath pass60_windows_restrict_pointers.jsonl -Append
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Upload Windows results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass60-windows-restrict-pointers
+          path: pass60_windows_restrict_pointers.jsonl
+          if-no-files-found: error
+          retention-days: 30
