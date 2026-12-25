@@ -17,8 +17,10 @@ module von_neumann_cpu16 #(
     output wire [7:0] debug_stack_pointer, output wire debug_stack_fault,
     output wire debug_fault
 );
-    // Measured joint full-CPU choices: area-oriented bit-plane one-hot
-    // without fetch fusion; delay-oriented word-major one-hot with fusion.
+    // Current Pareto compromises from the latest full-CPU Nangate45 sweep:
+    // RF_LAYOUT=2 without fusion is near-minimum area and much faster than
+    // layout 3; RF_LAYOUT=3 with fusion is the smallest fused configuration
+    // and is within about 16 ps of the fastest fused layout (RF_LAYOUT=1).
     localparam EFFECTIVE_RF_LAYOUT =
         (RF_LAYOUT == 4) ? ((PIPELINED_FETCH != 0) ? 3 : 2) : RF_LAYOUT;
 
