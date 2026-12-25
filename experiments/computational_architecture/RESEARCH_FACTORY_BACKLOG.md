@@ -35,7 +35,7 @@ This is the factory's execution queue. Items are ordered by dependency and value
 | F-017 | P1 | Select queue or scan using measured geometric frontier plus dirty count | First campaign complete: 15/15 exact; repeatability pending | Pass39: 12/15 selections match isolated faster engine; positive recorded regret max about 1.13%; policy cost 0.002–0.039 ms |
 | F-018 | P1 | Measure background reuse across repeated input changes | First campaign complete: 6/6 exact | Pass38: four-query batches 2.29–3.75x faster; one-query paths slower; expand query counts and validate real persistent-background semantics |
 | F-019 | P1 | Sweep structured basis rank and add INT4 residual correction | Complete within generated structured-plus-sparse GF(16) family: 48/48 exact | Run 51720034362: 2D–5D, ranks 1/2/4/8, residual 0/1/5%; 2D apply may regress, 3D–5D all cases faster; materialisation excluded from apply |
-| F-020 | P1 | Test low-rank plus sparse INT4 residual on imported public model weights | Pass41 automated 36-case SmolLM2-135M MLP matrix added; results pending | One pinned middle layer, three BF16 MLP weights, ranks 8/16/32/64, residual 0/1/5%, bounded output error and coordinate-inclusive storage |
+| F-020 | P1 | Test low-rank plus sparse INT4 residual on imported public model weights | Pass41 first numerical results show ranks ≤64 are not accurate enough; corrected batch is queued | One pinned middle layer, three BF16 MLP weights, ranks 8/16/32/64, residual 0/1/5%, bounded output error and coordinate-inclusive storage |
 | F-021 | P1 | Reproduce shortlist benchmarks on target desktop and compare compiler/CPU paths | Planned | Windows i5-10400 test instructions/results, working-set/cache report; then CUDA path separately on RTX 3060 |
 
 ## Current factory wave
@@ -106,3 +106,8 @@ The first Pass41 production-gate attempt also exposed an artifact-collection iss
 Pass42 tests a two-sided outer Tucker factorization:
 `T[o_cell,i_cell,o_local,i_local] ~= A[o_cell,r_out] * G[r_out,r_in,o_local,i_local] * B[i_cell,r_in]`.
 This is an approximation of arbitrary imported tensors, not a lossless identity. The same strict gate applies: all 36 unique configurations, <=1% output relative error, >=1.0x coordinate-inclusive storage ratio, and >=1.0x measured apply speedup for every projection. Otherwise retain dense fallback.
+
+
+| F-023 | P1 | Validate shared-local-basis cross-lattice projection on imported model weights | Pass42 implementation and four local unit tests complete; 54-case GitHub batch queued | Compare shared local bases + per-cell interaction cores + INT4 residual against global low-rank; retain dense fallback unless every MLP projection passes accuracy, storage and speed gates |
+
+Pass42 expands the imported-weight research from a single global low-rank approximation to the shared-local-basis cross-lattice method. The factory now runs both matrices in parallel and combines their 90 records into one fail-closed production batch gate. A passing metadata gate is only a shortlist: packed payload serialization, native CPU execution, full-layer inference, and target-PC measurements remain separate required milestones.

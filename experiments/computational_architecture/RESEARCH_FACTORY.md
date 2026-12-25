@@ -272,3 +272,14 @@ Pass41 established a negative result on real SmolLM2-135M layer-15 weights: all 
 Pass42 tests a two-sided 4D shared-basis representation rather than relaxing the accuracy requirement. The matrix is reshaped as [output_cell,input_cell,output_local,input_local]; shared output and input outer bases are extracted independently, and a local interaction core couples their latent coordinates. The measured path is input-basis projection, local-core interaction, and output-basis projection. A sparse signed-INT4 residual is included with all four coordinate widths and its scale charged to storage.
 
 The first sweep covers all three imported MLP projections, four asymmetric/symmetric outer-rank pairs, and residual densities 0/1/5%: 36 cases. The gate requires <=1% output-relative error, >=1.0x coordinate-inclusive storage, and >=1.0x measured apply speedup for every projection. Every case is recorded; no configuration is deployed automatically. Dense fallback remains mandatory when no candidate qualifies.
+
+
+## Pass42 — shared-basis cross-lattice real-weight projection
+
+Pass42 adds a distinct representation for the imported SmolLM2-135M MLP matrices. Each matrix is reshaped as output-cell × input-cell × local-output × local-input. A shared local-output basis and shared local-input basis are learned across all outer cells; each cell stores a small interaction core. A sparse signed-INT4 correction is applied to selected residual coordinates.
+
+This is not the same as a single global low-rank factorisation. The outer cell grid remains explicit and each cell has its own interaction core, while the local bases are shared. The apply path performs input-local projection, outer-cell interaction, and output-local reconstruction. Residual coordinates and values are included in storage estimates. The current implementation treats shared bases and cores as FP16-storage candidates but computes in FP32 for numerical analysis.
+
+The 54-case batch sweeps three projections × two local block sizes (64, 96) × three ranks (4, 8, 16) × three residual densities (0%, 1%, 5%). It is compared alongside Pass41's 36-case global low-rank matrix. A combined 90-case gate admits a candidate only if every MLP projection has at least one configuration with output relative error ≤1%, storage ratio ≥1×, and measured apply speedup ≥1×. If either sweep fails/incompletes, or any projection has no eligible candidate, the gate retains dense fallback.
+
+Local unit tests pass for exact reconstruction of a synthetic matrix generated from shared local bases and per-cell cores, output agreement on that constructed family, residual-coordinate storage accounting, and invalid block-shape rejection. These tests validate the method's algebra and implementation; real SmolLM2 accuracy and hosted-runner performance remain to be measured. No final packed payload, native C++ kernel, deployment, or full-model inference path is produced by this stage.

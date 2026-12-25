@@ -594,7 +594,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p tucker-production
-          python experiments/computational_architecture/hf_production_batch_gate.py --results-dir tucker-results --output-dir tucker-production --expected-cases 36 --max-output-error 0.01 --min-storage-ratio 1.0 --min-apply-speedup 1.0 --experiment-name pass42_hf_weight_tucker_4d_int4_residual | tee tucker-production/gate.jsonl
+          python experiments/computational_architecture/hf_production_batch_gate.py --results-dir tucker-results --output-dir tucker-production --expected-cases 90 --max-output-error 0.01 --min-storage-ratio 1.0 --min-apply-speedup 1.0 --experiment-name pass42_hf_weight_tucker_4d_int4_residual | tee tucker-production/gate.jsonl
           cat tucker-production/PRODUCTION_BATCH_REPORT.md
       - uses: actions/upload-artifact@v4
         if: always()
@@ -602,6 +602,41 @@ jobs:
           name: matrixflow-4d-cross-lattice-candidate
           path: tucker-production/
           retention-days: 90
+
+  hf-cross-lattice-projection:
+    name: SmolLM2 cross-lattice — ${{ matrix.projection }} / block ${{ matrix.block_size }} / rank ${{ matrix.rank }}
+    needs: [hf-model-sample]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        projection: [gate_proj, up_proj, down_proj]
+        block_size: [64, 96]
+        rank: [4, 8, 16]
+        residual_density: [0.0, 0.01, 0.05]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install numeric runtime
+        run: python -m pip install --upgrade pip numpy
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-mlp-sample
+          path: model-sample/
+      - name: Measure shared-basis cross-lattice projection
+        run: |
+          set -euo pipefail
+          mkdir -p research-results
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python experiments/computational_architecture/hf_cross_lattice_projection.py --sample-dir model-sample --projection ${{ matrix.projection }} --block-size ${{ matrix.block_size }} --rank ${{ matrix.rank }} --residual-density ${{ matrix.residual_density }} --repeats 5 | tee "research-results/${{ matrix.projection }}-b${{ matrix.block_size }}-r${{ matrix.rank }}-e${{ matrix.residual_density }}.jsonl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-cross-${{ matrix.projection }}-b${{ matrix.block_size }}-r${{ matrix.rank }}-e${{ matrix.residual_density }}
+          path: research-results/
+          retention-days: 30
 
   adaptive-controller:
     name: Adaptive sparse/dense controller validation
@@ -715,7 +750,7 @@ jobs:
 
   hf-production-batch:
     name: Production batch gate — real model weights
-    needs: [hf-model-sample, hf-weight-rank-residual]
+    needs: [hf-model-sample, hf-weight-rank-residual, hf-cross-lattice-projection]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -728,10 +763,18 @@ jobs:
           pattern: research-factory-smollm2-135m-*-r*-e*
           path: hf-results/
           merge-multiple: true
+      - name: Download cross-lattice matrix results
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: research-factory-smollm2-135m-cross-*
+          path: hf-results/
+          merge-multiple: true
       - name: Select candidates only when all production gates pass
         env:
           HF_SAMPLE_RESULT: ${{ needs.hf-model-sample.result }}
           HF_MATRIX_RESULT: ${{ needs.hf-weight-rank-residual.result }}
+          HF_CROSS_LATTICE_RESULT: ${{ needs.hf-cross-lattice-projection.result }}
         run: |
           set -euo pipefail
           mkdir -p production-batch
@@ -771,6 +814,7 @@ jobs:
           RANK_RESIDUAL_RESULT: ${{ needs.structured-rank-residual.result }}
           HF_MODEL_SAMPLE_RESULT: ${{ needs.hf-model-sample.result }}
           HF_WEIGHT_RESIDUAL_RESULT: ${{ needs.hf-weight-rank-residual.result }}
+          HF_CROSS_LATTICE_RESULT: ${{ needs.hf-cross-lattice-projection.result }}
           HF_PRODUCTION_BATCH_RESULT: ${{ needs.hf-production-batch.result }}
           HF_TUCKER_RESULT: ${{ needs.hf-tucker-cross-lattice.result }}
           HF_TUCKER_GATE_RESULT: ${{ needs.hf-tucker-production-batch.result }}
@@ -794,6 +838,7 @@ jobs:
             "structured_rank_residual": os.environ["RANK_RESIDUAL_RESULT"],
             "hf_model_weight_sample": os.environ["HF_MODEL_SAMPLE_RESULT"],
             "hf_weight_rank_residual": os.environ["HF_WEIGHT_RESIDUAL_RESULT"],
+            "hf_cross_lattice_projection": os.environ["HF_CROSS_LATTICE_RESULT"],
             "hf_production_batch": os.environ["HF_PRODUCTION_BATCH_RESULT"],
             "hf_tucker_cross_lattice": os.environ["HF_TUCKER_RESULT"],
             "hf_tucker_production_batch": os.environ["HF_TUCKER_GATE_RESULT"],

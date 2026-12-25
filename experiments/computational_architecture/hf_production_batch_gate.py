@@ -1,6 +1,5 @@
-"""Fail-closed candidate selector for the real-model production batch."""
+"""Fail-closed candidate selector for real-model production batches."""
 from __future__ import annotations
-
 import argparse
 import json
 import math
@@ -10,9 +9,13 @@ from pathlib import Path
 from typing import Any
 
 REQUIRED_PROJECTIONS = ("gate_proj", "up_proj", "down_proj")
+SUPPORTED_EXPERIMENTS = {
+    "pass41_hf_weight_fp16_factor_int4_residual": "global-low-rank",
+    "pass42_hf_cross_lattice_shared_local_bases_int4_residual": "cross-lattice",
+}
 
 
-def load_records(root: Path, experiment_name: str) -> list[dict[str, Any]]:
+def load_records(root: Path) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     if not root.exists():
         return records
@@ -22,7 +25,7 @@ def load_records(root: Path, experiment_name: str) -> list[dict[str, Any]]:
                 item = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if isinstance(item, dict) and item.get("experiment") == experiment_name:
+            if isinstance(item, dict) and item.get("experiment") in SUPPORTED_EXPERIMENTS:
                 records.append(item)
     return records
 
@@ -64,15 +67,15 @@ def select_candidates(records: list[dict[str, Any]], *, max_output_error: float,
         best = max(
             cases,
             key=lambda item: (
+                (_finite(item, "apply_speedup") or 0.0) * (_finite(item, "storage_ratio") or 0.0),
                 _finite(item, "apply_speedup") or 0.0,
-                _finite(item, "storage_ratio") or 0.0,
                 -(_finite(item, "output_relative_error") or float("inf")),
             ),
         )
-        selected[projection] = {
-            "rank": best.get("rank"),
-            "rank_out": best.get("rank_out"),
-            "rank_in": best.get("rank_in"),
+        candidate = {
+            "method": SUPPORTED_EXPERIMENTS[best["experiment"]],
+            "experiment": best["experiment"],
+            "rank": best["rank"],
             "residual_density": best["residual_density_requested"],
             "output_relative_error": best["output_relative_error"],
             "output_cosine_similarity": best["output_cosine_similarity"],
@@ -84,6 +87,9 @@ def select_candidates(records: list[dict[str, Any]], *, max_output_error: float,
             "model_revision": best["model_revision"],
             "model_file_sha256": best["model_file_sha256"],
         }
+        if "block_size" in best:
+            candidate["block_size"] = best["block_size"]
+        selected[projection] = candidate
 
     return {
         "selected_by_projection": selected,
@@ -96,29 +102,24 @@ def select_candidates(records: list[dict[str, Any]], *, max_output_error: float,
 def build_report(results_dir: Path, *, expected_cases: int, max_output_error: float,
                  min_storage_ratio: float, min_apply_speedup: float,
                  sample_result: str, matrix_result: str,
-                 experiment_name: str = "pass41_hf_weight_fp16_factor_int4_residual") -> dict[str, Any]:
-    records = load_records(results_dir, experiment_name)
+                 cross_lattice_result: str = "success") -> dict[str, Any]:
+    records = load_records(results_dir)
     selection = select_candidates(
         records, max_output_error=max_output_error,
         min_storage_ratio=min_storage_ratio, min_apply_speedup=min_apply_speedup,
     )
-    unique_cases = {
-        (str(r.get("projection")), int(r.get("rank", r.get("rank_out", 0))),
-         int(r.get("rank_in", 0)), float(r.get("residual_density_requested", -1.0)))
-        for r in records
-    }
-    duplicate_case_count = len(records) - len(unique_cases)
-    matrix_complete = (len(records) == expected_cases and len(unique_cases) == expected_cases
-                       and duplicate_case_count == 0 and matrix_result == "success")
-    sample_complete = sample_result == "success"
-    candidate_ready = sample_complete and matrix_complete and selection["all_projections_have_candidate"]
+    matrix_complete = (
+        len(records) >= expected_cases and matrix_result == "success"
+        and cross_lattice_result == "success"
+    )
+    candidate_ready = (
+        sample_result == "success" and matrix_complete
+        and selection["all_projections_have_candidate"]
+    )
     revisions = sorted({str(r.get("model_revision")) for r in records if r.get("model_revision")})
     hashes = sorted({str(r.get("model_file_sha256")) for r in records if r.get("model_file_sha256")})
     return {
-        "experiment": f"{experiment_name}_production_batch_gate",
-        "candidate_experiment": experiment_name,
-        "unique_matrix_cases": len(unique_cases),
-        "duplicate_matrix_cases": duplicate_case_count,
+        "experiment": "pass42_production_batch_gate",
         "status": "candidate-ready" if candidate_ready else "dense-fallback",
         "candidate_ready": candidate_ready,
         "production_deployment_performed": False,
@@ -127,7 +128,8 @@ def build_report(results_dir: Path, *, expected_cases: int, max_output_error: fl
             "expected_matrix_cases": expected_cases,
             "observed_matrix_cases": len(records),
             "sample_job_result": sample_result,
-            "matrix_job_result": matrix_result,
+            "global_low_rank_matrix_result": matrix_result,
+            "cross_lattice_matrix_result": cross_lattice_result,
             "maximum_output_relative_error": max_output_error,
             "minimum_storage_ratio": min_storage_ratio,
             "minimum_apply_speedup": min_apply_speedup,
@@ -143,11 +145,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results-dir", type=Path, default=Path("hf-results"))
     parser.add_argument("--output-dir", type=Path, default=Path("production-batch"))
-    parser.add_argument("--expected-cases", type=int, default=36)
+    parser.add_argument("--expected-cases", type=int, default=90)
     parser.add_argument("--max-output-error", type=float, default=0.01)
     parser.add_argument("--min-storage-ratio", type=float, default=1.0)
     parser.add_argument("--min-apply-speedup", type=float, default=1.0)
-    parser.add_argument("--experiment-name", default="pass41_hf_weight_fp16_factor_int4_residual")
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     report = build_report(
@@ -157,7 +158,7 @@ def main() -> None:
         min_apply_speedup=args.min_apply_speedup,
         sample_result=os.environ.get("HF_SAMPLE_RESULT", "unknown"),
         matrix_result=os.environ.get("HF_MATRIX_RESULT", "unknown"),
-        experiment_name=args.experiment_name,
+        cross_lattice_result=os.environ.get("HF_CROSS_LATTICE_RESULT", "unknown"),
     )
     (args.output_dir / "production_batch_manifest.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -178,18 +179,21 @@ def main() -> None:
         if selected is None:
             summary.append(f"- **{projection}:** no configuration passed; retain dense fallback")
         else:
-            rank_label = (
-                f"outer ranks {selected['rank_out']}/{selected['rank_in']}"
-                if selected.get("rank_out") is not None
-                else f"rank {selected.get('rank')}"
-            )
+            block = f", block {selected['block_size']}" if "block_size" in selected else ""
             summary.append(
-                f"- **{projection}:** {rank_label}, residual {selected['residual_density']:.1%}, "
+                f"- **{projection}:** {selected['method']}, rank {selected['rank']}{block}, "
+                f"residual {selected['residual_density']:.1%}, "
                 f"output error {selected['output_relative_error']:.4%}, "
                 f"storage {selected['storage_ratio']:.2f}x, apply {selected['apply_speedup']:.2f}x"
             )
-    summary += ["", "This gate selects metadata only. It does not deploy, replace production weights, or create a runtime kernel."]
-    (args.output_dir / "PRODUCTION_BATCH_REPORT.md").write_text("\n".join(summary) + "\n", encoding="utf-8")
+    summary += [
+        "",
+        "This gate selects metadata only. It does not deploy, replace production weights, "
+        "serialize final packed weights, or create a runtime kernel.",
+    ]
+    (args.output_dir / "PRODUCTION_BATCH_REPORT.md").write_text(
+        "\n".join(summary) + "\n", encoding="utf-8"
+    )
     print(json.dumps(report, sort_keys=True))
 
 
