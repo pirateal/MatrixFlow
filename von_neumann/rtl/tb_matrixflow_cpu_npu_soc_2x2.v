@@ -83,22 +83,31 @@ module tb_matrixflow_cpu_npu_soc_2x2;
         for (i=0;i<256;i=i+1)
             dut.shared_memory.mem[i]=16'h0000;
 
-        // CPU programs NPU MMIO bases, starts the accelerator, polls E0.done,
-        // then reads the selected FP4 result and exact accumulator via MMIO.
-        dut.shared_memory.mem[0]  = 16'h1240; // LDI R1, 0x40
-        dut.shared_memory.mem[1]  = 16'h72E1; // STORE [0xE1], R1: activation base
+        // First issue an invalid, misaligned activation base. The CPU polls
+        // until done, captures the error status in R6, repairs the base, and
+        // runs a successful NPU batch before reading result/accumulator/event.
+        dut.shared_memory.mem[0]  = 16'h1241; // LDI R1, 0x41 (deliberately misaligned)
+        dut.shared_memory.mem[1]  = 16'h72E1; // STORE [0xE1], R1: bad activation base
         dut.shared_memory.mem[2]  = 16'h12A0; // LDI R1, 0xA0
         dut.shared_memory.mem[3]  = 16'h72E2; // STORE [0xE2], R1: weight base
         dut.shared_memory.mem[4]  = 16'h1201; // LDI R1, 1
-        dut.shared_memory.mem[5]  = 16'h72E0; // STORE [0xE0], R1: start
+        dut.shared_memory.mem[5]  = 16'h72E0; // STORE [0xE0], R1: first start
         dut.shared_memory.mem[6]  = 16'h1608; // LDI R3, 8 (done mask)
         dut.shared_memory.mem[7]  = 16'h64E0; // LOAD R2, [0xE0]
         dut.shared_memory.mem[8]  = 16'h4498; // AND R2, R2, R3
-        dut.shared_memory.mem[9]  = 16'h9007; // JZ 7 (wait for done bit)
-        dut.shared_memory.mem[10] = 16'h64E4; // LOAD R2, [0xE4] result/flags
-        dut.shared_memory.mem[11] = 16'h66E5; // LOAD R3, [0xE5] accumulator
-        dut.shared_memory.mem[12] = 16'h68E6; // LOAD R4, [0xE6] last lattice event
-        dut.shared_memory.mem[13] = 16'hF000; // HALT
+        dut.shared_memory.mem[9]  = 16'h9007; // JZ 7 (wait for first done bit)
+        dut.shared_memory.mem[10] = 16'h6CE0; // LOAD R6, [0xE0] capture error status
+        dut.shared_memory.mem[11] = 16'h1240; // LDI R1, 0x40 (repair activation base)
+        dut.shared_memory.mem[12] = 16'h72E1; // STORE [0xE1], R1
+        dut.shared_memory.mem[13] = 16'h1201; // LDI R1, 1
+        dut.shared_memory.mem[14] = 16'h72E0; // STORE [0xE0], R1: retry start
+        dut.shared_memory.mem[15] = 16'h64E0; // LOAD R2, [0xE0]
+        dut.shared_memory.mem[16] = 16'h4498; // AND R2, R2, R3
+        dut.shared_memory.mem[17] = 16'h900F; // JZ 15 (wait for successful done)
+        dut.shared_memory.mem[18] = 16'h64E4; // LOAD R2, [0xE4] result/flags
+        dut.shared_memory.mem[19] = 16'h66E5; // LOAD R3, [0xE5] accumulator
+        dut.shared_memory.mem[20] = 16'h68E6; // LOAD R4, [0xE6] last lattice event
+        dut.shared_memory.mem[21] = 16'hF000; // HALT
 
         // Each 64-bit vector is four consecutive little-endian 16-bit words.
         for (lane=0;lane<PE_COUNT;lane=lane+1) begin
@@ -142,6 +151,9 @@ module tb_matrixflow_cpu_npu_soc_2x2;
             $fatal(1,"NPU did not complete or remained busy after CPU poll");
         if (debug_npu_error || !debug_npu_results_valid)
             $fatal(1,"NPU reported error or failed to retain all PE results");
+        if (debug_cpu_registers[111:96] !== 16'h002A)
+            $fatal(1,"CPU failed to observe first misaligned-base error status: %h",
+                   debug_cpu_registers[111:96]);
 
         for (lane=0;lane<PE_COUNT;lane=lane+1) begin
             if (debug_npu_accumulators[16*lane +: 16] !== expected_accum[lane] ||
