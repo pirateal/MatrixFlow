@@ -1,0 +1,97 @@
+name: MatrixFlow Pass57 d-axis pair staging
+
+on:
+  push:
+    branches:
+      - mf-computational-architecture
+    paths:
+      - ".github/workflows/matrixflow-pass57-d-pair-staging.yml"
+      - "experiments/computational_architecture/fp4_weighted_4d_mesh.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_parallel.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_bounded_partition.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_d_pair_staging.cpp"
+      - "experiments/computational_architecture/test_fp4_weighted_4d_d_pair_staging.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-pass57-d-pair-staging-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pass57-linux-gcc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify CPU and compiler
+        run: |
+          uname -a
+          lscpu | grep -E 'Model name|CPU\(s\)|L[123] cache|Flags' | head -n 10
+          c++ --version | head -n 1
+      - name: Run scalar-oracle and d-pair exactness tests
+        run: python experiments/computational_architecture/test_fp4_weighted_4d_d_pair_staging.py
+      - name: Compile Pass57
+        run: |
+          c++ -O3 -std=c++17 -pthread -fno-tree-vectorize -fno-tree-slp-vectorize -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_d_pair_staging.cpp -o fp4_weighted_4d_d_pair_staging
+      - name: Benchmark d-pair staging and aligned storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > pass57_linux_d_pair_staging.jsonl
+          for side in 8 12 16 20 22 24; do
+            echo "===== Pass57 Linux/GCC side=$side ====="
+            ./fp4_weighted_4d_d_pair_staging --tiles "$side" --iterations 4 --repeats 7 | tee -a pass57_linux_d_pair_staging.jsonl
+          done
+      - name: Upload Linux results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass57-linux-d-pair-staging
+          path: pass57_linux_d_pair_staging.jsonl
+          if-no-files-found: error
+          retention-days: 30
+
+  pass57-windows-msvc:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Identify CPU
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,L3CacheSize | Format-List
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Fetch exact sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "https://raw.githubusercontent.com/pirateal/MatrixFlow/$env:GITHUB_SHA/experiments/computational_architecture"
+          foreach ($file in @("fp4_weighted_4d_mesh.cpp","fp4_weighted_4d_parallel.cpp","fp4_weighted_4d_bounded_partition.cpp","fp4_weighted_4d_d_pair_staging.cpp")) {
+            curl.exe -fsSL "$base/$file" -o $file
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Compile Pass57 with MSVC
+        shell: cmd
+        run: cl /nologo /O2 /std:c++17 /EHsc fp4_weighted_4d_d_pair_staging.cpp /Fe:fp4_weighted_4d_d_pair_staging.exe
+      - name: Run MSVC exactness smoke
+        shell: cmd
+        run: fp4_weighted_4d_d_pair_staging.exe --smoke
+      - name: Benchmark d-pair staging and aligned storage
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item pass57_windows_d_pair_staging.jsonl -ErrorAction SilentlyContinue
+          foreach ($side in @(8,12,16,20,22,24)) {
+            Write-Host "===== Pass57 Windows/MSVC side=$side ====="
+            .\fp4_weighted_4d_d_pair_staging.exe --tiles $side --iterations 4 --repeats 7 | Tee-Object -FilePath pass57_windows_d_pair_staging.jsonl -Append
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Upload Windows results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass57-windows-d-pair-staging
+          path: pass57_windows_d_pair_staging.jsonl
+          if-no-files-found: error
+          retention-days: 30
