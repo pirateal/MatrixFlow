@@ -173,7 +173,9 @@ def main():
         time.sleep(1)
         for worker, proc in enumerate(processes):
             if proc.poll() is not None:
-                raise RuntimeError(f"NATS server {worker} exited early; see {workdir / f'worker-{worker}.log'}")
+                log_file = workdir / f"worker-{worker}.log"
+                detail = log_file.read_text(encoding="utf-8", errors="replace") if log_file.exists() else "(no log)"
+                raise RuntimeError(f"NATS server {worker} exited early; log follows:\n{detail}")
         asyncio.run(run_mesh())
         print("NATS_LOCAL_EIGHT_NODE_VALIDATION=PASS")
     finally:
