@@ -34,7 +34,7 @@ module tb_matrixflow_fp4_array_2x2;
         begin
             if (accum_q2[15:0] !== eacc0 || fp4_result[3:0] !== efp0 ||
                 {overflow[0],inexact[0],underflow[0]} !== efl0)
-                $fatal(1,"PE0 mismatch at group %0d",count);
+                $fatal(1,"PE0 mismatch group=%0d accum=%h/%h fp4=%h/%h flags=%b/%b",count,accum_q2[15:0],eacc0,fp4_result[3:0],efp0,{overflow[0],inexact[0],underflow[0]},efl0);
             if (accum_q2[31:16] !== eacc1 || fp4_result[7:4] !== efp1 ||
                 {overflow[1],inexact[1],underflow[1]} !== efl1)
                 $fatal(1,"PE1 mismatch at group %0d",count);
