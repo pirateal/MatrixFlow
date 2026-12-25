@@ -29,9 +29,11 @@ module tb_matrixflow_six_axis_lookup_engine;
         bucket_valid=0; bucket_candidate_ids=0; bucket_overflow=0;
         store_valid=0; store_masks=0; store_values=0; store_payloads=0;
         query_coordinate=0;
-        // Pattern 7 matches X=5. Pattern 9 matches Y=3. Pattern 11 misses.
-        store_valid[7]=1; store_masks[7*6 +: 6]=6'b000001;
-        store_values[(7*6+0)*AXW +: AXW]=5; store_payloads[7*PW +: PW]=8'hA5;
+        // Pattern 7 matches X=5,Y=3 (specificity 2); pattern 9 matches Y=3 (specificity 1).
+        store_valid[7]=1; store_masks[7*6 +: 6]=6'b000011;
+        store_values[(7*6+0)*AXW +: AXW]=5;
+        store_values[(7*6+1)*AXW +: AXW]=3;
+        store_payloads[7*PW +: PW]=8'hA5;
         store_valid[9]=1; store_masks[9*6 +: 6]=6'b000010;
         store_values[(9*6+1)*AXW +: AXW]=3; store_payloads[9*PW +: PW]=8'hB6;
         store_valid[11]=1; store_masks[11*6 +: 6]=6'b000001;
@@ -42,7 +44,14 @@ module tb_matrixflow_six_axis_lookup_engine;
         #2;
         if (overflow || !hit || ambiguous || payload !== 8'hA5 ||
             candidate_count != 3 || comparisons != 3 || matching_patterns != 2) begin
-            $display("FAIL integrated lookup: hit=%b amb=%b ovf=%b payload=%h candidates=%0d compares=%0d matches=%0d",hit,ambiguous,overflow,payload,candidate_count,comparisons,matching_patterns); $fatal(1);
+            $display("FAIL unique most-specific lookup: hit=%b amb=%b ovf=%b payload=%h candidates=%0d compares=%0d matches=%0d",hit,ambiguous,overflow,payload,candidate_count,comparisons,matching_patterns); $fatal(1);
+        end
+
+        // Equal-specificity matching records must be reported as ambiguous.
+        store_masks[7*6 +: 6]=6'b000001;
+        #2;
+        if (overflow || hit || !ambiguous || payload !== 0 || matching_patterns != 2) begin
+            $display("FAIL equal-specificity ambiguity: hit=%b amb=%b ovf=%b payload=%h matches=%0d",hit,ambiguous,overflow,payload,matching_patterns); $fatal(1);
         end
 
         // A missing pattern record is a corrupt directory pointer, not a miss.
