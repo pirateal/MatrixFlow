@@ -119,14 +119,13 @@ module von_neumann_cpu16 #(
             assign memory_read_data = external_memory_read_data;
             assign memory_ram_ready = external_memory_ready;
         end else begin : internal_memory_mode
+            wire [15:0] internal_memory_read_data;
             assign external_memory_address = 8'b0;
             assign external_memory_write_data = 16'b0;
             assign external_memory_write_enable = 1'b0;
             assign external_memory_access_kind = 1'b0;
             assign external_memory_valid = 1'b0;
             assign memory_read_data = internal_memory_read_data;
-
-            wire [15:0] internal_memory_read_data;
             // A synchronous reset aborts any in-flight bus transaction. In
             // particular, do not allow a STORE or CALL stack push to commit
             // on the same rising edge that resets controller/execution state.
