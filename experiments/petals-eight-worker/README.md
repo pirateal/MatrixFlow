@@ -449,3 +449,45 @@ Petals source at v2.2.0 registers Llama-specific distributed model classes and i
 The new run is [#51812467977](https://github.com/pirateal/MatrixFlow/actions/runs/51812467977). Its outcome must be read from the preflight and client logs. Only `HF_MODEL_ACCESS=PASS`, eight worker model-block announcements, 32/32 remote block coverage, and `DISTRIBUTED_PETALS_INFERENCE=PASS` together count as a successful distributed generation run.
 
 Model source: [Hugging Face Llama 2 7B model card](https://huggingface.co/meta-llama/Llama-2-7b-hf). Petals source: [v2.2.0 Llama distributed model implementation](https://github.com/bigscience-workshop/petals/blob/v2.2.0/src/petals/models/llama/model.py).
+
+
+## WebTransport multiaddr compatibility repair — 26 December 2026
+
+The seven-worker Hermes 3 run [#51819745250](https://github.com/pirateal/MatrixFlow/actions/runs/51819745250) was cancelled after the worker artifacts exposed a concrete startup failure. The workers joined the static trusted-relay transport and connected to roughly 14–15 libp2p peers, but Petals/Hivemind failed before announcing their model blocks:
+
+```text
+BinaryParseError: Invalid binary MultiAddr protocol 465: Unknown Protocol
+```
+
+The Hivemind source revision used by the Petals runtime pins `py-multiaddr` to `e01dbd38f2c0464c0f78b556691d655265018cce`. That older registry predates the libp2p `webtransport` (code 465) and `certhash` (code 466) protocols, which appear in current public relay multiaddresses. The client reached the Petals bootstrap and trusted relay, completed DHT bootstrap, and created its route manager, but could not discover blocks because the workers had failed before registration.
+
+### Compatibility change
+
+Commit [`dc52681`](https://github.com/pirateal/MatrixFlow/commit/dc52681f94b109007031ba5523057716f874d627) adds a local compatibility shim in `ipfs_hivemind_patch.py`:
+
+- Registers protocol 465 as the no-value `webtransport` protocol.
+- Registers protocol 466 as variable-length `certhash`, with base64url multibase and multihash length validation.
+- Temporarily unlocks and then re-locks the existing Hivemind-pinned protocol registry.
+- Checks text and binary round-trip parsing before the DHT bridge starts.
+
+### Regression evidence
+
+The two-runner bridge regression [#51821728823](https://github.com/pirateal/MatrixFlow/actions/runs/51821728823) passed on both workers using Petals 2.2.0.post1 / Hivemind 1.1.10.post2 and the patched multiaddr compatibility layer.
+
+Both logs reported:
+
+- `MFC_MULTIADDR_WEBTRANSPORT_COMPAT=PASS codes=465,466`
+- Petals DHT bootstrap passed.
+- Real public relay addresses containing `webtransport/certhash` parsed successfully.
+- One runner stored a 65,536-byte binary payload; the other retrieved it and verified the matching SHA-256.
+- The reverse acknowledgement returned successfully.
+
+This closes the multiaddr parsing failure for the tested DHT bridge path. It does **not** by itself prove that Petals model servers can register blocks or run inference.
+
+### Next model acceptance test
+
+Workflow [#51822039221](https://github.com/pirateal/MatrixFlow/actions/runs/51822039221) is the isolated two-worker BLOOM-560M model test. It now uses `run_server_ipfs.py` and `run_client_ipfs.py`, the same pinned Petals/Hivemind versions and the compatibility shim. Worker A serves blocks 0–11; Worker B serves blocks 12–23. The client must see 24/24 blocks across both named workers and generate eight non-empty tokens.
+
+At the time of this note, that workflow is running; no model-block registration or generated-token result is recorded yet. Do not count it as distributed inference until the worker announcements, 24/24 route coverage, and `DISTRIBUTED_PETALS_INFERENCE=PASS` are present in the final logs.
+
+The duplicate large Hermes, TinyLlama, Llama 2, and earlier four-worker attempts triggered by the shim commit were cancelled by cleanup run [#51821769169](https://github.com/pirateal/MatrixFlow/actions/runs/51821769169) to reserve runner capacity for the two-worker regression and model test.
