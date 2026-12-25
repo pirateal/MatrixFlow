@@ -11,41 +11,45 @@ AREA_RE = re.compile(r"Chip area for module .*?:\s*([0-9.]+)")
 DELAY_RE = re.compile(r'WireLoad = "none".*?Delay =\s*([0-9.]+) ps')
 
 
-def read_measurement(path: Path) -> tuple[float, float]:
+def read_measurement(path: Path) -> tuple[float | None, float | None]:
     text = path.read_text(encoding="utf-8", errors="replace")
     areas = AREA_RE.findall(text)
     delays = DELAY_RE.findall(text)
-    if not areas or not delays:
-        raise ValueError(f"Missing area or constrained delay in {path}")
-    return float(areas[-1]), float(delays[-1])
+    if not areas and not delays:
+        raise ValueError(f"Missing area and constrained delay in {path}")
+    return (
+        float(areas[-1]) if areas else None,
+        float(delays[-1]) if delays else None,
+    )
 
 
 def collect(log_dir: Path) -> list[dict[str, float | int]]:
     rows = []
     for rf in range(3):
         for fusion in range(2):
-            measurements = [
-                read_measurement(log_dir / f"full_cpu_rf_{rf}_fusion_{fusion}_{kind}_{repeat}.log")
-                for repeat in (1, 2)
-                for kind in ("area", "timing")
-            ]
-            area_a, _ = measurements[0]
-            _, delay_a = measurements[1]
-            area_b, _ = measurements[2]
-            _, delay_b = measurements[3]
-            if (area_a, delay_a) != (area_b, delay_b):
+            values = {}
+            for repeat in (1, 2):
+                area, _ = read_measurement(
+                    log_dir / f"full_cpu_rf_{rf}_fusion_{fusion}_area_{repeat}.log"
+                )
+                _, delay = read_measurement(
+                    log_dir / f"full_cpu_rf_{rf}_fusion_{fusion}_timing_{repeat}.log"
+                )
+                if area is None or delay is None:
+                    raise ValueError(f"Incomplete area/timing pair for RF={rf}, fusion={fusion}")
+                values[repeat] = (area, delay)
+            if values[1] != values[2]:
                 raise ValueError(
                     f"Non-repeatable map for RF={rf}, fusion={fusion}: "
-                    f"{(area_a, delay_a)} != {(area_b, delay_b)}"
+                    f"{values[1]} != {values[2]}"
                 )
             rows.append({
                 "rf_layout": rf,
                 "fusion": fusion,
-                "area": area_a,
-                "delay_ps": delay_a,
+                "area": values[1][0],
+                "delay_ps": values[1][1],
             })
     return rows
-
 
 def pareto(rows: list[dict[str, float | int]]) -> list[dict[str, float | int]]:
     result = []
