@@ -73,18 +73,25 @@ def main() -> int:
     print("DHT_TRANSPORT=IPFS_BOOTSTRAP_WITH_PETALS_INITIAL_PEERS", flush=True)
     print("TORCH_THREADS=1", flush=True)
 
+    print("TOKENIZER_LOAD=START", flush=True)
     tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
+    print("TOKENIZER_LOAD=PASS", flush=True)
+    print("DISTRIBUTED_MODEL_LOAD=START", flush=True)
     model = AutoDistributedModelForCausalLM.from_pretrained(
         MODEL_NAME,
         initial_peers=[BOOTSTRAP],
         dht_prefix=DHT_PREFIX,
         torch_dtype=torch.float32,
+        low_cpu_mem_usage=True,
     )
+    print("DISTRIBUTED_MODEL_LOAD=PASS", flush=True)
 
     manager = model.transformer.h.sequence_manager
+    print("ROUTE_MANAGER_CREATED=PASS", flush=True)
     deadline = time.monotonic() + ROUTE_TIMEOUT
     last_snapshot = None
     while time.monotonic() < deadline:
+        print("ROUTE_REFRESH=START", flush=True)
         manager.update(wait=True)
         block_count, missing, workers = inspect_routes(manager)
         last_snapshot = (block_count, missing, workers)
@@ -126,8 +133,16 @@ def main() -> int:
             flush=True,
         )
 
-    prompt = "A distributed computer is"
-    inputs = tokenizer(prompt, return_tensors="pt")
+    messages = [{"role": "user", "content": "In one concise sentence, explain what a distributed computer does."}]
+    if getattr(tokenizer, "chat_template", None):
+        input_ids = tokenizer.apply_chat_template(
+            messages, tokenize=True, add_generation_prompt=True, return_tensors="pt"
+        )
+        inputs = {"input_ids": input_ids}
+        prompt = messages[0]["content"]
+    else:
+        prompt = messages[0]["content"]
+        inputs = tokenizer(prompt, return_tensors="pt")
     prompt_tokens = int(inputs["input_ids"].shape[1])
     requested_new_tokens = 8
 
@@ -173,6 +188,15 @@ def main() -> int:
     print(f"GENERATED_TOKENS={generated_tokens}", flush=True)
     print(f"END_TO_END_TOKENS_PER_SECOND={end_to_end_tps:.6f}", flush=True)
     print("DISTRIBUTED_PETALS_INFERENCE=PASS", flush=True)
+    try:
+        manager.shutdown()
+    except Exception:
+        pass
+    try:
+        manager.dht.shutdown()
+        manager.dht.join()
+    except Exception:
+        pass
     return 0
 
 
