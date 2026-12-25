@@ -1,25 +1,23 @@
 # Overlapping Cube Experiment — TODO
 
-## v1 implemented
-- [x] Separate physical bit capacity from address views.
-- [x] Packed 64³ FP4 cube (128 KiB).
-- [x] Enumerate and exhaustively verify all 48 rigid axis-aligned orientations.
+## v1 complete
+- [x] Define physical bit capacity separately from number of address views.
+- [x] Model a packed 64³ FP4 cube (128 KiB).
+- [x] Enumerate all 48 rigid axis-aligned cube orientations.
+- [x] Verify coordinate bijection and inverse transforms exhaustively.
 - [x] Extract four FP4 bit planes from the same backing storage.
-- [x] Verify hierarchical 8³ macro plus 8³ local decomposition.
-- [x] GitHub Ubuntu CPU validation.
-
-## v2 sparse relationship overlay
-- [x] Define a 40-bit logical edge: source 18 + relation 4 + destination 18.
-- [x] Allow one physical cell to participate in multiple relation types.
-- [x] Compare full-scan reference with sorted-prefix range lookup.
-- [x] Verify duplicate suppression and exact coordinate round trips.
-- [x] Calculate dense adjacency storage cost (16 relation planes).
-- [x] Add deterministic CPU benchmark; timings are descriptive only.
+- [x] Verify 8³ macro-coordinate plus 8³ local-coordinate decomposition.
+- [x] Add GitHub Ubuntu CPU validation workflow.
+- [x] Add compact bit-plane extraction at four cells per byte.
+- [x] Add exact bit-plane AND/XOR/OR operations and cellwise reference tests.
+- [x] Verify source payloads are not mutated by derived plane operations.
+- [x] Quantify collisions for a non-bijective projection that drops Z.
 
 ## Next experiments
-- [ ] Compare row-major, tiled, and transformed access for real bit-plane operations.
-- [ ] Add an explicit costed per-source index and measure lookup savings versus index bits.
-- [ ] Test composed relations (A→B→C) and quantify traversal work.
-- [ ] Explore non-bijective projections and measure collisions/reconstruction ambiguity.
-- [ ] Prototype RTL address transforms and relation-bank lookup; synthesize generic resources.
-- [ ] Explore 2D/3D/4D/6D factorisations over the common packed substrate.
+- [ ] Benchmark row-major versus tiled versus transformed coordinate access.
+- [ ] Compare bit-plane operations with scalar FP4 and packed-nibble baselines.
+- [ ] Model overlapping relation overlays and charge exact metadata bits per edge.
+- [ ] Compare sparse edge lists, dense adjacency planes, and computed coordinate transforms.
+- [ ] Measure query traversal work across multiple views versus conventional indexing.
+- [ ] Prototype RTL address transforms and bit-plane datapaths; measure synthesis resources.
+- [ ] Explore 2D/3D/4D/6D factorisations over a common packed substrate.
