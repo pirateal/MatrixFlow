@@ -57,6 +57,7 @@ class ClusterState:
         self.condition = threading.Condition(self.lock)
         self.registrations: dict[str, dict] = {}
         self.results: dict[str, dict] = {}
+        self.expected_payload_hashes: dict[str, str] = {}
         self.worker_timings: dict[str, dict] = {}
         self.broadcast_ns: int | None = None
         self.http_requests = 0
