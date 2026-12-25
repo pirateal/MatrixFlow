@@ -49,13 +49,23 @@ async def _wait_for_circuits(p2p, timeout_seconds: int, label: str):
 
 
 async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs):
-    use_ipfs = bool(kwargs.get("use_ipfs", False))
     static_relay_text = os.environ.get("MFC_STATIC_RELAY_ADDRESSES", "").strip()
     static_relay_addresses = [
         address.strip()
         for address in static_relay_text.split(",")
         if address.strip()
     ]
+    # Petals/Hivemind may explicitly pass use_ipfs=True even when the workflow
+    # has supplied relay peers that were already tested with this transport.
+    # Prefer those pinned peers: dynamic IPFS AutoRelay discovery is unreliable
+    # on ephemeral GitHub runners and can wait forever for an inbound circuit.
+    # Dynamic discovery remains the fallback when no static peers are supplied.
+    use_ipfs = bool(kwargs.get("use_ipfs", False)) and not static_relay_addresses
+    print(
+        "MFC_RELAY_BOOTSTRAP_MODE="
+        + ("dynamic-ipfs" if use_ipfs else "static-tested" if static_relay_addresses else "native"),
+        flush=True,
+    )
     if p2p is not None or (not use_ipfs and not static_relay_addresses) or not initial_peers:
         return await _ORIGINAL_DHTNODE_CREATE(
             cls, p2p=p2p, initial_peers=initial_peers, **kwargs
