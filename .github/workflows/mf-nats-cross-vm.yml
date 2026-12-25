@@ -1,0 +1,195 @@
+name: MatrixFlow NATS Cross-VM Eight-Worker Leaf Mesh
+
+on:
+  push:
+    branches: [mf-vnuma-v0-1]
+    paths:
+      - ".github/workflows/mf-nats-cross-vm.yml"
+      - "experiments/mf_vnuma/nats_cross_vm_mesh.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  actions: read
+
+concurrency:
+  group: mf-nats-cross-vm
+  cancel-in-progress: true
+
+jobs:
+  rendezvous:
+    runs-on: ubuntu-24.04
+    outputs:
+      issue: ${{ steps.make.outputs.issue }}
+    steps:
+      - id: make
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          r=$(gh api "repos/$GITHUB_REPOSITORY/issues" -f title="NATS cross-VM $GITHUB_RUN_ID" -f body="Temporary NATS mesh rendezvous. Cleanup closes this issue.")
+          echo "issue=$(printf '%s' "$r" | jq -r .number)" >> "$GITHUB_OUTPUT"
+
+  hub:
+    needs: rendezvous
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check "nats-py>=2.9,<3"
+      - name: Start authenticated NATS hub and Cloudflare WSS ingress
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE: ${{ needs.rendezvous.outputs.issue }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/mf-nats-hub"; mkdir -p "$d"
+          v=v2.15.4
+          curl -fsSL "https://github.com/nats-io/nats-server/releases/download/$v/nats-server-$v-linux-amd64.tar.gz" -o "$d/server.tgz"
+          tar -xzf "$d/server.tgz" -C "$d"
+          install "$d/nats-server-$v-linux-amd64/nats-server" "$d/nats-server"
+          pass=$(openssl rand -hex 32)
+          cat > "$d/hub.conf" <<EOF
+          server_name: mf-worker-0-hub
+          host: 127.0.0.1
+          port: 4222
+          leafnodes {
+            listen: "127.0.0.1:7422"
+            authorization {
+              users: [
+                { user: "mf-leaf", password: "$pass", allowed_connection_types: ["LEAFNODE_WS"] }
+              ]
+            }
+          }
+          websocket {
+            listen: "127.0.0.1:4922"
+            no_tls: true
+          }
+          EOF
+          chmod 600 "$d/hub.conf"
+          "$d/nats-server" -c "$d/hub.conf" > "$d/nats.log" 2>&1 &
+          echo $! > "$d/nats.pid"
+          for i in $(seq 1 30); do
+            if python -c 'import socket,sys;s=socket.socket();sys.exit(s.connect_ex(("127.0.0.1",4222)))'; then break; fi
+            sleep 1
+          done
+          curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" -o "$d/cloudflared"
+          chmod +x "$d/cloudflared"
+          "$d/cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:4922 --output json > "$d/tunnel.log" 2>&1 &
+          echo $! > "$d/tunnel.pid"
+          url=""
+          for i in $(seq 1 60); do
+            url=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$d/tunnel.log" | tail -n1 || true)
+            [ -n "$url" ] && break
+            sleep 2
+          done
+          test -n "$url"
+          python - "$d/leaf-credentials.json" "$url" "$pass" <<'PY'
+          import json,sys
+          json.dump({"url":sys.argv[2].replace("https://","wss://"),"username":"mf-leaf","password":sys.argv[3]},open(sys.argv[1],"w"))
+          PY
+          chmod 600 "$d/leaf-credentials.json"
+          marker="MF_NATS_CROSSVM_$GITHUB_RUN_ID"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -f body="$marker | url=$url" >/dev/null
+          echo "NATS_HUB_READY=PASS"
+          echo "NATS_WSS_INGRESS_READY=PASS"
+          echo "NATS_AUTH=LEAFNODE_WS_ONLY"
+      - name: Wait for the credential artifact to become available to leaf jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-nats-leaf-creds-${{ github.run_id }}
+          path: ${{ runner.temp }}/mf-nats-hub/leaf-credentials.json
+          retention-days: 1
+      - name: Run Worker 0 and verify 56 cross-VM messages
+        run: |
+          python experiments/mf_vnuma/nats_cross_vm_mesh.py --worker 0 --timeout 240 --workdir "$RUNNER_TEMP/mf-nats-worker-0"
+      - name: Stop hub and tunnel
+        if: always()
+        run: |
+          set +e
+          d="$RUNNER_TEMP/mf-nats-hub"
+          for f in nats.pid tunnel.pid; do [ -f "$d/$f" ] && kill "$(cat "$d/$f")" 2>/dev/null || true; done
+
+  leaves:
+    needs: rendezvous
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        worker: [1,2,3,4,5,6,7]
+    name: nats-leaf-${{ matrix.worker }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check "nats-py>=2.9,<3"
+      - name: Wait until hub has uploaded this run's credentials
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 60); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="mf-nats-leaf-creds-'$GITHUB_RUN_ID'") | .id' | head -n1)
+            [ -n "$n" ] && break
+            sleep 2
+          done
+          test -n "${n:-}"
+      - uses: actions/download-artifact@v4
+        with:
+          name: mf-nats-leaf-creds-${{ github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/mf-nats-creds
+      - name: Discover endpoint and run leaf worker
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE: ${{ needs.rendezvous.outputs.issue }}
+        run: |
+          set -euo pipefail
+          marker="MF_NATS_CROSSVM_$GITHUB_RUN_ID"
+          found=""
+          for i in $(seq 1 60); do
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments?per_page=100")
+            found=$(printf '%s' "$comments" | jq -r --arg marker "$marker" '[.[]|select(.body|contains($marker))|.body]|first//empty')
+            [ -n "$found" ] && break
+            sleep 2
+          done
+          test -n "$found"
+          url=$(printf '%s' "$found" | sed -n 's/.*url=\([^ |]*\).*/\1/p')
+          python - "$RUNNER_TEMP/mf-nats-creds/leaf-credentials.json" "$url" <<'PY'
+          import json,sys
+          p=sys.argv[1]; d=json.load(open(p)); d["url"]=sys.argv[2].replace("https://","wss://"); json.dump(d,open(p,"w"))
+          PY
+          python - "$RUNNER_TEMP/mf-nats-creds/leaf-credentials.json" <<'PY'
+          import json,sys,subprocess,os
+          d=json.load(open(sys.argv[1]))
+          subprocess.run(["python","experiments/mf_vnuma/nats_cross_vm_mesh.py",
+            "--worker","${{ matrix.worker }}","--hub-url",d["url"],
+            "--username",d["username"],"--password",d["password"],
+            "--timeout","240","--workdir",os.path.join(os.environ["RUNNER_TEMP"],"mf-nats-leaf")],check=True)
+          PY
+
+  cleanup:
+    if: always()
+    needs: [rendezvous, hub, leaves]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Remove rendezvous comment and close issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE: ${{ needs.rendezvous.outputs.issue }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ISSUE:-}" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments?per_page=100"               --jq '.[] | select(.body | contains("MF_NATS_CROSSVM_'$GITHUB_RUN_ID'")) | .id' |
+              while read -r id; do gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$id" >/dev/null || true; done
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE" -f state=closed >/dev/null
+          fi

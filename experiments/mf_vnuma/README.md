@@ -56,3 +56,12 @@ isolated from the working MFC1 workflow.
 
 NATS reference: https://docs.nats.io/learn/topologies/leaf-nodes
 WebSocket leaf reference: https://beta-docs.nats.io/learn/websocket/leaf-nodes-over-websocket
+
+
+## NATS cross-VM leaf mesh experiment
+
+Workflow: `.github/workflows/mf-nats-cross-vm.yml`. Script: `experiments/mf_vnuma/nats_cross_vm_mesh.py`.
+
+This experiment moves beyond the successful same-runner eight-process proof. Worker 0 runs an authenticated NATS hub with a WebSocket listener behind a temporary HTTPS tunnel. Workers 1–7 each run their own NATS server process on a separate Ubuntu 24.04 GitHub runner and initiate outbound WSS leaf connections. The hub credential is restricted to `LEAFNODE_WS` and is distributed to same-run workflow jobs as a short-lived, access-controlled Actions artifact. The public issue rendezvous contains only the temporary tunnel URL, never the credential.
+
+Acceptance requires all seven leaf nodes to become ready and all eight workers to receive seven unique, correctly addressed payloads (56 directed messages total). This is a messaging test, not shared RAM, hardware cache coherence, or a transparent distributed x86 machine. GitHub runners remain ephemeral hosted VMs.
