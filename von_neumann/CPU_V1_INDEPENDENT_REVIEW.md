@@ -49,6 +49,8 @@ The CPU should nevertheless remain a **v1 functional RTL candidate**, not be des
 
 These limits are not defects in the stated v1 simulation scope. They become release blockers only if the project claims a physical FPGA/ASIC CPU, a characterized external memory subsystem, clockless execution or capabilities outside the frozen ISA.
 
+The full-CPU PPA dataset has since been independently reproduced in [audit run #51748053904](https://github.com/pirateal/MatrixFlow/actions/runs/51748053904) using Yosys 0.52 and the pinned Nangate45 typical library. All eight RF/fetch configurations were repeated twice with exact area/timing equality; the measurements match the main CPU run #51745788449 exactly. This strengthens confidence in the repeatability of the synthesis screen, but does not change the pre-layout limitations above.
+
 ## Reset hazard found and corrected
 
 A dedicated reset-edge test reproduced a real side-effect hazard: when reset was asserted on the same rising edge that an otherwise-ready STORE was accepted, CPU state reset but the shared-memory write still committed. The failing evidence was [workflow #51745693488](https://github.com/pirateal/MatrixFlow/actions/runs/51745693488), which reported `memory[80]=002a` instead of the sentinel `abcd`.
