@@ -618,3 +618,14 @@ jobs:
           yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT 2 von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/conventional_program_counter8.v; hierarchy -top conventional_program_counter8; proc; flatten; opt; stat"
           yosys -p "read_verilog von_neumann/rtl/matrixflow_program_counter8.v; hierarchy -top matrixflow_program_counter8; proc; flatten; opt; stat"
+      - name: Generate controller layout Pareto report
+        run: |
+          set -euo pipefail
+          python experiments/von_neumann/controller_mapping_report.py --log-dir /tmp --output-dir mapping-report
+      - name: Upload controller mapping report
+        uses: actions/upload-artifact@v4
+        with:
+          name: controller-layout-mapping-report
+          path: mapping-report/
+          if-no-files-found: error
+
