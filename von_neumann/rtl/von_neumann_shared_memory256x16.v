@@ -10,14 +10,15 @@ module von_neumann_shared_memory256x16 #(
     parameter integer WAIT_CYCLES = 0
 ) (
     input wire clk,
-    input wire reset,
     input wire valid,
     input wire access_kind,
     input wire write_enable,
     input wire [7:0] address,
     input wire [15:0] write_data,
     output wire [15:0] read_data,
-    output wire ready
+    output wire ready,
+    // Appended to preserve the original positional port order.
+    input wire reset
 );
     reg [15:0] mem [0:255];
 
