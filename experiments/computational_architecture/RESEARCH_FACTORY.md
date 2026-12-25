@@ -188,3 +188,12 @@ The dense/factor ratios are exact operation/storage count ratios for the **const
 ### Next controller experiment
 
 Pass36 adds an exact initial-neighbour-frontier count and reports the time required to measure it. The next policy experiment should test whether this geometric feature predicts the queue/scan winner more reliably than changed-source count. The measurement cost must be included in controller overhead, and the policy must be compared against both fixed queue and fixed scan engines. No production default is changed.
+
+
+## Pass38/Pass39 — active selector and reuse experiments
+
+The spatial campaign shows a clear geometric dependence: compact clustered changes keep the dependency frontier small and favour queue propagation, while dispersed changes expand a much larger frontier and approach or cross over to scan. The next selector candidate (Pass39) uses the initial one-hop frontier-to-source ratio in addition to a small-dirty-count rule. Its default research policy is queue when dirty_count <= 32 or frontier_per_source <= 4.5, otherwise scan. Every selected result is checked against the scan, queue and full recomputation references. The policy decision time and the selected engine time are reported separately; queue dependency-index construction is included in the selected path. This is an experimental heuristic, not a production default.
+
+Pass38 measures the real batch boundary that the one-query benchmark could not answer. It compares repeated full recomputation with scan-delta and queue-delta after building the same baseline trajectory once per batch. Queue dependency-table setup is charged to the queue path. The matrix varies one versus four queries and low/medium/high dirty counts. Query mutation preparation is common to all methods and deliberately excluded; background and dependency setup are included. This will show whether reuse amortises the otherwise dominant background-build cost.
+
+The unequal-dimensional GF(16) results in Pass37 are mathematical evidence for exact contraction of the generated shared-basis-plus-core family, not proof that an arbitrary model weight matrix is low-rank or can be losslessly reconstructed. Follow-up factory work will sweep rank, basis/core sizes, and an explicit INT4 residual correction before testing imported model weights.

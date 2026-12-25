@@ -229,6 +229,57 @@ jobs:
           path: research-results/
           retention-days: 30
 
+
+  queue-scan-spatial-policy:
+    name: Spatial queue/scan selector — ${{ matrix.pattern }} / ${{ matrix.changed_tiles }} tiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        pattern: [clustered, even, random]
+        changed_tiles: [8, 32, 64, 96, 128]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile frontier-aware selector
+        run: c++ -O3 -march=native -std=c++17 -Wall -Wextra experiments/computational_architecture/fp4_queue_scan_spatial_controller_4d.cpp -o queue_scan_spatial_policy
+      - name: Select policy and verify full-reference exactness
+        run: |
+          set -euo pipefail
+          mkdir -p research-results
+          ./queue_scan_spatial_policy --tiles 12 --iterations 4 --changed-tiles ${{ matrix.changed_tiles }} --pattern ${{ matrix.pattern }} --small-max 32 --frontier-ratio-max 4.5 --repeats 7 | tee research-results/queue-scan-spatial-policy.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-factory-queue-spatial-policy-${{ matrix.pattern }}-${{ matrix.changed_tiles }}
+          path: research-results/
+          retention-days: 30
+
+  queue-end-to-end-reuse:
+    name: Queue/scan background reuse — ${{ matrix.queries }} queries / ${{ matrix.changed_tiles }} changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        queries: [1, 4]
+        changed_tiles: [8, 32, 96]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile end-to-end accounting candidate
+        run: c++ -O3 -march=native -std=c++17 -Wall -Wextra experiments/computational_architecture/fp4_queue_end_to_end_4d.cpp -o queue_end_to_end
+      - name: Verify and time complete repeated-query paths
+        run: |
+          set -euo pipefail
+          mkdir -p research-results
+          ./queue_end_to_end --tiles 12 --iterations 4 --changed-tiles ${{ matrix.changed_tiles }} --queries ${{ matrix.queries }} --repeats 7 | tee research-results/queue-end-to-end-reuse.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-factory-queue-reuse-${{ matrix.queries }}-${{ matrix.changed_tiles }}
+          path: research-results/
+          retention-days: 30
+
   unequal-dimensional-lattice:
     name: Unequal FP4/GF16 lattice — ${{ matrix.dimension }}D
     runs-on: ubuntu-latest
@@ -368,7 +419,7 @@ jobs:
   aggregate:
     name: Aggregate experiment artifacts and campaign status
     if: always()
-    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, queue-scan-spatial-pattern, unequal-dimensional-lattice, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
+    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, queue-scan-spatial-pattern, queue-scan-spatial-policy, queue-end-to-end-reuse, unequal-dimensional-lattice, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -385,6 +436,8 @@ jobs:
           QUEUE_DENSITY_RESULT: ${{ needs.queue-delta-density.result }}
           QUEUE_SCAN_RESULT: ${{ needs.queue-scan-controller.result }}
           QUEUE_SPATIAL_RESULT: ${{ needs.queue-scan-spatial-pattern.result }}
+          QUEUE_POLICY_RESULT: ${{ needs.queue-scan-spatial-policy.result }}
+          QUEUE_REUSE_RESULT: ${{ needs.queue-end-to-end-reuse.result }}
           UNEQUAL_DIM_RESULT: ${{ needs.unequal-dimensional-lattice.result }}
           ADAPTIVE_RESULT: ${{ needs.adaptive-controller.result }}
           WINDOWS_RESULT: ${{ needs.windows-msvc-portability.result }}
@@ -400,6 +453,8 @@ jobs:
             "queue_delta_density": os.environ["QUEUE_DENSITY_RESULT"],
             "queue_scan_controller": os.environ["QUEUE_SCAN_RESULT"],
             "queue_scan_spatial_patterns": os.environ["QUEUE_SPATIAL_RESULT"],
+            "queue_scan_spatial_policy": os.environ["QUEUE_POLICY_RESULT"],
+            "queue_end_to_end_reuse": os.environ["QUEUE_REUSE_RESULT"],
             "unequal_dimensional_lattice": os.environ["UNEQUAL_DIM_RESULT"],
             "adaptive_controller": os.environ["ADAPTIVE_RESULT"],
             "windows_msvc": os.environ["WINDOWS_RESULT"],

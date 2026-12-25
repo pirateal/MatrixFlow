@@ -71,6 +71,7 @@ static double median_spatial(std::vector<double> v) {
     return v[v.size()/2];
 }
 
+#ifndef MATRIXFLOW_PASS36_LIBRARY_ONLY
 int main(int argc,char**argv) {
     int side=12,iterations=4,changed_tiles=32,repeats=7;
     std::string pattern="clustered";
@@ -175,3 +176,5 @@ int main(int argc,char**argv) {
       <<",\"background_precomputed_for_incremental_timing\":true"
       <<",\"exact_match\":true,\"checksum\":"<<checksum<<"}\n";
 }
+
+#endif // MATRIXFLOW_PASS36_LIBRARY_ONLY

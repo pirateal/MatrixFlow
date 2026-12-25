@@ -23,15 +23,18 @@ This is the factory's execution queue. Items are ordered by dependency and value
 | F-005 | P0 | Adaptive queue-vs-scan selector threshold sweep | First sweep completed; exact, policy still experimental | Run 51718303918: 25 density/cutoff combinations, both engines and selected output match full reference |
 | F-006 | P1 | Quantify controller regret against the faster measured engine; select a conservative threshold with a deadband | Static cutoff matrix complete; production policy pending | Queue cutoff 96 is competitive on regular source pattern; spatial results show count-only cutoff is insufficient; next test uses measured frontier coverage |
 | F-007 | P1 | Add spatial distributions (clustered, evenly spaced, random) to queue/scan comparison | First campaign complete: 15/15 exact | Run 51718303918; clustered queues win at all tested densities, while even/random cross toward scan near 96–128 |
-| F-008 | P1 | Compare full recompute, scan-delta, queue-delta, and adaptive policy with background/setup accounting | Extended in spatial campaign; first results pending | Background build and queue-index setup reported separately; delta-only and end-to-end estimates retained |
-| F-009 | P1 | Explore unequal outer lattice dimensions and local tile shapes; include linear/nonlinear interaction variants | First campaign complete: 8/8 variants exact | Run 51718303918; linear and nonlinear-cross-gate modes for unequal 2D–5D outer lattices |
+| F-008 | P1 | Compare full recompute, scan-delta, queue-delta, and adaptive policy with background/setup accounting | Single-query costs measured; repeated-query reuse lane added | Pass36 showed one-shot background+delta is not faster than full; Pass38 charges background and queue setup across 1/4-query batches |
+| F-009 | P1 | Explore unequal outer lattice dimensions and local tile shapes; include linear/nonlinear interaction variants | First structured GF(16) family complete | Run 51718303918; eight linear/nonlinear variants exact over unequal 2D–5D outer lattices; arbitrary dense weights remain unproven |
 | F-010 | P1 | Explore 2D→3D→4D→higher-dimensional tensor layouts and alternative traversal schedules | Extended with 2D–5D GF(16) sweep | 8D/12D/16D/20D structured tensor orders, non-symmetric input/output shapes, exact oracle, and timing records |
 | F-011 | P1 | Extend FP4/FP8 and GF(16) packed arithmetic comparisons | Partial | Scalar oracle, packed implementation, randomized and directed tests |
 | F-012 | P1 | CPU MoE/NPU integration and bounded model/fabric workloads | Automated smoke path | CPU tests and benchmark artifacts; no GPU claims |
 | F-013 | P2 | RTL arbiter/ALU synthesis matrix and architectural completion equivalence | Separate project lane | Yosys/available synthesis reports, area/delay, reference equivalence |
 | F-014 | P2 | Cache, alignment, vectorization, compiler and thread-count sweeps | Partial | GCC/MSVC records, cache-size working sets, stable repeated gains |
 | F-015 | P2 | CUDA kernels and GPU-vs-CPU comparison | Blocked on GPU runner | Self-hosted NVIDIA runner, correctness first, device metadata |
-| F-016 | P2 | Generate a consolidated report with pass/fail, candidate rankings, missing artifacts and next experiments | Automated baseline | Aggregate report covers every lane and links each artifact |
+| F-016 | P2 | Generate a consolidated report with pass/fail, candidate rankings, missing artifacts and next experiments | Automated baseline | Aggregate report covers every lane and indexes all JSONL artifacts |
+| F-017 | P1 | Select queue or scan using measured geometric frontier plus dirty count | New research policy lane | 15 pattern-density cases, exact output, frontier-decision cost and regret recorded |
+| F-018 | P1 | Measure background reuse across repeated input changes | New end-to-end batch lane | One- and four-query batches compared against repeated full recomputation, including background and queue setup |
+| F-019 | P1 | Sweep structured basis rank and add INT4 residual correction | Planned | Dense-vs-factorized exactness or bounded-error records, residual storage, reconstruction error and apply cost |
 
 ## Current factory wave
 
@@ -53,3 +56,12 @@ The first expanded wave (run 51718303918) completed 69/69 jobs. All 15 queue/sca
 ## Next-wave selection
 
 After the first spatial/dimensional expansion, the factory should prioritise frontier-aware queue/scan selection, repeated-update amortisation of shared backgrounds, higher-rank/multi-core nonlinear interactions, then FP4/FP8 packed arithmetic. RTL synthesis remains a separate toolchain lane; CUDA remains blocked on a self-hosted NVIDIA runner.
+
+
+## Current policy and next batch
+
+The first Pass39 policy is deliberately simple: use queue for at most 32 changed tiles, or when the unique one-hop frontier occupies no more than 4.5 tiles per source; otherwise use scan. The factor 4.5 is a hypothesis informed by the current 12^4 spatial sample, not a calibrated universal threshold. The policy lane reruns all 15 pattern-density points and records exactness and decision overhead. F-017 stays open until repeat runs and additional lattice sizes confirm low regret.
+
+Pass38 varies 1 versus 4 queries against 8, 32 and 96 changed tiles per query. This isolates the key amortisation question: whether a shared baseline trajectory pays off only when multiple inputs reuse it. It includes setup costs and verifies every output against a full recomputation oracle.
+
+After these two lanes, the factory moves to rank sweeps and residual correction for structured GF(16) tensors, then imported-weight decomposition. Production defaults stay unchanged until the evidence is repeated on the i5-10400 target and the GPU path can be separately validated.
