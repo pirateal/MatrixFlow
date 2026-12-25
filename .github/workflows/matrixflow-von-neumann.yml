@@ -461,6 +461,14 @@ jobs:
               vvp /tmp/mf_vn_controller_fused_${fetch_layout}_${arbiter_layout}_tb
             done
           done
+      - name: Verify fused AUTO layout with real shared-memory traffic and stalls
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu_bus_controller_fetch_fusion -o /tmp/mf_vn_controller_auto_fusion_tb \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+            von_neumann/rtl/tb_von_neumann_cpu_bus_controller_auto_fusion.v
+          vvp /tmp/mf_vn_controller_auto_fusion_tb
       - name: Compare fused-fetch CPU against baseline single-port CPU
         run: |
           iverilog -g2012 -Wall -s tb_von_neumann_cpu16_fetch_fusion -o /tmp/mf_vn_cpu16_fusion_tb \
