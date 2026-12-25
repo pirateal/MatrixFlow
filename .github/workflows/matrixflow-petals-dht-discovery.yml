@@ -33,7 +33,7 @@ jobs:
           echo numpy==1.26.4 > /tmp/petals-constraints.txt
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
-      - name: Join public Petals DHT and inspect BLOOM-560M blocks
+      - name: Join public Petals DHT and inspect BLOOM-560M block namespaces
         timeout-minutes: 6
         run: |
           set -euo pipefail
@@ -84,12 +84,6 @@ jobs:
               print("P2P_CONNECTED_PEER_COUNT=" + str(len(network["p2p_peers"])), flush=True)
               print("DHT_ROUTING_PEER_COUNT=" + str(network["routing_table_peer_count"]), flush=True)
 
-              try:
-                  visible = dht.get_visible_maddrs(latest=True)
-                  print("DHT_VISIBLE_MULTIADDRS=" + json.dumps([str(x) for x in visible]), flush=True)
-              except Exception as exc:
-                  print("DHT_VISIBLE_MULTIADDRS_ERROR=" + repr(exc), flush=True)
-
               model_index = dht.get("_petals.models", latest=True)
               index_payload = unwrap(model_index) if model_index is not None else None
               if hasattr(index_payload, "items"):
@@ -99,37 +93,55 @@ jobs:
               print("PETALS_MODEL_INDEX_PREFIXES=" + json.dumps(sorted(index_entries.keys())), flush=True)
               print("PETALS_MODEL_INDEX_COUNT=" + str(len(index_entries)), flush=True)
 
-              # Inspect the exact Petals block UID records for the previously selected model.
               model_name = "bigscience/bloom-560m"
               config = AutoDistributedConfig.from_pretrained(model_name)
-              dht_prefix = config.dht_prefix
+              config_prefix = str(config.dht_prefix)
               num_blocks = int(config.num_hidden_layers)
-              block_uids = [f"{dht_prefix}.{i}" for i in range(num_blocks)]
+              # The MatrixFlow public-launch workflow explicitly overrides the
+              # upstream model-specific config prefix with "petals". Scan both
+              # namespaces so neither layout can be accidentally missed.
+              prefixes = list(dict.fromkeys([config_prefix, "petals"]))
               print("TARGET_MODEL=" + model_name, flush=True)
-              print("TARGET_DHT_PREFIX=" + str(dht_prefix), flush=True)
+              print("TARGET_CONFIG_DHT_PREFIX=" + config_prefix, flush=True)
               print("TARGET_BLOCK_COUNT=" + str(num_blocks), flush=True)
-              module_infos = get_remote_module_infos(dht, block_uids, latest=True)
+              print("TARGET_PREFIXES_SCANNED=" + json.dumps(prefixes), flush=True)
 
-              block_results = []
-              online_blocks = []
-              for module in module_infos:
-                  servers = []
-                  for peer_id, server in module.servers.items():
-                      entry = {
-                          "peer_id": peer_id.to_base58(),
-                          "state": server.state.name,
-                          "throughput": server.throughput,
-                          "public_name": server.public_name,
-                          "using_relay": server.using_relay,
-                      }
-                      servers.append(entry)
-                      if server.state == ServerState.ONLINE:
-                          online_blocks.append(module.uid)
-                  block_results.append({"uid": module.uid, "servers": servers})
+              all_results = {}
+              for prefix in prefixes:
+                  block_uids = [f"{prefix}.{i}" for i in range(num_blocks)]
+                  module_infos = get_remote_module_infos(dht, block_uids, latest=True)
+                  block_results = []
+                  online_blocks = []
+                  for module in module_infos:
+                      servers = []
+                      for peer_id, server in module.servers.items():
+                          servers.append({
+                              "peer_id": peer_id.to_base58(),
+                              "state": server.state.name,
+                              "throughput": server.throughput,
+                              "public_name": server.public_name,
+                              "using_relay": server.using_relay,
+                          })
+                          if server.state == ServerState.ONLINE:
+                              online_blocks.append(module.uid)
+                      block_results.append({"uid": module.uid, "servers": servers})
+                  all_results[prefix] = {
+                      "blocks": block_results,
+                      "blocks_with_servers": sum(bool(x["servers"]) for x in block_results),
+                      "online_block_records": len(set(online_blocks)),
+                  }
+                  print("BLOOM560M_PREFIX_RESULT=" + json.dumps({
+                      "prefix": prefix,
+                      **all_results[prefix]
+                  }, default=str), flush=True)
 
-              print("BLOOM560M_BLOCK_RESULTS=" + json.dumps(block_results, default=str), flush=True)
-              print("BLOOM560M_BLOCKS_WITH_SERVERS=" + str(sum(bool(x["servers"]) for x in block_results)), flush=True)
-              print("BLOOM560M_ONLINE_BLOCK_RECORDS=" + str(len(set(online_blocks))), flush=True)
+              print("BLOOM560M_TOTAL_PREFIXES_WITH_SERVERS=" + str(sum(
+                  v["blocks_with_servers"] for v in all_results.values()
+              )), flush=True)
+              print("BLOOM560M_TOTAL_ONLINE_BLOCK_RECORDS=" + str(sum(
+                  v["online_block_records"] for v in all_results.values()
+              )), flush=True)
+
               if not network["routing_table_peer_count"]:
                   print("MATRIXFLOW_PETALS_DHT_ROUTING=EMPTY", flush=True)
                   raise SystemExit(3)
