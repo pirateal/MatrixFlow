@@ -27,6 +27,7 @@ Examples:
     GRID_W=2, GRID_H=2: 4 fine cells + parent = 5 nodes
     GRID_W=3, GRID_H=2: 6 fine cells + parent = 7 nodes
     GRID_W=1, GRID_H=4: 4 fine cells + parent = 5 nodes
+    GRID_W=4, GRID_H=3: 12 fine cells + parent = 13 nodes
 
 The rectangular geometry is intentional: the topology does not require
 symmetric or cubic dimensions.
@@ -69,8 +70,9 @@ Run exact RTL/Python differential validation:
 
     python experiments/von_neumann/verify_matrixflow_lattice_mesh.py
 
-The validation builds two geometries (2×2 and 3×2), then tests every valid
-injection node with all 16 four-bit drive values. It checks exact final state
+The validation builds three geometries (2×2, 3×2 and 4×3), then tests every
+valid injection node with all 16 four-bit drive values. That is 400 exact
+differential injections across the three geometries. It checks exact final state
 and exact work-update count against the independent Python scheduler. It also
 checks an invalid node ID and verifies output stability under back-pressure.
 
