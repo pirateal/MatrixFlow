@@ -1,0 +1,250 @@
+name: MatrixFlow Research Factory
+
+on:
+  workflow_dispatch:
+    inputs:
+      benchmark_repeats:
+        description: Timed repeats per benchmark configuration
+        required: true
+        default: "15"
+        type: choice
+        options: ["7", "15", "25"]
+      run_moe_cpu:
+        description: Include CPU-only MoE/NPU validation from mf-npu branch
+        required: true
+        default: true
+        type: boolean
+  push:
+    branches: [mf-computational-architecture]
+    paths:
+      - ".github/workflows/matrixflow-research-factory.yml"
+      - "experiments/computational_architecture/**"
+      - "!experiments/computational_architecture/**/*.md"
+      - "!experiments/computational_architecture/*.md"
+      - "!experiments/computational_architecture/**/*.bat"
+      - "!experiments/computational_architecture/*.bat"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-research-factory-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  core-correctness:
+    name: Core lattice and algebra correctness
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install core dependency
+        run: python -m pip install --upgrade pip numpy
+      - name: Run computational architecture unit suite
+        working-directory: experiments/computational_architecture
+        run: python -m unittest -v
+      - name: Run independent lattice and algebra exactness checks
+        run: |
+          set -euo pipefail
+          python experiments/computational_architecture/test_four_bit_algebras.py
+          python experiments/computational_architecture/test_fp4_weighted_4d_mesh.py
+          python experiments/computational_architecture/test_fp4_weighted_4d_e2e.py
+          python experiments/computational_architecture/test_fp4_weighted_4d_anf_packed_e2e.py
+          python experiments/computational_architecture/test_fp4_weighted_4d_matrix_multiplier.py
+      - name: Upload core test record
+        if: always()
+        run: |
+          mkdir -p research-results
+          printf 'core-correctness exit status recorded by Actions\n' > research-results/core-correctness.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: research-factory-core-correctness
+          path: research-results/
+          retention-days: 30
+
+  fp4-size-sweep:
+    name: FP4 4D residue sweep — side ${{ matrix.side }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        side: [8, 12, 16, 20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify runner CPU
+        run: |
+          lscpu | grep -E 'Model name|CPU\\(s\\)|L[123] cache' | head -n 8
+          c++ --version | head -n 1
+      - name: Compile optimized Pass64 kernel
+        run: c++ -O3 -march=native -std=c++17 -pthread -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_residue_modes.cpp -o pass64
+      - name: Verify both execution paths exactly
+        run: ./pass64 --smoke
+      - name: Benchmark this lattice size
+        env:
+          REPEATS: ${{ inputs.benchmark_repeats || '15' }}
+        run: |
+          set -euo pipefail
+          mkdir -p research-results
+          ./pass64 --tiles ${{ matrix.side }} --iterations 4 --repeats "$REPEATS" | tee research-results/pass64-side-${{ matrix.side }}.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-factory-fp4-side-${{ matrix.side }}
+          path: research-results/
+          retention-days: 30
+
+  adaptive-controller:
+    name: Adaptive sparse/dense controller validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install numerical dependency
+        run: python -m pip install --upgrade pip numpy
+      - name: Run adaptive-controller exactness suites
+        working-directory: experiments/computational_architecture
+        run: |
+          python -m unittest -v test_fp4_adaptive_sparse_dense_4d
+          python -m unittest -v test_fp4_adaptive_hysteresis_4d
+          python -m unittest -v test_fp4_cost_aware_sparse_dense_4d
+          python -m unittest -v test_fp4_robust_cost_controller_4d
+          python -m unittest -v test_fp4_spatial_pattern_controller_4d
+      - name: Upload controller validation record
+        if: always()
+        run: |
+          mkdir -p research-results
+          printf 'adaptive controller validation completed; inspect job logs for test detail\n' > research-results/adaptive-controller.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: research-factory-adaptive-controller
+          path: research-results/
+          retention-days: 30
+
+  windows-msvc-portability:
+    name: Windows MSVC portability and exactness
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify Windows CPU
+        shell: pwsh
+        run: Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,L3CacheSize | Format-List
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile Pass64
+        shell: cmd
+        run: |
+          cl /nologo /O2 /std:c++17 /EHsc experiments\computational_architecture\fp4_weighted_4d_residue_modes.cpp /Fe:pass64.exe
+          if errorlevel 1 exit /b 1
+      - name: Verify exactness
+        shell: cmd
+        run: pass64.exe --smoke
+      - name: Run representative Windows benchmark
+        shell: pwsh
+        env:
+          REPEATS: ${{ inputs.benchmark_repeats || '15' }}
+        run: |
+          New-Item -ItemType Directory -Force research-results | Out-Null
+          .\pass64.exe --tiles 12 --iterations 4 --repeats $env:REPEATS | Tee-Object research-results\pass64-windows.jsonl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-factory-windows-msvc
+          path: research-results/
+          retention-days: 30
+
+  moe-npu-cpu:
+    name: MoE and NPU CPU validation
+    if: ${{ github.event_name == 'push' || inputs.run_moe_cpu }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out NPU research branch
+        uses: actions/checkout@v4
+        with:
+          ref: mf-npu/olmoe-expert-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy safetensors
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Compile-check NPU and lattice modules
+        run: |
+          python -m compileall -q experiments/moe_expert_v1
+      - name: Run representative FP4, lattice and fabric exactness tests
+        working-directory: experiments/moe_expert_v1
+        run: |
+          python -m unittest -v test_fp4_reversible_lattice.py
+          python -m unittest -v test_fp4_gf16_lattice.py
+          python -m unittest -v test_adaptive_lattice.py
+          python -m unittest -v test_interaction_lattice.py
+          python -m unittest -v test_multiscale_feedback_lattice.py
+          python -m unittest -v test_matrixflow_unified_fabric.py
+      - name: Run CPU expert smoke path
+        run: python experiments/moe_expert_v1/run_olmoe_expert.py --smoke --device cpu --iterations 2
+      - name: Run bounded multidimensional fabric benchmark
+        run: |
+          python experiments/moe_expert_v1/benchmark_unified_fabric_schedules.py --shape 2,2,2 --width 8 --levels 2 --tile-in 2 --cell-selector interaction --active-fraction 0.5 --sketch-dim 4 --threshold 0.0005 --max-events 20000 --max-sweeps 500 --threads 1
+
+  aggregate:
+    name: Aggregate experiment artifacts and campaign status
+    if: always()
+    needs: [core-correctness, fp4-size-sweep, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: research-factory-*
+          path: collected
+          merge-multiple: false
+      - name: Build campaign index
+        env:
+          CORE_RESULT: ${{ needs.core-correctness.result }}
+          FP4_RESULT: ${{ needs.fp4-size-sweep.result }}
+          ADAPTIVE_RESULT: ${{ needs.adaptive-controller.result }}
+          WINDOWS_RESULT: ${{ needs.windows-msvc-portability.result }}
+          MOE_RESULT: ${{ needs.moe-npu-cpu.result }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          rows = {
+            "core_correctness": os.environ["CORE_RESULT"],
+            "fp4_size_sweep": os.environ["FP4_RESULT"],
+            "adaptive_controller": os.environ["ADAPTIVE_RESULT"],
+            "windows_msvc": os.environ["WINDOWS_RESULT"],
+            "moe_npu_cpu": os.environ["MOE_RESULT"],
+          }
+          root = Path("collected")
+          records = []
+          for p in root.rglob("*.jsonl"):
+            for line in p.read_text().splitlines():
+              try: records.append(json.loads(line))
+              except json.JSONDecodeError: pass
+          report = ["# MatrixFlow Research Factory", "", "## Job results", ""]
+          report += [f"- **{k}**: {v}" for k, v in rows.items()]
+          report += ["", f"## Benchmark records ({len(records)})", ""]
+          for item in records:
+            report.append(f"- {item.get('variant', item.get('build_variant', 'run'))}: side={item.get('tiles_per_axis', 'n/a')}, time={item.get('kernel_ms', 'n/a')} ms, exact={item.get('exact_match', 'n/a')}")
+          Path("RESEARCH_FACTORY_REPORT.md").write_text("\n".join(report) + "\n")
+          print("\n".join(report))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-research-factory-report
+          path: RESEARCH_FACTORY_REPORT.md
+          retention-days: 90
