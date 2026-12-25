@@ -137,7 +137,7 @@ jobs:
           retention-days: 30
 
   two-worker-libp2p-binary-stream:
-    name: Two-worker libp2p binary stream ( ${{ matrix.role }})
+    name: Two-worker libp2p binary stream (${{ matrix.role }})
     runs-on: ubuntu-latest
     timeout-minutes: 14
     strategy:
@@ -159,7 +159,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "setuptools<81" wheel grpcio-tools
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
-          python -m pip install "numpy==1.26.4" "hivemind==1.1.10.post2"
+          python -m pip install "numpy==1.26.4"
+          python -m pip install --no-build-isolation "hivemind==1.1.10.post2"
           python - <<'PY'
           import numpy, torch, hivemind
           print("NUMPY_VERSION=" + numpy.__version__)
