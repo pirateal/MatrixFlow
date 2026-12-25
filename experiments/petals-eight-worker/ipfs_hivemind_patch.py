@@ -7,6 +7,8 @@ before Hivemind issues DHT PING RPCs, and log each stage for diagnosis.
 """
 from __future__ import annotations
 
+import socket
+
 from hivemind import DHT as _HivemindDHT, P2P
 from hivemind.dht.node import DHTNode
 from hivemind.p2p.p2p_daemon_bindings.datastructures import PeerID
@@ -56,11 +58,26 @@ async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs
         for address in initial_peers:
             multiaddr = Multiaddr(address)
             peer_id = PeerID.from_base58(multiaddr["p2p"])
+            port = int(multiaddr["tcp"])
+            dns_host = multiaddr["dns"] or multiaddr["dns4"] or multiaddr["dns6"]
+            resolved = socket.getaddrinfo(
+                dns_host, port, family=socket.AF_INET, type=socket.SOCK_STREAM
+            )
+            dial_addrs = []
+            for _family, _socktype, _proto, _canonname, sockaddr in resolved:
+                candidate = Multiaddr(
+                    f"/ip4/{sockaddr[0]}/tcp/{port}/p2p/{peer_id.to_base58()}"
+                )
+                if candidate not in dial_addrs:
+                    dial_addrs.append(candidate)
+            if not dial_addrs:
+                raise RuntimeError(f"No IPv4 addresses resolved for Petals bootstrap {dns_host}")
             print(
-                f"MFC_PETALS_BOOTSTRAP_DIAL_START peer={peer_id} address={multiaddr}",
+                f"MFC_PETALS_BOOTSTRAP_DIAL_START peer={peer_id} "
+                f"dns={dns_host} addrs={[str(addr) for addr in dial_addrs]}",
                 flush=True,
             )
-            await p2p._client.connect(peer_id, [multiaddr])
+            await p2p._client.connect(peer_id, dial_addrs)
             peers = await p2p.list_peers()
             peer_ids = [str(peer.peer_id) for peer in peers]
             print("MFC_P2P_CONNECTED_PEERS=" + repr(peer_ids), flush=True)
