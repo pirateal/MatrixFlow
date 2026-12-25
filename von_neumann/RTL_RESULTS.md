@@ -1,13 +1,15 @@
 # RTL verification and generic synthesis results
 
-## Reset-corrected full CPU validation — 2026-12-25
+## Latest complete CPU v1 validation — 2026-12-25
 
-The integrated CPU and reset-abort fix passed [GitHub Actions run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449) on code commit `35778e4a4c6c0f97a129b00dba8edcd494fb5a7b`.
+The integrated CPU, reset-abort and expanded reset/handshake suite passed [GitHub Actions run #51749066293](https://github.com/pirateal/MatrixFlow/actions/runs/51749066293) on source commit `22c218cafd1c897b46bfdc8b95d0eb20a12f5b84`.
 
 - CPU-reference job: passed.
-- RTL/synthesis job: all 51 steps passed.
+- RTL/synthesis job: all 54 steps passed.
 - Python-to-RTL retirement-state differential: 21 configurations passed.
 - Reset-abort test: STORE and CALL stack-push reset-edge cases passed at configured waits 0, 1 and 3.
+- Reset during stalled FETCH, fused PREFETCH, CALL and RET passed at wait=3; stalled STORE and post-fault reset recovery passed.
+- Ready/valid request stability and exactly-once STORE/CALL side effects passed for RF_LAYOUT=0 and RF_LAYOUT=2.
 - Nested CALL/RET and stack underflow/overflow tests passed.
 - Full CPU eight-configuration Nangate45 mapping: all area/timing measurements matched exact repeats; see [FULL_CPU_MAPPING.md](FULL_CPU_MAPPING.md) and the uploaded `full-cpu-mapping-report` artifact.
 

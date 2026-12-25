@@ -2,7 +2,7 @@
 
 **Status snapshot:** 2026-12-25  
 **Development branch:** `mf-von-neumann-architecture`  
-**Latest reset-corrected full Von Neumann CPU/RTL workflow:** [run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449), successful on code commit `35778e4a4c6c0f97a129b00dba8edcd494fb5a7b` (51 RTL/synthesis steps plus the Python reference job).  
+**Latest full Von Neumann CPU/RTL workflow:** [run #51749066293](https://github.com/pirateal/MatrixFlow/actions/runs/51749066293), successful on source commit `22c218cafd1c897b46bfdc8b95d0eb20a12f5b84` (54 RTL/synthesis steps and 11 Python reference steps).  
 **Branch tip at this status snapshot:** `b698c4f2d2395833f24b5846f74631c38a84b108`. The commits after run #438 primarily update research/CI orchestration; a fresh full Von Neumann workflow on the current tip is still required for release sign-off.
 
 This roadmap separates verified implementation from work that remains open. A passing simulation or synthesis report is not evidence of FPGA timing closure, physical power, or clockless operation.
@@ -42,10 +42,10 @@ This roadmap separates verified implementation from work that remains open. A pa
 - [x] Implement illegal extended-opcode trap through `debug_fault`.
 - [x] Verify unified-memory self-modifying code and shared-memory ready/valid waits in the documented RTL configurations.
 - [x] Inhibit shared-memory writes on CPU reset and verify reset aborts otherwise-ready STORE/CALL transactions at memory waits 0, 1 and 3.
-- [ ] Verify reset during stalled FETCH, fused PREFETCH, CALL and RET transactions at wait=3; new dedicated tests are included in the next exact-head run.
+- [x] Verify reset during stalled FETCH, fused PREFETCH, CALL and RET transactions at wait=3; all four dedicated tests passed in run #51749066293.
 - [x] Compare conventional and MatrixFlow register-file layouts and baseline/fused-fetch configurations for the tested programs.
 - [ ] Add a separate independent 16-bit architectural software model and use it as a second oracle (not just multiple RTL configurations).
-- [ ] Complete the independent reset/fault/ready-valid audit beyond the accepted-edge STORE/CALL reset-abort test, including reset during back-pressure, reset after a latched fault, request-payload stability and exactly-once side effects.
+- [x] Complete directed RTL reset/fault/ready-valid coverage: accepted-edge STORE/CALL abort, stalled STORE/FETCH/PREFETCH/CALL/RET reset, sticky-fault recovery, request stability and exactly-once side effects. The separate architecture review still remains open.
 - [ ] Freeze and review the full v1 ISA and document all reserved encodings and architectural side effects.
 - [ ] Interrupts, privilege modes, memory-mapped I/O, byte enables, caches and a general exception model remain out of current v1 scope.
 

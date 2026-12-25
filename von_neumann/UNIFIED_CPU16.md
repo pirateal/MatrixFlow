@@ -72,7 +72,7 @@ LOAD, STORE, LOADR, STORER, CALL and RET hold the data request and its address/p
 
 Reset is synchronous. On a reset edge, the controller returns to FETCH at PC=0; the execution unit clears registers, Z/fault state, stack pointer and stack depth; and the wait-state counter is cleared. Unified memory contents are preserved.
 
-A request that is in flight when reset is asserted is aborted. In particular, the shared-memory write commit is inhibited on any edge where reset is high, so a STORE or CALL stack push cannot modify memory while the CPU architectural state is being reset. Regression coverage asserts reset on the exact edge that an otherwise-ready STORE or CALL would be accepted.
+A request that is in flight when reset is asserted is aborted. In particular, the shared-memory write commit is inhibited on any edge where reset is high, so a STORE or CALL stack push cannot modify memory while the CPU architectural state is being reset. Regression coverage also asserts reset during stalled FETCH, fused PREFETCH, CALL and RET traffic, while checking memory preservation, request withdrawal, stack reset and successful restart.
 
 ## Bounded memory-backed CALL/RET stack
 
@@ -93,9 +93,9 @@ Data-memory and stack operations still serialize with instruction fetch: fetch f
 
 ## Verification evidence
 
-The latest complete CPU/RTL and mapping run for the reset-corrected implementation is [GitHub Actions run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449), on commit 35778e4a4c6c0f97a129b00dba8edcd494fb5a7b. Both the CPU-reference and RTL-simulation jobs passed; the RTL job completed all 51 steps.
+The latest full CPU/RTL audit is [GitHub Actions run #51749066293](https://github.com/pirateal/MatrixFlow/actions/runs/51749066293), on commit `22c218cafd1c897b46bfdc8b95d0eb20a12f5b84`. Both jobs passed: 11 Python reference steps and all 54 RTL/synthesis steps.
 
-Coverage includes the independent CPU16 Python reference, Python-to-RTL retirement-state comparison, STORE/CALL reset-abort tests at memory waits 0/1/3, nested CALL/RET, stack underflow/overflow, direct/indirect memory, self-modifying code, fetch-fusion back-pressure, ALU layouts, carry networks, register-file layouts and Nangate45 mapping sweeps. The Python-to-RTL differential checks PC, HALT, all registers, Z, stack pointer, fault outputs and all 256 memory words after each architectural instruction in 21 configurations.
+Coverage includes the independent CPU16 Python reference, Python-to-RTL retirement-state comparison, STORE/CALL reset-abort tests at memory waits 0/1/3, reset during stalled STORE, fault clearing/recovery, stalled FETCH/PREFETCH/CALL/RET reset, stable data-request payloads and exactly-once transaction effects, nested CALL/RET, stack underflow/overflow, direct/indirect memory, self-modifying code, fetch-fusion back-pressure, ALU layouts, carry networks, register-file layouts and Nangate45 mapping sweeps. The Python-to-RTL differential checks PC, HALT, all registers, Z, stack pointer, fault outputs and all 256 memory words after each architectural instruction in 21 configurations.
 
 The run uploads full-CPU and controller mapping reports. Full-CPU mapping results are documented in [FULL_CPU_MAPPING.md](FULL_CPU_MAPPING.md).
 
