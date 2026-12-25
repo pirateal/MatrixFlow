@@ -316,3 +316,18 @@ Workflow [run 51800922886](https://github.com/pirateal/MatrixFlow/actions/runs/5
 - Explicitly dial the advertised circuit address and transfer a 256 KiB binary payload with SHA-256 verification.
 
 This is deliberately a network-only test, without loading BLOOM weights. If public IPFS relay discovery also yields no circuit address, the next practical route is to use the MatrixFlow reverse-tunnel gateway as the activation transport rather than relying on direct inbound libp2p connectivity from GitHub-hosted runners.
+
+
+### Public IPFS relay discovery breakthrough
+
+The first public-IPFS relay attempt in [run 51801080438](https://github.com/pirateal/MatrixFlow/actions/runs/51801080438) successfully discovered relay routes, which the Petals-only and forced-private attempts did not.
+
+Worker A published multiple full circuit addresses, including a TCP relay path of the form:
+
+`/ip4/91.99.197.175/tcp/4001/p2p/<relay-peer>/p2p-circuit/p2p/<worker-a-peer>`
+
+Worker B explicitly dialed the advertised relay route. Its connected-peer list then included Worker A through that relay. This is positive evidence that public IPFS AutoRelay solves the missing peer reachability/address-discovery problem for these GitHub runners.
+
+The first 256 KiB raw binary echo opened the peer stream but the response was reset before the client received the echo digest (`ConnectionResetError: [Errno 104] Connection reset by peer`). That is now a data-handler/stream-framing issue, not a DHT or NAT discovery failure.
+
+The follow-up workflow [run 51801542450](https://github.com/pirateal/MatrixFlow/actions/runs/51801542450) retains the same IPFS relay route discovery and peer dial, but changes the payload test to a simpler unary protobuf request/response with a `BytesValue` carrying the 256 KiB payload and returning its SHA-256 digest. This isolates request/response transport from the raw-stream framing. The target remains an exact checksum match, not merely a successful peer connection.
