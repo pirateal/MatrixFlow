@@ -168,6 +168,69 @@ def run_size(size: int, rng: random.Random) -> dict:
     }
 
 
+
+def run_hierarchy_stress(pattern_count: int, anchor_mode: str, rng: random.Random) -> dict:
+    """Compare indexed and scan lookup under balanced/skewed anchors and misses."""
+    indexed = MultidimensionalKnowledgeFabric()
+    linear = MultidimensionalKnowledgeFabric(use_hierarchy_index=False)
+    domain = 16
+    for i in range(pattern_count):
+        if anchor_mode == "balanced":
+            anchor_axis = i % 6
+        elif anchor_mode == "skewed":
+            anchor_axis = 0 if i % 10 else (i // 10) % 6
+        else:
+            raise ValueError("unknown anchor mode")
+        anchor_value = (i // 6) % domain
+        pattern = [None] * 6
+        pattern[anchor_axis] = anchor_value
+        # Add a second constraint to create overlapping and selective patterns.
+        second_axis = (anchor_axis + 1 + (i % 4)) % 6
+        pattern[second_axis] = (i * 7) % domain
+        payload = ("pattern-family", anchor_axis, anchor_value, pattern[second_axis])
+        indexed.add_hierarchical_answer(pattern, CONTEXT, payload)
+        linear.add_hierarchical_answer(pattern, CONTEXT, payload)
+
+    queries = []
+    for i in range(QUERY_COUNT):
+        coord = tuple(rng.randrange(domain) for _ in range(6))
+        # Half the requests use a context with no stored patterns: explicit misses.
+        context = CONTEXT if i % 2 == 0 else "absent-context"
+        queries.append((coord, context))
+
+    def invoke(fabric, item):
+        coord, context = item
+        result = fabric.lookup(coord, context)
+        return result.hit, result.mode, result.payload
+
+    # Differential correctness gate across every query before timing.
+    for item in queries:
+        assert invoke(indexed, item) == invoke(linear, item)
+
+    def indexed_call(item):
+        return invoke(indexed, item)
+
+    def linear_call(item):
+        return invoke(linear, item)
+
+    indexed_timing = timed_ns(indexed_call, queries)
+    linear_timing = timed_ns(linear_call, queries)
+    hit_count = sum(invoke(indexed, item)[0] for item in queries)
+    return {
+        "pattern_count": pattern_count,
+        "anchor_distribution": anchor_mode,
+        "query_count": len(queries),
+        "hit_rate": hit_count / len(queries),
+        "correctness": "PASS",
+        "linear_scan": linear_timing,
+        "indexed": indexed_timing,
+        "observed_reduction": round(
+            linear_timing["median_ns_per_request"] /
+            max(1, indexed_timing["median_ns_per_request"]), 2
+        ),
+    }
+
+
 def main() -> None:
     rng = random.Random(SEED)
     report = {
@@ -179,9 +242,15 @@ def main() -> None:
             "CPU runner timing is noisy and not a hardware speedup claim",
             "pickle sizes are serialized-size estimates, not RAM, cache, SRAM, or silicon area",
             "the calculation baseline is a deliberately small six-axis integer function",
+            "hierarchy stress compares indexed and linear lookup on identical mixed-hit/miss requests",
             "composition and routing return reusable component tuples, not the scalar calculation result",
         ],
         "results": [run_size(size, rng) for size in SIZES],
+        "hierarchy_stress": [
+            run_hierarchy_stress(size, mode, rng)
+            for size in (256, 1024, 4096)
+            for mode in ("balanced", "skewed")
+        ],
     }
     print(json.dumps(report, indent=2, sort_keys=True))
 
