@@ -55,3 +55,68 @@ python3 experiments/nat_traversal/tunnel_client.py \
   --token "<random-long-token>" \
   --worker "cpu-1"
 ```
+
+
+## Verified GitHub Actions result — 2026-12-25
+
+The final reverse-tunnel test passed in GitHub Actions run
+[#51791705267](https://github.com/pirateal/MatrixFlow/actions/runs/51791705267).
+
+All four jobs completed successfully:
+
+- `rendezvous`: created the temporary coordination issue.
+- `gateway`: started the loopback HTTP service and Cloudflare Quick Tunnel, published the temporary endpoint, then stopped both processes.
+- `peer`: discovered the endpoint and completed the authenticated request/response test.
+- `cleanup`: deleted the temporary rendezvous comments and closed the issue.
+
+The peer's recorded checks were:
+
+| Check | Result |
+|---|---:|
+| Gateway discovery | PASS |
+| External IPv4 HTTPS health check | PASS |
+| HTTP response | 200 |
+| Request size | 126 bytes |
+| Response size | 221 bytes |
+| Matching nonce returned | PASS |
+| Request and reply through tunnel | PASS |
+| IP family used by peer client | IPv4 |
+| Temporary gateway processes stopped | PASS |
+| Rendezvous comments removed | PASS |
+
+The matching nonce is important: it shows that the request reached the service running on Worker A and that Worker A's reply returned to Worker B. This was an application-level, bidirectional round trip, not merely a successful DNS lookup or a TCP connection attempt.
+
+### Direct-IP comparison
+
+The corrected direct-IP probe is run
+[#51790782696](https://github.com/pirateal/MatrixFlow/actions/runs/51790782696).
+Worker A's local listener passed its local health check and reported public egress IP
+`20.65.227.161`. Worker B attempted to connect directly to that IP on port
+`8765`; the connection timed out after approximately 5 seconds
+(`curl` exit code 28).
+
+This comparison demonstrates why the tunnel is useful: the public egress IP is not automatically a routable inbound address for the runner, while an outbound-established tunnel can carry inbound application requests back to a loopback service.
+
+### What is and is not proven
+
+**Proven:**
+
+- Two separate GitHub-hosted workers can exchange a request and reply through one temporary public HTTPS endpoint.
+- The service can stay bound to loopback; no inbound port was opened on the worker.
+- The tunnel connector's outbound connection provides the return path.
+- A one-run token, bounded request size, and cleanup can be used in this proof of concept.
+
+**Not yet proven:**
+
+- All eight workers simultaneously connected through one gateway.
+- Direct peer-to-peer TCP/UDP hole punching.
+- Changes to the hosted runner's cloud NAT table, firewall, security group, or routing.
+- Kubernetes deployment, persistent cluster operation, throughput, or distributed-compute speedup.
+- A permanent public IP or hostname. A Quick Tunnel hostname is temporary.
+
+Earlier, the eight-worker ring experiment
+[#51790169228](https://github.com/pirateal/MatrixFlow/actions/runs/51790169228)
+passed message exchange among eight independent runner environments using a GitHub API mailbox. That is separate evidence from this two-worker tunnel test; it should not be described as an eight-worker NAT-tunnel test.
+
+See [REMOTE_COMPUTE_ARCHITECTURE.md](REMOTE_COMPUTE_ARCHITECTURE.md)
+for the proposed persistent gateway and worker protocol.
