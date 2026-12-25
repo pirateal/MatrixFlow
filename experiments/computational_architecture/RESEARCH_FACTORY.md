@@ -2,7 +2,7 @@
 
 The Research Factory is the parallel campaign entry point for CPU-first MatrixFlow development.
 
-Workflow: [MatrixFlow Research Factory](../../actions/workflows/matrixflow-research-factory.yml)  
+Workflow: [MatrixFlow Research Factory](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-research-factory.yml)  
 Workflow file: `.github/workflows/matrixflow-research-factory.yml`
 
 ## Why this exists
