@@ -230,7 +230,32 @@ jobs:
             wait_cycles: 2
           - case: shared-memory-arbiter
             tb: tb_von_neumann_memory_arbiter
-            arbiter_only: true
+            kind: arbiter
+          - case: register-file-layouts
+            tb: tb_von_neumann_cpu16_register_file
+            kind: register-file
+          - case: shared-memory-integrity
+            tb: tb_von_neumann_shared_memory256x16
+            kind: shared-memory
+          - case: bus-controller-waits
+            tb: tb_von_neumann_cpu_bus_controller
+            kind: bus-controller
+          - case: self-modifying-code-wait-0
+            tb: tb_von_neumann_cpu16_self_modifying_code
+            kind: cpu
+            wait_cycles: 0
+          - case: self-modifying-code-wait-2
+            tb: tb_von_neumann_cpu16_self_modifying_code
+            kind: cpu
+            wait_cycles: 2
+          - case: stack-boundaries-wait-0
+            tb: tb_von_neumann_cpu16_stack_bounds
+            kind: cpu
+            wait_cycles: 0
+          - case: stack-boundaries-wait-2
+            tb: tb_von_neumann_cpu16_stack_bounds
+            kind: cpu
+            wait_cycles: 2
     steps:
       - uses: actions/checkout@v4
       - name: Install Icarus Verilog
@@ -241,30 +266,45 @@ jobs:
         env:
           TB: ${{ matrix.tb }}
           WAIT_CYCLES: ${{ matrix.wait_cycles || 0 }}
-          ARBITER_ONLY: ${{ matrix.arbiter_only || false }}
+          TEST_KIND: ${{ matrix.kind || 'cpu' }}
         run: |
           set -euo pipefail
-          if [ "$ARBITER_ONLY" = "true" ]; then
-            sources=(
-              von_neumann/rtl/von_neumann_shared_memory256x16.v
-              von_neumann/rtl/von_neumann_memory_arbiter.v
-            )
-          else
-            sources=(
-              von_neumann/rtl/von_neumann_shared_memory256x16.v
-              von_neumann/rtl/von_neumann_memory_arbiter.v
-              von_neumann/rtl/von_neumann_cpu_bus_controller.v
-              von_neumann/rtl/von_neumann_cpu16_register_file.v
-              von_neumann/rtl/cla4_cell.v
-              von_neumann/rtl/brent_kung_prefix_adder.v
-              von_neumann/rtl/von_neumann_cpu16_alu.v
-              von_neumann/rtl/von_neumann_cpu16_execution_unit.v
-              von_neumann/rtl/von_neumann_cpu16.v
-            )
-          fi
+          case "$TEST_KIND" in
+            register-file)
+              sources=(von_neumann/rtl/von_neumann_cpu16_register_file.v)
+              ;;
+            shared-memory)
+              sources=(von_neumann/rtl/von_neumann_shared_memory256x16.v)
+              ;;
+            arbiter)
+              sources=(
+                von_neumann/rtl/von_neumann_shared_memory256x16.v
+                von_neumann/rtl/von_neumann_memory_arbiter.v
+              )
+              ;;
+            bus-controller)
+              sources=(
+                von_neumann/rtl/von_neumann_shared_memory256x16.v
+                von_neumann/rtl/von_neumann_cpu_bus_controller.v
+              )
+              ;;
+            *)
+              sources=(
+                von_neumann/rtl/von_neumann_shared_memory256x16.v
+                von_neumann/rtl/von_neumann_memory_arbiter.v
+                von_neumann/rtl/von_neumann_cpu_bus_controller.v
+                von_neumann/rtl/von_neumann_cpu16_register_file.v
+                von_neumann/rtl/cla4_cell.v
+                von_neumann/rtl/brent_kung_prefix_adder.v
+                von_neumann/rtl/von_neumann_cpu16_alu.v
+                von_neumann/rtl/von_neumann_cpu16_execution_unit.v
+                von_neumann/rtl/von_neumann_cpu16.v
+              )
+              ;;
+          esac
           parameter_args=()
           case "$TB" in
-            tb_von_neumann_cpu16_call_return|tb_von_neumann_cpu16_indirect_memory)
+            tb_von_neumann_cpu16_call_return|tb_von_neumann_cpu16_indirect_memory|tb_von_neumann_cpu16_self_modifying_code|tb_von_neumann_cpu16_stack_bounds)
               parameter_args+=("-P$TB.MEMORY_WAIT_CYCLES=$WAIT_CYCLES")
               ;;
           esac
