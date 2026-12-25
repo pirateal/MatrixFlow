@@ -1,0 +1,69 @@
+name: MatrixFlow Petals Server Installer Validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-petals-server-installer.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-installer-and-cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Checkout Petals server installer
+        uses: actions/checkout@v4
+        with:
+          repository: pirateal/petals_server_installer
+          path: petals-server-installer
+
+      - name: Check runner resources
+        run: |
+          echo "CPU_THREADS=$(nproc)"
+          free -h
+          df -h .
+
+      - name: Validate installer shell scripts without executing system changes
+        run: |
+          bash -n petals-server-installer/scripts/install_script.sh
+          bash -n petals-server-installer/scripts/petals_server.sh
+          echo "INSTALLER_SHELL_SYNTAX=PASS"
+
+      - name: Compile GUI source without launching GUI or model
+        run: |
+          python -m py_compile petals-server-installer/main_ui/petals_server.py
+          echo "PETALS_SERVER_GUI_SOURCE_COMPILE=PASS"
+
+      - name: Install headless Petals runtime
+        env:
+          PIP_DISABLE_PIP_VERSION_CHECK: "1"
+          PIP_NO_CACHE_DIR: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --no-build-isolation petals pyyaml psutil
+
+      - name: Verify Petals server CLI entry point
+        env:
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
+        run: |
+          python -m petals.cli.run_server --help
+          python - <<'PY'
+          import torch
+          import petals
+          print("TORCH_VERSION=" + torch.__version__)
+          print("PETALS_VERSION=" + getattr(petals, "__version__", "imported"))
+          print("PETALS_SERVER_CLI_IMPORT=PASS")
+          print("MODEL_WEIGHTS_LOADED=NO")
+          PY
