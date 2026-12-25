@@ -53,6 +53,22 @@ class SpatialFrontierControllerTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(run.stdout)["selected"], "queue")
 
+    def test_frontier_ratio_distinguishes_clustered_from_dispersed_high_density(self):
+        expected = {"clustered": "queue", "random": "scan"}
+        for pattern, selected in expected.items():
+            with self.subTest(pattern=pattern):
+                run = subprocess.run(
+                    [str(self.exe), "--tiles", "12", "--iterations", "2",
+                     "--changed-tiles", "64", "--pattern", pattern,
+                     "--small-max", "32", "--frontier-ratio-max", "4.5",
+                     "--repeats", "1"],
+                    check=True, capture_output=True, text=True,
+                )
+                result = json.loads(run.stdout)
+                self.assertTrue(result["exact_match"])
+                self.assertEqual(result["selected"], selected)
+                self.assertGreater(result["frontier_per_source"], 4.5 if selected == "scan" else 1.0)
+
     def test_unknown_pattern_is_rejected(self):
         run = subprocess.run(
             [str(self.exe), "--tiles", "4", "--iterations", "2",
