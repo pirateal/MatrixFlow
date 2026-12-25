@@ -196,11 +196,11 @@ jobs:
           echo "CPU_THREADS=$(nproc)"
           free -h
           set +e
-          timeout --foreground --signal=TERM --kill-after=8s 480s python -u -m petals.cli.run_server             --device cpu             --torch_dtype float32             --block_indices "${{ matrix.worker.blocks }}"             --num_handlers 1             --sender_threads 1             --max_batch_size 8             --inference_max_length 128             --max_disk_space 4GB             --update_period 5             --expiration 60             --balance_quality 0             bigscience/bloom-560m > "bloom-worker.log" 2>&1
-          status=$?
+          timeout --foreground --signal=TERM --kill-after=8s 480s python -u -m petals.cli.run_server bigscience/bloom-560m             --initial_peers             /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY             /dns/bootstrap2.petals.dev/tcp/31338/p2p/QmQGTqmM7NKjV6ggU1ZCap8zWiyKR89RViDXiqehSiCpY5             --throughput 1.0             --device cpu             --torch_dtype float32             --block_indices "${{ matrix.worker.blocks }}"             --num_handlers 1             --sender_threads 1             --max_batch_size 2             --inference_max_length 64             --max_disk_space 4GB             --update_period 5             --expiration 60             --balance_quality 0 2>&1 | tee bloom-worker.log
+          status=${PIPESTATUS[0]}
           set -e
-          cat bloom-worker.log
           echo "SERVER_EXIT=$status"
+          echo "DIAGNOSTIC: explicit public bootstrap peers; fixed throughput avoids startup auto-benchmark; live log streamed to Actions."
           if grep -Eqi "ready|online|announced that blocks|module container" bloom-worker.log; then
             echo "BLOOM_WORKER_STARTUP=OBSERVED"
           else
