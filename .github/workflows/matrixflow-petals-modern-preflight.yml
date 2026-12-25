@@ -31,6 +31,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "setuptools==79.0.1" wheel
           python -c "import pkg_resources; print('PKG_RESOURCES=AVAILABLE')"
+          # Hivemind builds generated protobuf modules from .proto sources.
+          python -m pip install grpcio-tools
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
           echo "numpy==1.26.4" > /tmp/matrixflow-constraints.txt
           # Hivemind's pinned setup.py imports pkg_resources, so disable PEP 517
