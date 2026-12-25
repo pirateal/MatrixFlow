@@ -51,6 +51,7 @@ Each runner has its own memory limit, filesystem/cache, network connection, NAT/
 - Do not start an eight-runner model download yet.
 
 ### Phase 2 — Two-runner private swarm
+- Start a lightweight DHT bootstrap node (Petals includes a run_dht.py helper specifically for CPU bootstrap machines).
 - Start a private DHT/swarm.
 - Start one worker and capture its advertised multiaddress.
 - Start a second worker and join it using the first worker's peer address.
@@ -94,7 +95,7 @@ Compare every MatrixFlow transformation against unmodified Petals for output cor
 - [x] Installer shell scripts syntax-checked.
 - [x] Installer GUI source compiled without launching it.
 - [x] Petals server runtime installed on Python 3.10 in a validation run.
-- [ ] Compatible PyTorch/Hivemind server CLI import check.
+- [x] Compatible CPU PyTorch/Hivemind server CLI import check: [run 51795192388](https://github.com/pirateal/MatrixFlow/actions/runs/51795192388).
 - [ ] One-runner CPU server startup.
 - [ ] Two-runner private swarm and peer discovery.
 - [ ] Two-runner distributed inference.
