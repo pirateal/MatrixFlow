@@ -1,7 +1,13 @@
 // Pass60: explicit non-aliasing contract for separate FP4 state/input/output arrays.
-#define main pass54_embedded_main
-#include "fp4_weighted_4d_aligned_storage.cpp"
+#define main pass60_mesh_reference_main
+#include "fp4_weighted_4d_mesh.cpp"
 #undef main
+
+#include <cstddef>
+#include <new>
+#ifdef _MSC_VER
+#include <malloc.h>
+#endif
 
 #if defined(_MSC_VER)
 #define MF_RESTRICT60 __restrict
@@ -10,6 +16,109 @@
 #else
 #define MF_RESTRICT60
 #endif
+
+class AlignedBuffer54 {
+public:
+    explicit AlignedBuffer54(size_t count):ptr_(nullptr),count_(count) {
+        const size_t bytes=count_*sizeof(P4);
+        const size_t rounded=(bytes+63u)&~size_t(63u);
+#ifdef _MSC_VER
+        ptr_=static_cast<P4*>(_aligned_malloc(rounded,64));
+#else
+        ptr_=static_cast<P4*>(std::aligned_alloc(64,rounded));
+#endif
+        if(!ptr_) throw std::bad_alloc();
+    }
+    ~AlignedBuffer54() {
+#ifdef _MSC_VER
+        _aligned_free(ptr_);
+#else
+        std::free(ptr_);
+#endif
+    }
+    AlignedBuffer54(const AlignedBuffer54&)=delete;
+    AlignedBuffer54& operator=(const AlignedBuffer54&)=delete;
+    P4* data(){return ptr_;}
+    const P4* data()const{return ptr_;}
+    size_t size()const{return count_;}
+private:
+    P4* ptr_;
+    size_t count_;
+};
+
+static size_t mod64_54(const void* p) {
+    return reinterpret_cast<uintptr_t>(p)&63u;
+}
+
+static uint64_t checksum_ptr54(const P4* values,size_t count) {
+    uint64_t sum=0x9e3779b97f4a7c15ULL;
+    for(size_t tile=0;tile<count;++tile)
+        for(int bit=0;bit<4;++bit)
+            sum^=values[tile][bit]+0x9e3779b97f4a7c15ULL+(sum<<6)+(sum>>2);
+    return sum;
+}
+
+// Pointer kernel keeps the same row-major a/b/c/d traversal and exact recurrence.
+// Only the storage base alignment differs between the two benchmark candidates.
+static P4* run_pointer54(const P4* src,const P4* input,
+                        P4* buffer0,P4* buffer1,
+                        int side,int iterations,const Masks& masks) {
+    const int tile_count=side*side*side*side;
+    std::copy(src,src+tile_count,buffer0);
+    P4* current=buffer0;
+    P4* next=buffer1;
+
+    const int stride_a=side*side*side;
+    const int stride_b=side*side;
+    const int stride_c=side;
+    const int wrap_a=(side-1)*stride_a;
+    const int wrap_b=(side-1)*stride_b;
+    const int wrap_c=(side-1)*stride_c;
+    const int wrap_d=side-1;
+
+    for(int step=0;step<iterations;++step) {
+        for(int a=0;a<side;++a) {
+            for(int b=0;b<side;++b) {
+                for(int c=0;c<side;++c) {
+                    for(int d=0;d<side;++d) {
+                        const int tile=((a*side+b)*side+c)*side+d;
+                        const int residue=(a*3+b*5+c*7+d*11)%15;
+                        const int neighbours[8]={
+                            tile+(a==0?wrap_a:-stride_a),
+                            tile+(a+1==side?-wrap_a:stride_a),
+                            tile+(b==0?wrap_b:-stride_b),
+                            tile+(b+1==side?-wrap_b:stride_b),
+                            tile+(c==0?wrap_c:-stride_c),
+                            tile+(c+1==side?-wrap_c:stride_c),
+                            tile+(d==0?wrap_d:-1),
+                            tile+(d+1==side?-wrap_d:1)
+                        };
+                        P4 value=pxor(current[tile],input[tile]);
+                        for(int dir=0;dir<8;++dir) {
+                            const int axis=dir/2;
+                            const int extent=EXT[axis];
+                            const int stride=STR[axis];
+                            P4 term{};
+                            for(int bit=0;bit<4;++bit) {
+                                const U64 shifted=(dir&1)
+                                    ?plus_axis(current[tile][bit],current[neighbours[dir]][bit],
+                                               masks.first[axis],stride,extent)
+                                    :minus_axis(current[tile][bit],current[neighbours[dir]][bit],
+                                                masks.last[axis],stride,extent);
+                                term[bit]=shifted;
+                            }
+                            value=pxor(value,mul_const(term,COEFF_TABLE47[residue][dir]));
+                        }
+                        next[tile]=sbox_anf(value);
+                    }
+                }
+            }
+        }
+        std::swap(current,next);
+    }
+    return current;
+}
+
 
 static P4* run_pointer60_restrict(const P4* MF_RESTRICT60 src,const P4* MF_RESTRICT60 input,
                         P4* MF_RESTRICT60 buffer0,P4* MF_RESTRICT60 buffer1,
