@@ -45,7 +45,7 @@ This demonstrates reuse across levels, but it is not free: the engine must read 
 
 ## Relationship routing
 
-On an exact/hierarchical/composition miss, breadth-first routing follows compatible edges. Each edge has an FP4-sized relation identifier (0–15), source, destination, and exact context. Search is deterministic, bounded by `max_hops`, and cycle-safe.
+On an exact/hierarchical/composition miss, breadth-first routing follows compatible edges. A destination can resolve to an exact answer, a hierarchical answer, or a composition whose components are all available. Each edge has an FP4-sized relation identifier (0–15), source, destination, and exact context. Search is deterministic, bounded by `max_hops`, and cycle-safe.
 
 The lookup engine does not evaluate the underlying function for stored payloads. However, routing, wildcard comparisons, component assembly, and memory access are still operations with real time and energy cost. “No arithmetic for an exact stored answer” must not be confused with “no computation for every request.”
 
