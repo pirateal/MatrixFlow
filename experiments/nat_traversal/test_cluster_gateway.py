@@ -91,6 +91,7 @@ class GatewayEightWorkerTest(unittest.TestCase):
                         "register_rtt_ms": 1.0,
                         "task_wait_ms": 1.0,
                         "compute_ms": 0.1,
+                        "kernel_backend": "python-test",
                     },
                     "row_start": task["row_start"],
                     "partial_y": partial_y,
