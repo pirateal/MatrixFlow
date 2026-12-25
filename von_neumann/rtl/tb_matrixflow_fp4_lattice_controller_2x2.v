@@ -95,7 +95,10 @@ module tb_matrixflow_fp4_lattice_controller_2x2;
                     @(negedge clk);
                     timeout=timeout+1;
                 end
-                if (!control_valid) $fatal(1,"no lattice notification for batch %0d",count);
+                if (!control_valid) begin
+                    $display("CTRL_DEBUG dispatched=%b array_done=%b mesh_ready=%b have_dispatch=%b token=%h work_pending=%b notify_pending=%b states=%h updates=%0d",dut.dispatched_mask,dut.array_done_valid,dut.mesh_in_ready,dut.have_dispatch,dut.dispatch_token,dut.mesh_work_pending,dut.mesh_notify_pending,dut.mesh_state_debug,mesh_work_updates);
+                    $fatal(1,"no lattice notification for batch %0d",count);
+                end
                 held_node=control_node;
                 held_state=control_state;
                 repeat(2) begin
