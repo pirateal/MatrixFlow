@@ -1,0 +1,27 @@
+name: MatrixFlow Overlapping Cube CPU
+
+on:
+  push:
+    branches:
+      - mf-overlapping-cube-encoding-v1
+    paths:
+      - "experiments/overlapping_cube/**"
+      - ".github/workflows/matrixflow-overlapping-cube-cpu.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run exhaustive rigid-orientation and packing tests
+        run: python -m unittest discover -s experiments/overlapping_cube -p "test_*.py" -v
+      - name: Run experiment report
+        run: python experiments/overlapping_cube/run_experiment.py
