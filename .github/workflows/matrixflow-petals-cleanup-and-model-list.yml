@@ -1,4 +1,4 @@
-name: MatrixFlow stop redundant Petals inference experiment
+name: MatrixFlow free runners for Petals model experiments
 
 on:
   push:
@@ -12,22 +12,23 @@ permissions:
   contents: read
 
 jobs:
-  stop-redundant-bloom:
+  free-stale-runners:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
-      - name: Cancel older BLOOM test to free four runners
+      - name: Cancel stale inference and networking jobs only
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          run_id=51818089557
-          status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .status)
-          echo "TARGET_RUN=$run_id STATUS=$status"
-          if [ "$status" = "in_progress" ] || [ "$status" = "queued" ] || [ "$status" = "waiting" ]; then
-            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/cancel"
-            echo "BLOOM_DUPLICATE_CANCEL_REQUEST=ACCEPTED"
-          else
-            echo "BLOOM_DUPLICATE_CANCEL_REQUEST=NOT_NEEDED"
-          fi
+          for run_id in 51818089557 51818436550 51818380094; do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .status)
+            echo "TARGET_RUN=$run_id STATUS=$status"
+            if [ "$status" = "in_progress" ] || [ "$status" = "queued" ] || [ "$status" = "waiting" ]; then
+              gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/cancel"
+              echo "CANCEL_REQUEST_ACCEPTED run=$run_id"
+            else
+              echo "CANCEL_NOT_NEEDED run=$run_id"
+            fi
+          done
