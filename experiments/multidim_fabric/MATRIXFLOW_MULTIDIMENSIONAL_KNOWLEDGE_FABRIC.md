@@ -278,12 +278,10 @@ This frontend has no response back-pressure yet; it is a one-cycle read interfac
 
 #### Directory bit budget and timing contract
 
-For axis width (A), bucket depth (D), and candidate-ID width (I), the six-bank directory's logical storage is:
+For axis width A, bucket depth D, and candidate-ID width I, the six-bank directory's logical storage is:
 
-[
-B = 6 \cdot 2^A \cdot (D I + D + 1) \text{ bits}
-]
+`B = 6 * 2^A * (D*I + D + 1) bits`
 
-The terms are candidate IDs, one valid bit per slot, and one overflow bit per bucket. With the default (A=8, D=4, I=8), this is 56,832 bits (7,104 bytes) before implementation overhead. This is only the anchor directory; pattern records and their storage are separate. It is a logical capacity estimate, not a measured BRAM/ASIC area.
+The terms are candidate IDs, one valid bit per slot, and one overflow bit per bucket. With the default A=8, D=4, I=8, this is 56,832 bits (7,104 bytes) before implementation overhead. This is only the anchor directory; pattern records and their storage are separate. It is a logical capacity estimate, not a measured BRAM/ASIC area.
 
 The bucket-memory read latency is one rising edge. The frontend exposes `response_valid` alongside the gathered candidate vector after that edge. The current frontend can accept a lookup every cycle and therefore has a nominal one-request-per-cycle initiation interval when the consumer samples every valid response. It has no output-ready input: a stalled consumer will lose later responses. Add an elastic response stage before treating it as a general streaming interface.
