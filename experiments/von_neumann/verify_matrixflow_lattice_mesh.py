@@ -12,6 +12,7 @@ from matrixflow_lattice_mesh_reference import run_mesh_reference
 ROOT = Path(__file__).resolve().parents[2]
 RTL = ROOT / "von_neumann" / "rtl" / "matrixflow_lattice_mesh_4b.v"
 TESTBENCH = ROOT / "von_neumann" / "rtl" / "tb_matrixflow_lattice_mesh_4b.v"
+GEOMETRIES = ((2, 2), (3, 2), (4, 3))
 
 
 def run_checked(command: list[str]) -> str:
@@ -80,11 +81,11 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="matrixflow-mesh-") as temp:
         temp_dir = Path(temp)
         total = 0
-        for grid_w, grid_h in ((2, 2), (3, 2)):
+        for grid_w, grid_h in GEOMETRIES:
             count = verify_geometry(grid_w, grid_h, temp_dir)
             total += count
             print(f"PASS: {count} exact RTL/Python cases for {grid_w}x{grid_h} mesh")
-        print(f"PASS: {total} exact RTL/Python cases across both geometries")
+        print(f"PASS: {total} exact RTL/Python cases across {len(GEOMETRIES)} geometries")
         print("PASS: out-of-range input rejection and output stability under back-pressure")
 
 
