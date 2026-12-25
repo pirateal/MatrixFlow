@@ -1,5 +1,5 @@
 // Pass64: measure per-tile coefficient-residue precomputation versus arithmetic.
-#define main pass64_mesh_reference_main
+#include <stdexcept>\n#define main pass64_mesh_reference_main
 #include "fp4_weighted_4d_mesh.cpp"
 #undef main
 
