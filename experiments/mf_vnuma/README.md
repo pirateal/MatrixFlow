@@ -22,3 +22,17 @@ IP. This is explicit message-based coherence with one designated writer, not har
 cache coherence, a Linux NUMA node, or transparent x86 load/store access. The runners
 are ephemeral VMs; their RAM is not physically pooled. It does not yet support
 concurrent writers, atomics, memory ordering, crash recovery, or arbitrary programs.
+
+## Linux worker operating systems
+
+The live workflow pins every job to `ubuntu-24.04`. Worker 0 runs in the gateway
+job; workers 1–7 run in seven separate matrix jobs. Each job is a separate
+GitHub-hosted Linux runner VM with its own Linux kernel and isolated process,
+filesystem, and memory environment. A Linux preflight probe records distribution,
+kernel release, x86-64 architecture, CPU model/count, visible RAM, cgroup memory
+limit (when exposed), and root filesystem capacity. The probe fails if the worker
+is not Linux or not x86-64.
+
+These are ephemeral Linux VMs, not eight guest operating systems installed by
+MatrixFlow onto permanent hardware. They do not share a physical kernel, RAM,
+filesystem, or CPU cache. MFC1 remains the explicit inter-worker message network.

@@ -21,14 +21,16 @@ concurrency:
 
 jobs:
   selftest:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
       - name: Validate MFC1 and MF-vNUMA page exchange
         run: |
           set -euo pipefail
+          python3 experiments/network_controller/linux_worker_probe.py --worker-id selftest
           python3 -m py_compile \
+            experiments/network_controller/linux_worker_probe.py \
             experiments/network_controller/auth.py \
             experiments/network_controller/controller.py \
             experiments/network_controller/protocol.py \
@@ -42,7 +44,7 @@ jobs:
 
   rendezvous:
     needs: selftest
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
       issue_number: ${{ steps.box.outputs.issue_number }}
@@ -61,10 +63,13 @@ jobs:
 
   gateway:
     needs: rendezvous
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+
+      - name: Verify worker 0 is an x86-64 Linux operating system
+        run: python3 experiments/network_controller/linux_worker_probe.py --worker-id worker-0
 
       - name: Start authenticated MFC1 controller and reverse tunnel
         env:
@@ -243,7 +248,7 @@ jobs:
 
   workers:
     needs: rendezvous
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     strategy:
       fail-fast: false
@@ -253,6 +258,8 @@ jobs:
     name: mesh-worker-${{ matrix.worker }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify this worker is an x86-64 Linux operating system
+        run: python3 experiments/network_controller/linux_worker_probe.py --worker-id "worker-${{ matrix.worker }}"
       - name: Discover relay and validate versioned pages and invalidation with every peer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -304,7 +311,7 @@ jobs:
   cleanup:
     if: always()
     needs: [rendezvous, gateway, workers]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Remove temporary mesh endpoint and close rendezvous
