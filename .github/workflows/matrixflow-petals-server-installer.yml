@@ -102,26 +102,57 @@ jobs:
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt petals pyyaml psutil
           python -m pip install "huggingface_hub==0.23.5"
-      - name: Join Petals public DHT and observe peer routing
+      - name: Check public Petals bootstrap DNS and TCP reachability
+        timeout-minutes: 2
+        run: |
+          python - <<'PY'
+          import socket
+          targets = [("bootstrap1.petals.dev", 31337), ("bootstrap2.petals.dev", 31338)]
+          for host, port in targets:
+              try:
+                  addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+                  print(f"DNS_PASS {host}: {sorted({item[4][0] for item in addresses})}")
+              except Exception as exc:
+                  print(f"DNS_FAIL {host}: {type(exc).__name__}: {exc}")
+                  continue
+              connected = False
+              last_error = None
+              for family, socktype, proto, _, address in addresses:
+                  try:
+                      with socket.socket(family, socktype, proto) as sock:
+                          sock.settimeout(5)
+                          sock.connect(address)
+                      print(f"TCP_PASS {host}:{port}")
+                      connected = True
+                      break
+                  except Exception as exc:
+                      last_error = exc
+              if not connected:
+                  print(f"TCP_FAIL {host}:{port}: {type(last_error).__name__}: {last_error}")
+          PY
+      - name: Run bounded Petals DHT startup probe
+        timeout-minutes: 3
         env:
           OPENBLAS_NUM_THREADS: "1"
           OMP_NUM_THREADS: "1"
           TOKENIZERS_PARALLELISM: "false"
         run: |
           set +e
-          timeout --signal=INT --kill-after=10s 100s python -u -m petals.cli.run_dht \
+          timeout --foreground --signal=TERM --kill-after=3s 35s python -u -m petals.cli.run_dht \
             --initial_peers \
             /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY \
             /dns/bootstrap2.petals.dev/tcp/31338/p2p/QmQGTqmM7NKjV6ggU1ZCap8zWiyKR89RViDXiqehSiCpY5 \
             --use_auto_relay \
-            --refresh_period 10 2>&1 | tee petals-dht.log
-          status=${PIPESTATUS[0]}
+            --refresh_period 10 > petals-dht.log 2>&1
+          status=$?
           set -e
+          cat petals-dht.log
           echo "DHT_PROCESS_EXIT=$status"
-          if grep -Eq '[2-9][0-9]* DHT nodes \(including this one\)' petals-dht.log; then
+          if grep -Eq '[2-9][0-9]* DHT nodes \\(including this one\\)' petals-dht.log; then
             echo "PETALS_DHT_ROUTING_PEERS=PASS"
           else
             echo "PETALS_DHT_ROUTING_PEERS=NOT_CONFIRMED"
+            echo "The bounded process did not report multiple DHT nodes; inspect DNS/TCP and startup output separately."
             exit 1
           fi
-          echo "NOTE: this confirms each runner joined the public DHT; it does not yet prove direct worker-a to worker-b connectivity."
+          echo "NOTE: public DHT membership is not proof of direct worker-a to worker-b connectivity."
