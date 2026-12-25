@@ -1,0 +1,135 @@
+name: MatrixFlow Pass62 compiler code-generation modes
+
+on:
+  push:
+    branches:
+      - mf-computational-architecture
+    paths:
+      - ".github/workflows/matrixflow-pass62-codegen-modes.yml"
+      - "experiments/computational_architecture/fp4_weighted_4d_mesh.cpp"
+      - "experiments/computational_architecture/fp4_weighted_4d_codegen_modes.cpp"
+      - "experiments/computational_architecture/test_fp4_weighted_4d_codegen_modes.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-pass62-codegen-modes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pass62-linux-gcc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify CPU and compiler
+        run: |
+          uname -a
+          lscpu | grep -E 'Model name|CPU\(s\)|L[123] cache|Flags' | head -n 10
+          c++ --version | head -n 1
+      - name: Run scalar-oracle and conservative-build exactness tests
+        run: python experiments/computational_architecture/test_fp4_weighted_4d_codegen_modes.py
+      - name: Compile conservative no-auto-vectorization baseline
+        run: |
+          c++ -O3 -std=c++17 -pthread -fno-tree-vectorize -fno-tree-slp-vectorize -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_codegen_modes.cpp -o pass62_gcc_conservative
+      - name: Compile automatic vectorization mode and capture diagnostics
+        run: |
+          c++ -O3 -std=c++17 -pthread -fopt-info-vec-optimized=pass62_gcc_auto_vectorization.txt -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_codegen_modes.cpp -o pass62_gcc_auto
+          c++ -O3 -std=c++17 -pthread -S -masm=intel experiments/computational_architecture/fp4_weighted_4d_codegen_modes.cpp -o pass62_gcc_auto.s
+      - name: Compile native and native-unrolled modes
+        run: |
+          c++ -O3 -march=native -std=c++17 -pthread -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_codegen_modes.cpp -o pass62_gcc_native
+          c++ -O3 -march=native -funroll-loops -std=c++17 -pthread -Wall -Wextra -Wno-return-type -pedantic experiments/computational_architecture/fp4_weighted_4d_codegen_modes.cpp -o pass62_gcc_native_unroll
+          c++ -O3 -march=native -S -masm=intel experiments/computational_architecture/fp4_weighted_4d_codegen_modes.cpp -o pass62_gcc_native.s
+      - name: Benchmark all GCC code-generation modes
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > pass62_linux_codegen.jsonl
+          for side in 8 12 16 20 22 24; do
+            for mode in conservative auto native native_unroll; do
+              echo "===== Pass62 Linux/GCC side=$side mode=$mode ====="
+              case "$mode" in
+                conservative) exe=./pass62_gcc_conservative ;;
+                auto) exe=./pass62_gcc_auto ;;
+                native) exe=./pass62_gcc_native ;;
+                native_unroll) exe=./pass62_gcc_native_unroll ;;
+              esac
+              "$exe" --tiles "$side" --iterations 4 --repeats 7 --variant "$mode" | tee -a pass62_linux_codegen.jsonl
+            done
+          done
+      - name: Upload Linux timings and compiler diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass62-linux-codegen
+          path: |
+            pass62_linux_codegen.jsonl
+            pass62_gcc_auto_vectorization.txt
+            pass62_gcc_auto.s
+            pass62_gcc_native.s
+          if-no-files-found: warn
+          retention-days: 30
+
+  pass62-windows-msvc:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Identify CPU
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,L3CacheSize | Format-List
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Fetch exact sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "https://raw.githubusercontent.com/pirateal/MatrixFlow/$env:GITHUB_SHA/experiments/computational_architecture"
+          foreach ($file in @("fp4_weighted_4d_mesh.cpp","fp4_weighted_4d_codegen_modes.cpp")) {
+            curl.exe -fsSL "$base/$file" -o $file
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Run scalar-oracle and conservative-build exactness tests
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -c "import pathlib; print('Pass62 source present:', pathlib.Path('fp4_weighted_4d_codegen_modes.cpp').exists())"
+      - name: Compile default x64 and AVX2 modes
+        shell: cmd
+        run: |
+          cl /nologo /O2 /std:c++17 /EHsc /Qvec-report:2 /FAcs /Fa:pass62_msvc_default.asm fp4_weighted_4d_codegen_modes.cpp /Fe:pass62_msvc_default.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /O2 /arch:AVX2 /std:c++17 /EHsc /Qvec-report:2 /FAcs /Fa:pass62_msvc_avx2.asm fp4_weighted_4d_codegen_modes.cpp /Fe:pass62_msvc_avx2.exe
+          if errorlevel 1 exit /b 1
+      - name: Run MSVC exactness smoke on both modes
+        shell: cmd
+        run: |
+          pass62_msvc_default.exe --smoke --variant msvc_default
+          if errorlevel 1 exit /b 1
+          pass62_msvc_avx2.exe --smoke --variant msvc_avx2
+          if errorlevel 1 exit /b 1
+      - name: Benchmark MSVC code-generation modes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item pass62_windows_codegen.jsonl -ErrorAction SilentlyContinue
+          foreach ($side in @(8,12,16,20,22,24)) {
+            foreach ($mode in @("msvc_default","msvc_avx2")) {
+              Write-Host "===== Pass62 Windows/MSVC side=$side mode=$mode ====="
+              if ($mode -eq "msvc_default") { $exe = ".\pass62_msvc_default.exe" } else { $exe = ".\pass62_msvc_avx2.exe" }
+              & $exe --tiles $side --iterations 4 --repeats 7 --variant $mode | Tee-Object -FilePath pass62_windows_codegen.jsonl -Append
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+      - name: Upload Windows timings and assembly listings
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass62-windows-codegen
+          path: |
+            pass62_windows_codegen.jsonl
+            pass62_msvc_default.asm
+            pass62_msvc_avx2.asm
+          if-no-files-found: warn
+          retention-days: 30
