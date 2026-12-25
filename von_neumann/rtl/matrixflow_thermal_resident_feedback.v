@@ -53,7 +53,7 @@ module matrixflow_thermal_resident_feedback (
         integer candidate_q;
         integer target;
         begin
-            magnitude = raw_q2[7] ? -$signed(raw_q2) : raw_q2;
+            magnitude = raw_q2[7] ? -$signed({raw_q2[7],raw_q2}) : raw_q2;
             best_distance = 9'h1ff;
             best_code = 4'h0;
             candidate_code = 4'h0;
@@ -73,7 +73,7 @@ module matrixflow_thermal_resident_feedback (
                 target = candidate_q * 2 * divisor;
                 distance = (magnitude >= target) ? magnitude-target : target-magnitude;
                 if ((distance < best_distance) ||
-                    ((distance == best_distance) && ((k % 2)==0) && (best_code[2:0] != 3'd0))) begin
+                    ((distance == best_distance) && ((k % 2)==0) && (best_code[0] == 1'b1))) begin
                     best_distance = distance;
                     case(k)
                         0: candidate_code=4'h0;
