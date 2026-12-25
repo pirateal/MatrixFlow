@@ -197,3 +197,35 @@ The spatial campaign shows a clear geometric dependence: compact clustered chang
 Pass38 measures the real batch boundary that the one-query benchmark could not answer. It compares repeated full recomputation with scan-delta and queue-delta after building the same baseline trajectory once per batch. Queue dependency-table setup is charged to the queue path. The matrix varies one versus four queries and low/medium/high dirty counts. Query mutation preparation is common to all methods and deliberately excluded; background and dependency setup are included. This will show whether reuse amortises the otherwise dominant background-build cost.
 
 The unequal-dimensional GF(16) results in Pass37 are mathematical evidence for exact contraction of the generated shared-basis-plus-core family, not proof that an arbitrary model weight matrix is low-rank or can be losslessly reconstructed. Follow-up factory work will sweep rank, basis/core sizes, and an explicit INT4 residual correction before testing imported model weights.
+
+
+## Pass38/Pass39 measured results — run 51719366891
+
+The campaign completed **90/90 jobs successfully** and emitted 89 artifacts, including the aggregate report.
+
+### Pass39 — frontier-aware queue/scan selection
+
+The policy selected queue for all five clustered densities. For both even and random changes it selected queue at 8 and 32 dirty tiles, then scan at 64, 96 and 128. This agreed with the individually faster measured engine in 12 of the 15 cases. The largest positive recorded adaptive regret was about 1.13%; some measurements showed negative regret because the selected path happened to time faster than its separately measured engine baseline. The policy-decision measurement ranged from roughly 0.002 to 0.039 ms. All 15 outputs matched all reference paths exactly.
+
+This is a promising first result, not a stable threshold: the 64-tile cases are near ties, the random 96-tile case narrowly favoured queue in its isolated timing, and one hosted-run campaign is not enough to establish a hardware-independent policy. Repeat runs and a second lattice size remain required.
+
+### Pass38 — cost of reusing a background trajectory
+
+The six 12^4 cases compare repeated full recomputation with scan/queue after one shared background build. Both paths include their setup costs; query mutation preparation is common and excluded.
+
+| Queries sharing background | Changed tiles/query | Full recompute (ms) | Scan end-to-end (ms) | Queue end-to-end (ms) | Full / queue |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 8 | 427.4 | 438.3 | 436.6 | 0.979x |
+| 1 | 32 | 427.2 | 457.2 | 455.7 | 0.937x |
+| 1 | 96 | 427.5 | 506.3 | 505.9 | 0.845x |
+| 4 | 8 | 1086.5 | 293.6 | 289.6 | 3.752x |
+| 4 | 32 | 1314.5 | 420.7 | 415.1 | 3.167x |
+| 4 | 96 | 1127.4 | 487.3 | 492.8 | 2.288x |
+
+The one-query path is slower because background construction dominates. When four different inputs reuse the same background, total batch execution is 2.29–3.75x faster than four full recomputations in these cases. Queue dependency setup is included and was about 0.08–0.12 ms. Every result matched the full reference exactly. This identifies a plausible reuse workload, not a universal gain: persistent background validity and update semantics must be real in the target application.
+
+### Pass40 — structured rank and sparse INT4 residual correction
+
+The next 48-case lane sweeps four unequal-dimensional tensor families (2D–5D), ranks 1/2/4/8, and residual densities 0/1/5%. It generates a shared-basis-plus-core GF(16) operator and injects a deterministic sparse residual. Residual values are charged as 4-bit values and row/column coordinates are included in the storage estimate. Dense weights and outputs are compared exactly against factorized execution plus sparse residual correction.
+
+This bounds the experiment to a structured-plus-sparse operator family. It does not claim arbitrary dense or imported language-model weights can be represented this way. Factor creation/materialization is reported separately from apply time; rank, residual density, coordinate overhead, storage ratio, arithmetic ratio and exactness are all recorded.

@@ -307,6 +307,36 @@ jobs:
           path: research-results/
           retention-days: 30
 
+
+  structured-rank-residual:
+    name: GF16 rank / INT4 residual — ${{ matrix.dimension }}D / rank ${{ matrix.rank }} / ${{ matrix.residual_density }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        dimension: [2, 3, 4, 5]
+        rank: [1, 2, 4, 8]
+        residual_density: [0.0, 0.01, 0.05]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install numerical dependency
+        run: python -m pip install --upgrade pip numpy
+      - name: Run exact factor plus sparse INT4 residual sweep
+        run: |
+          set -euo pipefail
+          mkdir -p research-results
+          python experiments/computational_architecture/fp4_rank_residual_sweep.py --dimension ${{ matrix.dimension }} --rank ${{ matrix.rank }} --residual-density ${{ matrix.residual_density }} --repeats 7 | tee research-results/rank-residual.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-factory-rank-residual-${{ matrix.dimension }}-${{ matrix.rank }}-${{ matrix.residual_density }}
+          path: research-results/
+          retention-days: 30
+
   adaptive-controller:
     name: Adaptive sparse/dense controller validation
     runs-on: ubuntu-latest
@@ -419,7 +449,7 @@ jobs:
   aggregate:
     name: Aggregate experiment artifacts and campaign status
     if: always()
-    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, queue-scan-spatial-pattern, queue-scan-spatial-policy, queue-end-to-end-reuse, unequal-dimensional-lattice, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
+    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, queue-scan-spatial-pattern, queue-scan-spatial-policy, queue-end-to-end-reuse, structured-rank-residual, unequal-dimensional-lattice, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -438,6 +468,7 @@ jobs:
           QUEUE_SPATIAL_RESULT: ${{ needs.queue-scan-spatial-pattern.result }}
           QUEUE_POLICY_RESULT: ${{ needs.queue-scan-spatial-policy.result }}
           QUEUE_REUSE_RESULT: ${{ needs.queue-end-to-end-reuse.result }}
+          RANK_RESIDUAL_RESULT: ${{ needs.structured-rank-residual.result }}
           UNEQUAL_DIM_RESULT: ${{ needs.unequal-dimensional-lattice.result }}
           ADAPTIVE_RESULT: ${{ needs.adaptive-controller.result }}
           WINDOWS_RESULT: ${{ needs.windows-msvc-portability.result }}
@@ -455,6 +486,7 @@ jobs:
             "queue_scan_spatial_patterns": os.environ["QUEUE_SPATIAL_RESULT"],
             "queue_scan_spatial_policy": os.environ["QUEUE_POLICY_RESULT"],
             "queue_end_to_end_reuse": os.environ["QUEUE_REUSE_RESULT"],
+            "structured_rank_residual": os.environ["RANK_RESIDUAL_RESULT"],
             "unequal_dimensional_lattice": os.environ["UNEQUAL_DIM_RESULT"],
             "adaptive_controller": os.environ["ADAPTIVE_RESULT"],
             "windows_msvc": os.environ["WINDOWS_RESULT"],

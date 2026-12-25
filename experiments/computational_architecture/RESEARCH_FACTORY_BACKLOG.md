@@ -21,9 +21,9 @@ This is the factory's execution queue. Items are ordered by dependency and value
 | F-003 | P0 | FP4 residue/precompute sweep over tile sizes | Automated | All six size artifacts and exactness |
 | F-004 | P0 | Queue-vs-scan density sweep | Automated | Nine density points, exact checksums |
 | F-005 | P0 | Adaptive queue-vs-scan selector threshold sweep | First sweep completed; exact, policy still experimental | Run 51718303918: 25 density/cutoff combinations, both engines and selected output match full reference |
-| F-006 | P1 | Quantify controller regret against the faster measured engine; select a conservative threshold with a deadband | Static cutoff matrix complete; production policy pending | Queue cutoff 96 is competitive on regular source pattern; spatial results show count-only cutoff is insufficient; next test uses measured frontier coverage |
+| F-006 | P1 | Quantify controller regret against the faster measured engine; select a conservative threshold with a deadband | Frontier-aware first pass complete; repeatability pending | Pass39: 15/15 exact, policy agrees with isolated winner in 12/15, maximum positive recorded regret about 1.13%; repeat across runs and shapes |
 | F-007 | P1 | Add spatial distributions (clustered, evenly spaced, random) to queue/scan comparison | First campaign complete: 15/15 exact | Run 51718303918; clustered queues win at all tested densities, while even/random cross toward scan near 96–128 |
-| F-008 | P1 | Compare full recompute, scan-delta, queue-delta, and adaptive policy with background/setup accounting | Single-query costs measured; repeated-query reuse lane added | Pass36 showed one-shot background+delta is not faster than full; Pass38 charges background and queue setup across 1/4-query batches |
+| F-008 | P1 | Compare full recompute, scan-delta, queue-delta, and adaptive policy with background/setup accounting | First batch campaign complete: 6/6 exact | Pass38: one-query reuse is slower; four-query reuse is 2.29–3.75x faster than repeated full recomputation with setup included |
 | F-009 | P1 | Explore unequal outer lattice dimensions and local tile shapes; include linear/nonlinear interaction variants | First structured GF(16) family complete | Run 51718303918; eight linear/nonlinear variants exact over unequal 2D–5D outer lattices; arbitrary dense weights remain unproven |
 | F-010 | P1 | Explore 2D→3D→4D→higher-dimensional tensor layouts and alternative traversal schedules | Extended with 2D–5D GF(16) sweep | 8D/12D/16D/20D structured tensor orders, non-symmetric input/output shapes, exact oracle, and timing records |
 | F-011 | P1 | Extend FP4/FP8 and GF(16) packed arithmetic comparisons | Partial | Scalar oracle, packed implementation, randomized and directed tests |
@@ -32,9 +32,9 @@ This is the factory's execution queue. Items are ordered by dependency and value
 | F-014 | P2 | Cache, alignment, vectorization, compiler and thread-count sweeps | Partial | GCC/MSVC records, cache-size working sets, stable repeated gains |
 | F-015 | P2 | CUDA kernels and GPU-vs-CPU comparison | Blocked on GPU runner | Self-hosted NVIDIA runner, correctness first, device metadata |
 | F-016 | P2 | Generate a consolidated report with pass/fail, candidate rankings, missing artifacts and next experiments | Automated baseline | Aggregate report covers every lane and indexes all JSONL artifacts |
-| F-017 | P1 | Select queue or scan using measured geometric frontier plus dirty count | New research policy lane | 15 pattern-density cases, exact output, frontier-decision cost and regret recorded |
-| F-018 | P1 | Measure background reuse across repeated input changes | New end-to-end batch lane | One- and four-query batches compared against repeated full recomputation, including background and queue setup |
-| F-019 | P1 | Sweep structured basis rank and add INT4 residual correction | Planned | Dense-vs-factorized exactness or bounded-error records, residual storage, reconstruction error and apply cost |
+| F-017 | P1 | Select queue or scan using measured geometric frontier plus dirty count | First campaign complete: 15/15 exact; repeatability pending | Pass39: 12/15 selections match isolated faster engine; positive recorded regret max about 1.13%; policy cost 0.002–0.039 ms |
+| F-018 | P1 | Measure background reuse across repeated input changes | First campaign complete: 6/6 exact | Pass38: four-query batches 2.29–3.75x faster; one-query paths slower; expand query counts and validate real persistent-background semantics |
+| F-019 | P1 | Sweep structured basis rank and add INT4 residual correction | Pass40 automated 48-case matrix | Exact GF(16) factor-plus-sparse-residual reconstruction, coordinate-inclusive storage estimates, and apply timings across 2D–5D/rank/density cases |
 
 ## Current factory wave
 
@@ -65,3 +65,10 @@ The first Pass39 policy is deliberately simple: use queue for at most 32 changed
 Pass38 varies 1 versus 4 queries against 8, 32 and 96 changed tiles per query. This isolates the key amortisation question: whether a shared baseline trajectory pays off only when multiple inputs reuse it. It includes setup costs and verifies every output against a full recomputation oracle.
 
 After these two lanes, the factory moves to rank sweeps and residual correction for structured GF(16) tensors, then imported-weight decomposition. Production defaults stay unchanged until the evidence is repeated on the i5-10400 target and the GPU path can be separately validated.
+
+
+## Pass38/Pass39 completion and Pass40 execution
+
+Run 51719366891 completed 90/90 jobs. The frontier-aware selector is exact across all 15 spatial cases and has low first-pass regret, but it is not a production choice until independently repeated. Background reuse is only beneficial in the tested multi-query case: four queries sharing one background beat repeated full recomputation by 2.29–3.75x; a single query did not amortise the setup.
+
+Pass40 adds 48 cases over four unequal-dimensional families, four ranks and three sparse residual densities. It charges residual values and row/column coordinates in the storage model, verifies exact reconstruction and checks apply output equality. All claims remain limited to generated structured-plus-sparse GF(16) weights. Imported model weights and arbitrary dense weights are still open work.
