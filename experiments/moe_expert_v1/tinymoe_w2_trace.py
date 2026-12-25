@@ -33,6 +33,8 @@ def align_expert_w2_capture(
         raise ValueError("intermediate_size must be positive")
     if torch.any(indices < 0) or torch.any(indices >= len(captured_by_expert)):
         raise ValueError("expert index is outside captured_by_expert")
+    if torch.any(tokens < -1):
+        raise ValueError("token_ids may use only -1 as the padding sentinel")
     if not torch.isfinite(weights).all() or torch.any(weights < 0):
         raise ValueError("routing weights must be finite and non-negative")
 
@@ -88,6 +90,16 @@ def align_expert_w2_capture(
         aligned_prompts = torch.empty((0,), dtype=torch.long)
         aligned_slots = torch.empty((0,), dtype=torch.long)
         aligned_weights = torch.empty((0,), dtype=torch.float32)
+
+    # Mixtral routes padded positions through experts too. Validate all hook
+    # rows above, then discard only the padding assignments from the output.
+    keep = aligned_tokens >= 0
+    activations = activations[keep]
+    expert_ids = expert_ids[keep]
+    aligned_tokens = aligned_tokens[keep]
+    aligned_prompts = aligned_prompts[keep]
+    aligned_slots = aligned_slots[keep]
+    aligned_weights = aligned_weights[keep]
 
     return {
         "activations": activations,
