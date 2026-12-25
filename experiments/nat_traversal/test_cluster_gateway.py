@@ -17,7 +17,7 @@ class GatewayEightWorkerTest(unittest.TestCase):
         token = "self-test-token-" + ("x" * 40)
         server = ClusterGatewayServer(
             ("127.0.0.1", 0), "local-self-test", token,
-            expected_workers=8, payload_bytes=4096,
+            expected_workers=8, payload_bytes=8192,
         )
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
@@ -130,8 +130,8 @@ class GatewayEightWorkerTest(unittest.TestCase):
             self.assertTrue(report["all_payload_checksums_valid"])
             self.assertTrue(report["all_result_checksums_valid"])
             self.assertTrue(report["matvec"]["distributed_equals_serial"])
-            self.assertEqual(report["matvec"]["multiply_accumulates"], 128 * 256)
-            self.assertEqual(report["matvec"]["output_elements"], 128)
+            self.assertEqual(report["matvec"]["multiply_accumulates"], 64 * 1024)
+            self.assertEqual(report["matvec"]["output_elements"], 64)
             self.assertEqual(report["transport_counters"]["http_requests"], 32)
             self.assertEqual(report["connection_stats"]["tls_sessions_total"], 0)
             self.assertEqual(report["connection_stats"]["tls_sessions_per_worker_max"], 0)
