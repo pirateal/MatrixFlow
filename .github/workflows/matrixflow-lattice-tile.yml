@@ -214,6 +214,8 @@ jobs:
             von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v \
             von_neumann/rtl/matrixflow_thermal_resident_feedback.v \
             von_neumann/rtl/tb_matrixflow_thermal_resident_feedback.v
+          echo "Generated Icarus image around reported parser line:"
+          nl -ba /tmp/mf_thermal_resident_tb | sed -n '438,452p'
           vvp /tmp/mf_thermal_resident_tb
 
       - name: Synthesize and structurally check resident thermal feedback engine
