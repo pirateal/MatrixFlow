@@ -121,3 +121,30 @@ Build a persistent MatrixFlow gateway, then start eight bounded worker jobs. Eac
 **Acceptance criterion:** the gateway observes eight simultaneous authenticated sessions and receives eight distinct acknowledgements through one public hostname/IP.
 
 After that, dispatch a small INT8 matrix operation across the workers and compare the reconstructed result against a deterministic single-worker reference.
+
+
+## Eight-worker reverse-tunnel compute cluster — verified
+
+A later experiment combined the public reverse tunnel with the eight-worker scheduler.
+
+Successful runs:
+
+- [Run #51795551382](https://github.com/pirateal/MatrixFlow/actions/runs/51795551382)
+- [Run #51796182311](https://github.com/pirateal/MatrixFlow/actions/runs/51796182311)
+
+The latest run completed all 12 jobs successfully: self-test, rendezvous, gateway, seven remote worker jobs, and cleanup. The gateway process hosted Worker 0 locally, so the cluster comprised eight workers across eight independent runner environments and seven remote TLS sessions.
+
+Latest report:
+
+- Matrix: 1,024 × 1,024 INT8.
+- Work: 1,048,576 multiply-accumulates.
+- Eight workers: 128 output rows each.
+- Raw binary payload: 1,056,768 bytes across all eight workers.
+- Payload and result checksums: all valid.
+- Distributed result exactly matched the serial reference.
+- Result sum: 124.
+- Each remote worker used one reusable TLS connection and four HTTP requests.
+
+The paired local-kernel benchmark in run #51796182311 measured an aggregate native-C versus Python-reference speed ratio of 66.697× (per-worker range 54.173×–80.159×). This is a local kernel comparison, **not** a distributed cluster speedup.
+
+See [PERFORMANCE_ANALYSIS.md](PERFORMANCE_ANALYSIS.md) for timing breakdowns, interpretation, and the next optimization plan.

@@ -120,3 +120,21 @@ passed message exchange among eight independent runner environments using a GitH
 
 See [REMOTE_COMPUTE_ARCHITECTURE.md](REMOTE_COMPUTE_ARCHITECTURE.md)
 for the proposed persistent gateway and worker protocol.
+
+
+## Eight-worker public tunnel cluster — verified
+
+The later workflow
+[MatrixFlow Eight-Worker NAT Tunnel Cluster](https://github.com/pirateal/MatrixFlow/actions/runs/51796182311)
+passed with eight worker processes registered through one public tunnel gateway. The gateway runner hosted Worker 0 locally; seven additional GitHub runner jobs connected remotely over HTTPS. This means eight worker nodes across eight runner environments, with seven remote tunnel sessions.
+
+The cluster performed a deterministic 1,024×1,024 INT8 matrix-vector operation:
+
+- 1,048,576 multiply-accumulates, split into 128 rows per worker.
+- 132,096 raw input bytes per worker, including its matrix slice and shared vector.
+- All eight workers registered and completed.
+- All input and result SHA-256 checks passed.
+- Distributed output exactly matched the serial reference.
+- Seven remote TLS sessions were used; each remote worker reused one TLS connection for its four HTTP requests.
+
+See [RESULTS.md](RESULTS.md) and [PERFORMANCE_ANALYSIS.md](PERFORMANCE_ANALYSIS.md) for the recorded measurements and limitations.

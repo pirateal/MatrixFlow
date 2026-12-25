@@ -94,7 +94,10 @@ class GatewayEightWorkerTest(unittest.TestCase):
                         "python_reference_compute_ms": 0.1,
                         "native_compute_ms": 0.0,
                         "kernel_speedup": 1.0,
-                        "kernel_backend": "python-test",
+                        "kernel_backend": "python-fallback",
+                        "worker_pre_result_ms": 2.5,
+                        "tls_connections": 0,
+                        "http_requests_per_worker": 3,
                     },
                     "row_start": task["row_start"],
                     "partial_y": partial_y,
@@ -102,16 +105,6 @@ class GatewayEightWorkerTest(unittest.TestCase):
                 }, conn=conn)
                 self.assertEqual(status, 200, ack)
                 self.assertTrue(ack["accepted"])
-                status, timing_ack = request("POST", "/v1/timing", {
-                    "worker_id": worker_id,
-                    "task_id": task["task_id"],
-                    "result_rtt_ms": 1.0,
-                    "worker_total_ms": 3.1,
-                    "tls_connections": 0,
-                    "http_requests_per_worker": 4,
-                }, conn=conn)
-                self.assertEqual(status, 200, timing_ack)
-                self.assertTrue(timing_ack["timing_accepted"])
             except Exception as exc:
                 failures.append((worker_id, repr(exc)))
             finally:
@@ -136,7 +129,7 @@ class GatewayEightWorkerTest(unittest.TestCase):
             self.assertTrue(report["matvec"]["distributed_equals_serial"])
             self.assertEqual(report["matvec"]["multiply_accumulates"], 64 * 1024)
             self.assertEqual(report["matvec"]["output_elements"], 64)
-            self.assertEqual(report["transport_counters"]["http_requests"], 32)
+            self.assertEqual(report["transport_counters"]["http_requests"], 24)
             self.assertEqual(report["connection_stats"]["tls_sessions_total"], 0)
             self.assertEqual(report["connection_stats"]["tls_sessions_per_worker_max"], 0)
             print(json.dumps({

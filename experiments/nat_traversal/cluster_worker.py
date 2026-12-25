@@ -261,6 +261,20 @@ def main() -> int:
         result_raw = json.dumps(partial_y, separators=(",", ":")).encode("utf-8")
         result_sha256 = hashlib.sha256(result_raw).hexdigest()
         work_sha256 = hashlib.sha256(payload + result_raw).hexdigest()
+        worker_pre_result_ms = (time.perf_counter_ns() - worker_started) / 1_000_000
+        client_timing = {
+            "register_rtt_ms": round(register_ms, 3),
+            "task_wait_ms": round(poll_ms, 3),
+            "compute_ms": round(compute_ms, 3),
+            "python_reference_compute_ms": round(python_reference_compute_ms, 3),
+            "native_compute_ms": round(native_compute_ms, 3),
+            "kernel_speedup": round(kernel_speedup, 3),
+            "kernel_backend": kernel_backend,
+            "worker_pre_result_ms": round(worker_pre_result_ms, 3),
+            "tls_connections": client.connection.connect_count,
+            # Register + task poll + result: three requests on one reusable session.
+            "http_requests_per_worker": client.request_count + 1,
+        }
         status, ack, result_ms = client.request_json(
             "POST", "/v1/result",
             {
@@ -268,15 +282,7 @@ def main() -> int:
                 "task_id": task["task_id"],
                 "payload_sha256": payload_sha256,
                 "work_sha256": work_sha256,
-                "client_timing": {
-                    "register_rtt_ms": round(register_ms, 3),
-                    "task_wait_ms": round(poll_ms, 3),
-                    "compute_ms": round(compute_ms, 3),
-                    "python_reference_compute_ms": round(python_reference_compute_ms, 3),
-                    "native_compute_ms": round(native_compute_ms, 3),
-                    "kernel_speedup": round(kernel_speedup, 3),
-                    "kernel_backend": kernel_backend,
-                },
+                "client_timing": client_timing,
                 "row_start": row_start,
                 "partial_y": partial_y,
                 "result_sha256": result_sha256,
@@ -286,19 +292,6 @@ def main() -> int:
             raise RuntimeError(f"gateway did not accept result: {ack}")
 
         worker_total_ms = (time.perf_counter_ns() - worker_started) / 1_000_000
-        status, timing_ack, timing_ms = client.request_json(
-            "POST", "/v1/timing",
-            {
-                "worker_id": args.worker_id,
-                "task_id": task["task_id"],
-                "result_rtt_ms": round(result_ms, 3),
-                "worker_total_ms": round(worker_total_ms, 3),
-                "tls_connections": client.connection.connect_count,
-                "http_requests_per_worker": client.request_count + 1,
-            },
-        )
-        if status != 200 or timing_ack.get("timing_accepted") is not True:
-            raise RuntimeError(f"gateway did not accept timing metrics: {timing_ack}")
 
         print(f"WORKER_ID={args.worker_id}")
         print(f"WORKER_ROLE={args.role}")
@@ -319,8 +312,8 @@ def main() -> int:
         print(f"KERNEL_BACKEND={kernel_backend}")
         print(f"REGISTER_RTT_MS={register_ms:.3f}")
         print(f"TASK_POLL_RTT_MS={poll_ms:.3f}")
+        print(f"WORKER_PRE_RESULT_MS={worker_pre_result_ms:.3f}")
         print(f"RESULT_POST_RTT_MS={result_ms:.3f}")
-        print(f"TIMING_POST_RTT_MS={timing_ms:.3f}")
         print(f"WORKER_TOTAL_MS={worker_total_ms:.3f}")
         print(f"TLS_CONNECTIONS={client.connection.connect_count}")
         print(f"HTTP_REQUESTS={client.request_count}")

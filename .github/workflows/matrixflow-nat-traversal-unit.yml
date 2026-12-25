@@ -1,0 +1,40 @@
+name: MatrixFlow NAT Traversal Unit Tests
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - "experiments/nat_traversal/**"
+      - ".github/workflows/matrixflow-nat-traversal-unit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mfrc-nat-unit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile native kernel and run bounded protocol tests
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror -fPIC -shared \
+            experiments/nat_traversal/int8_matvec.c -o /tmp/libmfrc_int8_matvec.so
+          python3 -m py_compile \
+            experiments/nat_traversal/cluster_gateway.py \
+            experiments/nat_traversal/cluster_worker.py \
+            experiments/nat_traversal/test_cluster_gateway.py \
+            experiments/nat_traversal/test_int8_matvec_native.py
+          (
+            cd experiments/nat_traversal
+            MFRC_MATVEC_LIB=/tmp/libmfrc_int8_matvec.so \
+              python3 -m unittest -v test_cluster_gateway.py test_int8_matvec_native.py
+          )
+          echo "NAT_TRAVERSAL_UNIT_TESTS=PASS"

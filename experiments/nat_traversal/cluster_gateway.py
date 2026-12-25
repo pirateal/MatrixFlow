@@ -176,6 +176,34 @@ class ClusterState:
                 return 409, {"ok": False, "error": "duplicate_result"}
             if not isinstance(client_timing, dict):
                 return 400, {"ok": False, "error": "client_timing_required"}
+            required_timing_fields = (
+                "register_rtt_ms", "task_wait_ms", "compute_ms",
+                "python_reference_compute_ms", "native_compute_ms",
+                "kernel_speedup", "kernel_backend", "worker_pre_result_ms",
+                "tls_connections", "http_requests_per_worker",
+            )
+            if any(key not in client_timing for key in required_timing_fields):
+                return 400, {"ok": False, "error": "missing_client_timing_field"}
+            numeric_timing_fields = (
+                "register_rtt_ms", "task_wait_ms", "compute_ms",
+                "python_reference_compute_ms", "native_compute_ms",
+                "kernel_speedup", "worker_pre_result_ms",
+            )
+            for key in numeric_timing_fields:
+                value = client_timing[key]
+                if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                        or value < 0 or value > 120000):
+                    return 400, {"ok": False, "error": "invalid_client_timing_value"}
+            if client_timing["kernel_backend"] not in ("native-c", "python-fallback"):
+                return 400, {"ok": False, "error": "invalid_kernel_backend"}
+            tls_connections = client_timing["tls_connections"]
+            request_count = client_timing["http_requests_per_worker"]
+            if (not isinstance(tls_connections, int) or isinstance(tls_connections, bool)
+                    or tls_connections < 0 or tls_connections > 8):
+                return 400, {"ok": False, "error": "invalid_tls_connection_count"}
+            if (not isinstance(request_count, int) or isinstance(request_count, bool)
+                    or request_count != 3):
+                return 400, {"ok": False, "error": "worker_request_count_must_be_three"}
 
             worker_index = int(worker_id.rsplit("-", 1)[1])
             expected_row_start = worker_index * self.rows_per_worker
@@ -193,6 +221,8 @@ class ClusterState:
             if partial_y != self.expected_y[expected_row_start:expected_row_end]:
                 return 422, {"ok": False, "error": "matvec_numerical_mismatch"}
 
+            # Result and timing telemetry arrive together: one fewer HTTP round trip.
+            self.worker_timings[worker_id] = dict(client_timing)
             self.results[worker_id] = {
                 "worker_id": worker_id,
                 "task_id": task_id,
@@ -212,32 +242,6 @@ class ClusterState:
                 "completed": len(self.results),
                 "expected": self.expected_workers,
             }
-
-    def add_timing(self, worker_id: str, task_id: str, result_rtt_ms: float,
-                   worker_total_ms: float, tls_connections: int,
-                   http_requests_per_worker: int) -> tuple[int, dict]:
-        with self.condition:
-            if worker_id not in self.results:
-                return 409, {"ok": False, "error": "result_not_yet_accepted"}
-            if task_id != self.task_id:
-                return 409, {"ok": False, "error": "unknown_task"}
-            if worker_id in self.worker_timings:
-                return 409, {"ok": False, "error": "duplicate_timing"}
-            if not all(0.0 <= value <= 120000.0 for value in (result_rtt_ms, worker_total_ms)):
-                return 400, {"ok": False, "error": "timing_out_of_range"}
-            if tls_connections < 0 or tls_connections > 8:
-                return 400, {"ok": False, "error": "tls_connection_count_out_of_range"}
-            if http_requests_per_worker < 1 or http_requests_per_worker > 16:
-                return 400, {"ok": False, "error": "http_request_count_out_of_range"}
-            self.worker_timings[worker_id] = {
-                **self.results[worker_id]["client_timing"],
-                "result_rtt_ms": round(result_rtt_ms, 3),
-                "worker_total_ms": round(worker_total_ms, 3),
-                "tls_connections": tls_connections,
-                "http_requests_per_worker": http_requests_per_worker,
-            }
-            self.condition.notify_all()
-            return 200, {"ok": True, "timing_accepted": True}
 
     def report(self) -> tuple[bool, dict]:
         with self.lock:
@@ -343,8 +347,7 @@ class ClusterState:
                     "python_reference_compute": timing_stats("python_reference_compute_ms"),
                     "native_compute": timing_stats("native_compute_ms"),
                     "kernel_speedup_per_worker": timing_stats("kernel_speedup"),
-                    "result_rtt": timing_stats("result_rtt_ms"),
-                    "worker_total": timing_stats("worker_total_ms"),
+                    "worker_pre_result": timing_stats("worker_pre_result_ms"),
                 },
                 "native_kernel_speedup": (
                     round(
@@ -489,22 +492,6 @@ def make_handler(state: ClusterState):
                     self.send_json(400, {"ok": False, "error": "worker_registration_fields_required"}, request_bytes)
                     return
                 status, payload = state.register(worker_id, cpu_count, worker_role)
-                self.send_json(status, payload, request_bytes)
-                return
-            if parsed.path == "/v1/timing":
-                fields = ("worker_id", "task_id", "result_rtt_ms", "worker_total_ms",
-                          "tls_connections", "http_requests_per_worker")
-                if any(key not in data for key in fields):
-                    self.send_json(400, {"ok": False, "error": "missing_timing_field"}, request_bytes)
-                    return
-                try:
-                    status, payload = state.add_timing(
-                        str(data["worker_id"]), str(data["task_id"]),
-                        float(data["result_rtt_ms"]), float(data["worker_total_ms"]),
-                        int(data["tls_connections"]), int(data["http_requests_per_worker"]),
-                    )
-                except (TypeError, ValueError):
-                    status, payload = 400, {"ok": False, "error": "invalid_timing_value"}
                 self.send_json(status, payload, request_bytes)
                 return
             if parsed.path == "/v1/result":

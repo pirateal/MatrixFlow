@@ -281,7 +281,7 @@ Move the gateway from temporary GitHub Actions infrastructure to a persistent ho
 | Temporary outbound-established reverse tunnel | Verified |
 | Two-worker bidirectional HTTP request/reply through tunnel | Verified |
 | Eight workers simultaneously attached to one tunnel gateway | Not yet tested |
-| Distributed numerical task execution through tunnel | Not yet tested |
+| Distributed numerical task execution through tunnel | Verified — 1,024×1,024 INT8 MatVec, exact reconstruction |
 | Persistent gateway and stable public IP/hostname | Not yet deployed |
 
 ## Engineering conclusion
@@ -292,3 +292,26 @@ MatrixFlow has demonstrated the two networking building blocks needed for the ne
 2. A separate worker can send a request to a service behind another worker's inbound restriction and receive a reply through an outbound-established tunnel.
 
 The next meaningful proof is to combine these into one persistent gateway and show eight simultaneous authenticated worker sessions. Only after that should the project benchmark distributed MatrixFlow numerical workloads.
+
+
+## 11. Verified eight-worker milestone
+
+The eight-worker reverse-tunnel workflow passed in
+[run #51796182311](https://github.com/pirateal/MatrixFlow/actions/runs/51796182311).
+
+The gateway hosted Worker 0 locally; seven separate worker jobs registered remotely. All eight workers received their assigned raw INT8 matrix rows, computed partial outputs using the native C kernel, and returned checksummed results. The gateway reconstructed the 1,024-element output and compared it against its serial reference.
+
+The latest performance artifact reports:
+
+- Registration spread: 2,549.077 ms.
+- Time from all-worker registration/broadcast to last result: 490.690 ms.
+- Mean worker task-wait time: 1,234.649 ms.
+- Mean native C compute time per worker: 0.135 ms.
+- Mean Python reference compute time per worker: 8.987 ms.
+- Weighted local native-C/Python kernel speed ratio: 66.697×.
+- Seven remote TLS sessions, one per remote worker.
+- Four HTTP requests per worker in the then-current protocol.
+
+The 66.697× figure compares a C kernel with a Python loop on each worker. It is not a distributed speedup. The workload is intentionally small; network scheduling and transport still dominate over native compute.
+
+See [PERFORMANCE_ANALYSIS.md](PERFORMANCE_ANALYSIS.md) for the measured breakdown and the planned reduction from four worker requests to three.
