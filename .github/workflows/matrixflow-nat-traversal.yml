@@ -107,9 +107,22 @@ jobs:
           echo "TEMPORARY_PUBLIC_ENDPOINT=$TUNNEL_URL"
           echo "tunnel_url=$TUNNEL_URL" >> "$GITHUB_OUTPUT"
           echo "Tunnel remains available while this gateway job is alive."
-          sleep 2
-          curl --fail --silent --show-error --max-time 10 \
-            "$TUNNEL_URL/health" | jq -e '.ok == true' >/dev/null
+          PUBLIC_HEALTH=0
+          for attempt in $(seq 1 20); do
+            if curl --ipv4 --fail --silent --show-error --connect-timeout 4 --max-time 8 \
+              "$TUNNEL_URL/health" -o /tmp/mfrc-public-health.json 2>/tmp/mfrc-public-health.err \
+              && jq -e '.ok == true' /tmp/mfrc-public-health.json >/dev/null; then
+              PUBLIC_HEALTH=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$PUBLIC_HEALTH" -ne 1 ]; then
+            echo "PUBLIC_TUNNEL_HEALTH=FAIL"
+            cat /tmp/mfrc-public-health.err || true
+            tail -n 30 /tmp/mfrc-cloudflared.log || true
+            exit 1
+          fi
           echo "PUBLIC_TUNNEL_HEALTH=PASS"
 
       - name: Publish short-lived endpoint for peer worker
