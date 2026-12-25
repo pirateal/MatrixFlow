@@ -44,7 +44,7 @@ jobs:
           # Hivemind's legacy setup.py imports pkg_resources; pin setuptools
           # below the release that removed pkg_resources, and disable isolated
           # build envs so this compatibility pin is respected.
-          python -m pip install "setuptools<81" wheel
+          python -m pip install "setuptools<81" wheel grpcio-tools
           python -m pip install --no-build-isolation -r requirements.txt
 
       - name: Verify imports without loading a model
