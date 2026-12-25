@@ -17,12 +17,13 @@ It is deliberately a research harness, not a replacement for correctness gates o
 |---|---|---|
 | Core correctness | Ubuntu CPU | Existing computational-architecture unit suite and representative algebra, weighted 4D, packed end-to-end and matrix-multiplier checks |
 | FP4 size sweep | Six parallel Ubuntu jobs | Pass64 calculated-residue vs precomputed-residue benchmark at 8, 12, 16, 20, 22 and 24 tiles per axis |
+| Queue-delta density sweep | Five parallel Ubuntu jobs | Compare exact queue, scan-delta and full recomputation at 1, 8, 32, 128 and 512 changed tiles on a 12^4 tile lattice |
 | Adaptive controller | Ubuntu CPU | Sparse/dense, hysteresis, cost-aware and spatial-controller exactness suites |
 | Windows portability | Windows/MSVC | Independent compile, smoke exactness and representative benchmark |
 | MoE/NPU CPU | Ubuntu CPU, checked out from `mf-npu/olmoe-expert-v1` | FP4 reversible/GF16 lattice, adaptive/interaction/multiscale/unified-fabric tests and CPU expert smoke path |
 | Aggregate | Ubuntu | Collects lane artifacts and writes a campaign report |
 
-The six FP4 jobs run independently with `fail-fast: false`, so one failed size does not erase useful results from the others. The workflow retains individual artifacts for 30 days and the aggregate report for 90 days.
+The six FP4 jobs and five queue-delta density jobs run independently with `fail-fast: false`, so one failed point does not erase useful results from the others. The workflow retains individual artifacts for 30 days and the aggregate report for 90 days.
 
 ## Launch
 
@@ -49,8 +50,26 @@ The next factory wave is designed to increase independent experiments without ma
 4. **NPU CPU validation:** retain the independent MoE branch test path and extend it with bounded shape sweeps only after the smoke tests remain stable.
 5. **CUDA:** use a self-hosted GPU runner for NVIDIA measurements. Hosted CPU runners cannot establish CUDA performance.
 
-Each new lane must upload machine-readable records, include source revision and CPU/compiler metadata, and keep correctness checks separate from performance ranking. The aggregate should identify failed or skipped lanes rather than silently omitting them.
+Each new lane must upload machine-readable records, include source revision and CPU/compiler metadata, and keep correctness checks separate from performance ranking. The aggregate identifies failed or skipped lanes and reports available timing and ratio fields instead of assuming one fixed timing-field name.
 
 ## Development rule
 
 The factory is a research accelerator, not an automatic kernel promoter. A candidate advances only when its exactness checks pass, repeated runs show a stable improvement, and the target workload benefits. Hosted-runner winners are shortlisted for confirmation on the i5-10400/RTX 3060 system.
+
+## First expanded campaign findings — run 51714370026
+
+All 16 jobs passed, including the five layout/schedule candidates, six FP4 size points, core exactness, adaptive controller, Windows/MSVC, and CPU MoE/NPU validation.
+
+The candidate records are useful architectural evidence, but not yet production decisions:
+
+| Candidate | Exactness | Observed result | Interpretation |
+|---|---:|---:|---|
+| Morton tile ordering | Pass | 3.875 ms vs 3.610 ms row-major (0.932x) | Reject as a default at this tested size; Morton was slower |
+| Compact 4D schedule | Pass | 3.745 ms vs 4.408 ms row-major (1.177x) | Promising; schedule build cost was 0.346 ms |
+| Topology/operator separation | Pass | 4.511 ms vs 4.469 ms interleaved (0.991x) | Essentially neutral/slightly slower |
+| Event-driven sparse update | Pass | 23.476 ms vs 310.663 ms full recomputation (13.23x) | Strong sparse-workload result; background trajectory is precomputed |
+| Queue delta propagation | Pass | 28.117 ms vs 30.247 ms scan-delta; 15.20x vs full recomputation | Queue adds about 7.6% over scan-delta at 32 changed tiles |
+
+These are hosted-runner observations at one principal workload point, not target-PC results. The sparse speedups compare against full recomputation while reusing a precomputed background trajectory; they must not be interpreted as free computation or a speedup over the entire baseline workload including background construction.
+
+Run 51714370026 exposed a report-format bug: the aggregator expected `kernel_ms`, while candidates emit different timing keys. The workflow now enumerates numeric `*_ms` fields and ratio fields, and adds a five-point changed-input-density sweep for the queue implementation. That sweep will establish where queue bookkeeping wins, where scan-delta is competitive, and where sparse propagation should yield to full recomputation.
