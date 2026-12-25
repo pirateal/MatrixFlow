@@ -1,0 +1,202 @@
+name: MatrixFlow Petals TinyLlama 1.1B four-worker inference
+
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-petals-tinyllama-inference.yml
+      - experiments/petals-eight-worker/run_client_ipfs.py
+      - experiments/petals-eight-worker/run_server_ipfs.py
+      - experiments/petals-eight-worker/ipfs_hivemind_patch.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-petals-tinyllama-${{ github.run_id }}
+  cancel-in-progress: false
+
+env:
+  MODEL_NAME: TinyLlama/TinyLlama-1.1B-Chat-v1.0
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+  MF_DHT_PREFIX: matrixflow-tinyllama-${{ github.run_id }}
+  MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY,/ip4/169.58.130.16/tcp/4001/p2p/12D3KooWGZjwcCwixACHtQJGs6bWbNJvy2TMKRu1p1xGk3yCgY9q"
+
+jobs:
+  preflight:
+    name: Validate TinyLlama and Petals Llama adapter
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals CPU runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo numpy==1.26.4 > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Verify model metadata, tokenizer, and Llama adapter
+        run: |
+          set -euo pipefail
+          python -u - <<'PY'
+          import petals, torch
+          from transformers import AutoTokenizer
+          from petals.utils import AutoDistributedConfig
+          model = "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
+          cfg = AutoDistributedConfig.from_pretrained(model)
+          tok = AutoTokenizer.from_pretrained(model)
+          print("PETALS_VERSION=" + petals.__version__)
+          print("MODEL=" + model)
+          print("MODEL_TYPE=" + str(cfg.model_type))
+          print("ARCHITECTURES=" + str(getattr(cfg, "architectures", None)))
+          print("HIDDEN_SIZE=" + str(cfg.hidden_size))
+          print("MODEL_BLOCKS=" + str(cfg.num_hidden_layers))
+          print("VOCAB_SIZE=" + str(cfg.vocab_size))
+          print("CHAT_TEMPLATE_AVAILABLE=" + str(bool(getattr(tok, "chat_template", None))))
+          assert cfg.model_type == "llama"
+          assert int(cfg.num_hidden_layers) == 22
+          assert tok is not None
+          torch.set_num_threads(1)
+          print("TINYLLAMA_PETALS_PREFLIGHT=PASS")
+          PY
+
+  petals-workers:
+    name: TinyLlama 1.1B CPU worker (${{ matrix.worker.name }})
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 21
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        worker:
+          - { name: tiny-worker-0, blocks: "0:6" }
+          - { name: tiny-worker-1, blocks: "6:12" }
+          - { name: tiny-worker-2, blocks: "12:18" }
+          - { name: tiny-worker-3, blocks: "18:22" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install Petals CPU worker runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo numpy==1.26.4 > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import torch, petals, hivemind
+          torch.set_num_threads(1)
+          print("PETALS_VERSION=" + petals.__version__)
+          print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "installed"))
+          print("TORCH_NUMPY_BRIDGE=READY")
+          PY
+      - name: Report runner capacity and model shard
+        run: |
+          echo "WORKER=${{ matrix.worker.name }}"
+          echo "MODEL=$MODEL_NAME"
+          echo "DHT_PREFIX=$MF_DHT_PREFIX"
+          echo "BLOCK_RANGE=${{ matrix.worker.blocks }}"
+          echo "CPU_THREADS=$(nproc)"
+          free -h
+          df -h .
+      - name: Load and announce assigned TinyLlama blocks
+        timeout-minutes: 19
+        run: |
+          set +e
+          timeout --foreground --signal=TERM --kill-after=12s 1080s \
+            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+              --initial_peers "$BOOTSTRAP_PEER" \
+              --dht_prefix "$MF_DHT_PREFIX" \
+              --public_name "${{ matrix.worker.name }}" \
+              --daemon_startup_timeout 240 \
+              --throughput 1.0 \
+              --device cpu \
+              --torch_dtype float32 \
+              --block_indices "${{ matrix.worker.blocks }}" \
+              --num_handlers 1 \
+              --sender_threads 1 \
+              --max_batch_size 1 \
+              --inference_max_length 128 \
+              --max_disk_space 5GB \
+              --update_period 15 \
+              --expiration 180 \
+              --balance_quality 0 2>&1 | tee petals-tiny-worker.log
+          server_status=${PIPESTATUS[0]}
+          set -e
+          echo "SERVER_EXIT=$server_status"
+          if [ "$server_status" -ne 124 ] && [ "$server_status" -ne 137 ]; then
+            echo "TINYLLAMA_SERVER_EXITED_UNEXPECTEDLY"
+            exit 1
+          fi
+          grep -Ei "MFC_|relay|Running a server|Announced that blocks range|Loaded .* block|accessible via relays" petals-tiny-worker.log || true
+          if ! grep -Eqi "Loaded TinyLlama/TinyLlama-1.1B-Chat-v1.0 block" petals-tiny-worker.log; then
+            echo "TINYLLAMA_ASSIGNED_BLOCKS_NOT_CONFIRMED"
+            exit 1
+          fi
+          echo "TINYLLAMA_WORKER_BLOCK_LOAD=PASS"
+      - name: Upload TinyLlama worker log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-tinyllama-${{ matrix.worker.name }}-log
+          path: petals-tiny-worker.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  distributed-generation:
+    name: Generate tokens through four TinyLlama Petals workers
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 19
+    env:
+      MF_EXPECTED_BLOCKS: "22"
+      MF_EXPECTED_WORKERS: "4"
+      MF_ROUTE_TIMEOUT: "480"
+      MFC_REQUIRE_RELAY_CIRCUIT: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install Petals CPU client runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo numpy==1.26.4 > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Discover all 22 remote blocks and generate tokens
+        timeout-minutes: 16
+        run: |
+          set -euo pipefail
+          python -u experiments/petals-eight-worker/run_client_ipfs.py 2>&1 | tee petals-tiny-client.log
+      - name: Upload TinyLlama generation metrics and client log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-tinyllama-four-worker-generation
+          path: |
+            petals_distributed_metrics.json
+            petals-tiny-client.log
+          if-no-files-found: ignore
+          retention-days: 30
