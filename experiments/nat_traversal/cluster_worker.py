@@ -294,6 +294,18 @@ def main() -> int:
         worker_total_ms = (time.perf_counter_ns() - worker_started) / 1_000_000
 
         print(f"WORKER_ID={args.worker_id}")
+        try:
+            os_threads = len(os.listdir("/proc/self/task"))
+        except OSError:
+            os_threads = -1
+        try:
+            cpu_affinity_count = len(os.sched_getaffinity(0))
+        except (AttributeError, OSError):
+            cpu_affinity_count = -1
+        print("WORKER_PROCESS_COUNT=1")
+        print(f"WORKER_OS_THREADS={os_threads}")
+        print("COMPUTE_KERNEL_THREADS=1")
+        print(f"WORKER_CPU_AFFINITY_COUNT={cpu_affinity_count}")
         print(f"WORKER_ROLE={args.role}")
         print(f"CONNECTION_MODE={client.connection_mode}")
         print("WORKER_REGISTER=PASS")
