@@ -1,7 +1,7 @@
 // Equivalence test for the two legal exclusive-request address selectors.
 // Layout 0 is a conventional mux; layout 1 is a masked OR. The CPU
 // controller guarantees fetch_valid and data_valid are never both asserted.
-\`timescale 1ns/1ps
+`timescale 1ns/1ps
 module tb_von_neumann_exclusive_arbiter_layouts;
   reg clk=0;
   always #5 clk=~clk;
