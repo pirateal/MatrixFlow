@@ -3,9 +3,9 @@
 // access_kind=0: instruction fetch (read-only); access_kind=1: data access.
 // Data writes commit on rising edge; reads are asynchronous.
 //
-// WAIT_CYCLES=0 preserves the original zero-wait contract.
-// WAIT_CYCLES>0 inserts deterministic ready/valid wait states and requires
-// reset to clear the wait-state controller between transactions.
+// WAIT_CYCLES=0 preserves the original zero-wait interface and does not
+// depend on the optional reset pin. WAIT_CYCLES>0 inserts deterministic
+// ready/valid wait states; that mode uses reset to clear the wait controller.
 module von_neumann_shared_memory256x16 #(
     parameter integer WAIT_CYCLES = 0
 ) (
@@ -29,6 +29,10 @@ module von_neumann_shared_memory256x16 #(
     generate
         if (WAIT_CYCLES == 0) begin : zero_wait
             assign ready = valid;
+            always @(posedge clk) begin
+                if (valid && ready && access_kind && write_enable)
+                    mem[address] <= write_data;
+            end
         end else begin : wait_state
             assign ready = valid && wait_active && (wait_counter == 0);
             always @(posedge clk) begin
@@ -48,11 +52,10 @@ module von_neumann_shared_memory256x16 #(
                     wait_counter <= 32'd0;
                 end
             end
+            always @(posedge clk) begin
+                if (valid && ready && access_kind && write_enable && !reset)
+                    mem[address] <= write_data;
+            end
         end
     endgenerate
-
-    always @(posedge clk) begin
-      if (valid && ready && access_kind && write_enable && !reset)
-        mem[address] <= write_data;
-    end
 endmodule
