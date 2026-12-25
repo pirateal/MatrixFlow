@@ -328,7 +328,7 @@ module matrixflow_cpu_npu_soc #(
                         if (thermal_index < 12) begin
                             thermal_initial_state_q2[8*thermal_index +: 8] <=
                                 cpu_mem_wdata[7:0];
-                            thermal_index <= thermal_index + 1'b1;
+                            thermal_index <= (thermal_index == 4'd11) ? 4'd0 : thermal_index + 1'b1;
                         end
                     end
                     default: begin end
@@ -337,7 +337,7 @@ module matrixflow_cpu_npu_soc #(
 
             if (cpu_mmio_select && cpu_mem_ready && !cpu_mem_we &&
                 (cpu_mem_addr == MMIO_THERMAL_DATA) && (thermal_index < 12))
-                thermal_index <= thermal_index + 1'b1;
+                thermal_index <= (thermal_index == 4'd11) ? 4'd0 : thermal_index + 1'b1;
 
             if (npu_result_valid != {PE_COUNT{1'b0}}) begin
                 for (i=0;i<PE_COUNT;i=i+1) begin
