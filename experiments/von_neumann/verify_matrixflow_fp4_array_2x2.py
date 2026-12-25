@@ -16,8 +16,13 @@ TB = RTL / "tb_matrixflow_fp4_array_2x2.v"
 
 
 def run(command: list[str]) -> str:
-    return subprocess.run(command, cwd=ROOT, check=True, text=True,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+    completed = subprocess.run(command, cwd=ROOT, check=False, text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if completed.returncode:
+        raise RuntimeError(
+            f"command failed ({completed.returncode}): {command!r}\\n{completed.stdout}"
+        )
+    return completed.stdout
 
 
 def main() -> None:
