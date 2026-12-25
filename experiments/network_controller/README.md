@@ -4,6 +4,12 @@
 **Protocol:** MFC1  
 **Branch:** cache-aware-matrixflow-lab
 
+## MatrixFlow technology record and attribution
+
+This implementation is the working prototype of the **MatrixFlow Network Reverse Controller**, a MatrixFlow project technology originated by the project owner. The formal architecture, original design elements, MFC1 message framing, identity/routing model, delivery state machine, experiment boundary and verified test evidence are documented in [MATRIXFLOW_NETWORK_REVERSE_CONTROLLER.md](MATRIXFLOW_NETWORK_REVERSE_CONTROLLER.md).
+
+Cloudflare, GitHub Actions, GitHub OIDC and Python are used as infrastructure or implementation components in the experiments. They are not the source of the MatrixFlow reverse-controller architecture or MFC1 routing/state design.
+
 ## Why a controller may be simpler than direct peer networking
 
 The Petals/libp2p experiments showed that a worker can discover a peer through a public relay, but application-level Hivemind RPCs still reset before reaching the registered handler.
