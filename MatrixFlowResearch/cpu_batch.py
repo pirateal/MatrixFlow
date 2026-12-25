@@ -64,17 +64,21 @@ def run_fp4_logic_batch(batch_id: int, batch_size: int):
     for case in range(batch_size):
         pair_index = (batch_id * batch_size + case) % 256
         x, y = pair_index // 16, pair_index % 16
-        checks = (
-            (x & y) == int(np.bitwise_and(x, y)),
-            (x | y) == int(np.bitwise_or(x, y)),
-            (x ^ y) == int(np.bitwise_xor(x, y)),
-            ((x + y) & 15) == int((x + y) & 15),
-            ((x * x + 3 * y + (x ^ y)) & 15) == int((x * x + 3 * y + (x ^ y)) & 15),
+        actual_and = int(np.bitwise_and(np.uint8(x), np.uint8(y)))
+        actual_or = int(np.bitwise_or(np.uint8(x), np.uint8(y)))
+        actual_xor = int(np.bitwise_xor(np.uint8(x), np.uint8(y)))
+        actual_add = int(np.bitwise_and(np.add(np.uint8(x), np.uint8(y)), np.uint8(15)))
+        actual_nonlinear = int(
+            (np.uint16(x) * np.uint16(x) + np.uint16(3 * y) + np.uint16(x ^ y)) & np.uint16(15)
         )
-        if not all(checks):
-            raise AssertionError(f"FP4 logic mismatch for pair ({x}, {y})")
-        digest.update(bytes((x, y, (x & y), (x | y), (x ^ y),
-                             (x + y) & 15, (x * x + 3 * y + (x ^ y)) & 15)))
+        expected = (
+            x & y, x | y, x ^ y, (x + y) & 15,
+            (x * x + 3 * y + (x ^ y)) & 15,
+        )
+        actual = (actual_and, actual_or, actual_xor, actual_add, actual_nonlinear)
+        if actual != expected:
+            raise AssertionError(f"FP4 logic mismatch for pair ({x}, {y}): {actual} != {expected}")
+        digest.update(bytes((x, y, *actual)))
         checked += len(checks)
     return _base_report(
         "fp4_logic", batch_id, start, batch_size, input_pairs=batch_size,
