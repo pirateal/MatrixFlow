@@ -1,0 +1,314 @@
+name: MatrixFlow Single-CPU Baseline and Two-Worker libp2p Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-cpu-p2p-benchmark.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-cpu-p2p-benchmark-cache-aware-matrixflow-lab
+  cancel-in-progress: true
+
+env:
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+
+jobs:
+  single-cpu-token-baseline:
+    name: Single CPU DistilGPT2 token-speed baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install one-thread CPU inference stack
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "numpy==1.26.4" "setuptools<81" wheel
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          python -m pip install "transformers==4.33.3" "huggingface_hub==0.23.5" safetensors
+          python - <<'PY'
+          import numpy, torch
+          assert numpy.__version__ == "1.26.4"
+          assert torch.tensor([1.0, 2.0]).numpy().tolist() == [1.0, 2.0]
+          torch.set_num_threads(1)
+          torch.set_num_interop_threads(1)
+          print("NUMPY_VERSION=" + numpy.__version__)
+          print("TORCH_VERSION=" + torch.__version__)
+          print("TORCH_NUMPY_BRIDGE=PASS")
+          print("TORCH_INTRAOP_THREADS=" + str(torch.get_num_threads()))
+          PY
+      - name: Benchmark small CPU language model on exactly one thread
+        timeout-minutes: 8
+        run: |
+          python -u - <<'PY'
+          import json
+          import os
+          import statistics
+          import time
+          from pathlib import Path
+
+          import torch
+          from transformers import AutoModelForCausalLM, AutoTokenizer
+
+          model_name = "distilgpt2"
+          torch.set_num_threads(1)
+          torch.set_num_interop_threads(1)
+          if hasattr(os, "sched_getaffinity"):
+              print("RUNNER_CPU_AFFINITY=" + str(sorted(os.sched_getaffinity(0))), flush=True)
+          print("CPU_INFERENCE_THREADS=1", flush=True)
+          print("MODEL=" + model_name, flush=True)
+
+          tokenizer = AutoTokenizer.from_pretrained(model_name)
+          model = AutoModelForCausalLM.from_pretrained(model_name)
+          model.eval()
+          prompt_ids = tokenizer("A small computer can generate tokens", return_tensors="pt")["input_ids"]
+
+          def incremental_run(token_count):
+              mask = torch.ones_like(prompt_ids)
+              current_ids = prompt_ids
+              past = None
+              generated = []
+              timings = []
+              for _ in range(token_count):
+                  started = time.perf_counter()
+                  with torch.inference_mode():
+                      result = model(
+                          input_ids=current_ids,
+                          attention_mask=mask,
+                          past_key_values=past,
+                          use_cache=True,
+                      )
+                      next_token = result.logits[:, -1, :].argmax(dim=-1, keepdim=True)
+                      past = result.past_key_values
+                      current_ids = next_token
+                      mask = torch.cat((mask, torch.ones_like(next_token)), dim=1)
+                  timings.append(time.perf_counter() - started)
+                  generated.append(int(next_token.item()))
+              return generated, timings
+
+          incremental_run(4)  # warm-up, not included in measurement
+          generated, latencies = incremental_run(32)
+          decode_latencies = latencies[4:]
+          mean_decode = statistics.mean(decode_latencies)
+          total_seconds = sum(latencies)
+          generated_text = tokenizer.decode(prompt_ids[0].tolist() + generated, skip_special_tokens=True)
+          metrics = {
+              "model": model_name,
+              "device": "cpu",
+              "torch_threads": 1,
+              "generated_tokens": len(generated),
+              "generated_text": generated_text,
+              "first_token_latency_seconds": latencies[0],
+              "mean_decode_step_seconds": mean_decode,
+              "decode_tokens_per_second": 1.0 / mean_decode,
+              "end_to_end_seconds": total_seconds,
+              "end_to_end_tokens_per_second": len(generated) / total_seconds,
+              "decode_step_latencies_seconds": decode_latencies,
+              "torch_version": torch.__version__,
+          }
+          Path("single_cpu_token_metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
+          print("GENERATED_TEXT=" + generated_text, flush=True)
+          print(f"FIRST_TOKEN_LATENCY_SECONDS={latencies[0]:.6f}", flush=True)
+          print(f"DECODE_TOKENS_PER_SECOND={1.0 / mean_decode:.4f}", flush=True)
+          print(f"END_TO_END_TOKENS_PER_SECOND={len(generated) / total_seconds:.4f}", flush=True)
+          print("SINGLE_CPU_INFERENCE=PASS", flush=True)
+          PY
+      - name: Upload single-CPU token metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-single-cpu-token-baseline
+          path: single_cpu_token_metrics.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  two-worker-libp2p-binary-stream:
+    name: Two-worker libp2p binary stream ( ${{ matrix.role }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [worker-a, worker-b]
+    env:
+      MF_ROLE: ${{ matrix.role }}
+      MF_DHT_KEY: matrixflow-libp2p-binary-fixed
+      MF_DONE_KEY: matrixflow-libp2p-binary-done-fixed
+      MF_BOOTSTRAP: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+    steps:
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install Hivemind networking runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          python -m pip install "numpy==1.26.4" "hivemind==1.1.10.post2"
+          python - <<'PY'
+          import numpy, torch, hivemind
+          print("NUMPY_VERSION=" + numpy.__version__)
+          print("TORCH_VERSION=" + torch.__version__)
+          print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "imported"))
+          assert torch.tensor([1.0]).numpy().tolist() == [1.0]
+          PY
+      - name: Establish relayed libp2p peer and exchange a binary payload
+        timeout-minutes: 10
+        env:
+          GOLOG_LOG_LEVEL: info
+        run: |
+          python -u - <<'PY'
+          import asyncio
+          import hashlib
+          import os
+          import socket
+          import time
+          from contextlib import closing
+
+          from hivemind import DHT, P2P, get_dht_time
+          from hivemind.p2p.p2p_daemon_bindings.datastructures import PeerID
+
+          bootstrap = os.environ["MF_BOOTSTRAP"]
+          role = os.environ["MF_ROLE"]
+          dht_key = os.environ["MF_DHT_KEY"]
+          done_key = os.environ["MF_DONE_KEY"]
+          handler_name = "matrixflow-binary-echo-v1"
+
+          async def echo_handler(_, reader, writer):
+              with closing(writer):
+                  payload = await P2P.receive_raw_data(reader)
+                  digest = hashlib.sha256(payload).hexdigest().encode("ascii")
+                  await P2P.send_raw_data(digest, writer)
+                  print(
+                      f"SERVER_RECEIVED_BYTES={len(payload)} SERVER_SHA256={digest.decode()}",
+                      flush=True,
+                  )
+
+          async def main():
+              dht = DHT(
+                  initial_peers=[bootstrap],
+                  start=True,
+                  use_relay=True,
+                  use_auto_relay=True,
+                  client_mode=False,
+              )
+              p2p = None
+              try:
+                  print(f"ROLE={role} HOST={socket.gethostname()}", flush=True)
+                  p2p = await P2P.create(
+                      initial_peers=[bootstrap],
+                      host_maddrs=["/ip4/0.0.0.0/tcp/0"],
+                      use_relay=True,
+                      use_auto_relay=True,
+                      startup_timeout=120,
+                      idle_timeout=120,
+                  )
+                  print(f"LIBP2P_PEER_ID={p2p.peer_id}", flush=True)
+                  maddrs = await p2p.get_visible_maddrs(latest=True)
+                  maddrs_text = [str(addr) for addr in maddrs]
+                  print("LIBP2P_VISIBLE_MADDRS=" + repr(maddrs_text), flush=True)
+
+                  if role == "worker-a":
+                      await p2p.add_binary_stream_handler(handler_name, echo_handler)
+                      record = {
+                          "role": role,
+                          "peer_id": str(p2p.peer_id),
+                          "visible_maddrs": maddrs_text,
+                          "hostname": socket.gethostname(),
+                      }
+                      stored = dht.store(dht_key, record, expiration_time=get_dht_time() + 300)
+                      if not stored:
+                          raise RuntimeError("Worker A could not publish its peer route")
+                      print("WORKER_A_ROUTE_PUBLISHED=PASS", flush=True)
+
+                      deadline = time.monotonic() + 240
+                      while time.monotonic() < deadline:
+                          result = dht.get(done_key)
+                          if result is not None and result.value.get("ok") is True:
+                              print("WORKER_A_RECEIVED_COMPLETION=PASS", flush=True)
+                              return
+                          await asyncio.sleep(3)
+                      raise TimeoutError("Worker A timed out waiting for Worker B")
+                  else:
+                      deadline = time.monotonic() + 180
+                      record = None
+                      while time.monotonic() < deadline:
+                          result = dht.get(dht_key)
+                          if result is not None and result.value.get("role") == "worker-a":
+                              record = result.value
+                              break
+                          await asyncio.sleep(3)
+                      if record is None:
+                          raise TimeoutError("Worker B could not find Worker A's DHT peer route")
+
+                      peer_id = PeerID.from_base58(record["peer_id"])
+                      peer_maddrs = record["visible_maddrs"]
+                      if not peer_maddrs:
+                          raise RuntimeError("Worker A published no visible multiaddresses")
+                      print("WORKER_A_PEER_ID=" + str(peer_id), flush=True)
+                      print("WORKER_A_VISIBLE_MADDRS=" + repr(peer_maddrs), flush=True)
+
+                      client = await P2P.create(
+                          initial_peers=[bootstrap] + peer_maddrs,
+                          host_maddrs=["/ip4/0.0.0.0/tcp/0"],
+                          use_relay=True,
+                          use_auto_relay=True,
+                          startup_timeout=120,
+                          idle_timeout=120,
+                      )
+                      try:
+                          deadline = time.monotonic() + 60
+                          connected_peers = []
+                          while time.monotonic() < deadline:
+                              connected_peers = await client.list_peers()
+                              if any(peer.peer_id == peer_id for peer in connected_peers):
+                                  break
+                              await asyncio.sleep(2)
+                          print("CLIENT_CONNECTED_PEERS=" + repr([str(p) for p in connected_peers]), flush=True)
+
+                          _, reader, writer = await client.call_binary_stream_handler(peer_id, handler_name)
+                          with closing(writer):
+                              payload = bytes((i * 37 + 11) & 0xFF for i in range(256 * 1024))
+                              expected = hashlib.sha256(payload).hexdigest().encode("ascii")
+                              started = time.perf_counter()
+                              await P2P.send_raw_data(payload, writer)
+                              received = await P2P.receive_raw_data(reader)
+                              elapsed = time.perf_counter() - started
+                              if received != expected:
+                                  raise RuntimeError(
+                                      f"Binary stream checksum mismatch: expected={expected!r} received={received!r}"
+                                  )
+                              print(f"BINARY_PAYLOAD_BYTES={len(payload)}", flush=True)
+                              print(f"BINARY_PAYLOAD_SHA256={expected.decode()}", flush=True)
+                              print(f"BINARY_STREAM_SECONDS={elapsed:.6f}", flush=True)
+                              print(f"BINARY_STREAM_MIB_PER_SECOND={(len(payload) / (1024**2)) / elapsed:.4f}", flush=True)
+                              print("TWO_WORKER_LIBP2P_BINARY_STREAM=PASS", flush=True)
+                          dht.store(
+                              done_key,
+                              {"ok": True, "bytes": len(payload), "sha256": expected.decode()},
+                              expiration_time=get_dht_time() + 180,
+                          )
+                      finally:
+                          await client.shutdown()
+              finally:
+                  if p2p is not None:
+                      await p2p.shutdown()
+                  dht.shutdown()
+
+          asyncio.run(main())
+          PY
