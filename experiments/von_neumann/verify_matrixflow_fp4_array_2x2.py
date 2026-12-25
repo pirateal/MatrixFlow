@@ -47,7 +47,7 @@ def main() -> None:
                 out.write(" ".join(fields) + "\n")
         compile_log = run(["iverilog", "-g2012", "-Wall", "-s",
                            "tb_matrixflow_fp4_array_2x2", "-o", str(exe),
-                           str(DOT), str(ARRAY), str(TB)])
+                           str(DOT), str(CORE), str(ARRAY), str(TB)])
         if compile_log.strip():
             print(compile_log, end="")
         output = run(["vvp", str(exe), f"+vectors={vf}"])
