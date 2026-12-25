@@ -22,11 +22,13 @@ Every instruction is one 16-bit word.
 | Destination/source register | [11:9] | `rd` |
 | Register A | [8:6] | `ra` |
 | Register B | [5:3] | `rb` |
-| Reserved / sub-opcode | [2:0] | Must be zero for opcodes 2–5; selects the opcode-E extended operation otherwise |
+| Reserved / sub-opcode | [2:0] | Canonical R-type arithmetic encoding uses zero for opcodes 2–5; current RTL ignores these bits for those opcodes. Opcode E uses them as the extended-operation selector. |
 | Immediate/address | [7:0] | 8-bit value for LDI, direct memory, JMP, JZ or CALL |
 | Indirect reserved | [5:0] | Reserved for LOADR/STORER |
 
-R-type arithmetic encoding is `{opcode, rd, ra, rb, 3'b000}`. Direct memory and LDI encoding is `{opcode, rd, 1'b0, imm8_or_address8}`. Register-indirect encoding is `{opcode, rd, ra, 6'b0}`. JMP/JZ/CALL use the low eight bits as an absolute target address. RET uses the fixed encoding `16'hD000`.
+Canonical R-type arithmetic encoding is `{opcode, rd, ra, rb, 3'b000}`. Canonical direct memory and LDI encoding is `{opcode, rd, 1'b0, imm8_or_address8}`. Canonical register-indirect encoding is `{opcode, rd, ra, 6'b0}`. JMP/JZ/CALL use the low eight bits as an absolute target address. RET is canonically encoded as `16'hD000`.
+
+The present RTL decodes these operations primarily by opcode and the fields they consume: unused/reserved bits are ignored rather than trapped. Software and generated programs should use the canonical zero-filled encodings. The only currently defined illegal-instruction trap is opcode E with sub-opcode 4–7.
 
 ## Operations
 
