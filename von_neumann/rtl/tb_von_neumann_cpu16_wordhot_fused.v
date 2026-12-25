@@ -129,11 +129,14 @@ module tb_von_neumann_cpu16;
                 pc0 !== pc7 || h0 !== h7 || r0 !== r7 || z0 !== z7 ||
                 pc0 !== pc8 || h0 !== h8 || r0 !== r8 || z0 !== z8 ||
                 pc0 !== pc9 || h0 !== h9 || r0 !== r9 || z0 !== z9 ||
-                pc0 !== pc10 || h0 !== h10 || r0 !== r10 || z0 !== z10 ||
-                pc0 !== pc11 || h0 !== h11 || r0 !== r11 || z0 !== z11)
-                $fatal(1, "CPU layout mismatch at cycle %0d", cycles);
+                pc0 !== pc10 || h0 !== h10 || r0 !== r10 || z0 !== z10)
+                $fatal(1, "non-fused CPU layout mismatch at cycle %0d", cycles);
         end
         if (!h0 || !h1 || !h2 || !h3 || !h4 || !h5 || !h6 || !h7 || !h8 || !h9 || !h10 || !h11) $fatal(1, "CPU configurations failed to halt");
+        // Fused fetch intentionally changes cycle timing. Compare its
+        // architectural state only after both implementations have halted.
+        if (pc0 !== pc11 || h0 !== h11 || r0 !== r11 || z0 !== z11)
+            $fatal(1, "fused word-hot CPU architectural state differs at halt");
         if (pc0 !== 8'd13) $fatal(1, "unexpected halt PC %0d", pc0);
         if (r0[31:16] !== 16'h0025) $fatal(1, "R1 incorrect: %h", r0[31:16]);
         if (r0[47:32] !== 16'h0017) $fatal(1, "R2 incorrect: %h", r0[47:32]);
