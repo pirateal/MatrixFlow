@@ -42,6 +42,7 @@ This roadmap separates verified implementation from work that remains open. A pa
 - [x] Implement illegal extended-opcode trap through `debug_fault`.
 - [x] Verify unified-memory self-modifying code and shared-memory ready/valid waits in the documented RTL configurations.
 - [x] Inhibit shared-memory writes on CPU reset and verify reset aborts otherwise-ready STORE/CALL transactions at memory waits 0, 1 and 3.
+- [ ] Verify reset during stalled FETCH, fused PREFETCH, CALL and RET transactions at wait=3; new dedicated tests are included in the next exact-head run.
 - [x] Compare conventional and MatrixFlow register-file layouts and baseline/fused-fetch configurations for the tested programs.
 - [ ] Add a separate independent 16-bit architectural software model and use it as a second oracle (not just multiple RTL configurations).
 - [ ] Complete the independent reset/fault/ready-valid audit beyond the accepted-edge STORE/CALL reset-abort test, including reset during back-pressure, reset after a latched fault, request-payload stability and exactly-once side effects.

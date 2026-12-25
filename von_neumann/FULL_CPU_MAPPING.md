@@ -4,7 +4,7 @@
 **Commit:** `35778e4a4c6c0f97a129b00dba8edcd494fb5a7b`
 **Library:** pinned Nangate45 typical Liberty, Yosys/ABC technology mapping
 
-The complete 256 × 16-bit unified-memory CPU was mapped across four physical register-file layouts and both fetch-fusion settings. Every configuration was mapped twice; area and constrained ABC delay matched exactly between the two repetitions. The report was generated and uploaded as the `full-cpu-mapping-report` artifact.
+The complete 256 × 16-bit unified-memory CPU was mapped across four physical register-file layouts and both fetch-fusion settings. Every configuration was mapped twice; area and constrained ABC delay matched exactly between the two repetitions. The independent audit [run #51748053904](https://github.com/pirateal/MatrixFlow/actions/runs/51748053904) reran the same eight configurations with Yosys 0.52; all sixteen area/timing pairs matched the main workflow exactly. Its `cpu-v1-ppa-audit` artifact includes the CSV and all 32 raw mapping logs. The report was generated and uploaded as the `full-cpu-mapping-report` artifact.
 
 ## Latest eight-configuration sweep
 

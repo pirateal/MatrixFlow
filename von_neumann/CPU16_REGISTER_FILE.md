@@ -42,13 +42,19 @@ The integrated CPU test additionally executes arithmetic, LOAD/STORE and branch 
 
 ## Full-CPU mapping result
 
-The four layouts were measured in the complete 256x16 unified-memory CPU with ALU layout 4. The joint sweep found two Pareto candidates:
+The latest full-CPU Nangate45 sweep is [run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449). Its eight configurations were each repeated twice with exact area and timing equality. The independent PPA audit [run #51748053904](https://github.com/pirateal/MatrixFlow/actions/runs/51748053904) reproduced every area and delay value exactly with Yosys 0.52.
 
-- Layout 2 with fused fetch off: lowest mapped area, 35031.136 Nangate45 area units at 1050.44 ps.
-- Layout 3 with fused fetch on: lowest mapped delay, 35137.536 area units at 993.13 ps.
+The globally non-dominated configurations are:
 
-These are Yosys/ABC Nangate45 mapping estimates, not placed-and-routed timing or power results. See [FULL_CPU_MAPPING.md](FULL_CPU_MAPPING.md) for the complete eight-configuration table, repeatability checks and reproduction details.
+- Layout 0, fusion off: fastest estimated delay, 997.46 ps (area 35728.056).
+- Layout 1, fusion on: 1060.60 ps (area 35650.650).
+- Layout 2, fusion off: 1075.25 ps (area 35481.208).
+- Layout 3, fusion off: lowest mapped area, 1190.40 ps (area 35446.096).
+
+Within fusion-on choices, layout 3 is the lowest-area configuration (35502.488 area, 1076.86 ps) and layout 1 is the fastest (35650.650 area, 1060.60 ps). The full table and flow assumptions are in [FULL_CPU_MAPPING.md](FULL_CPU_MAPPING.md) and [CPU_V1_PPA_AUDIT.md](CPU_V1_PPA_AUDIT.md).
+
+These are pre-layout Yosys/ABC mapping estimates, not placed-and-routed timing, FPGA fit or power results.
 
 ## Interpretation
 
-The best register-file organization depends on the fetch policy and the objective. Layout 2 is the measured area choice in the baseline CPU; layout 3 is the measured delay choice when paired with fused fetch. Keep these as selectable structures until a target-specific physical implementation confirms the same trade-off.
+The current AUTO policy remains an explicit Pareto compromise: layout 2 without fusion keeps area close to the minimum while improving estimated delay; layout 3 with fusion gives the smallest fused area, but is not the fastest fused configuration. Keep all four layouts selectable until a target-specific physical implementation confirms the trade-off.

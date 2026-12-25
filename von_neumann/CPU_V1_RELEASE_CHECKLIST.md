@@ -30,6 +30,7 @@
 - [x] CALL/RET nested stack tests at configured memory waits 0, 1 and 3.
 - [x] Stack-bound tests for empty RET and stack overflow at configured memory waits 0, 1 and 3.
 - [x] Reset-abort test proves an otherwise-ready STORE and CALL stack push do not commit on the reset edge, at waits 0, 1 and 3.
+- [ ] Reset during stalled FETCH, fused PREFETCH, CALL and RET; dedicated tests are wired into the next full CPU run.
 - [x] Self-modifying-code test against the unified memory model.
 - [x] Fetch-fusion workload sweep and architectural comparison.
 - [x] Yosys generic synthesis and Nangate45 Yosys/ABC mapping reports for selected layouts.
