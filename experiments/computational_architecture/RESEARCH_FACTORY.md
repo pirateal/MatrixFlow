@@ -19,12 +19,14 @@ It is deliberately a research harness, not a replacement for correctness gates o
 | FP4 size sweep | Six parallel Ubuntu jobs | Pass64 calculated-residue vs precomputed-residue benchmark at 8, 12, 16, 20, 22 and 24 tiles per axis |
 | Queue-delta density sweep | Nine parallel Ubuntu jobs | Compare exact queue, scan-delta and full recomputation at 1, 8, 32, 48, 64, 80, 96, 128 and 512 changed tiles on a 12^4 tile lattice |
 | Queue/scan controller sweep | 25 parallel Ubuntu jobs | Five dirty densities × five queue cutoffs; verifies queue, scan and selected policy against full reference and records policy regret |
+| Queue/scan spatial-pattern sweep | 15 parallel Ubuntu jobs | Clustered, farthest-point even, and deterministic random source layouts × five matched densities; includes queue index setup and background build accounting |
+| Unequal-dimensional GF(16) sweep | Four parallel Ubuntu jobs | 2D–5D outer lattice axes with independent unequal input/output and local shapes; dense vs factorized FP4/GF(16) execution, linear and nonlinear cross-axis variants |
 | Adaptive controller | Ubuntu CPU | Sparse/dense, hysteresis, cost-aware and spatial-controller exactness suites |
 | Windows portability | Windows/MSVC | Independent compile, smoke exactness and representative benchmark |
 | MoE/NPU CPU | Ubuntu CPU, checked out from `mf-npu/olmoe-expert-v1` | FP4 reversible/GF16 lattice, adaptive/interaction/multiscale/unified-fabric tests and CPU expert smoke path |
 | Aggregate | Ubuntu | Collects lane artifacts and writes a campaign report |
 
-The six FP4 jobs, nine queue-delta density jobs and 25 queue/scan policy jobs run independently with `fail-fast: false`, so one failed point does not erase useful results from the others. The workflow retains individual artifacts for 30 days and the aggregate report for 90 days.
+The six FP4 jobs, nine queue-delta density jobs, 25 queue/scan policy jobs, 15 spatial-pattern jobs and four unequal-dimensional jobs run independently with `fail-fast: false`, so one failed point does not erase useful results from the others. The workflow retains individual artifacts for 30 days and the aggregate report for 90 days.
 
 ## Launch
 
@@ -130,3 +132,13 @@ Pass35 adds a configurable queue-versus-scan policy experiment in `fp4_queue_sca
 - reports selected engine, queue/scan/adaptive timings, and regret relative to the faster measured engine.
 
 The cutoff is an experimental parameter, not a production setting. This first pass is a static policy sweep; it does not yet implement a dynamic calibration/hysteresis policy. The next backlog items are spatial-pattern testing, end-to-end background/setup accounting, and a robust selector that can justify its calibration overhead.
+
+
+## Spatial queue/scan and unequal-dimensional expansion
+
+The next automated wave adds two independent research lanes:
+
+- **Pass36 — queue/scan spatial distribution.** For matched dirty counts, deterministic clustered, farthest-point evenly distributed, and seeded-random sources are tested on the same 12^4 toroidal tile lattice. Queue, scan-delta, and full perturbed recomputation must produce exactly the same final state. The queue timing includes dependency-index construction. Background trajectory generation is measured separately; the report carries both incremental timings and background-plus-delta end-to-end estimates.
+- **Pass37 — unequal-dimensional FP4/GF(16) cross-lattice.** Four jobs cover 2D, 3D, 4D, and 5D outer-axis families (corresponding to 4D, 6D, 8D, and 10D tensor orders when output/input outer and local axes are written explicitly). Each case uses different input/output outer shapes and local shapes. A shared basis plus interaction core builds a structured tensor over GF(16); dense materialized execution is checked bit-for-bit against factorized contraction. The nonlinear variant applies a GF(16) S-box and a cross-axis gate coupling outer and local input neighbours before projection. This proves equivalence for the generated structured operator, not arbitrary dense tensors or universal compression.
+
+These lanes expand the automated backlog without promoting experimental code into the production path. First-run timing and exactness evidence will determine the next batch.

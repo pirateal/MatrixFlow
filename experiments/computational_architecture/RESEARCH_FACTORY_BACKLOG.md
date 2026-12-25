@@ -22,10 +22,10 @@ This is the factory's execution queue. Items are ordered by dependency and value
 | F-004 | P0 | Queue-vs-scan density sweep | Automated | Nine density points, exact checksums |
 | F-005 | P0 | Adaptive queue-vs-scan selector threshold sweep | Newly added | 25 combinations (five densities × five thresholds), both engines and selected output match full reference |
 | F-006 | P1 | Quantify controller regret against the faster measured engine; select a conservative threshold with a deadband | Pending F-005 | Repeated threshold comparison; decision overhead included |
-| F-007 | P1 | Add spatial distributions (clustered, evenly spaced, random) to queue/scan comparison | Pending | Exactness and timing at matched density for all patterns |
-| F-008 | P1 | Compare full recompute, scan-delta, queue-delta, and adaptive policy with background/setup accounting | Partial | End-to-end totals plus clearly separated incremental timings |
-| F-009 | P1 | Explore unequal outer lattice dimensions and local tile shapes; include linear/nonlinear interaction variants | Planned | Parameterized shape sweep, exact reference, machine-readable results |
-| F-010 | P1 | Explore 2D→3D→4D→higher-dimensional tensor layouts and alternative traversal schedules | Partial | Multiple non-symmetric shapes; layout and schedule costs included |
+| F-007 | P1 | Add spatial distributions (clustered, evenly spaced, random) to queue/scan comparison | Newly automated; first campaign pending | 15 matched-density pattern jobs, exact queue/scan/full comparison, setup-aware timings |
+| F-008 | P1 | Compare full recompute, scan-delta, queue-delta, and adaptive policy with background/setup accounting | Extended in spatial campaign; first results pending | Background build and queue-index setup reported separately; delta-only and end-to-end estimates retained |
+| F-009 | P1 | Explore unequal outer lattice dimensions and local tile shapes; include linear/nonlinear interaction variants | Newly automated; first campaign pending | Exact GF(16) factorization over unequal 2D–5D outer axes, local shapes, and nonlinear cross-axis gate |
+| F-010 | P1 | Explore 2D→3D→4D→higher-dimensional tensor layouts and alternative traversal schedules | Extended with 2D–5D GF(16) sweep | 4D/6D/8D/10D structured tensor orders, non-symmetric input/output shapes, exact oracle, and timing records |
 | F-011 | P1 | Extend FP4/FP8 and GF(16) packed arithmetic comparisons | Partial | Scalar oracle, packed implementation, randomized and directed tests |
 | F-012 | P1 | CPU MoE/NPU integration and bounded model/fabric workloads | Automated smoke path | CPU tests and benchmark artifacts; no GPU claims |
 | F-013 | P2 | RTL arbiter/ALU synthesis matrix and architectural completion equivalence | Separate project lane | Yosys/available synthesis reports, area/delay, reference equivalence |
@@ -39,6 +39,8 @@ The queue/scan controller is a configurable research policy, not a production de
 
 The initial policy uses a fixed threshold solely to make the threshold sweep measurable. It is not assumed to be optimal. The follow-up is to test a conservative deadband or cost model and include any calibration overhead in the total.
 
+The next campaign adds 15 queue/scan spatial cases (three deterministic layouts × five densities) and four unequal-dimensional GF(16) jobs (2D through 5D outer lattices). The spatial candidate checks queue, scan and full recomputation for exact equality. Its queue timing includes dependent-index construction; the shared background build is measured separately so incremental and estimated end-to-end costs can both be inspected. The dimensional sweep constructs a structured FP4/GF(16) tensor from a shared basis and interaction core, then checks dense materialized execution against factorized contraction in both a linear mode and a nonlinear cross-axis input-gate mode. These are research lanes; neither changes a production default.
+
 ## Definition of done for a research item
 
 - The implementation compiles on the intended runner.
@@ -50,4 +52,4 @@ The initial policy uses a fixed threshold solely to make the threshold sweep mea
 
 ## Next-wave selection
 
-After the queue/scan matrix completes, the factory should prioritise the highest-value unresolved items in this order: controller regret/deadband, spatial density patterns, end-to-end cost accounting, unequal-dimensional layouts, and FP4/FP8 packed arithmetic. RTL and CUDA remain separate lanes because their toolchains and hardware requirements differ from hosted CPU runners.
+After the queue/scan threshold and spatial matrices complete, the factory should prioritise controller regret/deadband and calibration stability, end-to-end cost accounting, deeper unequal-dimensional interaction variants, and FP4/FP8 packed arithmetic. RTL synthesis remains a separate toolchain lane; CUDA remains blocked on a self-hosted NVIDIA runner.
