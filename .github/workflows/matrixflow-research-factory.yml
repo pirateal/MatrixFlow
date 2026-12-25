@@ -134,10 +134,18 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
       - name: Identify Windows CPU
         shell: pwsh
         run: Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,L3CacheSize | Format-List
+      - name: Fetch only the required C++ sources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "https://raw.githubusercontent.com/pirateal/MatrixFlow/$env:GITHUB_SHA/experiments/computational_architecture"
+          foreach ($file in @("fp4_weighted_4d_mesh.cpp","fp4_weighted_4d_residue_modes.cpp")) {
+            curl.exe -fsSL "$base/$file" -o $file
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
