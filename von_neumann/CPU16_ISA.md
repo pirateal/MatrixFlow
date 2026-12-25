@@ -8,7 +8,7 @@ The register file contains eight 16-bit registers:
 
 - **R0** is hardwired to zero; writes to it are ignored.
 - **R1–R7** are general-purpose registers.
-- The register file provides two asynchronous read ports and one synchronous write port. `RF_LAYOUT=0` uses conventional word storage; `RF_LAYOUT=1` uses MatrixFlow bit planes.
+- The register file provides two asynchronous read ports and one synchronous write port. `RF_LAYOUT=0..3` selects four measured physical layouts: conventional word-major, bit-plane mux, bit-plane one-hot masked-OR, and word-major one-hot masked-OR. `RF_LAYOUT=4` selects the measured AUTO policy: layout 2 without fetch fusion or layout 3 with fetch fusion.
 
 All immediate and register-indirect data addresses and stack return PCs are 8-bit word addresses. Indirect operations use the low eight bits of their base register. LDI zero-extends its 8-bit immediate to 16 bits.
 
@@ -74,7 +74,7 @@ CALL (opcode C) uses the low eight instruction bits as an absolute target. On an
 
 RET (opcode D, fixed encoding `16'hD000`) reads `MEM[SP+1]`, uses its low byte as the return PC and increments the stack pointer after the read is accepted. The stack pointer therefore identifies the next free location in a descending stack.
 
-The default `STACK_TOP` is `8'hFF`. The first CALL writes word `0xFF`; a nested CALL writes word `0xFE`; RET unwinds these entries in reverse order. The stack is in unified memory alongside instructions and data. Software must reserve its stack region. Overflow/underflow detection and stack-bound traps are not implemented.
+The default `STACK_TOP` is `8'hFF`. The first CALL writes word `0xFF`; a nested CALL writes word `0xFE`; RET unwinds these entries in reverse order. The stack is in unified memory alongside instructions and data. Software must reserve its stack region. The RTL tracks stack depth and traps both empty-stack RET and full-stack CALL before issuing a memory transaction. The default legal stack range is `0xE0..0xFF` (32 words); `debug_stack_fault` latches the violation.
 
 CALL/RET use the shared-memory data ready/valid handshake and serialize with instruction fetch. They do not update the zero flag. The current stack pointer is exposed on the CPU's `debug_stack_pointer` output.
 
@@ -102,7 +102,7 @@ Opcode E uses the normal three-register fields plus the low three bits as a sub-
 | E...010 | SHR | `R[rd] ← R[ra] >> R[rb][3:0]` (logical right shift). |
 | E...011 | CMP | Set Z when `R[ra] == R[rb]`; do not write a general register. |
 
-SUB, SHL and SHR update Z from their 16-bit result. CMP updates Z from equality. The current architectural condition state remains the single zero flag; carry, negative and signed-overflow flags are not yet implemented. Sub-opcodes 4–7 are illegal instructions: the CPU halts and latches `debug_fault`. The separate `debug_stack_fault` output remains reserved for stack-bound violations.
+SUB, SHL and SHR update Z from their 16-bit result. CMP updates Z from equality. The current architectural condition state remains the single zero flag; carry, negative and signed-overflow flags are not yet implemented. Sub-opcodes 4–7 are illegal instructions: the CPU halts and latches `debug_fault`. `debug_stack_fault` latches an invalid CALL/RET stack-bound operation; `debug_fault` latches illegal instructions.
 
 ## Verification
 
@@ -153,8 +153,3 @@ GitHub Actions run [#290](https://github.com/pirateal/MatrixFlow/actions/runs/51
 | 3 | 111 | 93 | 18 |
 
 The test checks the final PC, halt state, registers, zero flag, both modified instruction words and the full 256-word memory image. This verifies the intended stored-program behavior in this RTL model: a later instruction fetch sees a data write to the same address space. There is no instruction cache in this CPU, so cache invalidation is not part of this test.
-## Nested CALL/RET verification — run #304
-
-A two-level subroutine program calls a first routine, which calls a second routine before returning to its caller and then to main. The test checks both saved return addresses (`0x02` at stack word `0xFF` and `0x0A` at `0xFE`), the final stack pointer (`0xFF`), register results, the caller's STORE result and the complete 256-word memory image.
-
-GitHub Actions run [#304](https://github.com/pirateal/MatrixFlow/actions/runs/51598629993) passed the early nested CALL/RET test at configured memory waits of 0, 1 and 3 cycles. The full architecture workflow continues afterward.
