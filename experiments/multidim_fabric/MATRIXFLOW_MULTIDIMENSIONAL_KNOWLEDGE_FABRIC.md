@@ -127,10 +127,27 @@ The serialized index estimates were 2,788 / 10,852 / 44,646 bytes for 64 / 256 /
 
 The result supports a hardware direction worth testing: a banked anchor decoder feeding a smaller candidate-comparator set. The next benchmark should vary anchor-axis distribution and overlap deliberately, then include misses and mixed traffic before drawing broader conclusions.
 
+### Mixed-traffic and anchor-distribution stress run
+
+A further GitHub CPU run compared the indexed and linear implementations using identical 400-request streams, 256 / 1,024 / 4,096 patterns, two anchor distributions, overlapping two-axis patterns, and a mixture of known and absent contexts. The actual hit rate varied with pattern coverage (about 14–18%); the absent-context half of the stream always misses. Before timing, every indexed result was compared with the linear reference for hit status, result mode, and payload.
+
+| Patterns | Anchor layout | Hit rate | Linear median | Indexed median | Reduction |
+|---:|---|---:|---:|---:|---:|
+| 256 | balanced | 14.25% | 65,850 ns | 4,818 ns | 13.67× |
+| 256 | skewed | 15.00% | 67,702 ns | 5,608 ns | 12.07× |
+| 1,024 | balanced | 14.00% | 262,542 ns | 11,226 ns | 23.39× |
+| 1,024 | skewed | 18.00% | 244,650 ns | 17,937 ns | 13.64× |
+| 4,096 | balanced | 17.25% | 1,064,515 ns | 37,386 ns | 28.47× |
+| 4,096 | skewed | 15.25% | 1,008,416 ns | 69,846 ns | 14.44× |
+
+All six stress cases passed the differential correctness gate, and the complete CPU suite passed 18 tests. The skewed layout costs more than the balanced layout at 4,096 patterns, consistent with larger candidate buckets. Even so, the index remained substantially faster than the linear scan in these tested cases. These are Python CPU-runner observations, not RTL throughput, latency, energy, or silicon results.
+
+The mixed workload also makes an important distinction: a miss still performs address probes and, for known contexts, candidate checks. The absent-context misses are cheap because no context-specific buckets exist; a miss against a populated context with no matching wildcard pattern is more expensive. A future test should isolate those two miss classes and report candidate comparisons, not just elapsed time.
+
 These results do **not** disprove the architectural idea. They show that the current Python implementation is not an accelerator and that a linear hierarchy scan is unsuitable as the lookup structure. The next experiment should index patterns by a constrained anchor axis (or a banked prefix) so a request examines a small candidate set rather than every stored pattern. The indexed implementation must preserve specificity, ambiguity, and context semantics, and be benchmarked against the scan implementation on the same query set.
 
 ## Hardware implications and next experiments
 
-A useful hardware path is to compare a banked prefix decoder, parallel pattern comparators, and a small composition directory. The benchmark should next be extended with controlled misses, mixed hit rates, route depth/branching, query locality, and larger sparse address spaces. A nonlinear coordinate transform should be explored only with exact inverse and collision checks.
+A useful hardware path is to compare a banked prefix decoder, parallel pattern comparators, and a small composition directory. The benchmark now includes mixed hit/miss traffic and balanced/skewed anchor distributions. Next isolate populated-context misses, report candidate comparisons and bucket-size distributions, then add route depth/branching, query locality, and larger sparse address spaces. A nonlinear coordinate transform should be explored only with exact inverse and collision checks.
 
 Only after CPU semantics and cost trade-offs are clear should we translate the protocol into RTL with request/ready/valid handshakes, arbitration, and back-pressure.
