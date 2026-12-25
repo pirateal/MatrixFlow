@@ -36,10 +36,12 @@ Do not select `ADDRESS_LAYOUT=1` in the general round-robin mode. The generate c
 
 The CPU bus controller resolves `FETCH_ADDRESS_LAYOUT=2` and `ARBITER_ADDRESS_LAYOUT=2` at elaboration:
 
-| `PIPELINED_FETCH` | Effective fetch layout | Effective arbiter layout |
-|---:|---:|---:|
-| 0 (baseline) | 1 (masked OR) | 1 (masked OR) |
-| 1 (fetch fusion) | 0 (nested mux) | 0 (nested mux) |
+| `PIPELINED_FETCH` | Effective fetch layout | Effective arbiter layout | Joint mapping area | ABC delay estimate |
+|---:|---:|---:|---:|---:|
+| 0 (baseline) | 0 (nested mux) | 1 (masked OR) | 251.902 | 271.63 ps |
+| 1 (fetch fusion) | 1 (masked OR) | 0 (nested mux) | 289.674 | 349.76 ps |
+
+The values above are from the repeat-checked 18-configuration Nangate45 sweep in [workflow run #396](https://github.com/pirateal/MatrixFlow/actions/runs/51700626482). The area and delay are synthesis/mapping estimates, not placed-and-routed results. AUTO now selects the measured joint Pareto candidate independently for each path.
 
 This is a compile-time decision based on the measured topology sweep. It avoids adding a runtime selector to the datapath. Explicit layout values 0 and 1 remain available for controlled experiments.
 
