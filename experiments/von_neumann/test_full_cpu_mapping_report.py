@@ -22,7 +22,7 @@ class FullCpuMappingReportTests(unittest.TestCase):
             path.write_text(TIMING_SAMPLE, encoding="utf-8")
             self.assertEqual(read_measurement(path), (None, 996.19))
 
-    def test_collects_all_six_configs_and_requires_exact_repeats(self):
+    def test_collects_all_eight_configs_and_requires_exact_repeats(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for rf in range(4):
