@@ -12,7 +12,7 @@ import socket
 from hivemind import DHT as _HivemindDHT, P2P
 from hivemind.dht.node import DHTNode
 from hivemind.p2p.p2p_daemon_bindings.datastructures import PeerID
-from hivemind.utils.multiaddr import Multiaddr
+from multiaddr import Multiaddr
 
 
 _ORIGINAL_DHTNODE_CREATE = DHTNode.create.__func__
