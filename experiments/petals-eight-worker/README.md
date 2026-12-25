@@ -276,3 +276,21 @@ Interpretation:
 - The one-CPU DistilGPT2 result is a local baseline only; it is not a distributed result and is not directly comparable to BLOOM-560M until prompt length, model, dtype, and generation settings are matched.
 
 No distributed token rate is accepted until generated output is produced through both MatrixFlow worker ranges.
+
+
+### Verified single-CPU generation baseline
+
+The single-CPU job in [run 51799821985](https://github.com/pirateal/MatrixFlow/actions/runs/51799821985) passed using the real `distilgpt2` model and one PyTorch inference thread:
+
+| Metric | Result |
+|---|---:|
+| Model | `distilgpt2` |
+| PyTorch intra-op / inter-op threads | 1 / 1 |
+| Generated tokens | 32 |
+| First-token latency | 43.713 ms |
+| Steady-state decode speed | 47.5052 tokens/s |
+| End-to-end generation speed | 46.1987 tokens/s |
+
+The decode metric excludes the first four measured steps after a separate four-token warm-up. End-to-end includes prompt prefill and all 32 generated tokens. This is a local CPU reference, not a Petals or distributed measurement. The run also verified NumPy 1.26.4 with CPU PyTorch 2.1.2 and uploaded `single_cpu_token_metrics.json` as a workflow artifact.
+
+The two-worker libp2p binary-stream test in the same workflow is the next network acceptance test. Both Hivemind installs passed after switching the source build to the already-pinned setuptools environment; the two workers are currently in the direct/relayed stream step. No binary-stream pass or distributed BLOOM token rate has yet been recorded.
