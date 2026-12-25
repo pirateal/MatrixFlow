@@ -8,6 +8,8 @@ on:
       - "experiments/von_neumann/matrixflow_neural_logic.py"
       - "experiments/von_neumann/test_matrixflow_neural_logic.py"
       - "experiments/von_neumann/matrixflow_fp4_dot16_reference.py"
+      - "von_neumann/rtl/matrixflow_neural_logic_recurrent_4x4.v"
+      - "von_neumann/rtl/tb_matrixflow_neural_logic_recurrent_4x4.v"
       - ".github/workflows/matrixflow-neural-logic.yml"
   pull_request:
     paths:
@@ -39,3 +41,15 @@ jobs:
         run: python -m unittest discover -s experiments/von_neumann -p 'test_matrixflow_neural_logic.py' -v
       - name: Run eight-step demonstration
         run: python experiments/von_neumann/matrixflow_neural_logic.py --steps 8
+      - name: Simulate 4x4 recurrent FP4 RTL and verify event-gated bank swaps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog yosys
+          iverilog -g2012 -Wall -s tb_matrixflow_neural_logic_recurrent_4x4 -o /tmp/mf_neural_logic_tb \
+            von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v \
+            von_neumann/rtl/matrixflow_neural_logic_recurrent_4x4.v \
+            von_neumann/rtl/tb_matrixflow_neural_logic_recurrent_4x4.v
+          vvp /tmp/mf_neural_logic_tb
+      - name: Synthesize recurrent FP4 RTL
+        run: |
+          yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_neural_logic_recurrent_4x4.v; hierarchy -check -top matrixflow_neural_logic_recurrent_4x4; proc; opt; check; synth -top matrixflow_neural_logic_recurrent_4x4; check; stat"
