@@ -221,11 +221,21 @@ def run_hierarchy_stress(pattern_count: int, anchor_mode: str, rng: random.Rando
     linear_timing = timed_ns(linear_call, queries)
     first_anchor_timing = timed_ns(lambda item: invoke(first_anchor, item), queries)
     hit_count = sum(invoke(indexed, item)[0] for item in queries)
+    candidate_counts = [
+        indexed.lookup(coord, context).records_visited
+        for coord, context in queries
+    ]
+    candidate_summary = {
+        "median_candidates_examined": int(statistics.median(candidate_counts)),
+        "p95_candidates_examined": percentile95(candidate_counts),
+        "max_candidates_examined": max(candidate_counts),
+    }
     return {
         "pattern_count": pattern_count,
         "anchor_distribution": anchor_mode,
         "query_count": len(queries),
         "hit_rate": hit_count / len(queries),
+        "indexed_candidate_work": candidate_summary,
         "correctness": "PASS",
         "linear_scan": linear_timing,
         "first_anchor_index": first_anchor_timing,
