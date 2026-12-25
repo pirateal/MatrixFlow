@@ -1,5 +1,17 @@
 # RTL verification and generic synthesis results
 
+## Reset-corrected full CPU validation — 2026-12-25
+
+The integrated CPU and reset-abort fix passed [GitHub Actions run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449) on code commit `35778e4a4c6c0f97a129b00dba8edcd494fb5a7b`.
+
+- CPU-reference job: passed.
+- RTL/synthesis job: all 51 steps passed.
+- Python-to-RTL retirement-state differential: 21 configurations passed.
+- Reset-abort test: STORE and CALL stack-push reset-edge cases passed at configured waits 0, 1 and 3.
+- Nested CALL/RET and stack underflow/overflow tests passed.
+- Full CPU eight-configuration Nangate45 mapping: all area/timing measurements matched exact repeats; see [FULL_CPU_MAPPING.md](FULL_CPU_MAPPING.md) and the uploaded `full-cpu-mapping-report` artifact.
+
+The reset fix gates the shared-memory write commit with `!reset`. This prevents a data write from committing on the same clock edge that resets controller/execution-unit state. Unified memory contents remain preserved by reset.
 ## Current verification status — 2026-12-25
 
 - Latest full Von Neumann CPU/RTL workflow observed before this documentation refresh: [run #438](https://github.com/pirateal/MatrixFlow/actions/runs/51714348864), successful. Both `cpu-reference` and `rtl-simulation` jobs completed successfully on commit `08155ffead8f6f5d791598ef374bf515f82a8238`.
