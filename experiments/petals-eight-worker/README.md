@@ -294,3 +294,25 @@ The single-CPU job in [run 51799821985](https://github.com/pirateal/MatrixFlow/a
 The decode metric excludes the first four measured steps after a separate four-token warm-up. End-to-end includes prompt prefill and all 32 generated tokens. This is a local CPU reference, not a Petals or distributed measurement. The run also verified NumPy 1.26.4 with CPU PyTorch 2.1.2 and uploaded `single_cpu_token_metrics.json` as a workflow artifact.
 
 The two-worker libp2p binary-stream test in the same workflow is the next network acceptance test. Both Hivemind installs passed after switching the source build to the already-pinned setuptools environment; the two workers are currently in the direct/relayed stream step. No binary-stream pass or distributed BLOOM token rate has yet been recorded.
+
+
+### Direct libp2p failure and NAT diagnosis — 26 December 2026
+
+The explicit P2P binary-stream experiment in [run 51799821985](https://github.com/pirateal/MatrixFlow/actions/runs/51799821985) proved the exact limitation: the DHT route lookup worked, but the actual libp2p stream did not. Worker A and Worker B advertised only private runner addresses (`10.1.x.x`) and loopback (`127.0.0.1`). The client peer list did not contain the remote worker, and opening the stream returned:
+
+`ControlFailure: Connect failed. msg=failed to find peers: routing: not found`
+
+A second attempt in [run 51800229098](https://github.com/pirateal/MatrixFlow/actions/runs/51800229098) explicitly set `force_reachability="private"`, `dht_mode="client"`, `use_relay=True`, and `use_auto_relay=True`, then waited 90 seconds for a `/p2p-circuit/` address. The worker still advertised only `10.1.x.x` and loopback addresses, with `LIBP2P_RELAY_CIRCUITS=[]`. Worker B again failed with `routing: not found`.
+
+This isolates the current Petals issue to relay discovery / usable public multiaddress advertisement. It is not a total IP or outbound network failure: the reverse HTTPS tunnel worker jobs can reach the MatrixFlow gateway, receive the raw binary INT8 task, and return checksummed results. However, ordinary outbound HTTP tunnel reachability does not automatically create an inbound libp2p route.
+
+### Next transport experiment: public IPFS relay discovery
+
+Workflow [run 51800922886](https://github.com/pirateal/MatrixFlow/actions/runs/51800922886) tests a different path:
+
+- Keep the proven Petals bootstrap DHT only for exchanging the worker's peer ID and route record.
+- Start the separate Hivemind P2P transport with `use_ipfs=True`, `use_relay=True`, `use_auto_relay=True`, and private reachability forced.
+- Require Worker A to publish a `/p2p-circuit/` multiaddress before Worker B tries to connect.
+- Explicitly dial the advertised circuit address and transfer a 256 KiB binary payload with SHA-256 verification.
+
+This is deliberately a network-only test, without loading BLOOM weights. If public IPFS relay discovery also yields no circuit address, the next practical route is to use the MatrixFlow reverse-tunnel gateway as the activation transport rather than relying on direct inbound libp2p connectivity from GitHub-hosted runners.
