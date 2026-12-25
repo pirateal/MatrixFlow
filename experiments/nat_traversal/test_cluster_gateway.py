@@ -9,7 +9,7 @@ import threading
 import time
 import unittest
 
-from cluster_gateway import ClusterGatewayServer
+from cluster_gateway import ClusterGatewayServer, ClusterState
 
 
 class StaticOIDCVerifier:
@@ -18,6 +18,29 @@ class StaticOIDCVerifier:
 
 
 class GatewayEightWorkerTest(unittest.TestCase):
+    def test_precomputed_modulo31_rows_match_direct_formula(self):
+        state = ClusterState("row-pattern-test", StaticOIDCVerifier(), 8, 8192)
+        self.assertEqual(len(state.row_patterns), 31)
+        self.assertEqual(state.row_pattern_cache_bytes, 31 * 1024)
+        self.assertEqual(len(state.worker_tasks), 8)
+        for worker_id in ("worker-0", "worker-3", "worker-7"):
+            metadata, payload = state.worker_tasks[worker_id]
+            row_start = metadata["row_start"]
+            row_count = metadata["row_count"]
+            cols = metadata["column_count"]
+            expected_matrix = bytes(
+                (((row * 17 + col * 13) % 31) - 15) & 0xFF
+                for row in range(row_start, row_start + row_count)
+                for col in range(cols)
+            )
+            actual_matrix = payload[:metadata["matrix_payload_bytes"]]
+            self.assertEqual(actual_matrix, expected_matrix)
+            self.assertEqual(
+                hashlib.sha256(payload).hexdigest(),
+                metadata["payload_sha256"],
+            )
+        self.assertGreaterEqual(state.payload_precompute_ms, 0.0)
+
     def test_invalid_oidc_bearer_is_rejected(self):
         server = ClusterGatewayServer(
             ("127.0.0.1", 0), "auth-self-test",

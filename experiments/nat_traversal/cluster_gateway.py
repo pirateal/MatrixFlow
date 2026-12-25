@@ -61,6 +61,23 @@ class ClusterState:
         self.request_bytes = 0
         self.response_bytes = 0
         self.binary_payload_bytes_sent = 0
+        # The synthetic matrix uses a 31-state modular row pattern:
+        # A[row, col] = ((row*17 + col*13) mod 31) - 15.
+        # Precompute the 31 possible rows once, then assemble worker tiles by joining
+        # byte strings rather than evaluating every element in the HTTP poll handler.
+        self.row_patterns = tuple(
+            bytes((((phase + col * 13) % 31) - 15) & 0xFF
+                  for col in range(self.column_count))
+            for phase in range(31)
+        )
+        self.row_pattern_cache_bytes = sum(len(row) for row in self.row_patterns)
+        precompute_started = time.perf_counter_ns()
+        self.worker_tasks: dict[str, tuple[dict, bytes]] = {}
+        for worker_id in sorted(self.expected_ids):
+            self.worker_tasks[worker_id] = self.build_worker_task(worker_id)
+        self.payload_precompute_ms = (
+            time.perf_counter_ns() - precompute_started
+        ) / 1_000_000
 
     @property
     def expected_ids(self) -> set[str]:
@@ -109,12 +126,10 @@ class ClusterState:
         worker_index = int(worker_id.rsplit("-", 1)[1])
         row_start = worker_index * self.rows_per_worker
         row_end = row_start + self.rows_per_worker
-        matrix_values = [
-            ((row * 17 + col * 13) % 31) - 15
+        matrix_raw = b"".join(
+            self.row_patterns[(row * 17) % 31]
             for row in range(row_start, row_end)
-            for col in range(self.column_count)
-        ]
-        matrix_raw = bytes(value & 0xFF for value in matrix_values)
+        )
         raw_payload = matrix_raw + self.vector_raw
         payload_sha256 = hashlib.sha256(raw_payload).hexdigest()
         self.expected_payload_hashes[worker_id] = payload_sha256
@@ -142,7 +157,7 @@ class ClusterState:
                 if remaining <= 0:
                     return 202, {"ok": True, "task_ready": False}, None
                 self.condition.wait(timeout=remaining)
-            metadata, payload = self.build_worker_task(worker_id)
+            metadata, payload = self.worker_tasks[worker_id]
             return 200, metadata, payload
 
     def poll(self, worker_id: str, wait_seconds: float) -> tuple[int, dict]:
@@ -304,6 +319,9 @@ class ClusterState:
                 "matrix_bytes_per_worker": self.matrix_bytes_per_worker,
                 "vector_bytes_per_worker": len(self.vector_raw),
                 "raw_binary_payload_bytes_per_worker": self.matrix_bytes_per_worker + len(self.vector_raw),
+                "payload_precompute_ms": round(self.payload_precompute_ms, 3),
+                "row_pattern_cache_bytes": self.row_pattern_cache_bytes,
+                "worker_payload_cache_bytes": sum(len(payload) for _, payload in self.worker_tasks.values()),
                 "all_payload_checksums_valid": all(
                     item["payload_sha256"] == self.expected_payload_hashes.get(wid)
                     for wid, item in self.results.items()
