@@ -30,8 +30,8 @@ class ClusterState:
     def __init__(self, run_id: str, token: str, expected_workers: int, payload_bytes: int):
         if expected_workers < 1 or expected_workers > 8:
             raise ValueError("expected_workers must be between 1 and 8")
-        if payload_bytes < COLUMN_COUNT or payload_bytes > 16 * 1024:
-            raise ValueError("payload_bytes must be between 256 and 16384")
+        if payload_bytes < COLUMN_COUNT or payload_bytes > 256 * 1024:
+            raise ValueError("payload_bytes must be between 1024 and 262144")
         if payload_bytes % COLUMN_COUNT:
             raise ValueError("payload_bytes must be divisible by 256")
         if len(token) < 32:
@@ -44,10 +44,10 @@ class ClusterState:
         self.matrix_bytes_per_worker = payload_bytes
         self.rows_per_worker = payload_bytes // self.column_count
         self.total_rows = self.rows_per_worker * expected_workers
-        self.vector = [(col % 7) - 3 for col in range(self.column_count)]
+        self.vector = [(col * 7 % 23) - 11 for col in range(self.column_count)]
         self.vector_raw = bytes(value & 0xFF for value in self.vector)
         self.expected_y = [
-            sum((((row * 17 + col * 13) % 19) - 9) * self.vector[col]
+            sum((((row * 17 + col * 13) % 31) - 15) * self.vector[col]
                 for col in range(self.column_count))
             for row in range(self.total_rows)
         ]
@@ -113,7 +113,7 @@ class ClusterState:
         row_start = worker_index * self.rows_per_worker
         row_end = row_start + self.rows_per_worker
         matrix_values = [
-            ((row * 17 + col * 13) % 19) - 9
+            ((row * 17 + col * 13) % 31) - 15
             for row in range(row_start, row_end)
             for col in range(self.column_count)
         ]
@@ -317,6 +317,7 @@ class ClusterState:
                     "output_elements": len(reconstructed_y),
                     "distributed_equals_serial": matvec_correct,
                     "result_checksum_sha256": final_result_sha256,
+                    "result_sum": sum(reconstructed_y),
                 },
                 "registration_spread_ms": round(
                     (max(registration_times) - min(registration_times)) / 1_000_000, 3
