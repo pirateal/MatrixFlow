@@ -32,7 +32,7 @@ This is not a claim that clockless operation or energy savings have already been
 
 The branch now contains an 8-bit reference CPU and a substantially expanded synchronous 16-bit stored-program CPU. The 16-bit design integrates the execution unit, selectable register-file layouts, ALU, unified 256 × 16-bit memory, arbiter and fetch/execute controller. It supports direct and register-indirect memory operations, branches, extended arithmetic, a memory-backed CALL/RET stack with configurable bounds, illegal-instruction trapping and optional fetch fusion.
 
-The CPU is functional RTL under simulation and synthesis. It is not yet a physical FPGA/ASIC implementation, and the current design is synchronous. A separate independent 16-bit software interpreter and final v1 sign-off review remain open.
+The CPU is functional RTL under simulation and synthesis. An independent instruction-level 16-bit Python reference model and focused unit tests have now been added. Instruction-by-instruction RTL differential testing and final v1 sign-off remain open. The design is synchronous and is not yet a physical FPGA/ASIC implementation.
 
 See:
 - [Architecture and component mapping](ARCHITECTURE.md)
