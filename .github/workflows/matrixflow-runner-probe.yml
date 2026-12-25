@@ -1,0 +1,120 @@
+name: MatrixFlow Runner Resource Probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-runner-probe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    name: Runner ${{ matrix.worker }} hardware and network
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker: [1, 2, 3, 4, 5, 6, 7, 8]
+
+    steps:
+      - name: Collect CPU, cache, RAM, storage and OS inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/runner-$GITHUB_RUN_ID-${{ matrix.worker }}.txt"
+          {
+            echo "MATRIXFLOW RUNNER RESOURCE PROBE"
+            echo "worker=${{ matrix.worker }}"
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "runner_name=$RUNNER_NAME"
+            echo "runner_arch=$RUNNER_ARCH"
+            echo "runner_os=$RUNNER_OS"
+            echo
+            echo "=== CPU ==="
+            lscpu
+            echo
+            echo "=== CACHE TOPOLOGY ==="
+            lscpu --caches || true
+            echo
+            echo "=== CACHE SYSFS ==="
+            for d in /sys/devices/system/cpu/cpu0/cache/index*; do
+              [ -d "$d" ] || continue
+              printf '%s: ' "$(basename "$d")"
+              for f in level type size coherency_line_size ways_of_associativity number_of_sets; do
+                [ -r "$d/$f" ] && printf '%s=%s ' "$f" "$(cat "$d/$f")"
+              done
+              echo
+            done
+            echo
+            echo "=== MEMORY ==="
+            free -h
+            grep -E 'MemTotal|MemAvailable|SwapTotal|SwapFree|HugePages' /proc/meminfo
+            echo
+            echo "=== BLOCK DEVICES ==="
+            lsblk -o NAME,TYPE,SIZE,ROTA,MODEL,FSTYPE,MOUNTPOINTS
+            echo
+            echo "=== FILESYSTEM SPACE ==="
+            df -hT
+            echo
+            echo "=== OS ==="
+            uname -a
+            cat /etc/os-release
+          } | tee "$OUT"
+          echo "REPORT=$OUT" >> "$GITHUB_ENV"
+
+      - name: Measure temporary disk throughput (small bounded test)
+        shell: bash
+        run: |
+          set -euo pipefail
+          FILE="$RUNNER_TEMP/mf-disk-test.bin"
+          echo "=== DISK THROUGHPUT (128 MiB temporary file) ===" | tee -a "$REPORT"
+          dd if=/dev/zero of="$FILE" bs=4M count=32 conv=fdatasync status=none 2>&1 | tee -a "$REPORT"
+          dd if="$FILE" of=/dev/null bs=4M iflag=direct status=none 2>&1 | tee -a "$REPORT" || dd if="$FILE" of=/dev/null bs=4M status=none 2>&1 | tee -a "$REPORT"
+          rm -f "$FILE"
+
+      - name: Measure outbound network throughput and public egress IP
+        shell: bash
+        run: |
+          set -u
+          echo "=== NETWORK ===" | tee -a "$REPORT"
+          echo -n "public_ipv4=" | tee -a "$REPORT"
+          curl -4 -fsS --connect-timeout 5 --max-time 10 https://api.ipify.org 2>&1 | tee -a "$REPORT" || true
+          echo | tee -a "$REPORT"
+          echo "DNS:" | tee -a "$REPORT"
+          getent ahostsv4 speed.cloudflare.com | head -n 4 | tee -a "$REPORT" || true
+          echo "download_test_bytes=20000000" | tee -a "$REPORT"
+          curl -4 -L -sS -o /dev/null --connect-timeout 8 --max-time 35 \
+            -w "download_http=%{http_code} download_seconds=%{time_total} download_bytes_per_second=%{speed_download} remote_ip=%{remote_ip}\n" \
+            "https://speed.cloudflare.com/__down?bytes=20000000" 2>&1 | tee -a "$REPORT" || true
+          dd if=/dev/zero of="$RUNNER_TEMP/mf-upload-test.bin" bs=1M count=3 status=none
+          echo "upload_test_bytes=3145728" | tee -a "$REPORT"
+          curl -4 -sS -o /dev/null --connect-timeout 8 --max-time 35 -X POST \
+            --data-binary "@$RUNNER_TEMP/mf-upload-test.bin" \
+            -w "upload_http=%{http_code} upload_seconds=%{time_total} upload_bytes_per_second=%{speed_upload} remote_ip=%{remote_ip}\n" \
+            "https://speed.cloudflare.com/__up" 2>&1 | tee -a "$REPORT" || true
+          rm -f "$RUNNER_TEMP/mf-upload-test.bin"
+
+      - name: Publish report in job summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## MatrixFlow runner ${{ matrix.worker }} report"
+            echo '~~~text'
+            cat "$REPORT"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-runner-${{ matrix.worker }}-${{ github.run_id }}
+          path: ${{ env.REPORT }}
+          retention-days: 7
