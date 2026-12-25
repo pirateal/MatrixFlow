@@ -352,3 +352,37 @@ Worker A's completed log did **not** show `RELAY_UNARY_HANDLER_ENTERED`, so the 
 The next retry is [run 51802449942](https://github.com/pirateal/MatrixFlow/actions/runs/51802449942). It switches back to Hivemind's native binary-stream handler and adds a small `PING/PONG` exchange before sending a 256 KiB payload. It also publishes a DHT completion/failure result so Worker A does not have to wait blindly when Worker B fails. Acceptance still requires both the PING/PONG exchange and an exact SHA-256 digest match.
 
 The CPU baseline remains verified: DistilGPT2 on one PyTorch thread produced 47.5052 decode tokens/sec and 46.1987 end-to-end tokens/sec, with 43.713 ms first-token latency (run [51799821985](https://github.com/pirateal/MatrixFlow/actions/runs/51799821985)). No distributed BLOOM token speed has been measured yet.
+
+
+## IPFS relay + original Petals DHT bridge — two workers passed
+
+The revised two-runner bridge passed in [workflow run #51807915541](https://github.com/pirateal/MatrixFlow/actions/runs/51807915541), using the original Petals 2.2.0 and Hivemind 1.1.10.post2 libraries.
+
+This test now performs a two-phase network bootstrap:
+
+1. A temporary Hivemind P2P node joins public IPFS/libp2p and waits for actual AutoRelay circuit advertisements.
+2. It extracts distinct IPv4/TCP relay peer multiaddresses.
+3. A fresh Hivemind transport starts using the original Petals bootstrap peer plus those trusted relay peers.
+4. Hivemind then completes its own Petals DHT bootstrap, without changing the original DHT protocol or model code.
+
+Both independent runner logs confirmed:
+
+- Worker A obtained seven relay circuit addresses and completed MFC_PETALS_DHT_BOOTSTRAP=PASS.
+- Worker B obtained five relay circuit addresses and completed MFC_PETALS_DHT_BOOTSTRAP=PASS.
+- Worker A published a 64 KiB binary value into the Petals/Hivemind DHT.
+- Worker B retrieved the complete value and verified SHA-256:
+  0bca3b5b2577c1341e7c61a10d9b664333ab04ed8976c8b594a75353dc2fb0ef.
+- Worker B published an acknowledgement and Worker A received it.
+
+This demonstrates that the original Petals/Hivemind DHT can exchange a binary payload between separate workers while its libp2p transport has trusted public relay peers. The test uses DHT store/get, not yet the model server's activation RPC stream; distributed model inference is a separate acceptance gate.
+
+The adapter also needed to route identity_path into P2P.create() instead of passing identity_path=None to DHTNode.create(p2p=...). Hivemind rejects any leftover keyword arguments when a pre-created P2P instance is supplied.
+
+## Eight-worker BLOOM-560M attempt and current fixes
+
+The first eight-worker Petals run using the two-phase adapter, [#51807915566](https://github.com/pirateal/MatrixFlow/actions/runs/51807915566), did not yet generate tokens. Logs exposed two integration conditions:
+
+- Some workers failed because identity_path=None was forwarded into DHTNode.create(); the adapter now consumes it as a P2P option.
+- The client was unnecessarily required to obtain its own inbound relay circuit, even though it only needs outbound connections to model servers. The client now waits for the Petals bootstrap and at least one trusted relay, while servers still require an advertised circuit address.
+
+The corrected eight-worker run is [#51808568505](https://github.com/pirateal/MatrixFlow/actions/runs/51808568505). It assigns three BLOOM-560M blocks to each of eight CPU workers and starts the generation client concurrently with the servers. It will only count as distributed inference if the client sees all 24 blocks online across eight distinct worker peers and actually generates tokens.
