@@ -3,55 +3,38 @@
 #include "fp4_weighted_4d_bounded_partition.cpp"
 #undef PASS51_NO_MAIN
 
-#if defined(_MSC_VER)
-#define MF_PASS55_FORCEINLINE __forceinline
-#elif defined(__GNUC__) || defined(__clang__)
-#define MF_PASS55_FORCEINLINE inline __attribute__((always_inline))
-#else
-#define MF_PASS55_FORCEINLINE inline
-#endif
-
-static MF_PASS55_FORCEINLINE P4 compute_tile55(const P4* current,const P4* input,
-                                int side,int a,int b,int c,int d,
-                                const Masks& masks) {
-    const int stride_a=side*side*side;
-    const int stride_b=side*side;
-    const int stride_c=side;
-    const int wrap_a=(side-1)*stride_a;
-    const int wrap_b=(side-1)*stride_b;
-    const int wrap_c=(side-1)*stride_c;
-    const int wrap_d=side-1;
-    const int tile=((a*side+b)*side+c)*side+d;
-    const int residue=(a*3+b*5+c*7+d*11)%15;
-    const int neighbours[8]={
-        tile+(a==0?wrap_a:-stride_a),
-        tile+(a+1==side?-wrap_a:stride_a),
-        tile+(b==0?wrap_b:-stride_b),
-        tile+(b+1==side?-wrap_b:stride_b),
-        tile+(c==0?wrap_c:-stride_c),
-        tile+(c+1==side?-wrap_c:stride_c),
-        tile+(d==0?wrap_d:-1),
-        tile+(d+1==side?-wrap_d:1)
-    };
-
-    P4 value=pxor(current[tile],input[tile]);
-    for(int dir=0;dir<8;++dir) {
-        const int axis=dir/2;
-        const int extent=EXT[axis];
-        const int stride=STR[axis];
-        P4 term{};
-        for(int bit=0;bit<4;++bit) {
-            const U64 shifted=(dir&1)
-                ?plus_axis(current[tile][bit],current[neighbours[dir]][bit],
-                           masks.first[axis],stride,extent)
-                :minus_axis(current[tile][bit],current[neighbours[dir]][bit],
-                            masks.last[axis],stride,extent);
-            term[bit]=shifted;
-        }
-        value=pxor(value,mul_const(term,COEFF_TABLE47[residue][dir]));
-    }
-    return sbox_anf(value);
-}
+#define MF_PASS55_PROCESS_D(D_EXPR) do { \
+    const int d_value=(D_EXPR); \
+    const int tile=((a*side+b)*side+c)*side+d_value; \
+    const int residue=(a*3+b*5+c*7+d_value*11)%15; \
+    const int neighbours[8]={ \
+        tile+(a==0?wrap_a:-stride_a), \
+        tile+(a+1==side?-wrap_a:stride_a), \
+        tile+(b==0?wrap_b:-stride_b), \
+        tile+(b+1==side?-wrap_b:stride_b), \
+        tile+(c==0?wrap_c:-stride_c), \
+        tile+(c+1==side?-wrap_c:stride_c), \
+        tile+(d_value==0?wrap_d:-1), \
+        tile+(d_value+1==side?-wrap_d:1) \
+    }; \
+    P4 value=pxor(cur[tile],in[tile]); \
+    for(int dir=0;dir<8;++dir) { \
+        const int axis=dir/2; \
+        const int extent=EXT[axis]; \
+        const int stride=STR[axis]; \
+        P4 term{}; \
+        for(int bit=0;bit<4;++bit) { \
+            const U64 shifted=(dir&1) \
+                ?plus_axis(cur[tile][bit],cur[neighbours[dir]][bit], \
+                           masks.first[axis],stride,extent) \
+                :minus_axis(cur[tile][bit],cur[neighbours[dir]][bit], \
+                            masks.last[axis],stride,extent); \
+            term[bit]=shifted; \
+        } \
+        value=pxor(value,mul_const(term,COEFF_TABLE47[residue][dir])); \
+    } \
+    out[tile]=sbox_anf(value); \
+} while(0)
 
 template<int UNROLL>
 static void update_unrolled55(const std::vector<P4>& current,
@@ -63,28 +46,37 @@ static void update_unrolled55(const std::vector<P4>& current,
     const P4* cur=current.data();
     const P4* in=input.data();
     P4* out=next.data();
+    const int stride_a=side*side*side;
+    const int stride_b=side*side;
+    const int stride_c=side;
+    const int wrap_a=(side-1)*stride_a;
+    const int wrap_b=(side-1)*stride_b;
+    const int wrap_c=(side-1)*stride_c;
+    const int wrap_d=side-1;
 
     for(int a=0;a<side;++a) {
         for(int b=0;b<side;++b) {
             for(int c=0;c<side;++c) {
                 int d=0;
-                // Full unrolled groups have no per-lane bounds branch.
+                // Compile-time expansion repeats the complete tile body directly.
                 for(;d+UNROLL<=side;d+=UNROLL) {
-                    for(int lane=0;lane<UNROLL;++lane) {
-                        const int current_d=d+lane;
-                        const int tile=((a*side+b)*side+c)*side+current_d;
-                        out[tile]=compute_tile55(cur,in,side,a,b,c,current_d,masks);
-                    }
+                    MF_PASS55_PROCESS_D(d);
+                    if constexpr(UNROLL>=2) MF_PASS55_PROCESS_D(d+1);
+                    if constexpr(UNROLL>=4) MF_PASS55_PROCESS_D(d+2);
+                    if constexpr(UNROLL>=8) MF_PASS55_PROCESS_D(d+3);
+                    if constexpr(UNROLL>=8) MF_PASS55_PROCESS_D(d+4);
+                    if constexpr(UNROLL>=8) MF_PASS55_PROCESS_D(d+5);
+                    if constexpr(UNROLL>=8) MF_PASS55_PROCESS_D(d+6);
+                    if constexpr(UNROLL>=8) MF_PASS55_PROCESS_D(d+7);
                 }
-                // The scalar tail covers side lengths not divisible by UNROLL.
-                for(;d<side;++d) {
-                    const int tile=((a*side+b)*side+c)*side+d;
-                    out[tile]=compute_tile55(cur,in,side,a,b,c,d,masks);
-                }
+                // Scalar tail handles side lengths not divisible by UNROLL.
+                for(;d<side;++d) MF_PASS55_PROCESS_D(d);
             }
         }
     }
 }
+
+#undef MF_PASS55_PROCESS_D
 
 template<int UNROLL>
 static std::vector<P4> run_unrolled55(const std::vector<P4>& src,
