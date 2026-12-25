@@ -7,9 +7,14 @@ on:
     paths:
       - "von_neumann/rtl/matrixflow_lattice_tile_4b.v"
       - "von_neumann/rtl/tb_matrixflow_lattice_tile_4b.v"
+      - "von_neumann/rtl/matrixflow_lattice_mesh_4b.v"
+      - "von_neumann/rtl/tb_matrixflow_lattice_mesh_4b.v"
       - "experiments/von_neumann/matrixflow_lattice_tile_reference.py"
       - "experiments/von_neumann/test_matrixflow_lattice_tile_reference.py"
       - "experiments/von_neumann/verify_matrixflow_lattice_tile.py"
+      - "experiments/von_neumann/matrixflow_lattice_mesh_reference.py"
+      - "experiments/von_neumann/test_matrixflow_lattice_mesh_reference.py"
+      - "experiments/von_neumann/verify_matrixflow_lattice_mesh.py"
       - ".github/workflows/matrixflow-lattice-tile.yml"
   pull_request:
     branches:
@@ -18,6 +23,8 @@ on:
       - "von_neumann/rtl/matrixflow_lattice_tile_4b.v"
       - "von_neumann/rtl/tb_matrixflow_lattice_tile_4b.v"
       - "experiments/von_neumann/**"
+      - "von_neumann/rtl/matrixflow_lattice_mesh_4b.v"
+      - "von_neumann/rtl/tb_matrixflow_lattice_mesh_4b.v"
       - ".github/workflows/matrixflow-lattice-tile.yml"
   workflow_dispatch:
 
@@ -53,6 +60,15 @@ jobs:
         run: |
           python experiments/von_neumann/verify_matrixflow_lattice_tile.py
 
-      - name: Synthesize and structurally check the tile
+      - name: Run parameterized mesh reference tests
+        run: |
+          python -m unittest discover -s experiments/von_neumann -p "test_matrixflow_lattice_mesh_reference.py" -v
+
+      - name: Compare parameterized RTL meshes against Python
+        run: |
+          python experiments/von_neumann/verify_matrixflow_lattice_mesh.py
+
+      - name: Synthesize and structurally check both tile and mesh
         run: |
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_lattice_tile_4b.v; hierarchy -check -top matrixflow_lattice_tile_4b; proc; opt; check; synth -top matrixflow_lattice_tile_4b; check; stat"
+          yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_lattice_mesh_4b.v; hierarchy -check -top matrixflow_lattice_mesh_4b; proc; opt; check; synth -top matrixflow_lattice_mesh_4b; check; stat"
