@@ -12,7 +12,6 @@ permissions:
   contents: read
   issues: write
 
-# Keep only the newest validation run active while code is being iterated.
 concurrency:
   group: mfrc-eight-worker-tunnel-${{ github.ref }}
   cancel-in-progress: true
@@ -194,7 +193,7 @@ jobs:
               -o /tmp/mfrc-cluster-report.json -w '%{http_code}' \
               "http://127.0.0.1:8766/v1/report" || true)
             if [ "$code" = "200" ] \
-              && jq -e '.ready == true and .registered_workers == 8 and .completed_workers == 8 and .all_payload_checksums_valid == true and .all_result_checksums_valid == true and .matvec.distributed_equals_serial == true and .matrix_shape == [1024,1024] and .matvec.result_sum == 124 and .all_workers_used_native_kernel == true' \
+              && jq -e '.ready == true and .registered_workers == 8 and .completed_workers == 8 and .matrix_shape == [1024,1024] and .all_payload_checksums_valid == true and .all_result_checksums_valid == true and .matvec.distributed_equals_serial == true and .matvec.result_sum == 124 and .all_workers_used_native_kernel == true' \
                 /tmp/mfrc-cluster-report.json >/dev/null; then
               READY=1
               break
@@ -213,6 +212,7 @@ jobs:
           echo "PAYLOAD_ENCODING=raw-signed-int8"
           echo "EXPECTED_MATRIX_SHAPE=1024x1024"
           echo "EXPECTED_MACS=1048576"
+          echo "EXPECTED_RESULT_SUM=124"
           jq '{
             expected_workers,
             registered_workers,
@@ -233,6 +233,7 @@ jobs:
             broadcast_to_last_ack_ms,
             gateway_elapsed_ms,
             worker_timing,
+            native_kernel_speedup,
             transport_counters,
             connection_stats
           }' mfrc-eight-worker-report.json
