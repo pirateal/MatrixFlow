@@ -128,7 +128,7 @@ module von_neumann_cpu16 #(
                                  internal_memory_read_data;
 
     von_neumann_shared_memory256x16 memory (
-        .clk(clk),
+        .clk(clk), .reset(reset),
         .valid(memory_valid && memory_ready && !reset && (EXTERNAL_MEMORY == 0)),
         .access_kind(memory_access_kind), .write_enable(memory_write_enable),
         .address(memory_address), .write_data(memory_write_data),
