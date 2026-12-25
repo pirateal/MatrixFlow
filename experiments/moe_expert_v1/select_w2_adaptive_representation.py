@@ -422,6 +422,11 @@ def select_representation(
         "selected_speed_ratio_vs_dense": dense_ms / max(selected_ms, 1e-12),
         "rejection_reasons": sorted(set(rejection_reasons)),
         "selection_used_final_test": False,
+        "release_recommendation_uses_final_test_gate": True,
+        "storage_accounting": (
+            "FP16 factor and residual tensor payload only; excludes metadata, "
+            "alignment, routing tables, temporary buffers and dispatch overhead"
+        ),
         "selection_protocol": (
             "fit on calibration only; select minimum-storage candidate on validation; "
             "evaluate the frozen choice once on final held-out prompts"
@@ -497,6 +502,11 @@ def load_w2_bank(checkpoint: str, layer: int, max_experts: int):
     if len(selected) != max_experts:
         raise RuntimeError(
             f"expected {max_experts} layer-{layer} w2 experts; found {len(selected)}"
+        )
+    selected_ids = [item["expert"] for item in selected]
+    if selected_ids != list(range(max_experts)):
+        raise RuntimeError(
+            f"expected ordered expert IDs 0..{max_experts - 1}; found {selected_ids}"
         )
     with safe_open(checkpoint, framework="np") as handle:
         arrays = [
