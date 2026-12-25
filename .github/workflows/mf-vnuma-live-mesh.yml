@@ -1,4 +1,4 @@
-name: MatrixFlow MF-vNUMA Live Eight-Node Page Transport
+name: MatrixFlow MF-vNUMA Live Eight-Node Coherence
 
 on:
   push:
@@ -16,7 +16,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: mf-vnuma-live-pages-${{ github.ref }}
+  group: mf-vnuma-live-coherence-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -101,7 +101,7 @@ jobs:
                   "presence_ttl_seconds": 600,
               },
           }
-          path = "/tmp/mf-vnuma-live-pages.json"
+          path = "/tmp/mf-vnuma-live-coherence.json"
           with open(path, "w", encoding="utf-8") as handle:
               json.dump(config, handle)
           os.chmod(path, 0o600)
@@ -109,7 +109,7 @@ jobs:
           PY
 
           python3 experiments/network_controller/controller.py \
-            --config /tmp/mf-vnuma-live-pages.json \
+            --config /tmp/mf-vnuma-live-coherence.json \
             --host 127.0.0.1 --port 8767 \
             > /tmp/mf-vnuma-mesh-controller.log 2>&1 &
           echo "$!" > /tmp/mf-vnuma-mesh-controller.pid
@@ -151,7 +151,7 @@ jobs:
             exit 1
           fi
 
-          marker="MFRC_VNUMA_MESH_${GITHUB_RUN_ID}"
+          marker="MFRC_VNUMA_COHERENCE_${GITHUB_RUN_ID}"
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
             -f body="$marker | url=$VNUMA_MESH_URL" >/dev/null
           echo "MFC1_PUBLIC_TUNNEL=READY"
@@ -176,7 +176,7 @@ jobs:
           kill -0 "$(cat /tmp/mf-vnuma-mesh-worker-0.pid)"
           echo "VNUMA_VNUMA_WORKER_0_STARTED=PASS"
 
-      - name: Verify all 56 messages were acknowledged
+      - name: Verify all 672 messages were acknowledged
         run: |
           set -euo pipefail
           oidc_json=$(curl --fail --silent --show-error --max-time 10 \
@@ -193,7 +193,7 @@ jobs:
               -o /tmp/mf-vnuma-mesh-report.json -w '%{http_code}' \
               "http://127.0.0.1:8767/v1/cluster-report" || true)
             if [ "$code" = "200" ] \
-              && jq -e '.user_count == 8 and .total_queued == 112 and .total_acknowledged == 112' \
+              && jq -e '.user_count == 8 and .total_queued == 672 and .total_acknowledged == 672' \
                 /tmp/mf-vnuma-mesh-report.json >/dev/null; then
               READY=1
               break
@@ -209,7 +209,7 @@ jobs:
             exit 1
           fi
 
-          echo "MF_VNUMA_LIVE_PAGE_TRANSPORT=PASS"
+          echo "MF_VNUMA_LIVE_COHERENCE=PASS"
           jq '{
             protocol,
             user_count,
@@ -219,14 +219,14 @@ jobs:
             total_acknowledged,
             users
           }' /tmp/mf-vnuma-mesh-report.json
-          cp /tmp/mf-vnuma-mesh-report.json mf-vnuma-live-pages-report.json
+          cp /tmp/mf-vnuma-mesh-report.json mf-vnuma-live-coherence-report.json
 
       - name: Upload mesh report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mf-vnuma-live-pages-${{ github.run_id }}
-          path: mf-vnuma-live-pages-report.json
+          name: mf-vnuma-live-coherence-${{ github.run_id }}
+          path: mf-vnuma-live-coherence-report.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -253,14 +253,14 @@ jobs:
     name: mesh-worker-${{ matrix.worker }}
     steps:
       - uses: actions/checkout@v4
-      - name: Discover relay and exchange messages with every peer
+      - name: Discover relay and validate versioned pages and invalidation with every peer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
         run: |
           set -euo pipefail
           api="repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
-          marker="MFRC_VNUMA_MESH_${GITHUB_RUN_ID}"
+          marker="MFRC_VNUMA_COHERENCE_${GITHUB_RUN_ID}"
           found=""
           for attempt in $(seq 1 90); do
             comments=$(gh api "$api?per_page=100")
@@ -315,7 +315,7 @@ jobs:
           set -euo pipefail
           if [ -n "${ISSUE_NUMBER:-}" ]; then
             comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100" || echo '[]')
-            printf '%s' "$comments" | jq -r --arg marker "MFRC_VNUMA_MESH_${GITHUB_RUN_ID}" \
+            printf '%s' "$comments" | jq -r --arg marker "MFRC_VNUMA_COHERENCE_${GITHUB_RUN_ID}" \
               '.[] | select(.body | contains($marker)) | .id' | while read -r id; do
                 [ -n "$id" ] || continue
                 gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$id" >/dev/null || true
