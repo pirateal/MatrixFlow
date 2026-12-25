@@ -110,6 +110,9 @@ on:
       - "experiments/von_neumann/verify_matrixflow_thermal_diffusion.py"
       - "von_neumann/rtl/tb_matrixflow_thermal_diffusion_4x3.v"
       - "von_neumann/rtl/MATRIXFLOW_THERMAL_DIFFUSION_DEMO.md"
+      - "von_neumann/rtl/matrixflow_thermal_resident_feedback.v"
+      - "von_neumann/rtl/tb_matrixflow_thermal_resident_feedback.v"
+      - "von_neumann/rtl/MATRIXFLOW_THERMAL_RESIDENT_FEEDBACK.md"
       - ".github/workflows/matrixflow-lattice-tile.yml"
   workflow_dispatch:
 
