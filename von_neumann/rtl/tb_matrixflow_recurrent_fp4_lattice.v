@@ -1,0 +1,36 @@
+`timescale 1ns/1ps
+module tb_matrixflow_recurrent_fp4_lattice # (parameter integer LAYERS=1);
+ reg clk=0; always #5 clk=~clk;
+ reg reset=1,start=0,ready=0;
+ reg [8:0] step_count=0;
+ reg [LAYERS*64-1:0] initial_state=0;
+ wire busy,done,error,valid,active_bank;
+ wire [LAYERS*16-1:0] done_mask;
+ wire [8:0] steps_completed;
+ wire [LAYERS*64-1:0] result_state;
+ integer events=0,k;
+ matrixflow_recurrent_fp4_lattice #(.LAYERS(LAYERS)) dut(
+ .clk(clk),.reset(reset),.start(start),.step_count(step_count),
+ .initial_state(initial_state),.busy(busy),.done(done),.error(error),
+ .step_event_valid(valid),.step_event_ready(ready),.cell_done_mask(done_mask),
+ .steps_completed(steps_completed),.result_state(result_state),.active_bank(active_bank));
+ always @(posedge clk) if(valid&&ready) events<=events+1;
+ initial begin
+   for(k=0;k<LAYERS;k=k+1) begin
+     initial_state[k*64+4*5 +:4]=4'h4;
+     initial_state[k*64+4*10+:4]=4'h2;
+   end
+   repeat(3) @(negedge clk); reset=0;
+   @(negedge clk); step_count=8; start=1;
+   @(negedge clk); start=0;
+   wait(valid);
+   if(done_mask!=={LAYERS*16{1'b1}}) $fatal(1,"completion mask incomplete");
+   repeat(3) begin @(negedge clk); if(!valid||steps_completed!=0||active_bank!=0) $fatal(1,"state advanced under back-pressure"); end
+   ready=1; wait(done); @(negedge clk);
+   if(error||steps_completed!=8||events!=8) $fatal(1,"bad completion");
+   if(result_state==initial_state) $fatal(1,"state did not evolve");
+   $display("PASS: layers=%0d cells=%0d steps=8 events=%0d",LAYERS,LAYERS*16,events);
+   $finish;
+ end
+ initial begin repeat(500) @(posedge clk); $fatal(1,"timeout"); end
+endmodule
