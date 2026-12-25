@@ -127,21 +127,11 @@ module matrixflow_thermal_resident_feedback (
         end
     endfunction
 
-    function [63:0] make_weights;
-        integer lane;
-        begin
-            make_weights = 64'd0;
-            make_weights[3:0] = 4'h2; // centre coefficient 1.0
-            for (lane=1;lane<5;lane=lane+1)
-                make_weights[4*lane +: 4] = 4'h1; // neighbour coefficient 0.5
-        end
-    endfunction
-
     genvar cell_id;
     generate
         for (cell_id=0;cell_id<12;cell_id=cell_id+1) begin : gen_thermal_pe
             wire [63:0] acts = make_activations(source_bank,cell_id);
-            wire [63:0] weights = make_weights();
+            wire [63:0] weights = 64'h0000000000011112; // lane 0=1.0, lanes 1-4=0.5
             wire signed [15:0] accum_q2;
             wire [3:0] fp4_result;
             wire overflow, inexact, underflow;
