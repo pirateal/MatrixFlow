@@ -73,3 +73,21 @@ The candidate records are useful architectural evidence, but not yet production 
 These are hosted-runner observations at one principal workload point, not target-PC results. The sparse speedups compare against full recomputation while reusing a precomputed background trajectory; they must not be interpreted as free computation or a speedup over the entire baseline workload including background construction.
 
 Run 51714370026 exposed a report-format bug: the aggregator expected `kernel_ms`, while candidates emit different timing keys. The workflow now enumerates numeric `*_ms` fields and ratio fields, and adds a five-point changed-input-density sweep for the queue implementation. That sweep will establish where queue bookkeeping wins, where scan-delta is competitive, and where sparse propagation should yield to full recomputation.
+
+## Queue-delta density findings — run 51716559903
+
+All 20 jobs passed, including the five original queue-density points and all other factory lanes. The density measurements (12^4 tiles, four iterations, seven repeats, exact output) were:
+
+| Changed tiles | Scan delta (ms) | Queue delta (ms) | Scan / queue |
+|---:|---:|---:|---:|
+| 1 | 2.333 | 1.070 | 2.18x |
+| 8 | 8.064 | 6.362 | 1.27x |
+| 32 | 23.382 | 21.880 | 1.07x |
+| 128 | 102.492 | 103.942 | 0.986x |
+| 512 | 126.826 | 131.937 | 0.961x |
+
+Queue propagation wins at 1, 8 and 32 changed tiles. Scan-based delta is slightly faster at 128 and 512. The crossover is therefore between 32 and 128 changed tiles for this workload. The queue's advantage falls as the event frontier grows; its bookkeeping is not universally beneficial.
+
+Important measurement boundary: both delta timings receive a precomputed background trajectory. They are comparable to each other, but their ratios against `full_ms` do not represent an end-to-end speedup because background construction is outside the timed delta paths. Do not quote `full_over_queue` as a full-workload speedup without adding the background build cost.
+
+The next campaign refines the crossover with 48, 64, 80 and 96 changed tiles. Those points will support a measured queue-versus-scan policy rather than selecting an arbitrary threshold. The current evidence supports a provisional rule only: prefer queue at very low event density, and scan once the dirty frontier becomes large; the exact boundary remains under test.
