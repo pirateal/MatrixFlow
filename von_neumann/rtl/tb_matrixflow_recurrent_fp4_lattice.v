@@ -19,6 +19,9 @@ module tb_matrixflow_recurrent_fp4_lattice # (parameter integer LAYERS=1);
  .steps_completed(steps_completed),.result_state(result_state),.active_bank(active_bank));
  always @(posedge clk) if(valid&&ready) events<=events+1;
  initial begin
+   golden_arg=$value$plusargs("GOLDEN=%s",golden_path);
+   if(!golden_arg) $fatal(1,"missing +GOLDEN=<file> argument");
+   $readmemh(golden_path,expected_state);
    for(k=0;k<LAYERS;k=k+1) begin
      initial_state[k*64+4*5 +:4]=4'h4;
      initial_state[k*64+4*10+:4]=4'h2;
