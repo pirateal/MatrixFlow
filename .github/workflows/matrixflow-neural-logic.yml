@@ -105,6 +105,7 @@ jobs:
       - name: Synthesize parameterised 1 2 and 4 layer RTL
         run: |
           for layers in 1 2 4; do
-            yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_recurrent_fp4_lattice.v; chparam -set LAYERS $layers matrixflow_recurrent_fp4_lattice; hierarchy -check -top matrixflow_recurrent_fp4_lattice; proc; opt; check; synth -top matrixflow_recurrent_fp4_lattice; check; stat" | tee /tmp/mf_yosys_$layers.log
+            yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_recurrent_fp4_lattice.v; chparam -set LAYERS $layers matrixflow_recurrent_fp4_lattice; hierarchy -check -top matrixflow_recurrent_fp4_lattice; proc; opt; check; synth -top matrixflow_recurrent_fp4_lattice; check; ltp -noff; stat" | tee /tmp/mf_yosys_$layers.log
             grep -q "Number of cells:" /tmp/mf_yosys_$layers.log
+            grep -q "Longest topological path" /tmp/mf_yosys_$layers.log
           done
