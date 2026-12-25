@@ -6,7 +6,7 @@ module tb_matrixflow_recurrent_fp4_lattice # (parameter integer LAYERS=1);
  reg [LAYERS*64-1:0] initial_state=0;
  reg [LAYERS*64-1:0] expected_state=0;
  reg [8*256-1:0] golden_path;
- integer golden_arg;
+ integer golden_arg,golden_file;
  wire busy,done,error,valid,active_bank;
  wire [LAYERS*16-1:0] done_mask;
  wire [8:0] steps_completed;
@@ -21,7 +21,10 @@ module tb_matrixflow_recurrent_fp4_lattice # (parameter integer LAYERS=1);
  initial begin
    golden_arg=$value$plusargs("GOLDEN=%s",golden_path);
    if(!golden_arg) $fatal(1,"missing +GOLDEN=<file> argument");
-   $readmemh(golden_path,expected_state);
+   golden_file=$fopen(golden_path,"r");
+   if(!golden_file) $fatal(1,"cannot open golden vector file");
+   if($fscanf(golden_file,"%h",expected_state)!=1) $fatal(1,"cannot parse golden vector");
+   $fclose(golden_file);
    initial_state[4*5 +:4]=4'h4;
    initial_state[4*10+:4]=4'h2;
    if(LAYERS>1) begin
