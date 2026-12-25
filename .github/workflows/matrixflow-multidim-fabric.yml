@@ -49,6 +49,10 @@ jobs:
         run: |
           iverilog -g2012 -s tb_matrixflow_six_axis_lookup_pipeline -o /tmp/mf-six-axis-pipeline.vvp experiments/multidim_fabric/rtl/matrixflow_six_axis_candidate_gather.v experiments/multidim_fabric/rtl/matrixflow_hierarchy_comparator_bank.v experiments/multidim_fabric/rtl/matrixflow_six_axis_lookup_engine.v experiments/multidim_fabric/rtl/matrixflow_six_axis_lookup_pipeline.v experiments/multidim_fabric/rtl/tb_matrixflow_six_axis_lookup_pipeline.v
           vvp /tmp/mf-six-axis-pipeline.vvp
+      - name: Simulate six-axis synchronous bucket memory
+        run: |
+          iverilog -g2012 -s tb_matrixflow_six_axis_bucket_memory -o /tmp/mf-six-axis-bucket-memory.vvp experiments/multidim_fabric/rtl/matrixflow_six_axis_bucket_memory.v experiments/multidim_fabric/rtl/tb_matrixflow_six_axis_bucket_memory.v
+          vvp /tmp/mf-six-axis-bucket-memory.vvp
       - name: Synthesize hierarchy comparator scaling
         run: |
           : > /tmp/mf-hierarchy-bank-yosys.log
