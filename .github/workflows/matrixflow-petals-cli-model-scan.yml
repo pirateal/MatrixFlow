@@ -1,0 +1,173 @@
+name: MatrixFlow Petals CLI model discovery
+
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-petals-cli-model-scan.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cli-model-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PIP_NO_CACHE_DIR: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals and Hivemind CLI runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo numpy==1.26.4 > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Inspect Petals CLI commands
+        run: |
+          set -euo pipefail
+          python -m petals.cli.run_dht --help > /tmp/run-dht-help.txt
+          python -m petals.cli.run_server --help > /tmp/run-server-help.txt
+          echo "PETALS_RUN_DHT_CLI=AVAILABLE"
+          echo "PETALS_RUN_SERVER_CLI=AVAILABLE"
+          grep -E -- '--initial_peers|--refresh_period|--host_maddrs|--no_relay' /tmp/run-dht-help.txt | head -n 12 || true
+          grep -E -- '--block_indices|--dht_prefix|--device|--torch_dtype|--initial_peers' /tmp/run-server-help.txt | head -n 12 || true
+      - name: Join public swarm using the official Petals DHT CLI
+        timeout-minutes: 2
+        run: |
+          set +e
+          timeout --foreground --signal=TERM --kill-after=5s 18s \
+            python -u -m petals.cli.run_dht \
+              --initial_peers "$BOOTSTRAP_PEER" \
+              --host_maddrs /ip4/0.0.0.0/tcp/0 \
+              --refresh_period 5 2>&1 | tee petals-dht-cli.log
+          status=${PIPESTATUS[0]}
+          set -e
+          echo "PETALS_DHT_CLI_EXIT=$status"
+          if [ "$status" -ne 124 ] && [ "$status" -ne 137 ] && [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          if grep -Eq 'DHT nodes|routing table|Local storage contains' petals-dht-cli.log; then
+            echo "PETALS_DHT_CLI_BOOTSTRAP=OBSERVED"
+          else
+            echo "PETALS_DHT_CLI_BOOTSTRAP=NOT_CONFIRMED_IN_LOG"
+          fi
+      - name: Query public model routes through Petals
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          timeout 360s python -u - <<'PY'
+          import json
+          import traceback
+          from hivemind import DHT
+          from petals.constants import PUBLIC_INITIAL_PEERS
+          from petals.data_structures import ServerState
+          from petals.utils import AutoDistributedConfig, get_remote_module_infos
+
+          CANDIDATES = [
+              "bigscience/bloom-560m",
+              "bigscience/bloom-petals",
+              "bigscience/bloomz-petals",
+              "tiiuae/falcon-7b",
+              "tiiuae/falcon-40b",
+              "meta-llama/Llama-2-7b-hf",
+              "meta-llama/Llama-2-70b-hf",
+          ]
+
+          async def inspect_peers(_dht, node):
+              peers = await node.p2p.list_peers()
+              return {
+                  "peer_ids": [str(peer.peer_id) for peer in peers],
+                  "routing_count": len(node.protocol.routing_table.get_nearest_neighbors(node.node_id, 20)),
+              }
+
+          def server_summary(module):
+              return [{
+                  "peer_id": peer.to_base58(),
+                  "state": info.state.name,
+                  "throughput": info.throughput,
+                  "public_name": info.public_name,
+                  "using_relay": info.using_relay,
+              } for peer, info in module.servers.items()]
+
+          dht = None
+          results = []
+          try:
+              print("PETALS_PUBLIC_MODEL_SCAN=START", flush=True)
+              dht = DHT(
+                  initial_peers=PUBLIC_INITIAL_PEERS,
+                  start=True,
+                  num_workers=1,
+                  client_mode=True,
+                  use_relay=True,
+                  use_auto_relay=False,
+                  wait_timeout=5,
+                  bootstrap_timeout=30,
+                  ensure_bootstrap_success=True,
+                  startup_timeout=45,
+              )
+              peers = dht.run_coroutine(inspect_peers)
+              print("PETALS_CLI_DHT_PEERS=" + json.dumps(peers), flush=True)
+              print("PETALS_CLI_PUBLIC_BOOTSTRAP=PASS", flush=True)
+
+              for model in CANDIDATES:
+                  item = {"model": model}
+                  try:
+                      config = AutoDistributedConfig.from_pretrained(model)
+                      item["dht_prefix"] = str(config.dht_prefix)
+                      item["blocks"] = int(config.num_hidden_layers)
+                      uids = [f"{config.dht_prefix}.{i}" for i in range(config.num_hidden_layers)]
+                      modules = get_remote_module_infos(dht, uids, latest=True)
+                      item["blocks_with_servers"] = sum(bool(module.servers) for module in modules)
+                      item["online_blocks"] = sum(
+                          any(info.state == ServerState.ONLINE for info in module.servers.values())
+                          for module in modules
+                      )
+                      item["servers_by_block"] = [
+                          {"uid": module.uid, "servers": server_summary(module)}
+                          for module in modules if module.servers
+                      ]
+                      item["status"] = "DISCOVERED" if item["blocks_with_servers"] else "NO_ADVERTISED_BLOCKS"
+                  except Exception as exc:
+                      item["status"] = "CONFIG_OR_QUERY_ERROR"
+                      item["error"] = type(exc).__name__ + ": " + str(exc)
+                      traceback.print_exc()
+                  results.append(item)
+                  print("PETALS_MODEL_CANDIDATE=" + json.dumps(item, default=str), flush=True)
+
+              found = [
+                  item for item in results
+                  if item.get("online_blocks", 0) > 0
+              ]
+              print("PETALS_DISCOVERED_MODELS=" + json.dumps(found, default=str), flush=True)
+              print("PETALS_DISCOVERED_MODEL_COUNT=" + str(len(found)), flush=True)
+              print("PETALS_MODEL_SCAN_SUMMARY=" + json.dumps([
+                  {k: item.get(k) for k in ("model", "dht_prefix", "blocks", "blocks_with_servers", "online_blocks", "status", "error")}
+                  for item in results
+              ], default=str), flush=True)
+              print("PETALS_PUBLIC_MODEL_SCAN=COMPLETE", flush=True)
+          finally:
+              if dht is not None:
+                  dht.shutdown()
+                  dht.join()
+                  print("PETALS_SCAN_DHT_SHUTDOWN=PASS", flush=True)
+          PY
+      - name: Upload CLI and model-discovery logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-petals-cli-model-scan
+          path: petals-dht-cli.log
+          if-no-files-found: ignore
+          retention-days: 7
