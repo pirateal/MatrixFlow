@@ -256,6 +256,28 @@ jobs:
             tb: tb_von_neumann_cpu16_stack_bounds
             kind: cpu
             wait_cycles: 2
+          - case: fetch-fusion-architectural-equivalence
+            tb: tb_von_neumann_cpu16_fetch_fusion
+            kind: cpu
+          - case: wordhot-fused-layout
+            tb: tb_von_neumann_cpu16
+            tb_file: tb_von_neumann_cpu16_wordhot_fused
+            kind: cpu
+          - case: bus-controller-fetch-fusion
+            tb: tb_von_neumann_cpu_bus_controller_fetch_fusion
+            kind: cpu
+          - case: bus-controller-auto-layout
+            tb: tb_von_neumann_cpu_bus_controller_auto_layout
+            kind: cpu
+          - case: exclusive-arbiter-layout-equivalence
+            tb: tb_von_neumann_exclusive_arbiter_layouts
+            kind: arbiter
+          - case: alu-selector-matrix
+            tb: tb_von_neumann_cpu16_alu_select_compare
+            kind: alu-select
+          - case: automatic-register-file-layout
+            tb: tb_von_neumann_cpu16_auto_rf_layout
+            kind: cpu
     steps:
       - uses: actions/checkout@v4
       - name: Install Icarus Verilog
@@ -265,6 +287,7 @@ jobs:
       - name: Compile and execute regression test
         env:
           TB: ${{ matrix.tb }}
+          TB_FILE: ${{ matrix.tb_file || matrix.tb }}
           WAIT_CYCLES: ${{ matrix.wait_cycles || 0 }}
           TEST_KIND: ${{ matrix.kind || 'cpu' }}
         run: |
@@ -281,6 +304,9 @@ jobs:
                 von_neumann/rtl/von_neumann_shared_memory256x16.v
                 von_neumann/rtl/von_neumann_memory_arbiter.v
               )
+              ;;
+            alu-select)
+              sources=(von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v)
               ;;
             bus-controller)
               sources=(
@@ -310,5 +336,5 @@ jobs:
               ;;
           esac
           iverilog -g2012 -Wall -s "$TB" "${parameter_args[@]}" \
-            -o "/tmp/$TB" "${sources[@]}" "von_neumann/rtl/$TB.v"
+            -o "/tmp/$TB" "${sources[@]}" "von_neumann/rtl/$TB_FILE.v"
           vvp "/tmp/$TB"
