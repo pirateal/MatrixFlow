@@ -52,8 +52,14 @@ module tb_matrixflow_six_axis_bucket_memory;
         repeat (2) @(posedge clk);
         @(negedge clk); rst=0;
 
+        // Every queried bucket is explicitly initialized. The RTL intentionally
+        // does not reset the RAM arrays, preserving block-memory inference.
         clear_bucket(0,5);
+        clear_bucket(1,0);
         clear_bucket(2,9);
+        clear_bucket(3,0);
+        clear_bucket(4,0);
+        clear_bucket(5,0);
         write_entry(0,5,0,8'h17,0);
         write_entry(0,5,1,8'h18,0);
         write_entry(2,9,0,8'h29,1);
@@ -71,7 +77,11 @@ module tb_matrixflow_six_axis_bucket_memory;
         if (read_bucket_valid[2*DEPTH] !== 1'b1 ||
             read_candidate_ids[(2*DEPTH)*IDW +: IDW] !== 8'h29)
             $fatal(1,"axis 2 bucket read incorrect");
-        $display("DEBUG overflow=%b expected=000100", read_bucket_overflow);
+        if (read_bucket_valid[1*DEPTH +: DEPTH] !== 0 ||
+            read_bucket_valid[3*DEPTH +: DEPTH] !== 0 ||
+            read_bucket_valid[4*DEPTH +: DEPTH] !== 0 ||
+            read_bucket_valid[5*DEPTH +: DEPTH] !== 0)
+            $fatal(1,"cleared empty buckets should have no valid entries");
         if (read_bucket_overflow !== 6'b000100)
             $fatal(1,"per-axis overflow metadata incorrect");
 
