@@ -8,6 +8,8 @@ on:
       - "experiments/moe_expert_v1/tinymoe_w2_trace.py"
       - "experiments/moe_expert_v1/test_tinymoe_w2_trace.py"
       - "experiments/moe_expert_v1/capture_tinymoe_router_trace.py"
+      - "experiments/moe_expert_v1/analyze_w2_activation_residual.py"
+      - "experiments/moe_expert_v1/test_w2_activation_residual.py"
       - ".github/workflows/matrixflow-moe-w2-trace-v1.yml"
   workflow_dispatch:
     inputs:
@@ -85,7 +87,10 @@ jobs:
           test -s "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors"
       - name: Capture actual expert-specific w2 inputs and router assignments
         run: |
-          python experiments/moe_expert_v1/capture_tinymoe_router_trace.py             --model-dir "$RUNNER_TEMP/tinymoe-checkpoint"             --layer 0 --prompts 12 --max-length 96 --batch-size 2 --threads 2             --output tinymoe_layer0_w2_activation_trace.npz
+          python experiments/moe_expert_v1/capture_tinymoe_router_trace.py \
+            --model-dir "$RUNNER_TEMP/tinymoe-checkpoint" \
+            --layer 0 --prompts 32 --max-length 96 --batch-size 2 --threads 2 \
+            --output tinymoe_layer0_w2_activation_trace.npz
       - name: Verify w2 trace content and alignment summaries
         run: |
           python - <<'PY'
@@ -113,6 +118,35 @@ jobs:
           assert summary["npz_sha256"]
           print(json.dumps(summary, indent=2))
           PY
+      - name: Analyse w2 with expert-specific held-out activations
+        run: |
+          python experiments/moe_expert_v1/analyze_w2_activation_residual.py \
+            --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" \
+            --trace tinymoe_layer0_w2_activation_trace.npz \
+            --layer 0 --max-experts 8 --base-rank 2 \
+            --residual-ranks 1 2 4 8 16 \
+            --train-prompt-min 0 --train-prompt-max 24 \
+            --test-prompt-min 24 --test-prompt-max 32 \
+            --min-expert-assignments 4 --threads 2 --repeats 5 \
+            --output real_tinymoe_w2_activation_residual_layer0.json
+      - name: Validate w2 report and publish expert coverage
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("real_tinymoe_w2_activation_residual_layer0.json").read_text())
+          assert report["projection"] == "w2"
+          assert len(report["expert_coverage"]) == 8
+          assert len(report["residual_rank_cases"]) == 5
+          for case in report["residual_rank_cases"]:
+              assert case["heldout_token_output_relative_error"] >= 0
+          print(json.dumps({
+              "coverage_complete": report["coverage_complete"],
+              "expert_coverage": report["expert_coverage"],
+              "rank_cases": report["residual_rank_cases"],
+              "warning": report["warning"],
+          }, indent=2))
+          PY
       - name: Upload expert-specific w2 trace
         uses: actions/upload-artifact@v4
         with:
@@ -120,5 +154,6 @@ jobs:
           path: |
             tinymoe_layer0_w2_activation_trace.npz
             tinymoe_layer0_w2_activation_trace.json
+            real_tinymoe_w2_activation_residual_layer0.json
           if-no-files-found: error
           retention-days: 30
