@@ -1,0 +1,118 @@
+name: MatrixFlow Pass63 vectorizer factorial isolation
+
+on:
+  push:
+    branches:
+      - mf-computational-architecture
+    paths:
+      - ".github/workflows/matrixflow-pass63-vectorizer-factorial.yml"
+      - "experiments/computational_architecture/fp4_weighted_4d_codegen_modes.cpp"
+      - "experiments/computational_architecture/test_fp4_weighted_4d_codegen_modes.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-pass63-vectorizer-factorial-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pass63-linux-gcc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify CPU and compiler
+        run: |
+          uname -a
+          lscpu | grep -E 'Model name|CPU\\(s\\)|L[123] cache' | head -n 8
+          c++ --version | head -n 1
+      - name: Run exactness and scalar-oracle tests
+        run: python experiments/computational_architecture/test_fp4_weighted_4d_codegen_modes.py
+      - name: Compile GCC vectorizer factorial
+        run: |
+          SRC=experiments/computational_architecture/fp4_weighted_4d_codegen_modes.cpp
+          COMMON="-O3 -std=c++17 -pthread -Wall -Wextra -Wno-return-type -pedantic"
+          c++ $COMMON "$SRC" -o pass63_default
+          c++ $COMMON -fno-tree-vectorize "$SRC" -o pass63_no_loop_vectorize
+          c++ $COMMON -fno-tree-slp-vectorize "$SRC" -o pass63_no_slp_vectorize
+          c++ $COMMON -fno-tree-vectorize -fno-tree-slp-vectorize "$SRC" -o pass63_no_vectorization
+          c++ $COMMON -fopt-info-vec-optimized=pass63_vectorization.txt -S -masm=intel "$SRC" -o pass63_default.s
+      - name: Run smoke exactness on all four builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          for mode in default no_loop_vectorize no_slp_vectorize no_vectorization; do
+            ./pass63_${mode} --smoke --variant "$mode"
+          done
+      - name: Benchmark GCC factorial modes
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > pass63_linux.jsonl
+          for side in 8 12 16 20 22 24; do
+            for mode in default no_loop_vectorize no_slp_vectorize no_vectorization; do
+              "./pass63_${mode}" --tiles "$side" --iterations 4 --repeats 7 --variant "$mode" | tee -a pass63_linux.jsonl
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass63-linux-vectorizer
+          path: |
+            pass63_linux.jsonl
+            pass63_vectorization.txt
+            pass63_default.s
+          if-no-files-found: warn
+          retention-days: 30
+
+  pass63-windows-msvc:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Identify CPU
+        shell: pwsh
+        run: Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,L3CacheSize | Format-List
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Fetch exact benchmark source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = "https://raw.githubusercontent.com/pirateal/MatrixFlow/$env:GITHUB_SHA/experiments/computational_architecture"
+          foreach ($file in @("fp4_weighted_4d_mesh.cpp","fp4_weighted_4d_codegen_modes.cpp")) {
+            curl.exe -fsSL "$base/$file" -o $file
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Compile MSVC default and vectorizer-disabled modes
+        shell: cmd
+        run: |
+          cl /nologo /O2 /std:c++17 /EHsc fp4_weighted_4d_codegen_modes.cpp /Fe:pass63_default.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /O2 /Qvec- /std:c++17 /EHsc fp4_weighted_4d_codegen_modes.cpp /Fe:pass63_no_vectorizer.exe
+          if errorlevel 1 exit /b 1
+      - name: Run MSVC smoke exactness
+        shell: cmd
+        run: |
+          pass63_default.exe --smoke --variant msvc_default
+          if errorlevel 1 exit /b 1
+          pass63_no_vectorizer.exe --smoke --variant msvc_no_vectorizer
+          if errorlevel 1 exit /b 1
+      - name: Benchmark MSVC vectorizer comparison
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item pass63_windows.jsonl -ErrorAction SilentlyContinue
+          foreach ($side in @(8,12,16,20,22,24)) {
+            foreach ($mode in @("default","no_vectorizer")) {
+              $exe = ".\\pass63_$mode.exe"
+              & $exe --tiles $side --iterations 4 --repeats 7 --variant "msvc_$mode" | Tee-Object -FilePath pass63_windows.jsonl -Append
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pass63-windows-vectorizer
+          path: pass63_windows.jsonl
+          if-no-files-found: warn
+          retention-days: 30
