@@ -340,9 +340,21 @@ class ClusterState:
                     "register_rtt": timing_stats("register_rtt_ms"),
                     "task_wait": timing_stats("task_wait_ms"),
                     "compute": timing_stats("compute_ms"),
+                    "python_reference_compute": timing_stats("python_reference_compute_ms"),
+                    "native_compute": timing_stats("native_compute_ms"),
+                    "kernel_speedup_per_worker": timing_stats("kernel_speedup"),
                     "result_rtt": timing_stats("result_rtt_ms"),
                     "worker_total": timing_stats("worker_total_ms"),
                 },
+                "native_kernel_speedup": (
+                    round(
+                        sum(float(item["python_reference_compute_ms"]) for item in worker_timings)
+                        / sum(float(item["native_compute_ms"]) for item in worker_timings),
+                        3,
+                    )
+                    if sum(float(item.get("native_compute_ms", 0.0)) for item in worker_timings) > 0
+                    else None
+                ),
                 "connection_stats": {
                     "tls_sessions_total": sum(item["tls_connections"] for item in self.worker_timings.values()),
                     "tls_sessions_per_worker_min": min(item["tls_connections"] for item in self.worker_timings.values()),
