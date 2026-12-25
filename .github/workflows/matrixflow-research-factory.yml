@@ -14,6 +14,7 @@ on:
     paths:
       - "experiments/von_neumann/**"
       - "von_neumann/reference/**"
+      - "von_neumann/rtl/**"
       - ".github/workflows/matrixflow-research-factory.yml"
 
 concurrency:
@@ -141,3 +142,67 @@ jobs:
           path: research-results/
           if-no-files-found: error
           retention-days: 30
+
+  rtl-smoke-matrix:
+    name: RTL smoke / ${{ matrix.case }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - case: integrated-cpu16
+            kind: integrated
+          - case: fetch-fusion-wait-0
+            kind: fusion
+            wait_cycles: 0
+          - case: fetch-fusion-wait-1
+            kind: fusion
+            wait_cycles: 1
+          - case: fetch-fusion-wait-3
+            kind: fusion
+            wait_cycles: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Icarus Verilog and Yosys
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog yosys
+      - name: Verify integrated CPU or fetch-fusion differential behavior
+        env:
+          CASE_KIND: ${{ matrix.kind }}
+          WAIT_CYCLES: ${{ matrix.wait_cycles || 0 }}
+        run: |
+          set -euo pipefail
+          common_sources=(
+            von_neumann/rtl/von_neumann_shared_memory256x16.v
+            von_neumann/rtl/von_neumann_memory_arbiter.v
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v
+            von_neumann/rtl/von_neumann_cpu16_register_file.v
+            von_neumann/rtl/cla4_cell.v
+            von_neumann/rtl/brent_kung_prefix_adder.v
+            von_neumann/rtl/von_neumann_cpu16_alu.v
+            von_neumann/rtl/von_neumann_cpu16_execution_unit.v
+            von_neumann/rtl/von_neumann_cpu16.v
+          )
+          if [ "$CASE_KIND" = integrated ]; then
+            iverilog -g2012 -Wall -s tb_von_neumann_cpu16 \
+              -o /tmp/mf_factory_cpu16_tb \
+              "${common_sources[@]}" \
+              von_neumann/rtl/tb_von_neumann_cpu16.v
+            vvp /tmp/mf_factory_cpu16_tb
+          else
+            iverilog -g2012 -Wall \
+              -Ptb_von_neumann_cpu16_fetch_fusion_random.MEMORY_WAIT_CYCLES="$WAIT_CYCLES" \
+              -s tb_von_neumann_cpu16_fetch_fusion_random \
+              -o "/tmp/mf_factory_fusion_${WAIT_CYCLES}_tb" \
+              "${common_sources[@]}" \
+              von_neumann/rtl/tb_von_neumann_cpu16_fetch_fusion_random.v
+            vvp "/tmp/mf_factory_fusion_${WAIT_CYCLES}_tb"
+          fi
+      - name: Synthesize integrated CPU structure
+        if: matrix.kind == 'integrated'
+        run: |
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v von_neumann/rtl/von_neumann_cpu16_register_file.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v von_neumann/rtl/von_neumann_cpu16_execution_unit.v von_neumann/rtl/von_neumann_cpu16.v; hierarchy -top von_neumann_cpu16; proc; flatten; opt; memory; stat" \
+            | tee /tmp/matrixflow-cpu16-synthesis.log
