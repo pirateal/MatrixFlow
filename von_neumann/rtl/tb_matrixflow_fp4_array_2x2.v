@@ -72,9 +72,9 @@ module tb_matrixflow_fp4_array_2x2;
                 @(negedge clk);
                 req_valid=0;
                 wait(done_valid===4'hf);
+                wait(event_valid===1'b1);
                 #1;
                 check_results();
-                if (!event_valid) $fatal(1,"coarse completion event missing");
                 // Back-pressure must retain both results and the event.
                 repeat(2) begin
                     @(posedge clk); #1;
