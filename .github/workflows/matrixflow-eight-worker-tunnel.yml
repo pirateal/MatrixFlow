@@ -26,13 +26,17 @@ jobs:
       - name: Compile and run bounded local eight-worker protocol test
         run: |
           set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror -fPIC -shared \
+            experiments/nat_traversal/int8_matvec.c -o /tmp/libmfrc_int8_matvec.so
           python3 -m py_compile \
             experiments/nat_traversal/cluster_gateway.py \
             experiments/nat_traversal/cluster_worker.py \
-            experiments/nat_traversal/test_cluster_gateway.py
+            experiments/nat_traversal/test_cluster_gateway.py \
+            experiments/nat_traversal/test_int8_matvec_native.py
           (
             cd experiments/nat_traversal
-            python3 -m unittest -v test_cluster_gateway.py
+            MFRC_MATVEC_LIB=/tmp/libmfrc_int8_matvec.so \
+              python3 -m unittest -v test_cluster_gateway.py test_int8_matvec_native.py
           )
 
   rendezvous:
@@ -75,6 +79,8 @@ jobs:
           PROBE_TOKEN: ${{ steps.token.outputs.token }}
         run: |
           set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror -fPIC -shared \
+            experiments/nat_traversal/int8_matvec.c -o /tmp/libmfrc_int8_matvec.so
           PORT=8766
           python3 experiments/nat_traversal/cluster_gateway.py \
             --token "$PROBE_TOKEN" --run-id "$GITHUB_RUN_ID" \
@@ -162,6 +168,7 @@ jobs:
       - name: Start gateway-local CPU as Worker 0
         env:
           PROBE_TOKEN: ${{ steps.token.outputs.token }}
+          MFRC_MATVEC_LIB: /tmp/libmfrc_int8_matvec.so
         run: |
           set -euo pipefail
           echo "::add-mask::$PROBE_TOKEN"
@@ -285,7 +292,10 @@ jobs:
           echo "::add-mask::$token"
           echo "GATEWAY_DISCOVERY=PASS"
           echo "WORKER_ID=worker-${{ matrix.worker }}"
-          timeout 150s python3 experiments/nat_traversal/cluster_worker.py \
+          cc -O3 -std=c11 -Wall -Wextra -Werror -fPIC -shared \
+            experiments/nat_traversal/int8_matvec.c -o /tmp/libmfrc_int8_matvec.so
+          MFRC_MATVEC_LIB=/tmp/libmfrc_int8_matvec.so timeout 150s \
+            python3 experiments/nat_traversal/cluster_worker.py \
             --url "$url" --token "$token" \
             --worker-id "worker-${{ matrix.worker }}" --role remote --timeout 25
 
