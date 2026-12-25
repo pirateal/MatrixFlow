@@ -3,7 +3,7 @@ module tb_matrixflow_recurrent_fp4_lattice # (parameter integer LAYERS=1);
  reg clk=0; always #5 clk=~clk;
  reg reset=1,start=0,ready=0;
  reg [8:0] step_count=0;
- reg [LAYERS*64-1:0] initial_state=0;
+ reg [LAYERS*64-1:0] initial_state=0;\n reg [LAYERS*64-1:0] expected_state=0;\n reg [8*256-1:0] golden_path;\n integer golden_arg;
  wire busy,done,error,valid,active_bank;
  wire [LAYERS*16-1:0] done_mask;
  wire [8:0] steps_completed;
@@ -28,7 +28,7 @@ module tb_matrixflow_recurrent_fp4_lattice # (parameter integer LAYERS=1);
    repeat(3) begin @(negedge clk); if(!valid||steps_completed!=0||active_bank!=0) $fatal(1,"state advanced under back-pressure"); end
    ready=1; wait(done); @(negedge clk);
    if(error||steps_completed!=8||events!=8) $fatal(1,"bad completion");
-   if(result_state==initial_state) $fatal(1,"state did not evolve");
+   if(result_state!==expected_state) $fatal(1,"golden mismatch layers=%0d expected=%h actual=%h",LAYERS,expected_state,result_state);
    $display("PASS: layers=%0d cells=%0d steps=8 events=%0d",LAYERS,LAYERS*16,events);
    $finish;
  end
