@@ -13,7 +13,8 @@ import tun_adapter
 class LinuxTunTests(unittest.TestCase):
     @mock.patch("tun_adapter.fcntl.ioctl")
     @mock.patch("tun_adapter.os.open", return_value=41)
-    def test_opens_tun_without_packet_information_header(self, open_mock, ioctl_mock):
+    @mock.patch("tun_adapter.os.close")
+    def test_opens_tun_without_packet_information_header(self, close_mock, open_mock, ioctl_mock):
         with mock.patch.object(tun_adapter.sys, "platform", "linux"):
             tun = tun_adapter.LinuxTun("mf-test", 1400)
         self.assertEqual(tun.name, "mf-test")
@@ -23,6 +24,7 @@ class LinuxTunTests(unittest.TestCase):
         self.assertEqual(name.split(b"\0", 1)[0], b"mf-test")
         self.assertEqual(flags, tun_adapter.IFF_TUN | tun_adapter.IFF_NO_PI)
         tun.close()
+        close_mock.assert_called_once_with(41)
 
     @mock.patch("tun_adapter.fcntl.ioctl", side_effect=OSError("ioctl failed"))
     @mock.patch("tun_adapter.os.close")
