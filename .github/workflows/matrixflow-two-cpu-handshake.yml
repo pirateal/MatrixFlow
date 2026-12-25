@@ -1,0 +1,117 @@
+name: MatrixFlow Two-CPU Internet Handshake
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-two-cpu-handshake.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  rendezvous:
+    name: Create temporary internet mailbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      issue_number: ${{ steps.mailbox.outputs.issue_number }}
+    steps:
+      - name: Create run-specific mailbox
+        id: mailbox
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          number=$(gh api "repos/$GITHUB_REPOSITORY/issues" -f title="MFRC temporary worker mailbox $GITHUB_RUN_ID" -f body="Temporary message relay for MatrixFlow two-runner connectivity test. This issue will be closed automatically.")
+          issue_number=$(printf '%s' "$number" | jq -r '.number')
+          echo "issue_number=$issue_number" >> "$GITHUB_OUTPUT"
+          echo "Created temporary mailbox issue #$issue_number"
+
+  worker_a:
+    name: CPU worker A — send ping and await pong
+    needs: rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Exchange messages with worker B over GitHub internet API
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
+          host=$(hostname)
+          cpu=$(lscpu | awk -F: '/Model name/ {sub(/^[ \t]+/, "", $2); print $2; exit}')
+          echo "WORKER_A_HOST=$host"
+          echo "WORKER_A_CPU=$cpu"
+          ping="MFRC_PING_$GITHUB_RUN_ID from worker A | host=$host | cpu=$cpu"
+          payload=$(jq -n --arg body "$ping" '{body:$body}')
+          curl --fail --silent --show-error -X POST "$api" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "Content-Type: application/json" -d "$payload" >/dev/null
+          echo "PING_SENT via api.github.com"
+          for attempt in $(seq 1 30); do
+            comments=$(curl --fail --silent --show-error "$api?per_page=100" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
+            pong=$(printf '%s' "$comments" | jq -r --arg marker "MFRC_PONG_$GITHUB_RUN_ID" '[.[] | select(.body | contains($marker)) | .body] | first // empty')
+            if [ -n "$pong" ]; then
+              echo "PONG_RECEIVED: $pong"
+              echo "TWO_WAY_INTERNET_COMMUNICATION=PASS"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Timed out waiting for worker B pong"
+          exit 1
+
+  worker_b:
+    name: CPU worker B — await ping and reply pong
+    needs: rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Receive and reply to worker A over GitHub internet API
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
+          host=$(hostname)
+          cpu=$(lscpu | awk -F: '/Model name/ {sub(/^[ \t]+/, "", $2); print $2; exit}')
+          echo "WORKER_B_HOST=$host"
+          echo "WORKER_B_CPU=$cpu"
+          for attempt in $(seq 1 30); do
+            comments=$(curl --fail --silent --show-error "$api?per_page=100" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
+            ping=$(printf '%s' "$comments" | jq -r --arg marker "MFRC_PING_$GITHUB_RUN_ID" '[.[] | select(.body | contains($marker)) | .body] | first // empty')
+            if [ -n "$ping" ]; then
+              echo "PING_RECEIVED: $ping"
+              pong="MFRC_PONG_$GITHUB_RUN_ID from worker B | host=$host | cpu=$cpu"
+              payload=$(jq -n --arg body "$pong" '{body:$body}')
+              curl --fail --silent --show-error -X POST "$api" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "Content-Type: application/json" -d "$payload" >/dev/null
+              echo "PONG_SENT via api.github.com"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Timed out waiting for worker A ping"
+          exit 1
+
+  cleanup:
+    name: Close temporary mailbox
+    if: always()
+    needs: [rendezvous, worker_a, worker_b]
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Close test issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+        run: |
+          if [ -n "${ISSUE_NUMBER:-}" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" -f state=closed >/dev/null
+            echo "Closed temporary mailbox issue #$ISSUE_NUMBER"
+          else
+            echo "No mailbox was created; nothing to clean up."
+          fi
