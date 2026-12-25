@@ -27,7 +27,7 @@ module matrixflow_neural_logic_recurrent_4x4 (
     reg [3:0] bank1 [0:15];
 
     wire [63:0] activation_lanes [0:15];
-    wire [15:0] fp4_results;
+    wire [63:0] fp4_results;
     wire [255:0] unused_accumulators;
 
     assign step_event_valid = (state == WAIT_EVENT);
