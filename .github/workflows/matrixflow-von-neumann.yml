@@ -1,0 +1,776 @@
+name: MatrixFlow Von Neumann CPU and RTL verification
+# Re-run characterized-library mapping after correcting shell continuations.
+
+on:
+  push:
+    branches:
+      - mf-von-neumann-architecture
+    paths:
+      - "von_neumann/rtl/**"
+      - "von_neumann/reference/**"
+      - "experiments/von_neumann/**"
+      - "von_neumann/**/*.md"
+      - ".github/workflows/matrixflow-von-neumann.yml"
+  workflow_dispatch:
+
+# Keep only the newest push for this branch under test. This avoids spending
+# runner time on superseded commits when several small fixes land in sequence.
+concurrency:
+  group: matrixflow-von-neumann-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run portable adder topology equivalence tests
+        run: python experiments/von_neumann/adder_topology_benchmark.py --random-cases 10000 --seed 20261224
+      - name: Compile reference
+        run: python -m compileall -q von_neumann/reference
+      - name: Test controller mapping report parser and Pareto ranking
+        run: python -m unittest discover -s experiments/von_neumann -p 'test_controller_mapping_report.py' -v
+      - name: Test full CPU mapping report parser and Pareto ranking
+        run: python -m unittest discover -s experiments/von_neumann -p 'test_full_cpu_mapping_report.py' -v
+      - name: Run golden-model tests
+        run: python -m unittest discover -s von_neumann/reference -v
+
+  rtl-simulation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install RTL tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog yosys
+      - name: Differentially compare CPU16 RTL with independent Python reference
+        run: python experiments/von_neumann/cpu16_reference_diff.py
+      - name: Verify reset aborts in-flight STORE and CALL memory writes
+        run: |
+          set -euo pipefail
+          for wait_cycles in 0 1 3; do
+            for test_kind in 0 1; do
+              iverilog -g2012 -Wall \
+                -Ptb_von_neumann_cpu16_reset_abort.MEMORY_WAIT_CYCLES=${wait_cycles} \
+                -Ptb_von_neumann_cpu16_reset_abort.TEST_KIND=${test_kind} \
+                -s tb_von_neumann_cpu16_reset_abort \
+                -o /tmp/mf_vn_reset_abort_${wait_cycles}_${test_kind}_tb \
+                von_neumann/rtl/von_neumann_shared_memory256x16.v \
+                von_neumann/rtl/von_neumann_memory_arbiter.v \
+                von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+                von_neumann/rtl/von_neumann_cpu16_register_file.v \
+                von_neumann/rtl/cla4_cell.v \
+                von_neumann/rtl/brent_kung_prefix_adder.v \
+                von_neumann/rtl/von_neumann_cpu16_alu.v \
+                von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+                von_neumann/rtl/von_neumann_cpu16.v \
+                von_neumann/rtl/tb_von_neumann_cpu16_reset_abort.v
+              vvp /tmp/mf_vn_reset_abort_${wait_cycles}_${test_kind}_tb
+            done
+          done
+      - name: Verify reset during back-pressure and recovery after latched faults
+        run: |
+          set -euo pipefail
+          for test_kind in 0 1 2; do
+            if [ "${test_kind}" = "0" ]; then
+              waits=(3)
+            else
+              waits=(0 3)
+            fi
+            for wait_cycles in "${waits[@]}"; do
+              iverilog -g2012 -Wall \
+                -Ptb_von_neumann_cpu16_reset_recovery.MEMORY_WAIT_CYCLES=${wait_cycles} \
+                -Ptb_von_neumann_cpu16_reset_recovery.TEST_KIND=${test_kind} \
+                -s tb_von_neumann_cpu16_reset_recovery \
+                -o /tmp/mf_vn_reset_recovery_${test_kind}_${wait_cycles}_tb \
+                von_neumann/rtl/von_neumann_shared_memory256x16.v \
+                von_neumann/rtl/von_neumann_memory_arbiter.v \
+                von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+                von_neumann/rtl/von_neumann_cpu16_register_file.v \
+                von_neumann/rtl/cla4_cell.v \
+                von_neumann/rtl/brent_kung_prefix_adder.v \
+                von_neumann/rtl/von_neumann_cpu16_alu.v \
+                von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+                von_neumann/rtl/von_neumann_cpu16.v \
+                von_neumann/rtl/tb_von_neumann_cpu16_reset_recovery.v
+              vvp /tmp/mf_vn_reset_recovery_${test_kind}_${wait_cycles}_tb
+            done
+          done
+      - name: Verify reset during FETCH, PREFETCH, CALL and RET back-pressure
+        run: |
+          set -euo pipefail
+          for test_kind in 0 1 2 3; do
+            iverilog -g2012 -Wall \
+              -Ptb_von_neumann_cpu16_reset_bus_phase.MEMORY_WAIT_CYCLES=3 \
+              -Ptb_von_neumann_cpu16_reset_bus_phase.TEST_KIND=${test_kind} \
+              -s tb_von_neumann_cpu16_reset_bus_phase \
+              -o /tmp/mf_vn_reset_bus_phase_${test_kind}_tb \
+              von_neumann/rtl/von_neumann_shared_memory256x16.v \
+              von_neumann/rtl/von_neumann_memory_arbiter.v \
+              von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+              von_neumann/rtl/von_neumann_cpu16_register_file.v \
+              von_neumann/rtl/cla4_cell.v \
+              von_neumann/rtl/brent_kung_prefix_adder.v \
+              von_neumann/rtl/von_neumann_cpu16_alu.v \
+              von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+              von_neumann/rtl/von_neumann_cpu16.v \
+              von_neumann/rtl/tb_von_neumann_cpu16_reset_bus_phase.v
+            vvp /tmp/mf_vn_reset_bus_phase_${test_kind}_tb
+          done
+      - name: Verify CPU data request stability and exactly-once side effects
+        run: |
+          set -euo pipefail
+          for rf_layout in 0 2; do
+            iverilog -g2012 -Wall \
+              -Ptb_von_neumann_cpu16_request_contract.MEMORY_WAIT_CYCLES=3 \
+              -Ptb_von_neumann_cpu16_request_contract.RF_LAYOUT=${rf_layout} \
+              -s tb_von_neumann_cpu16_request_contract \
+              -o /tmp/mf_vn_request_contract_${rf_layout}_tb \
+              von_neumann/rtl/von_neumann_shared_memory256x16.v \
+              von_neumann/rtl/von_neumann_memory_arbiter.v \
+              von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+              von_neumann/rtl/von_neumann_cpu16_register_file.v \
+              von_neumann/rtl/cla4_cell.v \
+              von_neumann/rtl/brent_kung_prefix_adder.v \
+              von_neumann/rtl/von_neumann_cpu16_alu.v \
+              von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+              von_neumann/rtl/von_neumann_cpu16.v \
+              von_neumann/rtl/tb_von_neumann_cpu16_request_contract.v
+            vvp /tmp/mf_vn_request_contract_${rf_layout}_tb
+          done
+      - name: Verify nested CALL and RET stack before topology sweeps
+        run: |
+          set -euo pipefail
+          for wait_cycles in 0 1 3; do
+            iverilog -g2012 -Wall \
+              -Ptb_von_neumann_cpu16_call_return.MEMORY_WAIT_CYCLES=${wait_cycles} \
+              -s tb_von_neumann_cpu16_call_return \
+              -o /tmp/mf_vn_callret_early_${wait_cycles}_tb \
+              von_neumann/rtl/von_neumann_shared_memory256x16.v \
+              von_neumann/rtl/von_neumann_memory_arbiter.v \
+              von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+              von_neumann/rtl/von_neumann_cpu16_register_file.v \
+              von_neumann/rtl/cla4_cell.v \
+              von_neumann/rtl/brent_kung_prefix_adder.v \
+              von_neumann/rtl/von_neumann_cpu16_alu.v \
+              von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+              von_neumann/rtl/von_neumann_cpu16.v \
+              von_neumann/rtl/tb_von_neumann_cpu16_call_return.v
+            vvp /tmp/mf_vn_callret_early_${wait_cycles}_tb
+          done
+      - name: Verify stack underflow and overflow guards before topology sweeps
+        run: |
+          set -euo pipefail
+          for wait_cycles in 0 1 3; do
+            iverilog -g2012 -Wall \
+              -Ptb_von_neumann_cpu16_stack_bounds.MEMORY_WAIT_CYCLES=${wait_cycles} \
+              -s tb_von_neumann_cpu16_stack_bounds \
+              -o /tmp/mf_vn_stack_bounds_${wait_cycles}_tb \
+              von_neumann/rtl/von_neumann_shared_memory256x16.v \
+              von_neumann/rtl/von_neumann_memory_arbiter.v \
+              von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+              von_neumann/rtl/von_neumann_cpu16_register_file.v \
+              von_neumann/rtl/cla4_cell.v \
+              von_neumann/rtl/brent_kung_prefix_adder.v \
+              von_neumann/rtl/von_neumann_cpu16_alu.v \
+              von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+              von_neumann/rtl/von_neumann_cpu16.v \
+              von_neumann/rtl/tb_von_neumann_cpu16_stack_bounds.v
+            vvp /tmp/mf_vn_stack_bounds_${wait_cycles}_tb
+          done
+      - name: Compile and run exhaustive ALU testbench
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_alu8 -o /tmp/mf_alu8_tb \
+            von_neumann/rtl/full_adder_cell.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/matrixflow_alu8.v \
+            von_neumann/rtl/tb_matrixflow_alu8.v
+          vvp /tmp/mf_alu8_tb
+      - name: Exhaustively compare 8-bit adder topologies
+        run: |
+          iverilog -g2012 -Wall -s tb_adder_topologies -o /tmp/mf_adders_tb \
+            von_neumann/rtl/full_adder_cell.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/adder_topologies.v \
+            von_neumann/rtl/tb_adder_topologies.v
+          vvp /tmp/mf_adders_tb
+      - name: Verify 16-bit group-prefix adder
+        run: |
+          iverilog -g2012 -Wall -s tb_group_prefix16 -o /tmp/mf_group16_tb \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/group_prefix_adder16.v \
+            von_neumann/rtl/tb_group_prefix16.v
+          vvp /tmp/mf_group16_tb
+      - name: Verify 32-bit and 64-bit multidimensional prefix adders
+        run: |
+          iverilog -g2012 -Wall -s tb_multidim_prefix -o /tmp/mf_multidim_tb \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/multidim_prefix_adder.v \
+            von_neumann/rtl/brent_kung_prefix_adder.v \
+            von_neumann/rtl/tb_multidim_prefix.v
+          vvp /tmp/mf_multidim_tb
+      - name: Verify conventional and MatrixFlow 8-bit program counters
+        run: |
+          iverilog -g2012 -Wall -s tb_program_counter8 -o /tmp/mf_pc8_tb \
+            von_neumann/rtl/conventional_program_counter8.v \
+            von_neumann/rtl/matrixflow_program_counter8.v \
+            von_neumann/rtl/tb_program_counter8.v
+          vvp /tmp/mf_pc8_tb
+      - name: Verify integrated conventional and MatrixFlow CPU cores
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_cpu8 -o /tmp/mf_cpu8_tb \
+            von_neumann/rtl/full_adder_cell.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/matrixflow_alu8.v \
+            von_neumann/rtl/conventional_regfile8x8.v \
+            von_neumann/rtl/matrixflow_regfile8x8.v \
+            von_neumann/rtl/conventional_program_counter8.v \
+            von_neumann/rtl/matrixflow_program_counter8.v \
+            von_neumann/rtl/conventional_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_cpu8.v \
+            von_neumann/rtl/tb_matrixflow_cpu8.v
+          vvp /tmp/mf_cpu8_tb
+      - name: Verify CPU LOAD and STORE integration
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_cpu8_memory -o /tmp/mf_cpu8_memory_tb \
+            von_neumann/rtl/full_adder_cell.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/matrixflow_alu8.v \
+            von_neumann/rtl/conventional_regfile8x8.v \
+            von_neumann/rtl/matrixflow_regfile8x8.v \
+            von_neumann/rtl/conventional_program_counter8.v \
+            von_neumann/rtl/matrixflow_program_counter8.v \
+            von_neumann/rtl/conventional_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_cpu8.v \
+            von_neumann/rtl/tb_matrixflow_cpu8_memory.v
+          vvp /tmp/mf_cpu8_memory_tb
+      - name: Verify CPU indirect banked LOADR and STORER
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_cpu8_banked -o /tmp/mf_cpu8_banked_tb \
+            von_neumann/rtl/full_adder_cell.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/matrixflow_alu8.v \
+            von_neumann/rtl/conventional_regfile8x8.v \
+            von_neumann/rtl/matrixflow_regfile8x8.v \
+            von_neumann/rtl/conventional_program_counter8.v \
+            von_neumann/rtl/matrixflow_program_counter8.v \
+            von_neumann/rtl/conventional_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_banked_memory4x16x8.v \
+            von_neumann/rtl/matrixflow_cpu8.v \
+            von_neumann/rtl/tb_matrixflow_cpu8_banked.v
+          vvp /tmp/mf_cpu8_banked_tb
+      - name: Verify conventional and MatrixFlow 16x8 data RAMs
+        run: |
+          iverilog -g2012 -Wall -s tb_data_ram16x8 -o /tmp/mf_data_ram_tb \
+            von_neumann/rtl/conventional_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_data_ram16x8_decoded.v \
+            von_neumann/rtl/tb_data_ram16x8.v
+          vvp /tmp/mf_data_ram_tb
+      - name: Verify five production 16-bit ALU layouts and compare synthesis
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu16_alu -o /tmp/mf_cpu16_alu_tb \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/brent_kung_prefix_adder.v \
+            von_neumann/rtl/von_neumann_cpu16_alu.v \
+            von_neumann/rtl/tb_von_neumann_cpu16_alu.v
+          vvp /tmp/mf_cpu16_alu_tb
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 0 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 1 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 2 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 3 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 4 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; stat"
+          # Lower arithmetic and Boolean cells before comparing gate-level generic counts.
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 0 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 1 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 2 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 3 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 4 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; stat"
+      - name: ABC CMOS2 mapping comparison for five production 16-bit ALUs
+        run: |
+          # Same Yosys/ABC mapping flow and outputs for all four parameterized ALUs.
+          # CMOS2 is ABC's generic gate library, not a foundry standard-cell library.
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 0 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 1 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 2 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 3 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 4 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+      - name: Isolate and compare four standalone 16-bit adders
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_adder16_compare -o /tmp/mf_adder16_compare_tb \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/group_prefix_adder16.v \
+            von_neumann/rtl/brent_kung_prefix_adder.v \
+            von_neumann/rtl/matrixflow_adder16_compare.v \
+            von_neumann/rtl/tb_matrixflow_adder16_compare.v
+          vvp /tmp/mf_adder16_compare_tb
+          yosys -p "read_verilog von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 0 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/group_prefix_adder16.v von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 1 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+          yosys -p "read_verilog von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 2 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 3 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -g cmos2; stat"
+      - name: Map standalone adders to a characterized Nangate45 library
+        run: |
+          # Pin the public Nangate45 typical-corner Liberty source to an immutable repository commit.
+          # This is a technology-mapping screen, not place-and-route or signoff STA.
+          mkdir -p /tmp/mf-lib
+          curl -fL --retry 3 \
+            https://raw.githubusercontent.com/The-OpenROAD-Project/OpenROAD-flow-scripts/6db8d4d4e61e09480e439870b1e083476d0304ad/flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib \
+            -o /tmp/mf-lib/NangateOpenCellLibrary_typical.lib
+          grep -q 'time_unit' /tmp/mf-lib/NangateOpenCellLibrary_typical.lib
+          yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 0 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+          yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/group_prefix_adder16.v von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 1 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+          yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 2 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+          yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/matrixflow_adder16_compare.v; chparam -set LAYOUT 3 matrixflow_adder16_compare; hierarchy -top matrixflow_adder16_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+      - name: Map five production 16-bit ALUs to Nangate45
+        run: |
+          # Keep library, ABC delay target, and synthesis passes identical for all ALU layouts.
+          yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 0 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+          yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 1 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+          yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 2 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+          yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 3 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+          yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v; chparam -set ALU_LAYOUT 4 von_neumann_cpu16_alu; hierarchy -top von_neumann_cpu16_alu; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+      - name: Compare manual and AUTO fetch and arbiter address mappings
+        run: |
+          set -euo pipefail
+          cat > /tmp/mf-lib/CONTROLLER.constr <<'EOF'
+          set_driving_cell INV_X1
+          set_load 1.0
+          EOF
+          for fetch_layout in 0 1 2; do
+            for arbiter_layout in 0 1 2; do
+              for fusion in 0 1; do
+                for repeat in 1 2; do
+                  area_log="/tmp/controller_fetch_${fetch_layout}_arbiter_${arbiter_layout}_fusion_${fusion}_area_${repeat}.log"
+                  timing_log="/tmp/controller_fetch_${fetch_layout}_arbiter_${arbiter_layout}_fusion_${fusion}_timing_${repeat}.log"
+                  yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v; chparam -set PIPELINED_FETCH ${fusion} -set FETCH_ADDRESS_LAYOUT ${fetch_layout} -set ARBITER_ADDRESS_LAYOUT ${arbiter_layout} von_neumann_cpu_bus_controller; hierarchy -top von_neumann_cpu_bus_controller; proc; flatten; opt; techmap; opt; dfflibmap -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${area_log}"
+                  area=$(grep "Chip area for module" "${area_log}" | tail -1 | awk '{print $NF}')
+                  yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v; chparam -set PIPELINED_FETCH ${fusion} -set FETCH_ADDRESS_LAYOUT ${fetch_layout} -set ARBITER_ADDRESS_LAYOUT ${arbiter_layout} von_neumann_cpu_bus_controller; hierarchy -top von_neumann_cpu_bus_controller; proc; flatten; opt; techmap; opt; dfflibmap -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -constr /tmp/mf-lib/CONTROLLER.constr -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${timing_log}"
+                  delay=$(grep 'WireLoad = "none"' "${timing_log}" | tail -1 | sed -E 's/.*Delay = *([0-9.]+) ps.*/\1/')
+                  test -n "${area}"
+                  test -n "${delay}"
+                  echo "CONTROLLER fetch_layout=${fetch_layout} arbiter_layout=${arbiter_layout} fusion=${fusion} repeat=${repeat} area=${area} delay_ps=${delay}"
+                  if [ "${repeat}" = "1" ]; then
+                    first_area="${area}"
+                    first_delay="${delay}"
+                  else
+                    test "${area}" = "${first_area}"
+                    test "${delay}" = "${first_delay}"
+                  fi
+                done
+              done
+            done
+          done
+          echo "PASS: all eighteen manual/AUTO address-layout/fusion controller mappings repeat exactly"
+      - name: Map conventional and MatrixFlow CPU register-file layouts to Nangate45
+        run: |
+          set -euo pipefail
+          cat > /tmp/mf-lib/REGISTER_FILE.constr <<'EOF'
+          set_driving_cell INV_X1
+          set_load 1.0
+          EOF
+          for rf in 0 1 2 3; do
+            for repeat in 1 2; do
+              area_log="/tmp/register_file_${rf}_area_${repeat}.log"
+              timing_log="/tmp/register_file_${rf}_timing_${repeat}.log"
+              yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT ${rf} von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; memory; opt; techmap; opt; dfflibmap -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${area_log}"
+              area=$(grep "Chip area for module" "${area_log}" | tail -1 | awk '{print $NF}')
+              yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT ${rf} von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; memory; opt; techmap; opt; dfflibmap -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -constr /tmp/mf-lib/REGISTER_FILE.constr -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${timing_log}"
+              delay=$(grep 'WireLoad = "none"' "${timing_log}" | tail -1 | sed -E 's/.*Delay = *([0-9.]+) ps.*/\1/')
+              test -n "${area}"
+              test -n "${delay}"
+              echo "REGISTER_FILE layout=${rf} repeat=${repeat} area=${area} delay_ps=${delay}"
+              if [ "${repeat}" = "1" ]; then
+                first_area="${area}"
+                first_delay="${delay}"
+              else
+                test "${area}" = "${first_area}"
+                test "${delay}" = "${first_delay}"
+              fi
+            done
+          done
+          echo "PASS: all three CPU register-file layouts map to repeatable Nangate45 area/timing results"
+      - name: Map full unified-memory CPU across register-file and fetch-fusion layouts
+        run: |
+          set -euo pipefail
+          cat > /tmp/mf-lib/FULL_CPU.constr <<'EOF'
+          set_driving_cell INV_X1
+          set_load 1.0
+          EOF
+          for rf in 0 1 2 3; do
+            for fusion in 0 1; do
+              for repeat in 1 2; do
+              area_log="/tmp/full_cpu_rf_${rf}_fusion_${fusion}_area_${repeat}.log"
+              timing_log="/tmp/full_cpu_rf_${rf}_fusion_${fusion}_timing_${repeat}.log"
+              yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v von_neumann/rtl/von_neumann_cpu16_register_file.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v von_neumann/rtl/von_neumann_cpu16_execution_unit.v von_neumann/rtl/von_neumann_cpu16.v; chparam -set RF_LAYOUT ${rf} -set ALU_LAYOUT 4 -set PIPELINED_FETCH ${fusion} von_neumann_cpu16; hierarchy -top von_neumann_cpu16; proc; flatten; opt; memory; opt; techmap; opt; dfflibmap -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${area_log}"
+              area=$(grep "Chip area for module" "${area_log}" | tail -1 | awk '{print $NF}')
+              yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v von_neumann/rtl/von_neumann_cpu16_register_file.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v von_neumann/rtl/von_neumann_cpu16_execution_unit.v von_neumann/rtl/von_neumann_cpu16.v; chparam -set RF_LAYOUT ${rf} -set ALU_LAYOUT 4 -set PIPELINED_FETCH ${fusion} von_neumann_cpu16; hierarchy -top von_neumann_cpu16; proc; flatten; opt; memory; opt; techmap; opt; dfflibmap -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -constr /tmp/mf-lib/FULL_CPU.constr -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib" > "${timing_log}"
+              delay=$(grep 'WireLoad = "none"' "${timing_log}" | tail -1 | sed -E 's/.*Delay = *([0-9.]+) ps.*/\1/')
+              test -n "${area}"
+              test -n "${delay}"
+              echo "FULL_CPU rf_layout=${rf} fusion=${fusion} repeat=${repeat} area=${area} delay_ps=${delay}"
+              if [ "${repeat}" = "1" ]; then
+                first_area="${area}"
+                first_delay="${delay}"
+              else
+                test "${area}" = "${first_area}"
+                test "${delay}" = "${first_delay}"
+                fi
+              done
+            done
+          done
+          echo "PASS: full 256x16 unified-memory CPU area/timing maps repeat exactly for all three register files and fusion modes"
+      - name: Verify eleven carry networks x two ALU selectors
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu16_alu_select_compare -o /tmp/mf_cpu16_selector_tb \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/brent_kung_prefix_adder.v \
+            von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v \
+            von_neumann/rtl/tb_von_neumann_cpu16_alu_select_compare.v
+          vvp /tmp/mf_cpu16_selector_tb
+      - name: Map twenty-two ALU carry-network and selector combinations to Nangate45
+        run: |
+          # Sweep eleven arithmetic topologies x two result selectors with identical mapping settings.
+          for layout in 0 1 2 3 4 5 6 7 8 9 10; do
+            for selector in 0 1; do
+              echo "Mapping ALU_LAYOUT=$layout SELECT_LAYOUT=$selector"
+              yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v; chparam -set ALU_LAYOUT $layout -set SELECT_LAYOUT $selector von_neumann_cpu16_alu_select_compare; hierarchy -top von_neumann_cpu16_alu_select_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+            done
+          done
+      - name: Estimate constrained timing for all ALU topology and selector combinations
+        run: |
+          # Common estimated IO model for all 16 combinational ALU candidates.
+          # ABC reports Liberty-based mapping delay; this is pre-layout, without wire parasitics.
+          cat > /tmp/mf-lib/ALU.constr <<'EOF'
+          set_driving_cell INV_X1
+          set_load 1.0
+          EOF
+          for layout in 0 1 2 3 4 5 6 7 8 9 10; do
+            for selector in 0 1; do
+              echo "Timing ALU_LAYOUT=${layout} SELECT_LAYOUT=${selector}"
+              yosys -p "read_liberty -lib /tmp/mf-lib/NangateOpenCellLibrary_typical.lib; read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v; chparam -set ALU_LAYOUT ${layout} -set SELECT_LAYOUT ${selector} von_neumann_cpu16_alu_select_compare; hierarchy -top von_neumann_cpu16_alu_select_compare; proc; flatten; opt; techmap; opt; abc -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib -constr /tmp/mf-lib/ALU.constr -D 1000; stat -liberty /tmp/mf-lib/NangateOpenCellLibrary_typical.lib"
+            done
+          done
+      - name: Repeat all 22 ALU area and timing mappings in parallel
+        run: |
+          set -euo pipefail
+          python -m py_compile experiments/von_neumann/parallel_alu_mapping.py
+          python experiments/von_neumann/parallel_alu_mapping.py --workers 2 --log-dir /tmp
+      - name: Generate full CPU mapping Pareto report
+        run: |
+          set -euo pipefail
+          python experiments/von_neumann/full_cpu_mapping_report.py --log-dir /tmp --output-dir full-cpu-report
+      - name: Upload full CPU mapping report
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-cpu-mapping-report
+          path: full-cpu-report/
+          if-no-files-found: error
+      - name: Verify conventional and MatrixFlow 8x16 CPU register files
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu16_register_file -o /tmp/mf_cpu16_regfile_tb \
+            von_neumann/rtl/von_neumann_cpu16_register_file.v \
+            von_neumann/rtl/tb_von_neumann_cpu16_register_file.v
+          vvp /tmp/mf_cpu16_regfile_tb
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT 0 von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT 1 von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT 2 von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT 3 von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; stat"
+      - name: Verify MatrixFlow 8x8 register file
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_regfile8x8 -o /tmp/mf_regfile_tb \
+            von_neumann/rtl/matrixflow_regfile8x8.v \
+            von_neumann/rtl/conventional_regfile8x8.v \
+            von_neumann/rtl/tb_matrixflow_regfile8x8.v
+          vvp /tmp/mf_regfile_tb
+      - name: Verify four-bank memory bus layouts
+        run: |
+          iverilog -g2012 -Wall -s tb_banked_memory_bus4x16x8 -o /tmp/mf_banked_bus_tb \
+            von_neumann/rtl/conventional_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_data_ram16x8.v \
+            von_neumann/rtl/matrixflow_banked_memory4x16x8.v \
+            von_neumann/rtl/tb_banked_memory_bus4x16x8.v
+          vvp /tmp/mf_banked_bus_tb
+      - name: Verify shared instruction and data memory bus
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_shared_memory256x16 -o /tmp/mf_shared_memory_tb \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/tb_von_neumann_shared_memory256x16.v
+          vvp /tmp/mf_shared_memory_tb
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v; hierarchy -top von_neumann_shared_memory256x16; proc; flatten; opt; memory; stat"
+      - name: Verify round-robin arbitration on the shared memory port
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_memory_arbiter -o /tmp/mf_memory_arbiter_tb \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/tb_von_neumann_memory_arbiter.v
+          vvp /tmp/mf_memory_arbiter_tb
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v; hierarchy -top von_neumann_memory_arbiter; proc; flatten; opt; stat"
+      - name: Verify exclusive mux and masked-OR arbiter equivalence
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_exclusive_arbiter_layouts -o /tmp/mf_exclusive_arbiter_layouts_tb \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/tb_von_neumann_exclusive_arbiter_layouts.v
+          vvp /tmp/mf_exclusive_arbiter_layouts_tb
+      - name: Verify CPU fetch execute sequencing over shared memory
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu_bus_controller -o /tmp/mf_vn_controller_tb \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+            von_neumann/rtl/tb_von_neumann_cpu_bus_controller.v
+          vvp /tmp/mf_vn_controller_tb
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v; hierarchy -top von_neumann_cpu_bus_controller; proc; flatten; opt; stat"
+      - name: Verify compile-time AUTO address layout resolution
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu_bus_controller_auto_layout -o /tmp/mf_vn_controller_auto_layout_tb \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+            von_neumann/rtl/tb_von_neumann_cpu_bus_controller_auto_layout.v
+          vvp /tmp/mf_vn_controller_auto_layout_tb
+      - name: Verify manual and AUTO fetch/arbiter address layouts under back-pressure
+        run: |
+          set -euo pipefail
+          for fetch_layout in 0 1; do
+            for arbiter_layout in 0 1; do
+              iverilog -g2012 -Wall \
+                -Ptb_von_neumann_cpu_bus_controller_fetch_fusion.FETCH_ADDRESS_LAYOUT=${fetch_layout} \
+                -Ptb_von_neumann_cpu_bus_controller_fetch_fusion.ARBITER_ADDRESS_LAYOUT=${arbiter_layout} \
+                -s tb_von_neumann_cpu_bus_controller_fetch_fusion \
+                -o /tmp/mf_vn_controller_fused_${fetch_layout}_${arbiter_layout}_tb \
+                von_neumann/rtl/von_neumann_shared_memory256x16.v \
+                von_neumann/rtl/von_neumann_memory_arbiter.v \
+                von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+                von_neumann/rtl/tb_von_neumann_cpu_bus_controller_fetch_fusion.v
+              vvp /tmp/mf_vn_controller_fused_${fetch_layout}_${arbiter_layout}_tb
+            done
+          done
+      - name: Verify fused AUTO layout with real shared-memory traffic and stalls
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu_bus_controller_fetch_fusion -o /tmp/mf_vn_controller_auto_fusion_tb \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+            von_neumann/rtl/tb_von_neumann_cpu_bus_controller_auto_fusion.v
+          vvp /tmp/mf_vn_controller_auto_fusion_tb
+      - name: Compare fused-fetch CPU against baseline single-port CPU
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu16_fetch_fusion -o /tmp/mf_vn_cpu16_fusion_tb \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+            von_neumann/rtl/von_neumann_cpu16_register_file.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/brent_kung_prefix_adder.v \
+            von_neumann/rtl/von_neumann_cpu16_alu.v \
+            von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+            von_neumann/rtl/von_neumann_cpu16.v \
+            von_neumann/rtl/tb_von_neumann_cpu16_fetch_fusion.v
+          vvp /tmp/mf_vn_cpu16_fusion_tb
+      - name: Verify fused CPU random indirect and self-modifying programs
+        run: |
+          set -euo pipefail
+          common_sources=(
+            von_neumann/rtl/von_neumann_shared_memory256x16.v
+            von_neumann/rtl/von_neumann_memory_arbiter.v
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v
+            von_neumann/rtl/von_neumann_cpu16_register_file.v
+            von_neumann/rtl/cla4_cell.v
+            von_neumann/rtl/brent_kung_prefix_adder.v
+            von_neumann/rtl/von_neumann_cpu16_alu.v
+            von_neumann/rtl/von_neumann_cpu16_execution_unit.v
+            von_neumann/rtl/von_neumann_cpu16.v
+          )
+          for wait_cycles in 0 1 3; do
+            for test in random indirect selfmodifying; do
+              case "${test}" in
+                random)
+                  top=tb_von_neumann_cpu16_fetch_fusion_random
+                  bench=von_neumann/rtl/tb_von_neumann_cpu16_fetch_fusion_random.v
+                  ;;
+                indirect)
+                  top=tb_von_neumann_cpu16_indirect_memory
+                  bench=von_neumann/rtl/tb_von_neumann_cpu16_indirect_memory.v
+                  ;;
+                selfmodifying)
+                  top=tb_von_neumann_cpu16_self_modifying_code
+                  bench=von_neumann/rtl/tb_von_neumann_cpu16_self_modifying_code.v
+                  ;;
+              esac
+              echo "Running ${test} fetch-fusion differential test with MEMORY_WAIT_CYCLES=${wait_cycles}"
+              iverilog -g2012 -Wall \
+                -P${top}.MEMORY_WAIT_CYCLES=${wait_cycles} \
+                -s ${top} \
+                -o /tmp/mf_vn_${test}_fusion_${wait_cycles}_tb \
+                "${common_sources[@]}" "${bench}"
+              vvp /tmp/mf_vn_${test}_fusion_${wait_cycles}_tb
+            done
+          done
+      - name: Sweep fetch fusion across compute branch and memory workloads
+        run: |
+          set -euo pipefail
+          for wait_cycles in 0 1 3; do
+            echo "Fetch-fusion workload sweep with MEMORY_WAIT_CYCLES=${wait_cycles}"
+            iverilog -g2012 -Wall \
+              -Ptb_von_neumann_cpu16_fusion_workload_sweep.MEMORY_WAIT_CYCLES=${wait_cycles} \
+              -s tb_von_neumann_cpu16_fusion_workload_sweep \
+              -o /tmp/mf_vn_fusion_sweep_${wait_cycles}_tb \
+              von_neumann/rtl/von_neumann_shared_memory256x16.v \
+              von_neumann/rtl/von_neumann_memory_arbiter.v \
+              von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+              von_neumann/rtl/von_neumann_cpu16_register_file.v \
+              von_neumann/rtl/cla4_cell.v \
+              von_neumann/rtl/brent_kung_prefix_adder.v \
+              von_neumann/rtl/von_neumann_cpu16_alu.v \
+              von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+              von_neumann/rtl/von_neumann_cpu16.v \
+              von_neumann/rtl/tb_von_neumann_cpu16_fusion_workload_sweep.v
+            vvp /tmp/mf_vn_fusion_sweep_${wait_cycles}_tb
+            iverilog -g2012 -Wall \
+              -Ptb_von_neumann_cpu16_fetch_fusion_random.MEMORY_WAIT_CYCLES=${wait_cycles} \
+              -s tb_von_neumann_cpu16_fetch_fusion_random \
+              -o /tmp/mf_vn_fusion_random_${wait_cycles}_tb \
+              von_neumann/rtl/von_neumann_shared_memory256x16.v \
+              von_neumann/rtl/von_neumann_memory_arbiter.v \
+              von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+              von_neumann/rtl/von_neumann_cpu16_register_file.v \
+              von_neumann/rtl/cla4_cell.v \
+              von_neumann/rtl/brent_kung_prefix_adder.v \
+              von_neumann/rtl/von_neumann_cpu16_alu.v \
+              von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+              von_neumann/rtl/von_neumann_cpu16.v \
+              von_neumann/rtl/tb_von_neumann_cpu16_fetch_fusion_random.v
+            vvp /tmp/mf_vn_fusion_random_${wait_cycles}_tb
+            iverilog -g2012 -Wall \
+              -Ptb_von_neumann_cpu16_indirect_memory.MEMORY_WAIT_CYCLES=${wait_cycles} \
+              -s tb_von_neumann_cpu16_indirect_memory \
+              -o /tmp/mf_vn_indirect_${wait_cycles}_tb \
+              von_neumann/rtl/von_neumann_shared_memory256x16.v \
+              von_neumann/rtl/von_neumann_memory_arbiter.v \
+              von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+              von_neumann/rtl/von_neumann_cpu16_register_file.v \
+              von_neumann/rtl/cla4_cell.v \
+              von_neumann/rtl/brent_kung_prefix_adder.v \
+              von_neumann/rtl/von_neumann_cpu16_alu.v \
+              von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+              von_neumann/rtl/von_neumann_cpu16.v \
+              von_neumann/rtl/tb_von_neumann_cpu16_indirect_memory.v
+            vvp /tmp/mf_vn_indirect_${wait_cycles}_tb
+            iverilog -g2012 -Wall \
+              -Ptb_von_neumann_cpu16_self_modifying_code.MEMORY_WAIT_CYCLES=${wait_cycles} \
+              -s tb_von_neumann_cpu16_self_modifying_code \
+              -o /tmp/mf_vn_selfmod_${wait_cycles}_tb \
+              von_neumann/rtl/von_neumann_shared_memory256x16.v \
+              von_neumann/rtl/von_neumann_memory_arbiter.v \
+              von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+              von_neumann/rtl/von_neumann_cpu16_register_file.v \
+              von_neumann/rtl/cla4_cell.v \
+              von_neumann/rtl/brent_kung_prefix_adder.v \
+              von_neumann/rtl/von_neumann_cpu16_alu.v \
+              von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+              von_neumann/rtl/von_neumann_cpu16.v \
+              von_neumann/rtl/tb_von_neumann_cpu16_self_modifying_code.v
+            vvp /tmp/mf_vn_selfmod_${wait_cycles}_tb
+          done
+      - name: Verify integrated 16-bit CPU on unified von Neumann memory
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu16 -o /tmp/mf_vn_cpu16_tb \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+            von_neumann/rtl/von_neumann_cpu16_register_file.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/brent_kung_prefix_adder.v \
+            von_neumann/rtl/von_neumann_cpu16_alu.v \
+            von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+            von_neumann/rtl/von_neumann_cpu16.v \
+            von_neumann/rtl/tb_von_neumann_cpu16.v
+          vvp /tmp/mf_vn_cpu16_tb
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu16 -o /tmp/mf_vn_cpu16_wordhot_fused_tb \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+            von_neumann/rtl/von_neumann_cpu16_register_file.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/brent_kung_prefix_adder.v \
+            von_neumann/rtl/von_neumann_cpu16_alu.v \
+            von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+            von_neumann/rtl/von_neumann_cpu16.v \
+            von_neumann/rtl/tb_von_neumann_cpu16_wordhot_fused.v
+          vvp /tmp/mf_vn_cpu16_wordhot_fused_tb
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v von_neumann/rtl/von_neumann_cpu16_register_file.v von_neumann/rtl/von_neumann_cpu16_alu.v von_neumann/rtl/von_neumann_cpu16_execution_unit.v von_neumann/rtl/von_neumann_cpu16.v; chparam -set RF_LAYOUT 0 von_neumann_cpu16; hierarchy -top von_neumann_cpu16; proc; flatten; opt; memory; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v von_neumann/rtl/von_neumann_cpu16_register_file.v von_neumann/rtl/von_neumann_cpu16_execution_unit.v von_neumann/rtl/von_neumann_cpu16.v; chparam -set RF_LAYOUT 1 von_neumann_cpu16; hierarchy -top von_neumann_cpu16; proc; flatten; opt; memory; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v von_neumann/rtl/von_neumann_cpu16_register_file.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v von_neumann/rtl/von_neumann_cpu16_execution_unit.v von_neumann/rtl/von_neumann_cpu16.v; chparam -set RF_LAYOUT 0 -set ALU_LAYOUT 4 von_neumann_cpu16; hierarchy -top von_neumann_cpu16; proc; flatten; opt; memory; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v von_neumann/rtl/von_neumann_cpu16_register_file.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v von_neumann/rtl/von_neumann_cpu16_execution_unit.v von_neumann/rtl/von_neumann_cpu16.v; chparam -set RF_LAYOUT 1 -set ALU_LAYOUT 4 von_neumann_cpu16; hierarchy -top von_neumann_cpu16; proc; flatten; opt; memory; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v von_neumann/rtl/von_neumann_cpu16_register_file.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v von_neumann/rtl/von_neumann_cpu16_execution_unit.v von_neumann/rtl/von_neumann_cpu16.v; chparam -set RF_LAYOUT 0 -set ALU_LAYOUT 4 -set PIPELINED_FETCH 1 von_neumann_cpu16; hierarchy -top von_neumann_cpu16; proc; flatten; opt; memory; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v von_neumann/rtl/von_neumann_cpu16_register_file.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v von_neumann/rtl/von_neumann_cpu16_execution_unit.v von_neumann/rtl/von_neumann_cpu16.v; chparam -set RF_LAYOUT 1 -set ALU_LAYOUT 4 -set PIPELINED_FETCH 1 von_neumann_cpu16; hierarchy -top von_neumann_cpu16; proc; flatten; opt; memory; stat"
+      - name: Verify measured AUTO register-file policy in integrated CPU
+        run: |
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu16_auto_rf_layout -o /tmp/mf_vn_cpu16_auto_rf_tb \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+            von_neumann/rtl/von_neumann_cpu16_register_file.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/brent_kung_prefix_adder.v \
+            von_neumann/rtl/von_neumann_cpu16_alu.v \
+            von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+            von_neumann/rtl/von_neumann_cpu16.v \
+            von_neumann/rtl/tb_von_neumann_cpu16_auto_rf_layout.v
+          vvp /tmp/mf_vn_cpu16_auto_rf_tb
+      - name: Verify extended arithmetic, compare branches and illegal-opcode trap
+        run: |
+          set -euo pipefail
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu16_extended_isa -o /tmp/mf_vn_extended_isa_tb \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+            von_neumann/rtl/von_neumann_cpu16_register_file.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/brent_kung_prefix_adder.v \
+            von_neumann/rtl/von_neumann_cpu16_alu.v \
+            von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+            von_neumann/rtl/von_neumann_cpu16.v \
+            von_neumann/rtl/tb_von_neumann_cpu16_extended_isa.v
+          vvp /tmp/mf_vn_extended_isa_tb
+      - name: Generic synthesis comparison
+        run: |
+          yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_ripple_adder8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_block_cla_adder8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_prefix_adder8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/full_adder_cell.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/adder_topologies.v; hierarchy -top matrixflow_hierarchical_prefix_adder8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/group_prefix_adder16.v; hierarchy -top matrixflow_group_prefix_adder16; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/multidim_prefix_adder.v; hierarchy -top matrixflow_prefix_adder32; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/multidim_prefix_adder.v; hierarchy -top matrixflow_prefix_adder64; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v; hierarchy -top matrixflow_brent_kung_adder32; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v; hierarchy -top matrixflow_brent_kung_adder64; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/cla4_cell.v von_neumann/rtl/matrixflow_alu8.v; hierarchy -top matrixflow_alu8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/conventional_regfile8x8.v; hierarchy -top conventional_regfile8x8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/conventional_data_ram16x8.v; hierarchy -top conventional_data_ram16x8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/matrixflow_data_ram16x8.v; hierarchy -top matrixflow_data_ram16x8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/matrixflow_data_ram16x8_decoded.v; hierarchy -top matrixflow_data_ram16x8_decoded; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/matrixflow_regfile8x8.v; hierarchy -top matrixflow_regfile8x8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v; chparam -set LAYOUT 2 von_neumann_cpu16_register_file; hierarchy -top von_neumann_cpu16_register_file; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/conventional_program_counter8.v; hierarchy -top conventional_program_counter8; proc; flatten; opt; stat"
+          yosys -p "read_verilog von_neumann/rtl/matrixflow_program_counter8.v; hierarchy -top matrixflow_program_counter8; proc; flatten; opt; stat"
+      - name: Generate controller layout Pareto report
+        run: |
+          set -euo pipefail
+          python experiments/von_neumann/controller_mapping_report.py --log-dir /tmp --output-dir mapping-report
+      - name: Upload controller mapping report
+        uses: actions/upload-artifact@v4
+        with:
+          name: controller-layout-mapping-report
+          path: mapping-report/
+          if-no-files-found: error
+
