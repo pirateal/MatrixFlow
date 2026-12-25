@@ -6,10 +6,17 @@ on:
     branches:
       - mf-von-neumann-architecture
     paths:
-      - "von_neumann/**"
+      - "von_neumann/rtl/**"
+      - "von_neumann/reference/**"
       - "experiments/von_neumann/**"
       - ".github/workflows/matrixflow-von-neumann.yml"
   workflow_dispatch:
+
+# Keep only the newest push for this branch under test. This avoids spending
+# runner time on superseded commits when several small fixes land in sequence.
+concurrency:
+  group: matrixflow-von-neumann-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
