@@ -1,0 +1,326 @@
+name: MatrixFlow MF-vNUMA Live Eight-Node Page Transport
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+      - mf-vnuma-v0-1
+    paths:
+      - ".github/workflows/mf-vnuma-live-mesh.yml"
+      - "experiments/network_controller/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  id-token: write
+
+concurrency:
+  group: mf-vnuma-live-pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate MFC1 and MF-vNUMA page exchange
+        run: |
+          set -euo pipefail
+          python3 -m py_compile \
+            experiments/network_controller/auth.py \
+            experiments/network_controller/controller.py \
+            experiments/network_controller/protocol.py \
+            experiments/network_controller/agent.py \
+            experiments/network_controller/distributed_memory_mesh.py \
+            experiments/network_controller/test_network_controller.py
+          (
+            cd experiments/network_controller
+            python3 -m unittest -v test_network_controller.py
+          )
+
+  rendezvous:
+    needs: selftest
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      issue_number: ${{ steps.box.outputs.issue_number }}
+    steps:
+      - id: box
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          result=$(gh api "repos/$GITHUB_REPOSITORY/issues" \
+            -f title="MFRC eight-worker mesh $GITHUB_RUN_ID" \
+            -f body="Temporary endpoint rendezvous for the eight-worker MF-vNUMA page exchange. Cleanup removes all run comments and closes this issue.")
+          number=$(printf '%s' "$result" | jq -r .number)
+          echo "issue_number=$number" >> "$GITHUB_OUTPUT"
+          echo "VNUMA_MESH_RENDEZVOUS_CREATED=PASS"
+
+  gateway:
+    needs: rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start authenticated MFC1 controller and reverse tunnel
+        env:
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check --no-input \
+            -r experiments/nat_traversal/requirements.txt
+
+          python3 - <<'PY'
+          import json
+          import os
+          workers = [f"worker-{i}" for i in range(8)]
+          config = {
+              "oidc": {
+                  "repository": os.environ["GITHUB_REPOSITORY"],
+                  "repository_id": os.environ["GITHUB_REPOSITORY_ID"],
+                  "ref": os.environ["GITHUB_REF"],
+                  "workflow_ref": os.environ["GITHUB_WORKFLOW_REF"],
+                  "run_id": os.environ["GITHUB_RUN_ID"],
+              },
+              "users": {
+                  worker: {
+                      "audience": f"mfc-user-{worker}",
+                      "allow": [peer for peer in workers if peer != worker],
+                      "admin": worker == "worker-0",
+                  }
+                  for worker in workers
+              },
+              "limits": {
+                  "max_payload_bytes": 262144,
+                  "max_queue_depth": 32,
+                  "presence_ttl_seconds": 600,
+              },
+          }
+          path = "/tmp/mf-vnuma-live-pages.json"
+          with open(path, "w", encoding="utf-8") as handle:
+              json.dump(config, handle)
+          os.chmod(path, 0o600)
+          print("MFC1_OIDC_IDENTITIES_CONFIGURED=8")
+          PY
+
+          python3 experiments/network_controller/controller.py \
+            --config /tmp/mf-vnuma-live-pages.json \
+            --host 127.0.0.1 --port 8767 \
+            > /tmp/mf-vnuma-mesh-controller.log 2>&1 &
+          echo "$!" > /tmp/mf-vnuma-mesh-controller.pid
+
+          HEALTH=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent "http://127.0.0.1:8767/health" \
+              | jq -e '.ok == true' >/dev/null; then
+              HEALTH=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$HEALTH" -ne 1 ]; then
+            cat /tmp/mf-vnuma-mesh-controller.log || true
+            exit 1
+          fi
+          echo "MFC1_CONTROLLER=READY"
+
+          curl --fail --silent --show-error --location \
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" \
+            --output /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared --version
+          /tmp/cloudflared tunnel --no-autoupdate \
+            --url "http://127.0.0.1:8767" --output json \
+            > /tmp/mf-vnuma-mesh-cloudflared.log 2>&1 &
+          echo "$!" > /tmp/mf-vnuma-mesh-cloudflared.pid
+
+          VNUMA_MESH_URL=""
+          for attempt in $(seq 1 45); do
+            VNUMA_MESH_URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' \
+              /tmp/mf-vnuma-mesh-cloudflared.log | tail -n 1 || true)
+            [ -n "$VNUMA_MESH_URL" ] && break
+            sleep 2
+          done
+          if [ -z "$VNUMA_MESH_URL" ]; then
+            tail -n 50 /tmp/mf-vnuma-mesh-cloudflared.log || true
+            exit 1
+          fi
+
+          marker="MFRC_VNUMA_MESH_${GITHUB_RUN_ID}"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="$marker | url=$VNUMA_MESH_URL" >/dev/null
+          echo "MFC1_PUBLIC_TUNNEL=READY"
+
+      - name: Start Worker 0 message agent
+        run: |
+          set -euo pipefail
+          oidc_json=$(curl --fail --silent --show-error --max-time 10 \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=mfc-user-worker-0")
+          token=$(printf '%s' "$oidc_json" | jq -r '.value')
+          test -n "$token" && test "$token" != "null"
+          echo "::add-mask::$token"
+          MFC_TOKEN="$token" timeout 360s \
+            python3 experiments/network_controller/distributed_memory_mesh.py \
+            --url "http://127.0.0.1:8767" \
+            --worker-id worker-0 --run-id "$GITHUB_RUN_ID" \
+            --timeout 240 \
+            > /tmp/mf-vnuma-mesh-worker-0.log 2>&1 &
+          echo "$!" > /tmp/mf-vnuma-mesh-worker-0.pid
+          sleep 1
+          kill -0 "$(cat /tmp/mf-vnuma-mesh-worker-0.pid)"
+          echo "VNUMA_VNUMA_WORKER_0_STARTED=PASS"
+
+      - name: Verify all 56 messages were acknowledged
+        run: |
+          set -euo pipefail
+          oidc_json=$(curl --fail --silent --show-error --max-time 10 \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=mfc-user-worker-0")
+          token=$(printf '%s' "$oidc_json" | jq -r '.value')
+          test -n "$token" && test "$token" != "null"
+          echo "::add-mask::$token"
+
+          READY=0
+          for attempt in $(seq 1 150); do
+            code=$(curl --silent --show-error --max-time 8 \
+              -H "Authorization: Bearer $token" \
+              -o /tmp/mf-vnuma-mesh-report.json -w '%{http_code}' \
+              "http://127.0.0.1:8767/v1/cluster-report" || true)
+            if [ "$code" = "200" ] \
+              && jq -e '.user_count == 8 and .total_queued == 112 and .total_acknowledged == 112' \
+                /tmp/mf-vnuma-mesh-report.json >/dev/null; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$READY" -ne 1 ]; then
+            echo "MF_VNUMA_LIVE_PAGE_TRANSPORT=FAIL"
+            cat /tmp/mf-vnuma-mesh-report.json || true
+            cat /tmp/mf-vnuma-mesh-worker-0.log || true
+            cat /tmp/mf-vnuma-mesh-controller.log || true
+            exit 1
+          fi
+
+          echo "MF_VNUMA_LIVE_PAGE_TRANSPORT=PASS"
+          jq '{
+            protocol,
+            user_count,
+            online_users,
+            total_queued,
+            total_delivered,
+            total_acknowledged,
+            users
+          }' /tmp/mf-vnuma-mesh-report.json
+          cp /tmp/mf-vnuma-mesh-report.json mf-vnuma-live-pages-report.json
+
+      - name: Upload mesh report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-vnuma-live-pages-${{ github.run_id }}
+          path: mf-vnuma-live-pages-report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Stop controller and tunnel
+        if: always()
+        run: |
+          set +e
+          for pidfile in /tmp/mf-vnuma-mesh-worker-0.pid /tmp/mf-vnuma-mesh-cloudflared.pid /tmp/mf-vnuma-mesh-controller.pid; do
+            if [ -f "$pidfile" ]; then
+              kill "$(cat "$pidfile")" 2>/dev/null || true
+            fi
+          done
+          echo "MFC1_TEMPORARY_SERVICES_STOPPED=PASS"
+
+  workers:
+    needs: rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        worker: [1, 2, 3, 4, 5, 6, 7]
+    name: mesh-worker-${{ matrix.worker }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Discover relay and exchange messages with every peer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
+          marker="MFRC_VNUMA_MESH_${GITHUB_RUN_ID}"
+          found=""
+          for attempt in $(seq 1 90); do
+            comments=$(gh api "$api?per_page=100")
+            found=$(printf '%s' "$comments" | jq -r --arg marker "$marker" \
+              '[.[] | select(.body | contains($marker)) | .body] | first // empty')
+            [ -n "$found" ] && break
+            sleep 2
+          done
+          test -n "$found" || { echo "VNUMA_MESH_RELAY_DISCOVERY=FAIL"; exit 1; }
+          url=$(printf '%s' "$found" | sed -n 's/.*url=\([^ |]*\).*/\1/p')
+          test -n "$url"
+
+          HEALTH=0
+          for attempt in $(seq 1 60); do
+            if curl --ipv4 --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+              "$url/health" -o /tmp/mf-vnuma-mesh-health.json \
+              2>/tmp/mf-vnuma-mesh-health.err \
+              && jq -e '.ok == true' /tmp/mf-vnuma-mesh-health.json >/dev/null; then
+              HEALTH=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$HEALTH" -ne 1 ]; then
+            cat /tmp/mf-vnuma-mesh-health.err || true
+            exit 1
+          fi
+
+          oidc_json=$(curl --fail --silent --show-error --max-time 10 \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=mfc-user-worker-${{ matrix.worker }}")
+          token=$(printf '%s' "$oidc_json" | jq -r '.value')
+          test -n "$token" && test "$token" != "null"
+          echo "::add-mask::$token"
+          MFC_TOKEN="$token" timeout 360s \
+            python3 experiments/network_controller/distributed_memory_mesh.py \
+            --url "$url" \
+            --worker-id "worker-${{ matrix.worker }}" \
+            --run-id "$GITHUB_RUN_ID" --timeout 240
+
+  cleanup:
+    if: always()
+    needs: [rendezvous, gateway, workers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Remove temporary mesh endpoint and close rendezvous
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ISSUE_NUMBER:-}" ]; then
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100" || echo '[]')
+            printf '%s' "$comments" | jq -r --arg marker "MFRC_VNUMA_MESH_${GITHUB_RUN_ID}" \
+              '.[] | select(.body | contains($marker)) | .id' | while read -r id; do
+                [ -n "$id" ] || continue
+                gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$id" >/dev/null || true
+              done
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" \
+              -f state=closed >/dev/null
+            echo "VNUMA_MESH_RENDEZVOUS_CLEANED=PASS"
+          fi
