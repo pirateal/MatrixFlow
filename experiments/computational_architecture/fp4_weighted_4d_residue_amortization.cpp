@@ -28,7 +28,11 @@ static double table_build_time65(int side,int repeats,uint64_t& sink) {
         const auto table=build_residue_table65(side);
         const auto end=Clock::now();
         if(table.empty()) throw std::runtime_error("Pass65 empty residue table");
-        sink^=table.front()+static_cast<uint64_t>(table.back());
+        // Consume every byte after the timed interval so the compiler cannot
+        // discard table stores, without charging the checksum to setup time.
+        uint64_t hash=0;
+        for(uint8_t value:table) hash=hash*131u+value;
+        sink^=hash;
         samples.push_back(std::chrono::duration<double,std::milli>(end-begin).count());
     }
     return median65(samples);
