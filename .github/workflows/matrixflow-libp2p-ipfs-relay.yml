@@ -70,7 +70,7 @@ jobs:
 
           from hivemind import DHT, P2P, get_dht_time
           from hivemind.p2p.p2p_daemon_bindings.datastructures import PeerID
-          from hivemind.utils.multiaddr import Multiaddr
+          from multiaddr import Multiaddr
 
           bootstrap = os.environ["MF_BOOTSTRAP"]
           role = os.environ["MF_ROLE"]
