@@ -7,11 +7,11 @@ set OUT=pass62_windows_codegen.jsonl
 where cl >nul 2>nul
 if %errorlevel%==0 (
   echo Building Pass62 conservative MSVC x64...
-  cl /nologo /O2 /std:c++17 /EHsc /Qvec-report:2 /FAcs /Fa:pass62_msvc_default.asm "%SRC%" /Fe:pass62_msvc_default.exe
+  cl /nologo /O2 /std:c++17 /EHsc /Qvec-report:2 /FAcs /Fapass62_msvc_default.asm "%SRC%" /Fe:pass62_msvc_default.exe
   if errorlevel 1 exit /b 1
   echo.
   echo Building Pass62 MSVC AVX2...
-  cl /nologo /O2 /arch:AVX2 /std:c++17 /EHsc /Qvec-report:2 /FAcs /Fa:pass62_msvc_avx2.asm "%SRC%" /Fe:pass62_msvc_avx2.exe
+  cl /nologo /O2 /arch:AVX2 /std:c++17 /EHsc /Qvec-report:2 /FAcs /Fapass62_msvc_avx2.asm "%SRC%" /Fe:pass62_msvc_avx2.exe
   if errorlevel 1 exit /b 1
   set MODES=msvc
 ) else (
