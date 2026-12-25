@@ -6,9 +6,6 @@ on:
       - cache-aware-matrixflow-lab
     paths:
       - ".github/workflows/matrixflow-eight-worker-tunnel.yml"
-      - "experiments/nat_traversal/cluster_gateway.py"
-      - "experiments/nat_traversal/cluster_worker.py"
-      - "experiments/nat_traversal/test_cluster_gateway.py"
   workflow_dispatch:
 
 permissions:
