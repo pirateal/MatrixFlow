@@ -72,6 +72,7 @@ static State23 scan_delta24(const State23& initial,const State23& input,
     return delta_perturbed23(initial,input,background,input_changed,side,iterations,work);
 }
 static double median24(std::vector<double> x){std::sort(x.begin(),x.end());return x[x.size()/2];}
+#ifndef MATRIXFLOW_PASS24_LIBRARY_ONLY
 int main(int argc,char**argv) {
     int side=8,iterations=8,changed_tiles=1,repeats=5;
     for(int i=1;i<argc;++i){std::string x=argv[i];
@@ -128,3 +129,4 @@ int main(int argc,char**argv) {
       <<",\"full_over_queue\":"<<fm/qm<<",\"scan_over_queue\":"<<sm/qm
       <<",\"exact_match\":true,\"background_precomputed\":true,\"checksum\":"<<checksum<<"}\n";
 }
+#endif // MATRIXFLOW_PASS24_LIBRARY_ONLY
