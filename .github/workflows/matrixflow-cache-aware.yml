@@ -1,0 +1,35 @@
+name: MatrixFlow Cache-Aware CPU Experiments
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-cache-aware.yml"
+      - "experiments/cache_aware/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cache-aware-cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner topology
+        run: |
+          lscpu
+          lscpu -C || true
+          grep -E 'MemTotal|MemAvailable' /proc/meminfo
+      - name: Compile and run bounded cache experiments
+        run: |
+          gcc -O3 -march=native -Wall -Wextra -std=c11 -o /tmp/mf-cache experiments/cache_aware/cache_bench.c
+          /tmp/mf-cache | tee cache-aware-results.csv
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-cache-aware-results
+          path: cache-aware-results.csv
+          if-no-files-found: error
