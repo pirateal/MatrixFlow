@@ -7,7 +7,17 @@ from pathlib import Path
 
 import numpy as np
 
-ACTIVATION_EXPERIMENT = "pass44_smollm2_layer15_forward_activations"
+ACTIVATION_EXPERIMENTS = {
+    "pass44_smollm2_layer15_forward_activations",
+    "pass49_smollm2_layer15_balanced_activation_capture",
+}
+PASS44_SPLIT_METHOD = (
+    "fixed disjoint prompt split; first two-thirds train, final one-third holdout"
+)
+PASS49_SPLIT_METHOD = (
+    "balanced topic-group split; four training prompts and one holdout prompt per five-prompt domain group"
+)
+
 
 
 def sha256_file(path: Path) -> str:
@@ -34,7 +44,7 @@ def load_projection_activations(
             f"activation data must contain {manifest_path.name} and {arrays_path.name}"
         )
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("experiment") != ACTIVATION_EXPERIMENT:
+    if manifest.get("experiment") not in ACTIVATION_EXPERIMENTS:
         raise ValueError("unrecognized activation dataset experiment")
     if manifest.get("model_revision") != expected_model_revision:
         raise ValueError("activation model revision does not match sampled weights")
@@ -82,10 +92,9 @@ def load_projection_activation_split(
         expected_model_file_sha256=expected_model_file_sha256,
     )
     split = manifest.get("prompt_split")
-    expected_method = (
-        "fixed disjoint prompt split; first two-thirds train, final one-third holdout"
-    )
-    if not isinstance(split, dict) or split.get("method") != expected_method:
+    if not isinstance(split, dict) or split.get("method") not in {
+        PASS44_SPLIT_METHOD, PASS49_SPLIT_METHOD
+    }:
         raise ValueError("activation manifest has no recognized train/holdout prompt split")
     metadata = split.get("projections", {}).get(projection)
     if not isinstance(metadata, dict):

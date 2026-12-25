@@ -52,6 +52,7 @@ jobs:
           python -m unittest -v test_hf_activation_subspace.py
           python -m unittest -v test_hf_activation_weighted_svd.py
           python -m unittest -v test_hf_output_block_weighted_svd.py
+          python -m unittest -v test_hf_balanced_activation_weighted_svd.py
       - name: Run independent lattice and algebra exactness checks
         run: |
           set -euo pipefail
@@ -396,6 +397,36 @@ jobs:
         with:
           name: research-factory-smollm2-135m-layer15-activations
           path: activation-data/
+          retention-days: 30
+
+  hf-balanced-activation-capture:
+    name: Pass49 capture balanced layer-15 SmolLM2 activation corpus
+    needs: [hf-model-sample]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU inference runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "transformers>=4.48,<5" safetensors huggingface_hub ml_dtypes numpy
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-mlp-sample
+          path: model-sample/
+      - name: Capture 40 topic-balanced prompts with interleaved holdouts
+        run: |
+          set -euo pipefail
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python experiments/computational_architecture/hf_model_activation_capture_balanced.py --sample-dir model-sample --output-dir balanced-activation-data --max-tokens-per-prompt 96 --threads 4
+          cat balanced-activation-data/manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-balanced-layer15-activations
+          path: balanced-activation-data/
           retention-days: 30
 
   hf-weight-rank-residual:
@@ -846,6 +877,43 @@ jobs:
           path: research-results/
           retention-days: 30
 
+  hf-balanced-activation-weighted-svd:
+    name: Pass49 balanced activation-weighted output SVD — ${{ matrix.projection }} / rank ${{ matrix.rank }}
+    needs: [hf-model-sample, hf-balanced-activation-capture]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        projection: [gate_proj, up_proj, down_proj]
+        rank: [64, 96, 128, 192, 256, 320]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install numeric runtime
+        run: python -m pip install --upgrade pip numpy
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-mlp-sample
+          path: model-sample/
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-balanced-layer15-activations
+          path: balanced-activation-data/
+      - name: Measure balanced activation-weighted SVD on disjoint topic holdouts
+        run: |
+          set -euo pipefail
+          mkdir -p research-results
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python experiments/computational_architecture/hf_balanced_activation_weighted_svd.py --sample-dir model-sample --activation-dir balanced-activation-data --projection ${{ matrix.projection }} --rank ${{ matrix.rank }} --repeats 7 --batch-size 32 | tee "research-results/${{ matrix.projection }}-r${{ matrix.rank }}.jsonl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-pass49-${{ matrix.projection }}-r${{ matrix.rank }}
+          path: research-results/
+          retention-days: 30
+
   adaptive-controller:
     name: Adaptive sparse/dense controller validation
     runs-on: ubuntu-latest
@@ -958,7 +1026,7 @@ jobs:
 
   hf-production-batch:
     name: Production batch gate — real model weights
-    needs: [hf-model-sample, hf-activation-capture, hf-weight-rank-residual, hf-cross-lattice-projection, hf-cross-lattice-rank-refinement, hf-activation-subspace, hf-activation-weighted-svd, hf-output-block-weighted-svd]
+    needs: [hf-model-sample, hf-activation-capture, hf-weight-rank-residual, hf-cross-lattice-projection, hf-cross-lattice-rank-refinement, hf-activation-subspace, hf-activation-weighted-svd, hf-output-block-weighted-svd, hf-balanced-activation-capture, hf-balanced-activation-weighted-svd]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -981,12 +1049,14 @@ jobs:
           HF_SUBSPACE_RESULT: ${{ needs.hf-activation-subspace.result }}
           HF_WEIGHTED_SVD_RESULT: ${{ needs.hf-activation-weighted-svd.result }}
           HF_OUTPUT_BLOCK_SVD_RESULT: ${{ needs.hf-output-block-weighted-svd.result }}
+          HF_BALANCED_ACTIVATION_RESULT: ${{ needs.hf-balanced-activation-capture.result }}
+          HF_BALANCED_WEIGHTED_SVD_RESULT: ${{ needs.hf-balanced-activation-weighted-svd.result }}
         run: |
           set -euo pipefail
           mkdir -p production-batch
           echo "Downloaded real-weight result files: $(find hf-results -type f -name '*.jsonl' | wc -l)"
           find hf-results -type f -name '*.jsonl' -print | sort
-          python experiments/computational_architecture/hf_production_batch_gate.py --results-dir hf-results --output-dir production-batch --expected-cases 180 --max-output-error 0.01 --min-storage-ratio 1.0 --min-apply-speedup 1.0 | tee production-batch/gate.jsonl
+          python experiments/computational_architecture/hf_production_batch_gate.py --results-dir hf-results --output-dir production-batch --expected-cases 198 --max-output-error 0.01 --min-storage-ratio 1.0 --min-apply-speedup 1.0 | tee production-batch/gate.jsonl
           cat production-batch/PRODUCTION_BATCH_REPORT.md
       - uses: actions/upload-artifact@v4
         if: always()
@@ -998,7 +1068,7 @@ jobs:
   aggregate:
     name: Aggregate experiment artifacts and campaign status
     if: always()
-    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, queue-scan-spatial-pattern, queue-scan-spatial-policy, queue-end-to-end-reuse, structured-rank-residual, hf-model-sample, hf-activation-capture, hf-weight-rank-residual, hf-cross-lattice-projection, hf-cross-lattice-rank-refinement, hf-activation-subspace, hf-activation-weighted-svd, hf-output-block-weighted-svd, hf-production-batch, hf-tucker-cross-lattice, hf-tucker-production-batch, unequal-dimensional-lattice, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
+    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, queue-scan-spatial-pattern, queue-scan-spatial-policy, queue-end-to-end-reuse, structured-rank-residual, hf-model-sample, hf-activation-capture, hf-weight-rank-residual, hf-cross-lattice-projection, hf-cross-lattice-rank-refinement, hf-activation-subspace, hf-activation-weighted-svd, hf-output-block-weighted-svd, hf-balanced-activation-capture, hf-balanced-activation-weighted-svd, hf-production-batch, hf-tucker-cross-lattice, hf-tucker-production-batch, unequal-dimensional-lattice, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1026,6 +1096,8 @@ jobs:
           HF_SUBSPACE_RESULT: ${{ needs.hf-activation-subspace.result }}
           HF_WEIGHTED_SVD_RESULT: ${{ needs.hf-activation-weighted-svd.result }}
           HF_OUTPUT_BLOCK_SVD_RESULT: ${{ needs.hf-output-block-weighted-svd.result }}
+          HF_BALANCED_ACTIVATION_RESULT: ${{ needs.hf-balanced-activation-capture.result }}
+          HF_BALANCED_WEIGHTED_SVD_RESULT: ${{ needs.hf-balanced-activation-weighted-svd.result }}
           HF_PRODUCTION_BATCH_RESULT: ${{ needs.hf-production-batch.result }}
           HF_TUCKER_RESULT: ${{ needs.hf-tucker-cross-lattice.result }}
           HF_TUCKER_GATE_RESULT: ${{ needs.hf-tucker-production-batch.result }}
@@ -1055,6 +1127,8 @@ jobs:
             "hf_activation_subspace": os.environ["HF_SUBSPACE_RESULT"],
             "hf_activation_weighted_svd": os.environ["HF_WEIGHTED_SVD_RESULT"],
             "hf_output_block_weighted_svd": os.environ["HF_OUTPUT_BLOCK_SVD_RESULT"],
+            "hf_balanced_activation_capture": os.environ["HF_BALANCED_ACTIVATION_RESULT"],
+            "hf_balanced_activation_weighted_svd": os.environ["HF_BALANCED_WEIGHTED_SVD_RESULT"],
             "hf_production_batch": os.environ["HF_PRODUCTION_BATCH_RESULT"],
             "hf_tucker_cross_lattice": os.environ["HF_TUCKER_RESULT"],
             "hf_tucker_production_batch": os.environ["HF_TUCKER_GATE_RESULT"],

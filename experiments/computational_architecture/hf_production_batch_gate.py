@@ -18,6 +18,7 @@ SUPPORTED_EXPERIMENTS = {
     "pass46_smollm2_activation_conditioned_input_subspace": "activation-conditioned-input-subspace",
     "pass47_smollm2_activation_weighted_output_svd": "activation-weighted-output-svd",
     "pass48_smollm2_output_block_weighted_svd": "output-block-activation-weighted-svd",
+    "pass49_smollm2_balanced_activation_weighted_output_svd": "balanced-activation-weighted-output-svd",
 }
 COMBINED_EXPERIMENTS = {
     "pass41_hf_weight_fp16_factor_int4_residual": 36,
@@ -26,6 +27,7 @@ COMBINED_EXPERIMENTS = {
     "pass46_smollm2_activation_conditioned_input_subspace": 18,
     "pass47_smollm2_activation_weighted_output_svd": 18,
     "pass48_smollm2_output_block_weighted_svd": 18,
+    "pass49_smollm2_balanced_activation_weighted_output_svd": 18,
 }
 
 
@@ -96,6 +98,7 @@ def select_candidates(
             "pass46_smollm2_activation_conditioned_input_subspace",
             "pass47_smollm2_activation_weighted_output_svd",
             "pass48_smollm2_output_block_weighted_svd",
+            "pass49_smollm2_balanced_activation_weighted_output_svd",
         }:
             train_indices = item.get("train_prompt_indices")
             holdout_indices = item.get("holdout_prompt_indices")
@@ -108,6 +111,16 @@ def select_candidates(
                 and (_finite(item, "train_activation_rows") or 0) > 0
                 and (_finite(item, "holdout_activation_rows") or 0) > 0
             )
+            if item.get("experiment") == "pass49_smollm2_balanced_activation_weighted_output_svd":
+                expected_train = [i for i in range(40) if i % 5 != 4]
+                expected_holdout = [i for i in range(40) if i % 5 == 4]
+                real_activation = (
+                    real_activation
+                    and train_indices == expected_train
+                    and holdout_indices == expected_holdout
+                    and item.get("train_prompt_count") == 32
+                    and item.get("holdout_prompt_count") == 8
+                )
         acceptable = (
             real_activation
             and error is not None and error <= max_output_error
@@ -190,6 +203,8 @@ def build_report(
     activation_subspace_result: str = "unknown",
     activation_weighted_svd_result: str = "unknown",
     output_block_svd_result: str = "unknown",
+    balanced_activation_result: str = "unknown",
+    balanced_activation_svd_result: str = "unknown",
     activation_result: str = "unknown",
 ) -> dict[str, Any]:
     records = load_records(results_dir, experiment_name)
@@ -210,8 +225,10 @@ def build_report(
             and activation_subspace_result == "success"
             and activation_weighted_svd_result == "success"
             and output_block_svd_result == "success"
+            and balanced_activation_result == "success"
+            and balanced_activation_svd_result == "success"
         )
-        report_name = "pass41_pass43_pass45_pass46_pass47_pass48_real_model_production_batch_gate"
+        report_name = "pass41_pass43_pass45_pass46_pass47_pass48_pass49_real_model_production_batch_gate"
     else:
         required_counts = {experiment_name: expected_cases}
         matrix_jobs_ok = matrix_result == "success"
@@ -225,25 +242,43 @@ def build_report(
     )
     sample_complete = sample_result == "success"
     activation_complete = activation_result == "success"
+    balanced_activation_required = (
+        experiment_name is None
+        or experiment_name == "pass49_smollm2_balanced_activation_weighted_output_svd"
+    )
+    balanced_activation_complete = (
+        not balanced_activation_required or balanced_activation_result == "success"
+    )
+    activation_hashes_by_experiment = {
+        name: sorted({
+            str(r.get("activation_data_sha256"))
+            for r in records
+            if r.get("experiment") == name and r.get("activation_data_sha256")
+        })
+        for name in sorted({str(r.get("experiment")) for r in records})
+    }
     activation_hashes = sorted({
-        str(r.get("activation_data_sha256")) for r in records
-        if r.get("activation_data_sha256")
+        digest for digests in activation_hashes_by_experiment.values()
+        for digest in digests
     })
     activation_inputs_valid = (
         bool(records)
-        and len(activation_hashes) == 1
+        and all(len(digests) == 1 for digests in activation_hashes_by_experiment.values())
         and all(
             r.get("input_distribution") == "smollm2_layer15_forward_activation"
             and _finite(r, "activation_rows") is not None
             and _finite(r, "activation_rows") > 0
-            and r.get("activation_data_sha256") in activation_hashes
+            and r.get("activation_data_sha256") in activation_hashes_by_experiment.get(
+                str(r.get("experiment")), []
+            )
             for r in records
         )
     )
     matrix_complete = cases_complete and matrix_jobs_ok
     candidate_ready = (
-        sample_complete and activation_complete and activation_inputs_valid
-        and matrix_complete and selection["all_projections_have_candidate"]
+        sample_complete and activation_complete and balanced_activation_complete
+        and activation_inputs_valid and matrix_complete
+        and selection["all_projections_have_candidate"]
     )
     revisions = sorted({
         str(r.get("model_revision")) for r in records if r.get("model_revision")
@@ -253,7 +288,7 @@ def build_report(
     })
     return {
         "experiment": report_name,
-        "candidate_experiment": experiment_name or "pass41+pass43+pass45+pass46+pass47+pass48",
+        "candidate_experiment": experiment_name or "pass41+pass43+pass45+pass46+pass47+pass48+pass49",
         "status": "candidate-ready" if candidate_ready else "dense-fallback",
         "candidate_ready": candidate_ready,
         "production_deployment_performed": False,
@@ -268,6 +303,9 @@ def build_report(
             "activation_capture_job_result": activation_result,
             "activation_inputs_valid": activation_inputs_valid,
             "activation_archive_sha256": activation_hashes,
+            "activation_archive_sha256_by_experiment": activation_hashes_by_experiment,
+            "balanced_activation_capture_job_result": balanced_activation_result,
+            "balanced_activation_weighted_svd_job_result": balanced_activation_svd_result,
             "matrix_job_result": matrix_result,
             "cross_lattice_job_result": cross_lattice_result if experiment_name is None else "not-applicable",
             "rank_refinement_job_result": refinement_result if experiment_name is None else "not-applicable",
@@ -311,6 +349,8 @@ def main() -> None:
         activation_subspace_result=os.environ.get("HF_SUBSPACE_RESULT", "unknown"),
         activation_weighted_svd_result=os.environ.get("HF_WEIGHTED_SVD_RESULT", "unknown"),
         output_block_svd_result=os.environ.get("HF_OUTPUT_BLOCK_SVD_RESULT", "unknown"),
+        balanced_activation_result=os.environ.get("HF_BALANCED_ACTIVATION_RESULT", "unknown"),
+        balanced_activation_svd_result=os.environ.get("HF_BALANCED_WEIGHTED_SVD_RESULT", "unknown"),
     )
     (args.output_dir / "production_batch_manifest.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -328,6 +368,8 @@ def main() -> None:
         f"- **Activation-conditioned subspace job:** {report['criteria']['activation_subspace_job_result']}",
         f"- **Activation-weighted SVD job:** {report['criteria']['activation_weighted_svd_job_result']}",
         f"- **Output-block weighted SVD job:** {report['criteria']['output_block_svd_job_result']}",
+        f"- **Balanced prompt activation capture:** {report['criteria']['balanced_activation_capture_job_result']}",
+        f"- **Pass49 balanced activation-weighted SVD:** {report['criteria']['balanced_activation_weighted_svd_job_result']}",
         f"- **Error limit:** {args.max_output_error:.3%}",
         f"- **Minimum storage ratio:** {args.min_storage_ratio:.2f}x",
         f"- **Minimum apply speedup:** {args.min_apply_speedup:.2f}x", "",

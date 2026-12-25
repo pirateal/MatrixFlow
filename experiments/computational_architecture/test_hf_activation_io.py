@@ -136,5 +136,37 @@ class ActivationIOTests(unittest.TestCase):
                     expected_model_file_sha256="b" * 64,
                 )
 
+
+    def test_loads_balanced_pass49_activation_split(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "activation-data"
+            self.make_dataset(root)
+            manifest_path = root / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            train_indices = [i for i in range(40) if i % 5 != 4]
+            holdout_indices = [i for i in range(40) if i % 5 == 4]
+            manifest["experiment"] = "pass49_smollm2_layer15_balanced_activation_capture"
+            manifest["prompt_split"]["method"] = (
+                "balanced topic-group split; four training prompts and one holdout prompt per five-prompt domain group"
+            )
+            manifest["prompt_split"]["train_prompt_indices"] = train_indices
+            manifest["prompt_split"]["holdout_prompt_indices"] = holdout_indices
+            manifest["prompt_split"]["train_prompt_count"] = 32
+            manifest["prompt_split"]["holdout_prompt_count"] = 8
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            train, holdout, loaded_manifest = load_projection_activation_split(
+                root, "gate_proj", 6,
+                expected_model_revision="a" * 40,
+                expected_model_file_sha256="b" * 64,
+            )
+            self.assertEqual(train.shape, (8, 6))
+            self.assertEqual(holdout.shape, (4, 6))
+            self.assertEqual(len(loaded_manifest["prompt_split"]["train_prompt_indices"]), 32)
+            self.assertEqual(len(loaded_manifest["prompt_split"]["holdout_prompt_indices"]), 8)
+            self.assertEqual(
+                loaded_manifest["prompt_split"]["method"],
+                "balanced topic-group split; four training prompts and one holdout prompt per five-prompt domain group",
+            )
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

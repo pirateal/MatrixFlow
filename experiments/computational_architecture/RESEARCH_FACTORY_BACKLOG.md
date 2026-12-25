@@ -132,3 +132,6 @@ Pass45 expands local rank to 24/32/48 and residual density to 5/10%, across bloc
 
 
 | F-028 | P1 | Validate output-tiled activation-weighted projection on real SmolLM2 activations | Pass48 implementation and 18-case batch committed; CI pending | Independent per-output-tile SVD and input lifts, FP16 factors, padded storage/operation costs, disjoint holdout, strict 1%/1x/1x gates |
+
+
+| F-029 | P1 | Re-test activation-weighted projection with a larger balanced SmolLM2 prompt corpus | Pass49 40-prompt capture and 18-case weighted-SVD batch implemented; CI pending | Eight topic groups × five prompts; four train and one interleaved holdout per group; ranks 64/96/128/192/256/320; separate activation hash and exact 32/8 split gate |
