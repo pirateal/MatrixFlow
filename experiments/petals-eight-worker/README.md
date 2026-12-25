@@ -331,3 +331,24 @@ Worker B explicitly dialed the advertised relay route. Its connected-peer list t
 The first 256 KiB raw binary echo opened the peer stream but the response was reset before the client received the echo digest (`ConnectionResetError: [Errno 104] Connection reset by peer`). That is now a data-handler/stream-framing issue, not a DHT or NAT discovery failure.
 
 The follow-up workflow [run 51801542450](https://github.com/pirateal/MatrixFlow/actions/runs/51801542450) retains the same IPFS relay route discovery and peer dial, but changes the payload test to a simpler unary protobuf request/response with a `BytesValue` carrying the 256 KiB payload and returning its SHA-256 digest. This isolates request/response transport from the raw-stream framing. The target remains an exact checksum match, not merely a successful peer connection.
+
+
+### Latest listener diagnostics and raw-stream retry — 26 December 2026
+
+The listener-instrumented unary attempt in [run 51801896638](https://github.com/pirateal/MatrixFlow/actions/runs/51801896638) confirmed all Worker A setup stages:
+
+- `WORKER_A_P2P_LISTENER_STARTED=PASS`
+- `WORKER_A_UNARY_HANDLER_REGISTERED=PASS`
+- `WORKER_A_PUBLIC_RELAY_ROUTE=PASS` with 11 public circuit addresses.
+
+Worker B then:
+- `WORKER_B_EXPLICIT_RELAY_DIAL=PASS`
+- listed Worker A among its connected peers through the relay,
+- started its unary request,
+- but received `P2PDaemonError: stream reset`.
+
+Worker A's completed log did **not** show `RELAY_UNARY_HANDLER_ENTERED`, so the unary handler was not reached. The connection and relay address are established; failure occurs before the handler's application callback. This rules out the previous hypothesis that the only issue was forgetting to start the local listener.
+
+The next retry is [run 51802449942](https://github.com/pirateal/MatrixFlow/actions/runs/51802449942). It switches back to Hivemind's native binary-stream handler and adds a small `PING/PONG` exchange before sending a 256 KiB payload. It also publishes a DHT completion/failure result so Worker A does not have to wait blindly when Worker B fails. Acceptance still requires both the PING/PONG exchange and an exact SHA-256 digest match.
+
+The CPU baseline remains verified: DistilGPT2 on one PyTorch thread produced 47.5052 decode tokens/sec and 46.1987 end-to-end tokens/sec, with 43.713 ms first-token latency (run [51799821985](https://github.com/pirateal/MatrixFlow/actions/runs/51799821985)). No distributed BLOOM token speed has been measured yet.
