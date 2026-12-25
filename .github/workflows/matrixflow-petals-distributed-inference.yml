@@ -31,6 +31,8 @@ jobs:
     name: BLOOM-560M CPU worker (\${{ matrix.worker.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 18
+    env:
+      MF_DHT_PREFIX: matrixflow-bloom560m-${{ github.run_id }}
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -75,6 +77,9 @@ jobs:
           timeout --foreground --signal=TERM --kill-after=10s 900s \
             python -u -m petals.cli.run_server "$MODEL_NAME" \
               --initial_peers "$BOOTSTRAP_PEER" \
+              --dht_prefix "$MF_DHT_PREFIX" \
+              --public_name "${{ matrix.worker.name }}" \
+              --daemon_startup_timeout 180 \
               --throughput 1.0 \
               --device cpu \
               --torch_dtype float32 \
@@ -113,6 +118,8 @@ jobs:
     name: Distributed BLOOM-560M token-speed benchmark
     runs-on: ubuntu-latest
     timeout-minutes: 18
+    env:
+      MF_DHT_PREFIX: matrixflow-bloom560m-${{ github.run_id }}
     steps:
       - name: Set up Python 3.10
         uses: actions/setup-python@v5
@@ -141,6 +148,7 @@ jobs:
           sleep 90
           python -u - <<'PY'
           import json
+          import os
           import statistics
           import time
           from pathlib import Path
@@ -156,17 +164,73 @@ jobs:
           initial_peers = [
               "/dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY"
           ]
+          dht_prefix = os.environ["MF_DHT_PREFIX"]
           tokenizer = AutoTokenizer.from_pretrained(model_name)
           print("MODEL=" + model_name, flush=True)
           print("NUMPY_VERSION=" + numpy.__version__, flush=True)
           print("TORCH_VERSION=" + torch.__version__, flush=True)
           print("CLIENT_BOOTSTRAP=" + initial_peers[0], flush=True)
+          print("CLIENT_DHT_PREFIX=" + dht_prefix, flush=True)
 
           model = AutoDistributedModelForCausalLM.from_pretrained(
               model_name,
               initial_peers=initial_peers,
+              dht_prefix=dht_prefix,
               torch_dtype=torch.float32,
           )
+
+          # Do not accidentally benchmark another public BLOOM server.
+          # Require every block to be online and both named MatrixFlow workers present.
+          manager = model.transformer.h.sequence_manager
+          route_deadline = time.monotonic() + 300
+          route_snapshot = None
+          while time.monotonic() < route_deadline:
+              manager.update(wait=True)
+              block_infos = manager.state.sequence_info.block_infos
+              missing_blocks = []
+              remote_workers = {}
+              for block_index, block_info in enumerate(block_infos):
+                  online_peer_ids = []
+                  for peer_id, server_info in block_info.servers.items():
+                      state_name = getattr(server_info.state, "name", str(server_info.state)).upper()
+                      if state_name.endswith("ONLINE"):
+                          peer_key = str(peer_id)
+                          entry = remote_workers.setdefault(peer_key, {
+                              "name": getattr(server_info, "public_name", None) or peer_key,
+                              "start": getattr(server_info, "start_block", None),
+                              "end": getattr(server_info, "end_block", None),
+                              "blocks": [],
+                          })
+                          entry["blocks"].append(block_index)
+                          online_peer_ids.append(peer_key)
+                  if not online_peer_ids:
+                      missing_blocks.append(block_index)
+              worker_names = {entry["name"] for entry in remote_workers.values()}
+              route_snapshot = (len(block_infos), missing_blocks, remote_workers, worker_names)
+              print(
+                  f"ROUTE_STATUS blocks={len(block_infos)} missing={missing_blocks} "
+                  f"workers={sorted(worker_names)}",
+                  flush=True,
+              )
+              if len(block_infos) == 24 and not missing_blocks and {"worker-a", "worker-b"}.issubset(worker_names):
+                  break
+              time.sleep(5)
+          else:
+              block_count, missing, remote_workers, names = route_snapshot or (0, list(range(24)), {}, set())
+              raise RuntimeError(
+                  f"Private MatrixFlow routes not ready: blocks={block_count}, "
+                  f"missing={missing}, worker_names={sorted(names)}"
+              )
+
+          print("REMOTE_BLOCK_COVERAGE=24/24", flush=True)
+          print("REMOTE_WORKER_COUNT=" + str(len(remote_workers)), flush=True)
+          for peer_id, info in sorted(remote_workers.items(), key=lambda item: item[1]["start"] or 0):
+              print(
+                  f"REMOTE_WORKER name={info['name']} peer={peer_id} "
+                  f"range={info['start']}:{info['end']} blocks={len(info['blocks'])}",
+                  flush=True,
+              )
+
           prompt = "A distributed computer is"
           input_ids = tokenizer(prompt, return_tensors="pt")["input_ids"]
           new_tokens = 10
