@@ -46,6 +46,13 @@ module tb_matrixflow_fp4_lattice_memory16_2x2;
     reg [1:0] wait_cycles;
     reg [31:0] request_number;
 
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            notifications <= 0;
+        else if (control_valid && control_ready)
+            notifications <= notifications + 1;
+    end
+
     assign ram_read_data = memory[ram_req_addr];
 
     matrixflow_fp4_lattice_memory16 #(
@@ -192,10 +199,7 @@ module tb_matrixflow_fp4_lattice_memory16_2x2;
 
         result_ready={PE_COUNT{1'b1}};
         control_ready=1'b1;
-        notifications=0;
         wait_for_done();
-        if (control_valid && control_ready)
-            notifications=notifications+1;
         if (done_error || read_count!=32)
             $fatal(1,"successful RAM-backed batch has error or wrong read count=%0d",read_count);
         if (notifications==0)
