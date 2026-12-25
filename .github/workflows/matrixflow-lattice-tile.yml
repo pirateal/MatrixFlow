@@ -8,13 +8,20 @@ on:
       - "von_neumann/rtl/matrixflow_lattice_tile_4b.v"
       - "von_neumann/rtl/tb_matrixflow_lattice_tile_4b.v"
       - "von_neumann/rtl/matrixflow_lattice_mesh_4b.v"
+      - "von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v"
+      - "von_neumann/rtl/tb_matrixflow_fp4_dot16_e2m1.v"
       - "von_neumann/rtl/tb_matrixflow_lattice_mesh_4b.v"
+      - "von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v"
+      - "von_neumann/rtl/tb_matrixflow_fp4_dot16_e2m1.v"
       - "experiments/von_neumann/matrixflow_lattice_tile_reference.py"
       - "experiments/von_neumann/test_matrixflow_lattice_tile_reference.py"
       - "experiments/von_neumann/verify_matrixflow_lattice_tile.py"
       - "experiments/von_neumann/matrixflow_lattice_mesh_reference.py"
       - "experiments/von_neumann/test_matrixflow_lattice_mesh_reference.py"
       - "experiments/von_neumann/verify_matrixflow_lattice_mesh.py"
+      - "experiments/von_neumann/matrixflow_fp4_dot16_reference.py"
+      - "experiments/von_neumann/test_matrixflow_fp4_dot16_reference.py"
+      - "experiments/von_neumann/verify_matrixflow_fp4_dot16.py"
       - ".github/workflows/matrixflow-lattice-tile.yml"
   pull_request:
     branches:
@@ -68,8 +75,17 @@ jobs:
         run: |
           python experiments/von_neumann/verify_matrixflow_lattice_mesh.py
 
-      - name: Synthesize and structurally check both tile and mesh
+      - name: Run FP4 E2M1 reference tests
+        run: |
+          python -m unittest discover -s experiments/von_neumann -p "test_matrixflow_fp4_dot16_reference.py" -v
+
+      - name: Compare FP4 dot16 RTL against exact Python reference
+        run: |
+          python experiments/von_neumann/verify_matrixflow_fp4_dot16.py
+
+      - name: Synthesize and structurally check tile, mesh and FP4 dot unit
         run: |
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_lattice_tile_4b.v; hierarchy -check -top matrixflow_lattice_tile_4b; proc; opt; check; synth -top matrixflow_lattice_tile_4b; check; stat"
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_lattice_mesh_4b.v; hierarchy -check -top matrixflow_lattice_mesh_4b; proc; opt; check; synth -top matrixflow_lattice_mesh_4b; check; stat"
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_lattice_mesh_4b.v; chparam -set GRID_W 4 -set GRID_H 3 matrixflow_lattice_mesh_4b; hierarchy -check -top matrixflow_lattice_mesh_4b; proc; opt; check; synth -top matrixflow_lattice_mesh_4b; check; stat"
+          yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v; hierarchy -check -top matrixflow_fp4_dot16_e2m1; proc; opt; check; synth -top matrixflow_fp4_dot16_e2m1; check; stat"
