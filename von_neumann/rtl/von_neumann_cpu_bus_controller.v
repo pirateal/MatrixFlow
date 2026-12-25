@@ -108,6 +108,16 @@ module von_neumann_cpu_bus_controller #(
         .memory_read_data(memory_read_data)
     );
 
+    // The CPU instantiates the arbiter with EXCLUSIVE_REQUESTS=1.
+    // Treat mutual exclusion as a checked controller invariant, not merely
+    // an undocumented assumption of the optimized arbiter implementation.
+`ifndef SYNTHESIS
+    always @(posedge clk) begin
+        if (!reset && fetch_valid && arbiter_data_valid)
+            $fatal(1, "exclusive CPU arbiter received simultaneous fetch and data requests");
+    end
+`endif
+
     always @(posedge clk) begin
         if (reset) begin
             state <= STATE_FETCH;

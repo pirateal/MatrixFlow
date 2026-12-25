@@ -15,6 +15,7 @@
 - [x] NOP, LDI, ADD, XOR, AND, OR, JMP, JZ, CALL, RET and HALT.
 - [x] Extended SUB, logical SHL/SHR and equality CMP operations; illegal extended sub-opcodes trap.
 - [x] Shared-memory request/ready handshake; instruction fetch and data transactions share one physical channel.
+- [x] Optional external valid/ready backend interface (`USE_EXTERNAL_MEMORY=1`) with internal inferred memory retained as default.
 - [x] Optional fetch fusion for completed non-memory instructions.
 - [x] Descending memory-backed stack with configurable `STACK_TOP` and `STACK_BOTTOM`.
 - [x] Empty-stack RET and full-stack CALL set `debug_stack_fault` without issuing an invalid memory transaction.
@@ -43,14 +44,14 @@
 - [x] Differentially compare a representative 16-bit instruction/stack/fault program against the independent interpreter after each retirement, including all registers, PC, Z, stack state, faults and full memory, across 21 configurations.
 - [ ] Expand the differential suite to cover every remaining opcode encoding and boundary operand combination; reset-recovery scenarios are covered by separate directed RTL benches.
 - [x] Directed RTL reset/fault/ready-valid tests: accepted-edge and stalled reset phases, sticky-fault recovery, held request payloads and exactly-once side effects.
-- [ ] Complete independent architecture and hazard review; resolve or document every blocker.
+- [ ] Complete independent architecture and hazard review; resolve or document every blocker. Review report documents remaining target-specific memory macro/latency adaptation and full physical validation.
 - [ ] Complete the full-CPU synthesis/timing audit with exact repeated measurements and documented constraints.
 - [ ] Re-run the complete Von Neumann workflow on the exact release-candidate branch head.
 - [ ] Freeze the ISA and this checklist to the same commit; require reviewer approval before merging to `main`.
 
 ## Reproduction and evidence
 
-The authoritative CI entry point is [`.github/workflows/matrixflow-von-neumann.yml`](../.github/workflows/matrixflow-von-neumann.yml). The latest complete validation is [run #51749066293](https://github.com/pirateal/MatrixFlow/actions/runs/51749066293), successful on source commit `22c218cafd1c897b46bfdc8b95d0eb20a12f5b84`: 11/11 Python reference steps and 54/54 RTL/synthesis steps passed.
+The authoritative CI entry point is [`.github/workflows/matrixflow-von-neumann.yml`](../.github/workflows/matrixflow-von-neumann.yml). The latest main-branch validation is [run #51750278408](https://github.com/pirateal/MatrixFlow/actions/runs/51750278408), successful on source commit `ff2872d639ea740518f260f2b898d5f5128cb4a5`: 11/11 Python reference steps and 54/54 RTL/synthesis steps passed. The external-backend prototype separately passed [55/55 RTL steps and 11/11 Python steps in run #51750638044](https://github.com/pirateal/MatrixFlow/actions/runs/51750638044), [four reset-abort combinations in run #51751101372](https://github.com/pirateal/MatrixFlow/actions/runs/51751101372), and [internal/external synthesis in run #51751389690](https://github.com/pirateal/MatrixFlow/actions/runs/51751389690). The merged candidate must rerun all workflows.
 
 Relevant recorded runs:
 

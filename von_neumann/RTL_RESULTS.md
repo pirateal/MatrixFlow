@@ -1,5 +1,15 @@
 # RTL verification and generic synthesis results
 
+## Optional external-memory backend validation — 2026-12-25
+
+The CPU can now select an external single-outstanding ready/valid memory backend while retaining the internal inferred array as default.
+
+- Full CPU feature-branch workflow [#51750638044](https://github.com/pirateal/MatrixFlow/actions/runs/51750638044): Python reference 11/11, RTL/synthesis 55/55. Includes independent external memory backend functional tests and full CPU/ALU/register-file/bus regression.
+- External memory reset-abort workflow [#51751101372](https://github.com/pirateal/MatrixFlow/actions/runs/51751101372): four configurations passed (RF_LAYOUT 0/2 × CPU wait 0/2, backend wait 4). The test asserts reset while an external STORE is valid but not ready, confirms no write commits, then verifies only the restarted retry is accepted.
+- Yosys backend synthesis workflow [#51751389690](https://github.com/pirateal/MatrixFlow/actions/runs/51751389690): internal mode and external valid/ready mode both passed `synth`, `check -assert` and `stat` (7/7 workflow steps).
+- Full-CPU mapping data with the new top-level backend ports is in [FULL_CPU_MAPPING.md](FULL_CPU_MAPPING.md); these are still pre-layout Nangate45 mapping estimates.
+
+The external interface is a functional RTL contract, not a finished physical memory subsystem. A real SRAM/BRAM macro, target-specific timing and read-latency adaptation, and FPGA validation remain open.
 ## Latest complete CPU v1 validation — 2026-12-25
 
 The integrated CPU, reset-abort and expanded reset/handshake suite passed [GitHub Actions run #51749066293](https://github.com/pirateal/MatrixFlow/actions/runs/51749066293) on source commit `22c218cafd1c897b46bfdc8b95d0eb20a12f5b84`.

@@ -1,0 +1,62 @@
+name: MatrixFlow CPU external memory backend synthesis check
+
+on:
+  push:
+    branches:
+      - mf-cpu-v1-external-backend-reset-v1
+      - mf-cpu-v1-memory-backend-v1
+    paths:
+      - "von_neumann/rtl/von_neumann_cpu16.v"
+      - "von_neumann/rtl/von_neumann_cpu_bus_controller.v"
+      - "von_neumann/rtl/von_neumann_memory_arbiter.v"
+      - ".github/workflows/matrixflow-cpu-external-memory-synth.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-cpu-external-memory-synth-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  synthesize-memory-modes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Yosys
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y yosys
+      - name: Synthesize default internal-memory mode
+        run: |
+          set -euo pipefail
+          yosys -p "read_verilog \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+            von_neumann/rtl/von_neumann_cpu16_register_file.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/brent_kung_prefix_adder.v \
+            von_neumann/rtl/von_neumann_cpu16_alu.v \
+            von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+            von_neumann/rtl/von_neumann_cpu16.v; \
+            chparam -set USE_EXTERNAL_MEMORY 0 von_neumann_cpu16; \
+            hierarchy -top von_neumann_cpu16; \
+            synth -top von_neumann_cpu16; check -assert; stat"
+      - name: Synthesize external valid-ready memory mode
+        run: |
+          set -euo pipefail
+          yosys -p "read_verilog \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+            von_neumann/rtl/von_neumann_cpu16_register_file.v \
+            von_neumann/rtl/cla4_cell.v \
+            von_neumann/rtl/brent_kung_prefix_adder.v \
+            von_neumann/rtl/von_neumann_cpu16_alu.v \
+            von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+            von_neumann/rtl/von_neumann_cpu16.v; \
+            chparam -set USE_EXTERNAL_MEMORY 1 von_neumann_cpu16; \
+            hierarchy -top von_neumann_cpu16; \
+            synth -top von_neumann_cpu16; check -assert; stat"

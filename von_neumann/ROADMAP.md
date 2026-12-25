@@ -2,7 +2,7 @@
 
 **Status snapshot:** 2026-12-25  
 **Development branch:** `mf-von-neumann-architecture`  
-**Latest full Von Neumann CPU/RTL workflow:** [run #51749066293](https://github.com/pirateal/MatrixFlow/actions/runs/51749066293), successful on source commit `22c218cafd1c897b46bfdc8b95d0eb20a12f5b84` (54 RTL/synthesis steps and 11 Python reference steps).  
+**Latest main-branch CPU/RTL workflow:** [run #51750278408](https://github.com/pirateal/MatrixFlow/actions/runs/51750278408), successful on source commit `ff2872d639ea740518f260f2b898d5f5128cb4a5` (54 RTL/synthesis steps and 11 Python reference steps). The selectable external-memory prototype separately passed [run #51750638044](https://github.com/pirateal/MatrixFlow/actions/runs/51750638044), [reset-abort run #51751101372](https://github.com/pirateal/MatrixFlow/actions/runs/51751101372), and [Yosys backend synthesis run #51751389690](https://github.com/pirateal/MatrixFlow/actions/runs/51751389690).  
 **Branch tip at this status snapshot:** `b698c4f2d2395833f24b5846f74631c38a84b108`. The commits after run #438 primarily update research/CI orchestration; a fresh full Von Neumann workflow on the current tip is still required for release sign-off.
 
 This roadmap separates verified implementation from work that remains open. A passing simulation or synthesis report is not evidence of FPGA timing closure, physical power, or clockless operation.
@@ -43,6 +43,9 @@ This roadmap separates verified implementation from work that remains open. A pa
 - [x] Verify unified-memory self-modifying code and shared-memory ready/valid waits in the documented RTL configurations.
 - [x] Inhibit shared-memory writes on CPU reset and verify reset aborts otherwise-ready STORE/CALL transactions at memory waits 0, 1 and 3.
 - [x] Verify reset during stalled FETCH, fused PREFETCH, CALL and RET transactions at wait=3; all four dedicated tests passed in run #51749066293.
+- [x] Add optional external ready/valid memory backend with internal RAM default; functional external traffic and request stability passed.
+- [x] Verify an unaccepted external STORE is withdrawn on reset and does not commit later; backend reset-abort test passed at RF_LAYOUT=0/2 and CPU wait=0/2.
+- [x] Synthesize both internal and external memory modes with Yosys `check -assert`.
 - [x] Compare conventional and MatrixFlow register-file layouts and baseline/fused-fetch configurations for the tested programs.
 - [ ] Add a separate independent 16-bit architectural software model and use it as a second oracle (not just multiple RTL configurations).
 - [x] Complete directed RTL reset/fault/ready-valid coverage: accepted-edge STORE/CALL abort, stalled STORE/FETCH/PREFETCH/CALL/RET reset, sticky-fault recovery, request stability and exactly-once side effects. The separate architecture review still remains open.
@@ -67,7 +70,7 @@ This roadmap separates verified implementation from work that remains open. A pa
 
 ## Phase 4 — RTL and FPGA
 
-**Status: RTL implemented; FPGA prototype not yet demonstrated**
+**Status: RTL implemented; optional memory backend simulated and synthesized; FPGA prototype not yet demonstrated**
 
 - [x] Implement synthesizable SystemVerilog for the ALU, register file, program counter, RAM, arbiter, bus controller and integrated CPU.
 - [x] Run Icarus Verilog functional, directed, randomized and exhaustive testbenches for documented sub-blocks and integrated programs.

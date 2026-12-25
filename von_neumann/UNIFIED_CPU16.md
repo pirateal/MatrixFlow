@@ -74,6 +74,18 @@ Reset is synchronous. On a reset edge, the controller returns to FETCH at PC=0; 
 
 A request that is in flight when reset is asserted is aborted. In particular, the shared-memory write commit is inhibited on any edge where reset is high, so a STORE or CALL stack push cannot modify memory while the CPU architectural state is being reset. Regression coverage also asserts reset during stalled FETCH, fused PREFETCH, CALL and RET traffic, while checking memory preservation, request withdrawal, stack reset and successful restart.
 
+## Internal and external memory backend
+
+The CPU defaults to `USE_EXTERNAL_MEMORY=0`, which selects the inferred 256 × 16-bit internal memory and preserves existing simulation/program-image loading. Set `USE_EXTERNAL_MEMORY=1` to connect an external SRAM wrapper, FPGA BRAM controller or memory controller through `mem_req_valid`, `mem_req_access_kind`, `mem_req_write_enable`, `mem_req_address`, `mem_req_write_data`, `mem_req_ready` and `mem_rsp_read_data`.
+
+The interface is single-outstanding and ready/valid. The CPU holds request metadata stable until `mem_req_ready` accepts the transfer. Read data must be valid on the acceptance edge; writes commit only on `valid && ready && access_kind && write_enable`. `MEMORY_WAIT_CYCLES` remains an optional deterministic pre-issue delay and combines with actual backend readiness; it no longer replaces the backend ready signal. Reset withdraws `mem_req_valid`, aborting an unaccepted transaction. The backend must not queue or commit a withdrawn write later.
+
+The controller also asserts that fetch and data requests never overlap while its arbiter uses `EXCLUSIVE_REQUESTS=1`. Any future controller that permits simultaneous requesters must switch to the general round-robin arbiter mode.
+
+Specification and limitations: [CPU16_MEMORY_BACKEND.md](CPU16_MEMORY_BACKEND.md).
+
+Verification on the prototype branch: [full CPU external-backend run #51750638044](https://github.com/pirateal/MatrixFlow/actions/runs/51750638044) passed 55/55 RTL/synthesis steps and 11/11 Python-reference steps, including four backend wait-state configurations (RF_LAYOUT 0/2 × CPU wait 0/2 × backend wait 2). [Reset-withdrawal run #51751101372](https://github.com/pirateal/MatrixFlow/actions/runs/51751101372) passed all four RF/CPU-wait configurations with backend wait 4. [Yosys internal/external synthesis run #51751389690](https://github.com/pirateal/MatrixFlow/actions/runs/51751389690) passed both backend modes (7/7 steps). These are pre-merge prototype-branch runs; the merged candidate must rerun them.
+
 ## Bounded memory-backed CALL/RET stack
 
 The stack grows downward in unified memory, sharing address space with code and ordinary data. Software must reserve the stack region. STACK_TOP defaults to 0xFF and STACK_BOTTOM defaults to 0xE0, providing 32 legal words.
@@ -93,7 +105,7 @@ Data-memory and stack operations still serialize with instruction fetch: fetch f
 
 ## Verification evidence
 
-The latest full CPU/RTL audit is [GitHub Actions run #51749066293](https://github.com/pirateal/MatrixFlow/actions/runs/51749066293), on commit `22c218cafd1c897b46bfdc8b95d0eb20a12f5b84`. Both jobs passed: 11 Python reference steps and all 54 RTL/synthesis steps.
+The latest main-branch CPU/RTL audit is [GitHub Actions run #51750278408](https://github.com/pirateal/MatrixFlow/actions/runs/51750278408), on commit `ff2872d639ea740518f260f2b898d5f5128cb4a5`. Both jobs passed: 11 Python-reference steps and all 54 RTL/synthesis steps. The optional external-memory backend and its additional validation are described in the section above.
 
 Coverage includes the independent CPU16 Python reference, Python-to-RTL retirement-state comparison, STORE/CALL reset-abort tests at memory waits 0/1/3, reset during stalled STORE, fault clearing/recovery, stalled FETCH/PREFETCH/CALL/RET reset, stable data-request payloads and exactly-once transaction effects, nested CALL/RET, stack underflow/overflow, direct/indirect memory, self-modifying code, fetch-fusion back-pressure, ALU layouts, carry networks, register-file layouts and Nangate45 mapping sweeps. The Python-to-RTL differential checks PC, HALT, all registers, Z, stack pointer, fault outputs and all 256 memory words after each architectural instruction in 21 configurations.
 

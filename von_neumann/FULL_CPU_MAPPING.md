@@ -1,39 +1,48 @@
 # Full unified-memory CPU mapping results
 
-**Latest report:** [GitHub Actions run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449)
-**Commit:** `35778e4a4c6c0f97a129b00dba8edcd494fb5a7b`
-**Library:** pinned Nangate45 typical Liberty, Yosys/ABC technology mapping
+## Latest full-CPU sweep with external-backend interface ports
 
-The complete 256 × 16-bit unified-memory CPU was mapped across four physical register-file layouts and both fetch-fusion settings. Every configuration was mapped twice; area and constrained ABC delay matched exactly between the two repetitions. The independent audit [run #51748053904](https://github.com/pirateal/MatrixFlow/actions/runs/51748053904) reran the same eight configurations with Yosys 0.52; all sixteen area/timing pairs matched the main workflow exactly. Its `cpu-v1-ppa-audit` artifact includes the CSV and all 32 raw mapping logs. The report was generated and uploaded as the `full-cpu-mapping-report` artifact.
+**Run:** [GitHub Actions #51750638044](https://github.com/pirateal/MatrixFlow/actions/runs/51750638044)  
+**Source branch:** `mf-cpu-v1-memory-backend-v1`  
+**Commit:** `13568690b69930ff463929dda372a360a9d2f67d`  
+**Library:** pinned Nangate45 typical Liberty, Yosys/ABC technology mapping  
+**Configuration:** `USE_EXTERNAL_MEMORY=0` (internal inferred memory selected), `ALU_LAYOUT=4`; the external request/ready ports are present in the top-level interface but the internal array is the selected backend.
 
-## Latest eight-configuration sweep
+The full CPU was mapped across RF_LAYOUT 0–3 and fetch fusion off/on. Each area and timing configuration was repeated twice and required exact repeatability. The CPU run completed 55/55 RTL/synthesis steps and 11/11 Python-reference steps.
 
-| RF layout | Fetch fusion | Mapped area | ABC delay (ps) | Pareto |
-|---:|:---:|---:|---:|:---:|
-| 0 — conventional word-major | off | 35728.056 | 997.46 | yes |
-| 0 — conventional word-major | on | 35844.830 | 1117.32 |  |
-| 1 — bit-plane variable-index | off | 35578.830 | 1256.86 |  |
-| 1 — bit-plane variable-index | on | 35650.650 | 1060.60 | yes |
-| 2 — bit-plane one-hot masked-OR | off | 35481.208 | 1075.25 | yes |
-| 2 — bit-plane one-hot masked-OR | on | 35533.078 | 1205.37 |  |
-| 3 — word-major one-hot masked-OR | off | 35446.096 | 1190.40 | yes |
-| 3 — word-major one-hot masked-OR | on | 35502.488 | 1076.86 | yes |
+| RF layout | Fetch fusion | Mapped area | ABC delay (ps) |
+|---:|:---:|---:|---:|
+| 0 — conventional word-major | off | 35735.238 | 1009.39 |
+| 0 — conventional word-major | on | 35818.762 | 998.39 |
+| 1 — bit-plane variable-index | off | 35605.164 | 1172.92 |
+| 1 — bit-plane variable-index | on | 35634.956 | 1222.52 |
+| 2 — bit-plane one-hot masked-OR | off | 35509.670 | 1026.88 |
+| 2 — bit-plane one-hot masked-OR | on | 35575.904 | 1078.89 |
+| 3 — word-major one-hot masked-OR | off | 35489.454 | 1099.54 |
+| 3 — word-major one-hot masked-OR | on | 35541.324 | 1104.26 |
 
 ## Pareto interpretation
 
-Four configurations are non-dominated in the area/delay plane:
+Across all eight configurations, four are non-dominated in the area/delay plane:
 
-- **Lowest delay:** layout 0, fetch fusion off — area 35728.056, delay 997.46 ps.
-- **Lowest area:** layout 3, fetch fusion off — area 35446.096, delay 1190.40 ps.
-- **Balanced non-fused point:** layout 2, fetch fusion off — only 0.10% above the lowest-area configuration, with 115.15 ps lower estimated delay.
-- **Balanced fused point:** layout 3, fetch fusion on — lowest area among fused configurations, with 16.26 ps higher estimated delay than the fastest fused configuration (layout 1).
+- RF_LAYOUT=0, fusion on: lowest estimated delay (998.39 ps), area 35818.762.
+- RF_LAYOUT=0, fusion off: 1009.39 ps, area 35735.238.
+- RF_LAYOUT=2, fusion off: 1026.88 ps, area 35509.670.
+- RF_LAYOUT=3, fusion off: lowest mapped area (35489.454), 1099.54 ps.
 
-This supports retaining the current compile-time AUTO policy as a Pareto compromise: layout 2 when fusion is off and layout 3 when fusion is on. It does **not** make those two AUTO outcomes the absolute fastest configurations. The conventional layout 0 remains the fastest measured non-fused configuration; layout 1 is the fastest measured fused configuration.
+Within each fetch policy:
 
-## Method and limits
+- **Fusion off:** layout 0 is fastest (1009.39 ps); layout 3 is smallest (35489.454). Layout 2 is only 20.216 area units (about 0.057%) above layout 3 and is 72.66 ps faster.
+- **Fusion on:** layout 0 is fastest (998.39 ps); layout 3 is smallest (35541.324). Layout 2 is a middle point (35575.904 area, 1078.89 ps).
 
-The same RTL source set, pinned Nangate45 typical library, `INV_X1` input driver, 1.0 fF output load, and ABC `-D 1000` delay target were used across the sweep. The area extraction uses the same synthesis passes and Liberty library but no IO constraint file; the delay extraction uses the shared IO constraint file. Each area and timing result was repeated and checked for exact equality.
+The compile-time AUTO choice (layout 2 without fusion, layout 3 with fusion) is an area-oriented compromise, not the fastest choice in either mode. Keep layouts 0–3 selectable.
 
-These are Yosys/ABC technology-mapping estimates. They are not placed-and-routed STA, FPGA LUT/register utilization, clock frequency, power, energy, or silicon measurements. The inferred 256 × 16-bit behavioral memory is mapped into standard-cell logic rather than a compiled SRAM macro, so top-level area is strongly influenced by the memory model.
+## Earlier baseline sweep
 
-Earlier runs #422 and #414 recorded prior mapping snapshots. Their numbers are historical and should not be mixed with this latest report; the latest exact-repeat dataset above is authoritative for commit `35778e4a4c6c0f97a129b00dba8edcd494fb5a7b`.
+The earlier no-external-port CPU mapping snapshot is preserved in historical run [#51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449), source commit `35778e4a4c6c0f97a129b00dba8edcd494fb5a7b`. Its area/delay values should not be mixed with the newer table because the CPU top-level RTL changed to add backend request/response ports and a backend selection path.
+
+## Method and limitations
+
+The sweep uses the same RTL source set, pinned Nangate45 typical Liberty, Yosys passes, `INV_X1` input driver, 1.0 fF output load and ABC delay target. Area and constrained timing mappings are repeated and compared exactly; the generated full-CPU mapping artifact is uploaded by the CPU workflow.
+
+These are pre-layout Yosys/ABC technology-mapping estimates, not placed-and-routed STA, FPGA LUT/FF/BRAM fit, physical clock frequency, power, energy or measured silicon PPA. The 256 × 16-bit internal behavioral memory maps to standard-cell logic, not a compiled SRAM macro. External-memory mode still needs a target-specific SRAM/BRAM implementation, timing/latency adaptation, and physical verification.

@@ -93,6 +93,16 @@ The shared 256 x 16-bit memory exposes one request channel for instruction fetch
 The integrated 16-bit CPU supports NOP, LDI, ADD/XOR/AND/OR, direct LOAD/STORE, register-indirect LOADR/STORER, JMP/JZ, bounded CALL/RET, extended SUB/SHL/SHR/CMP and HALT. Instruction fetch and data operations use the same single-port 256 × 16 memory. Four physical register-file layouts plus AUTO and five production ALU layouts are available. Optional execute-cycle successor-fetch remains selectable; fetch-then-execute is the default. RTL tests cover memory back-pressure, generated programs, indirect addressing, stack boundaries, self-modifying code and reset-abort behavior. See [UNIFIED_CPU16.md](UNIFIED_CPU16.md), [16-bit ISA](CPU16_ISA.md), [fetch fusion](CPU16_FETCH_FUSION.md), [CPU top](rtl/von_neumann_cpu16.v), [execution unit](rtl/von_neumann_cpu16_execution_unit.v), and the CPU testbenches.
 
 
+## Optional external unified-memory backend
+
+The integrated 16-bit CPU now has a selectable single-outstanding external `valid/ready` memory interface for an SRAM wrapper, FPGA BRAM controller or memory controller. The existing inferred 256 × 16-bit array remains the default (`USE_EXTERNAL_MEMORY=0`); `USE_EXTERNAL_MEMORY=1` selects the external response/ready inputs. The interface keeps request metadata stable until acceptance, combines real backend readiness with the deterministic test wait parameter, and withdraws unaccepted requests on reset.
+
+- [External memory interface specification](CPU16_MEMORY_BACKEND.md)
+- [External backend functional testbench](rtl/tb_von_neumann_cpu16_external_memory.v)
+- [External backend stalled-write reset test](rtl/tb_von_neumann_cpu16_external_memory_reset.v)
+
+Prototype validation on branch `mf-cpu-v1-memory-backend-v1`: [full CPU run #51750638044](https://github.com/pirateal/MatrixFlow/actions/runs/51750638044) passed 55/55 RTL/synthesis steps and 11/11 Python-reference steps; the external backend functional matrix covers RF layouts 0/2, CPU waits 0/2 and independent backend wait 2. [Reset-abort run #51751101372](https://github.com/pirateal/MatrixFlow/actions/runs/51751101372) passed four configurations with backend wait 4. [Synthesis run #51751389690](https://github.com/pirateal/MatrixFlow/actions/runs/51751389690) synthesized both internal and external modes successfully. The merged candidate is being revalidated; the external backend is not yet a target-specific physical SRAM/BRAM implementation.
+
 ## 16-bit CPU register-file layout experiment
 
 The 8 × 16-bit register file has four physical layouts: conventional word-major, bit-plane variable-index, bit-plane one-hot masked-OR, and word-major one-hot masked-OR. RF_LAYOUT=4 is a compile-time AUTO policy based on full-CPU mapping. All four physical layouts preserve the same 112 writable state bits and hardwired-zero R0 semantics. See [specification](CPU16_REGISTER_FILE.md), [latest full-CPU map](FULL_CPU_MAPPING.md), [RTL](rtl/von_neumann_cpu16_register_file.v), and [testbench](rtl/tb_von_neumann_cpu16_register_file.v). See [specification](CPU16_REGISTER_FILE.md), [RTL](rtl/von_neumann_cpu16_register_file.v), and [testbench](rtl/tb_von_neumann_cpu16_register_file.v).
