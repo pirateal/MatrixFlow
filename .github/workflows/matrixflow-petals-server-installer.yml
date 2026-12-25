@@ -59,6 +59,7 @@ jobs:
           echo 'torch==2.1.2' > /tmp/petals-constraints.txt
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt petals pyyaml psutil
+          python -m pip install "huggingface_hub==0.23.5"
 
       - name: Verify Petals server CLI entry point
         env:
