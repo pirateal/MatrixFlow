@@ -163,6 +163,21 @@ jobs:
           echo "::add-mask::$token"
           echo "GATEWAY_DISCOVERY=PASS"
           echo "CONNECTING_TO_TEMPORARY_PUBLIC_ENDPOINT=$url"
+          host=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlsplit(sys.argv[1]).hostname)' "$url")
+          echo "PEER_IPV4_DNS_RESULTS_BEGIN"
+          getent ahostsv4 "$host" | awk '{print $1}' | sort -u | sed -n '1,4p' || true
+          echo "PEER_IPV4_DNS_RESULTS_END"
+          set +e
+          curl --ipv4 --fail --silent --show-error --connect-timeout 8 --max-time 12 \
+            "$url/health" -o /tmp/mfrc-ipv4-health.json
+          ipv4_health_status=$?
+          set -e
+          if [ "$ipv4_health_status" -eq 0 ]; then
+            jq -e '.ok == true' /tmp/mfrc-ipv4-health.json >/dev/null
+            echo "CURL_IPV4_HEALTH=PASS"
+          else
+            echo "CURL_IPV4_HEALTH=FAIL exit=$ipv4_health_status"
+          fi
 
           set +e
           python3 experiments/nat_traversal/tunnel_client.py \
