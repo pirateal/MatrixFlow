@@ -20,6 +20,114 @@ from hivemind.dht.node import DHTNode
 from multiaddr import Multiaddr
 
 
+def _install_matrixflow_multiaddr_compat():
+    """Teach the older Hivemind-pinned multiaddr registry two newer libp2p codecs.
+
+    Current libp2p peers may advertise WebTransport multiaddrs:
+      /.../quic-v1/webtransport/certhash/<multibase-base64url-multihash>
+
+    Hivemind's pinned py-multiaddr revision predates protocol codes 465/466.
+    Register those protocols locally without replacing Hivemind's Multiaddr API.
+    """
+    import base64
+    import io
+    import sys
+    import types
+
+    import varint
+    from multiaddr.protocols import Protocol, REGISTRY
+
+    codec_module_name = "multiaddr.codecs.matrixflow_certhash"
+    codec_module = sys.modules.get(codec_module_name)
+    if codec_module is None:
+        codec_module = types.ModuleType(codec_module_name)
+        codec_module.__package__ = "multiaddr.codecs"
+        codec_module.SIZE = -1
+        codec_module.IS_PATH = False
+
+        def decode_certhash_text(value):
+            if not isinstance(value, str) or not value.startswith("u"):
+                raise ValueError("certhash must use base64url multibase prefix 'u'")
+            encoded = value[1:]
+            padding = "=" * ((4 - len(encoded) % 4) % 4)
+            try:
+                raw = base64.b64decode(encoded + padding, altchars=b"-_", validate=True)
+            except Exception as exc:
+                raise ValueError("invalid base64url certhash") from exc
+            stream = io.BytesIO(raw)
+            try:
+                _hash_code = varint.decode_stream(stream)
+                digest_length = varint.decode_stream(stream)
+            except Exception as exc:
+                raise ValueError("invalid multihash in certhash") from exc
+            if digest_length <= 0 or len(stream.read()) != digest_length:
+                raise ValueError("certhash multihash length does not match its digest")
+            return raw
+
+        def to_bytes(proto, value):
+            return decode_certhash_text(value)
+
+        def to_string(proto, raw):
+            # Validate the binary multihash before emitting its multibase text form.
+            stream = io.BytesIO(raw)
+            try:
+                _hash_code = varint.decode_stream(stream)
+                digest_length = varint.decode_stream(stream)
+            except Exception as exc:
+                raise ValueError("invalid binary certhash multihash") from exc
+            if digest_length <= 0 or len(stream.read()) != digest_length:
+                raise ValueError("binary certhash length does not match its digest")
+            return "u" + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+        codec_module.to_bytes = to_bytes
+        codec_module.to_string = to_string
+        sys.modules[codec_module_name] = codec_module
+
+    missing = []
+    for code, name, codec in (
+        (465, "webtransport", None),
+        (466, "certhash", "matrixflow_certhash"),
+    ):
+        try:
+            existing = REGISTRY.find_by_code(code)
+        except Exception:
+            missing.append(Protocol(code, name, codec))
+        else:
+            if existing.name != name:
+                raise RuntimeError(
+                    f"Multiaddr protocol code {code} is already registered as {existing.name!r}"
+                )
+
+    if missing:
+        was_locked = bool(getattr(REGISTRY, "_locked", False))
+        if was_locked:
+            REGISTRY._locked = False
+        try:
+            for protocol in missing:
+                REGISTRY.add(protocol)
+        finally:
+            if was_locked:
+                REGISTRY.lock()
+
+    # Round-trip a representative Go/libp2p WebTransport address. The
+    # cert hash is a valid sha2-256 multihash: code 0x12, length 32, digest.
+    digest = bytes(range(32))
+    raw_multihash = bytes((0x12, 0x20)) + digest
+    certhash = "u" + base64.urlsafe_b64encode(raw_multihash).decode("ascii").rstrip("=")
+    test_address = (
+        "/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/" + certhash
+    )
+    parsed = Multiaddr(test_address)
+    if str(parsed) != test_address:
+        raise RuntimeError("WebTransport multiaddr string round-trip failed")
+    if Multiaddr(parsed.to_bytes()).to_bytes() != parsed.to_bytes():
+        raise RuntimeError("WebTransport multiaddr binary round-trip failed")
+    print("MFC_MULTIADDR_WEBTRANSPORT_COMPAT=PASS codes=465,466", flush=True)
+
+
+_install_matrixflow_multiaddr_compat()
+
+
 _ORIGINAL_DHTNODE_CREATE = DHTNode.create.__func__
 
 
