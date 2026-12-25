@@ -74,6 +74,61 @@ class KnowledgeFabricTests(unittest.TestCase):
         self.assertEqual(metrics["misses"], 1)
         self.assertGreater(metrics["estimated_payload_bytes"], 0)
 
+    def test_hierarchical_wildcard_lookup(self):
+        self.fabric.add_hierarchical_answer(
+            (7, None, 2, None, 4, None), "ctx", "shared-substructure",
+        )
+        query = (7, 99, 2, 88, 4, 77)
+        result = self.fabric.lookup(query, "ctx")
+        self.assertTrue(result.hit)
+        self.assertEqual(result.mode, "hierarchical")
+        self.assertEqual(result.payload, "shared-substructure")
+
+    def test_more_specific_hierarchy_overrides_general_pattern(self):
+        self.fabric.add_hierarchical_answer((7, None, None, None, None, None), "ctx", "general")
+        self.fabric.add_hierarchical_answer((7, 3, None, None, None, None), "ctx", "specific")
+        result = self.fabric.lookup((7, 3, 9, 9, 9, 9), "ctx")
+        self.assertEqual(result.payload, "specific")
+
+    def test_conflicting_equal_specificity_is_ambiguous_not_guessed(self):
+        self.fabric.add_hierarchical_answer((7, None, 2, None, None, None), "ctx", "left")
+        self.fabric.add_hierarchical_answer((7, None, None, 3, None, None), "ctx", "right")
+        result = self.fabric.lookup((7, 8, 2, 3, 4, 5), "ctx")
+        self.assertFalse(result.hit)
+        self.assertEqual(result.mode, "ambiguous")
+
+    def test_composition_reassembles_precomputed_components(self):
+        self.fabric.add_answer(self.a, "ctx", "component-A")
+        self.fabric.add_hierarchical_answer((None, 1, 2, None, None, None), "ctx", "component-B")
+        self.fabric.add_composition(self.d, (self.a, self.b), "ctx")
+        result = self.fabric.lookup(self.d, "ctx")
+        self.assertTrue(result.hit)
+        self.assertEqual(result.mode, "composed")
+        self.assertEqual(result.payload, ("component-A", "component-B"))
+
+    def test_composition_miss_does_not_invent_component(self):
+        self.fabric.add_answer(self.a, "ctx", "present")
+        self.fabric.add_composition(self.d, (self.a, self.b), "ctx")
+        result = self.fabric.lookup(self.d, "ctx")
+        self.assertFalse(result.hit)
+        self.assertEqual(result.mode, "miss")
+
+    def test_composition_validation(self):
+        with self.assertRaises(ValueError):
+            self.fabric.add_composition(self.a, (), "ctx")
+        with self.assertRaises(ValueError):
+            self.fabric.add_composition(self.a, (self.a,), "ctx")
+        with self.assertRaises(ValueError):
+            self.fabric.add_hierarchical_answer((None,) * 6, "ctx", "global")
+
+    def test_routing_can_resolve_hierarchical_destination(self):
+        self.fabric.add_relationship(self.a, 4, self.b, "ctx")
+        self.fabric.add_hierarchical_answer((1, 1, None, None, None, None), "ctx", "routed-pattern")
+        result = self.fabric.lookup(self.a, "ctx")
+        self.assertTrue(result.hit)
+        self.assertEqual(result.mode, "routed-hierarchical")
+        self.assertEqual(result.payload, "routed-pattern")
+
 
 if __name__ == "__main__":
     unittest.main()
