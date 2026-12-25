@@ -144,6 +144,17 @@ class MultidimensionalKnowledgeFabric:
         status, payload, visited = self._hierarchical_match(coordinate, context)
         return status == "hit", payload, visited
 
+    def _resolve_composition(self, composition: Composition, context: Context):
+        values = []
+        visited = 1
+        for component in composition.components:
+            found, value, component_records = self._component_value(component, context)
+            visited += component_records
+            if not found:
+                return False, None, visited
+            values.append(value)
+        return True, tuple(values), visited
+
     def lookup(
         self, coordinate: Iterable[int], context: Context, max_hops: int = 8,
     ) -> LookupResult:
@@ -162,19 +173,14 @@ class MultidimensionalKnowledgeFabric:
         # over a broader wildcard hierarchy pattern for the same address.
         composition = self._compositions.get(direct_key)
         if composition is not None:
-            values = []
-            visited_components = 1
-            for component in composition.components:
-                found, value, visited = self._component_value(component, context)
-                visited_components += visited
-                if not found:
-                    break
-                values.append(value)
-            else:
+            found, composed_payload, visited_components = self._resolve_composition(
+                composition, context,
+            )
+            if found:
                 self.composed_hits += 1
                 self.total_records_visited += visited_components
                 return LookupResult(
-                    True, "composed", tuple(values),
+                    True, "composed", composed_payload,
                     (start,) + composition.components, 0, visited_components,
                 )
 
@@ -214,6 +220,21 @@ class MultidimensionalKnowledgeFabric:
                         True, "routed", self._answers[answer_key],
                         next_path, next_hops, records_visited,
                     )
+                destination_composition = self._compositions.get(answer_key)
+                if destination_composition is not None:
+                    found, composed_payload, component_records = self._resolve_composition(
+                        destination_composition, context,
+                    )
+                    records_visited += component_records
+                    if found:
+                        self.routed_hits += 1
+                        self.total_hops += next_hops
+                        self.total_records_visited += records_visited
+                        return LookupResult(
+                            True, "routed-composed", composed_payload,
+                            next_path + destination_composition.components,
+                            next_hops, records_visited,
+                        )
                 h_status, h_payload, h_visited = self._hierarchical_match(nxt, context)
                 records_visited += h_visited
                 if h_status == "ambiguous":
