@@ -1,0 +1,42 @@
+name: MatrixFlow Network Controller Protocol Tests
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-network-controller.yml"
+      - "experiments/network_controller/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-network-controller-tests
+  cancel-in-progress: true
+
+jobs:
+  protocol-tests:
+    name: MFC1 codec and two-user relay tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Compile controller, agent and tests
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            experiments/network_controller/protocol.py \
+            experiments/network_controller/controller.py \
+            experiments/network_controller/agent.py \
+            experiments/network_controller/test_network_controller.py
+      - name: Run local two-user binary relay tests
+        run: |
+          set -euo pipefail
+          cd experiments/network_controller
+          python -m unittest -v test_network_controller.py
