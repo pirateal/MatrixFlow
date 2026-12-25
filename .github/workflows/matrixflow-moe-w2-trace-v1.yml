@@ -1,0 +1,121 @@
+name: MatrixFlow TinyMoE w2 activation trace validation
+
+on:
+  push:
+    branches:
+      - mf-npu-w2-activation-trace-v1
+    paths:
+      - "experiments/moe_expert_v1/tinymoe_w2_trace.py"
+      - "experiments/moe_expert_v1/test_tinymoe_w2_trace.py"
+      - "experiments/moe_expert_v1/capture_tinymoe_router_trace.py"
+      - ".github/workflows/matrixflow-moe-w2-trace-v1.yml"
+  workflow_dispatch:
+    inputs:
+      run_real_checkpoint:
+        description: Download TinyMoE and validate real w2 hook capture
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-moe-w2-trace-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU PyTorch and NumPy
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Compile trace capture and alignment code
+        run: |
+          python -m py_compile experiments/moe_expert_v1/tinymoe_w2_trace.py
+          python -m py_compile experiments/moe_expert_v1/capture_tinymoe_router_trace.py
+      - name: Test expert-to-token and router alignment
+        working-directory: experiments/moe_expert_v1
+        run: python -m unittest -v test_tinymoe_w2_trace
+  real-checkpoint-capture:
+    needs: unit-tests
+    if: (github.event_name == 'push' && contains(github.event.head_commit.message, '[real-checkpoint]')) || (github.event_name == 'workflow_dispatch' && inputs.run_real_checkpoint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install TinyMoE CPU inference dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy safetensors huggingface_hub transformers==4.55.0
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Download public TinyMoE checkpoint
+        run: |
+          mkdir -p "$RUNNER_TEMP/tinymoe-checkpoint"
+          python - <<'PY'
+          import os
+          from huggingface_hub import hf_hub_download
+          model_dir = os.path.join(os.environ["RUNNER_TEMP"], "tinymoe-checkpoint")
+          os.makedirs(model_dir, exist_ok=True)
+          for filename in (
+              "model.safetensors", "config.json", "tokenizer.json",
+              "tokenizer_config.json", "special_tokens_map.json",
+          ):
+              hf_hub_download(
+                  repo_id="FlameF0X/TinyMoE-100m-2x8-retrained",
+                  filename=filename,
+                  local_dir=model_dir,
+              )
+          print(f"Checkpoint ready: {model_dir}")
+          PY
+          test -s "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors"
+      - name: Capture actual expert-specific w2 inputs and router assignments
+        run: |
+          python experiments/moe_expert_v1/capture_tinymoe_router_trace.py             --model-dir "$RUNNER_TEMP/tinymoe-checkpoint"             --layer 0 --prompts 12 --max-length 96 --batch-size 2 --threads 2             --output tinymoe_layer0_w2_activation_trace.npz
+      - name: Verify w2 trace content and alignment summaries
+        run: |
+          python - <<'PY'
+          import json
+          import numpy as np
+          from pathlib import Path
+          path = Path("tinymoe_layer0_w2_activation_trace.npz")
+          summary = json.loads(path.with_suffix(".json").read_text())
+          with np.load(path) as trace:
+              valid_tokens = trace["activations"].shape[0]
+              top_k = trace["expert_indices"].shape[1]
+              assert trace["w2_activations"].shape[0] == valid_tokens * top_k
+              assert trace["w2_expert_ids"].shape[0] == valid_tokens * top_k
+              assert trace["w2_token_ids"].shape[0] == valid_tokens * top_k
+              assert trace["w2_prompt_ids"].shape[0] == valid_tokens * top_k
+              assert trace["w2_routing_weights"].shape[0] == valid_tokens * top_k
+              assert np.array_equal(
+                  np.bincount(trace["w2_expert_ids"], minlength=8),
+                  np.bincount(trace["expert_indices"].reshape(-1), minlength=8),
+              )
+              assert np.isfinite(trace["w2_activations"]).all()
+              assert np.isfinite(trace["w2_routing_weights"]).all()
+          assert summary["trace_schema_version"] == 2
+          assert summary["w2_intermediate_size"] > 0
+          assert summary["npz_sha256"]
+          print(json.dumps(summary, indent=2))
+          PY
+      - name: Upload expert-specific w2 trace
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-tinymoe-w2-activation-trace
+          path: |
+            tinymoe_layer0_w2_activation_trace.npz
+            tinymoe_layer0_w2_activation_trace.json
+          if-no-files-found: error
+          retention-days: 30
