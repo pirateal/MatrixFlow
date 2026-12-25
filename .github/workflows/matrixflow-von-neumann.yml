@@ -616,7 +616,7 @@ jobs:
             von_neumann/rtl/von_neumann_cpu16.v \
             von_neumann/rtl/tb_von_neumann_cpu16.v
           vvp /tmp/mf_vn_cpu16_tb
-          iverilog -g2012 -Wall -s tb_von_neumann_cpu16_wordhot_fused -o /tmp/mf_vn_cpu16_wordhot_fused_tb \
+          iverilog -g2012 -Wall -s tb_von_neumann_cpu16 -o /tmp/mf_vn_cpu16_wordhot_fused_tb \
             von_neumann/rtl/von_neumann_shared_memory256x16.v \
             von_neumann/rtl/von_neumann_memory_arbiter.v \
             von_neumann/rtl/von_neumann_cpu_bus_controller.v \
