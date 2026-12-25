@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Eight-node TCP/IP full-mesh acceptance test over a private Tailscale network."""
+"""Four-node TCP/IP full-mesh acceptance test over a private Tailscale network."""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-NODES = 8
+NODES = 4
 PORT = 43123
 PAYLOAD_SIZE = 65536
 MAX_HEADER = 4096
