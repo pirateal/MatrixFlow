@@ -1,6 +1,6 @@
 # MatrixFlow Multidimensional Knowledge Fabric — CPU Prototype
 
-**Status:** experimental six-axis sparse reference model; CPU correctness tests, not a performance claim.
+**Status:** experimental six-axis sparse reference model; CPU correctness tests and descriptive benchmark, not a performance claim.
 
 ## Concept
 
@@ -53,7 +53,7 @@ The lookup engine does not evaluate the underlying function for stored payloads.
 
 Every answer, pattern, composition, and edge is context-scoped. A result stored under one context cannot satisfy a request under another. This avoids treating a result for one operating condition as valid under a different condition.
 
-## CPU tests
+## CPU tests and demonstration
 
 The automated suite covers:
 - six-axis coordinate and FP4 relation validation;
@@ -70,28 +70,29 @@ Run from the repository root:
 ```bash
 python -m unittest discover -s experiments/multidim_fabric -p "test_*.py" -v
 python experiments/multidim_fabric/run_demo.py
+python experiments/multidim_fabric/benchmark_multidim_fabric.py
 ```
 
-GitHub Actions runs the same suite on an Ubuntu CPU runner.
+GitHub Actions runs the suite and benchmark on an Ubuntu CPU runner, then uploads the JSON benchmark report as an artifact.
 
-## Measurements and limitations
+## Benchmark design
 
-The current `estimated_payload_bytes` is a rough model-level estimate, not measured Python heap usage, SRAM bytes, or hardware area. The current data structure is a sparse dictionary/list graph with linear scans over hierarchy patterns. No speedup or energy reduction is claimed.
+The deterministic benchmark uses a fixed seed and 64, 256, and 1,024 stored records, with 400 queries per size. It validates results before timing and compares:
+- conventional evaluation of a small deterministic six-axis integer function;
+- a flat Python exact dictionary;
+- the fabric's exact lookup;
+- wildcard hierarchy matching;
+- two-component reconstruction;
+- one-hop relationship routing.
 
-The next comparison should use identical query sets and report:
-- exact/hierarchical/composed/routed hit rates;
-- lookup latency distribution and CPU instructions or operation counts;
-- number of patterns, edges, components and records visited;
-- actual serialized bytes and Python memory separately;
-- baseline arithmetic time and memory for the same answers;
-- scaling with hierarchy depth, branching factor, and query locality.
+It reports median, p95, and mean nanoseconds per request, plus serialized-size estimates for each representation. The timing is measured one request at a time with `perf_counter_ns`; warm-up requests are excluded. All workloads have a 100% hit rate by construction, so this first benchmark isolates lookup-mode costs rather than measuring cache misses or realistic mixed traffic.
 
-A useful hardware path is to compare a banked prefix decoder, parallel pattern comparators, and a small composition directory. Only after CPU semantics and cost trade-offs are clear should we translate the protocol into RTL with request/ready/valid handshakes, arbitration, and back-pressure.
+**Interpretation limits:** CPU runner timing is noisy and Python object overhead dominates this prototype. Pickle size is not Python heap usage, CPU cache occupancy, SRAM size, FPGA area, or ASIC area. The composition and route cases return tuples of precomputed components; they are not semantically identical to the scalar arithmetic baseline. Therefore, the results are descriptive costs for distinct mechanisms, not a direct speedup contest. No speedup, energy saving, or hardware density claim should be made from this benchmark.
 
-## Next engineering steps
+The existing `estimated_payload_bytes` metric is also a rough model-level estimate, not a measured physical storage figure. The current hierarchy implementation scans a list of patterns, making its lookup cost depend on the number of stored patterns.
 
-1. Add reproducible synthetic workloads with controlled overlap and hit rates.
-2. Compare a conventional calculation baseline, flat exact table, hierarchical patterns, and composed lookup.
-3. Measure memory and latency across increasing lattice sizes.
-4. Explore nonlinear coordinate transforms as an optional indexed layer, with exact inverse/collision checks.
-5. Map the best measured design to RTL and verify it with Icarus/Yosys.
+## Hardware implications and next experiments
+
+A useful hardware path is to compare a banked prefix decoder, parallel pattern comparators, and a small composition directory. The benchmark should next be extended with controlled misses, mixed hit rates, route depth/branching, query locality, and larger sparse address spaces. A nonlinear coordinate transform should be explored only with exact inverse and collision checks.
+
+Only after CPU semantics and cost trade-offs are clear should we translate the protocol into RTL with request/ready/valid handshakes, arbitration, and back-pressure.
