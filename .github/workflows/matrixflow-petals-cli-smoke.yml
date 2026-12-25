@@ -1,0 +1,81 @@
+name: MatrixFlow Petals CLI Smoke Test
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-petals-cli-smoke.yml"
+      - "experiments/petals-eight-worker/run_server_ipfs.py"
+      - "experiments/petals-eight-worker/ipfs_hivemind_patch.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  petals-cli:
+    name: Install and exercise Petals CLI (CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PIP_NO_CACHE_DIR: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals and CPU PyTorch
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \
+            "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Verify Petals and Hivemind runtime imports
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import petals, hivemind, torch, transformers
+          from petals import AutoDistributedModelForCausalLM
+          from petals.server.server import Server
+          from petals.client.routing.sequence_manager import RemoteSequenceManager
+          print("PETALS_VERSION=" + petals.__version__)
+          print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "installed"))
+          print("TORCH_VERSION=" + torch.__version__)
+          print("TRANSFORMERS_VERSION=" + transformers.__version__)
+          print("PETALS_SERVER_IMPORT=PASS")
+          print("PETALS_DISTRIBUTED_CLIENT_IMPORT=PASS")
+          print("PETALS_REMOTE_SEQUENCE_MANAGER_IMPORT=PASS")
+          PY
+      - name: Exercise original Petals server command parser
+        run: |
+          set -euo pipefail
+          python -m petals.cli.run_server --help > /tmp/petals-server-help.txt
+          grep -E -- '--block_indices|--num_blocks|--dht_prefix|--initial_peers|--public_name|--device|--torch_dtype' /tmp/petals-server-help.txt
+          echo "PETALS_SERVER_CLI=PASS"
+      - name: Exercise MatrixFlow Petals bridge server command parser
+        run: |
+          set -euo pipefail
+          python -m py_compile experiments/petals-eight-worker/ipfs_hivemind_patch.py experiments/petals-eight-worker/run_server_ipfs.py experiments/petals-eight-worker/run_client_ipfs.py
+          python experiments/petals-eight-worker/run_server_ipfs.py --help > /tmp/matrixflow-petals-server-help.txt
+          grep -E -- '--block_indices|--dht_prefix|--initial_peers|--public_name|--device' /tmp/matrixflow-petals-server-help.txt
+          echo "MATRIXFLOW_PETALS_BRIDGE_CLI=PASS"
+      - name: Record command usage and installed entry points
+        run: |
+          python - <<'PY'
+          from importlib.metadata import entry_points, version
+          print("PETALS_PACKAGE=" + version("petals"))
+          for ep in sorted(entry_points(group="console_scripts"), key=lambda x: x.name):
+              if "petal" in ep.name.lower() or "hivemind" in ep.name.lower():
+                  print("CLI_ENTRYPOINT=" + ep.name + " -> " + ep.value)
+          print("SERVER_COMMAND=python -m petals.cli.run_server MODEL --block_indices 0:4 --dht_prefix NAME")
+          print("CLIENT_API=AutoDistributedModelForCausalLM.from_pretrained(MODEL)")
+          PY
