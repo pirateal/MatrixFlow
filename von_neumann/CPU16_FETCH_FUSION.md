@@ -15,8 +15,8 @@ For a completed non-memory instruction:
 1. The controller calculates the successor address: the branch target when the branch is taken, otherwise `PC + 1`.
 2. It requests that address from the instruction side of the existing arbiter during the current execute cycle.
 3. If the memory accepts the request, the controller captures the successor instruction and advances the PC on the same clock edge that retires the current instruction. The state remains EXECUTE, so there is no separate FETCH cycle.
-4. If the memory applies back-pressure, the controller records the successor address in `prefetch_pc`, sets `prefetch_pending`, and suppresses `instruction_valid`. The pending fetch address remains stable, and the completed instruction is not executed again while the request waits.
-5. When the fetch is accepted, the controller captures the new instruction, updates the PC, clears `prefetch_pending`, and resumes instruction execution.
+4. If the memory applies back-pressure, the controller advances `pc` to the successor address and enters the `STATE_PREFETCH` state. In that state, the fetch request uses the held PC, `instruction_valid` is suppressed, and the instruction register remains unchanged. The completed instruction therefore cannot execute again while the request waits.
+5. When the fetch is accepted, the controller captures the successor instruction and returns to `STATE_EXECUTE`. The PC was already advanced when the prefetch state was entered; there is no separate `prefetch_pc` register or `prefetch_pending` flag.
 
 HALT has priority over successor fetch. A data-memory instruction does not issue a fetch at the same time: the data request is accepted first, then the controller returns to FETCH for its successor. This preserves the single-port memory contract.
 
