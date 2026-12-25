@@ -72,3 +72,4 @@ jobs:
         run: |
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_lattice_tile_4b.v; hierarchy -check -top matrixflow_lattice_tile_4b; proc; opt; check; synth -top matrixflow_lattice_tile_4b; check; stat"
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_lattice_mesh_4b.v; hierarchy -check -top matrixflow_lattice_mesh_4b; proc; opt; check; synth -top matrixflow_lattice_mesh_4b; check; stat"
+          yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_lattice_mesh_4b.v; chparam -set GRID_W 4 -set GRID_H 3 matrixflow_lattice_mesh_4b; hierarchy -check -top matrixflow_lattice_mesh_4b; proc; opt; check; synth -top matrixflow_lattice_mesh_4b; check; stat"
