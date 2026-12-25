@@ -1,0 +1,273 @@
+name: MatrixFlow Petals Two-Worker Distributed Inference
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-petals-distributed-inference.yml"
+      - "experiments/petals-eight-worker/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-petals-distributed-inference-\${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MODEL_NAME: bigscience/bloom-560m
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+
+jobs:
+  cpu-model-workers:
+    name: BLOOM-560M CPU worker (\${{ matrix.worker.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        worker:
+          - { name: worker-a, blocks: "0:12" }
+          - { name: worker-b, blocks: "12:24" }
+    steps:
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install compatible CPU Petals runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt petals "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import numpy, torch
+          x = torch.tensor([1.0, 2.0])
+          assert numpy.__version__ == "1.26.4", numpy.__version__
+          assert x.numpy().tolist() == [1.0, 2.0]
+          print("NUMPY_VERSION=" + numpy.__version__)
+          print("TORCH_VERSION=" + torch.__version__)
+          print("TORCH_NUMPY_BRIDGE=PASS")
+          PY
+      - name: Report runner resources
+        run: |
+          echo "WORKER=\${{ matrix.worker.name }}"
+          echo "BLOCK_RANGE=\${{ matrix.worker.blocks }}"
+          echo "HOST=$(hostname)"
+          echo "CPU_THREADS=$(nproc)"
+          free -h
+          df -h .
+      - name: Host assigned BLOOM blocks and announce to Petals DHT
+        timeout-minutes: 16
+        run: |
+          set +e
+          timeout --foreground --signal=TERM --kill-after=10s 900s \
+            python -u -m petals.cli.run_server "$MODEL_NAME" \
+              --initial_peers "$BOOTSTRAP_PEER" \
+              --throughput 1.0 \
+              --device cpu \
+              --torch_dtype float32 \
+              --block_indices "\${{ matrix.worker.blocks }}" \
+              --num_handlers 1 \
+              --sender_threads 1 \
+              --max_batch_size 1 \
+              --inference_max_length 64 \
+              --max_disk_space 4GB \
+              --update_period 30 \
+              --expiration 180 \
+              --balance_quality 0 2>&1 | tee bloom-worker.log
+          server_status=\${PIPESTATUS[0]}
+          set -e
+          echo "SERVER_EXIT=$server_status"
+          if [ "$server_status" -ne 124 ] && [ "$server_status" -ne 137 ]; then
+            echo "BLOOM_SERVER_EXITED_UNEXPECTEDLY"
+            exit 1
+          fi
+          if ! grep -Eqi "Announced that blocks range|Started" bloom-worker.log; then
+            echo "BLOOM_BLOCK_ANNOUNCEMENT=NOT_CONFIRMED"
+            exit 1
+          fi
+          grep -Ei "This server is accessible via relays|Announced that blocks range|Reporting throughput|Started" bloom-worker.log || true
+          echo "BLOOM_WORKER_BLOCK_ANNOUNCEMENT=PASS"
+      - name: Upload worker log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-\${{ matrix.worker.name }}-log
+          path: bloom-worker.log
+          if-no-files-found: ignore
+          retention-days: 3
+
+  distributed-token-benchmark:
+    name: Distributed BLOOM-560M token-speed benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install compatible CPU Petals client
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt petals "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import numpy, torch
+          x = torch.tensor([1.0, 2.0])
+          assert numpy.__version__ == "1.26.4", numpy.__version__
+          assert x.numpy().tolist() == [1.0, 2.0]
+          print("NUMPY_VERSION=" + numpy.__version__)
+          print("TORCH_VERSION=" + torch.__version__)
+          print("TORCH_NUMPY_BRIDGE=PASS")
+          PY
+      - name: Wait for both block ranges and benchmark per-token generation
+        timeout-minutes: 16
+        run: |
+          sleep 90
+          python -u - <<'PY'
+          import json
+          import statistics
+          import time
+          from pathlib import Path
+
+          import numpy
+          import torch
+          from transformers import AutoTokenizer
+          from petals import AutoDistributedModelForCausalLM
+
+          torch.set_num_threads(1)
+          torch.set_num_interop_threads(1)
+          model_name = "bigscience/bloom-560m"
+          initial_peers = [
+              "/dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY"
+          ]
+          tokenizer = AutoTokenizer.from_pretrained(model_name)
+          print("MODEL=" + model_name, flush=True)
+          print("NUMPY_VERSION=" + numpy.__version__, flush=True)
+          print("TORCH_VERSION=" + torch.__version__, flush=True)
+          print("CLIENT_BOOTSTRAP=" + initial_peers[0], flush=True)
+
+          model = AutoDistributedModelForCausalLM.from_pretrained(
+              model_name,
+              initial_peers=initial_peers,
+              torch_dtype=torch.float32,
+          )
+          prompt = "A distributed computer is"
+          input_ids = tokenizer(prompt, return_tensors="pt")["input_ids"]
+          new_tokens = 10
+          warmup_decode_steps = 2
+          seq_len = int(input_ids.shape[1]) + new_tokens + 2
+          generated_token_ids = []
+          decode_latencies = []
+          started_total = time.perf_counter()
+
+          print("PROMPT_TOKENS=" + str(input_ids.shape[1]), flush=True)
+          print("REQUESTED_NEW_TOKENS=" + str(new_tokens), flush=True)
+          print("INFERENCE_SESSION=START", flush=True)
+
+          with torch.inference_mode():
+              with model.transformer.h.inference_session(max_length=seq_len) as session:
+                  first_started = time.perf_counter()
+                  output = model.generate(
+                      input_ids,
+                      max_new_tokens=1,
+                      do_sample=False,
+                      session=session,
+                  )
+                  first_token_latency = time.perf_counter() - first_started
+                  generated_token_ids.append(int(output[0, -1]))
+                  print(f"FIRST_TOKEN_LATENCY_SECONDS={first_token_latency:.6f}", flush=True)
+
+                  for step in range(1, new_tokens):
+                      step_started = time.perf_counter()
+                      output = model.generate(
+                          None,
+                          max_new_tokens=1,
+                          do_sample=False,
+                          session=session,
+                      )
+                      step_elapsed = time.perf_counter() - step_started
+                      generated_token_ids.append(int(output[0, -1]))
+                      if step > warmup_decode_steps:
+                          decode_latencies.append(step_elapsed)
+                      print(
+                          f"TOKEN_STEP={step + 1} STEP_SECONDS={step_elapsed:.6f} "
+                          f"MEASURED={step > warmup_decode_steps}",
+                          flush=True,
+                      )
+
+          total_elapsed = time.perf_counter() - started_total
+          if len(generated_token_ids) != new_tokens:
+              raise RuntimeError(
+                  f"Expected {new_tokens} generated tokens, received {len(generated_token_ids)}"
+              )
+          if len(decode_latencies) < 5:
+              raise RuntimeError(
+                  f"Not enough measured decode steps: {len(decode_latencies)}"
+              )
+
+          mean_decode_seconds = statistics.mean(decode_latencies)
+          decode_tps = 1.0 / mean_decode_seconds
+          end_to_end_tps = new_tokens / total_elapsed
+          sorted_latencies = sorted(decode_latencies)
+          p50 = sorted_latencies[len(sorted_latencies) // 2]
+          p95 = sorted_latencies[min(len(sorted_latencies) - 1, int(0.95 * len(sorted_latencies)))]
+          generated_text = tokenizer.decode(
+              input_ids[0].tolist() + generated_token_ids,
+              skip_special_tokens=True,
+          )
+
+          metrics = {
+              "model": model_name,
+              "workers": 2,
+              "worker_block_ranges": ["0:12", "12:24"],
+              "prompt": prompt,
+              "prompt_tokens": int(input_ids.shape[1]),
+              "generated_tokens": len(generated_token_ids),
+              "generated_text": generated_text,
+              "first_token_latency_seconds": first_token_latency,
+              "measured_decode_steps": len(decode_latencies),
+              "mean_decode_step_seconds": mean_decode_seconds,
+              "decode_tokens_per_second": decode_tps,
+              "decode_step_p50_seconds": p50,
+              "decode_step_p95_seconds": p95,
+              "end_to_end_generation_seconds": total_elapsed,
+              "end_to_end_tokens_per_second": end_to_end_tps,
+              "decode_step_latencies_seconds": decode_latencies,
+              "numpy_version": numpy.__version__,
+              "torch_version": torch.__version__,
+          }
+          Path("token_speed_metrics.json").write_text(
+              json.dumps(metrics, indent=2) + "\n", encoding="utf-8"
+          )
+          print("GENERATED_TEXT=" + generated_text, flush=True)
+          print(f"DECODE_TOKENS_PER_SECOND={decode_tps:.6f}", flush=True)
+          print(f"END_TO_END_TOKENS_PER_SECOND={end_to_end_tps:.6f}", flush=True)
+          print(f"MEAN_DECODE_STEP_SECONDS={mean_decode_seconds:.6f}", flush=True)
+          print(f"DECODE_STEP_P50_SECONDS={p50:.6f}", flush=True)
+          print(f"DECODE_STEP_P95_SECONDS={p95:.6f}", flush=True)
+          print("DISTRIBUTED_INFERENCE=PASS", flush=True)
+          PY
+      - name: Upload token-speed metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-bloom560m-token-speed
+          path: token_speed_metrics.json
+          if-no-files-found: ignore
+          retention-days: 30
