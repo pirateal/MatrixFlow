@@ -32,6 +32,8 @@ The present RTL decodes these operations primarily by opcode and the fields they
 
 ## Operations
 
+The independent instruction-level Python reference is implemented in [reference/cpu16.py](reference/cpu16.py), with focused unit tests in [reference/test_cpu16.py](reference/test_cpu16.py). It models architectural instruction effects and stack/fault state; it is not a cycle-accurate bus or fetch-fusion model.
+
 | Opcode | Mnemonic | Operation |
 |---:|---|---|
 | 0 | NOP | No architectural state change; advance to the next instruction. |
