@@ -1,6 +1,6 @@
 # MatrixFlow CPU/NPU System Architecture
 
-**Status:** compositional engineering prototype; CPU and NPU are not yet a single integrated SoC.
+**Status:** a combined CPU/NPU shared-memory SoC RTL top is implemented as a proof-of-integration prototype; final reset/abort, contention, extended workload, target synthesis and hardware sign-off remain open.
 
 This document records the implemented blocks, their real interfaces, the integration boundary, and the remaining sign-off gates. It deliberately separates verified RTL behavior from target-hardware claims.
 
@@ -47,22 +47,22 @@ The intended system is:
                                  +------------------------+
 ```
 
-The diagram expresses the target composition, not a claim that a combined CPU/NPU chip-level top module already exists.
+The diagram shows the implemented matrixflow_cpu_npu_soc RTL composition. It is a simulation-verified integration prototype, not a hardened SoC or physical chip.
 
 ## 2. CPU subsystem
 
-The CPU branch is maintained separately on `mf-von-neumann-architecture`.
+The CPU core was developed on `mf-von-neumann-architecture`; this integration branch instantiates it in external-memory mode and connects it to the shared-memory arbiter, common RAM and NPU MMIO interface.
 
 Implemented CPU characteristics:
 - 16-bit stored-program instruction and data words.
 - Single-issue fetch/execute controller.
 - Eight 16-bit architectural registers.
-- 256 × 16-bit unified memory in the current standalone top level.
+- 256 × 16-bit unified RAM in the combined SoC; the standalone CPU top retains its internal-memory option.
 - One physical memory request path shared by instruction fetch and data access.
 - Ready/valid request behavior, with tests for stalled requests, reset abort/recovery, stack bounds, CALL/RET, loads/stores, and fetch fusion.
 - Configurable register-file and ALU structural layouts for controlled comparison.
 
-The current CPU top level instantiates its shared memory internally. Its memory address is 8 bits and its data path is 16 bits. The CPU does not yet expose a general external memory port or an NPU command/status interface.
+The CPU retains an optional internal-RAM configuration. In the combined SoC it exposes an 8-bit word-address/16-bit data request interface to the system arbiter. CPU data accesses in MMIO range 0xE0..0xE6 configure and control the NPU and read PE results, accumulators and lattice events.
 
 ## 3. NPU numerical datapath
 

@@ -52,6 +52,11 @@ on:
       - "von_neumann/rtl/tb_matrixflow_cpu_npu_soc_2x2.v"
       - "von_neumann/rtl/tb_matrixflow_cpu_npu_soc_4x3.v"
       - "experiments/von_neumann/verify_matrixflow_cpu_npu_soc.py"
+      - "experiments/von_neumann/matrixflow_thermal_diffusion.py"
+      - "experiments/von_neumann/test_matrixflow_thermal_diffusion.py"
+      - "experiments/von_neumann/verify_matrixflow_thermal_diffusion.py"
+      - "von_neumann/rtl/tb_matrixflow_thermal_diffusion_4x3.v"
+      - "von_neumann/rtl/MATRIXFLOW_THERMAL_DIFFUSION_DEMO.md"
       - ".github/workflows/matrixflow-lattice-tile.yml"
   pull_request:
     branches:
@@ -97,6 +102,11 @@ on:
       - "von_neumann/rtl/tb_matrixflow_cpu_npu_soc_2x2.v"
       - "von_neumann/rtl/tb_matrixflow_cpu_npu_soc_4x3.v"
       - "experiments/von_neumann/verify_matrixflow_cpu_npu_soc.py"
+      - "experiments/von_neumann/matrixflow_thermal_diffusion.py"
+      - "experiments/von_neumann/test_matrixflow_thermal_diffusion.py"
+      - "experiments/von_neumann/verify_matrixflow_thermal_diffusion.py"
+      - "von_neumann/rtl/tb_matrixflow_thermal_diffusion_4x3.v"
+      - "von_neumann/rtl/MATRIXFLOW_THERMAL_DIFFUSION_DEMO.md"
       - ".github/workflows/matrixflow-lattice-tile.yml"
   workflow_dispatch:
 
@@ -183,6 +193,14 @@ jobs:
       - name: Verify CPU/NPU shared-memory SoC end to end
         run: |
           python experiments/von_neumann/verify_matrixflow_cpu_npu_soc.py
+
+      - name: Run MatrixFlow FP4 thermal-diffusion model tests
+        run: |
+          python -m unittest discover -s experiments/von_neumann -p "test_matrixflow_thermal_diffusion.py" -v
+
+      - name: Verify 4x3 thermal diffusion through CPU/NPU RTL
+        run: |
+          python experiments/von_neumann/verify_matrixflow_thermal_diffusion.py --steps 6
 
       - name: Synthesize and structurally check tile, mesh and FP4 dot unit
         run: |
