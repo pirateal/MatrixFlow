@@ -104,13 +104,13 @@ This is a portable handshake contract, not a DMA engine. The `matrixflow_memory1
 
 ## 6. CPU-to-NPU integration boundary
 
-The CPU and NPU prototypes are not yet connected. In particular:
+The first synchronous shared-memory CPU/NPU integration top is now in the branch. The CPU's internal fetch/data controller still serializes CPU requests; the system-level arbiter then arbitrates that single CPU stream against NPU 16-bit word reads. CPU MMIO accesses are decoded before the shared RAM.
 
 - CPU memory is 256 × 16 bits with an 8-bit word address.
 - The NPU loader uses 32-bit byte addresses and 64-bit vectors; the new width bridge converts each vector into four 16-bit word requests.
 - The `matrixflow_fp4_lattice_memory16` wrapper exposes a standard 16-bit RAM request port, ready signal and read data input, making it suitable as a second memory client.
-- The CPU top level still owns its memory internally and does not expose that port to the SoC.
-- There is still no NPU MMIO register bank, doorbell, interrupt, CPU/NPU shared-memory arbiter, or combined CPU/NPU top-level module.
+- The CPU now has an `EXTERNAL_MEMORY=1` option that exposes the original 16-bit request/response channel while preserving its default internal-RAM mode.
+- A CPU/NPU round-robin shared-RAM arbiter and a first combined `matrixflow_cpu_npu_soc` top are now implemented. The SoC exposes CPU data-side MMIO for programming activation/weight bases, launching the NPU, polling completion, and reading a selected FP4 result and accumulator. It currently has no interrupt controller, cache, burst DMA or full system bus fabric.
 
 The next integration layer must choose and verify one of these topologies:
 
@@ -122,16 +122,30 @@ Refactor the CPU top level to expose its memory request channel, add the existin
 
 Keep the CPU's internal memory intact initially. Add a host-visible command and status block plus a deterministic loader path into NPU-local SRAM/BRAM. This is easier to validate as a first combined top level, but requires an explicit host transport.
 
-The first implementation should favor deterministic handshakes and data-integrity tests over speculative throughput optimization.
+### MMIO register map in the first SoC prototype
+
+| Address | Access | Meaning |
+|---|---|---|
+| `0xE0` | write bit 0 / read status | Start command; status exposes start-ready, busy, done, results-valid and error |
+| `0xE1` | read/write | Activation base, 16-bit byte address |
+| `0xE2` | read/write | Weight base, 16-bit byte address |
+| `0xE3` | read/write | Selected PE index |
+| `0xE4` | read | Selected FP4 result, valid bit and arithmetic flags |
+| `0xE5` | read | Selected PE exact integer accumulator |
+| `0xE6` | read | Last symbolic lattice event |
+
+The initial 2×2 test uses activation byte base `0x40`, weight byte base `0xA0`, the default 256×16 RAM, and a CPU software loop that waits for the NPU done bit before reading the result and accumulator. The MMIO and memory mapping are an initial integration contract; software ABI and interrupt behavior are not finalized.
+
+The first top-level implementation is still subject to CPU-only end-to-end simulation and Yosys hierarchy/synthesis checks. It is not yet a signed-off SoC. The first implementation should favor deterministic handshakes and data-integrity tests over speculative throughput optimization.
 
 ## 7. Required CPU/NPU sign-off gates
 
 The complete architecture is not sign-off complete until all of these are done:
 
 1. **Memory front-end CI:** compile, simulate the RAM protocol, verify errors/retry and synthesize the wrapper.
-2. **Shared-memory SoC bus:** expose the CPU memory port and arbitrate CPU fetch/data requests against the NPU's 16-bit memory requests.
-3. **Command/status interface:** define start, dimensions, activation base, weight base, busy, done and error semantics.
-4. **Top-level SoC:** connect the CPU, memory subsystem, NPU loader, FP4 array and symbolic mesh without bypassing ready/valid contracts.
+2. **Arbitration sign-off:** verify sustained CPU/NPU contention, stalled grants, reset and no lost/duplicated transactions in the combined top.
+3. **Command/status hardening:** finalize software-visible status bits, clear-on-write behavior, error/recovery semantics, PE selection and optional interrupts.
+4. **Top-level sign-off:** verify all CPU, NPU loader, FP4 array, symbolic mesh and MMIO paths in the combined SoC without bypassing ready/valid contracts.
 5. **Contention and abort tests:** test CPU fetch/data and NPU memory traffic concurrently; verify fairness, no duplicate writes, no dropped responses, reset during every protocol phase, and recovery after faults.
 6. **Numerical acceptance:** compare real model-layer workloads against an independent reference, including accumulation precision and conversion boundaries.
 7. **Scaling:** test larger PE counts, partial batches, tiling, and weight/activation reuse.
@@ -157,4 +171,6 @@ No performance, power, density or energy advantage is claimed from the current g
 | Memory front end | 64-bit read protocol, error flush/retry | Added with testbench; CI validation pending |
 | Width bridge | Four 16-bit RAM reads → one 64-bit NPU vector | Added with directed stall/alignment test; CI validation pending |
 | NPU-on-CPU-width RAM wrapper | Loader + bridge + external 8-bit word-address RAM port | Added with 2×2 end-to-end RAM test; CI validation pending |
-| CPU/NPU SoC | External-memory CPU, shared arbiter, MMIO and top-level | Not yet implemented |
+| External-memory CPU mode | Optional 16-bit CPU request port; internal RAM remains default | Added; standalone regression and SoC integration CI pending |
+| CPU/NPU RAM arbiter | Fair round-robin CPU vs NPU 16-bit RAM request selection | Added; unit and integrated simulation CI pending |
+| CPU/NPU SoC top | Shared 256×16 RAM, MMIO start/base/status/result registers, CPU polling/readback | Added as 2×2 proof-of-integration; complete CI pending |
