@@ -1,0 +1,150 @@
+name: MatrixFlow Public IP Reachability Probe
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-public-ip-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  rendezvous:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      issue_number: ${{ steps.box.outputs.issue_number }}
+    steps:
+      - id: box
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          result=$(gh api "repos/$GITHUB_REPOSITORY/issues" \
+            -f title="MFRC public IP probe $GITHUB_RUN_ID" \
+            -f body="Temporary rendezvous for a bounded inbound TCP/HTTP reachability test.")
+          number=$(printf '%s' "$result" | jq -r .number)
+          echo "issue_number=$number" >> "$GITHUB_OUTPUT"
+
+  listener:
+    needs: rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Start short-lived HTTP listener and publish egress IP
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          PORT=8765
+          TOKEN="mfrc-$GITHUB_RUN_ID-$RANDOM"
+          cat > server.py <<'PY'
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          import os
+          token = os.environ["PROBE_TOKEN"]
+          class Handler(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  if self.path != "/" + token:
+                      self.send_error(404)
+                      return
+                  body = b"MFRC_INBOUND_HTTP_OK"
+                  self.send_response(200)
+                  self.send_header("Content-Length", str(len(body)))
+                  self.end_headers()
+                  self.wfile.write(body)
+              def log_message(self, *args): pass
+          HTTPServer(("0.0.0.0", 8765), Handler).serve_forever()
+          PY
+          PROBE_TOKEN="$TOKEN" python3 server.py &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          sleep 2
+          curl --fail --silent http://127.0.0.1:$PORT/$TOKEN | grep -q MFRC_INBOUND_HTTP_OK
+          IP=$(curl --fail --silent --show-error https://api.ipify.org)
+          echo "LISTENER_LOCAL_TEST=PASS"
+          echo "LISTENER_EGRESS_IP=$IP"
+          echo "LISTENER_PORT=$PORT"
+          echo "LISTENER_PID=$SERVER_PID"
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
+          body="MFRC_IP_PROBE_$GITHUB_RUN_ID_LISTENER | ip=$IP | port=$PORT | token=$TOKEN"
+          payload=$(jq -n --arg body "$body" '{body:$body}')
+          curl --fail --silent --show-error -X POST "$api" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" -d "$payload" >/dev/null
+          echo "Waiting for peer probe..."
+          sleep 90
+
+  peer:
+    needs: rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Attempt inbound HTTP connection to listener public IP
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
+          marker="MFRC_IP_PROBE_$GITHUB_RUN_ID_LISTENER"
+          found=""
+          for attempt in $(seq 1 25); do
+            comments=$(curl --fail --silent --show-error "$api?per_page=100" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json")
+            found=$(printf '%s' "$comments" | jq -r --arg marker "$marker" \
+              '[.[] | select(.body | contains($marker)) | .body] | first // empty')
+            [ -n "$found" ] && break
+            sleep 2
+          done
+          test -n "$found" || { echo "LISTENER_DISCOVERY=FAIL"; exit 1; }
+          ip=$(printf '%s' "$found" | sed -n 's/.*ip=\([^ |]*\).*/\1/p')
+          port=$(printf '%s' "$found" | sed -n 's/.*port=\([^ |]*\).*/\1/p')
+          token=$(printf '%s' "$found" | sed -n 's/.*token=\([^ |]*\).*/\1/p')
+          echo "TARGET_PUBLIC_EGRESS_IP=$ip"
+          echo "TARGET_PORT=$port"
+          echo "Attempting bounded HTTP connection (5-second timeout)..."
+          set +e
+          response=$(curl --connect-timeout 5 --max-time 7 --silent --show-error \
+            "http://$ip:$port/$token" 2>&1)
+          code=$?
+          set -e
+          if [ "$code" -eq 0 ] && [ "$response" = "MFRC_INBOUND_HTTP_OK" ]; then
+            echo "PEER_TO_PUBLIC_IP_HTTP=PASS"
+            outcome="PASS"
+          else
+            echo "PEER_TO_PUBLIC_IP_HTTP=FAIL"
+            echo "CURL_EXIT=$code"
+            echo "DETAIL=$response"
+            outcome="FAIL"
+          fi
+          body="MFRC_IP_PROBE_$GITHUB_RUN_ID_PEER | outcome=$outcome | curl_exit=$code | target=$ip:$port"
+          payload=$(jq -n --arg body "$body" '{body:$body}')
+          curl --fail --silent --show-error -X POST "$api" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" -d "$payload" >/dev/null
+          # The experiment itself is diagnostic: an unreachable inbound port is an expected result.
+          exit 0
+
+  cleanup:
+    if: always()
+    needs: [rendezvous, listener, peer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Close temporary rendezvous
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+        run: |
+          if [ -n "${ISSUE_NUMBER:-}" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" -f state=closed >/dev/null
+            echo "Temporary rendezvous closed."
+          fi
