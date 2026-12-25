@@ -124,6 +124,17 @@ class KnowledgeFabricTests(unittest.TestCase):
         self.assertEqual(result.mode, "composed")
         self.assertEqual(result.payload, ("piece-A", "piece-B"))
 
+    def test_relationship_route_can_resolve_composed_destination(self):
+        self.fabric.add_answer(self.a, "ctx", "left-piece")
+        self.fabric.add_answer(self.b, "ctx", "right-piece")
+        self.fabric.add_composition(self.c, (self.a, self.b), "ctx")
+        self.fabric.add_relationship(self.d, 6, self.c, "ctx")
+        result = self.fabric.lookup(self.d, "ctx")
+        self.assertTrue(result.hit)
+        self.assertEqual(result.mode, "routed-composed")
+        self.assertEqual(result.payload, ("left-piece", "right-piece"))
+        self.assertEqual(result.hops, 1)
+
     def test_composition_validation(self):
         with self.assertRaises(ValueError):
             self.fabric.add_composition(self.a, (), "ctx")
