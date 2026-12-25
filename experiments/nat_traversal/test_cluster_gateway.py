@@ -26,26 +26,32 @@ class GatewayEightWorkerTest(unittest.TestCase):
         failures = []
         barrier = threading.Barrier(8)
 
-        def request(method, path, data=None):
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        def request(method, path, data=None, conn=None):
+            owned = conn is None
+            if owned:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
             body = json.dumps(data).encode() if data is not None else None
-            headers = {"Authorization": f"Bearer {token}"}
+            headers = {"Authorization": f"Bearer {token}", "Connection": "keep-alive"}
             if body is not None:
                 headers["Content-Type"] = "application/json"
             conn.request(method, path, body=body, headers=headers)
             response = conn.getresponse()
             raw = response.read()
-            conn.close()
-            return response.status, json.loads(raw)
+            result = (response.status, json.loads(raw))
+            if owned:
+                conn.close()
+            return result
 
         def run_worker(index):
             worker_id = f"worker-{index}"
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
             try:
                 barrier.wait(timeout=5)
-                status, reg = request("POST", "/v1/register", {"worker_id": worker_id, "cpu_count": 1})
+                status, reg = request("POST", "/v1/register", {"worker_id": worker_id, "cpu_count": 1}, conn=conn)
+                self.assertIsNotNone(conn.sock, "connection should remain open after register")
                 self.assertEqual(status, 200, reg)
                 self.assertEqual(reg["registered"] >= 1, True)
-                status, task_response = request("GET", f"/v1/poll?worker_id={worker_id}&wait=15")
+                status, task_response = request("GET", f"/v1/poll?worker_id={worker_id}&wait=15", conn=conn)
                 self.assertEqual(status, 200, task_response)
                 task = task_response["task"]
                 payload = base64.b64decode(task["payload_b64"], validate=True)
@@ -64,7 +70,7 @@ class GatewayEightWorkerTest(unittest.TestCase):
                         "result_rtt_ms": 1.0,
                         "worker_total_ms": 3.1,
                     },
-                })
+                }, conn=conn)
                 self.assertEqual(status, 200, ack)
                 self.assertTrue(ack["accepted"])
                 status, timing_ack = request("POST", "/v1/timing", {
@@ -72,11 +78,15 @@ class GatewayEightWorkerTest(unittest.TestCase):
                     "task_id": task["task_id"],
                     "result_rtt_ms": 1.0,
                     "worker_total_ms": 3.1,
-                })
+                    "tls_connections": 1,
+                    "http_requests_per_worker": 4,
+                }, conn=conn)
                 self.assertEqual(status, 200, timing_ack)
                 self.assertTrue(timing_ack["timing_accepted"])
             except Exception as exc:
                 failures.append((worker_id, repr(exc)))
+            finally:
+                conn.close()
 
         workers = [threading.Thread(target=run_worker, args=(i,)) for i in range(8)]
         started = time.perf_counter()
@@ -94,6 +104,8 @@ class GatewayEightWorkerTest(unittest.TestCase):
             self.assertEqual(report["completed_workers"], 8)
             self.assertTrue(report["all_payload_checksums_valid"])
             self.assertEqual(report["transport_counters"]["http_requests"], 32)
+            self.assertEqual(report["connection_stats"]["tls_sessions_total"], 8)
+            self.assertEqual(report["connection_stats"]["tls_sessions_per_worker_max"], 1)
             print(json.dumps({
                 "LOCAL_EIGHT_WORKER_SELFTEST": "PASS",
                 "THREAD_WALL_MS": round(elapsed * 1000, 3),
