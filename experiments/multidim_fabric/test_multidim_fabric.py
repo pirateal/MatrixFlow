@@ -123,8 +123,13 @@ class KnowledgeFabricTests(unittest.TestCase):
             (0, 0, 0, 0, 0, 12),
             (99, 99, 99, 99, 99, 99),
         ):
-            self.assertEqual(indexed.lookup(query, "ctx"), linear.lookup(query, "ctx"))
-            self.assertEqual(indexed.lookup(query, "other"), linear.lookup(query, "other"))
+            for context in ("ctx", "other"):
+                left = indexed.lookup(query, context)
+                right = linear.lookup(query, context)
+                self.assertEqual(
+                    (left.hit, left.mode, left.payload, left.path, left.hops),
+                    (right.hit, right.mode, right.payload, right.path, right.hops),
+                )
 
 
     def test_indexed_hierarchy_matches_linear_under_random_overlap(self):
