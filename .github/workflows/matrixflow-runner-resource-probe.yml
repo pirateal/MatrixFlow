@@ -1,0 +1,88 @@
+name: MatrixFlow GitHub Runner Resource Probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-runner-resource-probe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  hardware:
+    name: Worker ${{ matrix.worker }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: Inventory CPU, cache, memory and storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "=== WORKER ${{ matrix.worker }} ==="
+          echo "=== OS / KERNEL ==="
+          uname -a
+          cat /etc/os-release | head -n 5
+          echo "=== CPU MODEL / TOPOLOGY ==="
+          lscpu
+          echo "=== CPU CACHE ==="
+          if command -v lscpu >/dev/null; then lscpu -C || true; fi
+          for c in /sys/devices/system/cpu/cpu0/cache/index*; do
+            [ -d "$c" ] || continue
+            printf '%s: level=%s type=%s size=%s line=%s ways=%s\n' \
+              "$(basename "$c")" "$(cat "$c/level")" "$(cat "$c/type")" \
+              "$(cat "$c/size")" "$(cat "$c/coherency_line_size")" "$(cat "$c/ways_of_associativity")"
+          done
+          echo "=== MEMORY ==="
+          free -h
+          grep -E 'MemTotal|MemAvailable|SwapTotal|SwapFree|HugePages_Total' /proc/meminfo
+          echo "=== CGROUP MEMORY LIMIT ==="
+          for f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.current; do
+            [ -r "$f" ] && echo "$f=$(cat "$f")"
+          done
+          echo "=== STORAGE / FILESYSTEM ==="
+          df -hT
+          lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS,ROTA,MODEL
+          echo "=== TEMP DISK WRITE TEST (128 MiB, bounded) ==="
+          dd if=/dev/zero of=/tmp/mf-disk-probe.bin bs=4M count=32 conv=fdatasync status=none
+          sync
+          rm -f /tmp/mf-disk-probe.bin
+          echo "=== CPU HASH THROUGHPUT (3 seconds) ==="
+          openssl speed -seconds 3 sha256 2>&1 | tail -n 4
+          echo "=== NETWORK INTERFACE / ROUTING ==="
+          ip -brief address || true
+          ip route || true
+          echo "=== PUBLIC EGRESS IP ==="
+          curl -4 --fail --silent --show-error --max-time 10 https://api.ipify.org || true
+          echo
+          echo "=== PROBE COMPLETE ==="
+
+  network:
+    name: Bounded network throughput test
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Measure one-worker download and upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "=== PUBLIC EGRESS IP ==="
+          curl -4 --fail --silent --show-error --max-time 10 https://api.ipify.org
+          echo
+          echo "=== DOWNLOAD TEST (10 MB maximum) ==="
+          curl -4 --fail --silent --show-error --max-time 30 -o /dev/null \
+            -w 'http=%{http_code} bytes=%{size_download} seconds=%{time_total} speed_bytes_per_sec=%{speed_download} remote_ip=%{remote_ip}\n' \
+            'https://speed.cloudflare.com/__down?bytes=10000000'
+          echo "=== UPLOAD TEST (2 MB maximum) ==="
+          head -c 2000000 /dev/zero | curl -4 --fail --silent --show-error --max-time 30 \
+            -X POST --data-binary @- -o /dev/null \
+            -w 'http=%{http_code} bytes_sent=%{size_upload} seconds=%{time_total} speed_bytes_per_sec=%{speed_upload} remote_ip=%{remote_ip}\n' \
+            'https://speed.cloudflare.com/__up'
+          echo "=== NETWORK TEST COMPLETE ==="
