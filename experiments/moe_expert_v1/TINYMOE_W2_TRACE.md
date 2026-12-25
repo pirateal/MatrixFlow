@@ -138,6 +138,64 @@ evaluate multiple layers, and verify full-model output/logit quality. A fused
 SIMD/CUDA implementation is justified only after those accuracy and coverage
 gates pass.
 
+## Four-layer real-checkpoint comparison — 2026-12-25
+
+The follow-on workflow captured layers **0, 3, 6 and 9 in one pretrained CPU
+forward pass**, using the same 32 prompts and the same calibration/held-out
+split. All four traces passed router-to-hook assignment checks, all four
+analyzers completed, and the workflow uploaded the four traces and reports:
+
+[GitHub Actions multi-layer run #51743033957](https://github.com/pirateal/MatrixFlow/actions/runs/51743033957)  
+[Artifact: four-layer TinyMoE w2 traces and reports](https://github.com/pirateal/MatrixFlow/actions/runs/51743033957/artifacts/17831418341)  
+**Artifact size:** approximately 12.5 MB; 30-day retention.
+
+### Rank-16 held-out result
+
+| Layer | Base-only held-out output error | Rank-16 corrected held-out error | Storage reduction vs dense FP16 | Dense grouped median | Corrected median | Coverage |
+|---:|---:|---:|---:|---:|---:|---|
+| 0 | 4.748% | **3.418%** | 2.441× | 0.829 ms | 2.260 ms | Incomplete |
+| 3 | 85.858% | 54.102% | 2.286× | 0.964 ms | 1.868 ms | Complete |
+| 6 | 88.708% | 38.295% | 2.291× | 0.967 ms | 1.880 ms | Complete |
+| 9 | 77.177% | 35.227% | 2.327× | 0.913 ms | 1.827 ms | Incomplete |
+
+The current factorized-plus-residual CPU reference is slower than the grouped
+dense reference at every layer in this table. The measured corrected path is
+approximately 1.9–2.7× slower, depending on layer. These timings are CPU
+reference timings for the tested assignment batch, not a hardware-kernel
+comparison.
+
+### Router assignment distribution
+
+Each layer has 449 valid tokens and two routed assignments per token (898
+assignments total). Counts below are ordered by expert ID 0 through 7.
+
+| Layer | Assignment counts by expert (0,1,2,3,4,5,6,7) | Coverage result |
+|---:|---|---|
+| 0 | 262, 4, 0, 7, 93, 83, 0, 449 | Experts 1, 2, 3, 6 under-sampled |
+| 3 | 160, 46, 76, 98, 76, 139, 130, 173 | All 8 experts validated |
+| 6 | 241, 45, 59, 23, 216, 235, 40, 39 | All 8 experts validated |
+| 9 | 59, 397, 146, 36, 31, 44, 185, 0 | Expert 7 not observed |
+
+### Engineering decision
+
+Do **not** promote rank-2 expert-axis base plus residual rank 16 as a
+uniform all-layer w2 representation.
+
+- Layer 0 is the only tested layer with low held-out output error, but its
+  coverage is incomplete.
+- Layers 3 and 6 have complete expert coverage, yet the corrected output
+  errors remain 54.1% and 38.3%. The current representation is rejected for
+  these layers under any tight output-error contract.
+- Layer 9 has high error and one expert absent from the probe.
+
+The next implementation should be a **layer-adaptive MatrixFlow representation
+selector** with explicit error budgets. It should sweep larger expert-axis
+base ranks (for example 2/4/6/7) and larger activation-residual ranks, but
+retain dense FP16 or another measured fallback whenever the held-out error
+limit is not met. A representation that saves storage but fails output
+accuracy must not be selected for inference. Any later CUDA/SIMD work should
+target only layer/configuration regions that pass the held-out accuracy gate.
+
 ## Interpretation limits
 
 This is an offline projection-level CPU experiment. It is not end-to-end compressed-model inference, language-model quality/perplexity evaluation or a fused CPU/CUDA performance claim. The 32-prompt trace is deliberately small; even if all experts are observed, it is not a substitute for a held-out corpus. A later stage must evaluate multiple layers and use the resulting representation inside a full forward pass before making model-quality or inference-speed claims.
