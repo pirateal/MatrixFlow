@@ -76,3 +76,20 @@ The next useful comparison is an amortisation sweep that adds residue-table cons
 ## Reproduction
 
 Run the Pass64 workflow [here](https://github.com/pirateal/MatrixFlow/actions/runs/51712735559). It compiles with GCC and MSVC, checks the scalar oracle at side 2, then benchmarks computed and precomputed residues at six lattice sizes with interleaved 15-repeat medians.
+
+
+## Independent parallel replication — Research Factory
+
+A second six-runner replication was executed as part of the [MatrixFlow Research Factory run](https://github.com/pirateal/MatrixFlow/actions/runs/51713059225). Each tile size ran on its own Ubuntu hosted runner, with 15 repeats and alternating A/B timing order. All six size jobs compiled, passed smoke exactness and completed their benchmarks. Every measured pair reported `exact_match=true`.
+
+| Tiles/axis | Computed kernel | Precomputed kernel | Speedup |
+|---:|---:|---:|---:|
+| 8 | 0.792531 ms | 0.807649 ms | 0.9813× |
+| 12 | 4.175690 ms | 4.008648 ms | 1.0417× |
+| 16 | 13.395887 ms | 12.779027 ms | 1.0483× |
+| 20 | 30.461935 ms | 29.913571 ms | 1.0183× |
+| 22 | 35.127776 ms | 34.936198 ms | 1.0055× |
+| 24 | 46.861376 ms | 46.838578 ms | 1.0005× |
+| **Geometric mean** | — | — | **1.0157×** |
+
+This replication's geometric mean favours precomputation by about 1.6%, but its per-size pattern differs from the dedicated GCC run above: the side-8 case regressed and the side-12/16 cases gained more. This reinforces the conservative decision: the effect is modest and workload/runner-sensitive. Keep the precomputed path optional; do not switch the default kernel based on this result.
