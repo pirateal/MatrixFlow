@@ -1,5 +1,13 @@
 # MatrixFlow NAT Traversal Experiment
 
+## MatrixFlow Network Reverse Controller
+
+The reverse-connectivity architecture is now documented as the **MatrixFlow Network Reverse Controller**, a MatrixFlow project technology originated by the project owner. Its formal design record is [MATRIXFLOW_NETWORK_REVERSE_CONTROLLER.md](../network_controller/MATRIXFLOW_NETWORK_REVERSE_CONTROLLER.md).
+
+The NAT tunnel is one transport path used by the controller prototype; it is not the invention itself. MatrixFlow defines the identity-based routing, MFC1 binary message envelope, recipient mailbox, acknowledgement/retry state machine and the hub-and-spoke transport that creates a logical bidirectional worker/user mesh without requiring inbound NAT mappings.
+
+The live eight-worker MFC1 mesh passed in [run #51804739203](https://github.com/pirateal/MatrixFlow/actions/runs/51804739203): eight authenticated runner identities, 56 directed binary messages, 56 acknowledgements. The separate-user relay passed in [run #51804739186](https://github.com/pirateal/MatrixFlow/actions/runs/51804739186).
+
 ## Why this exists
 
 The GitHub-hosted workers have outbound internet access, but the public egress IP observed by a remote service is not automatically an inbound address mapped to the worker. A direct connection to a listener on that egress IP timed out in the previous probe.
