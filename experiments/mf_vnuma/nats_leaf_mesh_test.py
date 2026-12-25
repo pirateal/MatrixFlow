@@ -43,8 +43,13 @@ def write_config(path: Path, worker: int):
 server_name: mf-worker-0-hub
 host: 127.0.0.1
 port: {BASE_CLIENT_PORT}
-leafnodes {{ listen: "127.0.0.1:{HUB_LEAF_PORT}" }}
-websocket {{ listen: "127.0.0.1:{HUB_WS_PORT}" no_tls: true }}
+leafnodes {{
+  listen: "127.0.0.1:{HUB_LEAF_PORT}"
+}}
+websocket {{
+  listen: "127.0.0.1:{HUB_WS_PORT}"
+  no_tls: true
+}}
 """
     else:
         config = f"""
