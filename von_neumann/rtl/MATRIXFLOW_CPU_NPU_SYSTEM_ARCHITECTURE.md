@@ -136,7 +136,7 @@ Keep the CPU's internal memory intact initially. Add a host-visible command and 
 
 The integrated top defaults to a 4×3 (12-PE) fabric. CPU-driven 2×2 bring-up and 4×3 scaling tests use activation byte base `0x40`, weight byte base `0xA0`, the default 256×16 RAM, and a CPU software loop that waits for the NPU done bit before reading the selected FP4 result, accumulator and last lattice event. For 12 PEs, the activation words occupy RAM words 32–79 and weight words 80–127, leaving the CPU program, stack and MMIO address window separate. The MMIO and memory mapping are an initial integration contract; software ABI and interrupt behavior are not finalized.
 
-The first top-level implementation is still subject to CPU-only end-to-end simulation and Yosys hierarchy/synthesis checks. It is not yet a signed-off SoC. The first implementation should favor deterministic handshakes and data-integrity tests over speculative throughput optimization.
+The first top-level implementation is still subject to CPU-only end-to-end simulation and Yosys hierarchy/synthesis checks. The new combined 2×2 and 4×3 testbenches explicitly insert shared-RAM wait states and verify CPU/NPU contention and readback. It is not yet a signed-off SoC. The first implementation should favor deterministic handshakes and data-integrity tests over speculative throughput optimization.
 
 ## 7. Required CPU/NPU sign-off gates
 
@@ -172,5 +172,5 @@ No performance, power, density or energy advantage is claimed from the current g
 | Width bridge | Four 16-bit RAM reads → one 64-bit NPU vector | Added with directed stall/alignment test; CI validation pending |
 | NPU-on-CPU-width RAM wrapper | Loader + bridge + external 8-bit word-address RAM port | Added with 2×2 end-to-end RAM test; CI validation pending |
 | External-memory CPU mode | Optional 16-bit CPU request port; internal RAM remains default | Added; standalone regression and SoC integration CI pending |
-| CPU/NPU RAM arbiter | Fair round-robin CPU vs NPU 16-bit RAM request selection | Added; unit and integrated simulation CI pending |
+| CPU/NPU RAM arbiter | Fair round-robin CPU vs NPU 16-bit RAM request selection | Added; unit and integrated wait-state simulation CI pending |
 | CPU/NPU SoC top | Shared 256×16 RAM, MMIO start/base/status/result/event registers, CPU polling/readback | Added with 2×2 and 4×3 integration benches; complete CI pending |
