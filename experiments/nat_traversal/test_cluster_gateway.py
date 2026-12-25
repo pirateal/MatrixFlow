@@ -67,6 +67,14 @@ class GatewayEightWorkerTest(unittest.TestCase):
                 })
                 self.assertEqual(status, 200, ack)
                 self.assertTrue(ack["accepted"])
+                status, timing_ack = request("POST", "/v1/timing", {
+                    "worker_id": worker_id,
+                    "task_id": task["task_id"],
+                    "result_rtt_ms": 1.0,
+                    "worker_total_ms": 3.1,
+                })
+                self.assertEqual(status, 200, timing_ack)
+                self.assertTrue(timing_ack["timing_accepted"])
             except Exception as exc:
                 failures.append((worker_id, repr(exc)))
 
@@ -85,7 +93,7 @@ class GatewayEightWorkerTest(unittest.TestCase):
             self.assertEqual(report["registered_workers"], 8)
             self.assertEqual(report["completed_workers"], 8)
             self.assertTrue(report["all_payload_checksums_valid"])
-            self.assertEqual(report["transport_counters"]["http_requests"], 24)
+            self.assertEqual(report["transport_counters"]["http_requests"], 32)
             print(json.dumps({
                 "LOCAL_EIGHT_WORKER_SELFTEST": "PASS",
                 "THREAD_WALL_MS": round(elapsed * 1000, 3),
