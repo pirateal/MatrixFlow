@@ -43,14 +43,14 @@
 - [x] Differentially compare a representative 16-bit instruction/stack/fault program against the independent interpreter after each retirement, including all registers, PC, Z, stack state, faults and full memory, across 21 configurations.
 - [ ] Expand the differential suite to cover every remaining opcode encoding and boundary operand combination; reset-recovery scenarios are covered by separate directed RTL benches.
 - [x] Directed RTL reset/fault/ready-valid tests: accepted-edge and stalled reset phases, sticky-fault recovery, held request payloads and exactly-once side effects.
-- [ ] Complete independent architecture and hazard review; resolve or document every blocker.
-- [ ] Complete the full-CPU synthesis/timing audit with exact repeated measurements and documented constraints.
+- [x] Complete independent architecture and hazard review; findings and remaining physical-integration limits are documented in draft PR #22. Reviewer acceptance is still required.
+- [x] Complete the independent pre-layout full-CPU Nangate45/Yosys-ABC audit: eight RF/fetch configurations repeated twice with exact matching results in run #51748053904. This is not physical STA or FPGA timing.
 - [ ] Re-run the complete Von Neumann workflow on the exact release-candidate branch head.
 - [ ] Freeze the ISA and this checklist to the same commit; require reviewer approval before merging to `main`.
 
 ## Reproduction and evidence
 
-The authoritative CI entry point is [`.github/workflows/matrixflow-von-neumann.yml`](../.github/workflows/matrixflow-von-neumann.yml). The latest complete validation is [run #51749066293](https://github.com/pirateal/MatrixFlow/actions/runs/51749066293), successful on source commit `22c218cafd1c897b46bfdc8b95d0eb20a12f5b84`: 11/11 Python reference steps and 54/54 RTL/synthesis steps passed.
+The authoritative CI entry point is [`.github/workflows/matrixflow-von-neumann.yml`](../.github/workflows/matrixflow-von-neumann.yml). Exact current PR-head validation: [run #51750278408](https://github.com/pirateal/MatrixFlow/actions/runs/51750278408), source commit `ff2872d639ea740518f260f2b898d5f5128cb4a5`; Python reference 11/11 and RTL/synthesis 54/54 passed. Artifacts: [full CPU mapping report](https://github.com/pirateal/MatrixFlow/actions/runs/51750278408) and controller mapping report. Independent PPA audit: [run #51748053904](https://github.com/pirateal/MatrixFlow/actions/runs/51748053904).
 
 Relevant recorded runs:
 
@@ -66,3 +66,13 @@ Relevant recorded runs:
 - No power, energy, yield or physical silicon measurements are available.
 - Interrupts, privilege modes, general exceptions, multiply/divide, full NZCV flags, byte enables, cache hierarchy and memory-mapped I/O are outside current scope.
 - Fetch-fusion cycle savings are workload-specific RTL cycle counts, not proof of higher physical clock frequency or wall-clock speedup.
+
+
+## Current handoff — 2026-12-26
+
+- **Implementation status:** functional synchronous 16-bit single-issue CPU v1 RTL candidate; exact PR-head CPU reference and RTL/synthesis CI is green (run #51750278408, 11/11 + 54/54). The latest branch workflow inspected also passed both `cpu-reference` and `rtl-simulation` jobs (run #51750278408).
+- **Independent evidence:** PPA repeatability audit passed (PR #23 / run #51748053904); independent architecture/hazard review is recorded in PR #22. Keep the implementation and review PRs in draft until reviewers accept scope and limitations.
+- **Memory integration:** optional external single-outstanding ready/valid backend is in separate draft PR #24. Its exact candidate reports 55/55 RTL/synthesis + 11/11 Python, reset-abort matrix and internal/external Yosys synthesis passing (runs #51752430962, #51752430825, #51752430728). Do not assume this is part of PR #17 until the branch ancestry and PR review confirm it.
+- **Remaining acceptance:** (1) broaden retirement-state differential coverage across remaining opcode encodings and boundary operands; (2) reconcile/review PR #24 and the external-memory reset contract; (3) obtain independent reviewer sign-off on arbiter mutual-exclusion and target-memory assumptions; (4) rerun all required workflows on the final chosen merge candidate; (5) freeze ISA/checklist to that candidate and secure approval before merge.
+- **Physical limitations:** synchronous only; no clockless/asynchronous proof; no characterized SRAM/BRAM macro or FPGA fit; Nangate45 is pre-layout mapping, not placed-and-routed STA, power, energy or silicon evidence. The behavioral 256 × 16 memory is not a physical memory subsystem.
+- **Next owner action:** review draft PRs [#17](https://github.com/pirateal/MatrixFlow/pull/17), [#22](https://github.com/pirateal/MatrixFlow/pull/22), [#23](https://github.com/pirateal/MatrixFlow/pull/23), and [#24](https://github.com/pirateal/MatrixFlow/pull/24); approve only after the above acceptance points are resolved.
