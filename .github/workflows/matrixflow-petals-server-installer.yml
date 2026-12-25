@@ -56,7 +56,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install "setuptools<81" wheel grpcio-tools
-          python -m pip install --no-build-isolation petals pyyaml psutil
+          printf 'torch==2.1.2\\n' > /tmp/petals-constraints.txt
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt petals pyyaml psutil
 
       - name: Verify Petals server CLI entry point
         env:
