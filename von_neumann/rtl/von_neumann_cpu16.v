@@ -14,7 +14,8 @@ module von_neumann_cpu16 #(
     input wire clk, input wire reset,
     output wire [7:0] debug_pc, output wire debug_halted,
     output wire [127:0] debug_registers, output wire debug_zero_flag,
-    output wire [7:0] debug_stack_pointer, output wire debug_stack_fault
+    output wire [7:0] debug_stack_pointer, output wire debug_stack_fault,
+    output wire debug_fault
 );
     // Measured joint full-CPU choices: area-oriented bit-plane one-hot
     // without fetch fusion; delay-oriented word-major one-hot with fusion.
@@ -91,7 +92,7 @@ module von_neumann_cpu16 #(
         .data_read_data(data_read_data), .debug_registers(debug_registers),
         .debug_zero_flag(debug_zero_flag),
         .debug_stack_pointer(debug_stack_pointer),
-        .debug_stack_fault(debug_stack_fault)
+        .debug_stack_fault(debug_stack_fault), .debug_fault(debug_fault)
     );
 
     von_neumann_shared_memory256x16 memory (
