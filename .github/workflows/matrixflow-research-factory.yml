@@ -285,6 +285,7 @@ jobs:
             bus-controller)
               sources=(
                 von_neumann/rtl/von_neumann_shared_memory256x16.v
+                von_neumann/rtl/von_neumann_memory_arbiter.v
                 von_neumann/rtl/von_neumann_cpu_bus_controller.v
               )
               ;;
