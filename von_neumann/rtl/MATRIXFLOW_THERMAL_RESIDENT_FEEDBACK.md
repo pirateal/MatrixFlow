@@ -14,10 +14,12 @@ The current PE array is combinational for the 16-lane dot product and registers 
 
 ## Target data path
 
-Use two local banks, each holding 12 FP4 values:
+Use two local banks, each holding 12 signed Q2 bytes (real value = stored integer / 4):
 
 - `state_a[0..11]`: source state for the current timestep.
 - `state_b[0..11]`: destination state for the next timestep.
+
+**Why the banks are Q2 rather than packed FP4:** the existing demo initializes one cell to 12.0, while E2M1 FP4 saturates at +/-6. Storing that initial value directly as FP4 would change the first timestep and break equivalence with the existing oracle. Q2 storage preserves the initial 12.0 and exactly represents every later FP4 result (which is converted to Q2 after the PE's one final FP4 rounding). The arithmetic inputs and PE outputs remain E2M1 FP4.
 - `active_bank`: selects source/destination roles.
 - `steps_remaining`: decremented only after all twelve cells have committed.
 - `cell_done[0..11]`: prevents early bank swap.
@@ -33,10 +35,10 @@ When all twelve result handshakes have completed and the symbolic parent complet
 ## Control interface proposal
 
 - `start`: accepted only while idle.
-- `initial_state[12*4-1:0]`: 12 packed E2M1 values, sampled once on start.
+- `initial_state_q2[12*8-1:0]`: 12 signed Q2 values, sampled once on start.
 - `step_count`: number of internal timesteps.
 - `busy`, `done`, `error`: job status.
-- `result_state[12*4-1:0]`: final packed state.
+- `result_state_q2[12*8-1:0]`: final Q2 state.
 - `steps_completed`: completed timestep count.
 - `external_state_load_count`, `external_result_read_count`: verification counters in simulation builds.
 
@@ -71,4 +73,4 @@ The first implementation may use a dedicated thermal wrapper around the existing
 - Stage C: SoC/MMIO integration so one CPU start command launches the complete multi-step job.
 - Stage D: controlled baseline comparison.
 
-Only Stage A is complete when this document is first added. No hardware performance or data-movement reduction is claimed until Stages B and C pass RTL simulation and the measured counters confirm it.
+Stage A is complete. Stage B now has a dedicated synthesizable RTL wrapper and self-checking Icarus testbench on the feature branch. The implementation uses two 12-cell Q2 banks, twelve parallel FP4 dot16 PEs, a cell-completion mask, and a parent step-event handshake before every bank swap. The CI simulation and Yosys synthesis must pass before Stage B is considered validated. No hardware performance or SoC data-movement reduction is claimed until Stages B and C pass and the measured counters confirm it.
