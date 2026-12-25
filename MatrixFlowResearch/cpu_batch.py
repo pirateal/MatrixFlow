@@ -119,7 +119,7 @@ def run_feedback_batch(batch_id: int, batch_size: int):
     trajectories = 0
     unique_edges = set()
     for case in range(batch_size):
-        rule = (batch_id * batch_size + case) & 15
+        rule = (batch_id * 4 + (case % 4)) & 15
         states = np.arange(16, dtype=np.uint8)
         current = states.copy()
         for _ in range(32):
