@@ -129,7 +129,8 @@ jobs:
     name: Generate tokens through eight Petals CPU workers
     runs-on: ubuntu-latest
     timeout-minutes: 23
-    needs: petals-cpu-workers
+    # Must run alongside the servers; Petals model blocks are only available
+    # while the eight worker processes are alive.
     env:
       MF_EXPECTED_BLOCKS: "24"
       MF_EXPECTED_WORKERS: "8"
@@ -160,6 +161,7 @@ jobs:
       - name: Verify all eight workers and run live model generation
         timeout-minutes: 18
         run: |
+          set -euo pipefail
           python -u experiments/petals-eight-worker/run_client_ipfs.py 2>&1 | tee petals-client.log
       - name: Upload distributed inference metrics and client log
         if: always()
