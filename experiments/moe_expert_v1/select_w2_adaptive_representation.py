@@ -118,6 +118,16 @@ def corrected_w2_assignment_outputs(
     return output + delta
 
 
+def _median_ms(fn, repeats: int) -> float:
+    fn()
+    samples = []
+    for _ in range(repeats):
+        start = time.perf_counter()
+        fn()
+        samples.append((time.perf_counter() - start) * 1000.0)
+    return float(statistics.median(samples))
+
+
 def _coverage(expert_ids: torch.Tensor, experts: int, minimum: int) -> dict:
     counts = torch.bincount(expert_ids.long(), minlength=experts)
     entries = [
@@ -307,7 +317,10 @@ def select_representation(
             ),
         )
 
-    # Only after selection is fixed do we compute final-test outputs/scores.
+    # Only after selection is fixed do we inspect final-test coverage or outputs.
+    final_coverage = _coverage(
+        final_test["expert_ids"], experts, minimum_assignments
+    )
     dense_final_assignments = dense_w2_assignment_outputs(
         final_test["inputs"], final_test["expert_ids"], bank
     )
