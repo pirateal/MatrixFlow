@@ -1,4 +1,4 @@
-name: MatrixFlow Eight-CPU Native TCP/IP Full Mesh
+name: MatrixFlow Four-CPU Native TCP/IP Full Mesh
 
 on:
   workflow_dispatch:
@@ -23,9 +23,9 @@ jobs:
     timeout-minutes: 12
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 4
       matrix:
-        worker: [0, 1, 2, 3, 4, 5, 6, 7]
+        worker: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
@@ -62,7 +62,7 @@ jobs:
           path: ${{ runner.temp }}/mf-peer-ips/worker-${{ matrix.worker }}.ip
           retention-days: 1
 
-      - name: Wait until all eight workers have joined
+      - name: Wait until all four workers have joined
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -70,13 +70,13 @@ jobs:
           count=0
           for attempt in $(seq 1 90); do
             count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name | startswith("mf-ts-ip-'$GITHUB_RUN_ID'-"))] | length')
-            [ "$count" -eq 8 ] && break
+            [ "$count" -eq 4 ] && break
             sleep 2
           done
           echo "TAILSCALE_WORKERS_DISCOVERED=$count"
-          test "$count" -eq 8
+          test "$count" -eq 4
 
-      - name: Download all eight private addresses
+      - name: Download all four private addresses
         uses: actions/download-artifact@v4
         with:
           pattern: mf-ts-ip-${{ github.run_id }}-*
@@ -88,7 +88,7 @@ jobs:
           set -euo pipefail
           echo "=== Private address table ==="
           for f in "$RUNNER_TEMP"/mf-all-peer-ips/worker-*.ip; do echo "$(basename "$f"): $(cat "$f")"; done
-          test "$(find "$RUNNER_TEMP/mf-all-peer-ips" -name 'worker-*.ip' | wc -l)" -eq 8
+          test "$(find "$RUNNER_TEMP/mf-all-peer-ips" -name 'worker-*.ip' | wc -l)" -eq 4
           python3 experiments/mf_vnuma/tcp_full_mesh.py \
             --worker "${{ matrix.worker }}" \
             --run-id "$GITHUB_RUN_ID" \
