@@ -135,6 +135,7 @@ jobs:
       MF_EXPECTED_BLOCKS: "24"
       MF_EXPECTED_WORKERS: "8"
       MF_ROUTE_TIMEOUT: "420"
+      MFC_REQUIRE_RELAY_CIRCUIT: "0"
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python 3.10
