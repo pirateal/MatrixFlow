@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: matrixflow-petals-validation-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   validate-installer-and-cli:
     runs-on: ubuntu-latest
@@ -70,6 +74,7 @@ jobs:
           PY
 
   eight-runner-public-dht-probe:
+    if: github.event_name == 'workflow_dispatch'
     name: Petals DHT probe (${{ matrix.runner }})
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -166,6 +171,7 @@ jobs:
 
 
   two-worker-dht-mailbox-handshake:
+    if: github.event_name == 'workflow_dispatch'
     name: Two-worker Petals DHT handshake (${{ matrix.role }})
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -245,6 +251,8 @@ jobs:
     name: BLOOM-560M CPU worker (${{ matrix.worker.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 18
+    env:
+      MF_DHT_PREFIX: matrixflow-bloom560m-${{ github.run_id }}
     strategy:
       fail-fast: false
       matrix:
@@ -269,7 +277,7 @@ jobs:
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt petals "huggingface_hub==0.23.5"
       - name: Serve assigned BLOOM-560M blocks on CPU
-        timeout-minutes: 10
+        timeout-minutes: 12
         env:
           OPENBLAS_NUM_THREADS: "1"
           OMP_NUM_THREADS: "1"
@@ -282,11 +290,27 @@ jobs:
           echo "CPU_THREADS=$(nproc)"
           free -h
           set +e
-          timeout --foreground --signal=TERM --kill-after=8s 480s python -u -m petals.cli.run_server bigscience/bloom-560m             --initial_peers             /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY             /dns/bootstrap2.petals.dev/tcp/31338/p2p/QmQGTqmM7NKjV6ggU1ZCap8zWiyKR89RViDXiqehSiCpY5             --throughput 1.0             --device cpu             --torch_dtype float32             --block_indices "${{ matrix.worker.blocks }}"             --num_handlers 1             --sender_threads 1             --max_batch_size 2             --inference_max_length 64             --max_disk_space 4GB             --update_period 5             --expiration 60             --balance_quality 0 2>&1 | tee bloom-worker.log
+          timeout --foreground --signal=TERM --kill-after=8s 600s python -u -m petals.cli.run_server bigscience/bloom-560m \\
+            --initial_peers /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY \\
+            --dht_prefix "$MF_DHT_PREFIX" \\
+            --public_name "${{ matrix.worker.name }}" \\
+            --daemon_startup_timeout 180 \\
+            --throughput 1.0 \\
+            --device cpu \\
+            --torch_dtype float32 \\
+            --block_indices "${{ matrix.worker.blocks }}" \\
+            --num_handlers 1 \\
+            --sender_threads 1 \\
+            --max_batch_size 2 \\
+            --inference_max_length 64 \\
+            --max_disk_space 4GB \\
+            --update_period 5 \\
+            --expiration 60 \\
+            --balance_quality 0 2>&1 | tee bloom-worker.log
           status=${PIPESTATUS[0]}
           set -e
           echo "SERVER_EXIT=$status"
-          echo "DIAGNOSTIC: explicit public bootstrap peers; fixed throughput avoids startup auto-benchmark; live log streamed to Actions."
+          echo "DIAGNOSTIC: one TCP-verified bootstrap peer; isolated DHT prefix; worker public_name; fixed throughput; live log streamed to Actions."
           if [ "$status" -ne 124 ]; then
             echo "BLOOM_WORKER_STARTUP=FAILED_BEFORE_TIMEOUT"
             exit 1
@@ -319,16 +343,17 @@ jobs:
           printf 'torch==2.1.2\nnumpy<2\n' > /tmp/petals-constraints.txt
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt petals "huggingface_hub==0.23.5"
-      - name: Wait for two CPU workers and run a short generation
-        timeout-minutes: 8
+      - name: Verify two remote workers and benchmark distributed token generation
+        timeout-minutes: 13
         env:
           OPENBLAS_NUM_THREADS: "1"
           OMP_NUM_THREADS: "1"
           TOKENIZERS_PARALLELISM: "false"
           HF_HUB_DISABLE_TELEMETRY: "1"
+          MF_DHT_PREFIX: matrixflow-bloom560m-${{ github.run_id }}
         run: |
-          sleep 100
           python -u - <<'PY'
+          import os
           import time
           import torch
           from transformers import AutoTokenizer
@@ -336,30 +361,74 @@ jobs:
 
           torch.set_num_threads(1)
           model_name = "bigscience/bloom-560m"
+          dht_prefix = os.environ["MF_DHT_PREFIX"]
           tokenizer = AutoTokenizer.from_pretrained(model_name)
-          model = None
-          last_error = None
-          for attempt in range(1, 7):
-              try:
-                  print(f"CONNECT_ATTEMPT={attempt}")
-                  model = AutoDistributedModelForCausalLM.from_pretrained(model_name)
+          print(f"CONNECT_MODEL={model_name} DHT_PREFIX={dht_prefix}", flush=True)
+          model = AutoDistributedModelForCausalLM.from_pretrained(model_name, dht_prefix=dht_prefix)
+
+          # Require every transformer block to be ONLINE, with both named workers
+          # visible as distinct remote peers before running the timed generation.
+          manager = model.transformer.h.sequence_manager
+          deadline = time.monotonic() + 300
+          snapshot = None
+          while time.monotonic() < deadline:
+              manager.update(wait=True)
+              infos = manager.state.sequence_info.block_infos
+              missing = []
+              peers = {}
+              for block_index, block_info in enumerate(infos):
+                  online_here = []
+                  for peer_id, server_info in block_info.servers.items():
+                      state_name = getattr(server_info.state, "name", str(server_info.state)).upper()
+                      if state_name.endswith("ONLINE"):
+                          peer_key = str(peer_id)
+                          entry = peers.setdefault(peer_key, {
+                              "name": getattr(server_info, "public_name", None) or peer_key,
+                              "start": getattr(server_info, "start_block", None),
+                              "end": getattr(server_info, "end_block", None),
+                              "blocks": [],
+                          })
+                          entry["blocks"].append(block_index)
+                          online_here.append(peer_key)
+                  if not online_here:
+                      missing.append(block_index)
+              names = {entry["name"] for entry in peers.values()}
+              snapshot = (len(infos), missing, peers, names)
+              print(f"ROUTE_STATUS blocks={len(infos)} missing={missing} online_peers={sorted(names)}", flush=True)
+              if len(infos) == 24 and not missing and {"worker-a", "worker-b"}.issubset(names):
                   break
-              except Exception as exc:
-                  last_error = exc
-                  print(f"CONNECT_RETRY={type(exc).__name__}: {exc}")
-                  time.sleep(15)
-          if model is None:
-              raise RuntimeError(f"Could not connect to the distributed BLOOM swarm: {last_error}")
+              time.sleep(5)
+          else:
+              block_count, missing, peers, names = snapshot or (0, list(range(24)), {}, set())
+              raise RuntimeError(
+                  f"Distributed routes not ready: blocks={block_count}, missing={missing}, online_workers={sorted(names)}"
+              )
+
+          print("REMOTE_BLOCK_COVERAGE=24/24", flush=True)
+          print("REMOTE_WORKER_COUNT=" + str(len(peers)), flush=True)
+          for peer, info in sorted(peers.items(), key=lambda item: item[1]["start"] or 0):
+              print(f"REMOTE_WORKER name={info['name']} peer={peer} range={info['start']}:{info['end']} blocks={len(info['blocks'])}", flush=True)
+
           prompt = "A distributed computer is"
           inputs = tokenizer(prompt, return_tensors="pt")
-          started = time.perf_counter()
           with torch.inference_mode():
-              output = model.generate(**inputs, max_new_tokens=4, do_sample=False)
-          elapsed = time.perf_counter() - started
+              warm_started = time.perf_counter()
+              warm_output = model.generate(**inputs, max_new_tokens=2, do_sample=False)
+              warm_elapsed = time.perf_counter() - warm_started
+              started = time.perf_counter()
+              output = model.generate(**inputs, max_new_tokens=16, do_sample=False)
+              elapsed = time.perf_counter() - started
+
+          generated_tokens = int(output.shape[1] - inputs["input_ids"].shape[1])
           generated = tokenizer.decode(output[0], skip_special_tokens=True)
-          print("DISTRIBUTED_MODEL=bigscience/bloom-560m")
-          print("GENERATED_TEXT=" + generated)
-          print(f"NEW_TOKENS={output.shape[1] - inputs['input_ids'].shape[1]}")
-          print(f"GENERATION_SECONDS={elapsed:.3f}")
-          print("DISTRIBUTED_INFERENCE=PASS")
+          if generated_tokens <= 0:
+              raise RuntimeError("Distributed model returned no new tokens")
+          print("DISTRIBUTED_MODEL=" + model_name, flush=True)
+          print("GENERATED_TEXT=" + generated, flush=True)
+          print(f"WARMUP_TOKENS=2 WARMUP_SECONDS={warm_elapsed:.3f}", flush=True)
+          print(f"MEASURED_NEW_TOKENS={generated_tokens}", flush=True)
+          print(f"GENERATION_SECONDS={elapsed:.3f}", flush=True)
+          print(f"END_TO_END_TOKENS_PER_SECOND={generated_tokens / elapsed:.4f}", flush=True)
+          print("SPEED_METRIC=includes_prompt_prefill_and_remote_layer_transport", flush=True)
+          print("DISTRIBUTED_INFERENCE=PASS", flush=True)
           PY
