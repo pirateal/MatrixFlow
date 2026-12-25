@@ -50,6 +50,7 @@ def main() -> None:
             str(RTL / "matrixflow_fp4_lattice_array.v"),
             str(RTL / "matrixflow_fp4_array_2x2.v"),
             str(RTL / "matrixflow_lattice_mesh_4b.v"),
+            str(RTL / "matrixflow_fp4_lattice_controller.v"),
             str(RTL / "matrixflow_fp4_lattice_controller_2x2.v"),
             str(RTL / "tb_matrixflow_fp4_lattice_controller_2x2.v"),
         ])
