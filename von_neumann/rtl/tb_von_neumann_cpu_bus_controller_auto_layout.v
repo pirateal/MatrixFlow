@@ -18,7 +18,7 @@ module tb_von_neumann_cpu_bus_controller_auto_layout;
     wire mwe_manual_onehot, mak_manual_onehot, mv_manual_onehot;
     wire mwe_manual_nested, mak_manual_nested, mv_manual_nested;
 
-    // Defaults use AUTO. Fusion-off must choose one-hot/one-hot.
+    // Defaults use AUTO. Fusion-off selects nested fetch + masked-OR arbiter.
     von_neumann_cpu_bus_controller #(
         .PIPELINED_FETCH(0),
         .FETCH_ADDRESS_LAYOUT(2),
@@ -36,7 +36,7 @@ module tb_von_neumann_cpu_bus_controller_auto_layout;
         .memory_valid(mv_base), .memory_ready(1'b0), .memory_read_data(16'h0000)
     );
 
-    // Fusion-on AUTO must choose nested/nested.
+    // Fusion-on AUTO selects one-hot fetch + nested-mux arbiter.
     von_neumann_cpu_bus_controller #(
         .PIPELINED_FETCH(1),
         .FETCH_ADDRESS_LAYOUT(2),
@@ -91,12 +91,12 @@ module tb_von_neumann_cpu_bus_controller_auto_layout;
 
     initial begin
         #1;
-        if (baseline_auto.EFFECTIVE_FETCH_ADDRESS_LAYOUT !== 1 ||
+        if (baseline_auto.EFFECTIVE_FETCH_ADDRESS_LAYOUT !== 0 ||
             baseline_auto.EFFECTIVE_ARBITER_ADDRESS_LAYOUT !== 1)
-            $fatal(1, "fusion-off AUTO must resolve to one-hot/one-hot");
-        if (fused_auto.EFFECTIVE_FETCH_ADDRESS_LAYOUT !== 0 ||
+            $fatal(1, "fusion-off AUTO must resolve to nested-fetch/masked-OR-arbiter");
+        if (fused_auto.EFFECTIVE_FETCH_ADDRESS_LAYOUT !== 1 ||
             fused_auto.EFFECTIVE_ARBITER_ADDRESS_LAYOUT !== 0)
-            $fatal(1, "fusion-on AUTO must resolve to nested/nested");
+            $fatal(1, "fusion-on AUTO must resolve to one-hot-fetch/nested-mux-arbiter");
         if (manual_onehot.EFFECTIVE_FETCH_ADDRESS_LAYOUT !== 1 ||
             manual_onehot.EFFECTIVE_ARBITER_ADDRESS_LAYOUT !== 0)
             $fatal(1, "explicit mixed layout override was not preserved");
@@ -104,7 +104,7 @@ module tb_von_neumann_cpu_bus_controller_auto_layout;
             manual_nested.EFFECTIVE_ARBITER_ADDRESS_LAYOUT !== 0)
             $fatal(1, "explicit nested layout override was not preserved");
 
-        $display("PASS: AUTO fetch layouts resolve one-hot/one-hot without fusion and nested/nested with fusion; explicit overrides preserved");
+        $display("PASS: AUTO selects the measured joint fetch/arbiter layouts for both fusion modes; explicit overrides preserved");
         $finish;
     end
 endmodule
