@@ -362,9 +362,14 @@ jobs:
           torch.set_num_threads(1)
           model_name = "bigscience/bloom-560m"
           dht_prefix = os.environ["MF_DHT_PREFIX"]
+          initial_peers = [
+              "/dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY",
+          ]
           tokenizer = AutoTokenizer.from_pretrained(model_name)
           print(f"CONNECT_MODEL={model_name} DHT_PREFIX={dht_prefix}", flush=True)
-          model = AutoDistributedModelForCausalLM.from_pretrained(model_name, dht_prefix=dht_prefix)
+          model = AutoDistributedModelForCausalLM.from_pretrained(
+              model_name, dht_prefix=dht_prefix, initial_peers=initial_peers
+          )
 
           # Require every transformer block to be ONLINE, with both named workers
           # visible as distinct remote peers before running the timed generation.
