@@ -3,7 +3,15 @@
 #include "fp4_weighted_4d_bounded_partition.cpp"
 #undef PASS51_NO_MAIN
 
-static inline P4 compute_tile55(const P4* current,const P4* input,
+#if defined(_MSC_VER)
+#define MF_PASS55_FORCEINLINE __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+#define MF_PASS55_FORCEINLINE inline __attribute__((always_inline))
+#else
+#define MF_PASS55_FORCEINLINE inline
+#endif
+
+static MF_PASS55_FORCEINLINE P4 compute_tile55(const P4* current,const P4* input,
                                 int side,int a,int b,int c,int d,
                                 const Masks& masks) {
     const int stride_a=side*side*side;
@@ -226,3 +234,4 @@ int main(int argc,char** argv) {
     }
     return 0;
 }
+#undef MF_PASS55_FORCEINLINE
