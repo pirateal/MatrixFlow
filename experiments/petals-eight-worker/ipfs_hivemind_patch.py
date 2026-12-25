@@ -13,6 +13,7 @@ The adapter is installed inside Hivemind's own DHT child process.
 from __future__ import annotations
 
 import asyncio
+import os
 
 from hivemind import DHT as _HivemindDHT, P2P
 from hivemind.dht.node import DHTNode
@@ -63,6 +64,7 @@ async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs
         "use_auto_relay": kwargs.pop("use_auto_relay", True),
         "host_maddrs": kwargs.pop("host_maddrs", ["/ip4/0.0.0.0/tcp/0"]),
         "announce_maddrs": kwargs.pop("announce_maddrs", None),
+        "identity_path": kwargs.pop("identity_path", None),
         "startup_timeout": kwargs.pop("startup_timeout", 180),
         "force_reachability": kwargs.pop("force_reachability", "private"),
         "dht_mode": kwargs.pop(
@@ -133,9 +135,47 @@ async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs
             flush=True,
         )
 
-        visible, circuits, peers = await _wait_for_circuits(
-            operational_p2p, 120, "MFC_PETALS_TRANSPORT"
-        )
+        require_relay_circuit = os.environ.get("MFC_REQUIRE_RELAY_CIRCUIT", "1") != "0"
+        if require_relay_circuit:
+            visible, circuits, peers = await _wait_for_circuits(
+                operational_p2p, 180, "MFC_PETALS_TRANSPORT"
+            )
+        else:
+            # A client does not need to reserve an inbound circuit itself.
+            # It must have the Petals bootstrap and at least one trusted relay
+            # connected so it can dial server multiaddresses through relay.
+            expected_bootstrap = {
+                Multiaddr(address)["p2p"] for address in initial_peers
+            }
+            expected_relays = {
+                Multiaddr(address)["p2p"] for address in relay_addresses
+            }
+            deadline = asyncio.get_running_loop().time() + 120
+            visible, circuits, peers = [], [], []
+            while asyncio.get_running_loop().time() < deadline:
+                visible = [
+                    str(addr) for addr in await operational_p2p.get_visible_maddrs(latest=True)
+                ]
+                peers = await operational_p2p.list_peers()
+                connected = {str(peer.peer_id) for peer in peers}
+                bootstrap_ready = expected_bootstrap.issubset(connected)
+                relay_ready = bool(expected_relays.intersection(connected))
+                print(
+                    f"MFC_PETALS_CLIENT_READY_CHECK peers={len(connected)} "
+                    f"bootstrap={bootstrap_ready} relay={relay_ready}",
+                    flush=True,
+                )
+                if bootstrap_ready and relay_ready:
+                    break
+                await asyncio.sleep(3)
+            else:
+                raise TimeoutError(
+                    "Petals client did not connect to bootstrap and a trusted relay"
+                )
+            circuits = [
+                address for address in visible if "/p2p-circuit/" in address
+            ]
+
         print("MFC_PETALS_TRANSPORT_MADDRS=" + repr(visible), flush=True)
         print("MFC_PETALS_TRANSPORT_CIRCUITS=" + str(len(circuits)), flush=True)
 
