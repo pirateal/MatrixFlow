@@ -17,7 +17,7 @@ module matrixflow_thermal_resident_feedback (
     output reg  [5:0]   steps_completed,
     output wire [95:0]  result_state_q2,
     output reg  [11:0]  cell_done_mask,
-    output reg          active_bank_debug
+    output wire         active_bank_debug
 );
     localparam [1:0] IDLE=2'd0, COMPUTE=2'd1, WAIT_EVENT=2'd2;
     reg [1:0] state;
