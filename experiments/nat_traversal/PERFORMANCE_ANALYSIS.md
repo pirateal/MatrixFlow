@@ -174,3 +174,14 @@ The current `ThreadingHTTPServer` is adequate for eight workers. Before scaling 
 The network architecture is now proven at eight workers. The next performance challenge is not merely adding more workers; it is increasing useful computation per byte and per round trip, reducing repeated transfer of common data, and scheduling work according to measured worker capacity.
 
 MatrixFlow should keep its native C kernels close to the data, preserve one reusable authenticated session per worker, and make the task format reference reusable matrix/tensor blocks instead of repeatedly transferring them.
+
+
+## 9. Reduced request count and authentication hardening
+
+The worker protocol has been revised so the result POST carries the worker's timing telemetry. The worker no longer sends a separate timing-only POST. This reduces each worker from four HTTP requests to three while retaining a single reusable TLS session for each remote worker.
+
+The updated local eight-worker protocol test passed in [run #51797727187](https://github.com/pirateal/MatrixFlow/actions/runs/51797727187). The OIDC verifier and revised local protocol tests then passed 10 tests in [run #51798660185](https://github.com/pirateal/MatrixFlow/actions/runs/51798660185).
+
+The public rendezvous credential has also been removed. Gateway and worker jobs obtain separate GitHub Actions OIDC JWTs and the gateway checks issuer, audience, repository, repository ID, branch, workflow reference, run ID, hosted-runner environment and event. PyJWT is pinned to 2.15.1.
+
+The first full eight-worker run of this updated authentication and transport path is [#51798769396](https://github.com/pirateal/MatrixFlow/actions/runs/51798769396). It was queued at the time of writing; no new end-to-end latency or throughput figures are claimed yet.

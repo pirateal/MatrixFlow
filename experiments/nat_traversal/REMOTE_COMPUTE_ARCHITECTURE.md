@@ -315,3 +315,19 @@ The latest performance artifact reports:
 The 66.697× figure compares a C kernel with a Python loop on each worker. It is not a distributed speedup. The workload is intentionally small; network scheduling and transport still dominate over native compute.
 
 See [PERFORMANCE_ANALYSIS.md](PERFORMANCE_ANALYSIS.md) for the measured breakdown and the planned reduction from four worker requests to three.
+
+
+## 12. OIDC identity for temporary GitHub workers
+
+The initial eight-worker experiment put a shared bearer credential in a public GitHub issue comment for the short period needed for worker discovery. That design was useful as a prototype but should not be retained.
+
+The current branch replaces the shared credential with GitHub Actions OIDC:
+
+- The issue comment contains only the temporary gateway URL.
+- Each workflow job obtains its own JWT for audience `mfrc-matrixflow`.
+- The gateway validates the signature against GitHub's JWKS and enforces repository, repository ID, ref, workflow reference, run ID, runner environment, event, issuer and audience.
+- Invalid claims, signature errors and JWKS failures deny access.
+
+The OIDC verifier and offline tests passed in unit run #51798660185. Live eight-worker authentication through the temporary public tunnel is being checked in run #51798769396; do not treat that as verified until its jobs succeed.
+
+For a persistent production gateway, replace run-scoped OIDC authorization with a durable worker enrollment and revocation model, but keep the same fail-closed identity checks.

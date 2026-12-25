@@ -148,3 +148,18 @@ Latest report:
 The paired local-kernel benchmark in run #51796182311 measured an aggregate native-C versus Python-reference speed ratio of 66.697× (per-worker range 54.173×–80.159×). This is a local kernel comparison, **not** a distributed cluster speedup.
 
 See [PERFORMANCE_ANALYSIS.md](PERFORMANCE_ANALYSIS.md) for timing breakdowns, interpretation, and the next optimization plan.
+
+
+## Authentication and transport update — 2026-12-26
+
+The worker transport code now sends timing telemetry inside the result submission, reducing the worker protocol from four HTTP requests to three:
+
+1. Worker registration.
+2. Binary task poll.
+3. Result plus timing telemetry.
+
+Local eight-worker protocol tests passed in [run #51797727187](https://github.com/pirateal/MatrixFlow/actions/runs/51797727187). After the OIDC verifier was added, the revised 10-test suite also passed in [run #51798660185](https://github.com/pirateal/MatrixFlow/actions/runs/51798660185).
+
+The live eight-worker workflow has now been changed to use job-scoped GitHub Actions OIDC tokens. The public rendezvous comment carries only the temporary endpoint. The new full-cluster run is [#51798769396](https://github.com/pirateal/MatrixFlow/actions/runs/51798769396); it was queued when this note was written, so live OIDC authentication and the revised three-request path still require end-to-end confirmation.
+
+The earlier successful eight-worker compute result (#51796182311) remains valid for numerical correctness and reverse-tunnel transport, but it used the previous temporary shared bearer-token mechanism and four-request protocol.

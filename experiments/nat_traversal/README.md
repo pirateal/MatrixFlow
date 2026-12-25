@@ -138,3 +138,12 @@ The cluster performed a deterministic 1,024×1,024 INT8 matrix-vector operation:
 - Seven remote TLS sessions were used; each remote worker reused one TLS connection for its four HTTP requests.
 
 See [RESULTS.md](RESULTS.md) and [PERFORMANCE_ANALYSIS.md](PERFORMANCE_ANALYSIS.md) for the recorded measurements and limitations.
+
+
+## Authentication hardening — OIDC implementation
+
+The eight-worker workflow has been changed to remove the shared bearer token from the public rendezvous comment. Each GitHub Actions job requests its own OIDC JWT for the `mfrc-matrixflow` audience. The gateway verifies the RS256 signature using GitHub's published JWKS and checks repository name/ID, branch, workflow reference, run ID, runner environment, event, issuer and audience.
+
+Pinned verifier dependency: `PyJWT[crypto]==2.15.1`.
+
+Offline verifier and protocol tests passed in [unit run #51798660185](https://github.com/pirateal/MatrixFlow/actions/runs/51798660185), including invalid-signature and claim-rejection tests. The first full eight-worker run using OIDC is [queued as #51798769396](https://github.com/pirateal/MatrixFlow/actions/runs/51798769396); live gateway authentication is not marked verified until that run completes.
