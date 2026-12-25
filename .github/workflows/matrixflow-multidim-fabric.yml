@@ -1,0 +1,83 @@
+name: MatrixFlow Multidimensional Fabric CPU
+
+on:
+  push:
+    branches:
+      - mf-multidim-fabric-rtl-v1
+    paths:
+      - "experiments/multidim_fabric/**"
+      - ".github/workflows/matrixflow-multidim-fabric.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install RTL tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog yosys
+      - name: Simulate parallel hierarchy comparator
+        run: |
+          iverilog -g2012 -s tb_matrixflow_hierarchy_comparator_bank -o /tmp/mf-hierarchy-bank.vvp \
+            experiments/multidim_fabric/rtl/matrixflow_hierarchy_comparator_bank.v \
+            experiments/multidim_fabric/rtl/tb_matrixflow_hierarchy_comparator_bank.v
+          vvp /tmp/mf-hierarchy-bank.vvp
+      - name: Simulate ready-valid lookup port
+        run: |
+          iverilog -g2012 -s tb_matrixflow_hierarchy_lookup_port -o /tmp/mf-hierarchy-port.vvp experiments/multidim_fabric/rtl/matrixflow_hierarchy_comparator_bank.v experiments/multidim_fabric/rtl/matrixflow_hierarchy_lookup_port.v experiments/multidim_fabric/rtl/tb_matrixflow_hierarchy_lookup_port.v
+          vvp /tmp/mf-hierarchy-port.vvp
+      - name: Simulate six-axis candidate gather
+        run: |
+          iverilog -g2012 -s tb_matrixflow_six_axis_candidate_gather -o /tmp/mf-six-axis-gather.vvp experiments/multidim_fabric/rtl/matrixflow_six_axis_candidate_gather.v experiments/multidim_fabric/rtl/tb_matrixflow_six_axis_candidate_gather.v
+          vvp /tmp/mf-six-axis-gather.vvp
+      - name: Simulate integrated six-axis lookup engine
+        run: |
+          iverilog -g2012 -s tb_matrixflow_six_axis_lookup_engine -o /tmp/mf-six-axis-engine.vvp experiments/multidim_fabric/rtl/matrixflow_six_axis_candidate_gather.v experiments/multidim_fabric/rtl/matrixflow_hierarchy_comparator_bank.v experiments/multidim_fabric/rtl/matrixflow_six_axis_lookup_engine.v experiments/multidim_fabric/rtl/tb_matrixflow_six_axis_lookup_engine.v
+          vvp /tmp/mf-six-axis-engine.vvp
+      - name: Simulate registered six-axis lookup pipeline
+        run: |
+          iverilog -g2012 -s tb_matrixflow_six_axis_lookup_pipeline -o /tmp/mf-six-axis-pipeline.vvp experiments/multidim_fabric/rtl/matrixflow_six_axis_candidate_gather.v experiments/multidim_fabric/rtl/matrixflow_hierarchy_comparator_bank.v experiments/multidim_fabric/rtl/matrixflow_six_axis_lookup_engine.v experiments/multidim_fabric/rtl/matrixflow_six_axis_lookup_pipeline.v experiments/multidim_fabric/rtl/tb_matrixflow_six_axis_lookup_pipeline.v
+          vvp /tmp/mf-six-axis-pipeline.vvp
+      - name: Simulate six-axis synchronous bucket memory
+        run: |
+          iverilog -g2012 -s tb_matrixflow_six_axis_bucket_memory -o /tmp/mf-six-axis-bucket-memory.vvp experiments/multidim_fabric/rtl/matrixflow_six_axis_bucket_memory.v experiments/multidim_fabric/rtl/tb_matrixflow_six_axis_bucket_memory.v
+          vvp /tmp/mf-six-axis-bucket-memory.vvp
+      - name: Simulate synchronous bucket-to-gather frontend
+        run: |
+          iverilog -g2012 -s tb_matrixflow_six_axis_bucket_lookup_frontend -o /tmp/mf-six-axis-frontend.vvp experiments/multidim_fabric/rtl/matrixflow_six_axis_bucket_memory.v experiments/multidim_fabric/rtl/matrixflow_six_axis_candidate_gather.v experiments/multidim_fabric/rtl/matrixflow_six_axis_bucket_lookup_frontend.v experiments/multidim_fabric/rtl/tb_matrixflow_six_axis_bucket_lookup_frontend.v
+          vvp /tmp/mf-six-axis-frontend.vvp
+      - name: Check six-bank bucket memory inference
+        run: |
+          yosys -Q -p "read_verilog experiments/multidim_fabric/rtl/matrixflow_six_axis_bucket_memory.v; chparam -set AXIS_WIDTH 4 -set AXIS_CARDINALITY 16 -set BUCKET_DEPTH 2 -set ID_WIDTH 8 matrixflow_six_axis_bucket_memory; hierarchy -top matrixflow_six_axis_bucket_memory; proc; opt; memory_dff; memory_collect; check; stat" | tee /tmp/mf-six-axis-memory-yosys.log
+          grep -E "Number of memories:|Number of cells:|Found and reported" /tmp/mf-six-axis-memory-yosys.log
+      - name: Synthesize hierarchy comparator scaling
+        run: |
+          : > /tmp/mf-hierarchy-bank-yosys.log
+          for candidates in 4 8 16 32; do
+            echo "=== CANDIDATES=$candidates ===" | tee -a /tmp/mf-hierarchy-bank-yosys.log
+            yosys -Q -p "read_verilog experiments/multidim_fabric/rtl/matrixflow_hierarchy_comparator_bank.v; chparam -set CANDIDATES $candidates matrixflow_hierarchy_comparator_bank; hierarchy -top matrixflow_hierarchy_comparator_bank; proc; opt; check; synth -top matrixflow_hierarchy_comparator_bank; check; stat" >> /tmp/mf-hierarchy-bank-yosys.log
+          done
+          grep -E "CANDIDATES=|=== matrixflow_hierarchy_comparator_bank ===|Number of cells:|Found and reported" /tmp/mf-hierarchy-bank-yosys.log
+      - name: Run deterministic CPU tests
+        run: python -m unittest discover -s experiments/multidim_fabric -p "test_*.py" -v
+      - name: Run demonstration
+        run: python experiments/multidim_fabric/run_demo.py
+      - name: Benchmark calculation and fabric lookup modes
+        run: python experiments/multidim_fabric/benchmark_multidim_fabric.py > multidim-fabric-benchmark.json
+      - name: Upload benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: multidim-fabric-cpu-benchmark
+          path: multidim-fabric-benchmark.json
+          if-no-files-found: error
