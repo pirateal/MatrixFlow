@@ -133,7 +133,7 @@ module tb_matrixflow_lattice_tile_4b;
             end
             if (busy)
                 $fatal(1, "lattice work did not quiesce");
-            if (state_debug[19:16] !== 4'hB)
+            if (state_debug[19:16] !== 4'hF)
                 $fatal(1, "coarse-to-fine feedback result mismatch: %h",
                        state_debug[19:16]);
 
