@@ -21,7 +21,7 @@ CAROL_TOKEN = "carol-token-for-local-network-controller-test"
 class NetworkControllerIntegrationTest(unittest.TestCase):
     def setUp(self):
         users = {
-            "alice": {"token": ALICE_TOKEN, "allow": ["bob"]},
+            "alice": {"token": ALICE_TOKEN, "allow": ["bob"], "admin": True},
             "bob": {"token": BOB_TOKEN, "allow": ["alice"]},
             "carol": {"token": CAROL_TOKEN, "allow": []},
         }
@@ -206,6 +206,18 @@ class NetworkControllerIntegrationTest(unittest.TestCase):
         self.assertEqual(response.status, 401)
         self.assertEqual(json.loads(raw)["error"], "unauthorized")
 
+    def test_cluster_report_is_admin_only(self):
+        self.connect(ALICE_TOKEN)
+        self.connect(BOB_TOKEN)
+        status, raw = self.request(ALICE_TOKEN, "GET", "/v1/cluster-report")
+        self.assertEqual(status, 200, raw)
+        report = json.loads(raw)
+        self.assertEqual(report["user_count"], 3)
+        self.assertEqual(report["total_queued"], 0)
+        status, raw = self.request(BOB_TOKEN, "GET", "/v1/cluster-report")
+        self.assertEqual(status, 403, raw)
+        self.assertEqual(json.loads(raw)["error"], "admin_identity_required")
+
     def test_recipient_queue_is_bounded(self):
         self.connect(ALICE_TOKEN)
         self.connect(BOB_TOKEN)
@@ -216,6 +228,115 @@ class NetworkControllerIntegrationTest(unittest.TestCase):
         status, raw = self.send(ALICE_TOKEN, "alice", "bob", "msg-q3", b"three")
         self.assertEqual(status, 429)
         self.assertEqual(json.loads(raw)["error"], "recipient_queue_full")
+
+
+class EightWorkerMeshIntegrationTest(unittest.TestCase):
+    def test_all_eight_agents_send_and_receive_from_every_peer(self):
+        worker_ids = [f"worker-{i}" for i in range(8)]
+        tokens = {
+            worker_id: f"local-mesh-token-for-{worker_id}-0123456789"
+            for worker_id in worker_ids
+        }
+        users = {
+            worker_id: {
+                "token": tokens[worker_id],
+                "allow": [peer for peer in worker_ids if peer != worker_id],
+                "admin": worker_id == "worker-0",
+            }
+            for worker_id in worker_ids
+        }
+        state = ControllerState(users, max_payload_bytes=32 * 1024, max_queue_depth=16)
+        server = NetworkControllerServer(("127.0.0.1", 0), state)
+        server_thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        )
+        server_thread.start()
+        agents = {
+            worker_id: NetworkAgent(
+                f"http://127.0.0.1:{server.server_address[1]}",
+                worker_id, tokens[worker_id], timeout=10,
+            )
+            for worker_id in worker_ids
+        }
+        failures = []
+        barrier = threading.Barrier(8)
+
+        def expected_payload(sender: str, recipient: str) -> bytes:
+            digest = hashlib.sha256(f"{sender}|{recipient}|mesh-selftest".encode()).digest()
+            return digest * 8
+
+        def run_agent(worker_id: str):
+            agent = agents[worker_id]
+            peers = [peer for peer in worker_ids if peer != worker_id]
+            try:
+                barrier.wait(timeout=5)
+                for peer in peers:
+                    message_id = f"mesh-{worker_id}-to-{peer}"
+                    result = agent.send(
+                        peer, expected_payload(worker_id, peer),
+                        "application/octet-stream", message_id=message_id,
+                    )
+                    if result.get("queued") is not True:
+                        raise AssertionError(f"message not queued: {result}")
+
+                received = set()
+                deadline = time.monotonic() + 20
+                while len(received) < 7 and time.monotonic() < deadline:
+                    incoming = agent.receive(3)
+                    if incoming is None:
+                        continue
+                    metadata, payload = incoming
+                    sender = metadata.get("from")
+                    if (sender not in peers
+                            or metadata.get("to") != worker_id
+                            or metadata.get("message_id") != f"mesh-{sender}-to-{worker_id}"
+                            or payload != expected_payload(sender, worker_id)):
+                        raise AssertionError(f"invalid peer frame: {metadata}")
+                    agent.acknowledge(metadata["message_id"])
+                    received.add(sender)
+                if received != set(peers):
+                    raise TimeoutError(f"{worker_id} missing peers: {sorted(set(peers)-received)}")
+            except Exception as exc:
+                failures.append((worker_id, repr(exc)))
+            finally:
+                agent.close()
+
+        try:
+            for agent in agents.values():
+                agent.connect(agent.user_id)
+            threads = [
+                threading.Thread(target=run_agent, args=(worker_id,), daemon=True)
+                for worker_id in worker_ids
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=30)
+            self.assertFalse(any(thread.is_alive() for thread in threads), "mesh test timed out")
+            self.assertEqual(failures, [])
+            self.assertEqual(state.total_queued, 56)
+            self.assertEqual(state.total_acknowledged, 56)
+            self.assertTrue(all(
+                not user["queue"] and user["inflight"] is None
+                for user in state.users.values()
+            ))
+            report = state.cluster_report()
+            self.assertEqual(report["user_count"], 8)
+            self.assertEqual(report["total_queued"], 56)
+            self.assertEqual(report["total_acknowledged"], 56)
+            print(json.dumps({
+                "EIGHT_WORKER_MESH": "PASS",
+                "WORKERS": 8,
+                "DIRECTED_MESSAGES": state.total_queued,
+                "ACKNOWLEDGED": state.total_acknowledged,
+                "BIDIRECTIONAL_PEERS_PER_WORKER": 7,
+            }, indent=2))
+        finally:
+            for agent in agents.values():
+                agent.close()
+            server.shutdown()
+            server.server_close()
+            server_thread.join(timeout=2)
 
 
 class FrameCodecUnitTest(unittest.TestCase):
