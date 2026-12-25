@@ -162,12 +162,12 @@ class MultidimensionalKnowledgeFabric:
                 specificity = sum(axis is not None for axis in record.pattern)
                 matches.append((specificity, record.payload))
         if not matches:
-            return "miss", None, 0
+            return "miss", None, len(candidates)
         best = max(item[0] for item in matches)
         payloads = [payload for score, payload in matches if score == best]
         if any(payload != payloads[0] for payload in payloads[1:]):
-            return "ambiguous", None, len(matches)
-        return "hit", payloads[0], len(matches)
+            return "ambiguous", None, len(candidates)
+        return "hit", payloads[0], len(candidates)
 
     def _component_value(self, coordinate: Coordinate, context: Context):
         key = (coordinate, context)
