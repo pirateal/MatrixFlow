@@ -219,6 +219,29 @@ jobs:
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "MFC_GATEWAY_DISCOVERY=PASS"
 
+      - name: Wait for tunnel DNS and public IPv4 health
+        env:
+          MFC_URL: ${{ steps.discover.outputs.url }}
+        run: |
+          set -euo pipefail
+          HEALTH=0
+          for attempt in $(seq 1 45); do
+            if curl --ipv4 --fail --silent --show-error --connect-timeout 2 --max-time 4 \
+              "$MFC_URL/health" -o /tmp/mfc-health.json \
+              2>/tmp/mfc-health.err \
+              && jq -e '.ok == true' /tmp/mfc-health.json >/dev/null; then
+              HEALTH=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$HEALTH" -ne 1 ]; then
+            echo "MFC_PUBLIC_IPV4_HEALTH=FAIL"
+            cat /tmp/mfc-health.err || true
+            exit 1
+          fi
+          echo "MFC_PUBLIC_IPV4_HEALTH=PASS"
+
       - name: Obtain Bob's short-lived OIDC identity
         id: identity
         run: |
@@ -351,6 +374,29 @@ jobs:
           fi
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "MFC_PEER_DISCOVERY=PASS"
+
+      - name: Wait for tunnel DNS and public IPv4 health
+        env:
+          MFC_URL: ${{ steps.discover.outputs.url }}
+        run: |
+          set -euo pipefail
+          HEALTH=0
+          for attempt in $(seq 1 45); do
+            if curl --ipv4 --fail --silent --show-error --connect-timeout 2 --max-time 4 \
+              "$MFC_URL/health" -o /tmp/mfc-health.json \
+              2>/tmp/mfc-health.err \
+              && jq -e '.ok == true' /tmp/mfc-health.json >/dev/null; then
+              HEALTH=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$HEALTH" -ne 1 ]; then
+            echo "MFC_PUBLIC_IPV4_HEALTH=FAIL"
+            cat /tmp/mfc-health.err || true
+            exit 1
+          fi
+          echo "MFC_PUBLIC_IPV4_HEALTH=PASS"
 
       - name: Obtain Alice's short-lived OIDC identity
         id: identity
