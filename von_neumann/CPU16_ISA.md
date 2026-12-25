@@ -46,6 +46,7 @@ R-type arithmetic encoding is `{opcode, rd, ra, rb, 3'b000}`. Direct memory and 
 | B | STORER | `MEM[R[ra][7:0]] ← R[rd]`. |
 | C | CALL | Push `PC+1` to the memory stack and branch to `target8`. |
 | D | RET | Pop a return PC from the memory stack and branch to it. |
+| E | Extended | `instruction[2:0]` selects SUB, SHL, SHR or CMP; other sub-opcodes are illegal. |
 | F | HALT | Enter the halted state. |
 
 The zero flag is updated by LDI, ADD/XOR/AND/OR and LOAD/LOADR. Stores, JMP, JZ, CALL and RET do not modify it. JZ tests the most recent zero-flag value.
@@ -89,6 +90,20 @@ A LOAD/STORE/LOADR/STORER/CALL/RET transaction occupies the single memory port, 
 
 `MEMORY_WAIT_CYCLES` is an optional deterministic ready/valid delay model used by RTL tests. It defaults to zero and is not a model of a characterized SRAM, DRAM or cache.
 
+
+### Extended arithmetic (opcode E)
+
+Opcode E uses the normal three-register fields plus the low three bits as a sub-opcode. The destination field is ignored by CMP. Shift counts use the low four bits of the second source register.
+
+| Encoding | Operation | Architectural effect |
+|---:|---|---|
+| E...000 | SUB | `R[rd] ← R[ra] - R[rb]` (16-bit modular result). |
+| E...001 | SHL | `R[rd] ← R[ra] << R[rb][3:0]` (logical left shift). |
+| E...010 | SHR | `R[rd] ← R[ra] >> R[rb][3:0]` (logical right shift). |
+| E...011 | CMP | Set Z when `R[ra] == R[rb]`; do not write a general register. |
+
+SUB, SHL and SHR update Z from their 16-bit result. CMP updates Z from equality. The current architectural condition state remains the single zero flag; carry, negative and signed-overflow flags are not yet implemented. Sub-opcodes 4–7 are illegal instructions: the CPU halts and latches `debug_fault`. The separate `debug_stack_fault` output remains reserved for stack-bound violations.
+
 ## Verification
 
 - Five production ALU layouts are compared against an independent result for directed cases and 50,000 deterministic randomized vectors.
@@ -123,7 +138,7 @@ Run [#304](https://github.com/pirateal/MatrixFlow/actions/runs/51598629993) pass
 
 ## Current scope
 
-This is a deliberately small 16-bit CPU ISA. It currently has no multiply/divide, shifts, compare instruction, interrupts, privilege modes, exceptions, stack-bound traps, byte enables or memory-mapped I/O specification.
+The ISA now includes SUB, logical shifts, equality compare and a defined illegal extended-opcode trap. Stack overflow/underflow are trapped using `STACK_TOP`/`STACK_BOTTOM`, exposed through `debug_stack_fault`. Remaining architectural extensions are multiply/divide, full NZCV condition codes, interrupts, privilege modes, a general exception model, byte enables and a memory-mapped I/O specification.
 
 ## Unified-memory self-modifying code — run #290
 
