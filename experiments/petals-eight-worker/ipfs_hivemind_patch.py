@@ -95,17 +95,26 @@ async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs
             discovery_p2p, 180, "MFC_IPFS_DISCOVERY"
         )
 
-        relay_addresses = []
+        # A relay may advertise TCP, QUIC, WebRTC and DNS variants for the
+        # same peer ID. Keep one simple IPv4/TCP endpoint per distinct relay;
+        # duplicate peer IDs with multiple transport variants caused p2pd
+        # startup failures in the first trusted-relay attempt.
+        relay_by_peer = {}
         for address in circuits:
             relay_address = address.split("/p2p-circuit", 1)[0]
-            if "/p2p/" in relay_address and relay_address not in relay_addresses:
-                relay_addresses.append(relay_address)
-        # Use a small redundant set; the operational daemon will reserve its
-        # own circuits rather than borrowing the discovery daemon's reservation.
-        relay_addresses = relay_addresses[:4]
+            if "/ip4/" not in relay_address or "/tcp/" not in relay_address:
+                continue
+            if "/p2p/" not in relay_address:
+                continue
+            relay_peer_id = relay_address.rsplit("/p2p/", 1)[-1]
+            relay_by_peer.setdefault(relay_peer_id, relay_address)
+        relay_addresses = list(relay_by_peer.values())[:3]
         if not relay_addresses:
-            raise RuntimeError("IPFS discovered circuits but no relay peer addresses")
+            raise RuntimeError(
+                "IPFS discovered circuits but no distinct IPv4/TCP relay peer addresses"
+            )
 
+        print("MFC_TRUSTED_RELAY_PEER_COUNT=" + str(len(relay_addresses)), flush=True)
         print("MFC_TRUSTED_RELAY_ADDRESSES=" + repr(relay_addresses), flush=True)
         await discovery_p2p.shutdown()
         discovery_p2p = None
