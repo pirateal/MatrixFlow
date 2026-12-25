@@ -2,30 +2,40 @@
 
 The complete 16-bit CPU was mapped with Yosys/ABC against the Nangate45 typical library. The design includes the 256x16 unified memory, memory arbiter, bus controller, execution unit, ALU layout 4, and each supported register-file layout.
 
-The sweep covers three register-file layouts and both fetch-fusion settings. Every configuration was synthesized twice; area and constrained delay matched exactly between repeats.
+The sweep covers four register-file layouts and both fetch-fusion settings. Every configuration was synthesized twice; area and constrained delay matched exactly between repeats.
 
 | Register-file layout | Fused fetch | Cell area | ABC delay (ps) |
 |---:|:---:|---:|---:|
-| 0 | off | 35308.042 | 996.19 |
-| 0 | on | 35503.020 | 997.33 |
-| 1 | off | 35158.816 | 1124.23 |
-| 1 | on | 35206.696 | 1151.35 |
-| 2 | off | 35031.136 | 1050.44 |
-| 2 | on | 35161.210 | 1086.98 |
+| 0 — conventional word array | off | 35308.042 | 996.19 |
+| 0 — conventional word array | on | 35503.020 | 997.33 |
+| 1 — bit-plane variable-index mux | off | 35148.176 | 1149.05 |
+| 1 — bit-plane variable-index mux | on | 35196.588 | 1298.99 |
+| 2 — bit-plane one-hot masked OR | off | **35031.136** | 1050.44 |
+| 2 — bit-plane one-hot masked OR | on | 35161.210 | 1086.98 |
+| 3 — word-major one-hot masked OR | off | 35087.262 | 1062.77 |
+| 3 — word-major one-hot masked OR | on | 35137.536 | **993.13** |
 
 ## Pareto result
 
 Two points are non-dominated in this sweep:
 
-- **Lowest delay:** register-file layout 0, fused fetch off — area 35308.042, delay 996.19 ps.
+- **Lowest delay:** register-file layout 3, fused fetch on — area 35137.536, delay 993.13 ps.
 - **Lowest area:** register-file layout 2, fused fetch off — area 35031.136, delay 1050.44 ps.
 
-Layout 1 is dominated by layout 2 in this particular complete-CPU mapping: layout 2 is both smaller and faster. Fused fetch increases area in all three register-file configurations and does not improve the mapped delay in this workload.
+Layout 3 with fused fetch is both smaller and faster than the previous layout-0 baseline (35308.042 area, 996.19 ps). Layout 2 without fusion remains the smallest configuration. The result shows that register-file organization and fetch policy interact: the best measured combination is not simply the best isolated register-file layout or the best isolated controller layout.
 
-This does not invalidate the fused-fetch cycle-level performance benefit demonstrated by the functional workload tests. The Nangate45 delay estimate is a synthesis/mapping metric for this specific integrated design, not a complete execution-time benchmark or placed-and-routed timing result. Keep fusion selectable and evaluate it against the target workload and memory latency.
+## Layout 3 structure
+
+Layout 3 keeps conventional word-major storage but replaces variable-index read selection with one-hot decoded read masks and masked-OR reduction. The same decoded address is shared across the 16 data bits. Writes use a decoded word select. R0 remains hardwired to zero.
+
+This is an alternative MatrixFlow-oriented organization to the bit-plane layouts: it explores whether a shared decode across the word width can preserve compact storage while avoiding a deep variable-index read mux.
+
+## Interpretation and limits
+
+The full-CPU result is specific to ALU layout 4 and this Nangate45 mapping flow. Delay is a constrained ABC synthesis/mapping estimate, not placed-and-routed STA. The fused-fetch cycle-level behavior must still be evaluated against workload instruction mix and memory wait states. Keep the configuration selectable rather than treating the mapping estimate as a universal performance guarantee.
 
 ## Reproduction
 
-The workflow runs the six configurations twice and rejects any non-identical repeat. It then parses the separate area and constrained-timing logs, writes CSV and Markdown Pareto reports, and uploads the `full-cpu-mapping-report` artifact.
+The workflow maps all eight configurations twice, rejects any non-identical repeat, parses separate area and constrained-timing logs, writes CSV and Markdown Pareto reports, and uploads the `full-cpu-mapping-report` artifact.
 
-Validated by [GitHub Actions run #407](https://github.com/pirateal/MatrixFlow/actions/runs/51704644444).
+The eight-configuration mapping sweep passed in [GitHub Actions run #414](https://github.com/pirateal/MatrixFlow/actions/runs/51705369389). The integrated layout-3 plus fused-fetch CPU differential test is added separately and is pending its own CI run.
