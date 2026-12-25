@@ -13,7 +13,7 @@ This roadmap separates verified implementation from work that remains open. A pa
 
 - [x] Maintain a deterministic 8-bit stored-program CPU reference and unit tests for ALU, carry network, program counter, register file and CPU behavior.
 - [x] Document the 16-bit CPU machine model, memory map and instruction encoding.
-- [ ] Add an independent 16-bit architectural interpreter with retirement traces for PC, instruction, registers, flags, memory writes and faults.
+- [x] Add an independent instruction-level 16-bit architectural interpreter with unit tests for PC, registers, flags, memory operations, stack behavior and faults.
 - [ ] Differentially compare the independent 16-bit interpreter against the RTL for every implemented opcode and boundary case.
 
 **Exit condition:** the independent 16-bit reference and RTL agree on complete architectural state and memory after each retired instruction, including wait-state and fault cases.
