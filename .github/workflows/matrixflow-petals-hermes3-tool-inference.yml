@@ -1,0 +1,260 @@
+name: MatrixFlow Petals Hermes 3 tool-calling distributed inference
+
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-petals-hermes3-tool-inference.yml
+      - experiments/petals-eight-worker/run_client_hermes3_tool.py
+      - experiments/petals-eight-worker/run_server_ipfs.py
+      - experiments/petals-eight-worker/ipfs_hivemind_patch.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-petals-hermes3-${{ github.run_id }}
+  cancel-in-progress: false
+
+env:
+  MODEL_NAME: NousResearch/Hermes-3-Llama-3.2-3B
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+  MF_DHT_PREFIX: matrixflow-hermes3-${{ github.run_id }}
+  MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY,/ip4/169.58.130.16/tcp/4001/p2p/12D3KooWGZjwcCwixACHtQJGs6bWbNJvy2TMKRu1p1xGk3yCgY9q"
+
+jobs:
+  preflight:
+    name: Validate Hermes 3 Llama adapter, tool template and relay patch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install current Petals CPU runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools==79.0.1" wheel grpcio-tools
+          python -c "import pkg_resources; print('PKG_RESOURCES=AVAILABLE')"
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo "numpy==1.26.4" > /tmp/matrixflow-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt \
+            "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Validate Hermes model configuration, tokenizer and tool prompt
+        run: |
+          set -euo pipefail
+          python -u - <<'PY'
+          import json
+          import torch
+          import petals
+          import transformers
+          from transformers import AutoTokenizer
+          from petals.utils import AutoDistributedConfig
+          from petals.models.llama.model import DistributedLlamaForCausalLM
+          from petals.models.mixtral.model import DistributedMixtralForCausalLM
+
+          torch.set_num_threads(1)
+          model_name = "NousResearch/Hermes-3-Llama-3.2-3B"
+          config = AutoDistributedConfig.from_pretrained(model_name)
+          tokenizer = AutoTokenizer.from_pretrained(model_name)
+          print("PETALS_VERSION=" + str(petals.__version__))
+          print("TRANSFORMERS_VERSION=" + str(transformers.__version__))
+          print("MODEL_TYPE=" + str(config.model_type))
+          print("ARCHITECTURES=" + str(getattr(config, "architectures", None)))
+          print("DHT_PREFIX=" + str(config.dht_prefix))
+          print("MODEL_BLOCKS=" + str(config.num_hidden_layers))
+          print("HIDDEN_SIZE=" + str(config.hidden_size))
+          print("CHAT_TEMPLATE_AVAILABLE=" + str(bool(tokenizer.chat_template)))
+          assert config.model_type == "llama"
+          assert int(config.num_hidden_layers) == 28
+          assert tokenizer.chat_template
+          assert DistributedLlamaForCausalLM is not None
+          assert DistributedMixtralForCausalLM is not None
+
+          tool_spec = {
+              "type": "function",
+              "function": {
+                  "name": "get_cluster_status",
+                  "description": "Return the current status of a distributed compute cluster.",
+                  "parameters": {
+                      "type": "object",
+                      "properties": {"cluster": {"type": "string"}},
+                      "required": ["cluster"],
+                  },
+              },
+          }
+          system = (
+              "You are a function calling AI model. Tools are listed in <tools></tools> tags: "
+              "<tools> " + json.dumps(tool_spec) + " </tools> "
+              "Return function calls as JSON with name and arguments inside <tool_call></tool_call> tags."
+          )
+          messages = [
+              {"role": "system", "content": system},
+              {"role": "user", "content": "Check the MatrixFlow cluster status for cluster alpha."},
+          ]
+          prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+          assert "<tools>" in prompt and "get_cluster_status" in prompt and "<tool_call>" in prompt
+          print("HERMES_TOOL_CALL_TEMPLATE=PASS")
+          print("PETALS_MIXTRAL_ADAPTER=AVAILABLE")
+          print("HERMES3_PETALS_PREFLIGHT=PASS")
+          PY
+      - name: Verify MatrixFlow relay adapter imports against current Petals
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            experiments/petals-eight-worker/ipfs_hivemind_patch.py \
+            experiments/petals-eight-worker/run_server_ipfs.py \
+            experiments/petals-eight-worker/run_client_hermes3_tool.py
+          PYTHONPATH=experiments/petals-eight-worker python -u - <<'PY'
+          from ipfs_hivemind_patch import MatrixFlowIPFSDHT
+          from petals.server import server as petals_server
+          print("MATRIXFLOW_RELAY_DHT_IMPORT=PASS")
+          print("PETALS_SERVER_IMPORT=PASS")
+          print("PATCHED_DHT_CLASS=" + MatrixFlowIPFSDHT.__name__)
+          PY
+
+  petals-workers:
+    name: Hermes 3 CPU worker (${{ matrix.worker.name }})
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 21
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        worker:
+          - { name: hermes-worker-0, blocks: "0:4" }
+          - { name: hermes-worker-1, blocks: "4:8" }
+          - { name: hermes-worker-2, blocks: "8:12" }
+          - { name: hermes-worker-3, blocks: "12:16" }
+          - { name: hermes-worker-4, blocks: "16:20" }
+          - { name: hermes-worker-5, blocks: "20:24" }
+          - { name: hermes-worker-6, blocks: "24:28" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install current Petals CPU worker runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools==79.0.1" wheel grpcio-tools
+          python -c "import pkg_resources"
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo "numpy==1.26.4" > /tmp/matrixflow-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt \
+            "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import petals, torch, transformers, hivemind
+          torch.set_num_threads(1)
+          print("PETALS_VERSION=" + petals.__version__)
+          print("TRANSFORMERS_VERSION=" + transformers.__version__)
+          print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "installed"))
+          PY
+      - name: Report runner capacity and model shard
+        run: |
+          echo "WORKER=${{ matrix.worker.name }}"
+          echo "MODEL=$MODEL_NAME"
+          echo "DHT_PREFIX=$MF_DHT_PREFIX"
+          echo "BLOCK_RANGE=${{ matrix.worker.blocks }}"
+          echo "CPU_THREADS=$(nproc)"
+          free -h
+          df -h .
+      - name: Load and announce assigned Hermes 3 transformer blocks
+        timeout-minutes: 19
+        run: |
+          set +e
+          timeout --foreground --signal=TERM --kill-after=12s 1080s \
+            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+              --initial_peers "$BOOTSTRAP_PEER" \
+              --dht_prefix "$MF_DHT_PREFIX" \
+              --public_name "${{ matrix.worker.name }}" \
+              --daemon_startup_timeout 240 \
+              --throughput 1.0 \
+              --device cpu \
+              --torch_dtype float32 \
+              --block_indices "${{ matrix.worker.blocks }}" \
+              --num_handlers 1 \
+              --sender_threads 1 \
+              --max_batch_size 1 \
+              --inference_max_length 256 \
+              --max_disk_space 8GB \
+              --update_period 15 \
+              --expiration 180 \
+              --balance_quality 0 2>&1 | tee petals-hermes-worker.log
+          server_status=${PIPESTATUS[0]}
+          set -e
+          echo "SERVER_EXIT=$server_status"
+          if [ "$server_status" -ne 124 ] && [ "$server_status" -ne 137 ]; then
+            echo "HERMES_SERVER_EXITED_UNEXPECTEDLY"
+            exit 1
+          fi
+          grep -Ei "MFC_|relay|Running a server|Announced that blocks range|Loaded .* block|accessible via relays" petals-hermes-worker.log || true
+          if ! grep -Eqi "Announced that blocks range|Loaded .* block" petals-hermes-worker.log; then
+            echo "HERMES_ASSIGNED_BLOCKS_NOT_CONFIRMED"
+            exit 1
+          fi
+          echo "HERMES_WORKER_BLOCK_LOAD=PASS"
+      - name: Upload Hermes worker log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-hermes3-${{ matrix.worker.name }}-log
+          path: petals-hermes-worker.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  distributed-generation:
+    name: Generate and parse a Hermes 3 tool call through seven Petals workers
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MF_EXPECTED_BLOCKS: "28"
+      MF_EXPECTED_WORKERS: "7"
+      MF_ROUTE_TIMEOUT: "600"
+      MFC_REQUIRE_RELAY_CIRCUIT: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install current Petals CPU client runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools==79.0.1" wheel grpcio-tools
+          python -c "import pkg_resources"
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo "numpy==1.26.4" > /tmp/matrixflow-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt \
+            "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Verify all 28 remote blocks and run Hermes tool-call inference
+        timeout-minutes: 17
+        run: |
+          set -euo pipefail
+          python -u experiments/petals-eight-worker/run_client_hermes3_tool.py 2>&1 | tee petals-hermes-client.log
+      - name: Upload Hermes tool-call metrics and client log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-hermes3-seven-worker-tool-call
+          path: |
+            petals_hermes3_tool_metrics.json
+            petals-hermes-client.log
+          if-no-files-found: ignore
+          retention-days: 30
