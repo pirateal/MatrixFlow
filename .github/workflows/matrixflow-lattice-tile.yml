@@ -1,0 +1,58 @@
+name: MatrixFlow lattice tile RTL validation
+
+on:
+  push:
+    branches:
+      - mf-multidim-fabric-rtl-v1
+    paths:
+      - "von_neumann/rtl/matrixflow_lattice_tile_4b.v"
+      - "von_neumann/rtl/tb_matrixflow_lattice_tile_4b.v"
+      - "experiments/von_neumann/matrixflow_lattice_tile_reference.py"
+      - "experiments/von_neumann/test_matrixflow_lattice_tile_reference.py"
+      - "experiments/von_neumann/verify_matrixflow_lattice_tile.py"
+      - ".github/workflows/matrixflow-lattice-tile.yml"
+  pull_request:
+    branches:
+      - mf-von-neumann-architecture
+    paths:
+      - "von_neumann/rtl/matrixflow_lattice_tile_4b.v"
+      - "von_neumann/rtl/tb_matrixflow_lattice_tile_4b.v"
+      - "experiments/von_neumann/**"
+      - ".github/workflows/matrixflow-lattice-tile.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-lattice-tile
+  cancel-in-progress: true
+
+jobs:
+  rtl-and-reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install RTL tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog yosys
+
+      - name: Run independent Python model tests
+        run: |
+          python -m unittest discover -s experiments/von_neumann -p "test_matrixflow_lattice_tile_reference.py" -v
+
+      - name: Compare 80 RTL injection cases against Python reference
+        run: |
+          python experiments/von_neumann/verify_matrixflow_lattice_tile.py
+
+      - name: Synthesize and structurally check the tile
+        run: |
+          yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_lattice_tile_4b.v; hierarchy -check -top matrixflow_lattice_tile_4b; proc; opt; check; synth -top matrixflow_lattice_tile_4b; check; stat"
