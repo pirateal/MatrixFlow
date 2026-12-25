@@ -8,8 +8,8 @@ module tb_von_neumann_cpu16_register_file;
     reg [15:0] write_data = 16'h0000;
     reg [2:0] read_address_a = 3'd0;
     reg [2:0] read_address_b = 3'd0;
-    wire [15:0] word_a, word_b, plane_a, plane_b, onehot_a, onehot_b;
-    wire [127:0] debug_word, debug_plane, debug_onehot;
+    wire [15:0] word_a, word_b, plane_a, plane_b, onehot_a, onehot_b, wordhot_a, wordhot_b;
+    wire [127:0] debug_word, debug_plane, debug_onehot, debug_wordhot;
     integer seed = 32'h16F04A21;
     integer i, j;
     reg [15:0] pattern;
@@ -38,6 +38,14 @@ module tb_von_neumann_cpu16_register_file;
         .debug_registers(debug_onehot)
     );
 
+    von_neumann_cpu16_register_file #(.LAYOUT(3)) word_major_onehot (
+        .clk(clk), .reset(reset), .write_enable(write_enable),
+        .write_address(write_address), .write_data(write_data),
+        .read_address_a(read_address_a), .read_address_b(read_address_b),
+        .read_data_a(wordhot_a), .read_data_b(wordhot_b),
+        .debug_registers(debug_wordhot)
+    );
+
     task compare_all_reads;
         integer a, b;
         begin
@@ -48,7 +56,9 @@ module tb_von_neumann_cpu16_register_file;
                     #1;
                     if (word_a !== plane_a || word_b !== plane_b ||
                         word_a !== onehot_a || word_b !== onehot_b ||
-                        debug_word !== debug_plane || debug_word !== debug_onehot)
+                        word_a !== wordhot_a || word_b !== wordhot_b ||
+                        debug_word !== debug_plane || debug_word !== debug_onehot ||
+                        debug_word !== debug_wordhot)
                         $fatal(1, "register-file mismatch at read addresses %0d/%0d: word=%h/%h plane=%h/%h onehot=%h/%h",
                             a, b, word_a, word_b, plane_a, plane_b, onehot_a, onehot_b);
                 end
@@ -95,7 +105,7 @@ module tb_von_neumann_cpu16_register_file;
             write_register(random_value[2:0], random_value[31:16]);
         end
 
-        $display("PASS: conventional, mux bit-plane and one-hot bit-plane 8x16 register files equivalent; directed patterns and 3000 randomized writes verified");
+        $display("PASS: conventional, mux bit-plane, one-hot bit-plane and word-major one-hot 8x16 register files equivalent; directed patterns and 3000 randomized writes verified");
         $finish;
     end
 endmodule
