@@ -51,8 +51,8 @@ static uint64_t checksum_ptr57(const P4* values,size_t count) {
 }
 
 // STAGE_D_PAIR=false uses the ordinary indexed neighbour reads.
-// STAGE_D_PAIR=true copies the eight neighbour P4 records into tile-local storage once,
-// then consumes their four planes from those staged values.
+// STAGE_D_PAIR=true copies the two contiguous d-axis neighbour P4 records (64 bytes)
+// into tile-local storage once, then consumes their four planes.
 template<bool STAGE_D_PAIR>
 static P4* run_pointer57(const P4* src,const P4* input,
                          P4* buffer0,P4* buffer1,
@@ -233,12 +233,12 @@ static bool run_case57(int side,int iterations,int repeats) {
 
     const double std_direct_ms=median57(sd);
     const double aligned_direct_ms=median57(ad);
-    const double std_staged_ms=median57(ss);
+    const double std_d_pair_ms=median57(ss);
     const double aligned_d_pair_ms=median57(as);
     const double aligned_gain=std_direct_ms/aligned_direct_ms;
-    const double staged_gain=std_direct_ms/std_staged_ms;
+    const double d_pair_gain=std_direct_ms/std_d_pair_ms;
     const double combined_gain=std_direct_ms/aligned_d_pair_ms;
-    const double interaction=(aligned_direct_ms*std_staged_ms)/
+    const double interaction=(aligned_direct_ms*std_d_pair_ms)/
                              (std_direct_ms*aligned_d_pair_ms);
 
     std::cout<<std::fixed<<std::setprecision(6)
@@ -259,10 +259,10 @@ static bool run_case57(int side,int iterations,int repeats) {
       <<",\"hardware_concurrency\":"<<std::thread::hardware_concurrency()
       <<",\"standard_direct_ms\":"<<std_direct_ms
       <<",\"aligned_direct_ms\":"<<aligned_direct_ms
-      <<",\"standard_d_pair_ms\":"<<std_staged_ms
+      <<",\"standard_d_pair_ms\":"<<std_d_pair_ms
       <<",\"aligned_d_pair_ms\":"<<aligned_d_pair_ms
       <<",\"aligned_gain_vs_standard\":"<<aligned_gain
-      <<",\"d_pair_gain_vs_standard\":"<<staged_gain
+      <<",\"d_pair_gain_vs_standard\":"<<d_pair_gain
       <<",\"aligned_d_pair_gain_vs_standard\":"<<combined_gain
       <<",\"alignment_d_pair_interaction\":"<<interaction
       <<",\"exact_match\":true"
