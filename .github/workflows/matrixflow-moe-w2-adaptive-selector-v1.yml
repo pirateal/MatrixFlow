@@ -1,0 +1,156 @@
+name: MatrixFlow TinyMoE adaptive w2 selector validation
+
+on:
+  push:
+    branches:
+      - mf-npu-w2-adaptive-selector-v1
+    paths:
+      - "experiments/moe_expert_v1/**"
+      - ".github/workflows/matrixflow-moe-w2-adaptive-selector-v1.yml"
+  workflow_dispatch:
+    inputs:
+      run_real_checkpoint:
+        description: Run 64-prompt, four-layer TinyMoE selection on CPU
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-w2-adaptive-selector-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU selector dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy safetensors
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Compile selector and supporting analysis modules
+        run: |
+          python -m py_compile experiments/moe_expert_v1/select_w2_adaptive_representation.py
+          python -m py_compile experiments/moe_expert_v1/capture_tinymoe_router_trace.py
+      - name: Run adaptive selector tests
+        working-directory: experiments/moe_expert_v1
+        run: python -m unittest -v test_adaptive_w2_selector
+
+  real-checkpoint-selector:
+    needs: unit-tests
+    if: (github.event_name == 'push' && contains(github.event.head_commit.message, '[real-checkpoint]')) || (github.event_name == 'workflow_dispatch' && inputs.run_real_checkpoint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install TinyMoE CPU inference and selector dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy safetensors huggingface_hub transformers==4.55.0
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Download public TinyMoE checkpoint
+        run: |
+          mkdir -p "$RUNNER_TEMP/tinymoe-checkpoint"
+          python - <<'PY'
+          import os
+          from huggingface_hub import hf_hub_download
+          model_dir = os.path.join(os.environ["RUNNER_TEMP"], "tinymoe-checkpoint")
+          os.makedirs(model_dir, exist_ok=True)
+          for filename in (
+              "model.safetensors", "config.json", "tokenizer.json",
+              "tokenizer_config.json", "special_tokens_map.json",
+          ):
+              hf_hub_download(
+                  repo_id="FlameF0X/TinyMoE-100m-2x8-retrained",
+                  filename=filename,
+                  local_dir=model_dir,
+              )
+          print(f"Checkpoint ready: {model_dir}")
+          PY
+          test -s "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors"
+      - name: Capture four layers over 64 prompts on CPU
+        run: |
+          python experiments/moe_expert_v1/capture_tinymoe_router_trace.py \
+            --model-dir "$RUNNER_TEMP/tinymoe-checkpoint" \
+            --layers 0 3 6 9 --prompts 64 --max-length 96 --batch-size 2 --threads 2 \
+            --output adaptive_w2_trace.npz
+      - name: Select w2 representation per layer using validation only
+        run: |
+          set -euo pipefail
+          for layer in 0 3 6 9; do
+            python experiments/moe_expert_v1/select_w2_adaptive_representation.py \
+              --checkpoint "$RUNNER_TEMP/tinymoe-checkpoint/model.safetensors" \
+              --trace "adaptive_w2_trace_layer${layer}.npz" \
+              --layer "${layer}" --max-experts 8 \
+              --base-ranks 2 4 6 7 --residual-ranks 8 16 32 64 \
+              --calibration-min 0 --calibration-max 32 \
+              --validation-min 32 --validation-max 48 \
+              --test-min 48 --test-max 64 \
+              --min-expert-assignments 4 --max-validation-error 0.05 \
+              --threads 2 --repeats 5 \
+              --output "adaptive_w2_selector_layer${layer}.json"
+          done
+      - name: Validate selector decisions and final-test reports
+        run: |
+          python - <<'PY'
+          import json
+          import math
+          from pathlib import Path
+          for layer in (0, 3, 6, 9):
+              path = Path(f"adaptive_w2_selector_layer{layer}.json")
+              report = json.loads(path.read_text())
+              assert report["layer"] == layer
+              assert report["selection_used_final_test"] is False
+              assert report["release_recommendation_uses_final_test_gate"] is True
+              assert "excludes metadata" in report["storage_accounting"]
+              assert report["release_recommendation"] in (
+                  "factorized_plus_activation_residual", "dense_fp16_fallback"
+              )
+              assert report["selected_mode"] in (
+                  "factorized_plus_activation_residual", "dense_fp16_fallback"
+              )
+              assert math.isfinite(report["final_test_output_relative_error"])
+              assert report["final_test_output_relative_error"] >= 0
+              assert report["selected_storage_bytes"] > 0
+              assert report["dense_fp16_storage_bytes"] > 0
+              if report["selected_mode"] == "dense_fp16_fallback":
+                  assert report["final_test_output_relative_error"] == 0.0
+                  assert report["selected_storage_bytes"] == report["dense_fp16_storage_bytes"]
+              else:
+                  candidate = report["selected_candidate"]
+                  assert candidate["validation_output_relative_error"] <= report["maximum_validation_error"]
+                  assert candidate["total_storage_bytes_fp16"] < report["dense_fp16_storage_bytes"]
+              print(json.dumps({
+                  "layer": layer,
+                  "selected_mode": report["selected_mode"],
+                  "release_recommendation": report["release_recommendation"],
+                  "validation_error_budget": report["maximum_validation_error"],
+                  "final_test_error": report["final_test_output_relative_error"],
+                  "final_test_coverage_complete": report["final_test_coverage"]["complete"],
+                  "selected_storage_ratio": report["selected_storage_ratio_vs_dense_fp16"],
+                  "dense_ms": report["dense_grouped_final_test_median_ms"],
+                  "selected_ms": report["selected_final_test_median_ms"],
+                  "rejection_reasons": report["rejection_reasons"],
+              }, indent=2))
+          PY
+      - name: Upload adaptive selector traces and decisions
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-tinymoe-adaptive-w2-selector
+          path: |
+            adaptive_w2_trace_layer*.npz
+            adaptive_w2_trace_layer*.json
+            adaptive_w2_selector_layer*.json
+          if-no-files-found: error
+          retention-days: 30
