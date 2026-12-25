@@ -1,22 +1,50 @@
 #!/usr/bin/env python3
-"""Bridge Petals' Hivemind DHT bootstrap to IPFS-bootstrapped libp2p.
+"""Bridge Petals DHT to public relay nodes without changing Petals DHT membership.
 
-IPFS bootstraps the transport and AutoRelay. Petals initial_peers remain the
-Hivemind DHT bootstrap. We explicitly connect the transport to those peers
-before Hivemind issues DHT PING RPCs, and log each stage for diagnosis.
+Two-phase transport bootstrap:
+1. Join public IPFS/libp2p briefly and discover real AutoRelay circuit addresses.
+2. Extract the relay peer multiaddresses, then start the operational Hivemind
+   transport using Petals' normal initial_peers plus those relays as
+   trusted_relays. Petals DHT bootstrap therefore remains on the original
+   Petals swarm, while AutoRelay uses known public relay nodes.
+
+The adapter is installed inside Hivemind's own DHT child process.
 """
 from __future__ import annotations
 
 import asyncio
-import socket
 
 from hivemind import DHT as _HivemindDHT, P2P
 from hivemind.dht.node import DHTNode
-from hivemind.p2p.p2p_daemon_bindings.datastructures import PeerID
 from multiaddr import Multiaddr
 
 
 _ORIGINAL_DHTNODE_CREATE = DHTNode.create.__func__
+
+
+async def _wait_for_circuits(p2p, timeout_seconds: int, label: str):
+    deadline = asyncio.get_running_loop().time() + timeout_seconds
+    last_visible = []
+    last_peers = []
+    while asyncio.get_running_loop().time() < deadline:
+        last_visible = [
+            str(addr) for addr in await p2p.get_visible_maddrs(latest=True)
+        ]
+        last_peers = await p2p.list_peers()
+        circuits = [
+            addr for addr in last_visible if "/p2p-circuit/" in addr
+        ]
+        print(
+            f"{label}_RELAY_CHECK peers={len(last_peers)} circuits={len(circuits)}",
+            flush=True,
+        )
+        if circuits:
+            return last_visible, circuits, last_peers
+        await asyncio.sleep(3)
+    raise TimeoutError(
+        f"{label}: no /p2p-circuit address within {timeout_seconds}s; "
+        f"visible={last_visible!r} peers={[str(p.peer_id) for p in last_peers]!r}"
+    )
 
 
 async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs):
@@ -26,11 +54,11 @@ async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs
             cls, p2p=p2p, initial_peers=initial_peers, **kwargs
         )
 
-    print("MFC_IPFS_DHTNODE_PATCH_ENTERED=1", flush=True)
+    print("MFC_DHT_CHILD_PATCH_INSTALLED=PASS", flush=True)
     print("MFC_PETALS_INITIAL_PEERS=" + repr(list(initial_peers)), flush=True)
 
+    # Consume parameters that belong to P2P.create rather than DHTNode.create.
     p2p_options = {
-        "use_ipfs": kwargs.pop("use_ipfs"),
         "use_relay": kwargs.pop("use_relay", True),
         "use_auto_relay": kwargs.pop("use_auto_relay", True),
         "host_maddrs": kwargs.pop("host_maddrs", ["/ip4/0.0.0.0/tcp/0"]),
@@ -45,81 +73,68 @@ async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs
         "idle_timeout": kwargs.pop("idle_timeout", 180),
         "conn_manager": kwargs.pop("conn_manager", True),
         "tls": kwargs.pop("tls", True),
-        "trusted_relays": kwargs.pop("trusted_relays", None),
     }
+    kwargs.pop("use_ipfs", None)
+    discovery_p2p = None
+    operational_p2p = None
 
-    p2p = await P2P.create(**p2p_options)
     try:
-        print("MFC_IPFS_P2P_ID=" + str(p2p.peer_id), flush=True)
+        # Phase 1: IPFS is used only to discover public relay infrastructure.
+        discovery_p2p = await P2P.create(
+            use_ipfs=True,
+            use_relay=True,
+            use_auto_relay=True,
+            host_maddrs=p2p_options["host_maddrs"],
+            startup_timeout=p2p_options["startup_timeout"],
+            force_reachability="private",
+            dht_mode="client",
+            idle_timeout=p2p_options["idle_timeout"],
+        )
+        print("MFC_RELAY_DISCOVERY_PEER_ID=" + str(discovery_p2p.peer_id), flush=True)
+        visible, circuits, _peers = await _wait_for_circuits(
+            discovery_p2p, 180, "MFC_IPFS_DISCOVERY"
+        )
 
-        # P2P.create starts the daemon before AutoRelay has necessarily found
-        # a relay. Wait for the libp2p bootstrap and a public circuit address
-        # before attempting any application peer dials.
-        relay_deadline = asyncio.get_running_loop().time() + 180
-        visible = []
-        circuits = []
-        connected_peers = []
-        while asyncio.get_running_loop().time() < relay_deadline:
-            visible = [
-                str(addr) for addr in await p2p.get_visible_maddrs(latest=True)
-            ]
-            circuits = [
-                addr for addr in visible if "/p2p-circuit/" in addr
-            ]
-            connected_peers = await p2p.list_peers()
-            print(
-                f"MFC_IPFS_READY_CHECK peers={len(connected_peers)} "
-                f"circuits={len(circuits)}",
-                flush=True,
-            )
-            if connected_peers and circuits:
-                break
-            await asyncio.sleep(3)
+        relay_addresses = []
+        for address in circuits:
+            relay_address = address.split("/p2p-circuit", 1)[0]
+            if "/p2p/" in relay_address and relay_address not in relay_addresses:
+                relay_addresses.append(relay_address)
+        # Use a small redundant set; the operational daemon will reserve its
+        # own circuits rather than borrowing the discovery daemon's reservation.
+        relay_addresses = relay_addresses[:4]
+        if not relay_addresses:
+            raise RuntimeError("IPFS discovered circuits but no relay peer addresses")
 
-        peer_ids_before = [str(peer.peer_id) for peer in connected_peers]
-        print("MFC_IPFS_VISIBLE_MADDRS=" + repr(visible), flush=True)
-        print("MFC_IPFS_CONNECTED_PEERS=" + repr(peer_ids_before), flush=True)
-        print("MFC_IPFS_RELAY_CIRCUIT_COUNT=" + str(len(circuits)), flush=True)
-        if not circuits:
-            raise TimeoutError(
-                "IPFS AutoRelay did not publish a /p2p-circuit address within 180 seconds"
-            )
+        print("MFC_TRUSTED_RELAY_ADDRESSES=" + repr(relay_addresses), flush=True)
+        await discovery_p2p.shutdown()
+        discovery_p2p = None
 
-        for address in initial_peers:
-            multiaddr = Multiaddr(address)
-            peer_id = PeerID.from_base58(multiaddr["p2p"])
-            port = int(multiaddr["tcp"])
-            dns_host = multiaddr["dns"] or multiaddr["dns4"] or multiaddr["dns6"]
-            resolved = socket.getaddrinfo(
-                dns_host, port, family=socket.AF_INET, type=socket.SOCK_STREAM
-            )
-            dial_addrs = []
-            for _family, _socktype, _proto, _canonname, sockaddr in resolved:
-                candidate = Multiaddr(
-                    f"/ip4/{sockaddr[0]}/tcp/{port}/p2p/{peer_id.to_base58()}"
-                )
-                if candidate not in dial_addrs:
-                    dial_addrs.append(candidate)
-            if not dial_addrs:
-                raise RuntimeError(f"No IPv4 addresses resolved for Petals bootstrap {dns_host}")
-            print(
-                f"MFC_PETALS_BOOTSTRAP_DIAL_START peer={peer_id} "
-                f"dns={dns_host} addrs={[str(addr) for addr in dial_addrs]}",
-                flush=True,
-            )
-            await p2p._client.connect(peer_id, dial_addrs)
-            peers = await p2p.list_peers()
-            peer_ids = [str(peer.peer_id) for peer in peers]
-            print("MFC_P2P_CONNECTED_PEERS=" + repr(peer_ids), flush=True)
-            if not any(peer.peer_id == peer_id for peer in peers):
-                raise RuntimeError(
-                    f"Explicit libp2p dial returned but peer {peer_id} is absent from list_peers"
-                )
-            print("MFC_PETALS_BOOTSTRAP_DIAL=PASS", flush=True)
+        # Phase 2: preserve the original Petals bootstrap swarm and trust
+        # explicitly discovered public relay nodes for NAT traversal.
+        operational_p2p = await P2P.create(
+            initial_peers=initial_peers,
+            trusted_relays=[Multiaddr(addr) for addr in relay_addresses],
+            **p2p_options,
+        )
+        print("MFC_PETALS_TRANSPORT_PEER_ID=" + str(operational_p2p.peer_id), flush=True)
+        print(
+            "MFC_PETALS_TRANSPORT_PEERS="
+            + repr([str(peer.peer_id) for peer in await operational_p2p.list_peers()]),
+            flush=True,
+        )
 
+        visible, circuits, peers = await _wait_for_circuits(
+            operational_p2p, 120, "MFC_PETALS_TRANSPORT"
+        )
+        print("MFC_PETALS_TRANSPORT_MADDRS=" + repr(visible), flush=True)
+        print("MFC_PETALS_TRANSPORT_CIRCUITS=" + str(len(circuits)), flush=True)
+
+        # Now Hivemind uses the same operational P2P object and its original
+        # Petals initial_peers to perform the normal DHT PING bootstrap.
         node = await _ORIGINAL_DHTNODE_CREATE(
             cls,
-            p2p=p2p,
+            p2p=operational_p2p,
             initial_peers=initial_peers,
             **kwargs,
         )
@@ -128,22 +143,30 @@ async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs
         return node
     except Exception as exc:
         print(f"MFC_IPFS_DHTNODE_SETUP_ERROR={type(exc).__name__}: {exc}", flush=True)
-        try:
-            await p2p.shutdown()
-        except Exception as shutdown_exc:
-            print(
-                f"MFC_IPFS_P2P_SHUTDOWN_ERROR={type(shutdown_exc).__name__}: {shutdown_exc}",
-                flush=True,
-            )
+        if discovery_p2p is not None:
+            try:
+                await discovery_p2p.shutdown()
+            except Exception as shutdown_exc:
+                print(
+                    f"MFC_DISCOVERY_SHUTDOWN_ERROR={type(shutdown_exc).__name__}: {shutdown_exc}",
+                    flush=True,
+                )
+        if operational_p2p is not None:
+            try:
+                await operational_p2p.shutdown()
+            except Exception as shutdown_exc:
+                print(
+                    f"MFC_OPERATIONAL_SHUTDOWN_ERROR={type(shutdown_exc).__name__}: {shutdown_exc}",
+                    flush=True,
+                )
         raise
 
 
 class MatrixFlowIPFSDHT(_HivemindDHT):
-    """Original Hivemind DHT with IPFS bootstrap and explicit Petals peer dials."""
+    """Original Hivemind DHT with MatrixFlow-discovered trusted relay peers."""
 
     def run(self):
-        # Hivemind runs its DHT in a dedicated multiprocessing child. Install
-        # the adapter here so it is active regardless of fork/spawn semantics.
+        # Install the adapter inside the multiprocessing child.
         DHTNode.create = classmethod(_matrixflow_dhtnode_create)
         print("MFC_DHT_CHILD_PATCH_INSTALLED=PASS", flush=True)
         super().run()
