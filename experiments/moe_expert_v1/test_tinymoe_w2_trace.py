@@ -41,7 +41,7 @@ class TinyMoEW2TraceTests(unittest.TestCase):
         weights = torch.tensor([[0.5, 0.5], [0.7, 0.3]])
         result = align_expert_w2_capture(
             indices, weights, torch.tensor([0, 1]), torch.tensor([5, 6]),
-            [[], [], []], intermediate_size=4
+            [[torch.zeros((2, 4))], [torch.ones((2, 4))], []], intermediate_size=4
         )
         self.assertEqual(result["activations"].shape, (4, 4))
         self.assertEqual(result["expert_ids"].tolist(), [0, 0, 1, 1])
