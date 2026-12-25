@@ -65,3 +65,36 @@ Workflow: `.github/workflows/mf-nats-cross-vm.yml`. Script: `experiments/mf_vnum
 This experiment moves beyond the successful same-runner eight-process proof. Worker 0 runs an authenticated NATS hub with a WebSocket listener behind a temporary HTTPS tunnel. Workers 1–7 each run their own NATS server process on a separate Ubuntu 24.04 GitHub runner and initiate outbound WSS leaf connections. The hub credential is restricted to `LEAFNODE_WS` and is distributed to same-run workflow jobs as a short-lived, access-controlled Actions artifact. The public issue rendezvous contains only the temporary tunnel URL, never the credential.
 
 Acceptance requires all seven leaf nodes to become ready and all eight workers to receive seven unique, correctly addressed payloads (56 directed messages total). This is a messaging test, not shared RAM, hardware cache coherence, or a transparent distributed x86 machine. GitHub runners remain ephemeral hosted VMs.
+
+
+## Native TCP/IP full-mesh experiment (Tailscale overlay)
+
+The workflow `.github/workflows/mf-tailscale-tcp-mesh.yml` is the next networking milestone. Unlike MFC1 application messages, this test creates a private routed overlay network and opens ordinary Linux TCP sockets between the eight independent GitHub-hosted Ubuntu runners.
+
+### One-time Tailscale setup
+
+This experiment uses Tailscale's recommended GitHub Actions workload identity federation. In the Tailscale admin console:
+
+1. Create the tag `tag:matrixflow-ci`.
+2. Create a federated OIDC identity for GitHub Actions with the `auth_keys` scope.
+3. Configure the tailnet access policy to allow `tag:matrixflow-ci` nodes to communicate with one another on the test port (or all ports during this isolated test).
+4. In the GitHub repository settings, add encrypted Actions secrets:
+   - `TS_OAUTH_CLIENT_ID`
+   - `TS_AUDIENCE`
+
+The workflow uses ephemeral Tailscale nodes and removes them after each run. Do not put a reusable personal device key in source code. See the [Tailscale GitHub Action documentation](https://tailscale.com/docs/integrations/github/github-action).
+
+### Acceptance test
+
+Each of eight independent Ubuntu 24.04 runners joins the same tailnet with a unique hostname. They publish their private overlay IPv4 address as a run-scoped artifact, discover all eight addresses, then each worker:
+
+- binds a TCP server to its own Tailscale IPv4 address on port 43123;
+- opens seven outbound TCP connections, one to each peer;
+- sends a 64 KiB binary payload with source, destination, run ID and SHA-256;
+- validates the peer's acknowledgement;
+- accepts and validates seven inbound TCP connections from the other workers.
+
+Cluster-wide acceptance is 56 directed worker-to-worker TCP connections, 56 verified 64 KiB payloads and 56 acknowledgements, with all eight workers passing. Each connection is ordinary IPv4/TCP carried over the encrypted Tailscale overlay; the overlay may use direct peer paths or DERP relay paths depending on NAT conditions.
+
+This is a genuine TCP/IP overlay test, unlike the existing MFC1 HTTP message relay. It does not create a shared physical LAN or shared memory, and it does not prove that all packets take direct paths between public network interfaces. The runner VMs remain ephemeral GitHub-hosted machines.
+

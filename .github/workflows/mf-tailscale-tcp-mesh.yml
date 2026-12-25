@@ -1,0 +1,95 @@
+name: MatrixFlow Eight-CPU Native TCP/IP Full Mesh
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mf-vnuma-v0-1]
+    paths:
+      - ".github/workflows/mf-tailscale-tcp-mesh.yml"
+      - "experiments/mf_vnuma/tcp_full_mesh.py"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: mf-tailscale-tcp-mesh
+  cancel-in-progress: true
+
+jobs:
+  tcp-mesh:
+    name: TCP worker ${{ matrix.worker }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Join private Tailscale network
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:matrixflow-ci
+          hostname: mf-worker-${{ matrix.worker }}
+          version: "1.104.5"
+
+      - name: Inspect overlay network and install diagnostics
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq iproute2 iputils-ping netcat-openbsd
+          tailscale status
+          tailscale ip -4
+          ip -brief address
+          ip route
+
+      - name: Publish this worker's private IPv4 address
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mf-peer-ips"
+          tailscale ip -4 | head -n1 > "$RUNNER_TEMP/mf-peer-ips/worker-${{ matrix.worker }}.ip"
+          echo "TAILSCALE_NODE=$(cat "$RUNNER_TEMP/mf-peer-ips/worker-${{ matrix.worker }}.ip")"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-ts-ip-${{ github.run_id }}-${{ matrix.worker }}
+          path: ${{ runner.temp }}/mf-peer-ips/worker-${{ matrix.worker }}.ip
+          retention-days: 1
+
+      - name: Wait until all eight workers have joined
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          count=0
+          for attempt in $(seq 1 90); do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name | startswith("mf-ts-ip-'$GITHUB_RUN_ID'-"))] | length')
+            [ "$count" -eq 8 ] && break
+            sleep 2
+          done
+          echo "TAILSCALE_WORKERS_DISCOVERED=$count"
+          test "$count" -eq 8
+
+      - name: Download all eight private addresses
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mf-ts-ip-${{ github.run_id }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/mf-all-peer-ips
+
+      - name: Verify every peer and exchange native TCP payloads
+        run: |
+          set -euo pipefail
+          echo "=== Private address table ==="
+          for f in "$RUNNER_TEMP"/mf-all-peer-ips/worker-*.ip; do echo "$(basename "$f"): $(cat "$f")"; done
+          test "$(find "$RUNNER_TEMP/mf-all-peer-ips" -name 'worker-*.ip' | wc -l)" -eq 8
+          python3 experiments/mf_vnuma/tcp_full_mesh.py \
+            --worker "${{ matrix.worker }}" \
+            --run-id "$GITHUB_RUN_ID" \
+            --ip-dir "$RUNNER_TEMP/mf-all-peer-ips"
