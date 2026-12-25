@@ -1,0 +1,26 @@
+# MatrixFlow multidimensional fabric — focused work list
+
+Working branch: `mf-multidim-fabric-rtl-v1`
+
+## Current sprint
+
+- [x] Inspect the latest GitHub CPU run and identify the first failing stage.
+- [x] Confirm comparator, ready/valid port, candidate gather, integrated lookup engine, and registered lookup pipeline all pass.
+- [ ] Diagnose and fix the six-axis bucket-memory overflow metadata test.
+- [ ] Extend bucket-memory tests for empty buckets, clear/rewrite, invalid slot writes, and simultaneous writes to independent axes.
+- [ ] Check synthesizability and memory inference assumptions; report generic results without presenting them as FPGA/ASIC area.
+- [ ] Connect registered bucket outputs to candidate gathering with explicit valid/overflow alignment.
+- [ ] Update the architecture document with verified behaviour, limits, and next hardware steps.
+- [ ] Run the complete GitHub CPU workflow and record the final result.
+
+## Design constraints
+
+- Keep the experiment isolated on this branch; do not merge PR #25.
+- Never treat a truncated bucket union or invalid record pointer as a valid miss/hit.
+- Preserve deterministic lookup semantics and explicit ambiguity.
+- Do not claim clockless hardware: this RTL prototype uses synchronous memories and clocked pipeline stages.
+- Do not claim physical speed, power, or area from Icarus/Yosys generic statistics.
+
+## Sprint note
+
+This is a focused development queue, not a promise that work continues in the background after the conversation ends. Items are checked only after the relevant code and tests are completed.
