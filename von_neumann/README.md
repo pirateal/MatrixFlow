@@ -28,13 +28,18 @@ This is not a claim that clockless operation or energy savings have already been
 - Cache and memory hierarchy
 - Optional DMA and peripheral controllers
 
-## First milestone
+## Current implementation status
 
-The initial deliverable is the architecture specification and a small deterministic CPU reference. The reference is the golden model against which MatrixFlow implementations will be checked.
+The branch now contains an 8-bit reference CPU and a substantially expanded synchronous 16-bit stored-program CPU. The 16-bit design integrates the execution unit, selectable register-file layouts, ALU, unified 256 × 16-bit memory, arbiter and fetch/execute controller. It supports direct and register-indirect memory operations, branches, extended arithmetic, a memory-backed CALL/RET stack with configurable bounds, illegal-instruction trapping and optional fetch fusion.
+
+The CPU is functional RTL under simulation and synthesis. It is not yet a physical FPGA/ASIC implementation, and the current design is synchronous. A separate independent 16-bit software interpreter and final v1 sign-off review remain open.
 
 See:
 - [Architecture and component mapping](ARCHITECTURE.md)
 - [Research roadmap and acceptance tests](ROADMAP.md)
+- [16-bit ISA](CPU16_ISA.md)
+- [Integrated CPU specification](UNIFIED_CPU16.md)
+- [v1 release checklist](CPU_V1_RELEASE_CHECKLIST.md)
 - [Golden-model simulator](reference/)
 
 ## Engineering rule
@@ -43,7 +48,7 @@ Never call a representation “faster”, “clockless”, “lossless” or “
 
 ## Register-file experiment
 
-The next datapath component is an 8 x 8-bit register file with two asynchronous read ports, one synchronous write port, synchronous reset, and a hardwired-zero register. The conventional word-oriented implementation is compared against a transposed MatrixFlow bit-plane implementation.
+The original 8 × 8-bit register-file experiment established the first word-major versus bit-plane comparison. The later 16-bit CPU now has four explicit register-file representations plus an AUTO policy selected from the measured fetch mode.
 
 - Design and semantics: [REGISTER_FILE.md](REGISTER_FILE.md)
 - Python golden and bit-plane models: [reference/register_file.py](reference/register_file.py)
@@ -120,21 +125,16 @@ The CPU can set `PIPELINED_FETCH=1` to use the shared memory port during a compl
 
 The measured short-program sweeps show fewer cycles for ALU-heavy, taken-branch-heavy, mixed-branch and LOAD/STORE-heavy programs, including tests with 0, 1 and 3 configured memory wait cycles. These are RTL cycle-count comparisons, not physical clock-frequency or silicon-speed measurements.
 
-## 16-bit memory-backed CALL/RET stack
+## 16-bit memory-backed CALL/RET stack and bounds
 
-The 16-bit execution unit now supports CALL and RET using a descending stack in the unified memory. The default stack top is `0xFF`; CALL pushes the zero-extended `PC+1`, decrements the stack pointer, and branches to an absolute target. RET reads the top entry, branches to its saved PC and increments the stack pointer. Both are shared-memory transactions and wait for the arbiter handshake.
+The 16-bit CPU uses a descending stack in unified memory. The default legal range is `0xE0..0xFF` (32 words). CALL pushes the zero-extended `PC+1`; RET reads the saved return address. Both operations use the shared-memory handshake and serialize with instruction fetch.
+
+The execution unit tracks stack depth and traps an empty-stack RET or a CALL beyond the configured capacity before issuing a memory transaction. The sticky `debug_stack_fault` output reports a stack-bound fault.
 
 - [ISA and stack semantics](CPU16_ISA.md)
 - [Integrated CPU specification](UNIFIED_CPU16.md)
-- [Nested CALL/RET testbench](rtl/tb_von_neumann_cpu16_call_return.v)
+- [CALL/RET design](CPU16_CALL_RETURN.md)
+- [Nested-call testbench](rtl/tb_von_neumann_cpu16_call_return.v)
+- [Stack-bound testbench](rtl/tb_von_neumann_cpu16_stack_bounds.v)
 
-The nested-call test checks two stack entries, both return destinations, the final stack pointer, register results and the full memory image at 0, 1 and 3 configured memory wait cycles. The stack shares the unified code/data address space; stack-bound protection is not yet implemented.
-## 16-bit memory-backed subroutine stack
-
-The 16-bit CPU supports nested CALL/RET using a descending stack in unified memory. With the default `STACK_TOP=8'hFF`, CALL pushes the zero-extended `PC+1` to the current stack word and branches; RET reads the saved word at `SP+1` and returns. Both wait for the same shared-memory handshake as LOAD/STORE.
-
-- [CALL/RET design and nested-call results](CPU16_CALL_RETURN.md)
-- [Updated 16-bit ISA](CPU16_ISA.md)
-- [Nested CALL/RET RTL test](rtl/tb_von_neumann_cpu16_call_return.v)
-
-The nested test verifies two simultaneous return entries and stack unwind at 0, 1 and 3 configured memory wait cycles. Stack overflow/underflow detection is not yet implemented.
+The tests compare conventional, bit-plane and one-hot register-file configurations and check that a fault does not corrupt memory.
