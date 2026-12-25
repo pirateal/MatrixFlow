@@ -153,6 +153,31 @@ jobs:
           path: candidate.jsonl
           retention-days: 30
 
+  queue-delta-density:
+    name: Queue delta density — ${{ matrix.changed_tiles }} changed tiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        changed_tiles: [1, 8, 32, 128, 512]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile queue-delta candidate
+        run: c++ -O3 -march=native -std=c++17 experiments/computational_architecture/fp4_queue_delta_4d.cpp -o queue_delta
+      - name: Verify queue, scan and full paths exactly
+        run: ./queue_delta --tiles 12 --iterations 4 --changed-tiles ${{ matrix.changed_tiles }} --repeats 7
+      - name: Benchmark density point
+        run: |
+          set -euo pipefail
+          mkdir -p research-results
+          ./queue_delta --tiles 12 --iterations 4 --changed-tiles ${{ matrix.changed_tiles }} --repeats 7 | tee research-results/queue-delta-density.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-factory-queue-density-${{ matrix.changed_tiles }}
+          path: research-results/
+          retention-days: 30
   adaptive-controller:
     name: Adaptive sparse/dense controller validation
     runs-on: ubuntu-latest
@@ -265,7 +290,7 @@ jobs:
   aggregate:
     name: Aggregate experiment artifacts and campaign status
     if: always()
-    needs: [core-correctness, fp4-size-sweep, layout-candidate, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
+    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -279,6 +304,7 @@ jobs:
           CORE_RESULT: ${{ needs.core-correctness.result }}
           FP4_RESULT: ${{ needs.fp4-size-sweep.result }}
           LAYOUT_RESULT: ${{ needs.layout-candidate.result }}
+          QUEUE_DENSITY_RESULT: ${{ needs.queue-delta-density.result }}
           ADAPTIVE_RESULT: ${{ needs.adaptive-controller.result }}
           WINDOWS_RESULT: ${{ needs.windows-msvc-portability.result }}
           MOE_RESULT: ${{ needs.moe-npu-cpu.result }}
@@ -290,6 +316,7 @@ jobs:
             "core_correctness": os.environ["CORE_RESULT"],
             "fp4_size_sweep": os.environ["FP4_RESULT"],
             "layout_candidate_matrix": os.environ["LAYOUT_RESULT"],
+            "queue_delta_density": os.environ["QUEUE_DENSITY_RESULT"],
             "adaptive_controller": os.environ["ADAPTIVE_RESULT"],
             "windows_msvc": os.environ["WINDOWS_RESULT"],
             "moe_npu_cpu": os.environ["MOE_RESULT"],
@@ -304,7 +331,12 @@ jobs:
           report += [f"- **{k}**: {v}" for k, v in rows.items()]
           report += ["", f"## Benchmark records ({len(records)})", ""]
           for item in records:
-            report.append(f"- {item.get('variant', item.get('build_variant', 'run'))}: side={item.get('tiles_per_axis', 'n/a')}, time={item.get('kernel_ms', 'n/a')} ms, exact={item.get('exact_match', 'n/a')}")
+            name = item.get("experiment", item.get("variant", item.get("build_variant", "run")))
+            dims = item.get("tiles_per_axis", "n/a")
+            timings = [f"{k}={v:.3f} ms" for k, v in item.items() if k.endswith("_ms") and isinstance(v, (int, float))]
+            ratios = [f"{k}={v:.3f}x" for k, v in item.items() if ("over_" in k or "speedup" in k) and isinstance(v, (int, float))]
+            exact = item.get("exact_match", "n/a")
+            report.append(f"- **{name}** (side={dims}, exact={exact}): " + (", ".join(timings + ratios) if timings or ratios else "no timing fields"))
           Path("RESEARCH_FACTORY_REPORT.md").write_text("\n".join(report) + "\n")
           print("\n".join(report))
           PY
