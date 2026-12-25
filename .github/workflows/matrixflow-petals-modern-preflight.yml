@@ -29,10 +29,13 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
-          python -m pip install "setuptools<81" wheel
+          python -m pip install "setuptools==79.0.1" wheel
+          python -c "import pkg_resources; print('PKG_RESOURCES=AVAILABLE')"
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
           echo "numpy==1.26.4" > /tmp/matrixflow-constraints.txt
-          python -m pip install -c /tmp/matrixflow-constraints.txt \
+          # Hivemind's pinned setup.py imports pkg_resources, so disable PEP 517
+          # build isolation and use the runner's known-compatible setuptools.
+          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt \
             "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
       - name: Validate current Llama, tool-calling Llama, and Mixtral adapters
