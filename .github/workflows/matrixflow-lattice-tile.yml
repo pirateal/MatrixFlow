@@ -57,6 +57,9 @@ on:
       - "experiments/von_neumann/verify_matrixflow_thermal_diffusion.py"
       - "von_neumann/rtl/tb_matrixflow_thermal_diffusion_4x3.v"
       - "von_neumann/rtl/MATRIXFLOW_THERMAL_DIFFUSION_DEMO.md"
+      - "von_neumann/rtl/matrixflow_thermal_resident_feedback.v"
+      - "von_neumann/rtl/tb_matrixflow_thermal_resident_feedback.v"
+      - "von_neumann/rtl/MATRIXFLOW_THERMAL_RESIDENT_FEEDBACK.md"
       - ".github/workflows/matrixflow-lattice-tile.yml"
   pull_request:
     branches:
@@ -201,6 +204,18 @@ jobs:
       - name: Verify 4x3 thermal diffusion through CPU/NPU RTL
         run: |
           python experiments/von_neumann/verify_matrixflow_thermal_diffusion.py --steps 6
+
+      - name: Simulate resident thermal feedback and verify one-start multi-step operation
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_thermal_resident_feedback -o /tmp/mf_thermal_resident_tb \
+            von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v \
+            von_neumann/rtl/matrixflow_thermal_resident_feedback.v \
+            von_neumann/rtl/tb_matrixflow_thermal_resident_feedback.v
+          vvp /tmp/mf_thermal_resident_tb
+
+      - name: Synthesize and structurally check resident thermal feedback engine
+        run: |
+          yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_thermal_resident_feedback.v; hierarchy -check -top matrixflow_thermal_resident_feedback; proc; opt; check; synth -top matrixflow_thermal_resident_feedback; check; stat"
 
       - name: Synthesize and structurally check tile, mesh and FP4 dot unit
         run: |
