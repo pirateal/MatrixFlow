@@ -1,6 +1,7 @@
 // Integrated 16-bit stored-program CPU.
 // RF_LAYOUT=0 uses conventional word storage; RF_LAYOUT=1 uses MatrixFlow bit planes.
 module von_neumann_cpu16 #(
+    // 0..3 select explicit layouts; 4=AUTO from the measured fetch policy.
     parameter RF_LAYOUT = 0,
     parameter ALU_LAYOUT = 0,
     parameter PIPELINED_FETCH = 0,
@@ -15,6 +16,11 @@ module von_neumann_cpu16 #(
     output wire [127:0] debug_registers, output wire debug_zero_flag,
     output wire [7:0] debug_stack_pointer, output wire debug_stack_fault
 );
+    // Measured joint full-CPU choices: area-oriented bit-plane one-hot
+    // without fetch fusion; delay-oriented word-major one-hot with fusion.
+    localparam EFFECTIVE_RF_LAYOUT =
+        (RF_LAYOUT == 4) ? ((PIPELINED_FETCH != 0) ? 3 : 2) : RF_LAYOUT;
+
     wire [15:0] instruction;
     wire instruction_valid;
     wire execute_done, execute_branch, execute_halt;
@@ -74,7 +80,7 @@ module von_neumann_cpu16 #(
         .memory_ready(memory_ready), .memory_read_data(memory_read_data)
     );
 
-    von_neumann_cpu16_execution_unit #(.RF_LAYOUT(RF_LAYOUT), .ALU_LAYOUT(ALU_LAYOUT), .STACK_TOP(STACK_TOP), .STACK_BOTTOM(STACK_BOTTOM)) execute (
+    von_neumann_cpu16_execution_unit #(.RF_LAYOUT(EFFECTIVE_RF_LAYOUT), .ALU_LAYOUT(ALU_LAYOUT), .STACK_TOP(STACK_TOP), .STACK_BOTTOM(STACK_BOTTOM)) execute (
         .clk(clk), .reset(reset), .instruction_valid(instruction_valid),
         .instruction(instruction), .program_counter(debug_pc),
         .execute_done(execute_done),
