@@ -863,7 +863,6 @@ jobs:
           HF_MATRIX_RESULT: ${{ needs.hf-weight-rank-residual.result }}
           HF_CROSS_LATTICE_RESULT: ${{ needs.hf-cross-lattice-projection.result }}
           HF_REFINEMENT_RESULT: ${{ needs.hf-cross-lattice-rank-refinement.result }}
-          HF_REFINEMENT_RESULT: ${{ needs.hf-cross-lattice-rank-refinement.result }}
         run: |
           set -euo pipefail
           mkdir -p production-batch
@@ -905,6 +904,7 @@ jobs:
           HF_ACTIVATION_RESULT: ${{ needs.hf-activation-capture.result }}
           HF_WEIGHT_RESIDUAL_RESULT: ${{ needs.hf-weight-rank-residual.result }}
           HF_CROSS_LATTICE_RESULT: ${{ needs.hf-cross-lattice-projection.result }}
+          HF_REFINEMENT_RESULT: ${{ needs.hf-cross-lattice-rank-refinement.result }}
           HF_PRODUCTION_BATCH_RESULT: ${{ needs.hf-production-batch.result }}
           HF_TUCKER_RESULT: ${{ needs.hf-tucker-cross-lattice.result }}
           HF_TUCKER_GATE_RESULT: ${{ needs.hf-tucker-production-batch.result }}
