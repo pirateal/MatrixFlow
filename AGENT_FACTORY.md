@@ -14,9 +14,9 @@ Coordinate repeatable research and engineering tasks without confusing automated
 
 The v2 workflow removes the previous duplication where every experiment worker reran the full common test suite. It also gives each worker a bounded timeout, limits parallelism, caches Python dependencies, and checks the report set before aggregation.
 
-## Agent task protocol
+## Bounded engineering work-package protocol
 
-A future AI coding agent should receive one bounded task with:
+Each engineering task should be represented as a GitHub issue and implemented on an isolated branch through a reviewable pull request. The issue should define:
 
 - a specific objective and measurable acceptance criteria;
 - the exact branch and files it may change;
@@ -25,7 +25,7 @@ A future AI coding agent should receive one bounded task with:
 - an isolated task branch and a pull request for review;
 - a concise handoff containing changed files, commit, test evidence, benchmark evidence, limitations, and next suggested task.
 
-Agents must not push directly to protected/mainline branches, force-push, delete branches, merge their own work, weaken tests to obtain a pass, or claim performance improvements without a same-run baseline and reproducible measurements.
+Contributors must not push directly to the mainline branch, force-push, delete branches, merge their own work, weaken tests to obtain a pass, or claim performance improvements without a same-run baseline and reproducible measurements.
 
 ## Important capability boundary
 
@@ -36,6 +36,7 @@ The current project operating mode is deliberately CPU-only: no Copilot coding a
 ## Next expansion stages
 
 - Add an issue-backed task queue with explicit owner, scope, and acceptance tests.
-- Add a provider-backed agent adapter only after secrets, permissions, budget limits, and sandbox boundaries are configured.
+- Keep all worker execution deterministic and CPU-only; add an issue-to-experiment queue with explicit acceptance checks.
+- Add independent CPU-only result-review jobs and cross-worker result comparison.
 - Add independent reviewer jobs and cross-agent result comparison.
 - Promote only reproducible, independently verified changes through pull requests.
