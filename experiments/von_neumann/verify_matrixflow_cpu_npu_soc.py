@@ -1,6 +1,7 @@
 """End-to-end MatrixFlow CPU/NPU shared-memory SoC verification."""
 from __future__ import annotations
 
+import random
 import re
 import subprocess
 import tempfile
@@ -24,34 +25,38 @@ def run(command: list[str]) -> str:
     return completed.stdout
 
 
-def test_vectors():
-    # Deliberately include cancellation, rounding/saturation and unlike PE
-    # patterns so a lane swap or stale-buffer error is visible.
-    return [
+def test_vectors(pe_count: int):
+    directed = [
         ((0x2,) * 16, (0x1,) * 16),
         ((0x7, 0xF) * 8, (0x7,) * 16),
         ((0x1,) * 16, (0x1,) * 16),
         ((0x9,) * 16, (0x1,) * 16),
     ]
+    rng = random.Random(0x4D46504 + pe_count)
+    while len(directed) < pe_count:
+        directed.append((
+            tuple(rng.randrange(16) for _ in range(16)),
+            tuple(rng.randrange(16) for _ in range(16)),
+        ))
+    return directed[:pe_count]
+
+
+def emit_vector_file(path: Path, cases) -> None:
+    with path.open("w", encoding="ascii") as out:
+        for activations, weights in cases:
+            result = dot16(activations, weights)
+            out.write(
+                f"{pack_lanes(activations):016x} "
+                f"{pack_lanes(weights):016x} "
+                f"{result.accum_q2 & 0xffff:04x} "
+                f"{result.fp4_result:x} {result.flags:x}\n"
+            )
 
 
 def main() -> None:
-    vectors = test_vectors()
     with tempfile.TemporaryDirectory(prefix="matrixflow-cpu-npu-soc-") as temp:
         td = Path(temp)
-        vector_file = td / "soc_vectors.txt"
-        soc_executable = td / "soc_tb"
         arbiter_executable = td / "arbiter_tb"
-
-        with vector_file.open("w", encoding="ascii") as out:
-            for activations, weights in vectors:
-                result = dot16(activations, weights)
-                out.write(
-                    f"{pack_lanes(activations):016x} "
-                    f"{pack_lanes(weights):016x} "
-                    f"{result.accum_q2 & 0xffff:04x} "
-                    f"{result.fp4_result:x} {result.flags:x}\n"
-                )
 
         # First independently validate fairness and downstream back-pressure.
         log = run([
@@ -66,7 +71,7 @@ def main() -> None:
         if "CPU_NPU_RAM_ARBITER_PASS cpu=10 npu=10" not in arbiter_output:
             raise AssertionError(f"CPU/NPU RAM arbiter test failed:\n{arbiter_output}")
 
-        sources = [
+        common_sources = [
             RTL / "von_neumann_cpu16_register_file.v",
             RTL / "von_neumann_cpu16_alu.v",
             RTL / "von_neumann_cpu16_execution_unit.v",
@@ -84,32 +89,39 @@ def main() -> None:
             RTL / "matrixflow_memory16_to_npu64_bridge.v",
             RTL / "matrixflow_fp4_lattice_memory16.v",
             RTL / "matrixflow_cpu_npu_soc.v",
-            RTL / "tb_matrixflow_cpu_npu_soc_2x2.v",
         ]
-        compile_log = run([
-            "iverilog", "-g2012", "-Wall", "-s",
-            "tb_matrixflow_cpu_npu_soc_2x2", "-o", str(soc_executable),
-            *map(str, sources),
-        ])
-        if compile_log.strip():
-            print(compile_log, end="")
 
-        output = run(["vvp", str(soc_executable), f"+vectors={vector_file}"])
-        if not re.search(
-            r"CPU_NPU_SOC_2X2_PASS cpu_ram_reads=[1-9]\d* "
-            r"npu_ram_reads=32 contention_cycles=[1-9]\d*",
-            output,
+        for grid_w, grid_h, bench_suffix in (
+            (2, 2, "2x2"),
+            (4, 3, "4x3"),
         ):
-            raise AssertionError(f"CPU/NPU SoC validation did not pass:\n{output}")
-        if "CPU MMIO programs and starts NPU" not in output:
-            raise AssertionError(f"CPU MMIO command/result path not proven:\n{output}")
+            pe_count = grid_w * grid_h
+            vector_file = td / f"soc_vectors_{bench_suffix}.txt"
+            executable = td / f"soc_tb_{bench_suffix}"
+            emit_vector_file(vector_file, test_vectors(pe_count))
+            bench = RTL / f"tb_matrixflow_cpu_npu_soc_{bench_suffix}.v"
 
-    print("PASS: the two-master RAM arbiter grants CPU and NPU 10 requests each under contention")
-    print("PASS: CPU runs real instructions to configure and start the NPU through MMIO")
-    print("PASS: CPU polling waits for NPU completion, then reads FP4 result and accumulator")
-    print("PASS: CPU and NPU share a single 256x16 RAM port under concurrent contention")
-    print("PASS: NPU loads 4 FP4 vectors using 32 16-bit word reads and matches Python exactly")
-    print("PASS: symbolic lattice event path reaches the SoC status registers")
+            compile_log = run([
+                "iverilog", "-g2012", "-Wall", "-s",
+                f"tb_matrixflow_cpu_npu_soc_{bench_suffix}", "-o", str(executable),
+                *map(str, common_sources), str(bench),
+            ])
+            if compile_log.strip():
+                print(compile_log, end="")
+
+            output = run(["vvp", str(executable), f"+vectors={vector_file}"])
+            expected_reads = 8 * pe_count
+            if not re.search(
+                rf"CPU_NPU_SOC_{grid_w}X{grid_h}_PASS cpu_ram_reads=[1-9]\d* "
+                rf"npu_ram_reads={expected_reads} contention_cycles=[1-9]\d*",
+                output,
+            ):
+                raise AssertionError(
+                    f"CPU/NPU {grid_w}x{grid_h} SoC validation failed:\n{output}"
+                )
+            if "CPU MMIO programs and starts NPU" not in output:
+                raise AssertionError(f"CPU MMIO command/result path not proven:\n{output}")
+            print(f"PASS: {grid_w}x{grid_h} integrated CPU/NPU fabric")
 
 
 if __name__ == "__main__":
