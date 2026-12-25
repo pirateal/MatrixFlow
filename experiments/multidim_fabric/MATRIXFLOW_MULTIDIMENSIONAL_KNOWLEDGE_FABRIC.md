@@ -171,6 +171,37 @@ The next improvement should test alternative placement policies against known qu
 
 These results do **not** disprove the architectural idea. They show that the current Python implementation is not an accelerator and that a linear hierarchy scan is unsuitable as the lookup structure. The next experiment should index patterns by a constrained anchor axis (or a banked prefix) so a request examines a small candidate set rather than every stored pattern. The indexed implementation must preserve specificity, ambiguity, and context semantics, and be benchmarked against the scan implementation on the same query set.
 
+
+## First RTL comparator-bank proof
+
+The experiment now includes a parameterised six-axis wildcard comparator bank in:
+- `experiments/multidim_fabric/rtl/matrixflow_hierarchy_comparator_bank.v`
+- `experiments/multidim_fabric/rtl/tb_matrixflow_hierarchy_comparator_bank.v`
+
+The module accepts a preselected candidate set from an upstream decoder. It evaluates all valid candidate patterns in parallel, counts constrained axes as specificity, selects the most-specific matching payload, and reports ambiguity if equally-specific matches disagree. It also reports the number of valid candidates compared and the number of matching patterns.
+
+The Icarus testbench verifies:
+1. A more-specific pattern overrides a general wildcard pattern.
+2. Conflicting equal-specificity matches return `ambiguous` with no selected payload.
+3. A query with no matching pattern returns an explicit miss.
+
+GitHub CPU workflow run [#51780829059](https://github.com/pirateal/MatrixFlow/actions/runs/51780829059) passed the Icarus simulation, Yosys checks/synthesis, all 18 Python tests, the demo, and the benchmark. Yosys reported zero structural-check problems.
+
+### Generic synthesis scaling
+
+The workflow synthesised the same six-axis comparator bank with increasing candidate counts:
+
+| Parallel candidates | Yosys generic cells |
+|---:|---:|
+| 4 | 977 |
+| 8 | 2,094 |
+| 16 | 4,441 |
+| 32 | 9,211 |
+
+This is close to linear growth for this implementation and synthesis flow. These are generic Yosys logic-cell counts, **not** FPGA LUTs, ASIC standard cells, area, timing, power, or a physical layout estimate. The module also assumes an upstream candidate-bank decoder has already selected the candidate set; that decoder and the memory/index structure are not included in these counts.
+
+The RTL proof demonstrates the matching and priority semantics, not a complete memory fabric. The next hardware step is to implement the bank decoder and compare serial candidate evaluation against several bounded parallel comparator banks, including arbitration and request back-pressure.
+
 ## Hardware implications and next experiments
 
 A useful hardware path is to compare a banked prefix decoder, parallel pattern comparators, and a small composition directory. The benchmark now includes mixed hit/miss traffic, balanced/skewed anchor distributions, first/rarest placement policies, and candidate-comparison counts. Next isolate populated-context misses, then compare serial scanning with bounded parallel comparator groups before RTL. A nonlinear coordinate transform should be explored only with exact inverse and collision checks.
