@@ -19,6 +19,17 @@ Layout 1 is a transposition of the logical state: plane b stores bit b of R1-R7.
 
 The one-hot forms are not assumed to be smaller or faster in every context. Their purpose is to expose alternative Boolean structures to synthesis and measure the interaction with the rest of the CPU.
 
+## AUTO selection
+
+The integrated CPU accepts `RF_LAYOUT=4` as a compile-time AUTO policy:
+
+| Fetch policy | Effective RF layout | Measured objective |
+|---|---:|---|
+| Fused fetch off | 2 — bit-plane one-hot | Lowest full-CPU area |
+| Fused fetch on | 3 — word-major one-hot | Lowest full-CPU delay |
+
+Explicit layouts 0-3 remain available and override AUTO. The selection is based on the measured full-CPU Nangate45 sweep, not on an assumption that one representation is universally superior. A dedicated integrated test compares AUTO against the corresponding explicit layout in both fetch modes.
+
 ## Verification
 
 The register-file testbench instantiates all four layouts with identical inputs. It checks every pair of read addresses after reset, walking-one and walking-zero patterns for each writable register, ignored writes to R0, and 3,000 deterministic randomized writes. After each write it checks all 64 combinations of the two read ports and compares the complete debug-register vector.
