@@ -1,7 +1,7 @@
-// Six independent anchor-axis bucket banks with synchronous read ports.
-// One lookup reads one coordinate bucket from each of the six banks per cycle.
-// Writes are independently enabled per axis; clear has priority over write.
-// Read-during-write is read-first (the read observes the pre-edge contents).
+// Six independent anchor-axis bucket banks with synchronous, bank-local ports.
+// Each axis is a separate packed-word memory: one synchronous read and one write
+// per bank. A read returns the complete bucket word, valid bitmap and overflow.
+// Nonblocking assignments provide read-first behaviour on a same-edge write.
 module matrixflow_six_axis_bucket_memory #(
     parameter AXIS_WIDTH = 8,
     parameter AXIS_CARDINALITY = (1 << AXIS_WIDTH),
@@ -25,21 +25,7 @@ module matrixflow_six_axis_bucket_memory #(
     input wire [6*ID_WIDTH-1:0] write_candidate_id,
     input wire [5:0] write_bucket_overflow
 );
-    localparam TOTAL_BUCKETS = 6 * AXIS_CARDINALITY;
-    localparam TOTAL_ENTRIES = TOTAL_BUCKETS * BUCKET_DEPTH;
-
-    reg [ID_WIDTH-1:0] candidate_mem [0:TOTAL_ENTRIES-1];
-    reg valid_mem [0:TOTAL_ENTRIES-1];
-    reg overflow_mem [0:TOTAL_BUCKETS-1];
-
     integer axis;
-    integer slot;
-    integer bucket_address;
-    integer entry_address;
-    integer read_axis;
-    integer read_slot;
-    integer read_bucket_address;
-    integer read_entry_address;
 
     always @(posedge clk) begin
         if (rst) begin
@@ -49,20 +35,7 @@ module matrixflow_six_axis_bucket_memory #(
             read_bucket_overflow <= 0;
         end else begin
             read_valid <= lookup_valid;
-            if (lookup_valid) begin
-                for (read_axis = 0; read_axis < 6; read_axis = read_axis + 1) begin
-                    read_bucket_address = read_axis * AXIS_CARDINALITY +
-                        lookup_coordinate[read_axis*AXIS_WIDTH +: AXIS_WIDTH];
-                    read_bucket_overflow[read_axis] <= overflow_mem[read_bucket_address];
-                    for (read_slot = 0; read_slot < BUCKET_DEPTH; read_slot = read_slot + 1) begin
-                        read_entry_address = read_bucket_address * BUCKET_DEPTH + read_slot;
-                        read_bucket_valid[read_axis*BUCKET_DEPTH + read_slot] <=
-                            valid_mem[read_entry_address];
-                        read_candidate_ids[(read_axis*BUCKET_DEPTH + read_slot)*ID_WIDTH +: ID_WIDTH] <=
-                            candidate_mem[read_entry_address];
-                    end
-                end
-            end else begin
+            if (!lookup_valid) begin
                 read_bucket_valid <= 0;
                 read_candidate_ids <= 0;
                 read_bucket_overflow <= 0;
@@ -70,26 +43,50 @@ module matrixflow_six_axis_bucket_memory #(
         end
     end
 
-    // Independent write port for each axis bank.
-    always @(posedge clk) begin
-        if (!rst) begin
-            for (axis = 0; axis < 6; axis = axis + 1) begin
-                bucket_address = axis * AXIS_CARDINALITY +
-                    write_coordinate[axis*AXIS_WIDTH +: AXIS_WIDTH];
-                if (clear_enable[axis]) begin
-                    overflow_mem[bucket_address] <= 1'b0;
-                    for (slot = 0; slot < BUCKET_DEPTH; slot = slot + 1)
-                        valid_mem[bucket_address*BUCKET_DEPTH + slot] <= 1'b0;
-                end else if (write_enable[axis]) begin
-                    entry_address = bucket_address * BUCKET_DEPTH +
-                        write_slot[axis*SLOT_WIDTH +: SLOT_WIDTH];
-                    if (write_slot[axis*SLOT_WIDTH +: SLOT_WIDTH] < BUCKET_DEPTH) begin
-                        candidate_mem[entry_address] <= write_candidate_id[axis*ID_WIDTH +: ID_WIDTH];
-                        valid_mem[entry_address] <= 1'b1;
-                        overflow_mem[bucket_address] <= write_bucket_overflow[axis];
+    genvar g;
+    generate
+        for (g = 0; g < 6; g = g + 1) begin: axis_bank
+            // One packed word per coordinate keeps each axis as a simple
+            // synchronous 1-read/1-write memory rather than a multiport flat RAM.
+            reg [BUCKET_DEPTH*ID_WIDTH-1:0] candidate_mem [0:AXIS_CARDINALITY-1];
+            reg [BUCKET_DEPTH-1:0] valid_mem [0:AXIS_CARDINALITY-1];
+            reg overflow_mem [0:AXIS_CARDINALITY-1];
+
+            wire [AXIS_WIDTH-1:0] read_address =
+                lookup_coordinate[g*AXIS_WIDTH +: AXIS_WIDTH];
+            wire [AXIS_WIDTH-1:0] write_address =
+                write_coordinate[g*AXIS_WIDTH +: AXIS_WIDTH];
+            wire [SLOT_WIDTH-1:0] slot_address =
+                write_slot[g*SLOT_WIDTH +: SLOT_WIDTH];
+
+            integer s;
+            always @(posedge clk) begin
+                if (rst) begin
+                    read_bucket_valid[g*BUCKET_DEPTH +: BUCKET_DEPTH] <= 0;
+                    read_candidate_ids[g*BUCKET_DEPTH*ID_WIDTH +: BUCKET_DEPTH*ID_WIDTH] <= 0;
+                    read_bucket_overflow[g] <= 1'b0;
+                end else begin
+                    if (lookup_valid) begin
+                        read_bucket_valid[g*BUCKET_DEPTH +: BUCKET_DEPTH] <= valid_mem[read_address];
+                        read_candidate_ids[g*BUCKET_DEPTH*ID_WIDTH +: BUCKET_DEPTH*ID_WIDTH] <= candidate_mem[read_address];
+                        read_bucket_overflow[g] <= overflow_mem[read_address];
+                    end else begin
+                        read_bucket_valid[g*BUCKET_DEPTH +: BUCKET_DEPTH] <= 0;
+                        read_candidate_ids[g*BUCKET_DEPTH*ID_WIDTH +: BUCKET_DEPTH*ID_WIDTH] <= 0;
+                        read_bucket_overflow[g] <= 1'b0;
+                    end
+
+                    if (clear_enable[g]) begin
+                        valid_mem[write_address] <= 0;
+                        overflow_mem[write_address] <= 1'b0;
+                    end else if (write_enable[g] && (slot_address < BUCKET_DEPTH)) begin
+                        candidate_mem[write_address][slot_address*ID_WIDTH +: ID_WIDTH] <=
+                            write_candidate_id[g*ID_WIDTH +: ID_WIDTH];
+                        valid_mem[write_address][slot_address] <= 1'b1;
+                        overflow_mem[write_address] <= write_bucket_overflow[g];
                     end
                 end
             end
         end
-    end
+    endgenerate
 endmodule
