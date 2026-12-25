@@ -61,15 +61,6 @@ For STORER, the first read port selects the data-source register `rd`, while the
 
 ## Memory-backed call stack
 
-`CALL` uses the low eight instruction bits as an absolute subroutine target. When the call instruction is at PC, the CPU writes the zero-extended return address `PC+1` to `MEM[SP]` and decrements the stack pointer after the shared-memory write is accepted. Control then branches to the requested target.
-
-`RET` reads `MEM[SP+1]`, uses its low byte as the return PC, and increments the stack pointer after the shared-memory read is accepted. The stack pointer therefore identifies the next free descending stack location.
-
-The default `STACK_TOP` is `8'hFF`. The first CALL writes word `0xFF`, the next nested CALL writes word `0xFE`, and corresponding RET instructions unwind those entries in reverse order. The stack resides in the same unified 256-word memory as instructions and data. Software must reserve its stack region and avoid collisions with code or data. The current 8-bit stack pointer has no overflow/underflow trap or stack-bound protection.
-
-CALL and RET are memory transactions, so they wait for the existing arbiter's `data_ready` handshake and are not overlapped with instruction fetch. The CPU exposes the current stack pointer on `debug_stack_pointer` for verification.
-## Memory-backed call stack
-
 CALL (opcode C) uses the low eight instruction bits as an absolute target. On an accepted CALL, the CPU writes the zero-extended sequential return address (`PC+1`) to `MEM[SP]`, decrements the stack pointer and branches to the target.
 
 RET (opcode D, fixed encoding `16'hD000`) reads `MEM[SP+1]`, uses its low byte as the return PC and increments the stack pointer after the read is accepted. The stack pointer therefore identifies the next free location in a descending stack.
