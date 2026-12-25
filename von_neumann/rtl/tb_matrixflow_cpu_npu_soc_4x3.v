@@ -1,4 +1,4 @@
-\`timescale 1ns/1ps
+`timescale 1ns/1ps
 module tb_matrixflow_cpu_npu_soc_4x3;
     localparam integer GRID_W=4;
     localparam integer GRID_H=3;

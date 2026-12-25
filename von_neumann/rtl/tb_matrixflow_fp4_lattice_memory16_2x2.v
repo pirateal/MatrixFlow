@@ -1,4 +1,4 @@
-\`timescale 1ns/1ps
+`timescale 1ns/1ps
 module tb_matrixflow_fp4_lattice_memory16_2x2;
     localparam integer PE_COUNT=4;
     localparam [31:0] ACT_BASE=32'h00000080;

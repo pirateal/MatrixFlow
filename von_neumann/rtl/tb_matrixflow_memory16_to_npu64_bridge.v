@@ -1,4 +1,4 @@
-\`timescale 1ns/1ps
+`timescale 1ns/1ps
 module tb_matrixflow_memory16_to_npu64_bridge;
     reg clk=0;
     always #5 clk=~clk;
