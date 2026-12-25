@@ -1,0 +1,43 @@
+name: MatrixLTO CPU validation
+
+on:
+  push:
+    branches:
+      - matrixlto-cpu-v1
+    paths:
+      - "MatrixLTO/**"
+      - ".github/workflows/matrixlto-cpu.yml"
+  pull_request:
+    paths:
+      - "MatrixLTO/**"
+      - ".github/workflows/matrixlto-cpu.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixlto-cpu-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cpu-tests:
+    name: MatrixLTO correctness (Ubuntu CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify hosted CPU
+        run: |
+          uname -a
+          lscpu | grep -E 'Model name|CPU\\(s\\)|L[123] cache' | head -n 10
+          python --version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip numpy pytest
+      - name: Run MatrixLTO test suite
+        run: python -m pytest -q MatrixLTO/tests
+      - name: Run controller demonstration
+        run: python -m MatrixLTO.lto_controller

@@ -1,48 +1,65 @@
-# Matrix LTO Tape Controller
+# MatrixFlow MatrixLTO Storage Engine
 
-This project is a virtual LTO-style tape storage controller built using matrix-based logic — a core principle of the MatrixFlow computing framework. It simulates a software-defined tape device using positionally indexed matrix memory rather than traditional file systems or hardware blocks.
+MatrixLTO is an experimental, software-defined tape-storage model in which a
+2D NumPy byte matrix is the storage medium. The matrix is exposed as fixed-size
+logical tape blocks and accessed through a tape-head controller.
 
-## 🚀 Features
+**Scope:** this is a virtual storage controller and research prototype. It is
+not a physical LTO drive, does not implement the LTO protocol, and does not
+claim magnetic-tape compatibility.
 
-- Matrix-structured virtual tape (default: 1024×1024)
-- Read/Write operations mapped to head position
-- Seek and rewind commands
-- Load/unload tape simulation
-- Easy to extend into 3D/4D matrix space or RAID logic
-- Aligned with GPU-accelerated CuPy upgrades (MatrixFlow ready)
+## Current implementation
 
-## 🧠 Conceptual Overview
+- Configurable 2D matrix geometry and logical block size.
+- Sequential block writes/reads, seek, rewind, load and unload.
+- Explicit capacity, end-of-data and unloaded-device errors.
+- Per-block SHA-256 integrity checks.
+- Atomic save/load of a portable MatrixLTO image.
+- CPU-only test suite; no CUDA or GPU is required.
 
-| Component        | Matrix Representation         | Notes                               |
-|------------------|-------------------------------|-------------------------------------|
-| Tape medium      | 2D Matrix (NumPy/CuPy)         | Replaceable with multi-D            |
-| Tape head        | `(x, y)` index                 | Current read/write position         |
-| Rewind           | Reset to `(0, 0)`              | Simulates magnetic rewind           |
-| Seek             | Move head to `(x, y)`          | Allows direct block control         |
-| Storage          | `matrix[x][y] = data`          | No traditional filesystem needed    |
+## Quick start
 
-## 🧪 Example Output
+~~~bash
+python -m pip install numpy
+python - <<'PY'
+from MatrixLTO.lto_controller import MatrixLTOTape
 
-```
-Tape loaded
-Wrote 42 at (0, 0)
-Read 42 at (0, 0)
-Position set to (0, 1)
-Wrote 99 at (0, 1)
-Read 99 at (0, 1)
-Tape rewound to beginning
-Read 42 at (0, 0)
-Tape unloaded
-```
+tape = MatrixLTOTape(rows=64, columns=64, block_size=256)
+tape.load()
+tape.write(b"MatrixFlow storage experiment")
+tape.rewind()
+print(tape.read(1))
+tape.save_image("demo.mflto")
+PY
+~~~
 
-## 📦 Future Expansion
+Run tests:
 
-- RAID-style mirroring using multiple tapes
-- Matrix-based virtual file system blocks
-- VRAM tape device via CuPy/TensorCore
-- Remote access controller and GUI
-- Compression and revision history using 4D matrix
+~~~bash
+python -m pip install pytest
+python -m pytest -q MatrixLTO/tests
+~~~
 
-## 📜 License
+## Matrix addressing
 
-MIT License (or specify your own)
+The matrix is flattened in row-major order. Logical block b occupies the byte
+interval [b * block_size, (b + 1) * block_size). This makes the mapping
+explicit and testable while preserving the 2D matrix as the backing medium.
+
+## CPU validation
+
+GitHub Actions runs on an Ubuntu hosted CPU runner. It reports the CPU,
+installs NumPy and pytest, runs the correctness suite, and executes the
+controller demonstration. The workflow is intentionally independent of CUDA.
+
+## Next research stages
+
+1. Add throughput/latency benchmarks against a bytearray and ordinary file I/O.
+2. Explore row/stripe layouts, multi-plane metadata, and matrix-based parity.
+3. Test larger media geometries and sequential versus random access.
+4. Only retain optimisations that preserve exact data and improve measured
+   throughput, latency, memory use, or integrity.
+
+## License
+
+MIT (see repository license).
