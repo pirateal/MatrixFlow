@@ -10,12 +10,36 @@ import argparse
 import http.client
 import json
 import os
+import socket
 import ssl
 import uuid
 from urllib.parse import urlencode, urlsplit
 
 from protocol import DEFAULT_MAX_PAYLOAD_BYTES, decode_frame, encode_frame
 
+class IPv4HTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection that explicitly selects IPv4 on dual-stack runners."""
+
+    def connect(self) -> None:
+        addresses = socket.getaddrinfo(
+            self.host, self.port, socket.AF_INET, socket.SOCK_STREAM
+        )
+        last_error = None
+        for family, socktype, proto, _canonname, sockaddr in addresses:
+            sock = socket.socket(family, socktype, proto)
+            try:
+                sock.settimeout(self.timeout)
+                if self.source_address:
+                    sock.bind(self.source_address)
+                sock.connect(sockaddr)
+                self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+                return
+            except OSError as exc:
+                last_error = exc
+                sock.close()
+        if last_error is not None:
+            raise last_error
+        raise OSError(f"No IPv4 address available for {self.host}")
 
 class NetworkAgent:
     def __init__(self, url: str, user_id: str, token: str, timeout: float = 30.0):
@@ -28,7 +52,7 @@ class NetworkAgent:
         self.token = token
         self.path_prefix = parsed.path.rstrip("/")
         if parsed.scheme == "https":
-            self.connection = http.client.HTTPSConnection(
+            self.connection = IPv4HTTPSConnection(
                 parsed.hostname,
                 parsed.port or 443,
                 timeout=timeout,
