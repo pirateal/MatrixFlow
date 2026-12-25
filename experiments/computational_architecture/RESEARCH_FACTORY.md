@@ -39,6 +39,18 @@ Choose 7, 15 or 25 repeats. Keep the MoE/NPU CPU lane enabled for a whole-projec
 - CUDA is not assumed to be available on hosted runners. The NPU lane intentionally validates the CPU reference path.
 - No result is automatically merged into the production kernel. Promote only a change that is exact, repeatable, and improves the target workload without unacceptable regressions.
 
-## Next expansion
+## Factory expansion plan
 
-The next useful lanes are RTL/Yosys synthesis and a reproducible CUDA lane on a self-hosted GPU runner. These should be added as isolated jobs with their own exactness gates and artifacts, not mixed into CPU timing comparisons.
+The next factory wave is designed to increase independent experiments without making correctness dependent on benchmark success:
+
+1. **Layout and schedule matrix:** run Morton ordering, compact connection schedules, topology/operator separation, and sparse-delta alternatives as separate jobs. Each candidate must pass its existing exactness test before timing.
+2. **RTL synthesis:** add a Yosys lane for the arbiter/ALU RTL experiments, recording cell counts and timing estimates as synthesis proxies. Keep these separate from software CPU timings.
+3. **Compiler/platform matrix:** retain GCC/Linux and MSVC/Windows as separate portability lanes; never compare their raw times as if they were the same machine.
+4. **NPU CPU validation:** retain the independent MoE branch test path and extend it with bounded shape sweeps only after the smoke tests remain stable.
+5. **CUDA:** use a self-hosted GPU runner for NVIDIA measurements. Hosted CPU runners cannot establish CUDA performance.
+
+Each new lane must upload machine-readable records, include source revision and CPU/compiler metadata, and keep correctness checks separate from performance ranking. The aggregate should identify failed or skipped lanes rather than silently omitting them.
+
+## Development rule
+
+The factory is a research accelerator, not an automatic kernel promoter. A candidate advances only when its exactness checks pass, repeated runs show a stable improvement, and the target workload benefits. Hosted-runner winners are shortlisted for confirmation on the i5-10400/RTX 3060 system.
