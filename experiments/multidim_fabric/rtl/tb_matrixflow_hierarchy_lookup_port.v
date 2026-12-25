@@ -66,11 +66,13 @@ module tb_matrixflow_hierarchy_lookup_port;
         if (!resp_valid || resp_hit) begin
             $display("FAIL replacement miss response"); $fatal(1);
         end
-        @(negedge clk); req_valid=0; resp_ready=0;
+        // The replacement response is now valid. Consume it explicitly.
+        @(negedge clk); req_valid=0; resp_ready=1;
         @(posedge clk); #1;
         if (resp_valid) begin
             $display("FAIL response did not retire"); $fatal(1);
         end
+        @(negedge clk); resp_ready=0;
 
         $display("PASS: ready/valid lookup port and back-pressure");
         $finish;
