@@ -99,6 +99,60 @@ jobs:
           path: research-results/
           retention-days: 30
 
+  layout-candidate:
+    name: Layout and schedule candidate — ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - name: Morton tile ordering
+            test: test_fp4_morton_layout.py
+            source: fp4_morton_layout.cpp
+            executable: fp4_morton_layout
+            args: --tiles 12 --iterations 4 --repeats 5
+          - name: Compact 4D schedule
+            test: test_fp4_compact_4d_schedule.py
+            source: fp4_compact_4d_schedule.cpp
+            executable: fp4_compact_4d_schedule
+            args: --tiles 12 --iterations 4 --repeats 5
+          - name: Topology operator separation
+            test: test_fp4_topology_operator_separation.py
+            source: fp4_topology_operator_separation.cpp
+            executable: fp4_topology_operator_separation
+            args: --tiles 12 --iterations 4 --repeats 5
+          - name: Event-driven sparse update
+            test: test_fp4_event_driven_4d.py
+            source: fp4_event_driven_4d.cpp
+            executable: fp4_event_driven_4d
+            args: --tiles 12 --iterations 4 --changed-tiles 32
+          - name: Queue delta propagation
+            test: test_fp4_queue_delta_4d.py
+            source: fp4_queue_delta_4d.cpp
+            executable: fp4_queue_delta_4d
+            args: --tiles 12 --iterations 4 --changed-tiles 32 --repeats 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install numerical dependency
+        run: python -m pip install --upgrade pip numpy
+      - name: Exactness gate
+        run: python experiments/computational_architecture/${{ matrix.test }}
+      - name: Compile and benchmark candidate
+        run: |
+          set -euo pipefail
+          c++ -O3 -march=native -std=c++17 experiments/computational_architecture/${{ matrix.source }} -o candidate
+          ./candidate ${{ matrix.args }} | tee candidate.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-factory-layout-${{ strategy.job-index }}
+          path: candidate.jsonl
+          retention-days: 30
+
   adaptive-controller:
     name: Adaptive sparse/dense controller validation
     runs-on: ubuntu-latest
@@ -211,7 +265,7 @@ jobs:
   aggregate:
     name: Aggregate experiment artifacts and campaign status
     if: always()
-    needs: [core-correctness, fp4-size-sweep, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
+    needs: [core-correctness, fp4-size-sweep, layout-candidate, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -224,6 +278,7 @@ jobs:
         env:
           CORE_RESULT: ${{ needs.core-correctness.result }}
           FP4_RESULT: ${{ needs.fp4-size-sweep.result }}
+          LAYOUT_RESULT: ${{ needs.layout-candidate.result }}
           ADAPTIVE_RESULT: ${{ needs.adaptive-controller.result }}
           WINDOWS_RESULT: ${{ needs.windows-msvc-portability.result }}
           MOE_RESULT: ${{ needs.moe-npu-cpu.result }}
@@ -234,6 +289,7 @@ jobs:
           rows = {
             "core_correctness": os.environ["CORE_RESULT"],
             "fp4_size_sweep": os.environ["FP4_RESULT"],
+            "layout_candidate_matrix": os.environ["LAYOUT_RESULT"],
             "adaptive_controller": os.environ["ADAPTIVE_RESULT"],
             "windows_msvc": os.environ["WINDOWS_RESULT"],
             "moe_npu_cpu": os.environ["MOE_RESULT"],
