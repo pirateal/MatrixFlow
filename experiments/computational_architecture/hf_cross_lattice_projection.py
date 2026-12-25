@@ -19,6 +19,8 @@ from pathlib import Path
 
 import numpy as np
 
+from hf_activation_io import load_projection_activations
+
 
 def _dominant_basis(unfolding: np.ndarray, rank: int) -> np.ndarray:
     """Return the top-rank left singular vectors via a small Gram matrix."""
@@ -123,6 +125,9 @@ class CrossLatticeRecord:
     cross_lattice_multiply_add_ops: int
     operation_ratio: float
     batch_size: int
+    input_distribution: str
+    activation_rows: int
+    activation_data_sha256: str
     factor_build_ms: float
     residual_extract_ms: float
     dense_apply_ms: float
@@ -155,6 +160,8 @@ def run_case(
     batch_size: int = 32,
     output_error_target: float = 0.01,
     seed: int = 42042,
+    activation_inputs: np.ndarray | None = None,
+    activation_data_sha256: str = "",
 ) -> CrossLatticeRecord:
     w = np.asarray(weight, dtype=np.float32)
     if w.ndim != 2 or not np.isfinite(w).all():
@@ -205,8 +212,22 @@ def run_case(
     )
     weight_max_abs_error = float(np.max(np.abs(weight_delta)))
 
-    rng = np.random.default_rng(seed + block_size * 101 + rank)
-    inputs = rng.standard_normal((batch_size, n), dtype=np.float32)
+    if activation_inputs is None:
+        rng = np.random.default_rng(seed + block_size * 101 + rank)
+        inputs = rng.standard_normal((batch_size, n), dtype=np.float32)
+        input_distribution = "gaussian_reference"
+        activation_rows = 0
+        activation_hash = ""
+    else:
+        inputs = np.asarray(activation_inputs, dtype=np.float32)
+        if inputs.ndim != 2 or inputs.shape[0] < 1 or inputs.shape[1] != n or not np.isfinite(inputs).all():
+            raise ValueError("activation inputs have invalid shape or values")
+        if len(activation_data_sha256) != 64:
+            raise ValueError("real activation inputs require a SHA256 archive digest")
+        input_distribution = "smollm2_layer15_forward_activation"
+        activation_rows = int(inputs.shape[0])
+        activation_hash = activation_data_sha256
+    timed_inputs = inputs[: min(batch_size, inputs.shape[0])]
     dense_output = inputs @ w.T
 
     def factor_apply(x: np.ndarray) -> np.ndarray:
@@ -228,10 +249,10 @@ def run_case(
     factor_times: list[float] = []
     for _ in range(repeats):
         t0 = time.perf_counter()
-        dense_now = inputs @ w.T
+        dense_now = timed_inputs @ w.T
         dense_times.append((time.perf_counter() - t0) * 1000.0)
         t0 = time.perf_counter()
-        factor_now = factor_apply(inputs)
+        factor_now = factor_apply(timed_inputs)
         factor_times.append((time.perf_counter() - t0) * 1000.0)
         if not np.isfinite(dense_now).all() or not np.isfinite(factor_now).all():
             raise FloatingPointError("Non-finite output in benchmark")
@@ -246,8 +267,9 @@ def run_case(
     index_storage = residual_count * (row_bits + col_bits)
     residual_storage = residual_count * 4 + index_storage + (32 if residual_count else 0)
     total_storage = basis_storage + core_storage + residual_storage
-    dense_ops = 2 * batch_size * total
-    factor_ops = 2 * batch_size * (
+    timed_batch_size = int(timed_inputs.shape[0])
+    dense_ops = 2 * timed_batch_size * total
+    factor_ops = 2 * timed_batch_size * (
         n * rank + out_blocks * in_blocks * rank * rank + m * rank + residual_count
     )
     digest = hashlib.sha256(dense_output.tobytes()).hexdigest()
@@ -280,7 +302,10 @@ def run_case(
         dense_multiply_add_ops=dense_ops,
         cross_lattice_multiply_add_ops=factor_ops,
         operation_ratio=dense_ops / factor_ops,
-        batch_size=batch_size,
+        batch_size=timed_batch_size,
+        input_distribution=input_distribution,
+        activation_rows=activation_rows,
+        activation_data_sha256=activation_hash,
         factor_build_ms=factor_build_ms,
         residual_extract_ms=residual_extract_ms,
         dense_apply_ms=dense_apply_ms,
@@ -310,10 +335,20 @@ def main() -> None:
     parser.add_argument("--rank", type=int, required=True)
     parser.add_argument("--residual-density", type=float, required=True)
     parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--activation-dir", type=Path, default=None)
     args = parser.parse_args()
     manifest = json.loads((args.sample_dir / "manifest.json").read_text(encoding="utf-8"))
     with np.load(args.sample_dir / "smollm2_mlp_layer15.npz") as data:
         weight = np.asarray(data[args.projection], dtype=np.float32)
+    activation_inputs = None
+    activation_sha256 = ""
+    if args.activation_dir is not None:
+        activation_inputs, activation_manifest = load_projection_activations(
+            args.activation_dir, args.projection, weight.shape[1],
+            expected_model_revision=manifest["model_revision"],
+            expected_model_file_sha256=manifest["model_file_sha256"],
+        )
+        activation_sha256 = activation_manifest["activation_file_sha256"]
     record = run_case(
         weight=weight,
         model_id=manifest["model_id"],
@@ -325,6 +360,8 @@ def main() -> None:
         rank=args.rank,
         residual_density=args.residual_density,
         repeats=args.repeats,
+        activation_inputs=activation_inputs,
+        activation_data_sha256=activation_sha256,
     )
     print(json.dumps(asdict(record), sort_keys=True))
 

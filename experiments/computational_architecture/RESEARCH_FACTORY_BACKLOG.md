@@ -111,3 +111,6 @@ This is an approximation of arbitrary imported tensors, not a lossless identity.
 | F-023 | P1 | Validate Pass43 shared-local-basis cross-lattice projection on imported model weights | Pass43 implementation and four local unit tests complete; 54-case GitHub batch queued | Compare shared local bases + per-cell interaction cores + INT4 residual against global low-rank; retain dense fallback unless every MLP projection passes accuracy, storage and speed gates |
 
 Pass43 expands the imported-weight research from a single global low-rank approximation to the shared-local-basis cross-lattice method. Pass42's 4D Tucker lane remains independent. The factory now runs both matrices in parallel and combines their 90 records into one fail-closed production batch gate. A passing metadata gate is only a shortlist: packed payload serialization, native CPU execution, full-layer inference, and target-PC measurements remain separate required milestones.
+
+
+| F-024 | P1 | Capture actual SmolLM2 layer-15 MLP inputs for approximation validation | Pass44 CPU hook capture and activation-aware projection evaluation implemented; CI pending | Use pinned checkpoint revision and real token activations for gate/up/down projections; fail closed on Gaussian-only candidates |

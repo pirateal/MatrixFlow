@@ -9,6 +9,7 @@ import argparse, hashlib, json, math, statistics, time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 import numpy as np
+from hf_activation_io import load_projection_activations
 
 @dataclass(frozen=True)
 class TuckerWeightRecord:
@@ -35,6 +36,9 @@ class TuckerWeightRecord:
     factor_residual_multiply_add_ops: int
     operation_ratio: float
     batch_size: int
+    input_distribution: str
+    activation_rows: int
+    activation_data_sha256: str
     factor_build_ms: float
     residual_extract_ms: float
     dense_apply_ms: float
@@ -93,7 +97,8 @@ def _apply_residual(output,inputs,rows,cols,qvalues,scale):
 
 def run_case(weight,model_id,model_revision,model_file_sha256,layer_index,projection,
              rank_out,rank_in,residual_density,repeats=5,batch_size=32,
-             output_local=16,input_local=16,output_error_target=0.01,seed=42042):
+             output_local=16,input_local=16,output_error_target=0.01,seed=42042,
+             activation_inputs=None,activation_data_sha256=""):
     w=np.asarray(weight,dtype=np.float32)
     if w.ndim!=2 or not np.isfinite(w).all():
         raise ValueError("weight must be finite and 2D")
@@ -136,8 +141,22 @@ def run_case(weight,model_id,model_revision,model_file_sha256,layer_index,projec
     werr=reconstructed-tensor
     weight_rel=float(np.linalg.norm(werr)/max(float(np.linalg.norm(tensor)),1e-30))
     weight_max=float(np.max(np.abs(werr)))
-    rng=np.random.default_rng(seed)
-    x=rng.standard_normal((batch_size,w.shape[1]),dtype=np.float32)
+    if activation_inputs is None:
+        rng=np.random.default_rng(seed)
+        x=rng.standard_normal((batch_size,w.shape[1]),dtype=np.float32)
+        input_distribution="gaussian_reference"
+        activation_rows=0
+        activation_hash=""
+    else:
+        x=np.asarray(activation_inputs,dtype=np.float32)
+        if x.ndim!=2 or x.shape[0]<1 or x.shape[1]!=w.shape[1] or not np.isfinite(x).all():
+            raise ValueError("activation inputs have invalid shape or values")
+        if len(activation_data_sha256)!=64:
+            raise ValueError("real activation inputs require a SHA256 archive digest")
+        input_distribution="smollm2_layer15_forward_activation"
+        activation_rows=int(x.shape[0])
+        activation_hash=activation_data_sha256
+    timed_x=x[:min(batch_size,x.shape[0])]
     dense=x@w.T
     def apply(z):
         y=tucker_apply(ao,core,bi,z,shape)
@@ -151,8 +170,8 @@ def run_case(weight,model_id,model_revision,model_file_sha256,layer_index,projec
     output_max=float(np.max(np.abs(delta)))
     dense_times=[]; factor_times=[]
     for _ in range(repeats):
-        t0=time.perf_counter(); yd=x@w.T; dense_times.append((time.perf_counter()-t0)*1000)
-        t0=time.perf_counter(); yf=apply(x); factor_times.append((time.perf_counter()-t0)*1000)
+        t0=time.perf_counter(); yd=timed_x@w.T; dense_times.append((time.perf_counter()-t0)*1000)
+        t0=time.perf_counter(); yf=apply(timed_x); factor_times.append((time.perf_counter()-t0)*1000)
         if not np.isfinite(yd).all() or not np.isfinite(yf).all():
             raise FloatingPointError("non-finite result")
     dense_ms=statistics.median(dense_times)
@@ -163,8 +182,9 @@ def run_case(weight,model_id,model_revision,model_file_sha256,layer_index,projec
     index_storage=int(count*coord_bits)
     residual_bits=int(count*4+index_storage+(32 if count else 0))
     total_bits=factor_bits+residual_bits
-    dense_ops=int(2*batch_size*w.size)
-    factor_ops=int(2*batch_size*(ic*rank_in*il+rank_out*rank_in*ol*il+oc*rank_out*ol+count))
+    timed_batch_size=int(timed_x.shape[0])
+    dense_ops=int(2*timed_batch_size*w.size)
+    factor_ops=int(2*timed_batch_size*(ic*rank_in*il+rank_out*rank_in*ol+oc*rank_out*ol+count))
     return TuckerWeightRecord(
         experiment="pass42_hf_weight_tucker_4d_int4_residual",
         model_id=model_id,model_revision=model_revision,model_file_sha256=model_file_sha256,
@@ -176,7 +196,9 @@ def run_case(weight,model_id,model_revision,model_file_sha256,layer_index,projec
         residual_index_bits=index_storage,total_factor_residual_storage_bits=total_bits,
         storage_ratio=dense_bits/max(total_bits,1),dense_multiply_add_ops=dense_ops,
         factor_residual_multiply_add_ops=factor_ops,operation_ratio=dense_ops/max(factor_ops,1),
-        batch_size=batch_size,factor_build_ms=build_ms,residual_extract_ms=residual_ms,
+        batch_size=timed_batch_size,input_distribution=input_distribution,
+        activation_rows=activation_rows,activation_data_sha256=activation_hash,
+        factor_build_ms=build_ms,residual_extract_ms=residual_ms,
         dense_apply_ms=dense_ms,factor_residual_apply_ms=factor_ms,
         apply_speedup=dense_ms/max(factor_ms,1e-30),weight_relative_fro_error=weight_rel,
         weight_max_abs_error=weight_max,output_relative_error=output_rel,
@@ -192,14 +214,23 @@ def main():
     p.add_argument("--rank-out",type=int,required=True); p.add_argument("--rank-in",type=int,required=True)
     p.add_argument("--residual-density",type=float,required=True)
     p.add_argument("--repeats",type=int,default=5); p.add_argument("--batch-size",type=int,default=32)
+    p.add_argument("--activation-dir",type=Path,default=None)
     p.add_argument("--output-local",type=int,default=16); p.add_argument("--input-local",type=int,default=16)
     a=p.parse_args()
     manifest=json.loads((a.sample_dir/"manifest.json").read_text(encoding="utf-8"))
     with np.load(a.sample_dir/"smollm2_mlp_layer15.npz") as data:
         weight=np.asarray(data[a.projection],dtype=np.float32)
+    activation_inputs=None; activation_sha256=""
+    if a.activation_dir is not None:
+        activation_inputs,activation_manifest=load_projection_activations(
+            a.activation_dir,a.projection,weight.shape[1],
+            expected_model_revision=manifest["model_revision"],
+            expected_model_file_sha256=manifest["model_file_sha256"])
+        activation_sha256=activation_manifest["activation_file_sha256"]
     result=run_case(weight,manifest["model_id"],manifest["model_revision"],manifest["model_file_sha256"],
         manifest["layer_index"],a.projection,a.rank_out,a.rank_in,a.residual_density,
-        repeats=a.repeats,batch_size=a.batch_size,output_local=a.output_local,input_local=a.input_local)
+        repeats=a.repeats,batch_size=a.batch_size,output_local=a.output_local,input_local=a.input_local,
+        activation_inputs=activation_inputs,activation_data_sha256=activation_sha256)
     print(json.dumps(asdict(result),sort_keys=True))
 
 if __name__=="__main__":

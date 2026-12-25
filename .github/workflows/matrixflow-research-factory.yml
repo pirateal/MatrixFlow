@@ -46,7 +46,9 @@ jobs:
         run: python -m pip install --upgrade pip numpy
       - name: Run computational architecture unit suite
         working-directory: experiments/computational_architecture
-        run: python -m unittest -v
+        run: |
+          python -m unittest -v
+          python -m unittest -v test_hf_activation_io.py
       - name: Run independent lattice and algebra exactness checks
         run: |
           set -euo pipefail
@@ -363,9 +365,39 @@ jobs:
           path: model-sample/
           retention-days: 30
 
+  hf-activation-capture:
+    name: Capture real layer-15 SmolLM2 MLP projection inputs
+    needs: [hf-model-sample]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU inference runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "transformers>=4.48,<5" safetensors huggingface_hub ml_dtypes numpy
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-mlp-sample
+          path: model-sample/
+      - name: Capture inputs from a pinned full-model forward pass
+        run: |
+          set -euo pipefail
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python experiments/computational_architecture/hf_model_activation_capture.py --sample-dir model-sample --output-dir activation-data --max-tokens-per-prompt 96 --threads 4
+          cat activation-data/manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-layer15-activations
+          path: activation-data/
+          retention-days: 30
+
   hf-weight-rank-residual:
     name: SmolLM2 real weights — ${{ matrix.projection }} / rank ${{ matrix.rank }} / residual ${{ matrix.residual_density }}
-    needs: [hf-model-sample]
+    needs: [hf-model-sample, hf-activation-capture]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -386,11 +418,15 @@ jobs:
         with:
           name: research-factory-smollm2-135m-mlp-sample
           path: model-sample/
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-layer15-activations
+          path: activation-data/
       - name: Measure real-weight rank and residual trade-off
         run: |
           set -euo pipefail
           mkdir -p research-results
-          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python experiments/computational_architecture/hf_weight_rank_residual.py --sample-dir model-sample --projection ${{ matrix.projection }} --rank ${{ matrix.rank }} --residual-density ${{ matrix.residual_density }} --repeats 5 | tee "research-results/${{ matrix.projection }}-r${{ matrix.rank }}-e${{ matrix.residual_density }}.jsonl"
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python experiments/computational_architecture/hf_weight_rank_residual.py --sample-dir model-sample --activation-dir activation-data --projection ${{ matrix.projection }} --rank ${{ matrix.rank }} --residual-density ${{ matrix.residual_density }} --repeats 5 | tee "research-results/${{ matrix.projection }}-r${{ matrix.rank }}-e${{ matrix.residual_density }}.jsonl"
       - uses: actions/upload-artifact@v4
         with:
           name: research-factory-smollm2-135m-${{ matrix.projection }}-r${{ matrix.rank }}-e${{ matrix.residual_density }}
@@ -400,7 +436,7 @@ jobs:
 
   hf-tucker-cross-lattice:
     name: SmolLM2 real weights — 4D cross-lattice / ${{ matrix.projection }} / ranks ${{ matrix.rank_out }}x${{ matrix.rank_in }} / residual ${{ matrix.residual_density }}
-    needs: [hf-model-sample]
+    needs: [hf-model-sample, hf-activation-capture]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -563,11 +599,15 @@ jobs:
         with:
           name: research-factory-smollm2-135m-mlp-sample
           path: model-sample/
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-layer15-activations
+          path: activation-data/
       - name: Measure two-axis 4D Tucker representation on imported weights
         run: |
           set -euo pipefail
           mkdir -p research-results
-          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python experiments/computational_architecture/hf_tucker_4d.py --sample-dir model-sample --projection ${{ matrix.projection }} --rank-out ${{ matrix.rank_out }} --rank-in ${{ matrix.rank_in }} --residual-density ${{ matrix.residual_density }} --repeats 5 | tee research-results/hf-tucker-4d.jsonl
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python experiments/computational_architecture/hf_tucker_4d.py --sample-dir model-sample --activation-dir activation-data --projection ${{ matrix.projection }} --rank-out ${{ matrix.rank_out }} --rank-in ${{ matrix.rank_in }} --residual-density ${{ matrix.residual_density }} --repeats 5 | tee research-results/hf-tucker-4d.jsonl
       - uses: actions/upload-artifact@v4
         with:
           name: research-factory-smollm2-4d-${{ matrix.projection }}-ro${{ matrix.rank_out }}-ri${{ matrix.rank_in }}-e${{ matrix.residual_density }}
@@ -576,7 +616,7 @@ jobs:
 
   hf-tucker-production-batch:
     name: 4D cross-lattice candidate gate — real model weights
-    needs: [hf-model-sample, hf-tucker-cross-lattice]
+    needs: [hf-model-sample, hf-activation-capture, hf-tucker-cross-lattice]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -589,9 +629,16 @@ jobs:
           pattern: research-factory-smollm2-4d-*
           path: tucker-results/
           merge-multiple: false
+      - name: Download pinned activation archive
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: research-factory-smollm2-135m-layer15-activations
+          path: activation-data/
       - name: Select 4D candidates only when all production gates pass
         env:
           HF_SAMPLE_RESULT: ${{ needs.hf-model-sample.result }}
+          HF_ACTIVATION_RESULT: ${{ needs.hf-activation-capture.result }}
           HF_MATRIX_RESULT: ${{ needs.hf-tucker-cross-lattice.result }}
         run: |
           set -euo pipefail
@@ -607,7 +654,7 @@ jobs:
 
   hf-cross-lattice-projection:
     name: Pass43 SmolLM2 shared-basis lattice — ${{ matrix.projection }} / block ${{ matrix.block_size }} / rank ${{ matrix.rank }}
-    needs: [hf-model-sample]
+    needs: [hf-model-sample, hf-activation-capture]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -629,11 +676,15 @@ jobs:
         with:
           name: research-factory-smollm2-135m-mlp-sample
           path: model-sample/
+      - uses: actions/download-artifact@v4
+        with:
+          name: research-factory-smollm2-135m-layer15-activations
+          path: activation-data/
       - name: Measure Pass43 shared-basis cross-lattice projection
         run: |
           set -euo pipefail
           mkdir -p research-results
-          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python experiments/computational_architecture/hf_cross_lattice_projection.py --sample-dir model-sample --projection ${{ matrix.projection }} --block-size ${{ matrix.block_size }} --rank ${{ matrix.rank }} --residual-density ${{ matrix.residual_density }} --repeats 5 | tee "research-results/${{ matrix.projection }}-b${{ matrix.block_size }}-r${{ matrix.rank }}-e${{ matrix.residual_density }}.jsonl"
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python experiments/computational_architecture/hf_cross_lattice_projection.py --sample-dir model-sample --activation-dir activation-data --projection ${{ matrix.projection }} --block-size ${{ matrix.block_size }} --rank ${{ matrix.rank }} --residual-density ${{ matrix.residual_density }} --repeats 5 | tee "research-results/${{ matrix.projection }}-b${{ matrix.block_size }}-r${{ matrix.rank }}-e${{ matrix.residual_density }}.jsonl"
       - uses: actions/upload-artifact@v4
         with:
           name: research-factory-smollm2-135m-cross-${{ matrix.projection }}-b${{ matrix.block_size }}-r${{ matrix.rank }}-e${{ matrix.residual_density }}
@@ -752,7 +803,7 @@ jobs:
 
   hf-production-batch:
     name: Production batch gate — real model weights
-    needs: [hf-model-sample, hf-weight-rank-residual, hf-cross-lattice-projection]
+    needs: [hf-model-sample, hf-activation-capture, hf-weight-rank-residual, hf-cross-lattice-projection]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -768,6 +819,7 @@ jobs:
       - name: Select candidates only when all production gates pass
         env:
           HF_SAMPLE_RESULT: ${{ needs.hf-model-sample.result }}
+          HF_ACTIVATION_RESULT: ${{ needs.hf-activation-capture.result }}
           HF_MATRIX_RESULT: ${{ needs.hf-weight-rank-residual.result }}
           HF_CROSS_LATTICE_RESULT: ${{ needs.hf-cross-lattice-projection.result }}
         run: |
@@ -787,7 +839,7 @@ jobs:
   aggregate:
     name: Aggregate experiment artifacts and campaign status
     if: always()
-    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, queue-scan-spatial-pattern, queue-scan-spatial-policy, queue-end-to-end-reuse, structured-rank-residual, hf-model-sample, hf-weight-rank-residual, hf-cross-lattice-projection, hf-production-batch, hf-tucker-cross-lattice, hf-tucker-production-batch, unequal-dimensional-lattice, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
+    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, queue-scan-spatial-pattern, queue-scan-spatial-policy, queue-end-to-end-reuse, structured-rank-residual, hf-model-sample, hf-activation-capture, hf-weight-rank-residual, hf-cross-lattice-projection, hf-production-batch, hf-tucker-cross-lattice, hf-tucker-production-batch, unequal-dimensional-lattice, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -808,6 +860,7 @@ jobs:
           QUEUE_REUSE_RESULT: ${{ needs.queue-end-to-end-reuse.result }}
           RANK_RESIDUAL_RESULT: ${{ needs.structured-rank-residual.result }}
           HF_MODEL_SAMPLE_RESULT: ${{ needs.hf-model-sample.result }}
+          HF_ACTIVATION_RESULT: ${{ needs.hf-activation-capture.result }}
           HF_WEIGHT_RESIDUAL_RESULT: ${{ needs.hf-weight-rank-residual.result }}
           HF_CROSS_LATTICE_RESULT: ${{ needs.hf-cross-lattice-projection.result }}
           HF_PRODUCTION_BATCH_RESULT: ${{ needs.hf-production-batch.result }}
@@ -832,6 +885,7 @@ jobs:
             "queue_end_to_end_reuse": os.environ["QUEUE_REUSE_RESULT"],
             "structured_rank_residual": os.environ["RANK_RESIDUAL_RESULT"],
             "hf_model_weight_sample": os.environ["HF_MODEL_SAMPLE_RESULT"],
+            "hf_model_activation_capture": os.environ["HF_ACTIVATION_RESULT"],
             "hf_weight_rank_residual": os.environ["HF_WEIGHT_RESIDUAL_RESULT"],
             "hf_cross_lattice_projection": os.environ["HF_CROSS_LATTICE_RESULT"],
             "hf_production_batch": os.environ["HF_PRODUCTION_BATCH_RESULT"],

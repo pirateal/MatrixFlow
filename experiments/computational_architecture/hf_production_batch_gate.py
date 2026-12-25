@@ -76,8 +76,16 @@ def select_candidates(
         error = _finite(item, "output_relative_error")
         storage = _finite(item, "storage_ratio")
         speed = _finite(item, "apply_speedup")
+        activation_rows = _finite(item, "activation_rows")
+        activation_hash = item.get("activation_data_sha256")
+        real_activation = (
+            item.get("input_distribution") == "smollm2_layer15_forward_activation"
+            and activation_rows is not None and activation_rows > 0
+            and isinstance(activation_hash, str) and len(activation_hash) == 64
+        )
         acceptable = (
-            error is not None and error <= max_output_error
+            real_activation
+            and error is not None and error <= max_output_error
             and storage is not None and storage >= min_storage_ratio
             and speed is not None and speed >= min_apply_speedup
         )
@@ -117,6 +125,9 @@ def select_candidates(
             "source_shape": best["source_shape"],
             "model_revision": best["model_revision"],
             "model_file_sha256": best["model_file_sha256"],
+            "input_distribution": best["input_distribution"],
+            "activation_rows": best["activation_rows"],
+            "activation_data_sha256": best["activation_data_sha256"],
         }
         if "block_size" in best:
             candidate["block_size"] = best["block_size"]
@@ -142,6 +153,7 @@ def build_report(
     sample_result: str, matrix_result: str,
     experiment_name: str | None = None,
     cross_lattice_result: str = "success",
+    activation_result: str = "unknown",
 ) -> dict[str, Any]:
     records = load_records(results_dir, experiment_name)
     selection = select_candidates(
@@ -168,10 +180,26 @@ def build_report(
         and all(experiment_counts.get(name, 0) == count for name, count in required_counts.items())
     )
     sample_complete = sample_result == "success"
+    activation_complete = activation_result == "success"
+    activation_hashes = sorted({
+        str(r.get("activation_data_sha256")) for r in records
+        if r.get("activation_data_sha256")
+    })
+    activation_inputs_valid = (
+        bool(records)
+        and len(activation_hashes) == 1
+        and all(
+            r.get("input_distribution") == "smollm2_layer15_forward_activation"
+            and _finite(r, "activation_rows") is not None
+            and _finite(r, "activation_rows") > 0
+            and r.get("activation_data_sha256") in activation_hashes
+            for r in records
+        )
+    )
     matrix_complete = cases_complete and matrix_jobs_ok
     candidate_ready = (
-        sample_complete and matrix_complete
-        and selection["all_projections_have_candidate"]
+        sample_complete and activation_complete and activation_inputs_valid
+        and matrix_complete and selection["all_projections_have_candidate"]
     )
     revisions = sorted({
         str(r.get("model_revision")) for r in records if r.get("model_revision")
@@ -193,6 +221,9 @@ def build_report(
             "expected_matrix_cases": expected_cases,
             "observed_matrix_cases": len(records),
             "sample_job_result": sample_result,
+            "activation_capture_job_result": activation_result,
+            "activation_inputs_valid": activation_inputs_valid,
+            "activation_archive_sha256": activation_hashes,
             "matrix_job_result": matrix_result,
             "cross_lattice_job_result": cross_lattice_result if experiment_name is None else "not-applicable",
             "required_experiments": required_counts,
@@ -224,6 +255,7 @@ def main() -> None:
         min_storage_ratio=args.min_storage_ratio,
         min_apply_speedup=args.min_apply_speedup,
         sample_result=os.environ.get("HF_SAMPLE_RESULT", "unknown"),
+        activation_result=os.environ.get("HF_ACTIVATION_RESULT", "unknown"),
         matrix_result=os.environ.get("HF_MATRIX_RESULT", "unknown"),
         experiment_name=args.experiment_name,
         cross_lattice_result=os.environ.get("HF_CROSS_LATTICE_RESULT", "success"),
@@ -238,6 +270,8 @@ def main() -> None:
         f"- **Dense fallback required:** {report['dense_fallback_required']}",
         f"- **Matrix cases:** {report['criteria']['observed_matrix_cases']} / {report['criteria']['expected_matrix_cases']}",
         f"- **Unique cases:** {report['unique_matrix_cases']} (duplicates: {report['duplicate_matrix_cases']})",
+        f"- **Activation capture job:** {report['criteria']['activation_capture_job_result']}",
+        f"- **Real activation data valid:** {report['criteria']['activation_inputs_valid']}",
         f"- **Error limit:** {args.max_output_error:.3%}",
         f"- **Minimum storage ratio:** {args.min_storage_ratio:.2f}x",
         f"- **Minimum apply speedup:** {args.min_apply_speedup:.2f}x", "",

@@ -24,6 +24,9 @@ def record(
         "source_shape": [24, 32],
         "model_revision": "a" * 40,
         "model_file_sha256": "b" * 64,
+        "input_distribution": "smollm2_layer15_forward_activation",
+        "activation_rows": 128,
+        "activation_data_sha256": "c" * 64,
     }
 
 
@@ -103,7 +106,7 @@ class ProductionBatchGateTests(unittest.TestCase):
             report = build_report(
                 root, expected_cases=36, max_output_error=0.01,
                 min_storage_ratio=1.0, min_apply_speedup=1.0,
-                sample_result="success", matrix_result="success",
+                sample_result="success", activation_result="success", matrix_result="success",
                 experiment_name="pass41_hf_weight_fp16_factor_int4_residual",
             )
             self.assertFalse(report["candidate_ready"])
@@ -120,7 +123,7 @@ class ProductionBatchGateTests(unittest.TestCase):
             report = build_report(
                 root, expected_cases=90, max_output_error=0.01,
                 min_storage_ratio=1.0, min_apply_speedup=1.0,
-                sample_result="success", matrix_result="success",
+                sample_result="success", activation_result="success", matrix_result="success",
             )
             self.assertFalse(report["candidate_ready"])
             self.assertTrue(report["dense_fallback_required"])
@@ -132,12 +135,44 @@ class ProductionBatchGateTests(unittest.TestCase):
             report = build_report(
                 root, expected_cases=90, max_output_error=0.01,
                 min_storage_ratio=1.0, min_apply_speedup=1.0,
-                sample_result="success", matrix_result="success",
+                sample_result="success", activation_result="success", matrix_result="success",
                 cross_lattice_result="failure",
             )
             self.assertFalse(report["candidate_ready"])
             self.assertTrue(report["dense_fallback_required"])
 
+
+
+    def test_gaussian_reference_cannot_become_a_candidate(self):
+        item = record("gate_proj", 32, 0.001, 4.0, 2.0)
+        item["input_distribution"] = "gaussian_reference"
+        selected = select_candidates(
+            [item], max_output_error=0.01,
+            min_storage_ratio=1.0, min_apply_speedup=1.0,
+        )
+        self.assertFalse(selected["all_projections_have_candidate"])
+        self.assertIsNone(selected["selected_by_projection"]["gate_proj"])
+
+    def test_activation_capture_failure_keeps_dense_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = [
+                record("gate_proj", 8, 0.001, 2.0, 1.1),
+                record("up_proj", 8, 0.001, 2.0, 1.1),
+                record("down_proj", 8, 0.001, 2.0, 1.1),
+            ]
+            (root / "records.jsonl").write_text(
+                "\n".join(json.dumps(x) for x in rows) + "\n", encoding="utf-8"
+            )
+            report = build_report(
+                root, expected_cases=3, max_output_error=0.01,
+                min_storage_ratio=1.0, min_apply_speedup=1.0,
+                sample_result="success", activation_result="failure",
+                matrix_result="success",
+                experiment_name="pass41_hf_weight_fp16_factor_int4_residual",
+            )
+            self.assertFalse(report["candidate_ready"])
+            self.assertTrue(report["dense_fallback_required"])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
