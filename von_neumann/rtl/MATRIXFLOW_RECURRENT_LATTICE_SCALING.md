@@ -33,6 +33,22 @@ Yosys 0.52 generic synthesis results from the parameterised top module:
 
 The generic cell count is close to linear with layer count in this particular implementation and synthesis flow. This is a useful structural observation, not a hardware efficiency result. These counts are not FPGA LUTs, ASIC standard cells, silicon area, timing, power, or energy measurements. They also do not show that the design is faster than a CPU or GPU.
 
+## Exact Python-to-RTL golden-vector verification
+
+The parameterised testbench now loads a packed expected state emitted by the Python reference model and compares the entire RTL output bus using case equality after eight timesteps. The same layer-specific initial seeds are used by both models.
+
+GitHub Actions run: https://github.com/pirateal/MatrixFlow/actions/runs/51777087727
+
+All three parameter values passed exact bit-for-bit comparison:
+
+| Layers | Packed expected state (hex; highest layer on left) | Result |
+|---:|---|---|
+| 1 | `0000ffff77770000` | Exact match |
+| 2 | `07267f777ef7f7ff7f7276f7e7fffe7f` | Exact match |
+| 4 | `7777777777f7e7f777777777e770f43f7777777777fff6ff777777777777fe7a` | Exact match |
+
+The simulation also checks the completion mask, stalls the first event under back-pressure, confirms no bank swap occurs before ready, and checks eight accepted completion events for every layer count.
+
 ## State traffic model
 
 The Python reference counts local and cross-layer stencil values separately and reports zero external intermediate reads between timesteps. This describes the architecture's intended local-state model. It is not a measurement of memory transactions on a physical chip or a claim that all state movement is free.
