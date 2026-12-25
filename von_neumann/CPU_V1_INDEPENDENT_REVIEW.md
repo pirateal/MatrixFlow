@@ -57,12 +57,15 @@ A dedicated reset-edge test reproduced a real side-effect hazard: when reset was
 
 Commit `35778e4a4c6c0f97a129b00dba8edcd494fb5a7b` corrected the memory commit boundary in `von_neumann/rtl/von_neumann_cpu16.v` by qualifying the internal memory valid with `!reset`. The subsequent [full run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449) passed the STORE/CALL reset-edge cases at waits 0, 1 and 3, plus all existing RTL, Python and mapping steps (51 RTL/synthesis steps total).
 
-Additional tests were added after that passing run:
+Additional reset and handshake coverage has since passed in [full run #51749066293](https://github.com/pirateal/MatrixFlow/actions/runs/51749066293), commit `22c218cafd1c897b46bfdc8b95d0eb20a12f5b84` (54/54 RTL/synthesis steps plus 11/11 Python reference steps):
 
-- `von_neumann/rtl/tb_von_neumann_cpu16_reset_recovery.v` checks reset during a still-stalled STORE and recovery after illegal-instruction/stack-underflow faults.
-- `von_neumann/rtl/tb_von_neumann_cpu16_request_contract.v` checks held data request payloads and exactly-once accepted transfers/writes.
+- `tb_von_neumann_cpu16_reset_recovery.v`: reset during stalled STORE; reset after illegal-instruction and stack-underflow faults; fault clear and restart.
+- `tb_von_neumann_cpu16_request_contract.v`: stable data-request payload and exactly-once transfer/write counts.
+- `tb_von_neumann_cpu16_reset_bus_phase.v`: reset during stalled FETCH, fused PREFETCH, CALL and RET at wait=3.
 
-These newer benches are wired into the CPU workflow on source head `84f87b6caf199ec3468b02b906328fb710b746ef`. At the time of this review, exact-head run [#51747350532](https://github.com/pirateal/MatrixFlow/actions/runs/51747350532) was pending behind an earlier branch run; their results must not yet be described as passing.
+All directed reset/handshake benches passed, in addition to the STORE/CALL accepted-edge reset-abort matrix at waits 0/1/3. This closes the directed RTL sensitivity portion of the reset audit; broader formal property checking and physical-memory integration remain separate tasks.
+
+A follow-up branch `mf-cpu-v1-memory-backend-v1` now implements an optional external ready/valid memory interface, retaining internal inferred memory as the default. Its first validations exposed and corrected a hierarchy-compatibility issue, Verilog timescale typo and an incorrect LOAD test encoding. The current exact-head run is still validating the corrected external-backend matrix; do not yet treat that physical-backend path as passed.
 
 ## V1 release gates
 
