@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,7 +35,8 @@ static void matmul_blocked(const int8_t *a, const int8_t *b, int32_t *c, int n, 
   }
 }
 static int equal(const int32_t *a,const int32_t *b,size_t n) {
-  for(size_t i=0;i<n;i++) if(a[i]!=b[i]) return 0; return 1;
+  for(size_t i=0;i<n;i++) { if(a[i]!=b[i]) return 0; }
+  return 1;
 }
 static double bench_matmul(const int8_t *a,const int8_t *b,int32_t *c,int n,int tile,int blocked) {
   double best=1e9;
