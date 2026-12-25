@@ -2,7 +2,10 @@
 // Values are four-bit symbolic bit-set states, NOT IEEE FP4 or signed INT4.
 module matrixflow_lattice_mesh_4b #(
     parameter integer GRID_W = 2,
-    parameter integer GRID_H = 2
+    parameter integer GRID_H = 2,
+    parameter integer FINE_COUNT = GRID_W * GRID_H,
+    parameter integer NODE_COUNT = FINE_COUNT + 1,
+    parameter integer NODE_ID_WIDTH = (NODE_COUNT <= 2) ? 1 : $clog2(NODE_COUNT)
 ) (
     input  wire clk,
     input  wire rst_n,
@@ -23,10 +26,6 @@ module matrixflow_lattice_mesh_4b #(
     output wire [4*NODE_COUNT-1:0] state_debug,
     output reg [15:0] work_updates
 );
-    localparam integer FINE_COUNT = GRID_W * GRID_H;
-    localparam integer NODE_COUNT = FINE_COUNT + 1;
-    localparam integer NODE_ID_WIDTH = (NODE_COUNT <= 2) ? 1 : $clog2(NODE_COUNT);
-
     reg [3:0] cell_state [0:NODE_COUNT-1];
     reg [3:0] cell_drive [0:NODE_COUNT-1];
     reg [NODE_COUNT-1:0] work_pending;
