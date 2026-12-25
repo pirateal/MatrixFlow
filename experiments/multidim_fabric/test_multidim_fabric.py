@@ -113,6 +113,17 @@ class KnowledgeFabricTests(unittest.TestCase):
         self.assertFalse(result.hit)
         self.assertEqual(result.mode, "miss")
 
+
+    def test_explicit_composition_precedes_general_hierarchy_pattern(self):
+        self.fabric.add_hierarchical_answer((None, 1, 2, None, None, None), "ctx", "generic")
+        self.fabric.add_answer(self.a, "ctx", "piece-A")
+        self.fabric.add_answer(self.b, "ctx", "piece-B")
+        self.fabric.add_composition(self.d, (self.a, self.b), "ctx")
+        result = self.fabric.lookup(self.d, "ctx")
+        self.assertTrue(result.hit)
+        self.assertEqual(result.mode, "composed")
+        self.assertEqual(result.payload, ("piece-A", "piece-B"))
+
     def test_composition_validation(self):
         with self.assertRaises(ValueError):
             self.fabric.add_composition(self.a, (), "ctx")
