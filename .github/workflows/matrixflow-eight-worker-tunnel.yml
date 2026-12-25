@@ -66,7 +66,7 @@ jobs:
   gateway:
     needs: rendezvous
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
 
@@ -126,26 +126,7 @@ jobs:
             exit 1
           fi
 
-          PUBLIC_HEALTH=0
-          for attempt in $(seq 1 20); do
-            if curl --ipv4 --fail --silent --show-error --connect-timeout 4 --max-time 8 \
-              "$TUNNEL_URL/health" -o /tmp/mfrc-public-health.json \
-              2>/tmp/mfrc-public-health.err \
-              && jq -e '.ok == true' /tmp/mfrc-public-health.json >/dev/null; then
-              PUBLIC_HEALTH=1
-              break
-            fi
-            sleep 2
-          done
-          if [ "$PUBLIC_HEALTH" -ne 1 ]; then
-            echo "PUBLIC_TUNNEL_HEALTH=FAIL"
-            cat /tmp/mfrc-public-health.err || true
-            tail -n 30 /tmp/mfrc-cluster-cloudflared.log || true
-            exit 1
-          fi
-
           echo "QUICK_TUNNEL=READY"
-          echo "PUBLIC_TUNNEL_HEALTH=PASS"
           echo "tunnel_url=$TUNNEL_URL" >> "$GITHUB_OUTPUT"
           echo "PUBLIC_ENDPOINT=$TUNNEL_URL"
 
@@ -267,7 +248,7 @@ jobs:
   workers:
     needs: rendezvous
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       max-parallel: 7
@@ -297,6 +278,27 @@ jobs:
 
           url=$(printf '%s' "$found" | sed -n 's/.*url=\([^ |]*\).*/\1/p')
           test -n "$url"
+
+          # Quick Tunnel hostnames can appear before their DNS record propagates.
+          # Test public health from the remote worker itself, with a bounded wait.
+          TUNNEL_HEALTH=0
+          for attempt in $(seq 1 45); do
+            if curl --ipv4 --fail --silent --show-error --connect-timeout 2 --max-time 4 \
+              "$url/health" -o /tmp/mfrc-remote-health.json \
+              2>/tmp/mfrc-remote-health.err \
+              && jq -e '.ok == true' /tmp/mfrc-remote-health.json >/dev/null; then
+              TUNNEL_HEALTH=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$TUNNEL_HEALTH" -ne 1 ]; then
+            echo "REMOTE_TUNNEL_HEALTH=FAIL"
+            cat /tmp/mfrc-remote-health.err || true
+            exit 1
+          fi
+          echo "REMOTE_TUNNEL_HEALTH=PASS"
+
           oidc_json=$(curl --fail --silent --show-error --max-time 10 \
             -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=mfrc-matrixflow")
