@@ -25,6 +25,11 @@ jobs:
           repository: pirateal/petals_server_installer
           path: petals-server-installer
 
+      - name: Set up compatible Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
       - name: Check runner resources
         run: |
           echo "CPU_THREADS=$(nproc)"
