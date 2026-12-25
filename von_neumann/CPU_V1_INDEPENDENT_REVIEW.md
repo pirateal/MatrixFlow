@@ -61,7 +61,7 @@ The CPU follow-up branch `mf-cpu-v1-memory-backend-v1` has implemented the real 
 
 **Synthesis evidence:** [run #51751389690](https://github.com/pirateal/MatrixFlow/actions/runs/51751389690) passed Yosys `synth`, `check -assert` and `stat` for both internal and external memory modes (7/7 workflow steps).
 
-The original review's physical-memory-ready finding is therefore addressed at the RTL interface and functional-test level. The remaining limitation is target integration: no characterized SRAM/BRAM macro, target-specific timing/latency adapter, FPGA fit or physical implementation is included. The exact merged candidate [#51752430962](https://github.com/pirateal/MatrixFlow/actions/runs/51752430962) is being revalidated before integration.
+The original review's physical-memory-ready finding is therefore addressed at the RTL interface and functional-test level. The remaining limitation is target integration: no characterized SRAM/BRAM macro, target-specific timing/latency adapter, FPGA fit or physical implementation is included. The external-backend changes were merged with the latest CPU docs into candidate commit `b92f565640056cf1beead3879fd05f85bad70773`. Exact-head validation all passed: [full CPU/RTL #51752430962](https://github.com/pirateal/MatrixFlow/actions/runs/51752430962) completed 55/55 RTL/synthesis and 11/11 Python steps; [reset-abort #51752430825](https://github.com/pirateal/MatrixFlow/actions/runs/51752430825) passed all four configurations; [Yosys internal/external synthesis #51752430728](https://github.com/pirateal/MatrixFlow/actions/runs/51752430728) passed both modes (7/7 steps). Physical SRAM/BRAM macro integration and target-specific FPGA validation remain open.
 
 ## Reset hazard found and corrected
 
