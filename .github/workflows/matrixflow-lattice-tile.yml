@@ -59,6 +59,7 @@ on:
       - "von_neumann/rtl/MATRIXFLOW_THERMAL_DIFFUSION_DEMO.md"
       - "von_neumann/rtl/matrixflow_thermal_resident_feedback.v"
       - "von_neumann/rtl/tb_matrixflow_thermal_resident_feedback.v"
+      - "von_neumann/rtl/tb_matrixflow_thermal_resident_soc.v"
       - "von_neumann/rtl/MATRIXFLOW_THERMAL_RESIDENT_FEEDBACK.md"
       - ".github/workflows/matrixflow-lattice-tile.yml"
   pull_request:
@@ -112,6 +113,7 @@ on:
       - "von_neumann/rtl/MATRIXFLOW_THERMAL_DIFFUSION_DEMO.md"
       - "von_neumann/rtl/matrixflow_thermal_resident_feedback.v"
       - "von_neumann/rtl/tb_matrixflow_thermal_resident_feedback.v"
+      - "von_neumann/rtl/tb_matrixflow_thermal_resident_soc.v"
       - "von_neumann/rtl/MATRIXFLOW_THERMAL_RESIDENT_FEEDBACK.md"
       - ".github/workflows/matrixflow-lattice-tile.yml"
   workflow_dispatch:
@@ -204,6 +206,30 @@ jobs:
         run: |
           python -m unittest discover -s experiments/von_neumann -p "test_matrixflow_thermal_diffusion.py" -v
 
+      - name: Verify CPU-controlled resident thermal job through MMIO
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_thermal_resident_soc -o /tmp/mf_thermal_soc_tb \
+            von_neumann/rtl/von_neumann_cpu16_register_file.v \
+            von_neumann/rtl/von_neumann_cpu16_alu.v \
+            von_neumann/rtl/von_neumann_cpu16_execution_unit.v \
+            von_neumann/rtl/von_neumann_memory_arbiter.v \
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v \
+            von_neumann/rtl/von_neumann_shared_memory256x16.v \
+            von_neumann/rtl/von_neumann_cpu16.v \
+            von_neumann/rtl/matrixflow_cpu_npu_ram_arbiter.v \
+            von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v \
+            von_neumann/rtl/matrixflow_fp4_lattice_array.v \
+            von_neumann/rtl/matrixflow_lattice_mesh_4b.v \
+            von_neumann/rtl/matrixflow_fp4_lattice_controller.v \
+            von_neumann/rtl/matrixflow_fp4_lattice_stream.v \
+            von_neumann/rtl/matrixflow_fp4_lattice_memory.v \
+            von_neumann/rtl/matrixflow_memory16_to_npu64_bridge.v \
+            von_neumann/rtl/matrixflow_fp4_lattice_memory16.v \
+            von_neumann/rtl/matrixflow_thermal_resident_feedback.v \
+            von_neumann/rtl/matrixflow_cpu_npu_soc.v \
+            von_neumann/rtl/tb_matrixflow_thermal_resident_soc.v
+          vvp /tmp/mf_thermal_soc_tb
+
       - name: Verify 4x3 thermal diffusion through CPU/NPU RTL
         run: |
           python experiments/von_neumann/verify_matrixflow_thermal_diffusion.py --steps 6
@@ -237,5 +263,5 @@ jobs:
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_memory16_to_npu64_bridge.v; hierarchy -check -top matrixflow_memory16_to_npu64_bridge; proc; opt; check; synth -top matrixflow_memory16_to_npu64_bridge; check; stat"
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_cpu_npu_ram_arbiter.v; hierarchy -check -top matrixflow_cpu_npu_ram_arbiter; proc; opt; check; synth -top matrixflow_cpu_npu_ram_arbiter; check; stat"
           yosys -Q -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v; chparam -set WAIT_CYCLES 2 von_neumann_shared_memory256x16; hierarchy -check -top von_neumann_shared_memory256x16; proc; opt; check; synth -top von_neumann_shared_memory256x16; check; stat"
-          yosys -Q -p "read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v von_neumann/rtl/von_neumann_cpu16_alu.v von_neumann/rtl/von_neumann_cpu16_execution_unit.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_cpu16.v von_neumann/rtl/matrixflow_cpu_npu_ram_arbiter.v von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_fp4_lattice_array.v von_neumann/rtl/matrixflow_lattice_mesh_4b.v von_neumann/rtl/matrixflow_fp4_lattice_controller.v von_neumann/rtl/matrixflow_fp4_lattice_stream.v von_neumann/rtl/matrixflow_fp4_lattice_memory.v von_neumann/rtl/matrixflow_memory16_to_npu64_bridge.v von_neumann/rtl/matrixflow_fp4_lattice_memory16.v von_neumann/rtl/matrixflow_cpu_npu_soc.v; hierarchy -check -top matrixflow_cpu_npu_soc; proc; opt; check; synth -top matrixflow_cpu_npu_soc; check; stat"
+          yosys -Q -p "read_verilog von_neumann/rtl/von_neumann_cpu16_register_file.v von_neumann/rtl/von_neumann_cpu16_alu.v von_neumann/rtl/von_neumann_cpu16_execution_unit.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_cpu16.v von_neumann/rtl/matrixflow_cpu_npu_ram_arbiter.v von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_fp4_lattice_array.v von_neumann/rtl/matrixflow_lattice_mesh_4b.v von_neumann/rtl/matrixflow_fp4_lattice_controller.v von_neumann/rtl/matrixflow_fp4_lattice_stream.v von_neumann/rtl/matrixflow_fp4_lattice_memory.v von_neumann/rtl/matrixflow_memory16_to_npu64_bridge.v von_neumann/rtl/matrixflow_fp4_lattice_memory16.v von_neumann/rtl/matrixflow_thermal_resident_feedback.v von_neumann/rtl/matrixflow_cpu_npu_soc.v; hierarchy -check -top matrixflow_cpu_npu_soc; proc; opt; check; synth -top matrixflow_cpu_npu_soc; check; stat"
           yosys -Q -p "read_verilog von_neumann/rtl/matrixflow_fp4_dot16_e2m1.v von_neumann/rtl/matrixflow_fp4_lattice_array.v von_neumann/rtl/matrixflow_lattice_mesh_4b.v von_neumann/rtl/matrixflow_fp4_lattice_controller.v von_neumann/rtl/matrixflow_fp4_lattice_stream.v von_neumann/rtl/matrixflow_fp4_lattice_memory.v von_neumann/rtl/matrixflow_memory16_to_npu64_bridge.v von_neumann/rtl/matrixflow_fp4_lattice_memory16.v; chparam -set GRID_W 2 -set GRID_H 2 -set PE_COUNT 4 -set PE_ID_WIDTH 2 -set NODE_ID_WIDTH 3 matrixflow_fp4_lattice_memory16; hierarchy -check -top matrixflow_fp4_lattice_memory16; proc; opt; check; synth -top matrixflow_fp4_lattice_memory16; check; stat"
