@@ -165,6 +165,80 @@ jobs:
           echo "NOTE: public DHT membership is not proof of direct worker-a to worker-b connectivity."
 
 
+  two-worker-dht-mailbox-handshake:
+    name: Two-worker Petals DHT handshake (${{ matrix.role }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [worker-a, worker-b]
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      TOKENIZERS_PARALLELISM: "false"
+      MF_HANDSHAKE_KEY: "matrixflow-petals-handshake-${{ github.run_id }}"
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned CPU Petals and Hivemind runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          printf 'torch==2.1.2\nnumpy<2\n' > /tmp/petals-constraints.txt
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt petals
+      - name: Exchange a live worker identity through the shared Petals DHT
+        timeout-minutes: 6
+        env:
+          MF_ROLE: ${{ matrix.role }}
+        run: |
+          python -u - <<'PY'
+          import os, time, socket
+          from hivemind import DHT, get_dht_time
+
+          peers = [
+              "/dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY",
+          ]
+          role = os.environ["MF_ROLE"]
+          key = os.environ["MF_HANDSHAKE_KEY"]
+          print(f"ROLE={role} HOST={socket.gethostname()} KEY={key}", flush=True)
+          dht = DHT(
+              initial_peers=peers,
+              start=True,
+              use_relay=True,
+              use_auto_relay=True,
+              client_mode=False,
+          )
+          try:
+              print(f"DHT_READY peer_id={dht.peer_id}", flush=True)
+              if role == "worker-a":
+                  payload = {"role": role, "peer_id": str(dht.peer_id), "host": socket.gethostname()}
+                  ok = dht.store(key, payload, expiration_time=get_dht_time() + 240)
+                  print(f"DHT_STORE={ok} PAYLOAD={payload}", flush=True)
+                  if not ok:
+                      raise RuntimeError("Worker A could not publish its handshake record")
+                  print("WORKER_A_PUBLISHED=PASS", flush=True)
+              else:
+                  deadline = time.monotonic() + 180
+                  record = None
+                  while time.monotonic() < deadline:
+                      result = dht.get(key)
+                      if result is not None:
+                          record = result.value
+                          break
+                      print("WORKER_B_WAITING_FOR_A=1", flush=True)
+                      time.sleep(5)
+                  if not record or record.get("role") != "worker-a":
+                      raise RuntimeError("Worker B did not retrieve Worker A's DHT record")
+                  print(f"DHT_RETRIEVED={record}", flush=True)
+                  print("TWO_WORKER_DHT_HANDSHAKE=PASS", flush=True)
+          finally:
+              dht.shutdown()
+          PY
+
   # First real model trial: two CPU runners host disjoint halves of BLOOM-560M.
   # The client runs concurrently and waits for both blocks to appear in the public DHT.
   bloom560m-cpu-workers:
