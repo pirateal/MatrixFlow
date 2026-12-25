@@ -1,0 +1,29 @@
+name: MatrixFlow Multidimensional Fabric CPU
+
+on:
+  push:
+    branches:
+      - mf-multidim-fabric-rtl-v1
+    paths:
+      - "experiments/multidim_fabric/**"
+      - ".github/workflows/matrixflow-multidim-fabric.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run deterministic CPU tests
+        run: python -m unittest discover -s experiments/multidim_fabric -p "test_*.py" -v
+      - name: Run demonstration
+        run: python experiments/multidim_fabric/run_demo.py
