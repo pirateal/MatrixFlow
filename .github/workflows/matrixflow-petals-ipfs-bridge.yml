@@ -1,0 +1,78 @@
+name: MatrixFlow Petals IPFS Bootstrap Bridge Test
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-petals-ipfs-bridge.yml"
+      - "experiments/petals-eight-worker/ipfs_hivemind_patch.py"
+      - "experiments/petals-eight-worker/test_ipfs_dht_bridge.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-petals-ipfs-bridge-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  ipfs-petals-dht-bridge:
+    name: IPFS transport plus Petals DHT (${{ matrix.role }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [worker-a, worker-b]
+    env:
+      MF_ROLE: ${{ matrix.role }}
+      MF_DHT_KEY: matrixflow-ipfs-petals-bridge-${{ github.run_id }}
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PIP_NO_CACHE_DIR: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install original Petals and pinned Hivemind stack
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \
+            "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import numpy, torch, petals, hivemind
+          assert torch.tensor([1.0]).numpy().tolist() == [1.0]
+          print("PETALS_VERSION=" + petals.__version__)
+          print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "installed"))
+          print("NUMPY_VERSION=" + numpy.__version__)
+          print("TORCH_NUMPY_BRIDGE=PASS")
+          PY
+      - name: Compile custom DHT transport bridge
+        run: |
+          python -m py_compile \
+            experiments/petals-eight-worker/ipfs_hivemind_patch.py \
+            experiments/petals-eight-worker/test_ipfs_dht_bridge.py
+      - name: Run IPFS-bootstrapped Petals DHT test
+        timeout-minutes: 8
+        run: |
+          cd experiments/petals-eight-worker
+          python -u test_ipfs_dht_bridge.py 2>&1 | tee ipfs-petals-bridge.log
+      - name: Upload bridge diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-ipfs-bridge-${{ matrix.role }}
+          path: experiments/petals-eight-worker/ipfs-petals-bridge.log
+          if-no-files-found: ignore
+          retention-days: 5
