@@ -1,0 +1,33 @@
+name: MatrixFlow GitHub Runner Internet Probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-internet-probe.yml"
+      - "experiments/cache_aware/internet_probe.py"
+
+permissions:
+  contents: read
+
+jobs:
+  internet-probe:
+    name: Bounded outbound internet test
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check out MatrixFlow
+        uses: actions/checkout@v4
+      - name: Record runner and network configuration
+        run: |
+          echo "Runner: $RUNNER_OS / $RUNNER_ARCH"
+          uname -a
+          python3 --version
+          echo "Proxy variables present (values intentionally hidden):"
+          for name in HTTPS_PROXY https_proxy HTTP_PROXY http_proxy ALL_PROXY all_proxy; do
+            if [ -n "${!name}" ]; then echo "$name=present"; else echo "$name=absent"; fi
+          done
+      - name: Test DNS and outbound HTTPS
+        run: python3 experiments/cache_aware/internet_probe.py
