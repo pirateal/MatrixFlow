@@ -1,0 +1,88 @@
+# MatrixFlow CPU v1 — independent architecture and hazard review
+
+**Review branch:** `mf-cpu-v1-independent-review-v1`  
+**Reviewed source head:** `84f87b6caf199ec3468b02b906328fb710b746ef`  
+**Latest complete RTL/synthesis evidence for the reset-corrected CPU RTL:** [run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449), code commit `35778e4a4c6c0f97a129b00dba8edcd494fb5a7b`  
+**Scope:** the synchronous 16-bit CPU, unified-memory path, ISA, controller, arbiter, execution unit, reset/fault behavior, synthesis assumptions and current tests. Review-only; no RTL or testbench changes were made on this branch.
+
+## Executive conclusion
+
+No remaining architectural correctness blocker was identified in the documented synchronous CPU subset during this source review. The code-level reset defect found during the independent audit has been corrected and its accepted-edge STORE/CALL regressions passed in the complete 51-step workflow. The Python architectural model also matched the RTL in 21 retirement-state configurations.
+
+The CPU should nevertheless remain a **v1 functional RTL candidate**, not be described as a completed physical CPU or a clockless MatrixFlow implementation. Two integration risks require explicit control before a real memory backend or future controller extensions are added: the current top-level memory-ready path is a simulation delay model rather than a connected physical-memory ready interface, and the CPU's exclusive-request arbiter mode depends on a controller mutual-exclusion invariant.
+
+## Findings
+
+### Major — physical memory readiness is not connected through the CPU top
+
+**Evidence:** `von_neumann/rtl/von_neumann_cpu16.v` declares `memory_ram_ready` but the controller receives the locally generated `memory_ready` signal from the deterministic `MEMORY_WAIT_CYCLES` model. The shared-memory instance's `.ready(memory_ram_ready)` output is not fed back into the request-ready path. `von_neumann/rtl/von_neumann_shared_memory256x16.v` currently implements `ready = valid` and asynchronous reads.
+
+**Impact:** this is correct for the current functional inferred-array model and its deterministic test delay. It is not yet a general physical-memory interface. Replacing the array with an SRAM controller, FPGA BRAM wrapper or variable-latency memory will require a real memory `ready` response to be combined with the optional test delay and returned to the arbiter/controller. The request commit must also remain qualified by reset.
+
+**Recommendation:** define one explicit backend handshake boundary: request valid/address/access-kind/write data into the memory subsystem, actual memory-ready/read data back out, and a single accepted-transfer event. Keep the current deterministic delay model as a test wrapper around that boundary rather than as a replacement for backend readiness.
+
+### Major — exclusive arbiter mode relies on upstream mutual exclusion
+
+**Evidence:** `von_neumann/rtl/von_neumann_memory_arbiter.v` lines 39–44 set `grant_fetch = fetch_valid` and `grant_data = data_valid` in `EXCLUSIVE_REQUESTS` mode. The output logic at lines 62–80 combines those grants and can assert both ready outputs if both requests are asserted. It is therefore deliberately not a two-request arbiter in this mode.
+
+**Current protection:** `von_neumann/rtl/von_neumann_cpu_bus_controller.v` only raises the data client while executing a data instruction; normal fetch is in FETCH/PREFETCH; fused successor fetch is gated by `execute_done && !data_valid`. This makes the current CPU state machine mutually exclusive. The controller, fetch-fusion and stack regressions also contain mutual-exclusion checks for exercised sequences.
+
+**Impact:** no simultaneous grant was observed in the reviewed paths or the passing full regression. The hazard is future-change sensitivity: adding a new request source or altering fetch fusion can violate an assumption that the exclusive arbiter does not enforce locally.
+
+**Recommendation:** add a dedicated invariant assertion at the controller/arbiter boundary (`!(fetch_valid && data_valid)` whenever exclusive mode is selected), run it across every CPU configuration and generated program, and retain the general round-robin arbiter mode for independent two-client users. If simultaneous requests are ever allowed, do not select `EXCLUSIVE_REQUESTS=1`.
+
+### Minor — architectural differential is broad but not exhaustive
+
+**Evidence:** `von_neumann/reference/cpu16.py` is an instruction-level architectural model, and `experiments/von_neumann/cpu16_reference_diff.py` generates post-instruction expected traces. The RTL differential bench checks PC, halt, all registers, Z, stack pointer, fault flags and all 256 memory words. The runner exercises 21 combinations (RF layouts and wait settings plus stack/illegal fault cases).
+
+**Assessment:** this is a valuable independent oracle, not merely a comparison between alternative RTL implementations. It intentionally does not model cycle timing, back-pressure phases, fetch fusion or external bus behavior. Those are covered by separate RTL tests, but the full product of opcode encodings × RF/ALU layouts × fusion × memory latency × reset phase is not exhaustively enumerated.
+
+**Recommendation:** keep the Python model as the architectural oracle. Extend generated differential programs over time to cover all canonical opcodes, boundary operand values, ignored/reserved fields, stack depths and reset-recovery points. Keep cycle-level protocol properties in dedicated RTL assertions rather than conflating them with the instruction-level model.
+
+### Minor — scope and physical evidence
+
+- `von_neumann/CPU16_ISA.md` and `von_neumann/UNIFIED_CPU16.md` now document the 8-bit word address, 16-bit data/instruction width, single Z flag, canonical encodings, bounded memory stack and synchronous reset behavior.
+- The stack shares the unified 256-word code/data memory. Software must reserve its configured stack range; it is not a separate stack RAM.
+- The CPU remains synchronous, single issue and single memory port. Fetch fusion does not overlap data/stack requests with instruction fetch.
+- The current Yosys/ABC Nangate45 numbers are pre-layout technology-mapping estimates. The 256 × 16-bit behavioral memory is expanded into standard-cell logic; no SRAM macro, placement/routing, sign-off STA, FPGA fit, power or energy measurement is included.
+- Interrupts, privilege modes, general exceptions, byte enables, memory-mapped I/O, caches, multiply/divide and full NZCV flags remain outside the documented v1 ISA.
+
+These limits are not defects in the stated v1 simulation scope. They become release blockers only if the project claims a physical FPGA/ASIC CPU, a characterized external memory subsystem, clockless execution or capabilities outside the frozen ISA.
+
+## Reset hazard found and corrected
+
+A dedicated reset-edge test reproduced a real side-effect hazard: when reset was asserted on the same rising edge that an otherwise-ready STORE was accepted, CPU state reset but the shared-memory write still committed. The failing evidence was [workflow #51745693488](https://github.com/pirateal/MatrixFlow/actions/runs/51745693488), which reported `memory[80]=002a` instead of the sentinel `abcd`.
+
+Commit `35778e4a4c6c0f97a129b00dba8edcd494fb5a7b` corrected the memory commit boundary in `von_neumann/rtl/von_neumann_cpu16.v` by qualifying the internal memory valid with `!reset`. The subsequent [full run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449) passed the STORE/CALL reset-edge cases at waits 0, 1 and 3, plus all existing RTL, Python and mapping steps (51 RTL/synthesis steps total).
+
+Additional tests were added after that passing run:
+
+- `von_neumann/rtl/tb_von_neumann_cpu16_reset_recovery.v` checks reset during a still-stalled STORE and recovery after illegal-instruction/stack-underflow faults.
+- `von_neumann/rtl/tb_von_neumann_cpu16_request_contract.v` checks held data request payloads and exactly-once accepted transfers/writes.
+
+These newer benches are wired into the CPU workflow on source head `84f87b6caf199ec3468b02b906328fb710b746ef`. At the time of this review, exact-head run [#51747350532](https://github.com/pirateal/MatrixFlow/actions/runs/51747350532) was pending behind an earlier branch run; their results must not yet be described as passing.
+
+## V1 release gates
+
+1. **Resolve/accept the two major integration risks:** connect a real memory-ready backend before replacing the inferred array; enforce the exclusive-request invariant with an assertion at the module boundary.
+2. **Complete the new reset/handshake run:** require all reset-recovery and request-contract cases to pass on the latest branch head.
+3. **Complete the remaining independent reset review:** reset during FETCH/PREFETCH and stack transaction back-pressure, plus stability/exactly-once checks for each accepted data operation.
+4. **Keep the PPA claims bounded:** the current eight-case RF/fetch sweep and 22-case ALU topology/selector repeatability data are useful synthesis screens, not physical sign-off.
+5. **Freeze ISA and integrate serially:** merge only after issues #8–#11 have been reviewed and the complete CPU workflow passes on the final candidate commit.
+
+## Source map
+
+| Area | Primary source | Key evidence |
+|---|---|---|
+| Integrated CPU and reset gate | `von_neumann/rtl/von_neumann_cpu16.v` | memory wait-state model and reset-qualified memory commit near lines 37–105 |
+| Fetch/execute sequencing | `von_neumann/rtl/von_neumann_cpu_bus_controller.v` | FETCH/EXECUTE/PREFETCH/HALTED FSM, fused fetch request and ready gating, lines 35–151 |
+| General/exclusive arbitration | `von_neumann/rtl/von_neumann_memory_arbiter.v` | exclusive grants and general round-robin mode, lines 39–80 |
+| ISA execution and faults | `von_neumann/rtl/von_neumann_cpu16_execution_unit.v` | opcode decode, stack bounds, execute/branch/data handshakes, sticky faults, lines 24–142 |
+| Functional memory | `von_neumann/rtl/von_neumann_shared_memory256x16.v` | inferred array, asynchronous read, synchronous write, ready=valid |
+| Independent architectural model | `von_neumann/reference/cpu16.py` | instruction-level ISA and architectural state |
+| RTL differential harness | `experiments/von_neumann/cpu16_reference_diff.py` and `von_neumann/rtl/tb_von_neumann_cpu16_reference_diff.v` | 21 reference/RTL configurations |
+| Reset edge regression | `von_neumann/rtl/tb_von_neumann_cpu16_reset_abort.v` | accepted-edge STORE/CALL reset behavior |
+| Reset recovery / request protocol | `von_neumann/rtl/tb_von_neumann_cpu16_reset_recovery.v`, `tb_von_neumann_cpu16_request_contract.v` | new tests awaiting exact-head run |
+| Latest CPU mapping | `von_neumann/FULL_CPU_MAPPING.md` | eight RF/fusion mappings, exact repeated results and Pareto trade-offs |
+
+**Review disposition:** no blocker found for the tested synchronous functional subset after the reset-edge write fix. Keep the PR draft; the real-memory handshake integration and exclusive-request invariant need explicit treatment before physical-backend integration or a broader hardware release.
