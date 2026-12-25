@@ -1,13 +1,25 @@
 # RTL verification and generic synthesis results
 
-## Reset-corrected full CPU validation — 2026-12-25
+## Optional external-memory backend validation — 2026-12-25
 
-The integrated CPU and reset-abort fix passed [GitHub Actions run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449) on code commit `35778e4a4c6c0f97a129b00dba8edcd494fb5a7b`.
+The CPU can now select an external single-outstanding ready/valid memory backend while retaining the internal inferred array as default.
+
+- Full CPU feature-branch workflow [#51750638044](https://github.com/pirateal/MatrixFlow/actions/runs/51750638044): Python reference 11/11, RTL/synthesis 55/55. Includes independent external memory backend functional tests and full CPU/ALU/register-file/bus regression.
+- External memory reset-abort workflow [#51751101372](https://github.com/pirateal/MatrixFlow/actions/runs/51751101372): four configurations passed (RF_LAYOUT 0/2 × CPU wait 0/2, backend wait 4). The test asserts reset while an external STORE is valid but not ready, confirms no write commits, then verifies only the restarted retry is accepted.
+- Yosys backend synthesis workflow [#51751389690](https://github.com/pirateal/MatrixFlow/actions/runs/51751389690): internal mode and external valid/ready mode both passed `synth`, `check -assert` and `stat` (7/7 workflow steps).
+- Full-CPU mapping data with the new top-level backend ports is in [FULL_CPU_MAPPING.md](FULL_CPU_MAPPING.md); these are still pre-layout Nangate45 mapping estimates.
+
+The external interface is a functional RTL contract, not a finished physical memory subsystem. A real SRAM/BRAM macro, target-specific timing and read-latency adaptation, and FPGA validation remain open.
+## Latest complete CPU v1 validation — 2026-12-25
+
+The integrated CPU, reset-abort and expanded reset/handshake suite passed [GitHub Actions run #51749066293](https://github.com/pirateal/MatrixFlow/actions/runs/51749066293) on source commit `22c218cafd1c897b46bfdc8b95d0eb20a12f5b84`.
 
 - CPU-reference job: passed.
-- RTL/synthesis job: all 51 steps passed.
+- RTL/synthesis job: all 54 steps passed.
 - Python-to-RTL retirement-state differential: 21 configurations passed.
 - Reset-abort test: STORE and CALL stack-push reset-edge cases passed at configured waits 0, 1 and 3.
+- Reset during stalled FETCH, fused PREFETCH, CALL and RET passed at wait=3; stalled STORE and post-fault reset recovery passed.
+- Ready/valid request stability and exactly-once STORE/CALL side effects passed for RF_LAYOUT=0 and RF_LAYOUT=2.
 - Nested CALL/RET and stack underflow/overflow tests passed.
 - Full CPU eight-configuration Nangate45 mapping: all area/timing measurements matched exact repeats; see [FULL_CPU_MAPPING.md](FULL_CPU_MAPPING.md) and the uploaded `full-cpu-mapping-report` artifact.
 

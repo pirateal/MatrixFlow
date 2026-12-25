@@ -72,17 +72,19 @@ LOAD, STORE, LOADR, STORER, CALL and RET hold the data request and its address/p
 
 Reset is synchronous. On a reset edge, the controller returns to FETCH at PC=0; the execution unit clears registers, Z/fault state, stack pointer and stack depth; and the wait-state counter is cleared. Unified memory contents are preserved.
 
-A request that is in flight when reset is asserted is aborted. In particular, the shared-memory write commit is inhibited on any edge where reset is high, so a STORE or CALL stack push cannot modify memory while the CPU architectural state is being reset. Regression coverage asserts reset on the exact edge that an otherwise-ready STORE or CALL would be accepted.
+A request that is in flight when reset is asserted is aborted. In particular, the shared-memory write commit is inhibited on any edge where reset is high, so a STORE or CALL stack push cannot modify memory while the CPU architectural state is being reset. Regression coverage also asserts reset during stalled FETCH, fused PREFETCH, CALL and RET traffic, while checking memory preservation, request withdrawal, stack reset and successful restart.
 
 ## Internal and external memory backend
 
-The default `USE_EXTERNAL_MEMORY=0` selects the inferred 256 × 16-bit internal memory. Set `USE_EXTERNAL_MEMORY=1` to connect an external SRAM wrapper, FPGA BRAM controller or memory controller through the top-level `mem_req_*` request and `mem_rsp_read_data` response ports.
+The CPU defaults to `USE_EXTERNAL_MEMORY=0`, which selects the inferred 256 × 16-bit internal memory and preserves existing simulation/program-image loading. Set `USE_EXTERNAL_MEMORY=1` to connect an external SRAM wrapper, FPGA BRAM controller or memory controller through `mem_req_valid`, `mem_req_access_kind`, `mem_req_write_enable`, `mem_req_address`, `mem_req_write_data`, `mem_req_ready` and `mem_rsp_read_data`.
 
-The external interface is single-outstanding and ready/valid. `mem_req_valid` is asserted only after the optional `MEMORY_WAIT_CYCLES` pre-issue delay. The CPU holds address, access kind, write enable and write data stable until `mem_req_ready` accepts the request. The backend must present read data by the acceptance edge and commit writes only on `valid && ready && access_kind && write_enable`. A request withdrawn by reset before acceptance must not later commit.
+The interface is single-outstanding and ready/valid. The CPU holds request metadata stable until `mem_req_ready` accepts the transfer. Read data must be valid on the acceptance edge; writes commit only on `valid && ready && access_kind && write_enable`. `MEMORY_WAIT_CYCLES` remains an optional deterministic pre-issue delay and combines with actual backend readiness; it no longer replaces the backend ready signal. Reset withdraws `mem_req_valid`, aborting an unaccepted transaction. The backend must not queue or commit a withdrawn write later.
 
-The CPU-side acceptance condition combines the deterministic test delay with the backend's actual ready response. The test delay therefore no longer substitutes for backend readiness. The independent backend regression exercises separate CPU and backend wait counters, request stability, exactly-once data effects, LOAD-after-STORE and CALL/RET stack accesses. See [CPU16_MEMORY_BACKEND.md](CPU16_MEMORY_BACKEND.md) and [external-backend testbench](rtl/tb_von_neumann_cpu16_external_memory.v).
+The controller also asserts that fetch and data requests never overlap while its arbiter uses `EXCLUSIVE_REQUESTS=1`. Any future controller that permits simultaneous requesters must switch to the general round-robin arbiter mode.
 
-The CPU's optimized exclusive-request arbiter also has a simulation-time assertion that fails if fetch and data valid overlap. The current controller is required to preserve that invariant; any future controller that intentionally allows overlap must use the general round-robin arbiter mode instead.
+Specification and limitations: [CPU16_MEMORY_BACKEND.md](CPU16_MEMORY_BACKEND.md).
+
+Verification on the prototype branch: [full CPU external-backend run #51750638044](https://github.com/pirateal/MatrixFlow/actions/runs/51750638044) passed 55/55 RTL/synthesis steps and 11/11 Python-reference steps, including four backend wait-state configurations (RF_LAYOUT 0/2 × CPU wait 0/2 × backend wait 2). [Reset-withdrawal run #51751101372](https://github.com/pirateal/MatrixFlow/actions/runs/51751101372) passed all four RF/CPU-wait configurations with backend wait 4. [Yosys internal/external synthesis run #51751389690](https://github.com/pirateal/MatrixFlow/actions/runs/51751389690) passed both backend modes (7/7 steps). These are pre-merge prototype-branch runs; the merged candidate must rerun them.
 
 ## Bounded memory-backed CALL/RET stack
 
@@ -103,9 +105,9 @@ Data-memory and stack operations still serialize with instruction fetch: fetch f
 
 ## Verification evidence
 
-The latest complete CPU/RTL and mapping run for the reset-corrected implementation is [GitHub Actions run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449), on commit 35778e4a4c6c0f97a129b00dba8edcd494fb5a7b. Both the CPU-reference and RTL-simulation jobs passed; the RTL job completed all 51 steps.
+The latest main-branch CPU/RTL audit is [GitHub Actions run #51750278408](https://github.com/pirateal/MatrixFlow/actions/runs/51750278408), on commit `ff2872d639ea740518f260f2b898d5f5128cb4a5`. Both jobs passed: 11 Python-reference steps and all 54 RTL/synthesis steps. The optional external-memory backend and its additional validation are described in the section above.
 
-Coverage includes the independent CPU16 Python reference, Python-to-RTL retirement-state comparison, STORE/CALL reset-abort tests at memory waits 0/1/3, nested CALL/RET, stack underflow/overflow, direct/indirect memory, self-modifying code, fetch-fusion back-pressure, ALU layouts, carry networks, register-file layouts and Nangate45 mapping sweeps. The Python-to-RTL differential checks PC, HALT, all registers, Z, stack pointer, fault outputs and all 256 memory words after each architectural instruction in 21 configurations.
+Coverage includes the independent CPU16 Python reference, Python-to-RTL retirement-state comparison, STORE/CALL reset-abort tests at memory waits 0/1/3, reset during stalled STORE, fault clearing/recovery, stalled FETCH/PREFETCH/CALL/RET reset, stable data-request payloads and exactly-once transaction effects, nested CALL/RET, stack underflow/overflow, direct/indirect memory, self-modifying code, fetch-fusion back-pressure, ALU layouts, carry networks, register-file layouts and Nangate45 mapping sweeps. The Python-to-RTL differential checks PC, HALT, all registers, Z, stack pointer, fault outputs and all 256 memory words after each architectural instruction in 21 configurations.
 
 The run uploads full-CPU and controller mapping reports. Full-CPU mapping results are documented in [FULL_CPU_MAPPING.md](FULL_CPU_MAPPING.md).
 

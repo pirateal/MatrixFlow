@@ -25,10 +25,10 @@ The integrated CPU accepts `RF_LAYOUT=4` as a compile-time AUTO policy:
 
 | Fetch policy | Effective RF layout | Latest measured trade-off |
 |---|---:|---|
-| Fused fetch off | 2 — bit-plane one-hot | Near-minimum area (0.10% above layout 3 off), with 115 ps lower estimated delay |
-| Fused fetch on | 3 — word-major one-hot | Lowest mapped area among fused configurations; 16 ps slower than the fastest fused layout (layout 1) |
+| Fused fetch off | 2 — bit-plane one-hot | Near-minimum area (0.057% above layout 3 off), with 72.66 ps lower estimated delay |
+| Fused fetch on | 3 — word-major one-hot | Lowest mapped area among fused configurations; 105.87 ps slower than the fastest fused layout (layout 0) |
 
-The latest full-CPU sweep is [run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449); its complete repeated-mapping table is in [FULL_CPU_MAPPING.md](FULL_CPU_MAPPING.md). The Pareto results show that no single physical layout is fastest and smallest in every mode: layout 0 off is the fastest overall non-fused configuration, layout 3 off is the smallest overall, layout 1 on is the fastest fused configuration, and layout 3 on is the smallest fused configuration. The AUTO choices are deliberate Pareto compromises, not universal speed winners.
+The latest full-CPU sweep with the selectable backend ports is [run #51750638044](https://github.com/pirateal/MatrixFlow/actions/runs/51750638044); its repeated-mapping table is in [FULL_CPU_MAPPING.md](FULL_CPU_MAPPING.md). The Pareto results show that no single physical layout is fastest and smallest in every mode: layout 0 off is the fastest non-fused configuration, layout 3 off is the smallest non-fused configuration, layout 0 on is the fastest fused configuration, and layout 3 on is the smallest fused configuration. The AUTO choices are deliberate Pareto compromises, not universal speed winners.
 
 Explicit layouts 0–3 remain available and override AUTO. A dedicated integrated test compares AUTO against the corresponding explicit layout in both fetch modes.
 

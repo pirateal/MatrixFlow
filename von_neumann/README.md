@@ -32,7 +32,7 @@ This is not a claim that clockless operation or energy savings have already been
 
 The branch now contains an 8-bit reference CPU and a substantially expanded synchronous 16-bit stored-program CPU. The 16-bit design integrates the execution unit, selectable register-file layouts, ALU, unified 256 × 16-bit memory, arbiter and fetch/execute controller. It supports direct and register-indirect memory operations, branches, extended arithmetic, a memory-backed CALL/RET stack with configurable bounds, illegal-instruction trapping and optional fetch fusion.
 
-The CPU is functional synchronous RTL under simulation and synthesis. An independent instruction-level 16-bit Python reference model, unit tests and a retirement-state RTL differential harness are implemented. The differential harness passed 21 configurations and the reset-abort regression passed at waits 0, 1 and 3. Independent reset/handshake review, PPA review and final v1 sign-off remain open. This is not yet a physical FPGA/ASIC implementation.
+The CPU is functional synchronous RTL under simulation and synthesis. An independent instruction-level 16-bit Python reference model, unit tests and a retirement-state RTL differential harness are implemented. The differential harness passed 21 configurations. Reset/handshake regressions passed accepted-edge and stalled phases including FETCH, PREFETCH, STORE, CALL and RET, fault recovery, stable request fields and exactly-once writes. The independent architecture review and final v1 sign-off remain open; the PPA audit was independently reproduced. This is not yet a physical FPGA/ASIC implementation.
 
 See:
 - [Architecture and component mapping](ARCHITECTURE.md)
@@ -92,6 +92,16 @@ The shared 256 x 16-bit memory exposes one request channel for instruction fetch
 
 The integrated 16-bit CPU supports NOP, LDI, ADD/XOR/AND/OR, direct LOAD/STORE, register-indirect LOADR/STORER, JMP/JZ, bounded CALL/RET, extended SUB/SHL/SHR/CMP and HALT. Instruction fetch and data operations use the same single-port 256 × 16 memory. Four physical register-file layouts plus AUTO and five production ALU layouts are available. Optional execute-cycle successor-fetch remains selectable; fetch-then-execute is the default. RTL tests cover memory back-pressure, generated programs, indirect addressing, stack boundaries, self-modifying code and reset-abort behavior. See [UNIFIED_CPU16.md](UNIFIED_CPU16.md), [16-bit ISA](CPU16_ISA.md), [fetch fusion](CPU16_FETCH_FUSION.md), [CPU top](rtl/von_neumann_cpu16.v), [execution unit](rtl/von_neumann_cpu16_execution_unit.v), and the CPU testbenches.
 
+
+## Optional external unified-memory backend
+
+The integrated 16-bit CPU now has a selectable single-outstanding external `valid/ready` memory interface for an SRAM wrapper, FPGA BRAM controller or memory controller. The existing inferred 256 × 16-bit array remains the default (`USE_EXTERNAL_MEMORY=0`); `USE_EXTERNAL_MEMORY=1` selects the external response/ready inputs. The interface keeps request metadata stable until acceptance, combines real backend readiness with the deterministic test wait parameter, and withdraws unaccepted requests on reset.
+
+- [External memory interface specification](CPU16_MEMORY_BACKEND.md)
+- [External backend functional testbench](rtl/tb_von_neumann_cpu16_external_memory.v)
+- [External backend stalled-write reset test](rtl/tb_von_neumann_cpu16_external_memory_reset.v)
+
+Prototype validation on branch `mf-cpu-v1-memory-backend-v1`: [full CPU run #51750638044](https://github.com/pirateal/MatrixFlow/actions/runs/51750638044) passed 55/55 RTL/synthesis steps and 11/11 Python-reference steps; the external backend functional matrix covers RF layouts 0/2, CPU waits 0/2 and independent backend wait 2. [Reset-abort run #51751101372](https://github.com/pirateal/MatrixFlow/actions/runs/51751101372) passed four configurations with backend wait 4. [Synthesis run #51751389690](https://github.com/pirateal/MatrixFlow/actions/runs/51751389690) synthesized both internal and external modes successfully. The merged candidate is being revalidated; the external backend is not yet a target-specific physical SRAM/BRAM implementation.
 
 ## 16-bit CPU register-file layout experiment
 

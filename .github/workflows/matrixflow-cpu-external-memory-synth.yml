@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - mf-cpu-v1-external-backend-reset-v1
+      - mf-cpu-v1-memory-backend-v1
     paths:
       - "von_neumann/rtl/von_neumann_cpu16.v"
       - "von_neumann/rtl/von_neumann_cpu_bus_controller.v"

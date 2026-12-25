@@ -15,6 +15,7 @@
 - [x] NOP, LDI, ADD, XOR, AND, OR, JMP, JZ, CALL, RET and HALT.
 - [x] Extended SUB, logical SHL/SHR and equality CMP operations; illegal extended sub-opcodes trap.
 - [x] Shared-memory request/ready handshake; instruction fetch and data transactions share one physical channel.
+- [x] Optional external valid/ready backend interface (`USE_EXTERNAL_MEMORY=1`) with internal inferred memory retained as default.
 - [x] Optional fetch fusion for completed non-memory instructions.
 - [x] Descending memory-backed stack with configurable `STACK_TOP` and `STACK_BOTTOM`.
 - [x] Empty-stack RET and full-stack CALL set `debug_stack_fault` without issuing an invalid memory transaction.
@@ -30,7 +31,7 @@
 - [x] CALL/RET nested stack tests at configured memory waits 0, 1 and 3.
 - [x] Stack-bound tests for empty RET and stack overflow at configured memory waits 0, 1 and 3.
 - [x] Reset-abort test proves an otherwise-ready STORE and CALL stack push do not commit on the reset edge, at waits 0, 1 and 3.
-- [ ] Reset during stalled FETCH, fused PREFETCH, CALL and RET; dedicated tests are wired into the next full CPU run.
+- [x] Reset during stalled FETCH, fused PREFETCH, CALL and RET at wait=3; all four dedicated tests passed in run #51749066293.
 - [x] Self-modifying-code test against the unified memory model.
 - [x] Fetch-fusion workload sweep and architectural comparison.
 - [x] Yosys generic synthesis and Nangate45 Yosys/ABC mapping reports for selected layouts.
@@ -41,16 +42,16 @@
 
 - [x] Add an independent instruction-level 16-bit architectural interpreter and focused unit tests. The model captures architectural effects, not clock cycles or bus latency.
 - [x] Differentially compare a representative 16-bit instruction/stack/fault program against the independent interpreter after each retirement, including all registers, PC, Z, stack state, faults and full memory, across 21 configurations.
-- [ ] Expand the differential suite to cover every remaining encoding/boundary combination and reset recovery.
-- [ ] Complete independent reset/fault/ready-valid/handshake verification with explicit sensitivity tests.
-- [ ] Complete independent architecture and hazard review; resolve or document every blocker.
+- [ ] Expand the differential suite to cover every remaining opcode encoding and boundary operand combination; reset-recovery scenarios are covered by separate directed RTL benches.
+- [x] Directed RTL reset/fault/ready-valid tests: accepted-edge and stalled reset phases, sticky-fault recovery, held request payloads and exactly-once side effects.
+- [ ] Complete independent architecture and hazard review; resolve or document every blocker. Review report documents remaining target-specific memory macro/latency adaptation and full physical validation.
 - [ ] Complete the full-CPU synthesis/timing audit with exact repeated measurements and documented constraints.
 - [ ] Re-run the complete Von Neumann workflow on the exact release-candidate branch head.
 - [ ] Freeze the ISA and this checklist to the same commit; require reviewer approval before merging to `main`.
 
 ## Reproduction and evidence
 
-The authoritative CI entry point is [`.github/workflows/matrixflow-von-neumann.yml`](../.github/workflows/matrixflow-von-neumann.yml). The latest complete reset-corrected validation is [run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449), which passed all 51 RTL/synthesis steps and the Python reference job on code commit `35778e4a4c6c0f97a129b00dba8edcd494fb5a7b`. Documentation-only changes after that code commit are being revalidated separately.
+The authoritative CI entry point is [`.github/workflows/matrixflow-von-neumann.yml`](../.github/workflows/matrixflow-von-neumann.yml). The latest main-branch validation is [run #51750278408](https://github.com/pirateal/MatrixFlow/actions/runs/51750278408), successful on source commit `ff2872d639ea740518f260f2b898d5f5128cb4a5`: 11/11 Python reference steps and 54/54 RTL/synthesis steps passed. The external-backend prototype separately passed [55/55 RTL steps and 11/11 Python steps in run #51750638044](https://github.com/pirateal/MatrixFlow/actions/runs/51750638044), [four reset-abort combinations in run #51751101372](https://github.com/pirateal/MatrixFlow/actions/runs/51751101372), and [internal/external synthesis in run #51751389690](https://github.com/pirateal/MatrixFlow/actions/runs/51751389690). The merged candidate must rerun all workflows.
 
 Relevant recorded runs:
 
