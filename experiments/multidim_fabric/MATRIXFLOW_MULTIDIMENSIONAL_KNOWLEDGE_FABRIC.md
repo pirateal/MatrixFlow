@@ -216,3 +216,12 @@ The Icarus testbench checks a successful lookup, response stability across multi
 A useful hardware path is to compare a banked prefix decoder, parallel pattern comparators, and a small composition directory. The benchmark now includes mixed hit/miss traffic, balanced/skewed anchor distributions, first/rarest placement policies, and candidate-comparison counts. Next isolate populated-context misses, then compare serial scanning with bounded parallel comparator groups before RTL. A nonlinear coordinate transform should be explored only with exact inverse and collision checks.
 
 Only after CPU semantics and cost trade-offs are clear should we translate the protocol into RTL with request/ready/valid handshakes, arbitration, and back-pressure.
+
+
+### Six-axis candidate gather proof
+
+The next hardware block is `matrixflow_six_axis_candidate_gather.v`. It accepts the candidate-ID lists returned by six independently addressed anchor buckets, removes duplicate pattern IDs, and compacts the unique IDs into a bounded candidate vector. This matches the software index's key property: a query probes the coordinate's value in each of the six axis buckets, then evaluates the union of those candidates.
+
+The block has an explicit overflow output. It asserts overflow if any bucket reports that its own list was truncated, or if the unique union exceeds `CANDIDATE_LIMIT`. A consumer must treat overflow as an incomplete lookup and must not accept a comparator hit/miss as authoritative. The module intentionally does not claim to implement SRAM/BRAM storage, bucket address decoding, or pattern-record fetch; those remain separate stages.
+
+The Icarus test checks duplicate suppression across axes, compaction, unique-candidate capacity overflow, and propagation of upstream bucket overflow. The next integration step is to connect six bank-read interfaces to this gather stage, fetch the referenced pattern records, then feed the comparator and ready/valid response register. The complete request path must propagate overflow as an explicit retry/slow-path condition.
