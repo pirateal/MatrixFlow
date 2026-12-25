@@ -85,13 +85,21 @@ jobs:
           from petals.utils import AutoDistributedConfig, get_remote_module_infos
 
           CANDIDATES = [
+              # Small open Llama-family models suitable for our first CPU load test
+              "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+              "HuggingFaceTB/SmolLM2-1.7B-Instruct",
+              # Llama-family tool-calling candidate
+              "NousResearch/Hermes-3-Llama-3.2-3B",
+              # Petals Mixtral/MoE candidate; config and routing probe only at this stage
+              "mistralai/Mixtral-8x7B-Instruct-v0.1",
+              # Negative control: a different model family that Petals 2.2 may not support
+              "Qwen/Qwen2.5-0.5B-Instruct",
+              # Previously tested model families for comparison
               "bigscience/bloom-560m",
               "bigscience/bloom-petals",
               "bigscience/bloomz-petals",
               "tiiuae/falcon-7b",
               "tiiuae/falcon-40b",
-              "meta-llama/Llama-2-7b-hf",
-              "meta-llama/Llama-2-70b-hf",
           ]
 
           async def inspect_peers(_dht, node):
@@ -134,6 +142,9 @@ jobs:
                   item = {"model": model}
                   try:
                       config = AutoDistributedConfig.from_pretrained(model)
+                      item["model_type"] = getattr(config, "model_type", None)
+                      item["architectures"] = getattr(config, "architectures", None)
+                      item["hidden_size"] = getattr(config, "hidden_size", None)
                       item["dht_prefix"] = str(config.dht_prefix)
                       item["blocks"] = int(config.num_hidden_layers)
                       uids = [f"{config.dht_prefix}.{i}" for i in range(config.num_hidden_layers)]
@@ -162,7 +173,7 @@ jobs:
               print("PETALS_DISCOVERED_MODELS=" + json.dumps(found, default=str), flush=True)
               print("PETALS_DISCOVERED_MODEL_COUNT=" + str(len(found)), flush=True)
               print("PETALS_MODEL_SCAN_SUMMARY=" + json.dumps([
-                  {k: item.get(k) for k in ("model", "dht_prefix", "blocks", "blocks_with_servers", "online_blocks", "status", "error")}
+                  {k: item.get(k) for k in ("model", "model_type", "architectures", "hidden_size", "dht_prefix", "blocks", "blocks_with_servers", "online_blocks", "status", "error")}
                   for item in results
               ], default=str), flush=True)
               print("PETALS_PUBLIC_MODEL_SCAN=COMPLETE", flush=True)
