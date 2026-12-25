@@ -21,7 +21,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Run exhaustive rigid-orientation and packing tests
+      - name: Run exhaustive orientation, packing, and relation tests
         run: python -m unittest discover -s experiments/overlapping_cube -p "test_*.py" -v
-      - name: Run experiment report
+      - name: Run cube experiment report
         run: python experiments/overlapping_cube/run_experiment.py
+      - name: Benchmark sparse relationship overlay
+        run: python experiments/overlapping_cube/benchmark_relations.py
