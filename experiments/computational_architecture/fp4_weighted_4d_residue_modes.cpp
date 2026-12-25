@@ -81,20 +81,58 @@ int main(int argc,char** argv) {
         residues[tile_index(a,b,c,d,side)]=static_cast<uint8_t>((a*3+b*5+c*7+d*11)%15);
     init_mul(); Masks masks;
     const auto expected=run_bits_optimized_anf(state,input,side,it,masks);
-    uint64_t sink=0;
-    for(bool pre:{false,true}) {
-        (void)measure64(state.data(),input.data(),b0.data(),b1.data(),side,it,masks,
-                        residues.data(),pre,expected,sink);
-        std::vector<double> samples; samples.reserve(reps);
-        for(int r=0;r<reps;++r) samples.push_back(measure64(state.data(),input.data(),
-            b0.data(),b1.data(),side,it,masks,residues.data(),pre,expected,sink));
-        std::cout<<std::fixed<<std::setprecision(6)
-          <<"{\"topology\":\"weighted_heterogeneous_4d_torus\",\"variant\":\""
-          <<(pre?"precomputed_residue":"computed_residue")<<"\",\"tiles_per_axis\":"<<side
-          <<",\"nodes\":"<<(count*64)<<",\"iterations\":"<<it<<",\"repeats\":"<<reps
-          <<",\"residue_table_bytes\":"<<(pre?count:0)<<",\"kernel_ms\":"<<median64(samples)
-          <<",\"exact_match\":true,\"checksum\":"<<checksum64(expected)
-          <<"}\n";
+    if(side==2) {
+        std::vector<Grid> byte_state(count),byte_input(count);
+        for(size_t i=0;i<count;++i) {
+            byte_state[i]=dec(state[i]);
+            byte_input[i]=dec(input[i]);
+        }
+        const auto scalar=run_scalar(byte_state,byte_input,side,it);
+        for(size_t i=0;i<count;++i) if(dec(expected[i])!=scalar[i]) {
+            std::cerr<<"Pass64 scalar oracle mismatch tile "<<i<<"\n";
+            return 4;
+        }
     }
+
+    uint64_t sink=0;
+    auto computed=[&]() {
+        return measure64(state.data(),input.data(),b0.data(),b1.data(),side,it,masks,
+                         residues.data(),false,expected,sink);
+    };
+    auto precomputed=[&]() {
+        return measure64(state.data(),input.data(),b0.data(),b1.data(),side,it,masks,
+                         residues.data(),true,expected,sink);
+    };
+
+    // Warm both paths, then rotate timing order to reduce frequency/thermal bias.
+    (void)computed();
+    (void)precomputed();
+    std::vector<double> computed_samples,precomputed_samples;
+    computed_samples.reserve(reps);
+    precomputed_samples.reserve(reps);
+    for(int r=0;r<reps;++r) {
+        if((r&1)==0) {
+            computed_samples.push_back(computed());
+            precomputed_samples.push_back(precomputed());
+        } else {
+            precomputed_samples.push_back(precomputed());
+            computed_samples.push_back(computed());
+        }
+    }
+    const double computed_ms=median64(computed_samples);
+    const double precomputed_ms=median64(precomputed_samples);
+    std::cout<<std::fixed<<std::setprecision(6)
+      <<"{\"topology\":\"weighted_heterogeneous_4d_torus\""
+      <<",\"tiles_per_axis\":"<<side
+      <<",\"nodes\":"<<(count*64)
+      <<",\"iterations\":"<<it
+      <<",\"repeats\":"<<reps
+      <<",\"residue_table_bytes\":"<<count
+      <<",\"computed_kernel_ms\":"<<computed_ms
+      <<",\"precomputed_kernel_ms\":"<<precomputed_ms
+      <<",\"precomputed_speedup\":"<<(precomputed_ms>0?computed_ms/precomputed_ms:0.0)
+      <<",\"exact_match\":true"
+      <<",\"checksum\":"<<checksum64(expected)
+      <<",\"sink\":"<<sink<<"}\n";
     return 0;
 }
