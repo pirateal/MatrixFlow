@@ -1,0 +1,107 @@
+name: MatrixFlow Petals Public Swarm Launch
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-petals-public-launch.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+timeout-minutes: 17
+
+env:
+  MODEL_NAME: bigscience/bloom-560m
+  PUBLIC_DHT_PREFIX: petals
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+  MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY,/ip4/169.58.130.16/tcp/4001/p2p/12D3KooWGZjwcCwixACHtQJGs6bWbNJvy2TMKRu1p1xGk3yCgY9q"
+
+jobs:
+  public-swarm-worker:
+    name: Announce BLOOM-560M blocks to public Petals swarm
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals CPU runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \
+            "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import petals, hivemind, torch
+          torch.set_num_threads(1)
+          print("PETALS_VERSION=" + petals.__version__)
+          print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "installed"))
+          print("TORCH_VERSION=" + torch.__version__)
+          PY
+      - name: Report public swarm configuration
+        run: |
+          echo "MODEL=$MODEL_NAME"
+          echo "DHT_PREFIX=$PUBLIC_DHT_PREFIX"
+          echo "BOOTSTRAP=$BOOTSTRAP_PEER"
+          echo "WORKER=matrixflow-public-bloom560m"
+          echo "BLOCKS=0:3"
+          echo "CPU_THREADS=$(nproc)"
+          free -h
+      - name: Launch public Petals server and announce blocks
+        timeout-minutes: 13
+        run: |
+          set +e
+          timeout --foreground --signal=TERM --kill-after=10s 720s \
+            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+              --initial_peers "$BOOTSTRAP_PEER" \
+              --dht_prefix "$PUBLIC_DHT_PREFIX" \
+              --public_name "MatrixFlow-BLOOM560M" \
+              --daemon_startup_timeout 240 \
+              --throughput 0.1 \
+              --device cpu \
+              --torch_dtype float32 \
+              --block_indices "0:3" \
+              --num_handlers 1 \
+              --sender_threads 1 \
+              --max_batch_size 1 \
+              --inference_max_length 64 \
+              --max_disk_space 2GB \
+              --update_period 15 \
+              --expiration 180 \
+              --balance_quality 0 2>&1 | tee petals-public-worker.log
+          status=${PIPESTATUS[0]}
+          set -e
+          echo "PETALS_SERVER_EXIT=$status"
+          grep -Ei "Loaded .* block|Announced that blocks range|Running a server|accessible via relays|peer|relay|DHT" petals-public-worker.log || true
+          if grep -Eqi "Loaded .* block" petals-public-worker.log && grep -Eqi "Started" petals-public-worker.log; then
+            echo "PETALS_PUBLIC_SERVER_STARTED=PASS"
+          else
+            echo "PETALS_PUBLIC_SERVER_STARTED=FAIL"
+            exit 1
+          fi
+          if [ "$status" -ne 124 ] && [ "$status" -ne 137 ] && [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+      - name: Upload public swarm log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-petals-public-bloom560m-log
+          path: petals-public-worker.log
+          if-no-files-found: ignore
+          retention-days: 7
