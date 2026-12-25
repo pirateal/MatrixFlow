@@ -49,6 +49,7 @@ on:
       - "von_neumann/rtl/tb_matrixflow_cpu_npu_ram_arbiter.v"
       - "von_neumann/rtl/matrixflow_cpu_npu_soc.v"
       - "von_neumann/rtl/tb_matrixflow_cpu_npu_soc_2x2.v"
+      - "von_neumann/rtl/tb_matrixflow_cpu_npu_soc_4x3.v"
       - "experiments/von_neumann/verify_matrixflow_cpu_npu_soc.py"
       - ".github/workflows/matrixflow-lattice-tile.yml"
   pull_request:
@@ -92,6 +93,7 @@ on:
       - "von_neumann/rtl/tb_matrixflow_cpu_npu_ram_arbiter.v"
       - "von_neumann/rtl/matrixflow_cpu_npu_soc.v"
       - "von_neumann/rtl/tb_matrixflow_cpu_npu_soc_2x2.v"
+      - "von_neumann/rtl/tb_matrixflow_cpu_npu_soc_4x3.v"
       - "experiments/von_neumann/verify_matrixflow_cpu_npu_soc.py"
       - ".github/workflows/matrixflow-lattice-tile.yml"
   workflow_dispatch:
