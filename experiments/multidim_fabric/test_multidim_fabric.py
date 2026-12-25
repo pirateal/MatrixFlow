@@ -126,6 +126,36 @@ class KnowledgeFabricTests(unittest.TestCase):
             self.assertEqual(indexed.lookup(query, "ctx"), linear.lookup(query, "ctx"))
             self.assertEqual(indexed.lookup(query, "other"), linear.lookup(query, "other"))
 
+
+    def test_indexed_hierarchy_matches_linear_under_random_overlap(self):
+        import random
+
+        rng = random.Random(90210)
+        indexed = MultidimensionalKnowledgeFabric()
+        linear = MultidimensionalKnowledgeFabric(use_hierarchy_index=False)
+        for i in range(300):
+            pattern = [None] * 6
+            anchor = rng.randrange(6)
+            pattern[anchor] = rng.randrange(8)
+            # Random extra constraints create overlaps and equal-specificity ties.
+            for axis in range(6):
+                if axis != anchor and rng.random() < 0.25:
+                    pattern[axis] = rng.randrange(8)
+            payload = ("payload", rng.randrange(5))
+            context = "ctx-a" if i % 3 else "ctx-b"
+            indexed.add_hierarchical_answer(pattern, context, payload)
+            linear.add_hierarchical_answer(pattern, context, payload)
+
+        for _ in range(500):
+            query = tuple(rng.randrange(8) for _ in range(6))
+            context = rng.choice(("ctx-a", "ctx-b", "ctx-missing"))
+            left = indexed.lookup(query, context)
+            right = linear.lookup(query, context)
+            self.assertEqual(
+                (left.hit, left.mode, left.payload),
+                (right.hit, right.mode, right.payload),
+            )
+
     def test_composition_reassembles_precomputed_components(self):
         self.fabric.add_answer(self.a, "ctx", "component-A")
         self.fabric.add_hierarchical_answer((None, 1, 2, None, None, None), "ctx", "component-B")
