@@ -6,6 +6,8 @@ on:
       - cache-aware-matrixflow-lab
     paths:
       - ".github/workflows/matrixflow-eight-worker-tunnel.yml"
+      - "experiments/nat_traversal/cluster_gateway.py"
+      - "experiments/nat_traversal/cluster_worker.py"
   workflow_dispatch:
 
 permissions:
@@ -81,7 +83,7 @@ jobs:
             --run-id "$GITHUB_RUN_ID" --repository "$GITHUB_REPOSITORY" \
             --repository-id "$GITHUB_REPOSITORY_ID" --ref "$GITHUB_REF" \
             --workflow-ref "$GITHUB_WORKFLOW_REF" \
-            --host 127.0.0.1 --port "$PORT" --workers 8 --payload-bytes 131072 \
+            --host 127.0.0.1 --port "$PORT" --workers 8 --payload-bytes 262144 \
             > /tmp/mfrc-cluster-gateway.log 2>&1 &
           SERVER_PID=$!
           echo "$SERVER_PID" > /tmp/mfrc-cluster-server.pid
@@ -196,7 +198,7 @@ jobs:
               -o /tmp/mfrc-cluster-report.json -w '%{http_code}' \
               "http://127.0.0.1:8766/v1/report" || true)
             if [ "$code" = "200" ] \
-              && jq -e '.ready == true and .registered_workers == 8 and .completed_workers == 8 and .matrix_shape == [1024,1024] and .all_payload_checksums_valid == true and .all_result_checksums_valid == true and .matvec.distributed_equals_serial == true and .matvec.result_sum == 124 and .all_workers_used_native_kernel == true' \
+              && jq -e '.ready == true and .registered_workers == 8 and .completed_workers == 8 and .matrix_shape == [2048,1024] and .all_payload_checksums_valid == true and .all_result_checksums_valid == true and .matvec.distributed_equals_serial == true and .matvec.result_sum == -100 and .all_workers_used_native_kernel == true' \
                 /tmp/mfrc-cluster-report.json >/dev/null; then
               READY=1
               break
@@ -213,9 +215,9 @@ jobs:
           echo "EIGHT_WORKER_CLUSTER=PASS"
           echo "DISTRIBUTED_OPERATION=INT8_MATVEC_V1"
           echo "PAYLOAD_ENCODING=raw-signed-int8"
-          echo "EXPECTED_MATRIX_SHAPE=1024x1024"
-          echo "EXPECTED_MACS=1048576"
-          echo "EXPECTED_RESULT_SUM=124"
+          echo "EXPECTED_MATRIX_SHAPE=2048x1024"
+          echo "EXPECTED_MACS=2097152"
+          echo "EXPECTED_RESULT_SUM=-100"
           echo "KERNEL_BENCHMARK=PAIRED_PYTHON_VS_NATIVE_C_ON_EACH_WORKER"
           jq '{
             expected_workers,
