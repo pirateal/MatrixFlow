@@ -160,7 +160,11 @@ class ClusterState:
 
     def report(self) -> tuple[bool, dict]:
         with self.lock:
-            complete = (len(self.registrations) == self.expected_workers\n                        and len(self.results) == self.expected_workers\n                        and len(self.worker_timings) == self.expected_workers)
+            complete = (
+                len(self.registrations) == self.expected_workers
+                and len(self.results) == self.expected_workers
+                and len(self.worker_timings) == self.expected_workers
+            )
             if not complete:
                 return False, {
                     "ok": True,
