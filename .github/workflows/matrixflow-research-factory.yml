@@ -1,4 +1,5 @@
 name: MatrixFlow Research Factory
+# Windows uses raw source fetch because the repository contains a colon in a tracked path.
 
 on:
   workflow_dispatch:
