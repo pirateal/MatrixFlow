@@ -384,6 +384,16 @@ jobs:
             done
           done
           echo "PASS: all 22 ALU combinations produced repeatable area and timing estimates"
+      - name: Generate full CPU mapping Pareto report
+        run: |
+          set -euo pipefail
+          python experiments/von_neumann/full_cpu_mapping_report.py --log-dir /tmp --output-dir full-cpu-report
+      - name: Upload full CPU mapping report
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-cpu-mapping-report
+          path: full-cpu-report/
+          if-no-files-found: error
       - name: Verify conventional and MatrixFlow 8x16 CPU register files
         run: |
           iverilog -g2012 -Wall -s tb_von_neumann_cpu16_register_file -o /tmp/mf_cpu16_regfile_tb \
