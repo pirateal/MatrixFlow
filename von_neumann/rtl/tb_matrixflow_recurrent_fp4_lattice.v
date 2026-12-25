@@ -22,9 +22,19 @@ module tb_matrixflow_recurrent_fp4_lattice # (parameter integer LAYERS=1);
    golden_arg=$value$plusargs("GOLDEN=%s",golden_path);
    if(!golden_arg) $fatal(1,"missing +GOLDEN=<file> argument");
    $readmemh(golden_path,expected_state);
-   for(k=0;k<LAYERS;k=k+1) begin
-     initial_state[k*64+4*5 +:4]=4'h4;
-     initial_state[k*64+4*10+:4]=4'h2;
+   initial_state[4*5 +:4]=4'h4;
+   initial_state[4*10+:4]=4'h2;
+   if(LAYERS>1) begin
+     initial_state[64+4*6 +:4]=4'h2;
+     initial_state[64+4*9 +:4]=4'h4;
+   end
+   if(LAYERS>2) begin
+     initial_state[128+4*3 +:4]=4'h6;
+     initial_state[128+4*12+:4]=4'h1;
+   end
+   if(LAYERS>3) begin
+     initial_state[192+4*0 +:4]=4'h3;
+     initial_state[192+4*15+:4]=4'h5;
    end
    repeat(3) @(negedge clk); reset=0;
    @(negedge clk); step_count=8; start=1;
