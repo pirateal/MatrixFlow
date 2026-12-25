@@ -361,7 +361,7 @@ jobs:
           retention-days: 30
 
   hf-weight-rank-residual:
-    name: SmolLM2 real weights — \${{ matrix.projection }} / rank \${{ matrix.rank }} / residual \${{ matrix.residual_density }}
+    name: SmolLM2 real weights — ${{ matrix.projection }} / rank ${{ matrix.rank }} / residual ${{ matrix.residual_density }}
     needs: [hf-model-sample]
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -387,10 +387,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p research-results
-          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python experiments/computational_architecture/hf_weight_rank_residual.py --sample-dir model-sample --projection \${{ matrix.projection }} --rank \${{ matrix.rank }} --residual-density \${{ matrix.residual_density }} --repeats 5 | tee research-results/hf-weight-rank-residual.jsonl
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python experiments/computational_architecture/hf_weight_rank_residual.py --sample-dir model-sample --projection ${{ matrix.projection }} --rank ${{ matrix.rank }} --residual-density ${{ matrix.residual_density }} --repeats 5 | tee research-results/hf-weight-rank-residual.jsonl
       - uses: actions/upload-artifact@v4
         with:
-          name: research-factory-smollm2-135m-\${{ matrix.projection }}-r\${{ matrix.rank }}-e\${{ matrix.residual_density }}
+          name: research-factory-smollm2-135m-${{ matrix.projection }}-r${{ matrix.rank }}-e${{ matrix.residual_density }}
           path: research-results/
           retention-days: 30
 
@@ -503,10 +503,41 @@ jobs:
         run: |
           python experiments/moe_expert_v1/benchmark_unified_fabric_schedules.py --shape 2,2,2 --width 8 --levels 2 --tile-in 2 --cell-selector interaction --active-fraction 0.5 --sketch-dim 4 --threshold 0.0005 --max-events 20000 --max-sweeps 500 --threads 1
 
+
+  hf-production-batch:
+    name: Production batch gate — real model weights
+    needs: [hf-model-sample, hf-weight-rank-residual]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download completed SmolLM2 matrix results
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: research-factory-smollm2-135m-*-r*-e*
+          path: hf-results/
+          merge-multiple: true
+      - name: Select candidates only when all production gates pass
+        env:
+          HF_SAMPLE_RESULT: ${{ needs.hf-model-sample.result }}
+          HF_MATRIX_RESULT: ${{ needs.hf-weight-rank-residual.result }}
+        run: |
+          set -euo pipefail
+          python experiments/computational_architecture/hf_production_batch_gate.py --results-dir hf-results --output-dir production-batch --expected-cases 36 --max-output-error 0.01 --min-storage-ratio 1.0 --min-apply-speedup 1.0 | tee production-batch/gate.jsonl
+          cat production-batch/PRODUCTION_BATCH_REPORT.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-production-batch-candidate
+          path: production-batch/
+          retention-days: 90
+
   aggregate:
     name: Aggregate experiment artifacts and campaign status
     if: always()
-    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, queue-scan-spatial-pattern, queue-scan-spatial-policy, queue-end-to-end-reuse, structured-rank-residual, hf-model-sample, hf-weight-rank-residual, unequal-dimensional-lattice, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
+    needs: [core-correctness, fp4-size-sweep, layout-candidate, queue-delta-density, queue-scan-controller, queue-scan-spatial-pattern, queue-scan-spatial-policy, queue-end-to-end-reuse, structured-rank-residual, hf-model-sample, hf-weight-rank-residual, hf-production-batch, unequal-dimensional-lattice, adaptive-controller, windows-msvc-portability, moe-npu-cpu]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -528,6 +559,7 @@ jobs:
           RANK_RESIDUAL_RESULT: ${{ needs.structured-rank-residual.result }}
           HF_MODEL_SAMPLE_RESULT: ${{ needs.hf-model-sample.result }}
           HF_WEIGHT_RESIDUAL_RESULT: ${{ needs.hf-weight-rank-residual.result }}
+          HF_PRODUCTION_BATCH_RESULT: ${{ needs.hf-production-batch.result }}
           UNEQUAL_DIM_RESULT: ${{ needs.unequal-dimensional-lattice.result }}
           ADAPTIVE_RESULT: ${{ needs.adaptive-controller.result }}
           WINDOWS_RESULT: ${{ needs.windows-msvc-portability.result }}
@@ -548,6 +580,7 @@ jobs:
             "structured_rank_residual": os.environ["RANK_RESIDUAL_RESULT"],
             "hf_model_weight_sample": os.environ["HF_MODEL_SAMPLE_RESULT"],
             "hf_weight_rank_residual": os.environ["HF_WEIGHT_RESIDUAL_RESULT"],
+            "hf_production_batch": os.environ["HF_PRODUCTION_BATCH_RESULT"],
             "unequal_dimensional_lattice": os.environ["UNEQUAL_DIM_RESULT"],
             "adaptive_controller": os.environ["ADAPTIVE_RESULT"],
             "windows_msvc": os.environ["WINDOWS_RESULT"],

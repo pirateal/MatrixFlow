@@ -86,3 +86,10 @@ The next critical validation is F-020: import real public model tensors and meas
 ## Pass41 real-model weight lane
 
 The factory now has a one-time sampling job for HuggingFaceTB/SmolLM2-135M and a 36-case follow-on matrix. The source revision and weight-file SHA-256 are captured in the artifact manifest. The measured method uses FP16 low-rank factors plus signed INT4 residual values and a scale, with coordinate bits charged to storage. It is intentionally distinguished from GF(16) arithmetic and from exact lossless compression. This first sample covers only layer 15's gate/up/down MLP projections; expanding across all layers and measuring end-to-end inference remains future work.
+
+
+| F-022 | P1 | Build fail-closed production batch acceptance and candidate selection | Workflow stage added; first result pending | All 36 real-model cases complete; each MLP projection must meet <=1% output error, >=1.0x storage and >=1.0x apply; otherwise dense fallback |
+
+## Production batching policy
+
+Pass41 now culminates in `hf-production-batch`, which gathers the full real-model matrix and emits a candidate manifest only if all three MLP projections have a qualifying rank/residual configuration and the full 36-case matrix completed. The initial limits are output relative error <=1%, storage ratio >=1.0x and measured apply speedup >=1.0x. An incomplete or failed sweep results in `dense-fallback`. No automatic deployment or production-weight replacement occurs. The next deliverable after a candidate is selected is a native runtime implementation and full-model inference validation.

@@ -256,3 +256,10 @@ The next real-data gate uses the public HuggingFaceTB/SmolLM2-135M model, whose 
 Pass41 fans out 36 cases: gate_proj, up_proj, and down_proj; ranks 8/16/32/64; and residual densities 0/1/5%. This tests a real BF16 weight source with FP16 low-rank factors and signed INT4 residual values plus a scale. It is numerical approximate matrix arithmetic, not GF(16) field multiplication. The benchmark reports weight Frobenius error, output relative error/cosine similarity, maximum errors, storage including row/column coordinates and residual scale, operation estimates, factor-build cost and apply timing. It includes whether each case meets a configurable 1% output-error target.
 
 Only one middle layer and its three MLP matrices are sampled in this first pass. Results cannot be generalized to every layer or the whole model until the follow-up layer sweep. Factor creation is excluded from apply timing and must be amortised in a real inference path.
+
+
+## Pass41 — production batch acceptance gate
+
+The real-model matrix is followed by an automatic production-candidate gate. It downloads the 36 projection/rank/residual result artifacts and selects at most one configuration per MLP projection. Initial acceptance criteria: output relative error <=1%, storage ratio >=1.0x, and measured apply speedup >=1.0x. The full 36-case sweep and successful model-sample job are required, and all three projections must each have a passing configuration.
+
+If any requirement is missing, the report explicitly selects **dense fallback**. The gate emits a candidate manifest and report only; it does not deploy weights or modify production code. This avoids promoting a configuration merely because it has a high compression ratio while missing the quality target. The next step after the gate passes is to implement a native runtime for the selected configurations and validate full model outputs.
