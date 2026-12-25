@@ -69,14 +69,15 @@ jobs:
           print("MODEL_WEIGHTS_LOADED=NO")
           PY
 
-  two-runner-public-dht-probe:
+  eight-runner-public-dht-probe:
     name: Petals DHT probe (${{ matrix.runner }})
     runs-on: ubuntu-latest
     timeout-minutes: 18
     strategy:
       fail-fast: false
+      max-parallel: 8
       matrix:
-        runner: [worker-a, worker-b]
+        runner: [worker-a, worker-b, worker-c, worker-d, worker-e, worker-f, worker-g, worker-h]
     steps:
       - name: Set up compatible Python
         uses: actions/setup-python@v5
@@ -129,6 +130,17 @@ jobs:
                       errors.append(f"{address[0]}: {type(exc).__name__}: {exc}")
               if not connected:
                   print(f"TCP_FAIL {host}:{port}: {'; '.join(errors)}")
+          PY
+      - name: Verify Petals command surface and runtime versions
+        run: |
+          python -m petals.cli.run_dht --help
+          python -m petals.cli.run_server --help
+          python - <<'PY'
+          import torch, petals, hivemind
+          print("TORCH_VERSION=" + torch.__version__)
+          print("PETALS_VERSION=" + getattr(petals, "__version__", "unknown"))
+          print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "unknown"))
+          print("CUDA_AVAILABLE=" + str(torch.cuda.is_available()))
           PY
       - name: Run bounded Petals DHT startup probe
         timeout-minutes: 3
