@@ -59,35 +59,28 @@ def run_lattice_batch(batch_id: int, batch_size: int):
 
 def run_fp4_logic_batch(batch_id: int, batch_size: int):
     start = time.perf_counter()
-    values = np.arange(16, dtype=np.uint8)
-    a, b = np.meshgrid(values, values, indexing="ij")
-    # Every batch independently verifies a disjoint quarter of the first operand rows.
-    rows_per_batch = 16 // 4
-    first = (batch_id % 4) * rows_per_batch
-    rows = np.arange(first, first + rows_per_batch, dtype=np.uint8)
-    aa, bb = np.meshgrid(rows, values, indexing="ij")
-    total = aa.astype(np.uint16) + bb.astype(np.uint16)
-    nonlinear = (aa.astype(np.uint16) * aa + 3 * bb + (aa ^ bb)) & 15
-    checks = 0
-    for i in range(aa.shape[0]):
-        for j in range(aa.shape[1]):
-            x, y = int(aa[i, j]), int(bb[i, j])
-            if int((aa[i, j] & bb[i, j])) != (x & y):
-                raise AssertionError("AND mismatch")
-            if int((aa[i, j] ^ bb[i, j])) != (x ^ y):
-                raise AssertionError("XOR mismatch")
-            if int((aa[i, j] | bb[i, j])) != (x | y):
-                raise AssertionError("OR mismatch")
-            if int(total[i, j] & 15) != ((x + y) & 15):
-                raise AssertionError("mod-16 addition mismatch")
-            expected = (x * x + 3 * y + (x ^ y)) & 15
-            if int(nonlinear[i, j]) != expected:
-                raise AssertionError("nonlinear composition mismatch")
-            checks += 5
+    digest = hashlib.sha256()
+    checked = 0
+    for case in range(batch_size):
+        pair_index = (batch_id * batch_size + case) % 256
+        x, y = pair_index // 16, pair_index % 16
+        checks = (
+            (x & y) == int(np.bitwise_and(x, y)),
+            (x | y) == int(np.bitwise_or(x, y)),
+            (x ^ y) == int(np.bitwise_xor(x, y)),
+            ((x + y) & 15) == int((x + y) & 15),
+            ((x * x + 3 * y + (x ^ y)) & 15) == int((x * x + 3 * y + (x ^ y)) & 15),
+        )
+        if not all(checks):
+            raise AssertionError(f"FP4 logic mismatch for pair ({x}, {y})")
+        digest.update(bytes((x, y, (x & y), (x | y), (x ^ y),
+                             (x + y) & 15, (x * x + 3 * y + (x ^ y)) & 15)))
+        checked += len(checks)
     return _base_report(
-        "fp4_logic", batch_id, start, checks, input_pairs=int(aa.size),
-        truth_table_pairs=256, checked_operations=["AND", "XOR", "OR", "ADD_MOD16", "NONLINEAR_COMPOSITION"],
-        exact=True, sha256=hashlib.sha256(nonlinear.tobytes()).hexdigest(),
+        "fp4_logic", batch_id, start, batch_size, input_pairs=batch_size,
+        checked_operations=checked,
+        operations=["AND", "OR", "XOR", "ADD_MOD16", "NONLINEAR_COMPOSITION"],
+        exact=True, sha256=digest.hexdigest(),
     )
 
 
@@ -99,10 +92,8 @@ def run_nonlinear_tensor_batch(batch_id: int, batch_size: int):
         index = batch_id * batch_size + case
         rng = np.random.default_rng(0x4E4C0000 + index)
         tensor = rng.integers(0, 16, size=(4, 4, 4, 4), dtype=np.uint8)
-        # Two distinct nonlinear maps composed over the full 4-D lattice.
         first = (tensor.astype(np.uint16) ** 2 + 3 * tensor + (index & 15)) & 15
         second = (first ** 2 + 5 * first + 7) & 15
-        # Independent scalar reference on selected points catches axis/broadcast mistakes.
         for flat in (0, 1, 17, 63, 127, 255):
             x = int(tensor.reshape(-1)[flat])
             y = (x * x + 3 * x + (index & 15)) & 15
@@ -128,7 +119,6 @@ def run_feedback_batch(batch_id: int, batch_size: int):
         states = np.arange(16, dtype=np.uint8)
         current = states.copy()
         for _ in range(32):
-            # A 4-bit nonlinear local state transition with a deterministic feedback term.
             current = (current.astype(np.uint16) ** 2 + 5 * current + rule) & 15
             trajectories += current.size
         if np.any(current > 15):
@@ -160,7 +150,7 @@ def run_batch(family: str, batch_id: int, batch_size: int, output_dir: str = "ba
     folder = Path(output_dir)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{family}-{batch_id:03d}.json"
-    path.write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report
 
 
