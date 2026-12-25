@@ -2,7 +2,7 @@
 
 **Status snapshot:** 2026-12-25  
 **Development branch:** `mf-von-neumann-architecture`  
-**Latest full Von Neumann CPU/RTL workflow observed:** [run #438](https://github.com/pirateal/MatrixFlow/actions/runs/51714348864), successful on commit `08155ffead8f6f5d791598ef374bf515f82a8238`.  
+**Latest reset-corrected full Von Neumann CPU/RTL workflow:** [run #51745788449](https://github.com/pirateal/MatrixFlow/actions/runs/51745788449), successful on code commit `35778e4a4c6c0f97a129b00dba8edcd494fb5a7b` (51 RTL/synthesis steps plus the Python reference job).  
 **Branch tip at this status snapshot:** `b698c4f2d2395833f24b5846f74631c38a84b108`. The commits after run #438 primarily update research/CI orchestration; a fresh full Von Neumann workflow on the current tip is still required for release sign-off.
 
 This roadmap separates verified implementation from work that remains open. A passing simulation or synthesis report is not evidence of FPGA timing closure, physical power, or clockless operation.
@@ -41,9 +41,10 @@ This roadmap separates verified implementation from work that remains open. A pa
 - [x] Implement memory-backed descending CALL/RET stack with configurable bounds; empty-stack RET and full-stack CALL trap through `debug_stack_fault`.
 - [x] Implement illegal extended-opcode trap through `debug_fault`.
 - [x] Verify unified-memory self-modifying code and shared-memory ready/valid waits in the documented RTL configurations.
+- [x] Inhibit shared-memory writes on CPU reset and verify reset aborts otherwise-ready STORE/CALL transactions at memory waits 0, 1 and 3.
 - [x] Compare conventional and MatrixFlow register-file layouts and baseline/fused-fetch configurations for the tested programs.
 - [ ] Add a separate independent 16-bit architectural software model and use it as a second oracle (not just multiple RTL configurations).
-- [ ] Independently review reset assertion in every transaction state, persistent fault behavior, all ready/valid stability properties and stack boundary recovery.
+- [ ] Complete the independent reset/fault/ready-valid audit beyond the accepted-edge STORE/CALL reset-abort test, including reset during back-pressure, reset after a latched fault, request-payload stability and exactly-once side effects.
 - [ ] Freeze and review the full v1 ISA and document all reserved encodings and architectural side effects.
 - [ ] Interrupts, privilege modes, memory-mapped I/O, byte enables, caches and a general exception model remain out of current v1 scope.
 
