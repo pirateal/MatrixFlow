@@ -30,7 +30,12 @@ module matrixflow_cpu_npu_soc #(
 
     output wire [PE_COUNT*4-1:0] debug_npu_fp4_results,
     output wire [PE_COUNT*16-1:0] debug_npu_accumulators,
-    output wire [PE_COUNT*3-1:0] debug_npu_flags
+    output wire [PE_COUNT*3-1:0] debug_npu_flags,
+    output wire debug_thermal_busy,
+    output wire debug_thermal_done,
+    output wire debug_thermal_error,
+    output wire [5:0] debug_thermal_steps_completed,
+    output wire [95:0] debug_thermal_result_q2
 );
     localparam [7:0] MMIO_CONTROL = 8'hE0;
     localparam [7:0] MMIO_ACT_BASE = 8'hE1;
@@ -39,6 +44,11 @@ module matrixflow_cpu_npu_soc #(
     localparam [7:0] MMIO_RESULT = 8'hE4;
     localparam [7:0] MMIO_ACCUM = 8'hE5;
     localparam [7:0] MMIO_EVENT = 8'hE6;
+    // Resident thermal job: byte-indexed Q2 state window.
+    localparam [7:0] MMIO_THERMAL_CONTROL = 8'hE8;
+    localparam [7:0] MMIO_THERMAL_INDEX = 8'hE9;
+    localparam [7:0] MMIO_THERMAL_DATA = 8'hEA;
+    localparam [7:0] MMIO_THERMAL_STATUS = 8'hEB;
 
     wire [7:0] cpu_mem_addr;
     wire [15:0] cpu_mem_wdata;
@@ -52,10 +62,13 @@ module matrixflow_cpu_npu_soc #(
     wire cpu_ram_ready;
     wire [15:0] cpu_ram_rdata;
 
-    wire mmio_range = (cpu_mem_addr >= 8'hE0) && (cpu_mem_addr <= 8'hE7);
+    wire mmio_range = (cpu_mem_addr >= 8'hE0) && (cpu_mem_addr <= 8'hEF);
     wire cpu_mmio_select = cpu_mem_valid && cpu_mem_kind && mmio_range;
     wire mmio_start_command = cpu_mmio_select && cpu_mem_we &&
                               (cpu_mem_addr == MMIO_CONTROL) && cpu_mem_wdata[0];
+    wire thermal_start_command = cpu_mmio_select && cpu_mem_we &&
+                                 (cpu_mem_addr == MMIO_THERMAL_CONTROL) &&
+                                 cpu_mem_wdata[0];
 
     wire npu_start_ready;
     wire npu_start_valid = mmio_start_command && npu_start_ready;
@@ -65,7 +78,8 @@ module matrixflow_cpu_npu_soc #(
     wire [31:0] npu_weight_base = weight_base_reg;
 
     assign cpu_mem_ready = cpu_mmio_select ?
-                           ((mmio_start_command) ? npu_start_ready : 1'b1) :
+                           ((mmio_start_command) ? npu_start_ready :
+                            (thermal_start_command ? !thermal_busy : 1'b1)) :
                            cpu_ram_ready;
     assign cpu_mem_rdata = cpu_mmio_select ? mmio_read_data : cpu_ram_rdata;
 
@@ -108,6 +122,40 @@ module matrixflow_cpu_npu_soc #(
     assign debug_npu_flags = result_flags;
 
     wire [15:0] mmio_read_data;
+
+    // CPU-programmable resident thermal peripheral. Twelve signed Q2 bytes
+    // are loaded through an auto-incrementing indexed data window.
+    reg [95:0] thermal_initial_state_q2;
+    reg [3:0] thermal_index;
+    reg [5:0] thermal_step_count_reg;
+    wire [5:0] thermal_step_count_input =
+        thermal_start_command ? cpu_mem_wdata[6:1] : thermal_step_count_reg;
+    wire thermal_start = thermal_start_command && cpu_mem_ready;
+    wire thermal_busy, thermal_done, thermal_error;
+    wire thermal_step_event_valid;
+    wire [5:0] thermal_steps_completed;
+    wire [95:0] thermal_result_q2;
+    wire [11:0] thermal_cell_done_mask;
+    wire thermal_active_bank_debug;
+
+    assign debug_thermal_busy = thermal_busy;
+    assign debug_thermal_done = thermal_done;
+    assign debug_thermal_error = thermal_error;
+    assign debug_thermal_steps_completed = thermal_steps_completed;
+    assign debug_thermal_result_q2 = thermal_result_q2;
+
+    matrixflow_thermal_resident_feedback thermal_resident (
+        .clk(clk), .rst_n(!reset), .start(thermal_start),
+        .initial_state_q2(thermal_initial_state_q2),
+        .step_count(thermal_step_count_input),
+        .busy(thermal_busy), .done(thermal_done), .error(thermal_error),
+        .step_event_valid(thermal_step_event_valid),
+        .step_event_ready(1'b1),
+        .steps_completed(thermal_steps_completed),
+        .result_state_q2(thermal_result_q2),
+        .cell_done_mask(thermal_cell_done_mask),
+        .active_bank_debug(thermal_active_bank_debug)
+    );
     wire [3:0] safe_selected_pe =
         (selected_pe < PE_COUNT) ? selected_pe : 4'd0;
     wire selected_result_valid = result_seen[safe_selected_pe];
@@ -134,6 +182,14 @@ module matrixflow_cpu_npu_soc #(
             selected_accum :
         (cpu_mem_addr == MMIO_EVENT) ?
             {7'b0, last_event_valid, last_event_node[3:0], last_event_state} :
+        (cpu_mem_addr == MMIO_THERMAL_CONTROL) ?
+            {10'b0, thermal_error, 1'b0, thermal_done, thermal_busy, 2'b0} :
+        (cpu_mem_addr == MMIO_THERMAL_INDEX) ?
+            {12'b0, thermal_index} :
+        (cpu_mem_addr == MMIO_THERMAL_DATA) ?
+            {8'b0, thermal_result_q2[8*thermal_index +: 8]} :
+        (cpu_mem_addr == MMIO_THERMAL_STATUS) ?
+            {8'b0, thermal_step_event_valid, 1'b0, thermal_steps_completed} :
             16'h0000;
 
     // Existing CPU bus controller continues to serialize instruction fetch
@@ -240,6 +296,9 @@ module matrixflow_cpu_npu_soc #(
             result_fp4 <= {(4*PE_COUNT){1'b0}};
             result_flags <= {(3*PE_COUNT){1'b0}};
             result_seen <= {PE_COUNT{1'b0}};
+            thermal_initial_state_q2 <= 96'd0;
+            thermal_index <= 4'd0;
+            thermal_step_count_reg <= 6'd1;
         end else begin
             if (cpu_mmio_select && cpu_mem_ready && cpu_mem_we) begin
                 case (cpu_mem_addr)
@@ -258,9 +317,27 @@ module matrixflow_cpu_npu_soc #(
                             result_seen <= {PE_COUNT{1'b0}};
                         end
                     end
+                    MMIO_THERMAL_CONTROL: begin
+                        if (cpu_mem_wdata[0] && !thermal_busy)
+                            thermal_step_count_reg <= cpu_mem_wdata[6:1];
+                    end
+                    MMIO_THERMAL_INDEX:
+                        thermal_index <= (cpu_mem_wdata[3:0] < 12) ?
+                                         cpu_mem_wdata[3:0] : 4'd0;
+                    MMIO_THERMAL_DATA: begin
+                        if (thermal_index < 12) begin
+                            thermal_initial_state_q2[8*thermal_index +: 8] <=
+                                cpu_mem_wdata[7:0];
+                            thermal_index <= thermal_index + 1'b1;
+                        end
+                    end
                     default: begin end
                 endcase
             end
+
+            if (cpu_mmio_select && cpu_mem_ready && !cpu_mem_we &&
+                (cpu_mem_addr == MMIO_THERMAL_DATA) && (thermal_index < 12))
+                thermal_index <= thermal_index + 1'b1;
 
             if (npu_result_valid != {PE_COUNT{1'b0}}) begin
                 for (i=0;i<PE_COUNT;i=i+1) begin
