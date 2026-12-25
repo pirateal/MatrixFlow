@@ -7,6 +7,7 @@ before Hivemind issues DHT PING RPCs, and log each stage for diagnosis.
 """
 from __future__ import annotations
 
+import asyncio
 import socket
 
 from hivemind import DHT as _HivemindDHT, P2P
@@ -49,11 +50,40 @@ async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs
 
     p2p = await P2P.create(**p2p_options)
     try:
-        visible = [str(addr) for addr in await p2p.get_visible_maddrs(latest=True)]
-        circuits = [addr for addr in visible if "/p2p-circuit/" in addr]
         print("MFC_IPFS_P2P_ID=" + str(p2p.peer_id), flush=True)
+
+        # P2P.create starts the daemon before AutoRelay has necessarily found
+        # a relay. Wait for the libp2p bootstrap and a public circuit address
+        # before attempting any application peer dials.
+        relay_deadline = asyncio.get_running_loop().time() + 180
+        visible = []
+        circuits = []
+        connected_peers = []
+        while asyncio.get_running_loop().time() < relay_deadline:
+            visible = [
+                str(addr) for addr in await p2p.get_visible_maddrs(latest=True)
+            ]
+            circuits = [
+                addr for addr in visible if "/p2p-circuit/" in addr
+            ]
+            connected_peers = await p2p.list_peers()
+            print(
+                f"MFC_IPFS_READY_CHECK peers={len(connected_peers)} "
+                f"circuits={len(circuits)}",
+                flush=True,
+            )
+            if connected_peers and circuits:
+                break
+            await asyncio.sleep(3)
+
+        peer_ids_before = [str(peer.peer_id) for peer in connected_peers]
         print("MFC_IPFS_VISIBLE_MADDRS=" + repr(visible), flush=True)
+        print("MFC_IPFS_CONNECTED_PEERS=" + repr(peer_ids_before), flush=True)
         print("MFC_IPFS_RELAY_CIRCUIT_COUNT=" + str(len(circuits)), flush=True)
+        if not circuits:
+            raise TimeoutError(
+                "IPFS AutoRelay did not publish a /p2p-circuit address within 180 seconds"
+            )
 
         for address in initial_peers:
             multiaddr = Multiaddr(address)
