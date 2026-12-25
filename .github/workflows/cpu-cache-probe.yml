@@ -69,14 +69,15 @@ jobs:
               double gb=(double)bytes*8.0/dt/1e9;
               // One dependent pointer per 64-byte line, shuffled into a single cycle.
               size_t lines=bytes/64; if(lines<2) lines=2;
-              uint32_t *next=malloc(lines*sizeof(uint32_t));
+              size_t slots=lines*16; // one uint32 slot per 64-byte cache line
+              uint32_t *next=calloc(slots, sizeof(uint32_t));
               uint32_t *perm=malloc(lines*sizeof(uint32_t));
               if(!next || !perm) return 3;
               for(size_t i=0;i<lines;i++) perm[i]=(uint32_t)i;
               srand(1234);
               for(size_t i=lines-1;i>0;i--){ size_t j=(size_t)rand()%(i+1); uint32_t x=perm[i];perm[i]=perm[j];perm[j]=x; }
-              for(size_t i=0;i<lines;i++) next[perm[i]]=perm[(i+1)%lines];
-              uint32_t p=perm[0]; size_t steps=lines*8;
+              for(size_t i=0;i<lines;i++) next[(size_t)perm[i]*16]=perm[(i+1)%lines]*16;
+              uint32_t p=perm[0]*16; size_t steps=lines*8;
               t0=now();
               for(size_t i=0;i<steps;i++) p=next[p];
               dt=now()-t0; sink += p;
