@@ -1,6 +1,6 @@
 # MatrixFlow Network Controller — User Relay Prototype
 
-**Status:** first implementation and local integration tests  
+**Status:** eight-worker bidirectional MFC1 message mesh validated in GitHub Actions  
 **Protocol:** MFC1  
 **Branch:** cache-aware-matrixflow-lab
 
@@ -129,17 +129,48 @@ MFC_TOKEN="ALICE_TOKEN" python agent.py --url http://127.0.0.1:8767 --user-id al
 
 For machines on different networks, deploy the controller on a persistent host with a stable HTTPS endpoint, or expose its loopback listener through a named tunnel. Both users run the agent with that HTTPS URL. GitHub Actions Quick Tunnels are temporary test endpoints, not a permanent service address.
 
+
+## Verified eight-worker bidirectional worker mesh
+
+The eight-worker MFC1 relay experiment is now validated end to end:
+
+[GitHub Actions run #51804739203](https://github.com/pirateal/MatrixFlow/actions/runs/51804739203)
+
+The dedicated workflow is `.github/workflows/matrixflow-eight-worker-mesh.yml`. It starts one loopback-only controller on Worker 0, exposes it through a temporary Cloudflare HTTPS tunnel, then starts seven additional GitHub-hosted worker environments. Each job requests a distinct GitHub OIDC audience (`mfc-user-worker-0` through `mfc-user-worker-7`). The controller derives identity from the verified token and applies an explicit allow-list permitting each worker to message the other seven. Worker 0 alone is allowed to read the aggregate cluster report.
+
+Each agent sent seven unique 1 KiB binary MFC1 messages and received, verified and acknowledged seven messages from its peers. The controller's final aggregate report recorded:
+
+| Acceptance check | Result |
+|---|---:|
+| Authenticated worker identities | 8 |
+| Directed messages queued | 56 |
+| Messages delivered | 56 |
+| Message acknowledgements | 56 |
+| Workers online when report was captured | 8 |
+| Worker-to-peer directions exercised | 56 of 56 |
+
+Every worker job completed successfully, as did the gateway and cleanup jobs. The report artifact is named `mfrc-eight-worker-mesh-51804739203`.
+
+**Topology distinction:** this is a logical full mesh implemented over a physical hub-and-spoke relay. Every worker can address every other worker in both directions, but none of the cloud machines accepts a direct inbound peer socket. Each agent makes outbound HTTPS requests to the controller; the controller queues messages in the recipient's mailbox, and the recipient long-polls and acknowledges them. It proves bidirectional application messaging, not direct IP routing between worker VMs.
+
+The transport currently provides at-least-once delivery and in-memory queues. The controller can read the message payloads, so the experiment does not yet provide end-to-end encryption or persistence across controller restarts. The temporary GitHub-hosted workers and Quick Tunnel are test infrastructure, not a permanent cluster service.
+
+
 ## Current limitations and next steps
 
 This is a simple user-message relay, not yet a general virtual network or direct peer-to-peer IP transport. It has no durable database, offline expiry policy, group conversations, end-to-end cryptography, attachments above the frame limit, or user discovery/invitation flow.
 
+Completed communication milestones:
+1. Local two-user protocol, binary-integrity and acknowledgement tests.
+2. Two-runner outbound-only NAT relay test.
+3. Eight-worker authenticated all-to-all MFC1 message exchange: 56 directed deliveries and 56 acknowledgements.
+
 Next milestones:
-1. Run the local two-user test in CI.
-2. Add a two-runner test: one agent holds a long poll, the other sends a binary frame through one public tunnel gateway.
-3. Add durable queue storage and reconnect handling.
-4. Add end-to-end encrypted envelopes and key exchange.
-5. Add user invitation and ACL management.
-6. Reuse the same authenticated routing core for worker control messages and MatrixFlow compute tasks.
+1. Add durable queue storage, delivery expiry and reconnect handling.
+2. Add end-to-end encrypted envelopes and key exchange.
+3. Add user/worker discovery and ACL management.
+4. Reuse the authenticated routing core for MatrixFlow compute tasks, tensor shards and worker control messages.
+5. Compare relay latency/throughput with a persistent relay and investigate direct QUIC/WebRTC data paths where NAT permits.
 
 **Acceptance for milestone 2:** two independent network environments, each initiating only outbound HTTPS, exchange a 16 KiB binary payload through the controller, validate the exact SHA-256 digest, and acknowledge delivery.
 
