@@ -1,5 +1,5 @@
 module tb_matrixflow_six_axis_bucket_memory;
-    localparam AXW=4, CARD=16, DEPTH=2, IDW=8, SLOTW=1;
+    localparam AXW=4, CARD=16, DEPTH=2, IDW=8, SLOTW=2;
     reg clk=0, rst=1, lookup_valid=0;
     always #5 clk=~clk;
     reg [6*AXW-1:0] lookup_coordinate=0;
@@ -76,6 +76,8 @@ module tb_matrixflow_six_axis_bucket_memory;
         write_enable=0;
         write_bucket_overflow=0;
         write_entry(0,5,1,8'h18,0);
+        // Slot 2 is outside a depth-2 bucket and must be ignored.
+        write_entry(0,5,2,8'hff,0);
 
         lookup_coordinate[0*AXW +: AXW]=5;
         lookup_coordinate[2*AXW +: AXW]=9;
@@ -95,14 +97,26 @@ module tb_matrixflow_six_axis_bucket_memory;
             read_bucket_valid[4*DEPTH +: DEPTH] !== 0 ||
             read_bucket_valid[5*DEPTH +: DEPTH] !== 0)
             $fatal(1,"cleared empty buckets should have no valid entries");
+        if (read_bucket_valid[0*DEPTH +: DEPTH] !== 2'b11)
+            $fatal(1,"out-of-range slot write modified a valid bucket");
         if (read_bucket_overflow !== 6'b000100)
             $fatal(1,"per-axis overflow metadata incorrect");
 
-        // A second request is accepted on the next cycle; outputs are registered.
+        // Invalid cycles clear the response-valid/data view.
         @(negedge clk); lookup_valid=0;
         @(posedge clk); #1;
         if (read_valid || read_bucket_valid !== 0)
             $fatal(1,"invalid cycle did not clear read outputs");
+
+        // Clear one bucket, rewrite one slot, and confirm the old slot vanished.
+        clear_bucket(0,5);
+        write_entry(0,5,0,8'h55,0);
+        @(negedge clk); lookup_valid=1;
+        @(posedge clk); #1;
+        if (!read_valid || read_bucket_valid[0*DEPTH +: DEPTH] !== 2'b01)
+            $fatal(1,"clear/rewrite did not reset the bucket valid bitmap");
+        if (read_candidate_ids[(0*DEPTH)*IDW +: IDW] !== 8'h55)
+            $fatal(1,"clear/rewrite returned the wrong candidate ID");
 
         $display("PASS: six parallel synchronous bucket banks, address decode and overflow metadata");
         $finish;
