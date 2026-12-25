@@ -252,3 +252,14 @@ The new Icarus testbench checks:
 **Important physical boundary:** this is a two-stage protocol and register proof, not yet a realistic synchronous SRAM/BRAM implementation. To keep this first test self-contained, it captures the pattern-store image as part of the request bundle. That is intentionally a large register model and must be replaced by banked synchronous memories, address generation, read latency, and memory-response alignment before area or timing claims are meaningful. The bucket lists are still supplied as already-read inputs; the bucket directory and physical memory remain future work.
 
 GitHub CPU workflow now runs this pipeline test after the combinational integrated-engine test. The next hardware increment should replace the captured flat store with a banked synchronous record memory and explicitly pipeline the six bucket reads, candidate union, record fetch, compare, and response stages.
+
+
+### Six-bank synchronous anchor memory prototype
+
+Added `matrixflow_six_axis_bucket_memory.v` as the first physical-memory-oriented directory block. It contains six independent anchor-axis banks. A lookup supplies the six coordinate values and reads one bucket from every bank in parallel, with registered outputs one clock later. Each bank has an independent write/clear port, so six axis buckets can be updated concurrently. Per-bucket overflow metadata travels with the read result.
+
+The module defines read-first behaviour for a same-cycle read and write: the lookup sees the pre-edge bucket contents. Clearing a bucket invalidates all of its slots and clears its overflow flag. A write updates one slot and the bucket's overflow status. Bucket capacity management and setting overflow when an insertion cannot fit remain responsibilities of the directory builder; the memory block preserves and reports that status.
+
+The CPU testbench checks independent axis addressing, multiple entries in one bucket, parallel reads across different axes, registered read-valid timing, and overflow metadata. GitHub Actions now runs this test alongside the existing lookup tests.
+
+**Physical implementation boundary:** this is a synthesizable RTL memory model with six logical read/write banks, not yet a placed FPGA/ASIC memory implementation. Actual BRAM/SRAM inference, port mapping, memory initialization/loading, clock constraints, and timing/area must be checked against a target device. It is only the bucket directory: candidate record fetch is still a separate multi-read problem. The next integration step is to align these synchronous bucket outputs with candidate gathering and then implement a bounded, banked pattern-record fetch stage without reverting to a full-store register snapshot.
