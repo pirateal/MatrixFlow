@@ -17,12 +17,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     outputs:
-      issue_number: \${{ steps.mailbox.outputs.issue_number }}
+      issue_number: ${{ steps.mailbox.outputs.issue_number }}
     steps:
       - name: Create mailbox
         id: mailbox
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           result=$(gh api "repos/$GITHUB_REPOSITORY/issues" -f title="MF-MATVEC-$GITHUB_RUN_ID" -f body="Temporary mailbox for the MatrixFlow eight-worker distributed matrix-vector test.")
@@ -31,7 +31,7 @@ jobs:
           echo "MAILBOX_ISSUE=$issue_number"
 
   workers:
-    name: Matrix partition worker \${{ matrix.worker }}
+    name: Matrix partition worker ${{ matrix.worker }}
     needs: rendezvous
     runs-on: ubuntu-latest
     timeout-minutes: 4
@@ -43,9 +43,9 @@ jobs:
     steps:
       - name: Compute 8 rows and send partial result
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: \${{ needs.rendezvous.outputs.issue_number }}
-          WORKER: \${{ matrix.worker }}
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+          WORKER: ${{ matrix.worker }}
         shell: bash
         run: |
           set -euo pipefail
@@ -68,7 +68,7 @@ jobs:
           }, separators=(",", ":")))
           PY
           )
-          marker="MF_MATVEC_RUN_\${GITHUB_RUN_ID}_WORKER_\${WORKER}"
+          marker="MF_MATVEC_RUN_${GITHUB_RUN_ID}_WORKER_${WORKER}"
           body="$marker $result"
           payload=$(jq -n --arg body "$body" '{body:$body}')
           api="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
@@ -79,7 +79,7 @@ jobs:
             -H "Content-Type: application/json" -d "$payload" >/dev/null
           echo "WORKER=$WORKER ROWS=$((stop-start))"
           echo "PARTIAL_RESULT=$result"
-          echo "WORKER_\${WORKER}_COMPUTE_AND_SEND=PASS"
+          echo "WORKER_${WORKER}_COMPUTE_AND_SEND=PASS"
 
   verify:
     name: Coordinator gathers and verifies all eight partitions
@@ -89,9 +89,9 @@ jobs:
     steps:
       - name: Gather results and compare with serial reference
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: \${{ needs.rendezvous.outputs.issue_number }}
-          RUN_ID: \${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+          RUN_ID: ${{ github.run_id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -152,10 +152,10 @@ jobs:
     steps:
       - name: Close mailbox
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: \${{ needs.rendezvous.outputs.issue_number }}
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
         run: |
-          if [ -n "\${ISSUE_NUMBER:-}" ]; then
+          if [ -n "${ISSUE_NUMBER:-}" ]; then
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" -f state=closed >/dev/null
             echo "Closed temporary mailbox issue #$ISSUE_NUMBER"
           fi
