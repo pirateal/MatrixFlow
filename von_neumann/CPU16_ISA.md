@@ -75,6 +75,10 @@ CALL/RET use the shared-memory data ready/valid handshake and serialize with ins
 
 See [CPU16_CALL_RETURN.md](CPU16_CALL_RETURN.md) for the design and nested-call validation.
 
+## Reset behavior
+
+Reset is synchronous. On a reset edge the controller returns to FETCH at PC 0, the register file and execution-unit state reset, Z returns to 1, stack/fault state clears, and the wait-state counter resets. Unified memory is not cleared. A data write is inhibited on any reset edge, so an otherwise-ready STORE or CALL stack push is aborted rather than committed while the CPU state resets. The dedicated reset-abort regression verifies STORE and CALL at configured waits 0, 1 and 3.
+
 ## Shared-memory protocol and fetch fusion
 
 LOAD, STORE, LOADR, STORER, CALL and RET use the same shared-memory data-request path. The execution unit holds its operation and register operands while `data_ready` is low. The CPU advances only after the request is accepted.
