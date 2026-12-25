@@ -194,3 +194,18 @@ Acceptance evidence per worker:
 A populated routing table proves DHT peer discovery, not that all eight workers have direct pairwise transport paths. The next stage must validate activation/peer transport or use a controlled private swarm. The existing eight-runner GitHub Issues mailbox test is separate application-level messaging evidence and must not be described as Petal's inference transport.
 
 More workers do not automatically make autoregressive generation faster. Each token must pass through the model's sequential layer blocks; splitting those blocks across more machines can add network hops and latency. The likely benefit is fitting a larger model or serving more concurrent requests. Benchmark 2, 4, and 8 workers using identical model, prompt, and generation settings before making a speed claim.
+
+
+## Root cause found in first server log
+
+The corrected server log from run [51797063037](https://github.com/pirateal/MatrixFlow/actions/runs/51797063037) shows that the BLOOM worker did **not** reach model loading. Petals 2.2.0.post1 entered its P2P reachability check and Hivemind exited with:
+
+`P2PDaemonError: Daemon failed to start: failed to connect to bootstrap peers`
+
+The same log showed bootstrap1 TCP reachable, while bootstrap2 timed out. Worker A's separate DHT probe succeeded and observed four routing-table nodes; Worker B's DHT probe failed. This isolates the immediate blocker to inconsistent bootstrap connectivity, not CPU capacity or BLOOM weight size. The prior worker smoke-test grep was too permissive and could report a false positive from unrelated traceback text; it has been replaced with an exit-status and block-announcement check.
+
+The server test now uses only bootstrap1 (the peer that passed TCP reachability in the server runner) rather than requiring both bootstrap peers. The Python constraints now also pin NumPy below 2 alongside PyTorch 2.1.2 to avoid the NumPy ABI warning seen in one worker log.
+
+The eight-runner DHT-only matrix is running as [run 51797274262](https://github.com/pirateal/MatrixFlow/actions/runs/51797274262). It installs and checks the Petals commands on workers A–H and tests DHT discovery without downloading model weights. This is the right low-cost way to establish whether the eight ephemeral runners can join the same Petals routing network before attempting an eight-way model split.
+
+A DHT routing-table count is still not a proof that every pair of workers can exchange model activations. The next stronger test is a direct/relayed peer handshake, followed by a one-layer server smoke test, then a two-worker BLOOM generation. Only after that should we assign model blocks across all eight.
