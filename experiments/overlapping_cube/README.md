@@ -1,17 +1,12 @@
 # MatrixFlow Overlapping Rigid-Cube Encoding — v1
 
-**Status:** exploratory software model; not a hardware speedup claim.
+**Status:** exploratory software model; CPU tests validate exactness, not hardware speedup.
 
 ## Question
 
 Can one physical bit array be reused through several exact coordinate systems and structural views, without copying the underlying information?
 
-This experiment separates:
-1. Physical information: the stored bits, which set the information-capacity limit.
-2. Views: deterministic ways to address or interpret those same bits.
-3. Derived relationships: functions of stored bits. They may be useful, but are not new independent information unless separately stored.
-
-The first model uses a 64×64×64 cube with one FP4 nibble per cell.
+The experiment separates physical information (stored bits), views (deterministic alternate addressing), and derived relationships (functions of stored bits, not new independent information).
 
 ## Exact capacity
 
@@ -19,53 +14,60 @@ The first model uses a 64×64×64 cube with one FP4 nibble per cell.
 - Four bits per cell: 1,048,576 bits.
 - Packed storage: 131,072 bytes = 128 KiB.
 - Possible complete bit patterns: 2^1,048,576.
-- Each individual cell has 16 possible values.
+- Each cell has 16 possible values.
 
-The count 2^1,048,576 is the number of possible states of the whole stored array, not the number of independently retrievable facts or answers. The number of reliably addressable records depends on encoding, access rules, error tolerance, and collisions.
+The state count is not the number of independently retrievable facts. Reliable record capacity depends on encoding, access rules, error tolerance, and collisions.
 
-## Three non-duplicating views
+## Views over the same payload
 
-### 1. Rigid orientation view
+### 1. Rigid orientations
 
-A cube has 48 axis-aligned symmetries: six axis permutations multiplied by eight independent axis reflections. Each symmetry is a bijection over coordinates. It changes the address mapping, not the stored bits.
+A cube has 48 axis-aligned symmetries: six axis permutations times eight reflections. Each is a bijection over coordinates. It changes address mapping, not stored bits. Each cell address uses 18 bits.
 
-For N=64, each coordinate component needs 6 bits; a cell address needs 18 bits. Every orientation can be implemented as axis wiring, bit reversal/subtraction from 63, and address assembly. The software model validates all 48 maps over the complete 64³ coordinate domain.
+The model exhaustively validates all 48 transforms over all 64³ coordinates.
 
-These 48 views are not 48 times more information. They are 48 ways to name the same 262,144 cells.
+### 2. FP4 bit planes
 
-### 2. FP4 bit-plane view
+Each FP4 cell has four binary planes. A selected plane can be extracted directly from packed nibbles. The source cube remains 128 KiB; no persistent plane copies are kept.
 
-Each FP4 cell has four binary planes: bit 0, bit 1, bit 2, bit 3. A plane is extracted from the packed nibble; the model does not store four extra arrays.
+### 3. Hierarchical coordinates
 
-### 3. Hierarchical coordinate view
+Split each 6-bit coordinate into a 3-bit macro coordinate and a 3-bit local coordinate. This describes the same cell as an 8³ macro-cube address plus an 8³ local-cell address.
 
-Split each 6-bit coordinate into 3-bit macro and 3-bit local parts. This describes the same cell as an 8×8×8 macro-cube address and an 8×8×8 local-cell address. The pair is a lossless decomposition of the original 18-bit coordinate.
+### 4. Compact bit-plane operations
 
-## v2: sparse relationship overlays
+Two packed FP4 cubes can be viewed as four independent one-bit fields. A selected plane is packed at four cells per byte (32 KiB per plane), then AND, XOR, or OR is applied bytewise. The output is a derived 32 KiB result; the input cubes are not expanded into per-cell objects and are not mutated.
 
-The next model keeps the 128 KiB FP4 cube as the payload substrate and adds a separate sparse relation layer. A directed edge names a source cell, one of 16 relation types, and a destination cell. The logical record is exactly 18 + 4 + 18 = **40 bits per edge**. These bits are additional metadata; they are not hidden inside the cube and are not free.
+This is an exact operation model, not proof that it is faster than an optimized native implementation. The temporary output consumes storage while it exists and must be counted.
 
-Two retrieval paths are compared against identical edge data:
-- Full scan: inspect every edge.
-- Sorted range lookup: binary-search the packed source/relation prefix, then read its contiguous destinations.
+### 5. Lossy projection and collision accounting
 
-The sorted representation costs 40 bits per edge in the logical model. A future hardware index or per-source directory must be charged separately. Python object overhead is not part of the logical bit format.
+Dropping Z maps 262,144 source cells onto 4,096 (X,Y) coordinates. Each projected coordinate represents 64 source cells. Without additional information, the original Z coordinate cannot be recovered.
 
-A fully dense directed adjacency overlay would require
-16 × 262,144² = 1,099,511,627,776 bits (128 GiB) for all 16 relation types, before the original 128 KiB payload. This illustrates why sparse relationships matter.
+## What the current experiment establishes
 
-The tests verify that one source cell can participate in different relation types, sorted lookup matches a full-scan reference, and duplicate edges do not multiply the logical record count. The benchmark is descriptive, not a physical CPU, FPGA, or ASIC speedup claim.
+- Exact packed FP4 capacity and round-trip access.
+- All 48 rigid orientation maps are bijective and invertible.
+- Hierarchical coordinates reconstruct the original coordinate.
+- Plane extraction and bitwise operations agree with a cellwise reference.
+- Plane operations leave source payloads unchanged.
+- A deliberately lossy projection has 64-to-1 collisions.
 
-## What this does and does not establish
+## What it does not establish
 
-It establishes exact, collision-free alternate addressing and a costed sparse edge representation. It does not establish extra information capacity, free answers, lower energy, physical area, or hardware speedup.
+No additional information capacity, free arbitrary answers, hardware speedup, lower energy, or physical area reduction is demonstrated. A view is useful only if it makes a real workload cheaper after address logic, memory ports, routing, temporary results, and data movement are counted.
 
-A view is valuable only if it makes a real operation cheaper, more parallel, or more local after accounting for address logic, memory ports, routing, indexes, and data movement.
+## Next experiments
+
+1. Benchmark row-major, tiled, and transformed access for identical workloads.
+2. Compare bit-plane operations with scalar FP4 and packed-nibble baselines.
+3. Model relation overlays and charge exact metadata bits per edge.
+4. Compare sparse edge lists, dense adjacency planes, and computed transforms.
+5. Prototype RTL only after software measurements identify a worthwhile access pattern.
 
 ## Run
 
 ```bash
 python -m unittest discover -s experiments/overlapping_cube -p "test_*.py" -v
 python experiments/overlapping_cube/run_experiment.py
-python experiments/overlapping_cube/benchmark_relations.py
 ```
