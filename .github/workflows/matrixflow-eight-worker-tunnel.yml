@@ -11,6 +11,7 @@ on:
 permissions:
   contents: read
   issues: write
+  id-token: write
 
 concurrency:
   group: mfrc-eight-worker-tunnel-${{ github.ref }}
@@ -25,17 +26,20 @@ jobs:
       - name: Compile and run bounded local eight-worker protocol test
         run: |
           set -euo pipefail
+          python3 -m pip install --disable-pip-version-check --no-input \
+            -r experiments/nat_traversal/requirements.txt
           cc -O3 -std=c11 -Wall -Wextra -Werror -fPIC -shared \
             experiments/nat_traversal/int8_matvec.c -o /tmp/libmfrc_int8_matvec.so
           python3 -m py_compile \
             experiments/nat_traversal/cluster_gateway.py \
             experiments/nat_traversal/cluster_worker.py \
             experiments/nat_traversal/test_cluster_gateway.py \
+            experiments/nat_traversal/test_oidc_auth.py \
             experiments/nat_traversal/test_int8_matvec_native.py
           (
             cd experiments/nat_traversal
             MFRC_MATVEC_LIB=/tmp/libmfrc_int8_matvec.so \
-              python3 -m unittest -v test_cluster_gateway.py test_int8_matvec_native.py
+              python3 -m unittest -v test_cluster_gateway.py test_oidc_auth.py test_int8_matvec_native.py
           )
 
   rendezvous:
@@ -64,25 +68,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Create one-run gateway credential
-        id: token
-        run: |
-          set -euo pipefail
-          token=$(python3 -c 'import secrets; print(secrets.token_urlsafe(36))')
-          echo "::add-mask::$token"
-          echo "token=$token" >> "$GITHUB_OUTPUT"
-
       - name: Start MatrixFlow gateway and public tunnel
         id: tunnel
-        env:
-          PROBE_TOKEN: ${{ steps.token.outputs.token }}
         run: |
           set -euo pipefail
+          python3 -m pip install --disable-pip-version-check --no-input \
+            -r experiments/nat_traversal/requirements.txt
           cc -O3 -std=c11 -Wall -Wextra -Werror -fPIC -shared \
             experiments/nat_traversal/int8_matvec.c -o /tmp/libmfrc_int8_matvec.so
           PORT=8766
           python3 experiments/nat_traversal/cluster_gateway.py \
-            --token "$PROBE_TOKEN" --run-id "$GITHUB_RUN_ID" \
+            --run-id "$GITHUB_RUN_ID" --repository "$GITHUB_REPOSITORY" \
+            --repository-id "$GITHUB_REPOSITORY_ID" --ref "$GITHUB_REF" \
+            --workflow-ref "$GITHUB_WORKFLOW_REF" \
             --host 127.0.0.1 --port "$PORT" --workers 8 --payload-bytes 131072 \
             > /tmp/mfrc-cluster-gateway.log 2>&1 &
           SERVER_PID=$!
@@ -153,26 +151,28 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
-          PROBE_TOKEN: ${{ steps.token.outputs.token }}
           TUNNEL_URL: ${{ steps.tunnel.outputs.tunnel_url }}
         run: |
           set -euo pipefail
-          echo "::add-mask::$PROBE_TOKEN"
           marker="MFRC_CLUSTER_${GITHUB_RUN_ID}_GATEWAY"
-          body="$marker | url=$TUNNEL_URL | token=$PROBE_TOKEN"
+          body="$marker | url=$TUNNEL_URL"
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
             -f body="$body" >/dev/null
           echo "GATEWAY_ENDPOINT_PUBLISHED=PASS"
 
       - name: Start gateway-local CPU as Worker 0
         env:
-          PROBE_TOKEN: ${{ steps.token.outputs.token }}
           MFRC_MATVEC_LIB: /tmp/libmfrc_int8_matvec.so
         run: |
           set -euo pipefail
-          echo "::add-mask::$PROBE_TOKEN"
-          python3 experiments/nat_traversal/cluster_worker.py \
-            --url "http://127.0.0.1:8766" --token "$PROBE_TOKEN" \
+          oidc_json=$(curl --fail --silent --show-error --max-time 10 \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=mfrc-matrixflow")
+          oidc_token=$(printf '%s' "$oidc_json" | jq -r '.value')
+          test -n "$oidc_token" && test "$oidc_token" != "null"
+          echo "::add-mask::$oidc_token"
+          MFRC_OIDC_TOKEN="$oidc_token" python3 experiments/nat_traversal/cluster_worker.py \
+            --url "http://127.0.0.1:8766" \
             --worker-id "worker-0" --role gateway-local --timeout 25 \
             > /tmp/mfrc-gateway-local-worker.log 2>&1 &
           echo "$!" > /tmp/mfrc-gateway-local-worker.pid
@@ -181,15 +181,18 @@ jobs:
           echo "GATEWAY_LOCAL_WORKER_STARTED=PASS"
 
       - name: Wait for eight workers and collect performance report
-        env:
-          PROBE_TOKEN: ${{ steps.token.outputs.token }}
         run: |
           set -euo pipefail
-          echo "::add-mask::$PROBE_TOKEN"
+          oidc_json=$(curl --fail --silent --show-error --max-time 10 \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=mfrc-matrixflow")
+          oidc_token=$(printf '%s' "$oidc_json" | jq -r '.value')
+          test -n "$oidc_token" && test "$oidc_token" != "null"
+          echo "::add-mask::$oidc_token"
           READY=0
           for attempt in $(seq 1 90); do
             code=$(curl --silent --show-error --ipv4 --max-time 8 \
-              -H "Authorization: Bearer $PROBE_TOKEN" \
+              -H "Authorization: Bearer $oidc_token" \
               -o /tmp/mfrc-cluster-report.json -w '%{http_code}' \
               "http://127.0.0.1:8766/v1/report" || true)
             if [ "$code" = "200" ] \
@@ -291,16 +294,20 @@ jobs:
           test -n "$found" || { echo "GATEWAY_DISCOVERY=FAIL"; exit 1; }
 
           url=$(printf '%s' "$found" | sed -n 's/.*url=\([^ |]*\).*/\1/p')
-          token=$(printf '%s' "$found" | sed -n 's/.*token=\([^ |]*\).*/\1/p')
-          test -n "$url" && test -n "$token"
-          echo "::add-mask::$token"
+          test -n "$url"
+          oidc_json=$(curl --fail --silent --show-error --max-time 10 \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=mfrc-matrixflow")
+          oidc_token=$(printf '%s' "$oidc_json" | jq -r '.value')
+          test -n "$oidc_token" && test "$oidc_token" != "null"
+          echo "::add-mask::$oidc_token"
           echo "GATEWAY_DISCOVERY=PASS"
           echo "WORKER_ID=worker-${{ matrix.worker }}"
           cc -O3 -std=c11 -Wall -Wextra -Werror -fPIC -shared \
             experiments/nat_traversal/int8_matvec.c -o /tmp/libmfrc_int8_matvec.so
-          MFRC_MATVEC_LIB=/tmp/libmfrc_int8_matvec.so timeout 150s \
+          MFRC_OIDC_TOKEN="$oidc_token" MFRC_MATVEC_LIB=/tmp/libmfrc_int8_matvec.so timeout 150s \
             python3 experiments/nat_traversal/cluster_worker.py \
-            --url "$url" --token "$token" \
+            --url "$url" \
             --worker-id "worker-${{ matrix.worker }}" --role remote --timeout 25
 
   cleanup:
