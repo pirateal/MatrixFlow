@@ -386,3 +386,24 @@ The first eight-worker Petals run using the two-phase adapter, [#51807915566](ht
 - The client was unnecessarily required to obtain its own inbound relay circuit, even though it only needs outbound connections to model servers. The client now waits for the Petals bootstrap and at least one trusted relay, while servers still require an advertised circuit address.
 
 The corrected eight-worker run is [#51808568505](https://github.com/pirateal/MatrixFlow/actions/runs/51808568505). It assigns three BLOOM-560M blocks to each of eight CPU workers and starts the generation client concurrently with the servers. It will only count as distributed inference if the client sees all 24 blocks online across eight distinct worker peers and actually generates tokens.
+
+
+## Static trusted-relay mode (validation queued)
+
+Dynamic IPFS relay discovery has passed in the two-worker DHT test, but it has been intermittent under eight concurrent GitHub runners: some nodes join the public IPFS swarm and see many peers without receiving an AutoRelay circuit reservation within the 180-second startup window.
+
+To remove that discovery dependency, the adapter now supports:
+
+- Set MFC_STATIC_RELAY_ADDRESSES to a comma-separated list of complete libp2p relay multiaddresses.
+- MatrixFlowIPFSDHT selects use_ipfs=False when that variable is present.
+- The Hivemind P2P transport starts directly with Petals initial_peers plus the configured trusted relay peers.
+- Server nodes still wait for a public /p2p-circuit address before starting the Petals DHT registration path.
+- The generation client waits for its Petals bootstrap and a trusted relay connection, without requiring its own inbound circuit.
+
+The current candidate list contains seven IPv4/TCP relay peer addresses recorded in earlier successful AutoRelay circuit reservations. They are third-party public IPFS/libp2p infrastructure, not MatrixFlow-owned relay servers. Their availability is not guaranteed.
+
+Validation is running in:
+- [Static-relay bridge test #51810052985](https://github.com/pirateal/MatrixFlow/actions/runs/51810052985)
+- [Eight-worker BLOOM-560M inference #51810058070](https://github.com/pirateal/MatrixFlow/actions/runs/51810058070)
+
+Both were queued at the last status check. The static-relay mode is therefore implemented but not yet counted as validated. The only confirmed Petals DHT binary exchange remains [two-worker run #51807915541](https://github.com/pirateal/MatrixFlow/actions/runs/51807915541). No eight-worker BLOOM token-generation pass has been recorded yet.
