@@ -2,7 +2,6 @@
 """Local concurrency/self-test for the MatrixFlow cluster gateway."""
 from __future__ import annotations
 
-import base64
 import hashlib
 import http.client
 import json
@@ -26,7 +25,7 @@ class GatewayEightWorkerTest(unittest.TestCase):
         failures = []
         barrier = threading.Barrier(8)
 
-        def request(method, path, data=None, conn=None):
+        def request_raw(method, path, data=None, conn=None):
             owned = conn is None
             if owned:
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -37,10 +36,14 @@ class GatewayEightWorkerTest(unittest.TestCase):
             conn.request(method, path, body=body, headers=headers)
             response = conn.getresponse()
             raw = response.read()
-            result = (response.status, json.loads(raw))
+            result = (response.status, raw)
             if owned:
                 conn.close()
             return result
+
+        def request(method, path, data=None, conn=None):
+            status, raw = request_raw(method, path, data, conn)
+            return status, json.loads(raw)
 
         def run_worker(index):
             worker_id = f"worker-{index}"
@@ -51,10 +54,16 @@ class GatewayEightWorkerTest(unittest.TestCase):
                 self.assertIsNotNone(conn.sock, "connection should remain open after register")
                 self.assertEqual(status, 200, reg)
                 self.assertEqual(reg["registered"] >= 1, True)
-                status, task_response = request("GET", f"/v1/poll?worker_id={worker_id}&wait=15", conn=conn)
-                self.assertEqual(status, 200, task_response)
-                task = task_response["task"]
-                payload = base64.b64decode(task["payload_b64"], validate=True)
+                status, frame = request_raw(
+                    "GET", f"/v1/poll-binary?worker_id={worker_id}&wait=15", conn=conn
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(frame[:4], b"MFR1")
+                header_size = int.from_bytes(frame[4:8], "big")
+                task = json.loads(frame[8:8 + header_size])
+                payload = frame[8 + header_size:]
+                self.assertEqual(task["payload_encoding"], "raw")
+                self.assertEqual(len(payload), task["payload_bytes"])
                 checksum = hashlib.sha256(payload).hexdigest()
                 self.assertEqual(checksum, task["payload_sha256"])
                 work = hashlib.sha256(payload + worker_id.encode()).hexdigest()

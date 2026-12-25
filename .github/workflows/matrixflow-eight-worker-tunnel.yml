@@ -199,7 +199,8 @@ jobs:
             broadcast_to_last_ack_ms,
             gateway_elapsed_ms,
             worker_timing,
-            transport_counters
+            transport_counters,
+            connection_stats
           }' mfrc-eight-worker-report.json
 
       - name: Upload performance report

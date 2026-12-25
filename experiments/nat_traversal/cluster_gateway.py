@@ -51,16 +51,19 @@ class ClusterState:
         self.http_requests = 0
         self.request_bytes = 0
         self.response_bytes = 0
+        self.binary_payload_bytes_sent = 0
 
     @property
     def expected_ids(self) -> set[str]:
         return {f"worker-{i}" for i in range(self.expected_workers)}
 
-    def add_request_metrics(self, request_bytes: int, response_bytes: int) -> None:
+    def add_request_metrics(self, request_bytes: int, response_bytes: int,
+                            binary_payload_bytes: int = 0) -> None:
         with self.lock:
             self.http_requests += 1
             self.request_bytes += request_bytes
             self.response_bytes += response_bytes
+            self.binary_payload_bytes_sent += binary_payload_bytes
 
     def register(self, worker_id: str, cpu_count: int) -> tuple[int, dict]:
         if worker_id not in self.expected_ids:
@@ -270,6 +273,16 @@ def make_handler(state: ClusterState):
             self.end_headers()
             self.wfile.write(body)
 
+        def send_bytes(self, status: int, body: bytes, content_type: str,
+                       request_bytes: int = 0, binary_payload_bytes: int = 0) -> None:
+            state.add_request_metrics(request_bytes, len(body), binary_payload_bytes)
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
         def authorized(self) -> bool:
             header = self.headers.get("Authorization", "")
             prefix = "Bearer "
@@ -309,6 +322,34 @@ def make_handler(state: ClusterState):
                     wait_seconds = 20.0
                 status, payload = state.poll(worker_id, wait_seconds)
                 self.send_json(status, payload)
+                return
+            if parsed.path == "/v1/poll-binary":
+                query = parse_qs(parsed.query)
+                worker_id = query.get("worker_id", [""])[0]
+                wait = query.get("wait", ["20"])[0]
+                try:
+                    wait_seconds = float(wait)
+                except ValueError:
+                    wait_seconds = 20.0
+                status, payload = state.poll(worker_id, wait_seconds)
+                if status != 200:
+                    self.send_json(status, payload)
+                    return
+                task = payload["task"]
+                raw_payload = base64.b64decode(task["payload_b64"], validate=True)
+                header = {
+                    "task_id": task["task_id"],
+                    "operation": task["operation"],
+                    "payload_bytes": len(raw_payload),
+                    "payload_sha256": task["payload_sha256"],
+                    "payload_encoding": "raw",
+                }
+                header_bytes = compact_json(header)
+                frame = b"MFR1" + len(header_bytes).to_bytes(4, "big") + header_bytes + raw_payload
+                self.send_bytes(
+                    200, frame, "application/vnd.matrixflow.frame",
+                    binary_payload_bytes=len(raw_payload),
+                )
                 return
             if parsed.path == "/v1/report":
                 complete, payload = state.report()

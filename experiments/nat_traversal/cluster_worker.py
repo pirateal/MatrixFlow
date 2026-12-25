@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import hashlib
 import http.client
 import json
@@ -12,7 +11,7 @@ import socket
 import ssl
 import sys
 import time
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 
 class IPv4HTTPSConnection(http.client.HTTPSConnection):
@@ -64,14 +63,14 @@ class GatewayClient:
         )
         self.request_count = 0
 
-    def request_json(self, method: str, path: str, payload: dict | None = None,
-                     timeout: float | None = None) -> tuple[int, dict, float]:
+    def request_raw(self, method: str, path: str, payload: dict | None = None,
+                    timeout: float | None = None) -> tuple[int, bytes, float]:
         body = None if payload is None else json.dumps(
             payload, separators=(",", ":")
         ).encode("utf-8")
         headers = {
             "Authorization": f"Bearer {self.token}",
-            "Accept": "application/json",
+            "Accept": "application/json, application/vnd.matrixflow.frame",
             "Connection": "keep-alive",
         }
         if body is not None:
@@ -86,24 +85,25 @@ class GatewayClient:
         started = time.perf_counter_ns()
         try:
             self.connection.request(
-                method,
-                f"{self.path_prefix}{path}",
-                body=body,
-                headers=headers,
+                method, f"{self.path_prefix}{path}", body=body, headers=headers
             )
             response = self.connection.getresponse()
             raw = response.read(64 * 1024)
             status = response.status
             elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
-            data = json.loads(raw)
             self.request_count += 1
             if response.will_close:
                 self.connection.close()
-            return status, data, elapsed_ms
+            return status, raw, elapsed_ms
         finally:
             self.connection.timeout = previous_timeout
             if self.connection.sock is not None:
                 self.connection.sock.settimeout(previous_timeout)
+
+    def request_json(self, method: str, path: str, payload: dict | None = None,
+                     timeout: float | None = None) -> tuple[int, dict, float]:
+        status, raw, elapsed_ms = self.request_raw(method, path, payload, timeout)
+        return status, json.loads(raw), elapsed_ms
 
     def close(self) -> None:
         self.connection.close()
@@ -130,19 +130,22 @@ def main() -> int:
         if status != 200 or registration.get("ok") is not True:
             raise RuntimeError(f"registration rejected: {registration}")
 
-        poll_started = time.perf_counter_ns()
-        poll_path = f"/v1/poll?worker_id={args.worker_id}&wait=22"
-        status, task_response, poll_ms = client.request_json(
+        poll_path = f"/v1/poll-binary?worker_id={args.worker_id}&wait=22"
+        status, frame, poll_ms = client.request_raw(
             "GET", poll_path, timeout=args.timeout + 5
         )
-        if status != 200 or task_response.get("task_ready") is not True:
-            raise RuntimeError(f"broadcast task not ready: {task_response}")
-
-        task = task_response["task"]
-        compute_started = time.perf_counter_ns()
-        payload = base64.b64decode(task["payload_b64"], validate=True)
-        if len(payload) != task["payload_bytes"]:
+        if status != 200 or len(frame) < 8 or frame[:4] != b"MFR1":
+            raise RuntimeError(f"invalid or unavailable binary task frame: status={status}")
+        header_size = int.from_bytes(frame[4:8], "big")
+        if header_size < 2 or header_size > 4096 or len(frame) < 8 + header_size:
+            raise RuntimeError("binary task header length is invalid")
+        task = json.loads(frame[8:8 + header_size])
+        payload = frame[8 + header_size:]
+        if task.get("payload_encoding") != "raw":
+            raise RuntimeError("unsupported task payload encoding")
+        if len(payload) != task.get("payload_bytes"):
             raise RuntimeError("broadcast payload length mismatch")
+        compute_started = time.perf_counter_ns()
         payload_sha256 = hashlib.sha256(payload).hexdigest()
         if payload_sha256 != task["payload_sha256"]:
             raise RuntimeError("broadcast payload checksum mismatch")
@@ -189,6 +192,7 @@ def main() -> int:
         print("WORKER_REGISTER=PASS")
         print("BROADCAST_RECEIVE=PASS")
         print(f"PAYLOAD_BYTES={len(payload)}")
+        print("PAYLOAD_ENCODING=raw-binary-frame")
         print(f"PAYLOAD_SHA256={payload_sha256}")
         print(f"COMPUTE_MS={compute_ms:.3f}")
         print(f"REGISTER_RTT_MS={register_ms:.3f}")
