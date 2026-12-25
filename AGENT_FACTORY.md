@@ -35,8 +35,6 @@ The current project operating mode is deliberately CPU-only: no Copilot coding a
 
 ## Next expansion stages
 
-- Add an issue-backed task queue with explicit owner, scope, and acceptance tests.
-- Keep all worker execution deterministic and CPU-only; add an issue-to-experiment queue with explicit acceptance checks.
+- Add an issue-backed experiment queue with explicit owner, scope and acceptance tests.
 - Add independent CPU-only result-review jobs and cross-worker result comparison.
-- Add independent reviewer jobs and cross-agent result comparison.
 - Promote only reproducible, independently verified changes through pull requests.
