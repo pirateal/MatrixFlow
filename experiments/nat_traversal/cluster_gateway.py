@@ -29,18 +29,28 @@ class ClusterState:
     def __init__(self, run_id: str, token: str, expected_workers: int, payload_bytes: int):
         if expected_workers < 1 or expected_workers > 8:
             raise ValueError("expected_workers must be between 1 and 8")
-        if payload_bytes < 1 or payload_bytes > 16 * 1024:
-            raise ValueError("payload_bytes must be between 1 and 16384")
+        if payload_bytes < COLUMN_COUNT or payload_bytes > 16 * 1024:
+            raise ValueError("payload_bytes must be between 256 and 16384")
+        if payload_bytes % COLUMN_COUNT:
+            raise ValueError("payload_bytes must be divisible by 256")
         if len(token) < 32:
             raise ValueError("token must contain at least 32 characters")
 
         self.run_id = run_id
         self.token = token
         self.expected_workers = expected_workers
-        self.payload = bytes((i * 37 + 11) & 0xFF for i in range(payload_bytes))
-        self.payload_b64 = base64.b64encode(self.payload).decode("ascii")
-        self.payload_sha256 = hashlib.sha256(self.payload).hexdigest()
-        self.task_id = f"mfrc-broadcast-{run_id}"
+        self.column_count = COLUMN_COUNT
+        self.matrix_bytes_per_worker = payload_bytes
+        self.rows_per_worker = payload_bytes // self.column_count
+        self.total_rows = self.rows_per_worker * expected_workers
+        self.vector = [(col % 7) - 3 for col in range(self.column_count)]
+        self.vector_raw = bytes(value & 0xFF for value in self.vector)
+        self.expected_y = [
+            sum((((row * 17 + col * 13) % 19) - 9) * self.vector[col]
+                for col in range(self.column_count))
+            for row in range(self.total_rows)
+        ]
+        self.task_id = f"mfrc-int8-matvec-{run_id}"
         self.started_ns = time.perf_counter_ns()
         self.lock = threading.RLock()
         self.condition = threading.Condition(self.lock)
@@ -96,47 +106,100 @@ class ClusterState:
                 "broadcast_ready": self.broadcast_ns is not None,
             }
 
-    def poll(self, worker_id: str, wait_seconds: float) -> tuple[int, dict]:
+    def build_worker_task(self, worker_id: str) -> tuple[dict, bytes]:
+        worker_index = int(worker_id.rsplit("-", 1)[1])
+        row_start = worker_index * self.rows_per_worker
+        row_end = row_start + self.rows_per_worker
+        matrix_values = [
+            ((row * 17 + col * 13) % 19) - 9
+            for row in range(row_start, row_end)
+            for col in range(self.column_count)
+        ]
+        matrix_raw = bytes(value & 0xFF for value in matrix_values)
+        raw_payload = matrix_raw + self.vector_raw
+        payload_sha256 = hashlib.sha256(raw_payload).hexdigest()
+        self.expected_payload_hashes[worker_id] = payload_sha256
+        metadata = {
+            "task_id": self.task_id,
+            "operation": "INT8_MATVEC_V1",
+            "row_start": row_start,
+            "row_count": self.rows_per_worker,
+            "column_count": self.column_count,
+            "matrix_payload_bytes": len(matrix_raw),
+            "vector_payload_bytes": len(self.vector_raw),
+            "payload_bytes": len(raw_payload),
+            "payload_sha256": payload_sha256,
+            "payload_encoding": "raw-signed-int8",
+        }
+        return metadata, raw_payload
+
+    def poll_binary(self, worker_id: str, wait_seconds: float) -> tuple[int, dict, bytes | None]:
         deadline = time.monotonic() + min(max(wait_seconds, 0.0), MAX_POLL_WAIT_SECONDS)
         with self.condition:
             if worker_id not in self.registrations:
-                return 403, {"ok": False, "error": "worker_not_registered"}
+                return 403, {"ok": False, "error": "worker_not_registered"}, None
             while self.broadcast_ns is None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    return 202, {"ok": True, "task_ready": False}
+                    return 202, {"ok": True, "task_ready": False}, None
                 self.condition.wait(timeout=remaining)
-            return 200, {
-                "ok": True,
-                "task_ready": True,
-                "task": {
-                    "task_id": self.task_id,
-                    "operation": "BROADCAST_CHECKSUM_V1",
-                    "payload_bytes": len(self.payload),
-                    "payload_b64": self.payload_b64,
-                    "payload_sha256": self.payload_sha256,
-                },
-            }
+            metadata, payload = self.build_worker_task(worker_id)
+            return 200, metadata, payload
+
+    def poll(self, worker_id: str, wait_seconds: float) -> tuple[int, dict]:
+        status, metadata, raw_payload = self.poll_binary(worker_id, wait_seconds)
+        if status != 200 or raw_payload is None:
+            return status, metadata
+        return 200, {
+            "ok": True,
+            "task_ready": True,
+            "task": {
+                **metadata,
+                "payload_b64": base64.b64encode(raw_payload).decode("ascii"),
+            },
+        }
 
     def add_result(self, worker_id: str, task_id: str, payload_sha256: str,
-                   work_sha256: str, client_timing: dict) -> tuple[int, dict]:
+                   work_sha256: str, client_timing: dict, row_start: int,
+                   partial_y: list, result_sha256: str) -> tuple[int, dict]:
         with self.condition:
             if worker_id not in self.registrations:
                 return 403, {"ok": False, "error": "worker_not_registered"}
             if task_id != self.task_id:
                 return 409, {"ok": False, "error": "unknown_task"}
-            if not hmac.compare_digest(payload_sha256, self.payload_sha256):
+            expected_payload_hash = self.expected_payload_hashes.get(worker_id)
+            if expected_payload_hash is None or not hmac.compare_digest(payload_sha256, expected_payload_hash):
                 return 422, {"ok": False, "error": "payload_checksum_mismatch"}
             if worker_id in self.results:
                 return 409, {"ok": False, "error": "duplicate_result"}
             if not isinstance(client_timing, dict):
                 return 400, {"ok": False, "error": "client_timing_required"}
 
+            worker_index = int(worker_id.rsplit("-", 1)[1])
+            expected_row_start = worker_index * self.rows_per_worker
+            expected_row_end = expected_row_start + self.rows_per_worker
+            if row_start != expected_row_start:
+                return 422, {"ok": False, "error": "wrong_row_start"}
+            if not isinstance(partial_y, list) or len(partial_y) != self.rows_per_worker:
+                return 422, {"ok": False, "error": "wrong_partial_result_length"}
+            if any(not isinstance(value, int) or isinstance(value, bool) for value in partial_y):
+                return 400, {"ok": False, "error": "partial_result_must_be_integers"}
+
+            computed_result_hash = hashlib.sha256(compact_json(partial_y)).hexdigest()
+            if not hmac.compare_digest(result_sha256, computed_result_hash):
+                return 422, {"ok": False, "error": "result_checksum_mismatch"}
+            if partial_y != self.expected_y[expected_row_start:expected_row_end]:
+                return 422, {"ok": False, "error": "matvec_numerical_mismatch"}
+
             self.results[worker_id] = {
                 "worker_id": worker_id,
                 "task_id": task_id,
                 "payload_sha256": payload_sha256,
                 "work_sha256": work_sha256,
+                "result_sha256": result_sha256,
+                "row_start": row_start,
+                "row_end": expected_row_end,
+                "partial_y": partial_y,
                 "client_timing": client_timing,
                 "completed_ns": time.perf_counter_ns(),
             }
@@ -207,6 +270,12 @@ class ClusterState:
                     "max_ms": round(max(values), 3),
                 }
 
+            reconstructed_y = [None] * self.total_rows
+            for wid in sorted(self.results):
+                item = self.results[wid]
+                reconstructed_y[item["row_start"]:item["row_end"]] = item["partial_y"]
+            matvec_correct = reconstructed_y == self.expected_y
+            final_result_sha256 = hashlib.sha256(compact_json(reconstructed_y)).hexdigest()
             last_result_ns = max(result_times)
             report = {
                 "ok": True,
@@ -226,12 +295,27 @@ class ClusterState:
                     for wid in sorted(self.registrations)
                 ],
                 "task_id": self.task_id,
-                "payload_bytes_per_worker": len(self.payload),
-                "payload_sha256": self.payload_sha256,
+                "matrix_shape": [self.total_rows, self.column_count],
+                "vector_length": self.column_count,
+                "rows_per_worker": self.rows_per_worker,
+                "matrix_bytes_per_worker": self.matrix_bytes_per_worker,
+                "vector_bytes_per_worker": len(self.vector_raw),
+                "raw_binary_payload_bytes_per_worker": self.matrix_bytes_per_worker + len(self.vector_raw),
                 "all_payload_checksums_valid": all(
-                    item["payload_sha256"] == self.payload_sha256
+                    item["payload_sha256"] == self.expected_payload_hashes.get(wid)
+                    for wid, item in self.results.items()
+                ),
+                "all_result_checksums_valid": all(
+                    item["result_sha256"] == hashlib.sha256(compact_json(item["partial_y"])).hexdigest()
                     for item in self.results.values()
                 ),
+                "matvec": {
+                    "operation": "INT8_MATVEC_V1",
+                    "multiply_accumulates": self.total_rows * self.column_count,
+                    "output_elements": len(reconstructed_y),
+                    "distributed_equals_serial": matvec_correct,
+                    "result_checksum_sha256": final_result_sha256,
+                },
                 "registration_spread_ms": round(
                     (max(registration_times) - min(registration_times)) / 1_000_000, 3
                 ),
@@ -258,12 +342,14 @@ class ClusterState:
                     "http_requests": self.http_requests,
                     "request_body_bytes": self.request_bytes,
                     "response_body_bytes": self.response_bytes,
+                    "raw_binary_payload_bytes": self.binary_payload_bytes_sent,
                 },
                 "results": [
                     {
                         "worker_id": wid,
-                        "payload_sha256": self.results[wid]["payload_sha256"],
-                        "work_sha256": self.results[wid]["work_sha256"],
+                        "row_start": self.results[wid]["row_start"],
+                        "row_end": self.results[wid]["row_end"],
+                        "result_sha256": self.results[wid]["result_sha256"],
                         "client_timing": self.worker_timings[wid],
                     }
                     for wid in sorted(self.results)
@@ -345,20 +431,11 @@ def make_handler(state: ClusterState):
                     wait_seconds = float(wait)
                 except ValueError:
                     wait_seconds = 20.0
-                status, payload = state.poll(worker_id, wait_seconds)
-                if status != 200:
-                    self.send_json(status, payload)
+                status, metadata, raw_payload = state.poll_binary(worker_id, wait_seconds)
+                if status != 200 or raw_payload is None:
+                    self.send_json(status, metadata)
                     return
-                task = payload["task"]
-                raw_payload = base64.b64decode(task["payload_b64"], validate=True)
-                header = {
-                    "task_id": task["task_id"],
-                    "operation": task["operation"],
-                    "payload_bytes": len(raw_payload),
-                    "payload_sha256": task["payload_sha256"],
-                    "payload_encoding": "raw",
-                }
-                header_bytes = compact_json(header)
+                header_bytes = compact_json(metadata)
                 frame = b"MFR1" + len(header_bytes).to_bytes(4, "big") + header_bytes + raw_payload
                 self.send_bytes(
                     200, frame, "application/vnd.matrixflow.frame",
@@ -408,14 +485,21 @@ def make_handler(state: ClusterState):
                 self.send_json(status, payload, request_bytes)
                 return
             if parsed.path == "/v1/result":
-                fields = ("worker_id", "task_id", "payload_sha256", "work_sha256", "client_timing")
+                fields = (
+                    "worker_id", "task_id", "payload_sha256", "work_sha256",
+                    "client_timing", "row_start", "partial_y", "result_sha256",
+                )
                 if any(key not in data for key in fields):
                     self.send_json(400, {"ok": False, "error": "missing_result_field"}, request_bytes)
+                    return
+                if not isinstance(data["row_start"], int) or not isinstance(data["partial_y"], list):
+                    self.send_json(400, {"ok": False, "error": "invalid_result_shape"}, request_bytes)
                     return
                 status, payload = state.add_result(
                     str(data["worker_id"]), str(data["task_id"]),
                     str(data["payload_sha256"]), str(data["work_sha256"]),
-                    data["client_timing"],
+                    data["client_timing"], data["row_start"], data["partial_y"],
+                    str(data["result_sha256"]),
                 )
                 self.send_json(status, payload, request_bytes)
                 return
