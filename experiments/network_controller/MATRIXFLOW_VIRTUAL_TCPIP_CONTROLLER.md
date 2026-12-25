@@ -1,0 +1,90 @@
+# MatrixFlow Virtual TCP/IP Controller (MVTCP) — Architecture Proposal
+
+**Status:** design proposal; not yet implemented or validated as an IP overlay.
+**Base:** MatrixFlow Network Reverse Controller, MFC1, branch `cache-aware-matrixflow-lab`.
+
+## Goal
+
+Extend the proven outbound-only identity-routed MFC1 relay into a private, routed virtual IP network. Authorized devices and networks can communicate across NAT, separate subnets and inbound-firewall boundaries without exposing inbound listener ports on every endpoint.
+
+This is an overlay network, not a merger of physical subnets. It does not bypass network policy: each endpoint or site gateway must be installed and explicitly authorized.
+
+## Important boundary
+
+The current MFC1 prototype transports application messages using HTTPS request/response and recipient mailboxes. It has verified two-user binary relay and an eight-worker logical message mesh. It has **not** yet transported arbitrary IP packets, created virtual network interfaces, or provided transparent TCP/IP connectivity. This proposal defines that next milestone.
+
+## Proposed layers
+
+1. **MFC1 identity/control plane** — node enrollment, authenticated identity, presence, ACLs, route advertisements, configuration and health.
+2. **Persistent reverse transport** — each agent initiates an outbound mutually authenticated TLS WebSocket or QUIC session to one or more controllers. HTTP long-poll can remain a bootstrap/fallback transport, not the high-throughput data path.
+3. **MVTCP packet envelope** — versioned bounded binary frame carrying source virtual IP, destination virtual IP, protocol, packet ID, hop limit, payload length and integrity/authentication data. IP packet bytes remain binary.
+4. **Virtual interface** — Linux TUN initially; Windows Wintun/TAP-compatible adapter later. The agent reads IP packets from TUN and writes decapsulated packets back to TUN.
+5. **Overlay router** — maps virtual prefixes and destination node IDs to live reverse sessions. The controller forwards packets only to authorized destinations.
+6. **Optional site gateway** — an explicitly installed agent with forwarding enabled can advertise a site subnet and route traffic for that subnet. This is how entire LAN domains join; every LAN host need not run an agent, but the gateway must be authorized and configured.
+
+## Example address plan
+
+Use a private, non-overlapping overlay prefix, configurable by deployment (example only: `10.240.0.0/16`). Assign stable addresses, e.g. controller/service `10.240.0.1`, worker A `10.240.0.10`, worker B `10.240.0.11`, site gateway `10.240.0.254`. Detect and reject overlap with local routes before installation. Do not assume this example prefix is free in a user's LAN.
+
+## Packet path
+
+- TUN emits an IP packet at node A.
+- Agent validates source address and local policy, then wraps it in an authenticated MVTCP frame.
+- Agent sends it over its already-established outbound TLS/QUIC session.
+- Controller validates node identity, packet bounds, route, ACL and anti-spoofing rules.
+- Controller forwards the opaque packet to the destination node's live session.
+- Destination agent validates destination and writes the original IP packet to its TUN interface.
+- TCP/UDP/ICMP operate end-to-end over the overlay; the controller does not terminate application TCP sessions.
+
+The physical topology remains hub-and-spoke relay; the logical topology is IP-routed and peer-addressable. Optional direct QUIC paths may be added later, with relay fallback.
+
+## Build sequence and acceptance tests
+
+### M0 — control-plane hardening
+- Durable node identity and enrollment; short-lived credentials and rotation.
+- Persistent reconnecting outbound session; heartbeat, backoff and session resumption.
+- Explicit per-node and per-prefix ACLs; audit events without logging payloads or secrets.
+- Controller restart recovery and bounded queues/backpressure.
+
+### M1 — packet transport without TUN
+- Add MVTCP binary packet envelope and router.
+- Use synthetic IPv4/IPv6 packets in tests between two independent agents.
+- Verify byte-exact delivery, destination routing, sequence/replay protection, size limits and unauthorized-route rejection.
+- Benchmark latency, throughput, CPU and memory; compare long-poll with persistent stream.
+
+### M2 — Linux TUN proof
+- Add Linux TUN adapter and configure a small isolated overlay prefix.
+- Run two GitHub-hosted Linux runners with outbound-only sessions and exchange ICMP echo plus TCP/UDP test traffic.
+- Capture TUN-side packet traces and prove original source/destination addresses survive encapsulation.
+- GitHub Actions runners are ephemeral and privileged networking/TUN availability may be restricted; use a self-hosted Linux VM if hosted runners cannot create TUN devices.
+
+### M3 — multi-site routing
+- Add a controlled Linux site gateway with IP forwarding and explicit route advertisement.
+- Connect two separate test subnets through the controller; verify host-to-host TCP/UDP across sites.
+- Add MTU/path-MTU handling, fragmentation policy, IPv6, DNS service discovery and route withdrawal.
+
+### M4 — Windows and production
+- Windows adapter integration (Wintun), service lifecycle and signed driver distribution.
+- HA controllers, durable routing state, key rotation, metrics, congestion control and operational documentation.
+- Optional direct peer path (QUIC) only when connectivity permits; reverse relay remains fallback.
+
+## Security requirements (non-negotiable)
+
+- No open unauthenticated proxy, SOCKS proxy, generic port-forwarder or arbitrary destination relay.
+- Node identity cryptographically bound to assigned virtual addresses and advertised prefixes; reject spoofed source IPs.
+- Mutual authentication, end-to-end encryption between agents, replay protection and key rotation.
+- Default-deny routing; explicit node/prefix/port ACLs; rate limits, packet-size caps and abuse controls.
+- Controller must not expose private LAN routes or internet egress by default. Internet gateway/NAT is a separate opt-in capability with strict policy.
+- Keep control-plane and data-plane privileges separate; TUN setup requires elevated privileges and should be narrowly scoped.
+- Do not commit tokens, private keys or live tunnel URLs.
+
+## Performance and design caveats
+
+- Relaying every packet through one controller adds latency and consumes controller bandwidth; it is not equivalent to a physical LAN or shared RAM.
+- TCP-over-TCP tunneling can cause head-of-line blocking; prefer packet datagrams over QUIC or a framed persistent stream with careful congestion/backpressure.
+- MTU must account for encapsulation overhead. Start with conservative MTU and test PMTU; do not silently fragment arbitrary packets.
+- GitHub-hosted runner success proves a test topology only; it is not a persistent production network service.
+
+## First implementation target
+
+Build M1 first: a pure-Python packet-envelope/router library with deterministic unit tests and a GitHub Actions two-agent integration test. Only after that passes should we add TUN privileges and site routing. This avoids conflating relay correctness with OS networking configuration.
