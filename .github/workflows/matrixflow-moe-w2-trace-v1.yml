@@ -36,15 +36,18 @@ jobs:
       - name: Install CPU PyTorch and NumPy
         run: |
           python -m pip install --upgrade pip
-          python -m pip install numpy
+          python -m pip install numpy safetensors
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Compile trace capture and alignment code
         run: |
           python -m py_compile experiments/moe_expert_v1/tinymoe_w2_trace.py
           python -m py_compile experiments/moe_expert_v1/capture_tinymoe_router_trace.py
+          python -m py_compile experiments/moe_expert_v1/analyze_w2_activation_residual.py
       - name: Test expert-to-token and router alignment
         working-directory: experiments/moe_expert_v1
-        run: python -m unittest -v test_tinymoe_w2_trace
+        run: |
+          python -m unittest -v test_tinymoe_w2_trace
+          python -m unittest -v test_w2_activation_residual
   real-checkpoint-capture:
     needs: unit-tests
     if: (github.event_name == 'push' && contains(github.event.head_commit.message, '[real-checkpoint]')) || (github.event_name == 'workflow_dispatch' && inputs.run_real_checkpoint)
