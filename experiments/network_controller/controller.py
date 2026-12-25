@@ -89,6 +89,9 @@ class ControllerState:
                 raise ValueError("each local user token must be unique")
             if audience is not None and oidc_verifier is None:
                 raise ValueError(f"user {user_id} uses OIDC but no verifier is configured")
+            is_admin = config.get("admin", False)
+            if not isinstance(is_admin, bool):
+                raise ValueError(f"user {user_id} admin flag must be boolean")
             allowed = config.get("allow", [])
             if not isinstance(allowed, list) or any(
                 not isinstance(peer, str) or not USER_ID_PATTERN.fullmatch(peer)
@@ -101,6 +104,7 @@ class ControllerState:
                 "token": token,
                 "audience": audience,
                 "allowed": set(allowed),
+                "admin": is_admin,
                 "last_seen": 0.0,
                 "agent_name": "",
                 "queue": collections.deque(),
@@ -249,6 +253,34 @@ class ControllerState:
                 "max_payload_bytes": self.max_payload_bytes,
             }
 
+    def cluster_report(self) -> dict[str, Any]:
+        """Aggregate relay counters; exposed only to a configured admin identity."""
+        with self.lock:
+            now = time.monotonic()
+            users = {}
+            for user_id, user in sorted(self.users.items()):
+                users[user_id] = {
+                    "online": now - user["last_seen"] <= self.presence_ttl_seconds,
+                    "queued_messages": len(user["queue"]),
+                    "inflight_message": (
+                        user["inflight"]["message_id"] if user["inflight"] else None
+                    ),
+                }
+            return {
+                "ok": True,
+                "protocol": "MFC1",
+                "user_count": len(self.users),
+                "online_users": sum(1 for value in users.values() if value["online"]),
+                "total_queued": self.total_queued,
+                "total_delivered": self.total_delivered,
+                "total_acknowledged": self.total_acknowledged,
+                "users": users,
+            }
+
+    def is_admin(self, user_id: str) -> bool:
+        with self.lock:
+            return bool(self.users[user_id]["admin"])
+
 
 def make_handler(state: ControllerState):
     class Handler(BaseHTTPRequestHandler):
@@ -361,6 +393,12 @@ def make_handler(state: ControllerState):
                 return
             if parsed.path == "/v1/status":
                 self._send_json(200, state.status(user_id))
+                return
+            if parsed.path == "/v1/cluster-report":
+                if not state.is_admin(user_id):
+                    self._send_json(403, {"ok": False, "error": "admin_identity_required"})
+                    return
+                self._send_json(200, state.cluster_report())
                 return
             if parsed.path == "/v1/poll-binary":
                 query = parse_qs(parsed.query)
