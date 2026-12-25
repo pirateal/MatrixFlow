@@ -9,6 +9,7 @@ on:
       - "von_neumann/rtl/**"
       - "von_neumann/reference/**"
       - "experiments/von_neumann/**"
+      - "von_neumann/**/*.md"
       - ".github/workflows/matrixflow-von-neumann.yml"
   workflow_dispatch:
 
