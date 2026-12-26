@@ -8,10 +8,13 @@ on:
       - "experiments/petals-eight-worker/run_client_hermes3_tool.py"
       - "experiments/petals-eight-worker/run_server_ipfs.py"
       - "experiments/petals-eight-worker/ipfs_hivemind_patch.py"
+      - "experiments/petals-eight-worker/run_worker_supervised.py"
+      - "experiments/petals-eight-worker/test_worker_supervisor.py"
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   # Serialize all Petals swarms to protect the hosted-runner pool.
@@ -143,7 +146,9 @@ jobs:
           python -m py_compile \
             experiments/petals-eight-worker/ipfs_hivemind_patch.py \
             experiments/petals-eight-worker/run_server_ipfs.py \
-            experiments/petals-eight-worker/run_client_hermes3_tool.py
+            experiments/petals-eight-worker/run_client_hermes3_tool.py \
+            experiments/petals-eight-worker/run_worker_supervised.py
+          PYTHONPATH=experiments/petals-eight-worker python -m unittest -v test_worker_supervisor
           PYTHONPATH=experiments/petals-eight-worker python -u - <<'PY'
           from ipfs_hivemind_patch import MatrixFlowIPFSDHT
           from petals.server import server as petals_server
@@ -156,6 +161,9 @@ jobs:
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 26
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      MF_CLIENT_JOB_NAME: "Generate Hermes 3 8B tokens and parse tool call across eight workers"
     strategy:
       fail-fast: false
       max-parallel: 8
@@ -204,41 +212,48 @@ jobs:
           echo "CPU_THREADS=$(nproc)"
           free -h
           df -h .
-      - name: Serve four Hermes 3 8B transformer blocks
+      - name: Serve four Hermes 3 8B transformer blocks (stop when client finishes)
         timeout-minutes: 22
         run: |
-          set +e
-          timeout --foreground --signal=TERM --kill-after=12s 1260s \
-            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
-              --initial_peers "$BOOTSTRAP_PEER" \
-              --dht_prefix "$MF_DHT_PREFIX" \
-              --public_name "${{ matrix.worker.name }}" \
-              --daemon_startup_timeout 240 \
-              --throughput 1.0 \
-              --device cpu \
-              --torch_dtype float32 \
-              --block_indices "${{ matrix.worker.blocks }}" \
-              --num_handlers 1 \
-              --sender_threads 1 \
-              --max_batch_size "$MF_WORKER_MAX_BATCH_TOKENS" \
-              --inference_max_length "$MF_WORKER_MAX_LENGTH" \
-              --max_disk_space 8GB \
-              --update_period 30 \
-              --expiration 180 \
-              --balance_quality 0 2>&1 | tee petals-hermes3-8b-worker.log
-          server_status=${PIPESTATUS[0]}
-          set -e
-          echo "SERVER_EXIT=$server_status"
-          if [ "$server_status" -ne 124 ] && [ "$server_status" -ne 137 ]; then
-            echo "HERMES3_8B_SERVER_EXITED_UNEXPECTEDLY"
-            exit 1
-          fi
-          grep -Ei "MFC_|Llama|relay|Running a server|Announced that blocks range|Loaded .* block|accessible via relays" petals-hermes3-8b-worker.log || true
-          if ! grep -Eqi "Announced that blocks range|Loaded .* block" petals-hermes3-8b-worker.log; then
-            echo "HERMES3_8B_ASSIGNED_BLOCKS_NOT_CONFIRMED"
-            exit 1
-          fi
-          echo "HERMES3_8B_WORKER_BLOCKS=PASS"
+          set -euo pipefail
+          python -u experiments/petals-eight-worker/run_worker_supervised.py \
+            --poll-interval 5 \
+            --max-runtime 1260 \
+            --grace-seconds 12 \
+            --client-job-name "$MF_CLIENT_JOB_NAME" \
+            -- bash -c '
+              set +e
+              python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+                --initial_peers "$BOOTSTRAP_PEER" \
+                --dht_prefix "$MF_DHT_PREFIX" \
+                --public_name "${{ matrix.worker.name }}" \
+                --daemon_startup_timeout 240 \
+                --throughput 1.0 \
+                --device cpu \
+                --torch_dtype float32 \
+                --block_indices "${{ matrix.worker.blocks }}" \
+                --num_handlers 1 \
+                --sender_threads 1 \
+                --max_batch_size "$MF_WORKER_MAX_BATCH_TOKENS" \
+                --inference_max_length "$MF_WORKER_MAX_LENGTH" \
+                --max_disk_space 8GB \
+                --update_period 30 \
+                --expiration 180 \
+                --balance_quality 0 2>&1 | tee petals-hermes3-8b-worker.log
+              server_status=${PIPESTATUS[0]}
+              set -e
+              echo "SERVER_EXIT=$server_status"
+              if [ "$server_status" -ne 124 ] && [ "$server_status" -ne 137 ]; then
+                echo "HERMES3_8B_SERVER_EXITED_UNEXPECTEDLY"
+                exit 1
+              fi
+              grep -Ei "MFC_|Llama|relay|Running a server|Announced that blocks range|Loaded .* block|accessible via relays" petals-hermes3-8b-worker.log || true
+              if ! grep -Eqi "Announced that blocks range|Loaded .* block" petals-hermes3-8b-worker.log; then
+                echo "HERMES3_8B_ASSIGNED_BLOCKS_NOT_CONFIRMED"
+                exit 1
+              fi
+              echo "HERMES3_8B_WORKER_BLOCKS=PASS"
+            '
       - name: Upload worker log
         if: always()
         uses: actions/upload-artifact@v4
