@@ -1,0 +1,91 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: matrixflow-cube
+  namespace: default
+  labels:
+    app: matrixflow-cube
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: matrixflow-cube
+  template:
+    metadata:
+      labels:
+        app: matrixflow-cube
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: bob
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          ports:
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 2
+            periodSeconds: 3
+          volumeMounts:
+            - name: site
+              mountPath: /usr/share/nginx/html
+      volumes:
+        - name: site
+          configMap:
+            name: matrixflow-cube-site
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: matrixflow-cube-site
+data:
+  index.html: |
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>MatrixFlow · Two-CPU Kubernetes Demo</title>
+    <style>
+    :root{color-scheme:dark;font-family:Inter,ui-sans-serif,system-ui;background:#080d18;color:#eaf2ff}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 20%,#142b4b 0,#080d18 58%)}
+    main{max-width:1050px;margin:auto;padding:36px 22px 60px}.eyebrow{color:#67e8f9;letter-spacing:.18em;font-size:.75rem;font-weight:800}
+    h1{font-size:clamp(2rem,5vw,3.7rem);margin:.45rem 0}.sub{color:#a9bdd7;max-width:700px;line-height:1.6}
+    .panel{border:1px solid #294361;background:#0c1728dd;border-radius:20px;padding:22px;margin-top:22px;box-shadow:0 20px 70px #0005}
+    .stage{height:390px;display:grid;place-items:center;perspective:850px;overflow:hidden;background:radial-gradient(circle,#173b60 0,#0a1425 60%,transparent 75%);border-radius:15px}
+    .scene{width:150px;height:150px;position:relative;transform-style:preserve-3d;animation:spin 11s linear infinite}
+    .face{position:absolute;inset:0;border:2px solid #a5f3fc;background:linear-gradient(135deg,#22d3ee55,#818cf855);box-shadow:inset 0 0 35px #67e8f966,0 0 22px #22d3ee55;display:grid;place-items:center;font-weight:800;font-size:1.2rem;color:white;backface-visibility:visible}
+    .front{transform:translateZ(75px)}.back{transform:rotateY(180deg) translateZ(75px)}.right{transform:rotateY(90deg) translateZ(75px)}.left{transform:rotateY(-90deg) translateZ(75px)}.top{transform:rotateX(90deg) translateZ(75px)}.bottom{transform:rotateX(-90deg) translateZ(75px)}
+    @keyframes spin{from{transform:rotateX(-22deg) rotateY(0)}to{transform:rotateX(338deg) rotateY(360deg)}}
+    .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.stat{background:#101f33;border:1px solid #294361;border-radius:12px;padding:15px}.stat b{display:block;font-size:1.3rem;margin-top:5px}.muted{color:#9db1ca;font-size:.85rem}.ok{color:#86efac}.pill{display:inline-block;border:1px solid #276749;color:#86efac;border-radius:99px;padding:5px 10px;font-size:.78rem}
+    footer{color:#7890aa;font-size:.8rem;margin-top:24px}
+    </style></head>
+    <body><main>
+    <div class="eyebrow">MATRIXFLOW · DISTRIBUTED COMPUTE EXPERIMENT</div>
+    <h1>Two CPUs. One Kubernetes cluster.</h1>
+    <p class="sub">A live proof-of-connectivity page served from a Kubernetes workload scheduled onto the second GitHub-hosted CPU worker. The cluster control plane runs on the first worker; MatrixFlow's authenticated TCP relay links their virtual network.</p>
+    <section class="panel"><div class="eyebrow">LIVE 3D TEST OBJECT</div><div class="stage"><div class="scene" aria-label="Rotating 3D cube"><div class="face front">MF · 01</div><div class="face back">MF · 02</div><div class="face right">CPU · B</div><div class="face left">CPU · A</div><div class="face top">K8S</div><div class="face bottom">TCP</div></div></div><p class="muted">The cube rotates locally in your browser using CSS 3D transforms. No external 3D library required.</p></section>
+    <section class="panel"><div class="eyebrow">DEPLOYMENT STATUS</div><div class="stats">
+    <div class="stat"><span class="muted">Cluster</span><b class="ok">Kubernetes</b><span class="muted">2 runner nodes (when cluster check passes)</span></div>
+    <div class="stat"><span class="muted">Network</span><b>MatrixFlow TCP</b><span class="muted">Authenticated virtual-IP relay</span></div>
+    <div class="stat"><span class="muted">Workload</span><b>Web cube</b><span class="muted">NodePort service on worker B</span></div>
+    <div class="stat"><span class="muted">Page</span><b class="ok">HTTP 200</b><span class="muted">Delivered through temporary HTTPS tunnel</span></div>
+    </div><p style="margin-top:18px"><span class="pill">DEMO INSTANCE</span></p></section>
+    <footer>MatrixFlow · Experimental ephemeral infrastructure · Do not use for production workloads.</footer>
+    </main></body></html>
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: matrixflow-cube
+spec:
+  type: NodePort
+  selector:
+    app: matrixflow-cube
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+      nodePort: 30080
