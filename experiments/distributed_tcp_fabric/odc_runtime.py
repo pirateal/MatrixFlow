@@ -1026,6 +1026,271 @@ def discover_service(
         conn.close()
 
 
+def call_service(
+    host: str,
+    port: int,
+    client_id: int,
+    service_name: str,
+    operation: str,
+    arguments: JSON,
+    auth_token: str,
+    timeout: float = 20.0,
+) -> JSON:
+    """Call a registered service through the coordinator's request router."""
+    if not 1 <= client_id <= 65535:
+        raise ValueError("client ID must be in the range 1..65535")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", service_name):
+        raise ValueError("invalid service name")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", operation):
+        raise ValueError("invalid service operation")
+    if not isinstance(arguments, dict):
+        raise ValueError("service arguments must be a JSON object")
+
+    conn = socket.create_connection((host, port), timeout=timeout)
+    try:
+        conn.settimeout(timeout)
+        metadata = {
+            "worker_id": client_id,
+            "node_id": "service-call-client",
+            "hostname": socket.gethostname(),
+            "roles": ["client"],
+            "services": [],
+            "capabilities": [],
+            "auth_token": auth_token,
+        }
+        send_frame(conn, Frame(HELLO, client_id, 0, json_bytes(metadata)))
+        send_frame(conn, Frame(
+            SERVICE_CALL,
+            client_id,
+            1,
+            json_bytes({
+                "service": service_name,
+                "operation": operation,
+                "arguments": arguments,
+            }),
+        ))
+        response = recv_frame(conn)
+        if response.peer_id != client_id or response.sequence != 1:
+            raise ValueError("service call response identity mismatch")
+        result = parse_json(response.payload)
+        if response.frame_type == SERVICE_MISS:
+            raise LookupError(result.get("error", "no service provider available"))
+        if response.frame_type == SERVICE_ERROR:
+            raise RuntimeError(result.get("error", "service call failed"))
+        if response.frame_type != SERVICE_RESULT:
+            raise ValueError("unexpected service call response frame")
+        return result
+    finally:
+        try:
+            conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        conn.close()
+
+
+def _execute_service_operation(
+    service_name: str,
+    operation: str,
+    arguments: JSON,
+    metadata: JSON,
+    store: ContentAddressedMemory | PersistentContentAddressedStore,
+) -> JSON:
+    if service_name == "matrixflow-object-store":
+        if operation == "put":
+            data_hex = str(arguments.get("data_hex", ""))
+            if len(data_hex) > 12 * 1024 * 1024:
+                raise ValueError("object payload exceeds 6 MiB service limit")
+            try:
+                data = bytes.fromhex(data_hex)
+            except ValueError as exc:
+                raise ValueError("data_hex is not valid hexadecimal") from exc
+            expected = arguments.get("expected_digest")
+            digest = store.put(data, expected_digest=str(expected) if expected else None)
+            return {"digest": digest, "size": len(data), "stored": True}
+
+        if operation == "get":
+            digest = str(arguments.get("digest", ""))
+            data = store.get(digest)
+            if len(data) > 6 * 1024 * 1024:
+                raise ValueError("object exceeds 6 MiB service response limit")
+            return {"digest": digest, "size": len(data), "data_hex": data.hex()}
+
+        if operation == "contains":
+            digest = str(arguments.get("digest", ""))
+            return {"digest": digest, "contains": store.contains(digest)}
+
+        if operation == "delete":
+            digest = str(arguments.get("digest", ""))
+            return {"digest": digest, "deleted": store.delete(digest)}
+
+        if operation == "stats":
+            return store.stats().__dict__
+
+        raise ValueError("unsupported matrixflow-object-store operation")
+
+    if service_name == "odc.node-info":
+        if operation not in ("ping", "info"):
+            raise ValueError("unsupported odc.node-info operation")
+        return {
+            "status": "ok",
+            "worker_id": int(metadata["worker_id"]),
+            "node_id": str(metadata.get("node_id", "")),
+            "hostname": str(metadata.get("hostname", "")),
+            "cpu_count": int(metadata.get("host_cpu_count", metadata.get("cpu_count", 1)) or 1),
+            "memory_bytes": int(metadata.get("memory_bytes", 0) or 0),
+        }
+
+    raise ValueError("service is not supported by this provider runtime")
+
+
+def run_service_provider(
+    host: str,
+    port: int,
+    worker_id: int,
+    node_id: str,
+    service_names: list[str],
+    auth_token: str,
+    store_dir: str | None = None,
+    capacity_mb: int = 512,
+    heartbeat_interval: float = 1.0,
+    stop_event: threading.Event | None = None,
+) -> JSON:
+    """Host a fixed set of ODC services on a dedicated outbound TCP session."""
+    if not 1 <= worker_id <= 65535:
+        raise ValueError("worker ID must be in the range 1..65535")
+    if not service_names:
+        raise ValueError("at least one service must be advertised")
+    if capacity_mb <= 0:
+        raise ValueError("service store capacity must be positive")
+    allowed = {"matrixflow-object-store", "odc.node-info"}
+    if any(name not in allowed for name in service_names):
+        raise ValueError("unsupported service name")
+    service_names = sorted(set(service_names))
+
+    capacity_bytes = capacity_mb * 1024 * 1024
+    store: ContentAddressedMemory | PersistentContentAddressedStore
+    if store_dir:
+        store = PersistentContentAddressedStore(store_dir, capacity_bytes)
+    else:
+        store = ContentAddressedMemory(capacity_bytes)
+
+    service_capabilities = {
+        "matrixflow-object-store": ["put", "get", "contains", "delete", "stats"],
+        "odc.node-info": ["ping", "info"],
+    }
+    metadata = {
+        "worker_id": worker_id,
+        "node_id": node_id,
+        "hostname": socket.gethostname(),
+        "cpu_count": 0,
+        "host_cpu_count": os.cpu_count() or 1,
+        "memory_bytes": memory_bytes(),
+        "memory_scope": "host",
+        "roles": ["service"],
+        "capabilities": [],
+        "services": [
+            {
+                "name": name,
+                "version": "1",
+                "capabilities": service_capabilities[name],
+            }
+            for name in service_names
+        ],
+        "transport": "matrixflow-framed-tcp",
+        "auth_token": auth_token,
+    }
+
+    conn = socket.create_connection((host, port), timeout=20)
+    conn.settimeout(None)
+    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    send_lock = threading.Lock()
+    stopping = stop_event or threading.Event()
+    heartbeat_stop = threading.Event()
+    heartbeat_sequence = 0
+    call_count = 0
+    call_errors = 0
+
+    send_frame(conn, Frame(HELLO, worker_id, 0, json_bytes(metadata)))
+
+    def heartbeat_sender() -> None:
+        nonlocal heartbeat_sequence
+        while not heartbeat_stop.wait(heartbeat_interval):
+            heartbeat_sequence = (heartbeat_sequence + 1) & 0xFFFFFFFF
+            try:
+                with send_lock:
+                    send_frame(conn, Frame(
+                        HEARTBEAT,
+                        worker_id,
+                        heartbeat_sequence,
+                        json_bytes({"task_id": None, "attempt": None}),
+                    ))
+            except OSError:
+                return
+
+    heartbeat_thread = threading.Thread(target=heartbeat_sender, daemon=True)
+    heartbeat_thread.start()
+    try:
+        while not stopping.is_set():
+            readable, _, _ = select.select([conn], [], [], 0.25)
+            if not readable:
+                continue
+            frame = recv_frame(conn)
+            if frame.peer_id != worker_id:
+                raise ValueError("service request peer ID mismatch")
+            if frame.frame_type != SERVICE_REQUEST:
+                raise ValueError("unexpected frame at ODC service provider")
+            request = parse_json(frame.payload)
+            request_id = int(request["request_id"])
+            service_name = str(request["service"])
+            operation = str(request["operation"])
+            arguments = request.get("arguments", {})
+            if service_name not in service_names or not isinstance(arguments, dict):
+                raise PermissionError("request is outside the provider's advertised services")
+            try:
+                result = _execute_service_operation(
+                    service_name, operation, arguments, metadata, store
+                )
+                response = {
+                    "request_id": request_id,
+                    "result": result,
+                    "error": None,
+                }
+            except Exception as exc:
+                call_errors += 1
+                response = {
+                    "request_id": request_id,
+                    "result": None,
+                    "error": "%s: %s" % (type(exc).__name__, str(exc)),
+                }
+            call_count += 1
+            with send_lock:
+                send_frame(conn, Frame(
+                    SERVICE_RESULT,
+                    worker_id,
+                    frame.sequence,
+                    json_bytes(response),
+                ))
+    except (EOFError, OSError):
+        pass
+    finally:
+        heartbeat_stop.set()
+        heartbeat_thread.join(timeout=2)
+        try:
+            conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        conn.close()
+
+    return {
+        "worker_id": worker_id,
+        "node_id": node_id,
+        "services": service_names,
+        "calls": call_count,
+        "errors": call_errors,
+        "store": store.stats().__dict__,
+    }
+
+
 def worker_pool_main(args: argparse.Namespace) -> int:
     """Launch several independent ODC worker sessions to use a node's CPU cores."""
     if args.count < 1 or args.worker_id_base < 1 or args.worker_id_base + args.count - 1 > 65535:
