@@ -778,9 +778,11 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception as exc:
                         tool_result={"ok":False,"error":str(exc)[:180]}
                     executed.append({"tool":name or "unknown","result":tool_result})
+                    formatted_arguments = (arguments if cfg["protocol"]=="ollama"
+                                          else raw_args if isinstance(raw_args,str) else json.dumps(raw_args))
                     assistant_calls.append({
                         "id":call_id,"type":"function",
-                        "function":{"name":name,"arguments":json.dumps(raw_args) if not isinstance(raw_args,str) else raw_args}
+                        "function":{"name":name,"arguments":formatted_arguments}
                     })
                     tool_messages.append({"role":"tool","tool_call_id":call_id,"content":json.dumps(tool_result)[:3000]})
                 if cfg["protocol"]=="ollama":
