@@ -14,19 +14,28 @@ jobs:
   cpu-benchmark:
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 130
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         include:
           - label: Ubuntu 24.04 portable CPU
             runner: ubuntu-24.04
             flags: ''
-            suffix: portable
+            suffix: ubuntu2404-portable
           - label: Ubuntu 24.04 AVX2 CPU
             runner: ubuntu-24.04
             flags: '-mavx2 -DMF_AVX2'
-            suffix: avx2
+            suffix: ubuntu2404-avx2
+          - label: Ubuntu 22.04 portable CPU
+            runner: ubuntu-22.04
+            flags: ''
+            suffix: ubuntu2204-portable
+          - label: Ubuntu 22.04 AVX2 CPU
+            runner: ubuntu-22.04
+            flags: '-mavx2 -DMF_AVX2'
+            suffix: ubuntu2204-avx2
     steps:
       - uses: actions/checkout@v4
       - name: Record runner hardware
@@ -50,6 +59,31 @@ jobs:
           for n in 64 128 256; do
             ./tiled_int4_gemm $n 5
           done | tee tiled-gemm-${{ matrix.suffix }}.txt
+      - name: Two-hour correctness and performance endurance run
+        shell: bash
+        run: |
+          start=$SECONDS
+          deadline=$((start + 7200))
+          iteration=0
+          : > matrixflow-soak.log
+          while (( SECONDS < deadline )); do
+            iteration=$((iteration + 1))
+            echo "cycle=$iteration elapsed_seconds=$((SECONDS-start))" >> matrixflow-soak.log
+            for n in 65536 1048576 16777216; do
+              ./packed_int4_dot "$n" 5 >> matrixflow-soak.log 2>&1
+            done
+            for n in 64 128 256; do
+              ./tiled_int4_gemm "$n" 3 >> matrixflow-soak.log 2>&1
+            done
+          done
+          echo "completed_cycles=$iteration elapsed_seconds=$((SECONDS-start))" >> matrixflow-soak.log
+          gzip -f matrixflow-soak.log
+      - name: Upload endurance log
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-soak-${{ matrix.suffix }}
+          path: matrixflow-soak.log.gz
+          if-no-files-found: error
       - name: Upload tiled GEMM output
         uses: actions/upload-artifact@v4
         with:
