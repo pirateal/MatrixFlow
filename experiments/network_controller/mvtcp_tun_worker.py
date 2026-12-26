@@ -62,10 +62,13 @@ class Endpoint:
                 if src != self.local or dst != self.peer:
                     continue
                 packet = Packet(src, dst, proto, ttl, int(uuid.uuid4().hex[:16], 16), raw)
-                self.sender.send(
+                flags = raw[33] if proto == 6 and len(raw) >= 34 else 0
+                print("MVTCP_TRACE_TX role=" + self.args.role + " proto=" + str(proto) + " src=" + str(src) + " dst=" + str(dst) + " bytes=" + str(len(raw)) + " tcp_flags=" + hex(flags), flush=True)
+                result = self.sender.send(
                     self.args.peer_id, encode_packet(packet, max_packet_bytes=65535),
                     CONTENT_TYPE, message_id="mvtcp-" + uuid.uuid4().hex,
                 )
+                print("MVTCP_TRACE_QUEUED role=" + self.args.role + " result=" + str(result), flush=True)
             except Exception as exc:
                 if not self.stop.is_set():
                     self.errors.append("TUN transmit: " + str(exc))
@@ -86,6 +89,8 @@ class Endpoint:
                     packet = decode_packet(frame, max_packet_bytes=65535)
                     if packet.source != self.peer or packet.destination != self.local:
                         raise RuntimeError("virtual IP source/destination ACL mismatch")
+                    flags = packet.payload[33] if packet.protocol == 6 and len(packet.payload) >= 34 else 0
+                    print("MVTCP_TRACE_RX role=" + self.args.role + " proto=" + str(packet.protocol) + " src=" + str(packet.source) + " dst=" + str(packet.destination) + " bytes=" + str(len(packet.payload)) + " tcp_flags=" + hex(flags), flush=True)
                     self.tun.write_packet(packet.payload)
                 finally:
                     self.receiver.acknowledge(metadata["message_id"])
