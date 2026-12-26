@@ -1,1 +1,1 @@
-Launch Ubuntu Yaru H.264 RDP with embedded desktop setup and full real-login diagnostics.
+Launch RDP using direct sesman wrapper with private D-Bus startup; verify full XFCE components over real RDP.
