@@ -12,20 +12,16 @@ permissions:
 
 jobs:
   cancel:
-    name: Retire failed v5 controller attempt
+    name: Cancel superseded v6 controller using direct Actions POST
     runs-on: ubuntu-latest
     timeout-minutes: 2
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      TARGET_RUN_ID: "51920099154"
+      TARGET_RUN_ID: "51922789916"
     steps:
-      - name: Cancel obsolete coordinator run
+      - name: Cancel superseded controller without a status lookup
         run: |
           set -euo pipefail
-          status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN_ID" --jq '.status')
           echo "TARGET_RUN_ID=$TARGET_RUN_ID"
-          echo "TARGET_RUN_STATUS=$status"
-          if [ "$status" != "completed" ]; then
-            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN_ID/cancel" >/dev/null
-            echo "OBSOLETE_CONTROLLER_CANCEL=PASS"
-          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN_ID/cancel" >/dev/null
+          echo "SUPERSEDED_CONTROLLER_CANCEL_REQUESTED=PASS"
