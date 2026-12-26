@@ -1,1 +1,1 @@
-Rebuild H.264 remote desktop with fixed XFCE D-Bus session and simplified Ubuntu Yaru theme plus Plank dock.
+Retry Ubuntu Yaru H.264 desktop with PipeWire readiness checked inside its private D-Bus session.
