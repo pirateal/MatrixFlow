@@ -155,10 +155,21 @@ jobs:
               --balance_quality 0 > >(tee -a "$log_file") 2>&1 &
           server_pid=$!
           ready=0
+          IFS=: read -r first_block last_block <<< "$BLOCK_RANGE"
           for attempt in $(seq 1 240); do
             if grep -Eqi 'Announced that blocks range' "$log_file" 2>/dev/null; then
-              ready=1
-              break
+              all_blocks_loaded=1
+              for block in $(seq "$first_block" "$((last_block - 1))"); do
+                if ! grep -Fq "Loaded $MODEL_NAME block $block" "$log_file"; then
+                  all_blocks_loaded=0
+                  break
+                fi
+              done
+              if [ "$all_blocks_loaded" -eq 1 ]; then
+                echo "ALL_ASSIGNED_MODEL_BLOCKS_LOADED=PASS range=$BLOCK_RANGE"
+                ready=1
+                break
+              fi
             fi
             if (( attempt % 30 == 0 )); then
               if ! git ls-remote --exit-code origin "refs/heads/$ACTIVE_BRANCH" >/dev/null 2>&1; then
