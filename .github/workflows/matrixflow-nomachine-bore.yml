@@ -52,11 +52,11 @@ NX_PUBLIC_KEY
 
           # Require NX public-key authentication; no reusable Linux password.
           NXCFG=/usr/NX/etc/server.cfg
-          if sudo grep -qE '^[[:space:]]*AcceptedAuthenticationMethods[[:space:]]' "$NXCFG"; then
-            sudo sed -i 's/^[[:space:]]*AcceptedAuthenticationMethods[[:space:]].*/AcceptedAuthenticationMethods NX-private-key/' "$NXCFG"
+          if sudo grep -q '^Section "Server"' "$NXCFG"; then
+            sudo sed -i '/^[[:space:]]*AcceptedAuthenticationMethods[[:space:]]/d' "$NXCFG"
+            sudo sed -i '/^Section "Server"/a AcceptedAuthenticationMethods NX-private-key' "$NXCFG"
           else
-            sudo sed -i '/^Section "Server"/,/^EndSection/ { /^EndSection/i\\AcceptedAuthenticationMethods NX-private-key
-            }' "$NXCFG"
+            printf '\\nSection "Server"\\nAcceptedAuthenticationMethods NX-private-key\\nEndSection\\n' | sudo tee -a "$NXCFG" >/dev/null
           fi
 
           Xvfb :0 -screen 0 1440x900x24 -ac -nolisten tcp >/tmp/xvfb.log 2>&1 &
