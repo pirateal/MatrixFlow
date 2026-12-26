@@ -145,14 +145,15 @@ def main() -> int:
         )
 
     # First isolate Petals' actual remote-forward RPC from tokenizer/generation logic.
-    # A two-token synthetic hidden-state tensor is the same shape used by Petals'
-    # own RemoteSequential tests. This exercises the worker RPC handlers across
-    # both 12-block spans without sampling or decoding.
+    # Workers are deliberately configured with --max_batch_size 1, so use one
+    # sequence position here. Petals counts sequence positions toward task size;
+    # a two-token input is rejected before the remote handler can execute.
+    # This still traverses both 12-block spans without sampling or decoding.
     manager.config.request_timeout = 30
     manager.config.max_retries = 1
     manager.config.ping_timeout = 5
     hidden_size = int(model.config.hidden_size)
-    test_inputs = torch.randn(1, 2, hidden_size, dtype=torch.float32)
+    test_inputs = torch.randn(1, 1, hidden_size, dtype=torch.float32)
     print(
         f"DIRECT_RPC_TEST=START shape={tuple(test_inputs.shape)} "
         f"hidden_size={hidden_size} request_timeout={manager.config.request_timeout}s",
