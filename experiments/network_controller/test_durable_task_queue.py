@@ -46,6 +46,7 @@ class DurableTaskQueueTests(unittest.TestCase):
         self.assertIsNotNone(state)
         assert state is not None
         self.assertEqual(state["status"], "succeeded")
+        self.assertEqual(state["completed_by"], "worker-a")
         self.assertEqual(state["result"], result)
         self.assertEqual(state["result_sha256"], hashlib.sha256(result).hexdigest())
         self.assertNotIn("lease_token", state)
