@@ -25,6 +25,7 @@ Allowed operations are `fp4_add` (addition modulo 16), `fp4_xor` (bitwise XOR), 
 Upload a small object and split it across connected worker agents:
 ```sh
 ./target/release/mf-node store COORDINATOR_HOST:47831 weights.layer0 "example tensor bytes" 4
+./target/release/mf-node fetch COORDINATOR_HOST:47831 weights.layer0
 ```
 The coordinator divides the payload into fixed-size shards, dispatches them on worker heartbeats, and records each worker's acknowledgement only after checksum verification. Inspect node membership, queue depth and shard ownership:
 ```sh
