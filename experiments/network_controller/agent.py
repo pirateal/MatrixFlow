@@ -161,11 +161,18 @@ class NetworkAgent:
             "content_type": content_type,
         }
         frame = encode_frame(metadata, payload, self.max_payload_bytes)
-        status, raw = self.request(
-            "POST", "/v1/send-binary", frame,
-            "application/vnd.matrixflow.frame",
-        )
-        return self.parse_json(status, raw)
+        # A full recipient mailbox is backpressure, not packet loss. Retry
+        # the same idempotent message until the receiver drains its queue.
+        for attempt in range(8):
+            status, raw = self.request(
+                "POST", "/v1/send-binary", frame,
+                "application/vnd.matrixflow.frame",
+            )
+            if status == 429 and attempt < 7:
+                time.sleep(min(0.05 * (2 ** attempt), 1.0))
+                continue
+            return self.parse_json(status, raw)
+        raise RuntimeError("recipient queue remained full after backpressure retries")
 
     def receive(self, wait_seconds: float = 20.0) -> tuple[dict, bytes] | None:
         wait_seconds = min(max(float(wait_seconds), 0.0), 20.0)
