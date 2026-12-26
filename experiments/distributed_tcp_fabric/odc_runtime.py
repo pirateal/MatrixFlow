@@ -164,6 +164,7 @@ class ODCServer:
         self.tasks = {int(item["task_id"]): TaskState(dict(item)) for item in task_list}
         self.pending = deque(ids)
         self.workers: dict[int, WorkerState] = {}
+        self.worker_history: dict[int, JSON] = {}
         self.minimum_workers_ready = False
         self.initial_wave_pending: set[int] = set()
         self.lock = threading.RLock()
@@ -226,6 +227,14 @@ class ODCServer:
                 if worker_id in self.workers:
                     raise ValueError("worker ID is already connected")
                 self.workers[worker_id] = WorkerState(worker_id, conn, metadata)
+                self.worker_history[worker_id] = {
+                    "worker_id": worker_id,
+                    "node_id": str(metadata.get("node_id", metadata.get("hostname", worker_id))),
+                    "hostname": str(metadata.get("hostname", "")),
+                    "cpu_count": int(metadata.get("cpu_count", 0) or 0),
+                    "host_cpu_count": int(metadata.get("host_cpu_count", metadata.get("cpu_count", 0)) or 0),
+                    "tasks_completed": 0,
+                }
                 if not self.minimum_workers_ready and len(self.workers) >= self.required_workers:
                     self.minimum_workers_ready = True
                     # Give each node already present one first-wave task before
@@ -336,6 +345,9 @@ class ODCServer:
                             record.deadline = 0.0
                             worker.busy_task = None
                             self.accepted_results += 1
+                            history = self.worker_history.get(worker_id)
+                            if history is not None:
+                                history["tasks_completed"] = int(history["tasks_completed"]) + 1
                             completed_all = all(item.status == "complete" for item in self.tasks.values())
                         # On rejection, retain the lease until disconnect cleanup
                         # requeues it. Never strand a task in the running state.
@@ -428,12 +440,14 @@ class ODCServer:
                 required_capability = str(record.spec.get("operation", ""))
                 worker_capabilities = set(worker.metadata.get("capabilities", []))
                 if required_capability not in worker_capabilities:
+                    self.initial_wave_pending.discard(worker_id)
                     return HEARTBEAT, {
                         "state": "wait",
                         "reason": "worker-missing-capability",
                         "required": required_capability,
                     }
                 if required_capability == "fp4_transform" and "logical-memory" not in worker_capabilities:
+                    self.initial_wave_pending.discard(worker_id)
                     return HEARTBEAT, {
                         "state": "wait",
                         "reason": "worker-missing-capability",
@@ -526,8 +540,25 @@ class ODCServer:
                 "requeued": self.requeued,
                 "verified_results": self.accepted_results,
                 "logical_memory": self.memory.stats().__dict__,
+                "workers": [dict(value) for _, value in sorted(self.worker_history.items())],
+                "node_totals": self._node_totals(),
                 "errors": list(self.errors),
             }
+
+    def _node_totals(self) -> list[JSON]:
+        totals: dict[str, JSON] = {}
+        for value in self.worker_history.values():
+            node_id = str(value["node_id"])
+            entry = totals.setdefault(node_id, {
+                "node_id": node_id,
+                "hostname": value["hostname"],
+                "host_cpu_count": value["host_cpu_count"],
+                "worker_slots": 0,
+                "tasks_completed": 0,
+            })
+            entry["worker_slots"] = int(entry["worker_slots"]) + 1
+            entry["tasks_completed"] = int(entry["tasks_completed"]) + int(value["tasks_completed"])
+        return [totals[key] for key in sorted(totals)]
 
     def stop(self) -> None:
         self.stopping.set()
