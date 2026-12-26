@@ -362,7 +362,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/command":
                 result = terminal_command(data.get("command", ""))
             elif path == "/api/task":
-                result = run_task(data.get("task", ""))
+                result = {"result": run_task(data.get("task", ""))}
             elif path == "/api/calc":
                 result = {"expression": data.get("expression", ""),
                           "result": safe_calculate(data.get("expression", ""))}
