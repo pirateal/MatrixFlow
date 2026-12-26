@@ -214,6 +214,7 @@ def verify_all_results(
     admin_token: str,
     records: list[dict[str, str]],
     worker_ids: list[str],
+    payload_bytes: int,
 ) -> dict[str, Any]:
     worker_counts: Counter[str] = Counter()
     verified_bytes = 0
@@ -242,10 +243,9 @@ def verify_all_results(
         if status != 200:
             raise CoordinatorError(f"task result unavailable for {task_id}: HTTP {status}")
         metadata, result_payload = decode_frame(raw, MAX_FRAME_BYTES)
-        expected = hashlib.sha256(expected_payload(index, len(result_payload) if False else 0)).digest()
         # The result is the 32-byte SHA-256 of the original task payload.
         expected_payload_hash = hashlib.sha256(
-            expected_payload(index, args_payload_size := verify_all_results.payload_bytes)
+            expected_payload(index, payload_bytes)
         ).digest()
         if result_payload != expected_payload_hash:
             raise CoordinatorError(f"binary result mismatch for {task_id}")
@@ -330,9 +330,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 
     # All tasks are now complete. Verify worker attribution and every binary result
     # before releasing the workers with the DONE rendezvous marker.
-    verify_all_results.payload_bytes = args.payload_bytes
     summary = verify_all_results(
-        args.base_url, admin_token, records, worker_ids
+        args.base_url, admin_token, records, worker_ids, args.payload_bytes
     )
     summary.update({
         "run_id": args.run_id,
