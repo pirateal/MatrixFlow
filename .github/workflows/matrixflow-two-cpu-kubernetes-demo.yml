@@ -216,7 +216,7 @@ jobs:
           echo "MATRIXFLOW_K8S_TWO_NODE_CLUSTER=PASS"
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="MFK8S_$GITHUB_RUN_ID_LIVE URL=$SITEURL" >/dev/null
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="MFK8S_$GITHUB_RUN_ID_DONE" >/dev/null
-          sleep 60
+          sleep 240
           kill "$SITEPID" 2>/dev/null || true
           sudo systemctl stop k3s || true
           kill "$TUNPID" 2>/dev/null || true
