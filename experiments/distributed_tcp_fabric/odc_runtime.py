@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import json
 import os
 import socket
@@ -115,6 +116,7 @@ class ODCServer:
         required_workers: int = 1,
         heartbeat_timeout: float = 12.0,
         lease_seconds: float = 20.0,
+        auth_token: str | None = None,
     ) -> None:
         task_list = tasks if tasks is not None else make_demo_tasks()
         ids = [int(item["task_id"]) for item in task_list]
@@ -128,6 +130,7 @@ class ODCServer:
         self.required_workers = required_workers
         self.heartbeat_timeout = heartbeat_timeout
         self.lease_seconds = lease_seconds
+        self.auth_token = auth_token
         self.tasks = {int(item["task_id"]): TaskState(dict(item)) for item in task_list}
         self.pending = deque(ids)
         self.workers: dict[int, WorkerState] = {}
@@ -177,6 +180,10 @@ class ODCServer:
             if hello.frame_type != HELLO:
                 raise ValueError("first ODC frame must be HELLO")
             metadata = parse_json(hello.payload)
+            if self.auth_token is not None and not hmac.compare_digest(
+                str(metadata.get("auth_token", "")), self.auth_token
+            ):
+                raise PermissionError("worker authentication failed")
             worker_id = int(metadata["worker_id"])
             if not 1 <= worker_id <= 65535 or hello.peer_id != worker_id:
                 raise ValueError("worker ID must match the frame peer ID")
@@ -413,6 +420,7 @@ def run_worker(
     port: int,
     worker_id: int,
     heartbeat_interval: float = 1.0,
+    auth_token: str | None = None,
 ) -> JSON:
     """Connect outbound, advertise local resources, execute leases and report results."""
     if not 1 <= worker_id <= 65535:
@@ -435,6 +443,7 @@ def run_worker(
         "roles": ["compute"],
         "capabilities": ["sha256_batch"],
         "transport": "matrixflow-framed-tcp",
+        "auth_token": auth_token or "",
     }
     send_frame(conn, Frame(HELLO, worker_id, 0, json_bytes(metadata)))
 
@@ -525,6 +534,7 @@ def coordinator_main(args: argparse.Namespace) -> int:
         required_workers=args.required_workers,
         heartbeat_timeout=args.heartbeat_timeout,
         lease_seconds=args.lease_seconds,
+        auth_token=args.auth_token,
     )
     host, port = server.start()
     print("ODC_COORDINATOR_READY", host, port, "REQUIRED_WORKERS", args.required_workers, flush=True)
@@ -569,19 +579,24 @@ def build_parser() -> argparse.ArgumentParser:
     coordinator.add_argument("--heartbeat-timeout", type=float, default=12.0)
     coordinator.add_argument("--lease-seconds", type=float, default=20.0)
     coordinator.add_argument("--timeout", type=float, default=600.0)
+    coordinator.add_argument("--auth-token", default=os.environ.get("ODC_AUTH_TOKEN"))
     worker = sub.add_parser("worker")
     worker.add_argument("--host", required=True)
     worker.add_argument("--port", type=int, required=True)
     worker.add_argument("--worker-id", type=int, required=True)
     worker.add_argument("--heartbeat-interval", type=float, default=1.0)
+    worker.add_argument("--auth-token", default=os.environ.get("ODC_AUTH_TOKEN"))
     return parser
 
 
 def main() -> int:
     args = build_parser().parse_args()
+    if not args.auth_token:
+        print("ODC_ERROR: --auth-token or ODC_AUTH_TOKEN is required", flush=True)
+        return 2
     if args.mode == "coordinator":
         return coordinator_main(args)
-    stats = run_worker(args.host, args.port, args.worker_id, args.heartbeat_interval)
+    stats = run_worker(args.host, args.port, args.worker_id, args.heartbeat_interval, args.auth_token)
     print("ODC_WORKER_SUMMARY", json.dumps(stats, sort_keys=True), flush=True)
     return 0
 
