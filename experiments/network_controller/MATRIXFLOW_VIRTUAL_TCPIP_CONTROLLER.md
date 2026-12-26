@@ -120,6 +120,12 @@ The physical topology remains hub-and-spoke relay; the logical topology is IP-ro
 - Keep control-plane and data-plane privileges separate; TUN setup requires elevated privileges and should be narrowly scoped.
 - Do not commit tokens, private keys or live tunnel URLs.
 
+## MVT1 packet batching
+
+The live Linux TUN worker now batches up to 32 MVT1 packet frames into a bounded MVB1 envelope (maximum 128 KiB) and sends that as one MFC1 relay message. The receiver decodes and validates each inner packet before writing it to TUN, then acknowledges the outer batch. A dedicated sender queue flushes after 32 packets or a 5 ms collection window. The batch codec and limits passed 16 unit tests in [run #51897427300](https://github.com/pirateal/MatrixFlow/actions/runs/51897427300). Real UDP and eight-flow TCP tests also passed after the transport change ([TCP #51897383192](https://github.com/pirateal/MatrixFlow/actions/runs/51897383192), [UDP #51897383168](https://github.com/pirateal/MatrixFlow/actions/runs/51897383168)).
+
+For eight concurrent TCP streams carrying 64 KiB per connection each way, application throughput improved from about 0.004 MiB/s before batching to 0.049 MiB/s at Alice and 0.045 MiB/s at Bob—approximately 11–12× under the same test topology. This remains a GitHub-hosted prototype measurement; the transport still uses HTTPS polling and in-memory mailboxes.
+
 ## Measured HTTPS-polling baseline
 
 [Run #51896747092](https://github.com/pirateal/MatrixFlow/actions/runs/51896747092) transferred 512 KiB of application data in each direction across eight concurrent TCP connections. Alice measured 139.394 seconds (0.004 MiB/s); Bob measured 140.740 seconds (0.004 MiB/s). All byte and SHA-256 checks passed. This is a baseline for the current per-packet HTTPS polling/mailbox implementation, not a target or production benchmark. The next performance step is to batch multiple MVT1 packets into each authenticated relay message, then evaluate a persistent outbound TLS data channel.
