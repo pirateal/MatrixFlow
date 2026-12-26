@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Live Linux TUN -> MFC1 relay -> Linux TUN integration test.
+
+Runs two independent TUN endpoints on one Linux host. UDP sockets use real
+kernel routing; the IP packets are carried through MVT1 frames and the MFC1
+authenticated relay. This validates the data path, but not cross-runner NAT.
+"""
+from __future__ import annotations
+
+import ipaddress
+import select
+import socket
+import subprocess
+import threading
+import time
+import uuid
+
+from agent import NetworkAgent
+from controller import ControllerState, NetworkControllerServer
+from ip_packet import Packet, decode_packet, encode_packet
+from tun_adapter import LinuxTun
+
+ALICE_TOKEN = "alice-token-for-live-tun-relay-012345"
+BOB_TOKEN = "bob-token-for-live-tun-relay-012345"
+A_IP = "198.18.0.1"
+B_IP = "198.18.0.2"
+PORT_A = 23001
+PORT_B = 23002
+CONTENT_TYPE = "application/vnd.matrixflow.mvt1"
+
+
+def ip_fields(raw: bytes):
+    if len(raw) < 20 or raw[0] >> 4 != 4:
+        raise RuntimeError(f"expected IPv4 packet, got {raw[:12].hex()}")
+    ihl = (raw[0] & 0x0F) * 4
+    if ihl < 20 or len(raw) < ihl:
+        raise RuntimeError("invalid IPv4 header length")
+    return (
+        ipaddress.ip_address(raw[12:16]),
+        ipaddress.ip_address(raw[16:20]),
+        raw[9],
+        raw[8],
+    )
+
+
+class TunRelayNode:
+    def __init__(self, node_id, token, peer_id, peer_ip, local_ip, tun, agent_send, agent_recv):
+        self.node_id = node_id
+        self.token = token
+        self.peer_id = peer_id
+        self.peer_ip = ipaddress.ip_address(peer_ip)
+        self.local_ip = ipaddress.ip_address(local_ip)
+        self.tun = tun
+        self.agent_send = agent_send
+        self.agent_recv = agent_recv
+        self.stop_event = threading.Event()
+        self.errors = []
+        self.seen = set()
+        self.reader = threading.Thread(target=self._read_tun, daemon=True)
+        self.receiver = threading.Thread(target=self._receive_relay, daemon=True)
+
+    def start(self):
+        self.reader.start()
+        self.receiver.start()
+
+    def _read_tun(self):
+        while not self.stop_event.is_set():
+            try:
+                ready, _, _ = select.select([self.tun.fd], [], [], 0.2)
+                if not ready:
+                    continue
+                raw = self.tun.read_packet(65535)
+                src, dst, proto, ttl = ip_fields(raw)
+                packet = Packet(src, dst, proto, ttl, int(uuid.uuid4().hex[:16], 16), raw)
+                frame = encode_packet(packet, max_packet_bytes=65535)
+                self.agent_send.send(
+                    self.peer_id, frame, CONTENT_TYPE,
+                    message_id="tun-" + uuid.uuid4().hex,
+                )
+            except Exception as exc:
+                if not self.stop_event.is_set():
+                    self.errors.append(f"{self.node_id} TUN reader: {exc}")
+                    self.stop_event.set()
+
+    def _receive_relay(self):
+        while not self.stop_event.is_set():
+            try:
+                incoming = self.agent_recv.receive(2)
+                if incoming is None:
+                    continue
+                metadata, frame = incoming
+                try:
+                    if metadata.get("from") != self.peer_id or metadata.get("content_type") != CONTENT_TYPE:
+                        raise RuntimeError("unexpected relay identity or content type")
+                    packet = decode_packet(frame, max_packet_bytes=65535)
+                    if packet.destination != self.local_ip:
+                        raise RuntimeError(f"packet addressed to {packet.destination}, not {self.local_ip}")
+                    if packet.source != self.peer_ip:
+                        raise RuntimeError(f"packet source {packet.source} is not peer {self.peer_ip}")
+                    if packet.packet_id not in self.seen:
+                        self.seen.add(packet.packet_id)
+                        self.tun.write_packet(packet.payload)
+                finally:
+                    self.agent_recv.acknowledge(metadata["message_id"])
+            except Exception as exc:
+                if not self.stop_event.is_set():
+                    self.errors.append(f"{self.node_id} relay receiver: {exc}")
+                    self.stop_event.set()
+
+    def close(self):
+        self.stop_event.set()
+        self.reader.join(timeout=2)
+        self.receiver.join(timeout=2)
+        self.agent_send.close()
+        self.agent_recv.close()
+
+
+def configure(tun, address, peer):
+    subprocess.run(["ip", "link", "set", "dev", tun.name, "mtu", "1300", "up"], check=True)
+    subprocess.run(["ip", "addr", "add", f"{address}/32", "dev", tun.name], check=True)
+    subprocess.run(["ip", "route", "add", f"{peer}/32", "dev", tun.name], check=True)
+
+
+def main():
+    users = {
+        "alice": {"token": ALICE_TOKEN, "allow": ["bob"]},
+        "bob": {"token": BOB_TOKEN, "allow": ["alice"]},
+    }
+    state = ControllerState(users, max_payload_bytes=128 * 1024, max_queue_depth=64)
+    server = NetworkControllerServer(("127.0.0.1", 0), state)
+    server_thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+    )
+    server_thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+
+    tun_a = tun_b = None
+    node_a = node_b = None
+    sockets = []
+    try:
+        tun_a = LinuxTun("mfa%d", mtu=1300)
+        tun_b = LinuxTun("mfb%d", mtu=1300)
+        configure(tun_a, A_IP, B_IP)
+        configure(tun_b, B_IP, A_IP)
+
+        agents = []
+        for user, token in (("alice", ALICE_TOKEN), ("bob", BOB_TOKEN)):
+            send_agent = NetworkAgent(base_url, user, token)
+            recv_agent = NetworkAgent(base_url, user, token)
+            send_agent.connect()
+            recv_agent.connect()
+            agents.append((send_agent, recv_agent))
+
+        node_a = TunRelayNode("alice", ALICE_TOKEN, "bob", B_IP, A_IP, tun_a, *agents[0])
+        node_b = TunRelayNode("bob", BOB_TOKEN, "alice", A_IP, B_IP, tun_b, *agents[1])
+        node_a.start()
+        node_b.start()
+
+        sock_b = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock_a = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sockets.extend([sock_a, sock_b])
+        sock_b.settimeout(8)
+        sock_a.settimeout(8)
+        sock_b.bind((B_IP, PORT_B))
+        sock_a.bind((A_IP, PORT_A))
+
+        sock_a.sendto(b"matrixflow-live-tun-ping", (B_IP, PORT_B))
+        payload, peer = sock_b.recvfrom(2048)
+        if payload != b"matrixflow-live-tun-ping" or peer[0] != A_IP:
+            raise RuntimeError(f"bad UDP request {payload!r} from {peer!r}")
+        sock_b.sendto(b"matrixflow-live-tun-pong", (A_IP, PORT_A))
+        response, peer = sock_a.recvfrom(2048)
+        if response != b"matrixflow-live-tun-pong" or peer[0] != B_IP:
+            raise RuntimeError(f"bad UDP response {response!r} from {peer!r}")
+
+        if node_a.errors or node_b.errors:
+            raise RuntimeError("; ".join(node_a.errors + node_b.errors))
+        if state.total_acknowledged < 2:
+            raise RuntimeError(f"expected at least 2 acknowledged relay packets, got {state.total_acknowledged}")
+        print("MVTCP_LIVE_TUN_RELAY=PASS")
+        print(f"interfaces={tun_a.name},{tun_b.name} mtu=1300")
+        print("udp_a_to_b=PASS payload_bytes=25")
+        print("udp_b_to_a=PASS payload_bytes=25")
+        print(f"relay_acknowledged={state.total_acknowledged}")
+    finally:
+        for sock in sockets:
+            sock.close()
+        if node_a:
+            node_a.close()
+        if node_b:
+            node_b.close()
+        for tun in (tun_a, tun_b):
+            if tun:
+                name = tun.name
+                tun.close()
+                subprocess.run(["ip", "link", "del", name], check=False, capture_output=True)
+        server.shutdown()
+        server.server_close()
+        server_thread.join(timeout=2)
+
+
+if __name__ == "__main__":
+    main()
