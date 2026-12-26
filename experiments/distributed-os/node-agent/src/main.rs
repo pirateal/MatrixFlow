@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     env, fs,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -9,28 +9,32 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct TaskSpec { task_id: String, operation: String, a: u8, b: u8, attempts: u8 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Message {
     Register { node_id: String, hostname: String, os: String, arch: String, logical_cpus: usize, total_memory_mb: u64, agent_version: String },
     Heartbeat { node_id: String, available_memory_mb: u64, unix_time: u64 },
-    Ack { accepted: bool, message: String },
+    SubmitTask { task: TaskSpec },
+    TaskResult { node_id: String, task_id: String, result: u8 },
+    Ack { accepted: bool, message: String, #[serde(default)] task: Option<TaskSpec> },
 }
-
 #[derive(Debug, Clone, Serialize)]
 struct NodeInfo {
-    node_id: String,
-    hostname: String,
-    os: String,
-    arch: String,
-    logical_cpus: usize,
-    total_memory_mb: u64,
-    available_memory_mb: u64,
-    agent_version: String,
-    last_seen_unix: u64,
-    online: bool,
+    node_id: String, hostname: String, os: String, arch: String,
+    logical_cpus: usize, total_memory_mb: u64, available_memory_mb: u64,
+    agent_version: String, last_seen_unix: u64, online: bool,
 }
-type Registry = Arc<Mutex<HashMap<String, NodeInfo>>>;
+struct Lease { task: TaskSpec, node_id: String, deadline_unix: u64 }
+#[derive(Default)]
+struct ClusterState {
+    nodes: HashMap<String, NodeInfo>,
+    queue: VecDeque<TaskSpec>,
+    leases: HashMap<String, Lease>,
+    completed: HashMap<String, u8>,
+}
+type Shared = Arc<Mutex<ClusterState>>;
 
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() }
 fn hostname() -> String { env::var("HOSTNAME").or_else(|_| env::var("COMPUTERNAME")).unwrap_or_else(|_| "unknown-host".into()) }
@@ -45,18 +49,33 @@ fn memory_mb() -> (u64, u64) {
     }
     (0, 0)
 }
+fn compute(task: &TaskSpec) -> Result<u8, String> {
+    if task.a > 15 || task.b > 15 { return Err("FP4 operands must be in range 0..15".into()); }
+    match task.operation.as_str() {
+        "fp4_add" => Ok((task.a + task.b) & 15),
+        "fp4_xor" => Ok(task.a ^ task.b),
+        _ => Err("unsupported operation; allowed: fp4_add, fp4_xor".into()),
+    }
+}
 fn send(stream: &mut TcpStream, msg: &Message) -> Result<(), String> {
     let mut bytes = serde_json::to_vec(msg).map_err(|e| e.to_string())?;
     bytes.push(b'\n');
     stream.write_all(&bytes).map_err(|e| e.to_string())
 }
-fn read_ack(reader: &mut BufReader<TcpStream>) -> Result<(), String> {
+fn receive(reader: &mut BufReader<TcpStream>) -> Result<Message, String> {
     let mut line = String::new();
     reader.read_line(&mut line).map_err(|e| e.to_string())?;
-    let msg: Message = serde_json::from_str(&line).map_err(|e| format!("invalid coordinator response: {e}"))?;
-    match msg { Message::Ack { accepted: true, message } => { println!("COORDINATOR_ACK {message}"); Ok(()) }, Message::Ack { accepted: false, message } => Err(message), _ => Err("unexpected coordinator response".into()) }
+    if line.is_empty() { return Err("coordinator closed connection".into()); }
+    serde_json::from_str(&line).map_err(|e| format!("invalid coordinator response: {e}"))
 }
-fn status_server(addr: String, registry: Registry) {
+fn read_ack(reader: &mut BufReader<TcpStream>) -> Result<Option<TaskSpec>, String> {
+    match receive(reader)? {
+        Message::Ack { accepted: true, message, task } => { println!("COORDINATOR_ACK {message}"); Ok(task) },
+        Message::Ack { accepted: false, message, .. } => Err(message),
+        _ => Err("unexpected coordinator response".into()),
+    }
+}
+fn status_server(addr: String, state: Shared) {
     let listener = match TcpListener::bind(&addr) { Ok(v) => v, Err(e) => { eprintln!("status endpoint bind {addr}: {e}"); return; } };
     println!("MF_STATUS_LISTENING http://{addr}/status");
     for incoming in listener.incoming() {
@@ -65,10 +84,11 @@ fn status_server(addr: String, registry: Registry) {
             let n = stream.read(&mut request).unwrap_or(0);
             let first = String::from_utf8_lossy(&request[..n]).lines().next().unwrap_or("").to_string();
             if first.starts_with("GET /status ") || first.starts_with("GET / ") {
-                let mut nodes: Vec<NodeInfo> = registry.lock().unwrap().values().cloned().collect();
+                let s = state.lock().unwrap();
+                let mut nodes: Vec<NodeInfo> = s.nodes.values().cloned().collect();
                 nodes.sort_by(|a,b| a.node_id.cmp(&b.node_id));
                 let online = nodes.iter().filter(|n| n.online).count();
-                let body = serde_json::json!({"cluster":"MatrixFlow","protocol_version":1,"online_nodes":online,"total_nodes":nodes.len(),"nodes":nodes}).to_string();
+                let body = serde_json::json!({"cluster":"MatrixFlow","protocol_version":1,"online_nodes":online,"total_nodes":nodes.len(),"queued_tasks":s.queue.len(),"leased_tasks":s.leases.len(),"completed_tasks":s.completed.len(),"nodes":nodes}).to_string();
                 let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
                 let _ = stream.write_all(response.as_bytes());
             } else {
@@ -79,75 +99,123 @@ fn status_server(addr: String, registry: Registry) {
         }
     }
 }
-fn expire_nodes(registry: Registry) {
+fn expire_and_requeue(state: Shared) {
     loop {
         thread::sleep(Duration::from_secs(2));
         let cutoff = now().saturating_sub(10);
-        if let Ok(mut nodes) = registry.lock() {
-            for node in nodes.values_mut() {
-                if node.online && node.last_seen_unix < cutoff {
-                    node.online = false;
-                    println!("NODE_EXPIRED id={} last_seen={}", node.node_id, node.last_seen_unix);
-                }
+        let mut s = state.lock().unwrap();
+        for node in s.nodes.values_mut() {
+            if node.online && node.last_seen_unix < cutoff {
+                node.online = false;
+                println!("NODE_EXPIRED id={} last_seen={}", node.node_id, node.last_seen_unix);
+            }
+        }
+        let expired: Vec<String> = s.leases.iter().filter(|(_, lease)| lease.deadline_unix <= now()).map(|(id,_)| id.clone()).collect();
+        for id in expired {
+            if let Some(mut lease) = s.leases.remove(&id) {
+                lease.task.attempts += 1;
+                if lease.task.attempts < 3 {
+                    println!("TASK_REQUEUED id={} attempt={}", id, lease.task.attempts);
+                    s.queue.push_back(lease.task);
+                } else { println!("TASK_FAILED id={} reason=lease_expired", id); }
             }
         }
     }
 }
 fn serve(addr: &str, status_addr: &str) -> Result<(), String> {
-    let registry: Registry = Arc::new(Mutex::new(HashMap::new()));
-    let status_registry = Arc::clone(&registry);
+    let state: Shared = Arc::new(Mutex::new(ClusterState::default()));
+    let status_state = Arc::clone(&state);
     let status_bind = status_addr.to_string();
-    thread::spawn(move || status_server(status_bind, status_registry));
-    let expiry_registry = Arc::clone(&registry);
-    thread::spawn(move || expire_nodes(expiry_registry));
+    thread::spawn(move || status_server(status_bind, status_state));
+    let expiry_state = Arc::clone(&state);
+    thread::spawn(move || expire_and_requeue(expiry_state));
     let listener = TcpListener::bind(addr).map_err(|e| format!("bind {addr}: {e}"))?;
     println!("MF_COORDINATOR_LISTENING {addr}");
     for incoming in listener.incoming() {
         match incoming {
-            Ok(stream) => { let shared = Arc::clone(&registry); thread::spawn(move || handle_node(stream, shared)); }
+            Ok(stream) => { let shared = Arc::clone(&state); thread::spawn(move || handle_client(stream, shared)); }
             Err(e) => eprintln!("accept error: {e}"),
         }
     }
     Ok(())
 }
-fn handle_node(mut stream: TcpStream, registry: Registry) {
+fn handle_client(mut stream: TcpStream, state: Shared) {
     let peer = stream.peer_addr().map(|x| x.to_string()).unwrap_or_default();
     let reader_stream = match stream.try_clone() { Ok(s) => s, Err(e) => { eprintln!("clone {peer}: {e}"); return; } };
     let mut reader = BufReader::new(reader_stream);
     loop {
         let mut line = String::new();
         match reader.read_line(&mut line) { Ok(0) => break, Ok(_) => {}, Err(e) => { eprintln!("read {peer}: {e}"); break; } }
-        let parsed = serde_json::from_str::<Message>(&line);
-        let response = match parsed {
+        let response = match serde_json::from_str::<Message>(&line) {
             Ok(Message::Register { node_id, hostname, os, arch, logical_cpus, total_memory_mb, agent_version }) => {
                 if node_id.trim().is_empty() || node_id.len() > 128 {
-                    Message::Ack { accepted: false, message: "node_id must contain 1-128 characters".into() }
+                    Message::Ack { accepted: false, message: "node_id must contain 1-128 characters".into(), task: None }
                 } else {
-                    let info = NodeInfo { node_id: node_id.clone(), hostname: hostname.clone(), os: os.clone(), arch: arch.clone(), logical_cpus, total_memory_mb, available_memory_mb: 0, agent_version: agent_version.clone(), last_seen_unix: now(), online: true };
-                    registry.lock().unwrap().insert(node_id.clone(), info);
-                    println!("NODE_REGISTERED id={node_id} host={hostname} os={os} arch={arch} cpus={logical_cpus} ram_mb={total_memory_mb} agent={agent_version} peer={peer}");
-                    Message::Ack { accepted: true, message: format!("registered {node_id}") }
+                    let info = NodeInfo { node_id: node_id.clone(), hostname: hostname.clone(), os: os.clone(), arch: arch.clone(), logical_cpus, total_memory_mb, available_memory_mb: 0, agent_version, last_seen_unix: now(), online: true };
+                    state.lock().unwrap().nodes.insert(node_id.clone(), info);
+                    println!("NODE_REGISTERED id={node_id} host={hostname} os={os} arch={arch} cpus={logical_cpus} ram_mb={total_memory_mb} peer={peer}");
+                    Message::Ack { accepted: true, message: format!("registered {node_id}"), task: None }
                 }
             },
             Ok(Message::Heartbeat { node_id, available_memory_mb, unix_time: _ }) => {
-                let mut nodes = registry.lock().unwrap();
-                match nodes.get_mut(&node_id) {
-                    Some(node) => {
-                        node.available_memory_mb = available_memory_mb;
-                        node.last_seen_unix = now();
-                        node.online = true;
-                        println!("NODE_HEARTBEAT id={node_id} available_ram_mb={available_memory_mb}");
-                        Message::Ack { accepted: true, message: "heartbeat accepted".into() }
-                    },
-                    None => Message::Ack { accepted: false, message: "node must register before heartbeat".into() },
+                let mut s = state.lock().unwrap();
+                if let Some(node) = s.nodes.get_mut(&node_id) {
+                    node.available_memory_mb = available_memory_mb;
+                    node.last_seen_unix = now();
+                    node.online = true;
+                    let task = s.queue.pop_front();
+                    if let Some(t) = &task {
+                        println!("TASK_ASSIGNED id={} node={node_id}", t.task_id);
+                        s.leases.insert(t.task_id.clone(), Lease { task: t.clone(), node_id: node_id.clone(), deadline_unix: now() + 15 });
+                    }
+                    println!("NODE_HEARTBEAT id={node_id} available_ram_mb={available_memory_mb}");
+                    Message::Ack { accepted: true, message: "heartbeat accepted".into(), task }
+                } else { Message::Ack { accepted: false, message: "node must register before heartbeat".into(), task: None } }
+            },
+            Ok(Message::SubmitTask { task }) => {
+                let mut s = state.lock().unwrap();
+                if task.task_id.trim().is_empty() || task.task_id.len() > 128 {
+                    Message::Ack { accepted: false, message: "task_id must contain 1-128 characters".into(), task: None }
+                } else if compute(&task).is_err() {
+                    Message::Ack { accepted: false, message: compute(&task).unwrap_err(), task: None }
+                } else if s.completed.contains_key(&task.task_id) || s.leases.contains_key(&task.task_id) || s.queue.iter().any(|t| t.task_id == task.task_id) {
+                    Message::Ack { accepted: false, message: "duplicate task_id".into(), task: None }
+                } else {
+                    println!("TASK_QUEUED id={} op={} a={} b={}", task.task_id, task.operation, task.a, task.b);
+                    s.queue.push_back(task);
+                    Message::Ack { accepted: true, message: "task queued".into(), task: None }
                 }
             },
-            Ok(_) => Message::Ack { accepted: false, message: "client may only register or heartbeat".into() },
-            Err(e) => Message::Ack { accepted: false, message: format!("invalid message: {e}") },
+            Ok(Message::TaskResult { node_id, task_id, result }) => {
+                let mut s = state.lock().unwrap();
+                match s.leases.remove(&task_id) {
+                    Some(lease) if lease.node_id == node_id => {
+                        match compute(&lease.task) {
+                            Ok(expected) if expected == result => {
+                                s.completed.insert(task_id.clone(), result);
+                                println!("TASK_VERIFIED id={task_id} node={node_id} result={result}");
+                                Message::Ack { accepted: true, message: "result independently verified".into(), task: None }
+                            },
+                            Ok(expected) => {
+                                println!("TASK_REJECTED id={task_id} expected={expected} got={result}");
+                                Message::Ack { accepted: false, message: "result verification failed".into(), task: None }
+                            },
+                            Err(e) => Message::Ack { accepted: false, message: e, task: None },
+                        }
+                    },
+                    Some(lease) => {
+                        s.leases.insert(task_id, lease);
+                        Message::Ack { accepted: false, message: "task lease belongs to another node".into(), task: None }
+                    },
+                    None => Message::Ack { accepted: false, message: "unknown or expired task lease".into(), task: None },
+                }
+            },
+            Ok(_) => Message::Ack { accepted: false, message: "unsupported message for this endpoint".into(), task: None },
+            Err(e) => Message::Ack { accepted: false, message: format!("invalid message: {e}"), task: None },
         };
         if send(&mut stream, &response).is_err() { break; }
     }
-    println!("NODE_DISCONNECTED peer={peer}");
+    println!("CLIENT_DISCONNECTED peer={peer}");
 }
 fn agent(addr: &str, node_id: &str) -> Result<(), String> {
     loop {
@@ -158,12 +226,11 @@ fn agent(addr: &str, node_id: &str) -> Result<(), String> {
                 let mut reader = BufReader::new(reader_stream);
                 let (total, _) = memory_mb();
                 let registration = Message::Register {
-                    node_id: node_id.into(), hostname: hostname(),
-                    os: env::consts::OS.into(), arch: env::consts::ARCH.into(),
+                    node_id: node_id.into(), hostname: hostname(), os: env::consts::OS.into(), arch: env::consts::ARCH.into(),
                     logical_cpus: thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
                     total_memory_mb: total, agent_version: env!("CARGO_PKG_VERSION").into(),
                 };
-                if let Err(e) = send(&mut stream, &registration).and_then(|_| read_ack(&mut reader)) {
+                if let Err(e) = send(&mut stream, &registration).and_then(|_| read_ack(&mut reader).map(|_| ())) {
                     eprintln!("registration failed: {e}"); thread::sleep(Duration::from_secs(2)); continue;
                 }
                 println!("AGENT_CONNECTED id={node_id} coordinator={addr}");
@@ -171,8 +238,18 @@ fn agent(addr: &str, node_id: &str) -> Result<(), String> {
                     thread::sleep(Duration::from_secs(3));
                     let (_, available) = memory_mb();
                     let beat = Message::Heartbeat { node_id: node_id.into(), available_memory_mb: available, unix_time: now() };
-                    if let Err(e) = send(&mut stream, &beat).and_then(|_| read_ack(&mut reader)) {
-                        eprintln!("connection lost: {e}"); break;
+                    if let Err(e) = send(&mut stream, &beat) { eprintln!("heartbeat send failed: {e}"); break; }
+                    match read_ack(&mut reader) {
+                        Ok(Some(task)) => {
+                            let result = match compute(&task) { Ok(v) => v, Err(e) => { eprintln!("task {} rejected locally: {e}", task.task_id); continue; } };
+                            println!("TASK_EXECUTED id={} result={result}", task.task_id);
+                            let report = Message::TaskResult { node_id: node_id.into(), task_id: task.task_id, result };
+                            if let Err(e) = send(&mut stream, &report).and_then(|_| read_ack(&mut reader).map(|_| ())) {
+                                eprintln!("task result report failed: {e}"); break;
+                            }
+                        },
+                        Ok(None) => {},
+                        Err(e) => { eprintln!("connection lost: {e}"); break; }
                     }
                 }
             },
@@ -181,6 +258,15 @@ fn agent(addr: &str, node_id: &str) -> Result<(), String> {
         println!("AGENT_RECONNECTING id={node_id}");
         thread::sleep(Duration::from_secs(2));
     }
+}
+fn submit(addr: &str, task_id: &str, operation: &str, a: u8, b: u8) -> Result<(), String> {
+    let task = TaskSpec { task_id: task_id.into(), operation: operation.into(), a, b, attempts: 0 };
+    compute(&task)?;
+    let mut stream = TcpStream::connect(addr).map_err(|e| e.to_string())?;
+    let reader_stream = stream.try_clone().map_err(|e| e.to_string())?;
+    let mut reader = BufReader::new(reader_stream);
+    send(&mut stream, &Message::SubmitTask { task })?;
+    read_ack(&mut reader).map(|_| ())
 }
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -191,7 +277,15 @@ fn main() {
             let id = args.get(3).map(String::as_str).unwrap_or("node-unnamed");
             agent(addr, id)
         },
-        _ => Err("usage: mf-node coordinator [bind-address] [status-bind-address] | mf-node agent [coordinator-address] [node-id]".into()),
+        Some("submit") => {
+            let addr = args.get(2).map(String::as_str).unwrap_or("127.0.0.1:47831");
+            let id = args.get(3).map(String::as_str).unwrap_or("task-1");
+            let op = args.get(4).map(String::as_str).unwrap_or("fp4_add");
+            let a = args.get(5).and_then(|v| v.parse().ok()).unwrap_or(0);
+            let b = args.get(6).and_then(|v| v.parse().ok()).unwrap_or(0);
+            submit(addr, id, op, a, b)
+        },
+        _ => Err("usage: mf-node coordinator [bind-address] [status-bind-address] | agent [coordinator-address] [node-id] | submit [coordinator-address] [task-id] [fp4_add|fp4_xor] [a] [b]".into()),
     };
     if let Err(e) = result { eprintln!("FATAL: {e}"); std::process::exit(1); }
 }
