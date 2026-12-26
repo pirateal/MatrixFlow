@@ -493,18 +493,25 @@ def main() -> int:
                     except Exception:
                         pass
 
-    print(
-        "MFC_RAW_ECHO_SIZE_PROBE=START sizes=65536,262144,1048576,4194304 "
-        f"chunk_bytes={stream_chunk_bytes}",
-        flush=True,
-    )
-    RemoteExpertWorker.run_coroutine(_run_raw_echo_size_probes())
-    print(
-        "MFC_RAW_ECHO_SIZE_PROBE=SUMMARY "
-        f"passed={sum(1 for item in raw_echo_results if item['ok'])}/"
-        f"{len(raw_echo_results)}",
-        flush=True,
-    )
+    skip_raw_echo_probes = os.environ.get("MF_SKIP_RAW_ECHO_PROBES", "0").strip().lower() in {"1", "true", "yes"}
+    if skip_raw_echo_probes:
+        print(
+            "MFC_RAW_ECHO_SIZE_PROBE=SKIPPED reason=preserve_relay_connection_budget",
+            flush=True,
+        )
+    else:
+        print(
+            "MFC_RAW_ECHO_SIZE_PROBE=START sizes=65536,262144,1048576,4194304 "
+            f"chunk_bytes={stream_chunk_bytes}",
+            flush=True,
+        )
+        RemoteExpertWorker.run_coroutine(_run_raw_echo_size_probes())
+        print(
+            "MFC_RAW_ECHO_SIZE_PROBE=SUMMARY "
+            f"passed={sum(1 for item in raw_echo_results if item['ok'])}/"
+            f"{len(raw_echo_results)}",
+            flush=True,
+        )
 
     max_new_tokens = int(os.environ.get("MF_GENERATION_TOKENS", "64"))
     if max_new_tokens < 1:
@@ -642,6 +649,7 @@ def main() -> int:
         "prefill_chunk_count": prefill_chunk_count,
         "p2p_send_chunk_bytes": stream_chunk_bytes,
         "raw_echo_results": raw_echo_results,
+        "raw_echo_probes_skipped": skip_raw_echo_probes,
         "generated_tokens": generated_tokens,
         "generation_seconds": elapsed,
         "prefill_seconds": prefill_seconds,
