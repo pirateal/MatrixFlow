@@ -26,7 +26,24 @@ jobs:
           set -euo pipefail
           API="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions"
           RUNS_JSON="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "${API}/workflows/matrixflow-persistent-linux-desktop.yml/runs?per_page=100")"
-          while IFS=      - name: Validate workstation scripts
+          RUN_LIST="$(jq -r --arg current "${GITHUB_RUN_ID}" '.workflow_runs[] | select((.id | tostring) != $current and (.status == "in_progress" or .status == "queued" or .status == "pending")) | [(.id|tostring), .status] | @tsv' <<<"${RUNS_JSON}")"
+          while read -r run_id run_status; do
+            [ -n "${run_id}" ] || continue
+            if [ "${run_status}" = "in_progress" ]; then
+              if ! JOBS_JSON="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "${API}/runs/${run_id}/jobs?per_page=100")"; then
+                echo "::warning::Could not inspect run ${run_id}; preserving it rather than interrupting a possible backup."
+                continue
+              fi
+              FINALIZING="$(jq '[.jobs[]?.steps[]? | select(.status == "in_progress" and (.name == "Create MatrixFlow TapeDrive snapshot" or .name == "Create and verify MatrixFlow system-state tape" or .name == "Upload MatrixFlow TapeDrive" or .name == "Stop desktop processes"))] | length' <<<"${JOBS_JSON}")"
+              if [ "${FINALIZING}" -gt 0 ]; then
+                echo "Preserving run ${run_id}: it is finalizing or uploading a TapeDrive backup."
+                continue
+              fi
+            fi
+            echo "Cancelling superseded MatrixFlow desktop run ${run_id} (${run_status})"
+            curl -fsS -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "${API}/runs/${run_id}/cancel"
+          done <<<"${RUN_LIST}"
+      - name: Validate workstation scripts
         run: |
           for script in experiments/single-linux-desktop/setup-workstation.sh experiments/single-linux-desktop/tape-restore.sh experiments/single-linux-desktop/tape-save.sh experiments/single-linux-desktop/gpu-diagnostics.sh; do
             bash -n "$script"
