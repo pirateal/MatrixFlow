@@ -10,6 +10,8 @@ if ! command -v google-chrome >/dev/null 2>&1; then
 fi
 if ! id alex >/dev/null 2>&1; then useradd --create-home --shell /bin/bash alex; fi
 usermod -aG sudo alex
+if ! getent group matrixflow >/dev/null; then groupadd matrixflow; fi
+usermod -aG matrixflow alex
 desktop_user="${SUDO_USER:-runner}"
 id "$desktop_user" >/dev/null 2>&1 || desktop_user=runner
 install_opencode_for() {
@@ -18,6 +20,11 @@ install_opencode_for() {
   sudo -u "$u" -H env HOME="$h" bash -lc 'curl -fsSL https://opencode.ai/v2/install | bash'
   if [ -x "$h/.opencode/bin/opencode" ]; then ln -sfn "$h/.opencode/bin/opencode" "/usr/local/bin/opencode-$u"; fi
 }
+usermod -aG matrixflow "$desktop_user"
+mkdir -p /home/alex/workspace
+chown -R alex:matrixflow /home/alex/workspace
+chmod 2775 /home/alex/workspace
+ln -sfn /home/alex/workspace "$(getent passwd "$desktop_user" | cut -d: -f6)/workspace"
 install_opencode_for "$desktop_user"
 install_opencode_for alex
 cat >/etc/profile.d/matrixflow-opencode.sh <<'PROFILE'
@@ -27,6 +34,7 @@ for u in "$desktop_user" alex; do
   h="$(getent passwd "$u" | cut -d: -f6)"
   touch "$h/.bashrc"
   grep -qF '.opencode/bin' "$h/.bashrc" || printf '\nexport PATH="$HOME/.opencode/bin:$PATH"\n' >>"$h/.bashrc"
+  grep -qF 'cd "$HOME/workspace"' "$h/.bashrc" || printf '\ncd "$HOME/workspace"\n' >>"$h/.bashrc"
   chown "$u":"$u" "$h/.bashrc"
 done
 mkdir -p /opt/matrixflow
