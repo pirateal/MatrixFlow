@@ -85,7 +85,9 @@ The first end-to-end reorder attempt, [#51895487480](https://github.com/pirateal
 
 The first attempt [#51894842829](https://github.com/pirateal/MatrixFlow/actions/runs/51894842829) also timed out before Alice started because the hosted runner remained queued. This was a runner-capacity/scheduling timeout, not a TCP reordering result. The stress server accept timeout was raised from 60 to 240 seconds, worker echo wait from 120 to 300 seconds, and workflow timeouts to 10 minutes for each endpoint and 12 minutes for the gateway. The workflow remains serialized by its concurrency group to avoid overlapping temporary relays.
 
-Current same-flow validation run: [#51896115524](https://github.com/pirateal/MatrixFlow/actions/runs/51896115524). A subsequent workflow commit strengthens the required log marker; check the newest run after that commit before recording a pass.
+The corrected same-flow test passed: [run #51896134017](https://github.com/pirateal/MatrixFlow/actions/runs/51896134017). Both Alice and Bob logged `MVTCP_TCP_REORDER_PASS ... same_flow=true`. The log records consecutive sequence numbers on the same IPv4/TCP 4-tuple at each endpoint. All eight 16 KiB streams completed with matching SHA-256 values; Alice, Bob, gateway and cleanup jobs all passed.
+
+The earlier run #51895487480 remains explicitly excluded as proof because its first test implementation did not bind the two packets to the same connection. The corrected code now keys by IPv4 source/destination addresses and TCP source/destination ports, and the workflow grep requires `same_flow=true`.
 
 ## 5. Important implementation and test details
 
