@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MatrixFlow · Runner Resource Console</title>
+<style>
+:root{color-scheme:dark;--bg:#07111e;--panel:#101f31;--line:#24415b;--cyan:#53d5ff;--green:#69e2b0;--muted:#9bb2c8;--text:#eaf5ff}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% 0%,#173856 0,transparent 42%),var(--bg);color:var(--text);font:15px system-ui,Segoe UI,sans-serif}
+header{padding:24px max(20px,calc((100% - 1180px)/2));border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap}
+h1{font-size:clamp(22px,4vw,32px);margin:0;letter-spacing:.02em}h1 span{color:var(--cyan)}.sub{color:var(--muted);margin-top:5px;font-size:13px}
+main{max-width:1180px;margin:24px auto;padding:0 18px 50px}.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.pill{border:1px solid var(--line);border-radius:99px;padding:7px 11px;color:var(--muted);font:12px ui-monospace,monospace}.live{color:var(--green);border-color:#286b58}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin:18px 0}.card{background:linear-gradient(145deg,#14283c,#0c1928);border:1px solid var(--line);border-radius:13px;padding:17px;min-width:0}
+.card h2{font-size:13px;color:var(--muted);font-weight:550;margin:0 0 12px;text-transform:uppercase;letter-spacing:.09em}.value{font-size:clamp(19px,2.6vw,27px);font-weight:650;overflow-wrap:anywhere}.detail{font:12px ui-monospace,monospace;color:var(--muted);margin-top:7px;overflow-wrap:anywhere}
+.wide{grid-column:span 2}.meter{height:8px;background:#21384e;border-radius:8px;overflow:hidden;margin-top:12px}.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#3ab5e8,#6ce2b3);border-radius:8px;transition:width .3s}
+section{margin-top:24px}h3{font-size:18px;margin:0 0 12px}.actions{display:flex;gap:10px;flex-wrap:wrap}button{border:1px solid #317aa0;background:#123b58;color:#eaf8ff;border-radius:8px;padding:10px 14px;font-weight:600;cursor:pointer}button:hover{background:#1b567b}button:disabled{opacity:.5;cursor:wait}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#07121f;border:1px solid var(--line);border-radius:10px;padding:14px;min-height:90px;color:#bfe7f8;font:12px ui-monospace,monospace}
+.cube-wrap{height:145px;display:grid;place-items:center;perspective:500px}.cube{width:76px;height:76px;position:relative;transform-style:preserve-3d;animation:spin 8s linear infinite}.face{position:absolute;width:76px;height:76px;border:1px solid var(--cyan);background:#159bd344;box-shadow:inset 0 0 22px #53d5ff44;display:grid;place-items:center;font-size:12px}.f1{transform:translateZ(38px)}.f2{transform:rotateY(180deg) translateZ(38px)}.f3{transform:rotateY(90deg) translateZ(38px)}.f4{transform:rotateY(-90deg) translateZ(38px)}.f5{transform:rotateX(90deg) translateZ(38px)}.f6{transform:rotateX(-90deg) translateZ(38px)}@keyframes spin{to{transform:rotateX(360deg) rotateY(360deg)}}
+footer{color:var(--muted);font-size:12px;margin-top:25px;line-height:1.6}.ok{color:var(--green)}.warn{color:#ffc978}
+@media(max-width:800px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.wide{grid-column:span 2}}@media(max-width:440px){.grid{grid-template-columns:1fr}.wide{grid-column:span 1}}
+</style></head><body>
+<header><div><h1><span>MatrixFlow</span> / Runner Console</h1><div class="sub">Single GitHub-hosted Linux runner · live resource telemetry & safe diagnostics</div></div><div class="bar"><span class="pill live" id="connection">● CONNECTING</span><span class="pill" id="updated">Awaiting telemetry</span></div></header>
+<main>
+<div class="bar"><span class="pill" id="host">HOST: —</span><span class="pill" id="uptime">UPTIME: —</span><span class="pill" id="python">PYTHON: —</span><span class="pill">HTTP + PUBLIC TUNNEL</span></div>
+<div class="grid">
+<div class="card"><h2>CPU / processor</h2><div class="value" id="cpu">—</div><div class="detail" id="cores">Logical cores: —</div><div class="detail" id="load">Load avg: —</div></div>
+<div class="card"><h2>Memory</h2><div class="value" id="mem">—</div><div class="meter"><i id="membar"></i></div><div class="detail" id="memdetail">—</div></div>
+<div class="card"><h2>Disk / root volume</h2><div class="value" id="disk">—</div><div class="meter"><i id="diskbar"></i></div><div class="detail" id="diskdetail">—</div></div>
+<div class="card"><h2>Processes</h2><div class="value" id="procs">—</div><div class="detail">Visible Linux process entries</div></div>
+<div class="card wide"><h2>Network identity</h2><div class="value" id="publicip">Public egress IP: —</div><div class="detail" id="localips">Local addresses: —</div><div class="detail" id="netio">Traffic counters: —</div></div>
+<div class="card"><h2>Live cube</h2><div class="cube-wrap"><div class="cube"><div class="face f1">MF 01</div><div class="face f2">MF 02</div><div class="face f3">MF 03</div><div class="face f4">MF 04</div><div class="face f5">MF 05</div><div class="face f6">MF 06</div></div></div><div class="detail">Rendered in your browser</div></div>
+<div class="card wide"><h2>Runner environment</h2><div class="detail" id="os">OS: —</div><div class="detail" id="kernel">Kernel: —</div><div class="detail" id="browser">Dashboard served by runner · client browser separate</div></div>
+</div>
+<section><h3>Run diagnostics on the GitHub CPU</h3><div class="actions">
+<button data-task="refresh">Refresh telemetry</button><button data-task="cpu">CPU arithmetic test (1.5s)</button><button data-task="disk">Temporary disk I/O test</button><button data-task="network">Outbound network test</button>
+</div><pre id="output">Ready. Choose a diagnostic to execute it on the remote GitHub runner.</pre></section>
+<section><h3>What this runner can do</h3><div class="card"><div class="detail" style="font-size:13px;line-height:1.9">
+✓ Run Python workloads and CPU experiments<br>✓ Host HTTP services and interactive web applications<br>✓ Reach public internet services over outbound networking<br>✓ Download repositories, install dependencies and execute tests<br>✓ Expose a temporary web endpoint through a secure outbound tunnel<br>✓ Report CPU, RAM, disk, network identity and process telemetry<br><span class="warn">Limits:</span> hosted runner is ephemeral; available resources and runtime are controlled by GitHub. No inbound ports are opened directly. Public egress IP may be shared or change. This dashboard intentionally does not expose shell execution or secrets.
+</div></div></section>
+<footer>MatrixFlow runner experiment · Telemetry refreshes every 5 seconds. CPU, memory, disk and network values describe the Linux runner; the 3D cube is rendered by your browser. The public tunnel URL is temporary and expires when the workflow stops.</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id),fmt=n=>{if(n===null||n===undefined)return'—';const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(i?1:0)+' '+u[i]},pct=(a,b)=>b?Math.min(100,Math.max(0,a/b*100)):0;
+async function refresh(){try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const d=await r.json(),m=d.memory,di=d.disk,n=d.network;
+$('connection').textContent='● RUNNER ONLINE';$('connection').className='pill live';$('updated').textContent='Updated '+new Date(d.timestamp*1000).toLocaleTimeString();
+$('host').textContent='HOST: '+d.ip.hostname;$('uptime').textContent='UPTIME: '+Math.floor(d.uptime_seconds/60)+'m '+Math.floor(d.uptime_seconds%60)+'s';$('python').textContent='PYTHON: '+d.python;
+$('cpu').textContent=d.cpu.model;$('cores').textContent='Logical cores: '+d.cpu.logical_cores;$('load').textContent='Load average: '+(d.cpu.load_average||[]).map(x=>x.toFixed(2)).join(' / ');
+$('mem').textContent=fmt(m.used_bytes)+' / '+fmt(m.total_bytes);$('membar').style.width=pct(m.used_bytes,m.total_bytes)+'%';$('memdetail').textContent=fmt(m.available_bytes)+' available · '+pct(m.used_bytes,m.total_bytes).toFixed(1)+'% used';
+$('disk').textContent=fmt(di.used_bytes)+' / '+fmt(di.total_bytes);$('diskbar').style.width=pct(di.used_bytes,di.total_bytes)+'%';$('diskdetail').textContent=fmt(di.free_bytes)+' free · '+pct(di.used_bytes,di.total_bytes).toFixed(1)+'% used';
+$('procs').textContent=d.process_count??'—';$('publicip').textContent='Public egress IP: '+d.ip.public_egress_ip;$('localips').textContent='Local addresses: '+(d.ip.local_addresses||[]).join(', ');
+$('netio').textContent='Interface counters since boot: RX '+fmt(n.rx_bytes)+' · TX '+fmt(n.tx_bytes);$('os').textContent='OS: '+d.os;$('kernel').textContent='Kernel: '+d.kernel;
+}catch(e){$('connection').textContent='● CONNECTION ERROR';$('connection').className='pill warn';$('output').textContent='Telemetry error: '+e.message}}
+async function task(name){const buttons=[...document.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);$('output').textContent='Running '+name+' on the remote GitHub CPU…';try{const r=await fetch('/api/task',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task:name})});const d=await r.json();$('output').textContent=JSON.stringify(d,null,2);if(name==='refresh'&&d.result?.status)refresh()}catch(e){$('output').textContent='Task failed: '+e.message}finally{buttons.forEach(b=>b.disabled=false);refresh()}}
+document.querySelectorAll('button[data-task]').forEach(b=>b.addEventListener('click',()=>task(b.dataset.task)));refresh();setInterval(refresh,5000);
+</script></body></html>
