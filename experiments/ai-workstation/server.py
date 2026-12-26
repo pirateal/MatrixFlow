@@ -163,7 +163,8 @@ def _external_request(protocol, base_url, model, key, messages, tools_enabled=Fa
     return urllib.request.urlopen(request,timeout=240)
 def _matrixflow_tool_result(name, arguments=None):
     """Execute one bounded, read-only diagnostic; never dispatch arbitrary commands."""
-    arguments = arguments or {}
+    if arguments is None:
+        arguments = {}
     if not isinstance(arguments, dict) or arguments:
         raise ValueError("MatrixFlow tools do not accept arguments.")
     if name == "get_runner_status":
