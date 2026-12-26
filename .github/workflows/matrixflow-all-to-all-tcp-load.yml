@@ -1,0 +1,201 @@
+name: MatrixFlow Eight-Runner Sustained TCP Mesh Load
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-two-runner-fabric-v2
+    paths:
+      - .github/workflows/matrixflow-all-to-all-tcp-load.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  coordinator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Start sustained bidirectional TCP broker
+        shell: bash
+        run: |
+          cat > /tmp/mf_load_server.py <<'PY'
+          import socket,threading
+          W=8; R=32; MSG_BODY=259; ACK_BODY=35; EXPECT=W*(W-1)*R
+          peers={}; locks={}; ready=set(); done=set(); errors=[]
+          totals={"messages":0,"acks":0}
+          lock=threading.Lock(); ready_event=threading.Event(); done_event=threading.Event()
+          def rx(c,n):
+              b=bytearray()
+              while len(b)<n:
+                  p=c.recv(n-len(b))
+                  if not p: raise ConnectionError("peer disconnected")
+                  b.extend(p)
+              return bytes(b)
+          def send(dst,data):
+              with locks[dst]: peers[dst].sendall(data)
+          def handle(c,addr):
+              wid=None
+              try:
+                  c.settimeout(180); h=rx(c,5)
+                  if h[:4]!=b"MF4H" or not 1<=h[4]<=W: raise ValueError("bad hello")
+                  wid=h[4]
+                  with lock:
+                      if wid in peers: raise ValueError("duplicate peer")
+                      peers[wid]=c; locks[wid]=threading.Lock(); ready.add(wid)
+                      print("MF_LOAD_CONNECTED",wid,flush=True)
+                      if len(ready)==W: ready_event.set()
+                  while True:
+                      magic=rx(c,4)
+                      if magic==b"MF4M":
+                          b=rx(c,MSG_BODY); src,dst,seq=b[:3]
+                          if src!=wid or not 1<=dst<=W or dst==src or seq>=R: raise ValueError("bad message route")
+                          send(dst,b"MF4I"+b)
+                          with lock: totals["messages"]+=1
+                      elif magic==b"MF4K":
+                          b=rx(c,ACK_BODY); src,dst,seq=b[:3]
+                          if src!=wid or not 1<=dst<=W or dst==src or seq>=R: raise ValueError("bad ack route")
+                          send(dst,b"MF4A"+b)
+                          with lock: totals["acks"]+=1
+                      elif magic==b"MF4D":
+                          if rx(c,1)[0]!=wid: raise ValueError("bad done id")
+                          with lock:
+                              done.add(wid)
+                              print("MF_LOAD_PEER_DONE",wid,flush=True)
+                              if len(done)==W: done_event.set()
+                          return
+                      else: raise ValueError("unknown frame "+repr(magic))
+              except Exception as e:
+                  with lock: errors.append((wid,str(e))); print("MF_LOAD_ERROR",wid,repr(e),flush=True)
+              finally:
+                  if wid is not None:
+                      with lock: peers.pop(wid,None); locks.pop(wid,None)
+                  c.close()
+          srv=socket.socket(); srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+          srv.bind(("127.0.0.1",8765)); srv.listen(W); srv.settimeout(180)
+          print("MF_LOAD_COORDINATOR_READY",flush=True)
+          threads=[]
+          for _ in range(W):
+              c,a=srv.accept(); t=threading.Thread(target=handle,args=(c,a),daemon=True); t.start(); threads.append(t)
+          if not ready_event.wait(180): raise SystemExit("peer registration timeout")
+          for i in range(1,W+1): send(i,b"MF4S"+bytes([W]))
+          if not done_event.wait(180): raise SystemExit("peer completion timeout")
+          for t in threads:t.join(timeout=5)
+          srv.close()
+          print("MF_LOAD_SUMMARY","PEERS",len(ready),"MESSAGES",totals["messages"],"ACKS",totals["acks"],"EXPECTED",EXPECT,"DONE",len(done),"ERRORS",len(errors),flush=True)
+          if len(ready)!=W or totals["messages"]!=EXPECT or totals["acks"]!=EXPECT or len(done)!=W or errors: raise SystemExit(1)
+          print("MF_EIGHT_PEER_SUSTAINED_TCP_LOAD_PASS",flush=True)
+          PY
+          python3 -u /tmp/mf_load_server.py > /tmp/mf-load.log 2>&1 &
+          echo $! > /tmp/mf-load.pid
+          for i in $(seq 1 20); do grep -q MF_LOAD_COORDINATOR_READY /tmp/mf-load.log && break; sleep 1; done
+          cat /tmp/mf-load.log
+      - name: Expose sustained broker through reverse TCP
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-client
+          (ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -R0:127.0.0.1:8765 tcp@free.pinggy.io) > /tmp/mf-load-pinggy.log 2>&1 &
+          echo $! > /tmp/mf-load-pinggy.pid
+          for i in $(seq 1 90); do
+            grep -Eqi 'tcp://' /tmp/mf-load-pinggy.log && break
+            if ! kill -0 "$(cat /tmp/mf-load-pinggy.pid)" 2>/dev/null; then cat /tmp/mf-load-pinggy.log; exit 1; fi
+            sleep 2
+          done
+          cat /tmp/mf-load-pinggy.log
+          python3 - <<'PY'
+          import re,pathlib,sys
+          s=pathlib.Path("/tmp/mf-load-pinggy.log").read_text(errors="replace")
+          m=re.search(r'tcp://([A-Za-z0-9.-]+):(\d{2,5})',s,re.I)
+          if not m: sys.exit("No public TCP endpoint")
+          pathlib.Path("endpoint.txt").write_text(m.group(1)+"\n"+m.group(2)+"\n")
+          print("MF_LOAD_ENDPOINT",m.group(1),m.group(2))
+          PY
+      - name: Publish temporary endpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-load-endpoint
+          path: endpoint.txt
+          retention-days: 1
+      - name: Verify sustained all-to-all traffic
+        shell: bash
+        run: |
+          for i in $(seq 1 240); do
+            grep -q MF_EIGHT_PEER_SUSTAINED_TCP_LOAD_PASS /tmp/mf-load.log && break
+            kill -0 "$(cat /tmp/mf-load.pid)" 2>/dev/null || break
+            sleep 2
+          done
+          cat /tmp/mf-load.log
+          kill "$(cat /tmp/mf-load.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/mf-load-pinggy.pid)" 2>/dev/null || true
+          grep -q MF_EIGHT_PEER_SUSTAINED_TCP_LOAD_PASS /tmp/mf-load.log
+
+  peers:
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        peer_id: [1,2,3,4,5,6,7,8]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download broker endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for i in $(seq 1 120); do
+            URL=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-load-endpoint"),""))')
+            if [ -n "$URL" ]; then curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$URL" -o /tmp/e.zip; unzip -oq /tmp/e.zip -d /tmp/e; break; fi
+            sleep 2
+          done
+          test -f /tmp/e/endpoint.txt
+          sed -n '1p' /tmp/e/endpoint.txt > /tmp/host
+          sed -n '2p' /tmp/e/endpoint.txt > /tmp/port
+      - name: Sustain all-to-all messages and verify every ACK
+        env:
+          PEER_ID: ${{ matrix.peer_id }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import socket,pathlib,os,hashlib,sys,time
+          W=8; R=32; wid=int(os.environ["PEER_ID"]); host=pathlib.Path("/tmp/host").read_text().strip(); port=int(pathlib.Path("/tmp/port").read_text().strip())
+          def rx(s,n):
+              b=bytearray()
+              while len(b)<n:
+                  p=s.recv(n-len(b))
+                  if not p: raise ConnectionError(f"EOF {len(b)}/{n}")
+                  b.extend(p)
+              return bytes(b)
+          def payload(src,dst,seq):
+              return bytes((src*29+dst*11+seq*17+i*7+3)&255 for i in range(256))
+          started=time.perf_counter()
+          with socket.create_connection((host,port),timeout=90) as s:
+              s.settimeout(120); s.sendall(b"MF4H"+bytes([wid]))
+              if rx(s,5)!=b"MF4S"+bytes([W]): sys.exit("bad start")
+              for seq in range(R):
+                  for dst in range(1,W+1):
+                      if dst!=wid: s.sendall(b"MF4M"+bytes([wid,dst,seq])+payload(wid,dst,seq))
+              got_messages=set(); got_acks=set()
+              while len(got_messages)<(W-1)*R or len(got_acks)<(W-1)*R:
+                  magic=rx(s,4)
+                  b=rx(s,259 if magic==b"MF4I" else 35)
+                  src,dst,seq=b[:3]; data=b[3:]
+                  if dst!=wid or seq>=R: sys.exit("bad frame route/sequence")
+                  key=(src,seq)
+                  if magic==b"MF4I":
+                      if src==wid or key in got_messages or data!=payload(src,wid,seq): sys.exit("invalid/duplicate peer message")
+                      s.sendall(b"MF4K"+bytes([wid,src,seq])+hashlib.sha256(data).digest())
+                      got_messages.add(key)
+                  elif magic==b"MF4A":
+                      if src==wid or key in got_acks or data!=hashlib.sha256(payload(wid,src,seq)).digest(): sys.exit("invalid/duplicate peer ack")
+                      got_acks.add(key)
+                  else: sys.exit("unknown broker frame "+repr(magic))
+              s.sendall(b"MF4D"+bytes([wid]))
+          elapsed=time.perf_counter()-started
+          print("MF_LOAD_PEER",wid,"SENT",(W-1)*R,"RECEIVED",len(got_messages),"ACKS",len(got_acks),"SECONDS",round(elapsed,3))
+          print("MF_SUSTAINED_TCP_PEER_PASS",flush=True)
+          PY
