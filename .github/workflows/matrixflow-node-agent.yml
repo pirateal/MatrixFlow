@@ -25,7 +25,7 @@ jobs:
           set -euo pipefail
           cd experiments/distributed-os/node-agent
           cargo build
-          ./target/debug/mf-node coordinator 127.0.0.1:47831 > coordinator.log 2>&1 &
+          ./target/debug/mf-node coordinator 127.0.0.1:47831 127.0.0.1:47832 > coordinator.log 2>&1 &
           coordinator_pid=$!
           trap 'kill "$coordinator_pid" 2>/dev/null || true; kill $(jobs -pr) 2>/dev/null || true' EXIT
           sleep 1
@@ -36,5 +36,7 @@ jobs:
           grep -q 'NODE_REGISTERED id=ci-node-b' coordinator.log
           grep -q 'NODE_HEARTBEAT id=ci-node-a' coordinator.log
           grep -q 'NODE_HEARTBEAT id=ci-node-b' coordinator.log
+          curl --fail --silent http://127.0.0.1:47832/status > status.json
+          python3 -c "import json; d=json.load(open('status.json')); assert d['online_nodes']==2, d; assert len(d['nodes'])==2, d; print('CLUSTER_STATUS_API=PASS online_nodes=', d['online_nodes'])"
           echo 'NODE_AGENT_SMOKE_TEST=PASS'
           cat coordinator.log
