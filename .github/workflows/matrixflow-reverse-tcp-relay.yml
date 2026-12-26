@@ -78,7 +78,7 @@ jobs:
           python3 - <<'PY'
           import re, pathlib, sys
           log = pathlib.Path("/tmp/pinggy.log").read_text(errors="replace")
-          match = re.search(r'tcp://([A-Za-z0-9.-]+):(\\d{2,5})', log, re.I)
+          match = re.search(r'tcp://([A-Za-z0-9.-]+):(\d{2,5})', log, re.I)
           found = (match.group(1), match.group(2)) if match else None
           if not found:
               print("Could not extract the public TCP endpoint from Pinggy output.")
