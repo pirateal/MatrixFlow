@@ -21,10 +21,18 @@ def tcp_ports(raw_packet: bytes) -> tuple[int, int] | None:
     if raw_packet[0] >> 4 != 4 or raw_packet[9] != 6:
         return None
     ip_header_len = (raw_packet[0] & 0x0F) * 4
-    if ip_header_len < 20 or len(raw_packet) < ip_header_len + 20:
+    if ip_header_len < 20 or ip_header_len > 60 or len(raw_packet) < ip_header_len + 20:
+        return None
+    total_length = int.from_bytes(raw_packet[2:4], "big")
+    if total_length != len(raw_packet):
+        return None
+    # Reject fragmented IPv4 datagrams: later fragments do not carry TCP
+    # ports, so they cannot be safely evaluated against a destination-port ACL.
+    fragment_field = int.from_bytes(raw_packet[6:8], "big")
+    if fragment_field & 0x3FFF:  # MF flag or non-zero fragment offset
         return None
     tcp_header_len = (raw_packet[ip_header_len + 12] >> 4) * 4
-    if tcp_header_len < 20 or len(raw_packet) < ip_header_len + tcp_header_len:
+    if tcp_header_len < 20 or tcp_header_len > 60 or len(raw_packet) < ip_header_len + tcp_header_len:
         return None
     source_port = int.from_bytes(raw_packet[ip_header_len:ip_header_len + 2], "big")
     destination_port = int.from_bytes(raw_packet[ip_header_len + 2:ip_header_len + 4], "big")
@@ -63,6 +71,12 @@ def egress_packet_allowed(
     if role not in ("client", "echo") or direction not in ("tun", "relay"):
         return False
     if protocol != 6:
+        return False
+    if len(raw_packet) < 20:
+        return False
+    raw_source = ipaddress.IPv4Address(raw_packet[12:16])
+    raw_destination = ipaddress.IPv4Address(raw_packet[16:20])
+    if raw_source != source or raw_destination != destination:
         return False
     ports = tcp_ports(raw_packet)
     if ports is None:

@@ -80,6 +80,26 @@ class EgressPacketPolicyTests(unittest.TestCase):
     def test_rejects_malformed_tcp_header(self):
         self.assertIsNone(tcp_ports(b"\x45" + b"\x00" * 20))
 
+
+    def test_rejects_header_address_mismatch(self):
+        packet = make_ipv4_tcp("10.240.0.1", EGRESS, 51000, PORT)
+        self.assertFalse(egress_packet_allowed(
+            role="client", direction="tun",
+            source="10.240.0.9", destination=EGRESS,
+            protocol=6, raw_packet=packet,
+            local_ip=ALICE, peer_ip=BOB, egress_ip=EGRESS, egress_port=PORT,
+        ))
+
+    def test_rejects_fragmented_ipv4_packet(self):
+        packet = bytearray(make_ipv4_tcp(ALICE, EGRESS, 51000, PORT))
+        packet[6:8] = (0x2000).to_bytes(2, "big")  # More fragments flag
+        self.assertFalse(self.allows("client", "tun", bytes(packet)))
+
+    def test_rejects_invalid_total_length(self):
+        packet = bytearray(make_ipv4_tcp(ALICE, EGRESS, 51000, PORT))
+        packet[2:4] = (39).to_bytes(2, "big")
+        self.assertFalse(self.allows("client", "tun", bytes(packet)))
+
     def test_rejects_wrong_role_or_direction(self):
         packet = make_ipv4_tcp(ALICE, EGRESS, 51000, PORT)
         self.assertFalse(self.allows("gateway", "tun", packet))
