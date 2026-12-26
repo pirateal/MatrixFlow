@@ -6,6 +6,7 @@ from mf_framed_coordinator import (
     adaptive_input_values,
     adaptive_tile_size,
     adaptive_transform,
+    adaptive_work_budgets,
 )
 
 
@@ -26,6 +27,18 @@ class MatrixFlowAdaptiveSchedulerTests(unittest.TestCase):
         coordinator_rate = adaptive_tile_size(17_000_000.0)
         remote_rate = adaptive_tile_size(23_500_000.0)
         self.assertGreater(remote_rate, coordinator_rate)
+
+    def test_adaptive_budgets_conserve_the_full_workload(self):
+        rates = {1: 17_000_000.0, 2: 23_000_000.0, 3: 28_000_000.0}
+        budgets = adaptive_work_budgets(rates)
+        self.assertEqual(sum(budgets.values()), 196608)
+        self.assertTrue(all(value % 4096 == 0 for value in budgets.values()))
+
+    def test_faster_peer_receives_larger_work_budget(self):
+        rates = {1: 17_000_000.0, 2: 23_000_000.0, 3: 28_000_000.0}
+        budgets = adaptive_work_budgets(rates)
+        self.assertGreater(budgets[3], budgets[2])
+        self.assertGreater(budgets[2], budgets[1])
 
     def test_tile_size_is_multiple_of_tile_unit(self):
         for rate in (100_000.0, 1_000_000.0, 3_500_000.0, 9_000_000.0, 50_000_000.0):
