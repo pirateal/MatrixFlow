@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import heapq
 import ipaddress
 import os
 import queue
@@ -53,7 +54,15 @@ class Endpoint:
         self.tcp_payload_bytes = 0
         self.tcp_fin_packets = 0
         self.tcp_delay_packets = 0
+        self.tcp_delay_delivered = 0
         self.tcp_delay_total_ms = 0
+        self.delay_condition = threading.Condition()
+        self.delay_heap = []
+        self.delay_order = 0
+        self.delay_tx = (
+            threading.Thread(target=self.drain_delayed_packets, daemon=True)
+            if args.tcp_delay_ms or args.tcp_jitter_ms else None
+        )
         self.drop_first_tcp_data = args.drop_first_tcp_data
         self.dropped_tcp_sequence = None
         self.retransmitted_dropped_tcp_sequence = False
@@ -67,6 +76,8 @@ class Endpoint:
         self.rx = threading.Thread(target=self.read_relay, daemon=True)
 
     def start(self):
+        if self.delay_tx is not None:
+            self.delay_tx.start()
         self.tx.start()
         self.batch_tx.start()
         self.rx.start()
@@ -150,27 +161,60 @@ class Endpoint:
                     self.stop.set()
                 break
 
-    def write_to_tun(self, raw):
+    def write_to_tun(self, raw, delay_override_ms=None):
         delay_ms = 0
-        fields = parse_ip(raw)
-        if fields is not None and fields[2] == 6:
-            ip_header_len = (raw[0] & 15) * 4
-            if len(raw) >= ip_header_len + 20:
-                tcp_header_len = ((raw[ip_header_len + 12] >> 4) * 4)
-                if tcp_header_len >= 20 and len(raw) >= ip_header_len + tcp_header_len:
-                    payload_len = len(raw) - ip_header_len - tcp_header_len
-                    if payload_len > 0:
-                        delay_ms = self.args.tcp_delay_ms
-                        if self.args.tcp_jitter_ms:
-                            sequence = int.from_bytes(
-                                raw[ip_header_len + 4:ip_header_len + 8], "big"
-                            )
-                            delay_ms += sequence % (self.args.tcp_jitter_ms + 1)
-        if delay_ms > 0:
-            time.sleep(delay_ms / 1000.0)
-            self.tcp_delay_packets += 1
-            self.tcp_delay_total_ms += delay_ms
-        self.tun.write_packet(raw)
+        if delay_override_ms is not None:
+            delay_ms = delay_override_ms
+        else:
+            fields = parse_ip(raw)
+            if fields is not None and fields[2] == 6:
+                ip_header_len = (raw[0] & 15) * 4
+                if len(raw) >= ip_header_len + 20:
+                    tcp_header_len = ((raw[ip_header_len + 12] >> 4) * 4)
+                    if tcp_header_len >= 20 and len(raw) >= ip_header_len + tcp_header_len:
+                        payload_len = len(raw) - ip_header_len - tcp_header_len
+                        if payload_len > 0:
+                            delay_ms = self.args.tcp_delay_ms
+                            if self.args.tcp_jitter_ms:
+                                sequence = int.from_bytes(
+                                    raw[ip_header_len + 4:ip_header_len + 8], "big"
+                                )
+                                delay_ms += sequence % (self.args.tcp_jitter_ms + 1)
+        if delay_ms <= 0:
+            self.tun.write_packet(raw)
+            return
+        due = time.monotonic() + delay_ms / 1000.0
+        with self.delay_condition:
+            if len(self.delay_heap) >= 4096:
+                raise RuntimeError("bounded delayed-packet queue is full")
+            self.delay_order += 1
+            heapq.heappush(self.delay_heap, (due, self.delay_order, raw))
+            self.delay_condition.notify()
+        self.tcp_delay_packets += 1
+        self.tcp_delay_total_ms += delay_ms
+
+    def drain_delayed_packets(self):
+        while True:
+            with self.delay_condition:
+                while not self.delay_heap:
+                    if self.stop.is_set():
+                        return
+                    self.delay_condition.wait(timeout=0.1)
+                due, _order, raw = self.delay_heap[0]
+                remaining = due - time.monotonic()
+                if remaining > 0:
+                    self.delay_condition.wait(timeout=remaining)
+                    continue
+                heapq.heappop(self.delay_heap)
+            try:
+                self.tun.write_packet(raw)
+                self.tcp_delay_delivered += 1
+            except Exception as exc:
+                self.errors.append("delayed TUN delivery: " + str(exc))
+                self.stop.set()
+                with self.delay_condition:
+                    self.delay_condition.notify_all()
+                return
 
     def read_relay(self):
         pending_ack = None
@@ -243,8 +287,8 @@ class Endpoint:
                                     )
                                     continue
                                 if tcp_flow == self.held_tcp_flow and tcp_sequence != self.held_tcp_sequence:
-                                    self.write_to_tun(packet.payload)
-                                    self.write_to_tun(self.held_tcp_packet)
+                                    self.write_to_tun(packet.payload, delay_override_ms=self.args.tcp_delay_ms)
+                                    self.write_to_tun(self.held_tcp_packet, delay_override_ms=self.args.tcp_delay_ms)
                                     self.reordered_tcp_packets = True
                                     print(
                                         "MVTCP_TCP_REORDER_PASS first_seq=" + str(self.held_tcp_sequence)
@@ -272,14 +316,19 @@ class Endpoint:
 
     def close(self):
         self.stop.set()
-        if self.tcp_delay_packets:
-            print(
-                "MVTCP_TCP_DELAY_PROFILE packets=" + str(self.tcp_delay_packets)
-                + " total_delay_ms=" + str(self.tcp_delay_total_ms), flush=True
-            )
+        with self.delay_condition:
+            self.delay_condition.notify_all()
         self.tx.join(timeout=2)
         self.batch_tx.join(timeout=10)
         self.rx.join(timeout=2)
+        if self.delay_tx is not None:
+            self.delay_tx.join(timeout=5)
+        if self.tcp_delay_packets:
+            print(
+                "MVTCP_TCP_DELAY_PROFILE packets=" + str(self.tcp_delay_packets)
+                + " delivered=" + str(self.tcp_delay_delivered)
+                + " total_delay_ms=" + str(self.tcp_delay_total_ms), flush=True
+            )
         self.sender.close()
         self.receiver.close()
 
