@@ -96,7 +96,7 @@ textarea{min-height:230px;resize:vertical}.filelist{display:grid;gap:7px}.fileit
 <section class="view" id="chat">
   <h2 class="section-title">Local model chat</h2>
   <p class="section-sub">Chat runs on the GitHub-hosted runner through Ollama. Model is pinned for repeatable CPU-side measurements.</p>
-  <div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>Inference engine</h3><span id="llmState" class="chat-model">Checking Ollama…</span></div><div class="kv"><span>Runtime</span><span>Ollama local API</span><span>Model</span><span>Qwen2.5 1.5B · Q4_K_M</span><span>Context</span><span>2,048 tokens</span><span>Output cap</span><span>160 tokens per response</span><span>Compute</span><span>Hosted runner CPU (GPU not assumed)</span></div></div>
+  <div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>Inference engine</h3><span id="llmState" class="chat-model">Checking Ollama…</span></div><div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><label for="modelSelect" class="tiny">ACTIVE MODEL</label><select id="modelSelect" class="calcinput" style="width:auto;min-width:250px"><option value="qwen3:8b-q4_K_M">Qwen3 8B · Q4_K_M · 5.2 GB</option><option value="qwen2.5:1.5b">Qwen2.5 1.5B · Q4_K_M · 986 MB</option></select></div><div class="kv"><span>Runtime</span><span>Ollama local API</span><span>Available models</span><span>Qwen2.5 1.5B and Qwen3 8B (Q4_K_M)</span><span>Context</span><span>2,048 tokens</span><span>Output cap</span><span>160 tokens per response</span><span>Compute</span><span>Hosted runner CPU (GPU not assumed)</span></div></div>
   <div class="chat-layout">
     <div class="panel">
       <div class="panel-head"><h3>Conversation</h3><span class="tiny">STREAMING TOKENS</span></div>
@@ -173,11 +173,23 @@ async function openFile(id,path){$("fileTitle").textContent=path;$("filePreview"
 let chatHistory=[];
 let chatBusy=false;
 async function checkLLM(){
- try{const d=await api("/api/llm/status");$("llmState").textContent=d.available?"● MODEL READY":"● "+d.state;$("llmState").style.color=d.available?"var(--green)":"var(--amber)"}catch(e){$("llmState").textContent="● OFFLINE"}
+ try{
+  const d=await api("/api/llm/status");
+  const models=d.models||{};
+  const select=$("modelSelect");
+  Array.from(select.options).forEach(option=>{
+   const state=models[option.value];
+   option.disabled=!!state&&!state.available;
+   if(state&&!state.available&&!option.textContent.includes("not downloaded"))option.textContent+=" · not downloaded";
+  });
+  const selected=models[select.value];
+  $("llmState").textContent=selected?.available?"● MODEL READY":"● "+(d.state||"MODEL UNAVAILABLE");
+  $("llmState").style.color=selected?.available?"var(--green)":"var(--amber)";
+ }catch(e){$("llmState").textContent="● OFFLINE"}
 }
 function addBubble(role,text){
  const b=document.createElement("div");b.className="bubble "+role;
- const label=document.createElement("div");label.className="bubble-label";label.textContent=role==="user"?"YOU":"QWEN2.5 1.5B";
+ const label=document.createElement("div");label.className="bubble-label"; const selected=$("modelSelect")?.selectedOptions?.[0]?.textContent||"OLLAMA MODEL";label.textContent=role==="user"?"YOU":selected;
  const body=document.createElement("div");body.textContent=text;
  b.append(label,body);$("chatLog").append(b);$("chatLog").scrollTop=$("chatLog").scrollHeight;return body;
 }
@@ -189,7 +201,7 @@ async function sendChat(text){
  addBubble("user",message);const assistant=addBubble("assistant","");assistant.textContent="…";
  const started=performance.now();let firstToken=null,assembled="",stats=null,buffer="";
  try{
-  const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:chatHistory})});
+  const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:chatHistory,model:$("modelSelect").value})});
   if(!response.ok){let err={};try{err=await response.json()}catch(e){}throw new Error(err.error||("HTTP "+response.status))}
   const reader=response.body.getReader();const decoder=new TextDecoder();
   const processLine=line=>{
@@ -222,6 +234,7 @@ async function sendChat(text){
 }
 $("chatForm").addEventListener("submit",e=>{e.preventDefault();const text=$("chatInput").value;$("chatInput").value="";sendChat(text)});
 $("speedTest").addEventListener("click",()=>{const prompt="Benchmark prompt: Explain why matrix multiplication dominates transformer inference. Give exactly 8 concise numbered points, include the role of INT4 quantization, and finish with one practical CPU optimisation.";sendChat(prompt)});
+$("modelSelect").addEventListener("change",()=>{if(chatBusy)return;chatHistory=[];addBubble("assistant","Model changed. Conversation history cleared so the comparison starts clean.");checkLLM()});
 $("clearChat").addEventListener("click",()=>{if(chatBusy)return;chatHistory=[];$("chatLog").textContent="";addBubble("assistant","Conversation cleared. Ask a new question or run the standard speed test.");showMetric("ttft","—");showMetric("tokSpeed","—");showMetric("tokCount","—");showMetric("promptCount","—");showMetric("totalTime","—")});
 try{$("scratchpad").value=localStorage.getItem("mf-workstation-notes")||""}catch(e){}
 $("saveNotes").addEventListener("click",()=>{try{localStorage.setItem("mf-workstation-notes",$("scratchpad").value);$("notesState").textContent="Saved in this browser"}catch(e){$("notesState").textContent="Browser storage unavailable"}});
