@@ -1,0 +1,193 @@
+name: MatrixFlow Eight-Worker Distributed FP4 Compute
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-two-runner-fabric-v2
+    paths:
+      - .github/workflows/matrixflow-eight-worker-distributed-compute.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  coordinator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Start TCP task coordinator
+        shell: bash
+        run: |
+          cat > /tmp/mf8_coord.py <<'PY'
+          import socket
+          def recv_exact(conn, count):
+              data = b""
+              while len(data) < count:
+                  part = conn.recv(count - len(data))
+                  if not part:
+                      raise ConnectionError(f"short frame {len(data)}/{count}")
+                  data += part
+              return data
+          def pack(values):
+              return bytes((values[i] << 4) | values[i+1] for i in range(0, 256, 2))
+          def unpack(data):
+              out = []
+              for b in data:
+                  out.extend((b >> 4, b & 15))
+              return out
+          server = socket.socket()
+          server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+          server.bind(("127.0.0.1", 8765))
+          server.listen(16)
+          print("MF8_DISTRIBUTED_COORDINATOR_READY", flush=True)
+          for _ in range(8):
+              conn, addr = server.accept()
+              with conn:
+                  hello = recv_exact(conn, 5)
+                  if hello[:4] != b"MF4H":
+                      raise ValueError("bad worker hello")
+                  peer_id = hello[4]
+                  if not 1 <= peer_id <= 8:
+                      raise ValueError("worker id outside 1..8")
+                  values = [(i * 7 + peer_id * 3) % 16 for i in range(256)]
+                  task = b"MF4Q" + bytes([peer_id]) + pack(values)
+                  conn.sendall(task)
+                  result = recv_exact(conn, 133)
+                  if result[:4] != b"MF4R" or result[4] != peer_id:
+                      raise ValueError(f"bad result frame from worker {peer_id}")
+                  actual = unpack(result[5:])
+                  expected = [(v * v + 3 * v + peer_id) % 16 for v in values]
+                  if actual != expected:
+                      raise ValueError(f"worker {peer_id} result mismatch")
+                  print("MF8_TASK_VERIFIED", peer_id, "FP4_NODES", len(actual), "TCP_PEER", addr, flush=True)
+                  print("MF8_TASK_COMPLETE", peer_id, flush=True)
+          server.close()
+          print("MF8_ALL_WORKERS_COMPUTED_AND_VERIFIED", flush=True)
+          PY
+          python3 -u /tmp/mf8_coord.py > /tmp/mf8-coord.log 2>&1 &
+          echo $! > /tmp/mf8-coord.pid
+          for i in $(seq 1 20); do
+            grep -q MF8_DISTRIBUTED_COORDINATOR_READY /tmp/mf8-coord.log && break
+            sleep 1
+          done
+          cat /tmp/mf8-coord.log
+      - name: Open public raw TCP tunnel
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-client
+          (ssh -p 443 \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o ExitOnForwardFailure=yes \
+            -o ServerAliveInterval=30 \
+            -R0:127.0.0.1:8765 tcp@free.pinggy.io) > /tmp/mf8-pinggy.log 2>&1 &
+          echo $! > /tmp/mf8-pinggy.pid
+          for i in $(seq 1 90); do
+            grep -Eqi 'tcp://' /tmp/mf8-pinggy.log && break
+            if ! kill -0 "$(cat /tmp/mf8-pinggy.pid)" 2>/dev/null; then
+              cat /tmp/mf8-pinggy.log
+              exit 1
+            fi
+            sleep 2
+          done
+          cat /tmp/mf8-pinggy.log
+          python3 - <<'PY'
+          import re, pathlib, sys
+          log = pathlib.Path("/tmp/mf8-pinggy.log").read_text(errors="replace")
+          match = re.search(r'tcp://([A-Za-z0-9.-]+):(\d{2,5})', log, re.I)
+          if not match:
+              sys.exit("Pinggy did not advertise a TCP endpoint")
+          host, port = match.group(1), match.group(2)
+          pathlib.Path("endpoint.txt").write_text(host + "\n" + port + "\n")
+          print("MF8_DISTRIBUTED_ENDPOINT", host, port)
+          PY
+      - name: Publish coordinator endpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf8-distributed-endpoint
+          path: endpoint.txt
+          retention-days: 1
+      - name: Verify all eight distributed results
+        shell: bash
+        run: |
+          for i in $(seq 1 180); do
+            COUNT=$(grep -c MF8_TASK_COMPLETE /tmp/mf8-coord.log || true)
+            [ "$COUNT" -ge 8 ] && break
+            sleep 2
+          done
+          cat /tmp/mf8-coord.log
+          kill "$(cat /tmp/mf8-coord.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/mf8-pinggy.pid)" 2>/dev/null || true
+          [ "$(grep -c MF8_TASK_COMPLETE /tmp/mf8-coord.log || true)" -ge 8 ]
+
+  workers:
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker_id: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Download coordinator endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for i in $(seq 1 120); do
+            ARTIFACT_URL=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf8-distributed-endpoint"), ""))')
+            if [ -n "$ARTIFACT_URL" ]; then
+              curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$ARTIFACT_URL" -o /tmp/mf8-endpoint.zip
+              unzip -oq /tmp/mf8-endpoint.zip -d /tmp/mf8-endpoint
+              break
+            fi
+            sleep 2
+          done
+          test -f /tmp/mf8-endpoint/endpoint.txt
+          sed -n '1p' /tmp/mf8-endpoint/endpoint.txt > /tmp/mf8-host
+          sed -n '2p' /tmp/mf8-endpoint/endpoint.txt > /tmp/mf8-port
+          echo "MF8_WORKER_${{ matrix.worker_id }}_TARGET $(cat /tmp/mf8-host):$(cat /tmp/mf8-port)"
+      - name: Receive task, compute FP4 transform, return result
+        env:
+          WORKER_ID: ${{ matrix.worker_id }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import socket, hashlib, pathlib, os, sys
+          peer_id = int(os.environ["WORKER_ID"])
+          host = pathlib.Path("/tmp/mf8-host").read_text().strip()
+          port = int(pathlib.Path("/tmp/mf8-port").read_text().strip())
+          def recv_exact(sock, count):
+              data = b""
+              while len(data) < count:
+                  part = sock.recv(count - len(data))
+                  if not part:
+                      raise ConnectionError(f"short task frame {len(data)}/{count}")
+                  data += part
+              return data
+          with socket.create_connection((host, port), timeout=45) as sock:
+              sock.settimeout(45)
+              sock.sendall(b"MF4H" + bytes([peer_id]))
+              task = recv_exact(sock, 133)
+              if task[:4] != b"MF4Q" or task[4] != peer_id:
+                  sys.exit("worker received invalid task")
+              values = []
+              for b in task[5:]:
+                  values.extend((b >> 4, b & 15))
+              if len(values) != 256:
+                  sys.exit("worker received wrong FP4 node count")
+              result = [(v * v + 3 * v + peer_id) % 16 for v in values]
+              packed = bytes((result[i] << 4) | result[i+1] for i in range(0, 256, 2))
+              frame = b"MF4R" + bytes([peer_id]) + packed
+              sock.sendall(frame)
+          print("MF8_WORKER_ID", peer_id)
+          print("MF8_TASK_NODES", len(values))
+          print("MF8_RESULT_SHA256", hashlib.sha256(frame).hexdigest())
+          print("MF8_DISTRIBUTED_COMPUTE_PASS")
+          PY
