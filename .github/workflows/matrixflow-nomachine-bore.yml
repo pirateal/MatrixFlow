@@ -2,11 +2,10 @@ name: MatrixFlow NoMachine via Pinggy (temporary)
 
 on:
   workflow_dispatch:
-    inputs:
-      alex_password:
-        description: "Unique one-off password, at least 14 characters. Never reuse a personal password."
-        required: true
-        type: string
+  push:
+    branches: [main]
+    paths:
+      - '.github/nomachine-trigger.txt'
 
 permissions:
   contents: read
@@ -35,26 +34,31 @@ jobs:
           echo "89830c9bafc04efe953f7908e26ddc66  /tmp/nomachine.deb" | md5sum -c -
           sudo apt-get install -y /tmp/nomachine.deb
 
-      - name: Start authenticated desktop and Pinggy TCP relay
+      - name: Configure key-authenticated desktop and Pinggy TCP relay
         shell: bash
         run: |
           set -euo pipefail
 
-          # Read dispatch input from the event file instead of an env mapping;
-          # GitHub prints step environment values in the Actions log header.
-          ALEX_PASSWORD="$(jq -r '.inputs.alex_password // empty' "$GITHUB_EVENT_PATH")"
-          if [ -z "$ALEX_PASSWORD" ]; then
-            echo "::error::No password supplied. Enter a one-off password in Run workflow."
-            exit 1
-          fi
-          if [ "${#ALEX_PASSWORD}" -lt 14 ]; then
-            echo "::error::Use a unique one-off password of at least 14 characters."
-            exit 1
-          fi
-          echo "::add-mask::$ALEX_PASSWORD"
           sudo useradd --create-home --shell /bin/bash alex
-          printf 'alex:%s\n' "$ALEX_PASSWORD" | sudo chpasswd
-          unset ALEX_PASSWORD
+          sudo passwd -l alex
+
+          # Install the user's NoMachine NX public key for this temporary account.
+          sudo install -d -o alex -g alex -m 700 /home/alex/.nx/config
+          cat <<'NX_PUBLIC_KEY' | sudo tee /home/alex/.nx/config/authorized.crt >/dev/null
+ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQC0voenryr826Ao2Yb4evNz2jEcLmoTgYW7gGTyQHu4V9e5K8nbzIOMeLrf/f5T9JCapLAXuw9S6Wocmvlwb8uxSWWX+Fz7LBVD2qCgzssTaxYEQZ37TLek/mW8i63LRmFb1/g8jvXYA5ecdrth2DZoBxTHoX1zRh6wEOlNZowjYuoTcgUUj05yTiXJD7O3kvlS/7KPuY3lFnFUaZmyZJum2ssb267+1hJcMPT+zL+6aOvanoupn6Mou3GtRufoGgwsSWD6T24hEHVNdEpZ/OGqVYNY3/zYHBclbl3WB3KGoHbDYMQHKgJ4lkKOWMNUbyPWi52qYMsu4khPyfTsZiMdJ4w8VJtBuneBs1kBrvLbBluBebqtMhbsJJ5HVLUcg4lHID87hBDhSTWmKnqatwMhaXP8U9S5lmFe+DH0x0L4W8XLpK/5xjaIgzI9sZCFowgHiMXDk5E6em59KXKtBKkr9TNY+musMdc2ZqRviJZ6LpO5mZGH+MjGr/D6B/ljs1VFtRIDfmlvKFUCHklLJb39PBANxDrN6YVk+TIxrsea2awA+5YbCilWT2+YA+OvGtwzbq+wNQlKIvWUsBNn3g7RiIeVItrLzPbkvUhaD3A4MxzPgaduAvfnh+icEhpLgSPUJdt0RQURNZUaZG6TOLKOt5Up3DXyXZMh/DuQIR9F8w== MatrixFlow-NoMachine
+NX_PUBLIC_KEY
+          sudo chown alex:alex /home/alex/.nx/config/authorized.crt
+          sudo chmod 600 /home/alex/.nx/config/authorized.crt
+
+          # Require NX public-key authentication; no reusable Linux password.
+          NXCFG=/usr/NX/etc/server.cfg
+          if sudo grep -qE '^[[:space:]]*AcceptedAuthenticationMethods[[:space:]]' "$NXCFG"; then
+            sudo sed -i 's/^[[:space:]]*AcceptedAuthenticationMethods[[:space:]].*/AcceptedAuthenticationMethods NX-private-key/' "$NXCFG"
+          else
+            sudo sed -i '/^Section "Server"/,/^EndSection/ { /^EndSection/i\\AcceptedAuthenticationMethods NX-private-key
+            }' "$NXCFG"
+          fi
+
           Xvfb :0 -screen 0 1440x900x24 -ac -nolisten tcp >/tmp/xvfb.log 2>&1 &
           sleep 2
           sudo -u alex env DISPLAY=:0 dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
@@ -115,7 +119,7 @@ jobs:
             echo
             printf '**Login:** %s\n' "alex"
             echo
-            echo "Enter the one-off password supplied when launching this workflow."
+            echo "Use the downloaded MatrixFlow NoMachine private key and select Private key authentication in the client."
             echo
             echo "Temporary free Pinggy TCP relay; endpoint expires when the tunnel or GitHub runner stops. Do not use for sensitive data."
           } >> "$GITHUB_STEP_SUMMARY"
