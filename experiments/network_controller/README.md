@@ -4,6 +4,8 @@
 **Protocol:** MFC1  
 **Branch:** cache-aware-matrixflow-lab
 
+**Engineering handoff/test history:** [MATRIXFLOW_MVTCP_TEST_LOG.md](MATRIXFLOW_MVTCP_TEST_LOG.md) — exact run IDs, hashes, test design, current state, limitations and next steps.
+
 ## MatrixFlow technology record and attribution
 
 This implementation is the working prototype of the **MatrixFlow Network Reverse Controller**, a MatrixFlow project technology originated by the project owner. The formal architecture, original design elements, MFC1 message framing, identity/routing model, delivery state machine, experiment boundary and verified test evidence are documented in [MATRIXFLOW_NETWORK_REVERSE_CONTROLLER.md](MATRIXFLOW_NETWORK_REVERSE_CONTROLLER.md).
