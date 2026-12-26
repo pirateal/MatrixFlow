@@ -381,9 +381,7 @@ $("providerProtocol").addEventListener("change",()=>{if($("providerProtocol").va
 $("saveProvider").addEventListener("click",saveProvider);
 $("testProvider").addEventListener("click",testProvider);
 $("clearProvider").addEventListener("click",clearProvider);
-$("chatBackend").addEventListener("change",()=>{const external=$("chatBackend").value==="external";$("modelSelect").style.display=external?"none":"";$("modelSelectLabel").style.display=external?"none":"";$("enableTools").disabled=false;$("modelSelectLabel").textContent=external?"EXTERNAL MODEL":"LOCAL MODEL"});
-$("toolTest").addEventListener("click",()=>{$("enableTools").checked=true;sendChat("Use both available MatrixFlow tools now: call get_runner_status and run_matrixflow_matrix_probe. Then report the CPU, available memory, matrix dimensions, checksum and duration. Use only the returned results.")});
-$("openModelHub").addEventListener("click",()=>document.querySelector('[data-view="models"]').click());
+
 
 </script>
 </body>
