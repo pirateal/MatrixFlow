@@ -265,6 +265,65 @@ class TestOpenDistributedComputer(unittest.TestCase):
                 pass
             server.stop()
 
+    def test_worker_pool_registers_advertised_service(self):
+        server = ODCServer(
+            host="127.0.0.1",
+            port=0,
+            tasks=make_demo_tasks(total=12, count=512, rounds=3000),
+            required_workers=2,
+            heartbeat_timeout=8,
+            lease_seconds=20,
+            auth_token="test-session",
+        )
+        host, port = server.start()
+        pool_results: list[int] = []
+        pool_errors: list[BaseException] = []
+
+        def start_pool():
+            try:
+                pool_results.append(worker_pool_main(argparse.Namespace(
+                    host=host,
+                    port=port,
+                    worker_id_base=101,
+                    count=2,
+                    heartbeat_interval=0.1,
+                    cache_capacity_mb=1,
+                    auth_token="test-session",
+                    node_id="service-node",
+                    service=["matrixflow-object-store"],
+                )))
+            except BaseException as exc:
+                pool_errors.append(exc)
+
+        pool_thread = threading.Thread(target=start_pool, daemon=True)
+        try:
+            pool_thread.start()
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                with server.lock:
+                    provider_ids = set(server.services.get("matrixflow-object-store", {}))
+                if provider_ids == {101, 102}:
+                    break
+                time.sleep(0.02)
+
+            self.assertEqual(provider_ids, {101, 102})
+            discovered = discover_service(
+                host, port, 109, "matrixflow-object-store", "test-session"
+            )
+            self.assertTrue(discovered["available"])
+            self.assertEqual(
+                {item["worker_id"] for item in discovered["providers"]},
+                {101, 102},
+            )
+            self.assertTrue(server.done.wait(20))
+            pool_thread.join(timeout=10)
+            self.assertFalse(pool_thread.is_alive())
+            self.assertFalse(pool_errors, repr(pool_errors))
+            self.assertEqual(pool_results, [0])
+            self.assertEqual(server.summary()["completed"], 12)
+        finally:
+            server.stop()
+
     def test_persistent_object_store_recovers_after_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             first = PersistentContentAddressedStore(directory, capacity_bytes=32)
