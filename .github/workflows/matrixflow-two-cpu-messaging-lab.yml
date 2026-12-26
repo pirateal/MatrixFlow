@@ -75,6 +75,15 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Start local NATS JetStream broker
+        run: |
+          docker run -d --name matrixflow-nats -p 4222:4222 nats:2.10-alpine -js
+          for i in $(seq 1 30); do
+            if docker logs matrixflow-nats 2>&1 | grep -q 'Server is ready'; then exit 0; fi
+            sleep 1
+          done
+          docker logs matrixflow-nats
+          exit 1
       - name: Install native communication libraries
         run: |
           sudo apt-get update
