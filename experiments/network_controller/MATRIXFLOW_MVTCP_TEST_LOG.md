@@ -175,3 +175,40 @@ Open the GitHub Actions run links above and inspect the Alice, Bob and gateway l
 The worker's TCP stress test runs four or eight concurrent flows according to `CONNECTIONS` in `mvtcp_tcp_stress.py`. Fault-injection flags are test-only and should be enabled only in isolated test namespaces.
 
 Before changing the worker or workflow, preserve the pass markers and acceptance assertions. Update this log and the architecture document whenever a new test milestone is actually verified.
+
+
+## 12. MFC1 ACK piggybacking and latest cross-runner regression
+
+The receive loop now acknowledges the previous MFC1 mailbox frame on the next /v1/poll-binary request. This combines two operations into one HTTPS request and removes a separate ACK round trip per packet batch.
+
+Implementation details:
+- NetworkAgent.receive(wait_seconds, acknowledge_id=None) adds an optional ack query parameter.
+- The controller applies that acknowledgement before polling for the next queued frame.
+- The TUN worker remembers the most recently delivered message ID and passes it with its next poll.
+- On worker shutdown, any final pending acknowledgement is sent explicitly.
+- Duplicate ACK handling remains idempotent, and the existing standalone /v1/ack endpoint remains available for other clients.
+
+Verification:
+- [MFC1 self-test run #51897992238](https://github.com/pirateal/MatrixFlow/actions/runs/51897992238): 30 tests passed, including test_poll_acknowledges_previous_message_and_returns_next, real-agent send/receive/ACK and two-user binary exchange.
+- [Cross-runner TCP run #51897992186](https://github.com/pirateal/MatrixFlow/actions/runs/51897992186): Alice, Bob, gateway and cleanup all passed. Eight concurrent streams transferred 524,288 bytes per direction (64 KiB × 8). All per-flow hashes passed; both endpoints emitted MVTCP_TCP_REORDER_PASS ... same_flow=true. Alice measured 0.035 MiB/s and Bob 0.031 MiB/s in this run.
+- The measured rate is lower than some previous batching-only runs, so this change is accepted as a request-count/round-trip reduction, not yet as a measured throughput improvement.
+
+The earlier reorder test limitation remains important: only runs with the same_flow=true marker are accepted as proof of TCP reordering. Runs with cancelled overall workflow status must be checked job-by-job before being described as successful.
+
+## 13. Current state and next work after ACK piggybacking
+
+Verified now:
+- Real Linux TUN IPv4 UDP and TCP between two independent hosted runners.
+- Eight simultaneous TCP streams with exact application payload and SHA-256 verification.
+- Deliberate single-segment TCP loss and retransmission recovery in both directions.
+- Same-flow out-of-order TCP segment delivery at both endpoints.
+- Bounded MVT1-to-MVB1 packet batching.
+- HTTP/1.1 keep-alive functionally tested.
+- ACK of the previous relay message combined with the next poll, with a 30-test self-test and a live eight-flow TCP regression pass.
+
+Next experiments:
+1. Increase the per-flow payload to 256 KiB (2 MiB each direction across eight flows) and measure throughput after batching + ACK piggybacking.
+2. Add deterministic, bounded per-packet delay/jitter injection and record whether all streams still complete.
+3. Add a sustained 1 MiB-per-flow run only after the 256 KiB test has reliable timing margins.
+4. Test controller restart explicitly; current in-memory queues are expected to lose in-flight frames. Do not claim session recovery until a durable/resumable design exists.
+5. Keep the third-node egress gateway behind explicit routing and destination/port ACL design; do not expose general internet egress.
