@@ -1,0 +1,60 @@
+# Staged CPU orchestration for Petals
+
+Date: 2026-12-26  
+Branch: `cache-aware-matrixflow-lab`
+
+## Purpose
+
+Replace the simultaneous four-worker launch with one control runner that starts model workers sequentially. The coordinator advances to the next worker only after the current worker has installed the pinned runtime, loaded its assigned model blocks, and announced the assigned block range to Petals.
+
+This is intended to reduce simultaneous package downloads, model-shard downloads, CPU spikes, DHT registration races, and confusing startup logs. It does not make the model's sequential token path faster by itself.
+
+## Workflow topology
+
+- [Staged coordinator](../../.github/workflows/matrixflow-petals-hermes3-staged-controller.yml): one GitHub-hosted runner acts as control plane and inference client.
+- [Staged worker](../../.github/workflows/matrixflow-petals-hermes3-staged-worker.yml): one separately dispatched GitHub Actions run hosts one assigned eight-layer range.
+- The worker workflow also exists on the repository default branch so GitHub's `workflow_dispatch` endpoint can start it against the selected feature branch. The default-branch copy is dispatch-only; model experiments run against the chosen ref.
+- The coordinator creates one run-specific issue mailbox and records each child workflow run ID there.
+- The coordinator dispatches worker 0, waits for its explicit Petals block-range announcement, then dispatches worker 1, worker 2, and worker 3 in order.
+- Each ready worker stays alive in its own workflow run while later workers start.
+- Only after all four ready markers are present does the coordinator start the inference client.
+- The coordinator cleanup job cancels every child worker run recorded in the mailbox and closes the mailbox, including when the coordinator fails.
+
+## Worker layout
+
+| Worker | Transformer blocks |
+|---:|---|
+| 0 | 0–7 |
+| 1 | 8–15 |
+| 2 | 16–23 |
+| 3 | 24–31 |
+
+The end of each block range is exclusive in the Petals CLI. The coordinator preflight checks the model architecture, tokenizer/chat template, sharded safetensors index, and each block's shard mapping before it launches workers.
+
+## Stage gates and failure handling
+
+A worker is not marked ready just because its process exists or one weight tensor loaded. It must emit Petals' explicit `Announced that blocks range` log message. If the worker exits before announcing, or fails to announce before the per-stage deadline, the coordinator stops the sequence and cleanup cancels already-started workers.
+
+The controller checks the child workflow state while waiting for the worker's readiness marker. It starts no later worker after a failed or timed-out stage.
+
+The staged first inference run is deliberately conservative: eight output tokens, 16-token prefill chunks, one CPU thread per BLAS/OpenMP pool, and bounded route/request timeouts. Increase output length only after block discovery and the first distributed RPC are stable.
+
+## What this architecture does and does not prove
+
+It proves worker startup order and model-block readiness only when the corresponding run logs show each stage gate passing. It does not prove successful distributed inference. The client must still report:
+
+- `REMOTE_BLOCK_COVERAGE=32/32`
+- `REMOTE_WORKER_COUNT=4`
+- `DIRECT_RPC_TEST=PASS`
+- successful cached prefill/decode and generated output
+- measured prefill time, decode time, and decode tokens/second.
+
+The four-runner mailbox smoke test [#51917072740](https://github.com/pirateal/MatrixFlow/actions/runs/51917072740) independently proved that four GitHub-hosted jobs can publish identity records for one coordinator to collect. That test used GitHub HTTPS/API messages; it was not a direct TCP or libp2p worker mesh.
+
+## Why use workflow dispatch
+
+The coordinator uses the repository-scoped `GITHUB_TOKEN` with `actions: write` to dispatch one worker workflow at a time. GitHub documents `workflow_dispatch` as an exception to the normal rule that events made with `GITHUB_TOKEN` do not trigger another workflow. The worker workflow must be present on the default branch for dispatch, and the request selects `cache-aware-matrixflow-lab` as the execution ref.
+
+## Current run
+
+The first staged coordinator run is [#51917834838](https://github.com/pirateal/MatrixFlow/actions/runs/51917834838). Its preflight and worker stages must be read from that run before marking the staged deployment successful. Do not copy success claims from the earlier parallel-matrix experiment to this staged design.
