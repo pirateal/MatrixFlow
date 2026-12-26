@@ -4,7 +4,7 @@
 
 The desktop runner is an ephemeral GitHub-hosted Ubuntu machine. SSH access is provided over a private Tailscale network, not by exposing TCP port 22 to the public internet.
 
-The planned workflow integration uses `tailscale/github-action@v4` with Tailscale SSH enabled. The runner is registered as an ephemeral tailnet device and is removed from the tailnet when its GitHub Actions job ends. The `alex` account is the intended login user and has passwordless sudo only inside that ephemeral runner.
+The desktop workflow now checks for the `TAILSCALE_AUTHKEY` repository secret and, when present, uses `tailscale/github-action@v4` with Tailscale SSH enabled. The runner joins as an ephemeral tailnet device and is removed from the tailnet when its GitHub Actions job ends. Without the secret, the desktop still starts normally but the SSH steps are skipped. The `alex` account is the intended login user and has passwordless sudo only inside that ephemeral runner.
 
 This is separate from the browser-based noVNC/Cloudflare desktop connection.
 
