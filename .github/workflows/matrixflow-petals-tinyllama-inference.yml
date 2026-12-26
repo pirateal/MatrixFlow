@@ -1,21 +1,14 @@
 name: MatrixFlow Petals TinyLlama 1.1B four-worker inference
 
 on:
-  push:
-    branches: [cache-aware-matrixflow-lab]
-    paths:
-      - .github/workflows/matrixflow-petals-tinyllama-inference.yml
-      - experiments/petals-eight-worker/run_client_ipfs.py
-      - experiments/petals-eight-worker/run_server_ipfs.py
-      - experiments/petals-eight-worker/ipfs_hivemind_patch.py
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-petals-tinyllama-${{ github.run_id }}
-  cancel-in-progress: false
+  group: matrixflow-petals-tinyllama-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   MODEL_NAME: TinyLlama/TinyLlama-1.1B-Chat-v1.0
