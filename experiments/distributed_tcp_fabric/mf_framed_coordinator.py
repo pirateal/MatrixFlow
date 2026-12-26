@@ -43,6 +43,18 @@ SCHEDULER_NORMAL_IDS = tuple(range(1000, 1008))
 SCHEDULER_DROP_ID = 9000
 SCHEDULER_ALL_IDS = set(SCHEDULER_NORMAL_IDS) | {SCHEDULER_DROP_ID}
 
+ACTIVE_WORKERS = {1, 2, 3}
+CALIBRATION_FLAG = 1
+ADAPTIVE_TASK_FLAG = 2
+CALIBRATION_NODES = 32768
+ADAPTIVE_TOTAL_NODES = 196608
+ADAPTIVE_MIN_TILE = 4096
+ADAPTIVE_MAX_TILE = 32768
+ADAPTIVE_TILE_UNIT = 4096
+ADAPTIVE_TARGET_SECONDS = 0.002
+CALIBRATION_TASK_BASE = 12000
+ADAPTIVE_TASK_BASE = 13000
+
 ready: set[int] = set()
 core_done: set[int] = set()
 peer_done: set[int] = set()
@@ -61,6 +73,8 @@ totals = {
     "peer_acks": 0,
     "scheduler_tasks": 0,
     "scheduler_nodes": 0,
+    "adaptive_tasks": 0,
+    "adaptive_nodes": 0,
 }
 state_lock = threading.Lock()
 all_core_done = threading.Event()
@@ -89,6 +103,16 @@ scheduler_completed: set[int] = set()
 scheduler_reassignments = 0
 forced_drop_assigned = False
 
+calibration_rates: dict[int, float] = {}
+adaptive_tile_sizes: dict[int, int] = {}
+adaptive_ready = threading.Event()
+adaptive_remaining = ADAPTIVE_TOTAL_NODES
+adaptive_next_task_id = ADAPTIVE_TASK_BASE
+adaptive_inflight: dict[int, dict[str, object]] = {}
+adaptive_completed_ids: set[int] = set()
+adaptive_tasks_by_worker = {worker_id: 0 for worker_id in ACTIVE_WORKERS}
+adaptive_nodes_by_worker = {worker_id: 0 for worker_id in ACTIVE_WORKERS}
+
 
 def log(*parts: object) -> None:
     print(*parts, flush=True)
@@ -103,6 +127,21 @@ def scheduler_transform(values: list[int], worker_id: int, task_id: int) -> list
         (value * value + 3 * value + worker_id + task_id) & 15
         for value in values
     ]
+
+
+def adaptive_tile_size(rate_nodes_per_second: float) -> int:
+    """Choose a bounded FP4 tile targeting a short, worker-specific compute interval."""
+    raw_nodes = rate_nodes_per_second * ADAPTIVE_TARGET_SECONDS
+    rounded = int(round(raw_nodes / ADAPTIVE_TILE_UNIT)) * ADAPTIVE_TILE_UNIT
+    return max(ADAPTIVE_MIN_TILE, min(ADAPTIVE_MAX_TILE, rounded))
+
+
+def adaptive_input_values(task_id: int, count: int) -> list[int]:
+    return [(index * 13 + task_id * 3 + 7) & 15 for index in range(count)]
+
+
+def adaptive_transform(values: list[int], worker_id: int, task_id: int) -> list[int]:
+    return [(value * value + 3 * value + worker_id + task_id) & 15 for value in values]
 
 
 def send_to(worker_id: int, frame: Frame) -> None:
@@ -140,7 +179,7 @@ def select_scheduler_work(worker_id: int) -> tuple[str, dict[str, object] | None
                 and lost_workers == {4}
             )
             if all_tasks_finished:
-                return "done", None
+                return "adaptive", None
             return "wait", None
 
         if worker_id in inflight:
@@ -152,8 +191,184 @@ def select_scheduler_work(worker_id: int) -> tuple[str, dict[str, object] | None
         return "task", task
 
 
+def handle_adaptive_scheduler(conn: socket.socket, worker_id: int) -> None:
+    """Calibrate a worker, then distribute tiles sized from its measured FP4 rate."""
+    global adaptive_remaining, adaptive_next_task_id
+
+    calibration_task_id = CALIBRATION_TASK_BASE + worker_id
+    calibration_values = [
+        (index * 5 + worker_id * 9) & 15
+        for index in range(CALIBRATION_NODES)
+    ]
+    calibration_payload = (
+        struct.pack("!II", calibration_task_id, CALIBRATION_NODES)
+        + pack_fp4(calibration_values)
+    )
+    send_to(
+        worker_id,
+        Frame(TASK, worker_id, calibration_task_id, calibration_payload, flags=CALIBRATION_FLAG),
+    )
+
+    heartbeat = recv_frame(conn)
+    expected_heartbeat = struct.pack("!II", calibration_task_id, CALIBRATION_NODES)
+    if (
+        heartbeat.frame_type != HEARTBEAT
+        or heartbeat.peer_id != worker_id
+        or heartbeat.sequence != calibration_task_id
+        or heartbeat.payload != expected_heartbeat
+    ):
+        raise ValueError("adaptive calibration heartbeat mismatch")
+
+    result = recv_frame(conn)
+    header_size = struct.calcsize("!IId")
+    if (
+        result.frame_type != RESULT
+        or result.peer_id != worker_id
+        or result.sequence != calibration_task_id
+        or len(result.payload) < header_size
+    ):
+        raise ValueError("adaptive calibration result header mismatch")
+    received_id, count, compute_seconds = struct.unpack("!IId", result.payload[:header_size])
+    if received_id != calibration_task_id or count != CALIBRATION_NODES:
+        raise ValueError("adaptive calibration task identity/count mismatch")
+    if not (compute_seconds > 0.0 and compute_seconds < 60.0):
+        raise ValueError("adaptive calibration time is invalid")
+
+    packed_result = result.payload[header_size:]
+    actual = unpack_fp4(packed_result, count)
+    if actual != adaptive_transform(calibration_values, worker_id, calibration_task_id):
+        raise ValueError("adaptive calibration FP4 result mismatch")
+
+    digest = hashlib.sha256(packed_result).digest()
+    send_to(
+        worker_id,
+        Frame(ACK, worker_id, calibration_task_id, struct.pack("!I", calibration_task_id) + digest),
+    )
+
+    measured_rate = count / compute_seconds
+    with state_lock:
+        calibration_rates[worker_id] = measured_rate
+        if set(calibration_rates) == ACTIVE_WORKERS:
+            for active_id, rate in calibration_rates.items():
+                adaptive_tile_sizes[active_id] = adaptive_tile_size(rate)
+            adaptive_ready.set()
+
+    log(
+        "MF_ADAPTIVE_CALIBRATION",
+        worker_id,
+        "NODES_PER_SECOND",
+        round(measured_rate, 2),
+    )
+
+    if not adaptive_ready.wait(90):
+        raise TimeoutError("adaptive calibration barrier timed out")
+    chosen_tile = adaptive_tile_sizes[worker_id]
+    log("MF_ADAPTIVE_TILE_ASSIGNED", worker_id, chosen_tile)
+
+    while True:
+        request = recv_frame(conn)
+        if (
+            request.frame_type != TASK_REQUEST
+            or request.peer_id != worker_id
+            or request.payload != b"adaptive-work"
+        ):
+            raise ValueError("invalid adaptive work request")
+
+        task: dict[str, object] | None = None
+        action = "wait"
+        with state_lock:
+            if worker_id in adaptive_inflight:
+                raise RuntimeError("worker requested new adaptive work while holding a lease")
+
+            if adaptive_remaining > 0:
+                count = min(chosen_tile, adaptive_remaining)
+                task_id = adaptive_next_task_id
+                adaptive_next_task_id += 1
+                adaptive_remaining -= count
+                task = {
+                    "task_id": task_id,
+                    "count": count,
+                    "values": adaptive_input_values(task_id, count),
+                }
+                adaptive_inflight[worker_id] = task
+                action = "task"
+                log("MF_ADAPTIVE_LEASED", worker_id, task_id, count)
+
+            elif adaptive_remaining == 0 and not adaptive_inflight:
+                action = "done"
+
+        if action == "wait":
+            send_to(worker_id, Frame(HEARTBEAT, worker_id, request.sequence, b"WAIT"))
+            continue
+
+        if action == "done":
+            send_to(worker_id, Frame(DONE, worker_id, request.sequence, b"scheduler-complete"))
+            with state_lock:
+                scheduler_done.add(worker_id)
+                log("MF_ADAPTIVE_WORKER_DONE", worker_id)
+                if scheduler_done == ACTIVE_WORKERS:
+                    all_done.set()
+            break
+
+        assert task is not None
+        task_id = int(task["task_id"])
+        count = int(task["count"])
+        values = task["values"]
+        assert isinstance(values, list)
+        send_to(
+            worker_id,
+            Frame(TASK, worker_id, task_id, task_payload(task), flags=ADAPTIVE_TASK_FLAG),
+        )
+
+        heartbeat = recv_frame(conn)
+        expected_heartbeat = struct.pack("!II", task_id, count)
+        if (
+            heartbeat.frame_type != HEARTBEAT
+            or heartbeat.peer_id != worker_id
+            or heartbeat.sequence != task_id
+            or heartbeat.payload != expected_heartbeat
+        ):
+            raise ValueError("adaptive task heartbeat mismatch")
+
+        result = recv_frame(conn)
+        if (
+            result.frame_type != RESULT
+            or result.peer_id != worker_id
+            or result.sequence != task_id
+            or len(result.payload) < 8
+        ):
+            raise ValueError("adaptive task result header mismatch")
+        received_id, received_count = struct.unpack("!II", result.payload[:8])
+        if received_id != task_id or received_count != count:
+            raise ValueError("adaptive task result identity/count mismatch")
+        packed_result = result.payload[8:]
+        actual = unpack_fp4(packed_result, count)
+        if actual != adaptive_transform(values, worker_id, task_id):
+            raise ValueError("adaptive task FP4 result mismatch")
+
+        digest = hashlib.sha256(packed_result).digest()
+        send_to(
+            worker_id,
+            Frame(ACK, worker_id, task_id, struct.pack("!I", task_id) + digest),
+        )
+
+        with state_lock:
+            held = adaptive_inflight.pop(worker_id, None)
+            if held is not task:
+                raise RuntimeError("adaptive task lease changed before completion")
+            if task_id in adaptive_completed_ids:
+                raise RuntimeError("adaptive task was completed twice")
+            adaptive_completed_ids.add(task_id)
+            totals["adaptive_tasks"] += 1
+            totals["adaptive_nodes"] += count
+            adaptive_tasks_by_worker[worker_id] += 1
+            adaptive_nodes_by_worker[worker_id] += count
+
+        log("MF_ADAPTIVE_TASK_COMPLETE", worker_id, task_id, count)
+
+
 def handle_scheduler(conn: socket.socket, worker_id: int) -> None:
-    """Serve task requests on a persistent worker connection."""
+    """Serve fixed recovery tasks, then calibrate and serve adaptive FP4 tiles."""
     global scheduler_reassignments
 
     while True:
@@ -170,16 +385,13 @@ def handle_scheduler(conn: socket.socket, worker_id: int) -> None:
             send_to(worker_id, Frame(HEARTBEAT, worker_id, request.sequence, b"WAIT"))
             continue
 
-        if action == "done":
-            send_to(worker_id, Frame(DONE, worker_id, request.sequence, b"scheduler-complete"))
-            with state_lock:
-                scheduler_done.add(worker_id)
-                log("MF_SCHEDULER_WORKER_DONE", worker_id)
-                if scheduler_done == {1, 2, 3}:
-                    all_done.set()
+        if action == "adaptive":
+            if worker_id not in ACTIVE_WORKERS:
+                raise ValueError("lost worker cannot enter adaptive scheduler")
+            handle_adaptive_scheduler(conn, worker_id)
             break
 
-        assert task is not None
+        assert action == "task" and task is not None
         task_id = int(task["task_id"])
         count = int(task["count"])
         values = task["values"]
@@ -484,6 +696,16 @@ def main() -> int:
         "INFLIGHT_REMAINING", len(inflight),
         "ERRORS", len(errors),
         "LOCAL_WORKER_RC", local_worker_rc,
+        "CALIBRATION_RATES", {wid: round(rate, 2) for wid, rate in calibration_rates.items()},
+        "ADAPTIVE_TILES", adaptive_tile_sizes,
+        "ADAPTIVE_TASKS", totals["adaptive_tasks"],
+        "ADAPTIVE_NODES", totals["adaptive_nodes"],
+        "ADAPTIVE_PER_WORKER", {
+            wid: {"tasks": adaptive_tasks_by_worker[wid], "nodes": adaptive_nodes_by_worker[wid]}
+            for wid in sorted(ACTIVE_WORKERS)
+        },
+        "ADAPTIVE_REMAINING", adaptive_remaining,
+        "ADAPTIVE_INFLIGHT", len(adaptive_inflight),
     )
 
     passed = (
@@ -505,9 +727,17 @@ def main() -> int:
         and task_attempts[SCHEDULER_DROP_ID] == 2
         and scheduler_reassignments == 1
         and lost_workers == {4}
-        and scheduler_done == {1, 2, 3}
+        and scheduler_done == ACTIVE_WORKERS
         and not scheduler_queue
         and not inflight
+        and set(calibration_rates) == ACTIVE_WORKERS
+        and set(adaptive_tile_sizes) == ACTIVE_WORKERS
+        and totals["adaptive_tasks"] == len(adaptive_completed_ids)
+        and totals["adaptive_nodes"] == ADAPTIVE_TOTAL_NODES
+        and adaptive_remaining == 0
+        and not adaptive_inflight
+        and all(adaptive_tasks_by_worker[wid] > 0 for wid in ACTIVE_WORKERS)
+        and sum(adaptive_nodes_by_worker.values()) == ADAPTIVE_TOTAL_NODES
         and local_worker_rc == 0
         and not errors
     )
@@ -515,7 +745,7 @@ def main() -> int:
     if not passed:
         return 1
 
-    log("MF_FRAMED_TCP_PEER_COMPUTE_RECOVERY_PASS")
+    log("MF_FRAMED_TCP_ADAPTIVE_RECOVERY_PASS")
     return 0
 
 
