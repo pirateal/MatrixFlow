@@ -2,6 +2,12 @@
 """Run the single-worker Petals server with Hivemind P2P stream tracing."""
 from __future__ import annotations
 
+import asyncio
+import os
+
+from multiaddr import Multiaddr
+from hivemind.p2p.p2p_daemon_bindings.datastructures import StreamInfo
+from hivemind.p2p.p2p_daemon_bindings.utils import write_pbmsg
 from hivemind.p2p import P2P
 from hivemind.p2p.p2p_daemon_bindings.control import ControlClient
 from petals.server.handler import TransformerConnectionHandler
@@ -147,6 +153,37 @@ async def _matrixflow_trace_add_binary_stream_handler(self, name, handler, balan
             self, "MatrixFlowStreamProbe.echo", _echo_handler, balanced=False
         )
         print("MFC_SERVER_RAW_ECHO=REGISTERED", flush=True)
+
+        # Test the Python callback listener locally, bypassing libp2p entirely.
+        # If this passes while remote echo fails, the defect is below this Unix
+        # socket boundary in the p2pd/libp2p incoming-stream path.
+        async def _run_local_listener_probe():
+            listen_maddr = control.listen_maddr
+            socket_path = listen_maddr.value_for_protocol(UnixProtocol.code)
+            if not os.path.exists(socket_path):
+                raise RuntimeError(
+                    f"ControlClient Unix listener socket does not exist: {socket_path}"
+                )
+            reader, writer = await asyncio.open_unix_connection(socket_path)
+            local_stream = StreamInfo(
+                peer_id=self.peer_id,
+                addr=Multiaddr("/ip4/127.0.0.1/tcp/9"),
+                proto="MatrixFlowStreamProbe.echo",
+            )
+            await write_pbmsg(writer, local_stream.to_protobuf())
+            payload = b"MFCSLF01"
+            writer.write(payload)
+            await writer.drain()
+            response = await asyncio.wait_for(reader.readexactly(17), timeout=10)
+            if response != b"MFC_ECHO:" + payload:
+                raise RuntimeError(f"Local stream listener returned unexpected data: {response!r}")
+            writer.close()
+            await writer.wait_closed()
+            print("MFC_SERVER_LOCAL_LISTENER_SELFTEST=PASS", flush=True)
+
+        from multiaddr import protocols as _multiaddr_protocols
+        UnixProtocol = _multiaddr_protocols.P_UNIX
+        await _run_local_listener_probe()
     return result
 
 P2P.add_binary_stream_handler = _matrixflow_trace_add_binary_stream_handler
