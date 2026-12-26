@@ -8,7 +8,9 @@ import time
 import unittest
 
 from mf_tcp_protocol import HELLO, TASK, TASK_REQUEST, Frame, recv_frame, send_frame
-from odc_memory import ContentAddressedMemory, MemoryCapacityError, MemoryIntegrityError
+from odc_memory import (
+    ContentAddressedMemory, MemoryCapacityError, MemoryIntegrityError, WorkerObjectCache,
+)
 from odc_runtime import (
     ODCServer, hash_batch, json_bytes, make_demo_tasks, make_fp4_tasks,
     run_worker, worker_pool_main,
@@ -132,7 +134,7 @@ class TestOpenDistributedComputer(unittest.TestCase):
 
     def test_two_workers_run_native_fp4_through_logical_memory(self):
         memory = ContentAddressedMemory(capacity_bytes=2 * 1024 * 1024)
-        tasks = make_fp4_tasks(memory, total=12, node_count=4097)
+        tasks = make_fp4_tasks(memory, total=12, node_count=4097, shared_input=True)
         server = ODCServer(
             host="127.0.0.1",
             port=0,
@@ -171,11 +173,15 @@ class TestOpenDistributedComputer(unittest.TestCase):
             self.assertEqual(summary["completed"], 12)
             self.assertEqual(summary["verified_results"], 12)
             self.assertEqual(summary["errors"], [])
-            self.assertGreaterEqual(summary["logical_memory"]["object_count"], 12)
-            self.assertLessEqual(summary["logical_memory"]["object_count"], 24)
-            self.assertEqual(summary["logical_memory"]["puts"], 24)
+            self.assertEqual(summary["logical_memory"]["object_count"], 13)
+            self.assertEqual(summary["logical_memory"]["puts"], 13)
             self.assertEqual(summary["logical_memory"]["misses"], 0)
+            self.assertEqual(len({record.spec["input_key"] for record in server.tasks.values()}), 1)
             self.assertEqual(set(outcomes), {12, 13})
+            cache_stats = [item["object_cache"] for item in outcomes.values()]
+            self.assertEqual(sum(item["misses"] for item in cache_stats), 2)
+            self.assertEqual(sum(item["hits"] for item in cache_stats), 10)
+            self.assertEqual(sum(item["bytes_fetched"] for item in cache_stats), 4098)
             for record in server.tasks.values():
                 self.assertIsNotNone(record.result)
                 self.assertTrue(memory.contains(record.result))
@@ -184,6 +190,36 @@ class TestOpenDistributedComputer(unittest.TestCase):
                 self.assertEqual(memory.digest(output), record.result)
         finally:
             server.stop()
+
+    def test_worker_object_cache_is_bounded_lru_and_integrity_checked(self):
+        cache = WorkerObjectCache(capacity_bytes=6)
+        objects = {
+            "a": b"aaa",
+            "b": b"bb",
+            "c": b"c",
+            "d": b"ddd",
+        }
+        digests = {name: cache.digest(payload) for name, payload in objects.items()}
+        self.assertTrue(cache.put(digests["a"], objects["a"]))
+        self.assertTrue(cache.put(digests["b"], objects["b"]))
+        self.assertTrue(cache.put(digests["c"], objects["c"]))
+        self.assertEqual(cache.get(digests["a"]), objects["a"])
+        self.assertTrue(cache.put(digests["d"], objects["d"]))
+        self.assertTrue(cache.contains(digests["a"]))
+        self.assertTrue(cache.contains(digests["d"]))
+        self.assertFalse(cache.contains(digests["b"]))
+        self.assertFalse(cache.contains(digests["c"]))
+        with self.assertRaises(MemoryIntegrityError):
+            cache.put(digests["a"], b"corrupted")
+        with self.assertRaises(KeyError):
+            cache.get(digests["b"])
+        stats = cache.stats()
+        self.assertEqual(stats.object_count, 2)
+        self.assertEqual(stats.used_bytes, 6)
+        self.assertEqual(stats.hits, 1)
+        self.assertEqual(stats.misses, 1)
+        self.assertEqual(stats.evictions, 2)
+        self.assertEqual(stats.bytes_fetched, 9)
 
     def test_worker_pool_uses_multiple_independent_cpu_sessions(self):
         server = ODCServer(
