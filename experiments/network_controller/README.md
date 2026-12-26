@@ -377,3 +377,17 @@ The database survives a controller process restart **only when the same database
 Delivery is at-least-once, not exactly-once. Compute handlers must be idempotent by `task_id`; lease fencing prevents an old worker from committing after another worker has reclaimed the task. The existing HTTP integration tests cover task submission, binary payload integrity, worker authorization, heartbeat, result commit, stale lease rejection and disabled-queue compatibility.
 
 The eight-worker stress regression added to `test_durable_task_queue.py` enqueues 64 independent 2 KiB tasks, starts eight concurrent SQLite-backed workers, makes all eight acquire a lease before draining the remaining queue, then reopens the database and validates every result digest. It exercises the queue's concurrency and restart guarantees without requiring an external server.
+
+
+## Batched INT8 matrix-vector compute across eight CPUs
+
+The separate branch `matrixflow-int8-batch-experiment` introduces task type `matrixflow.int8_matvec_batch.v1`. Each task carries one shared 128×128 signed-INT8 matrix and 64 independent signed-INT8 vectors. The worker reuses the same matrix for all 64 dot products:
+
+- Input payload: 24,582 bytes; output payload: 65,540 bytes.
+- Work per task: 64 × 128 × 128 = 1,048,576 multiply-accumulates.
+- Eight dedicated first-wave tasks guarantee participation by all eight runners; 56 tasks follow in the shared CPU queue.
+- Whole run: 64 tasks, 4,096 vectors and 67,108,864 multiply-accumulates.
+- Native C calls the runtime-dispatched AVX2/portable INT8 kernel for each vector. Each runner benchmarks its batch locally before claiming queue tasks.
+- The controller verifies all 4,096 returned output vectors against a Python INT64 reference and checks each stored SHA-256 digest.
+
+The compute payload cap is 128 KiB so the 65,540-byte result fits. The SQLite database remains on the temporary gateway runner for this experiment; this tests distributed compute and task batching, not permanent hosting.

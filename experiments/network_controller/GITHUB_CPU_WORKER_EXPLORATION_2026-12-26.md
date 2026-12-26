@@ -373,3 +373,16 @@ A follow-on optimisation is now committed to experiments/nat_traversal/int8_matv
 The worker uses the auto-dispatched entry point when available and reports the selected backend as native-c-avx2 or native-c-portable. Its self-test now compares native output against the Python reference on non-aligned column counts as well as the regular 128×128 tile.
 
 GitHub compiled the new C source successfully in the NAT traversal unit-test workflow [#51914109140](https://github.com/pirateal/MatrixFlow/actions/runs/51914109140). The durable eight-CPU queue run and updated worker self-tests are still pending; AVX2 correctness/performance across the fleet is not yet claimed. The earlier 87.92× comparison is scalar native C versus Python, not AVX2.
+
+
+## Batched INT8 eight-CPU compute experiment
+
+Created a separate branch `matrixflow-int8-batch-experiment` to avoid disturbing the active Hermes workflow. The new batch kernel reuses one 128×128 signed-INT8 matrix across 64 vectors per task:
+
+- Input payload: 24,582 bytes; output: 65,540 bytes.
+- 1,048,576 multiply-accumulates per task.
+- 8 first-wave tasks guarantee all eight GitHub CPU runners execute.
+- 56 follow-on tasks are claimed from a shared CPU queue.
+- Expected total: 64 tasks, 4,096 vectors and 67,108,864 multiply-accumulates.
+
+The native C batch entry point reuses the current AVX2/portable runtime-dispatched kernel. Each worker benchmarks native C against a Python INT64 reference before queue participation. The controller validates every output vector and SHA-256 result digest. This measures task batching and network-overhead amortization without claiming that network time is compute time.

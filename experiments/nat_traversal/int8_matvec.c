@@ -144,3 +144,30 @@ int mfrc_int8_matvec_auto(
 #endif
     return mfrc_int8_matvec(matrix, vector, rows, columns, output);
 }
+
+
+/* Batched entry point: one shared matrix, many vectors, output [batch, rows]. */
+int mfrc_int8_matvec_batch_auto(
+    const int8_t * restrict matrix,
+    const int8_t * restrict vectors,
+    int32_t batch_size,
+    int32_t rows,
+    int32_t columns,
+    int64_t * restrict outputs
+) {
+    if (matrix == NULL || vectors == NULL || outputs == NULL ||
+        batch_size <= 0 || rows <= 0 || columns <= 0) {
+        return 1;
+    }
+    for (int32_t batch = 0; batch < batch_size; ++batch) {
+        int status = mfrc_int8_matvec_auto(
+            matrix,
+            vectors + (size_t)batch * (size_t)columns,
+            rows,
+            columns,
+            outputs + (size_t)batch * (size_t)rows
+        );
+        if (status != 0) return status;
+    }
+    return 0;
+}
