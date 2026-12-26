@@ -28,9 +28,9 @@ This is a reproducible package restore, not a full disk image:
 - Python packages installed into alex's user site are separately recorded and restored.
 - Packages installed by other managers (for example, custom source builds, downloaded standalone binaries, Conda environments, npm globals, or manually edited system files) are not automatically guaranteed. Add those to workspace install scripts or a future package-manifest adapter.
 
-For reliable project environments, use the persistent workspace and the standard virtual environment:
-`python3 -m venv ~/.venvs/matrixflow`
-`~/.venvs/matrixflow/bin/pip install <package>`
+For reliable project environments, use the persistent workspace and the pre-created MatrixFlow virtual environment:
+`source ~/.venvs/matrixflow/bin/activate`
+`python -m pip install <package>`
 
 ## Lifecycle
 
@@ -53,7 +53,7 @@ The first run starts clean. Subsequent runs restore the most recent successful t
 
 ## Persistence limits
 
-GitHub Actions artifacts are temporary storage, not a permanent disk. The tape is retained for 30 days. A future external storage adapter can provide longer-lived backups. This is not a whole Linux disk image: the runner kernel, base image and hardware are recreated each run.
+GitHub Actions artifacts are temporary storage, not a permanent disk. The tape is retained for 30 days. Apt package names are replayed from the saved manifest, but exact apt package versions and general system-wide OS upgrades are not yet guaranteed. Python packages are restored from the MatrixFlow virtual-environment freeze; packages installed through other managers or directly into system Python are not guaranteed. A future external storage adapter can provide longer-lived backups. This is not a whole Linux disk image: the runner kernel, base image and hardware are recreated each run.
 
 ## Security
 
