@@ -67,3 +67,20 @@ The first staged coordinator run is [#51917834838](https://github.com/pirateal/M
 - [Coordinator run #51918168720](https://github.com/pirateal/MatrixFlow/actions/runs/51918168720) added run-ID discovery by a unique worker `run-name`, but the Actions API installation rate limit was exhausted before dispatch/lookup completed.
 - [Coordinator v2 run #51918214249](https://github.com/pirateal/MatrixFlow/actions/runs/51918214249) is the next attempt with the run-name lookup and worker readiness gates. Do not mark it successful until its worker runs and cleanup finish.
 - [Cancellation helper](../../.github/workflows/matrixflow-cancel-workflow-run.yml) is now a manual `workflow_dispatch` utility that accepts a run ID.
+
+
+## Coordinator v3: worker self-registration (current implementation)
+
+Coordinator v2 exposed a second failure mode after the v1 run-list lookup: the installation API rate limit was reached during the Actions workflow-run lookup. V3 removes that dependency.
+
+1. The coordinator dispatches one worker run and does not query the Actions run-list endpoint.
+2. As its first step, the worker checks that the parent coordinator job is still active.
+3. The worker posts a `MFSTAGED_STARTED_<controller>_worker_<n>` mailbox marker containing its own `GITHUB_RUN_ID`.
+4. Only then does that worker install Petals, load its assigned range, and launch the server.
+5. It posts either `MFSTAGED_READY_<controller>_worker_<n>` after the explicit Petals block-range announcement, or a `MFSTAGED_FAILED_...` marker if startup fails.
+6. The coordinator reads the mailbox at 30-second intervals and dispatches the next worker only after READY.
+7. Cleanup extracts child run IDs from STARTED markers and cancels those workflow runs without first querying each run's status.
+
+This uses one worker-side Actions API status read to verify its parent, plus issue-mailbox messages for orchestration. It avoids the repeated coordinator Actions run-list and per-child status requests that exhausted the installation rate limit in v1/v2.
+
+Current workflow run: [#51918759944](https://github.com/pirateal/MatrixFlow/actions/runs/51918759944). At the time of this update the coordinator mailbox had been created and the coordinator was installing its client runtime; model preflight, staged worker dispatch, block announcements, and inference had not yet been verified.
