@@ -337,8 +337,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
     def json_body(self):
         length = int(self.headers.get("Content-Length", "0"))
-        if length < 1 or length > 4096:
-            raise ValueError("Request body must be between 1 and 4096 bytes.")
+        if length < 1 or length > 16384:
+            raise ValueError("Request body must be between 1 and 16384 bytes.")
         data = json.loads(self.rfile.read(length))
         if not isinstance(data, dict):
             raise ValueError("JSON object required.")
@@ -436,14 +436,14 @@ class Handler(BaseHTTPRequestHandler):
             if not headers_sent:
                 self.send(502, json.dumps({"ok": False, "error": "Ollama request failed: " + detail[:220]}))
             else:
-                self.wfile.write((json.dumps({"error": detail[:220]}) + "\\n").encode())
+                self.wfile.write((json.dumps({"error": detail[:220]}) + "\n").encode())
                 self.wfile.flush()
         except Exception as exc:
             if not headers_sent:
                 self.send(400, json.dumps({"ok": False, "error": str(exc)[:260]}))
             else:
                 try:
-                    self.wfile.write((json.dumps({"error": str(exc)[:220]}) + "\\n").encode())
+                    self.wfile.write((json.dumps({"error": str(exc)[:220]}) + "\n").encode())
                     self.wfile.flush()
                 except OSError:
                     pass
