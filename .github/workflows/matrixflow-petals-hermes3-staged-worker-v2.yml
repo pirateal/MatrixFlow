@@ -42,7 +42,7 @@ env:
   HF_HUB_DISABLE_TELEMETRY: "1"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   PIP_NO_CACHE_DIR: "1"
-  MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY,/ip4/169.58.130.16/tcp/4001/p2p/12D3KooWGZjwcCwixACHtQJGs6bWbNJvy2TMKRu1p1xGk3yCgY9"
+  MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY"
   MFC_REQUIRE_RELAY_CIRCUIT: "0"
   MF_WORKER_MAX_LENGTH: "256"
   MF_WORKER_MAX_BATCH_TOKENS: "256"
@@ -113,6 +113,29 @@ jobs:
             echo "active=false" >> "$GITHUB_OUTPUT"
             echo "WORKER_START_ABORTED=PASS reason=lease_removed_during_install"
           fi
+
+      - name: Validate static MatrixFlow relay multiaddresses
+        run: |
+          set -euo pipefail
+          python -u - <<'PY'
+          import os
+          from multiaddr import Multiaddr
+
+          addresses = [
+              item.strip()
+              for item in os.environ["MFC_STATIC_RELAY_ADDRESSES"].split(",")
+              if item.strip()
+          ]
+          if len(addresses) != 6:
+              raise RuntimeError(f"Expected six configured relays, found {len(addresses)}")
+          for index, address in enumerate(addresses, 1):
+              parsed = Multiaddr(address)
+              peer_id = parsed["p2p"]
+              if len(str(peer_id)) != 52:
+                  raise RuntimeError(f"Relay {index} has an unexpected peer ID length")
+              print(f"STATIC_RELAY_{index}=PASS peer={peer_id}")
+          print(f"STATIC_RELAY_MULTIADDR_PREFLIGHT=PASS count={len(addresses)}")
+          PY
 
       - name: Validate assigned block shard
         if: steps.lease_before.outputs.active == 'true' && steps.lease_after.outputs.active == 'true'
