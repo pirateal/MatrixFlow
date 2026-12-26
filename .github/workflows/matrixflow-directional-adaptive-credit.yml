@@ -5,6 +5,13 @@ on:
   push:
     branches:
       - matrixflow-two-runner-fabric-v2
+    paths:
+      - experiments/distributed_tcp_fabric/mf_tcp_native.c
+      - experiments/distributed_tcp_fabric/mf_tcp_protocol.py
+      - experiments/distributed_tcp_fabric/mf_directional_credit.py
+      - experiments/distributed_tcp_fabric/test_mf_directional_credit.py
+      - experiments/distributed_tcp_fabric/mf_directional_adaptive_coordinator.py
+      - experiments/distributed_tcp_fabric/mf_directional_adaptive_worker.py
 
 permissions:
   actions: read
