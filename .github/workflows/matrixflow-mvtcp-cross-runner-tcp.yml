@@ -69,7 +69,7 @@ jobs:
               },
               "limits": {
                   "max_payload_bytes": 262144,
-                  "max_queue_depth": 16,
+                  "max_queue_depth": 64,
                   "presence_ttl_seconds": 180,
               },
           }
