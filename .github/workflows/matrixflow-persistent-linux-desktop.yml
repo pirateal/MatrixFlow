@@ -17,13 +17,13 @@ jobs:
         uses: actions/checkout@v4
       - name: Create alex sudo administrator
         env:
-          ALEX_SUDO_PASSWORD: \${{ secrets.ALEX_SUDO_PASSWORD }}
+          ALEX_SUDO_PASSWORD: ${{ secrets.ALEX_SUDO_PASSWORD }}
         run: |
           set -euo pipefail
           if ! id alex >/dev/null 2>&1; then sudo useradd --create-home --shell /bin/bash alex; fi
           sudo usermod -aG sudo alex
-          if [ -n "\${ALEX_SUDO_PASSWORD:-}" ]; then
-            if [ "\${#ALEX_SUDO_PASSWORD}" -lt 16 ]; then echo "::error::ALEX_SUDO_PASSWORD must be at least 16 characters."; exit 1; fi
+          if [ -n "${ALEX_SUDO_PASSWORD:-}" ]; then
+            if [ "${#ALEX_SUDO_PASSWORD}" -lt 16 ]; then echo "::error::ALEX_SUDO_PASSWORD must be at least 16 characters."; exit 1; fi
             printf '%s:%s\n' alex "$ALEX_SUDO_PASSWORD" | sudo chpasswd
             echo 'alex ALL=(ALL:ALL) ALL' | sudo tee /etc/sudoers.d/90-matrixflow-alex >/dev/null
             sudo chmod 0440 /etc/sudoers.d/90-matrixflow-alex
@@ -35,9 +35,9 @@ jobs:
         run: sudo bash experiments/single-linux-desktop/setup-workstation.sh
       - name: Restore latest MatrixFlow tape
         env:
-          GITHUB_TOKEN: \${{ github.token }}
-          GITHUB_REPOSITORY: \${{ github.repository }}
-          GITHUB_RUN_ID: \${{ github.run_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
           WORKFLOW_FILE: matrixflow-persistent-linux-desktop.yml
         run: sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,WORKFLOW_FILE bash experiments/single-linux-desktop/tape-restore.sh
       - name: Start virtual display and XFCE
@@ -120,7 +120,7 @@ jobs:
             [ -z "$URL" ] || break
             sleep 2
           done
-          if [ -z "\${URL:-}" ]; then cat /tmp/cloudflared.log; echo "::error::Cloudflare tunnel URL not found."; exit 1; fi
+          if [ -z "${URL:-}" ]; then cat /tmp/cloudflared.log; echo "::error::Cloudflare tunnel URL not found."; exit 1; fi
           echo "::add-mask::$URL"
           mkdir -p remote-desktop-connection
           printf '%s\n' "$URL" >remote-desktop-connection/desktop-url.txt
@@ -144,10 +144,10 @@ jobs:
       - name: Create MatrixFlow TapeDrive snapshot
         if: always()
         env:
-          GITHUB_WORKSPACE: \${{ github.workspace }}
-          GITHUB_REPOSITORY: \${{ github.repository }}
-          GITHUB_RUN_ID: \${{ github.run_id }}
-          RUNNER_NAME: \${{ runner.name }}
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          RUNNER_NAME: ${{ runner.name }}
         run: sudo --preserve-env=GITHUB_WORKSPACE,GITHUB_REPOSITORY,GITHUB_RUN_ID,RUNNER_NAME bash experiments/single-linux-desktop/tape-save.sh
       - name: Upload MatrixFlow TapeDrive
         if: always()
