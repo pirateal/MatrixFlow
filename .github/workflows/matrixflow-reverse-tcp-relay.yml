@@ -108,9 +108,6 @@ jobs:
         shell: bash
         run: |
           for i in $(seq 1 180); do
-            if ! kill -0 "$(cat /tmp/mf_tcp_server.py >/dev/null 2>&1; echo $(pgrep -f 'python3 -u /tmp/mf_tcp_server.py' | head -n1))" 2>/dev/null; then
-              :
-            fi
             if grep -q MF_REPLY_SENT /tmp/mf-server.log; then
               break
             fi
@@ -123,7 +120,6 @@ jobs:
 
   peer-b-connect:
     runs-on: ubuntu-latest
-    needs: peer-a-host
     timeout-minutes: 5
     steps:
       - name: Download endpoint
