@@ -345,3 +345,22 @@ The current native-C queue validation is run [#51912811102](https://github.com/p
 ## Implementation reference
 
 The durable compute queue, OIDC role model, MFC1 task endpoints, lease semantics, configuration and operational caveats are described in [DURABLE_COMPUTE_TASK_API.md](DURABLE_COMPUTE_TASK_API.md).
+
+
+## Native C kernel performance measurement — 26 December 2026
+
+Benchmark-enabled run [#51913320820](https://github.com/pirateal/MatrixFlow/actions/runs/51913320820) passed all 11 jobs: controller, eight workers, rendezvous bootstrap and cleanup. Each machine compiled the same INT8 C source and ran five paired samples of 50 identical 128×128 MatVec calls for Python and native-C backends, with five warmup calls for each implementation and alternating measurement order. Both implementations produced byte-identical outputs before any timing was accepted.
+
+Across the eight worker CPUs:
+- Native C median-of-medians: approximately **19.64 microseconds per MatVec**.
+- Python reference median-of-medians: approximately **1.924 milliseconds per MatVec**.
+- Median of the eight per-worker speed ratios: **87.92×**.
+- Per-worker speed ratio range: **77.49× to 108.98×**.
+- Native C measured median range: approximately 16.26–29.17 microseconds.
+- Python measured median range: approximately 1.42–2.27 milliseconds.
+
+The benchmark includes the Python/ctypes payload conversion and result packing used by the worker, not only the C inner loop. The exact GitHub runner CPU SKU was not exposed in this run, so the result is a measured same-machine implementation comparison, not a processor-to-processor comparison. Controller-node result was also consistent: 12.83 microseconds native versus 1.360 milliseconds Python, about 106.0×.
+
+The controller then independently verified the distributed execution: 64/64 INT8 MatVec tasks, all eight worker identities participating, every result matching the Python-int64 oracle, and zero queued/leased/failed work. The complete successful run is [#51913320820](https://github.com/pirateal/MatrixFlow/actions/runs/51913320820).
+
+This speedup applies to this pure-Python reference versus the native C implementation for the 128×128 tile workload. It does not imply the distributed queue or an LLM inference pipeline is 88× faster. The worker task logs show roughly 32–34 seconds per worker to drain their allocated shared tasks, dominated by task polling, HTTPS claim/commit operations and controller scheduling rather than the ~20 microsecond MatVec kernel.
