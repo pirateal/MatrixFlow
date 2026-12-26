@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   # One Petals experiment at a time across all Petals workflow files.
@@ -74,9 +75,18 @@ jobs:
           df -h .
       - name: Serve three BLOOM-560M blocks through IPFS-bootstrapped Petals
         timeout-minutes: 11
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          MF_CLIENT_JOB_NAME: "Generate tokens through eight Petals CPU workers"
         run: |
           set +e
           timeout --foreground --signal=TERM --kill-after=12s 600s \
+            python -u experiments/petals-eight-worker/run_worker_supervised.py \
+              --max-runtime 570 \
+              --client-job-name "$MF_CLIENT_JOB_NAME" \
+              -- \
             python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
               --initial_peers "$BOOTSTRAP_PEER" \
               --dht_prefix "$MF_DHT_PREFIX" \
@@ -97,7 +107,11 @@ jobs:
           server_status=${PIPESTATUS[0]}
           set -e
           echo "SERVER_EXIT=$server_status"
-          if [ "$server_status" -ne 124 ] && [ "$server_status" -ne 137 ]; then
+          if [ "$server_status" -eq 0 ] && grep -q "MFC_WORKER_SUPERVISOR_STOP=CLIENT_JOB_COMPLETED" petals-worker.log; then
+            echo "PETALS_WORKER_STOPPED_AFTER_CLIENT=PASS"
+          elif [ "$server_status" -eq 124 ] || [ "$server_status" -eq 137 ]; then
+            echo "PETALS_WORKER_STOPPED_BY_FAILSAFE_TIMEOUT"
+          else
             echo "PETALS_SERVER_EXITED_UNEXPECTEDLY"
             exit 1
           fi
