@@ -47,10 +47,10 @@ jobs:
           ./target/debug/mf-node store 127.0.0.1:47831 ci-object-1 abcdefghij 3
           for i in $(seq 1 30); do
             curl --fail --silent http://127.0.0.1:47832/status > status.json
-            python3 -c "import json; d=json.load(open('status.json')); assert d['online_nodes']==2, d; assert d['completed_tasks']==4, d; assert d['stored_shards']==4, d" && break
+            python3 -c "import json; d=json.load(open('status.json')); assert d['online_nodes']==2, d; assert d['completed_tasks']==4, d; assert d['stored_shards']==4, d; assert d['replicated_shards']==4, d" && break
             sleep 1
           done
-          python3 -c "import json; d=json.load(open('status.json')); assert d['completed_tasks']==4, d; assert d['objects']==1, d; assert d['stored_shards']==4, d; assert len({p['node_id'] for p in d['shard_placements']}) == 2, d; print('DISTRIBUTED_TASKS_VERIFIED=', d['completed_tasks']); print('DISTRIBUTED_SHARDS_VERIFIED=', d['stored_shards']); print('SHARD_OWNERS=', sorted({p['node_id'] for p in d['shard_placements']}))"
+          python3 -c "import json; d=json.load(open('status.json')); assert d['completed_tasks']==4, d; assert d['objects']==1, d; assert d['stored_shards']==4, d; assert d['replicated_shards']==4, d; assert len({p['node_id'] for p in d['shard_placements']}) == 2, d; assert all(next(p['node_id'] for p in d['shard_placements'] if p['object_id']==r['object_id'] and p['shard_index']==r['shard_index']) != r['node_id'] for r in d['shard_replicas']), d; print('DISTRIBUTED_TASKS_VERIFIED=', d['completed_tasks']); print('DISTRIBUTED_SHARDS_VERIFIED=', d['stored_shards']); print('SHARD_OWNERS=', sorted({p['node_id'] for p in d['shard_placements']}))"
           ./target/debug/mf-node fetch 127.0.0.1:47831 ci-object-1 > fetch.log
           grep -q 'OBJECT_FETCHED id=ci-object-1 bytes=10 hex=6162636465666768696a' fetch.log
           grep -q 'TASK_VERIFIED id=ci-task-1' coordinator.log
@@ -58,6 +58,7 @@ jobs:
           grep -q 'TASK_VERIFIED id=ci-task-3' coordinator.log
           grep -q 'TASK_VERIFIED id=ci-task-4' coordinator.log
           grep -q 'SHARD_STORED object=ci-object-1' coordinator.log
+          grep -q 'SHARD_REPLICATED object=ci-object-1' coordinator.log
           grep -q 'OBJECT_RECONSTRUCTED id=ci-object-1 bytes=10 shards=4' coordinator.log
           kill "$agent_a_pid"
           for i in $(seq 1 30); do
