@@ -578,56 +578,85 @@ All sweep workflows passed their 26-test native transport and memory-slab suite.
 
 ## Adaptive AIMD directional credit controller
 
-Run 51970363410 successfully tested an adaptive credit controller on two separate GitHub-hosted CPU runners. This experiment retains one persistent full-duplex TCP session through the temporary Pinggy reverse relay, the existing authenticated MatrixFlow frame format, native C receive/send helpers, packed FP4 inputs/results, and bounded reusable worker memory slabs.
+Five independent sessions have now exercised the adaptive credit controller on two separate GitHub-hosted CPU runners. Each session uses one persistent full-duplex TCP connection through the temporary Pinggy reverse relay, MatrixFlow's version-1 frame protocol, native C receive/send helpers, packed FP4 input/output buffers and bounded reusable worker slabs.
 
-The coordinator starts with 16 task credits and keeps the permitted outstanding-task count between 8 and 128. It records the send time for each task and reads worker slab occupancy from the RESULT frame flags. The controller smooths task-result round-trip time (EWMA) against the lowest observed baseline and applies a conservative AIMD policy:
+The coordinator starts with 16 task credits and maintains a target window between 8 and 128. It records the send time for each task and reads worker slab occupancy from RESULT frame flags. An EWMA of task-result RTT is compared with the lowest observed baseline:
 
-- Add one credit after eight consecutive healthy samples, when smoothed result RTT remains close to its minimum and worker occupancy is low.
-- After four repeated congestion samples, reduce the current target window by 30%. Congestion can be indicated by elevated result RTT or worker slab pressure.
-- Clamp the target between 8 and 128 credits. Existing outstanding tasks are not cancelled when the target drops; the coordinator simply throttles new task sends while the older tasks drain.
+- Add one credit after eight consecutive healthy samples while smoothed RTT is near its minimum and worker occupancy is low.
+- After four repeated congestion samples, reduce the current target window by 30%. Congestion may be indicated by elevated RTT or worker slab pressure.
+- Clamp the target between 8 and 128. Already-sent tasks cannot be recalled after a decrease, so the sender stops issuing new tasks until the outstanding work drains.
 
-Five dedicated controller unit tests cover additive increase, multiplicative decrease on slab pressure, RTT-based decrease, min/max clamping and invalid telemetry. The live coordinator run compiled the native C transport and passed all **31 distributed test-suite tests** before starting the network experiment. The separate TCP protocol test workflow also passed.
+Five controller unit tests cover additive increase, multiplicative decrease on slab pressure, RTT-based decrease, min/max clamping and invalid telemetry. Each coordinator session compiled the native C transport and passed all **31 distributed tests** before the network run.
 
-### Verified two-runner adaptive result
+### Adaptive two-runner results
 
-| Measurement | Result |
-|---|---:|
-| Tasks received and verified | 512 |
-| FP4 nodes | 16,777,216 |
-| Packed task data downlink | 8,392,704 bytes |
-| Packed result data uplink | 8,392,704 bytes |
-| Initial / final target window | 16 / 14 |
-| Configured minimum / maximum | 8 / 128 |
-| Highest target reached | 37 |
-| Maximum outstanding tasks observed | 37 |
-| Maximum worker slabs occupied | 3 of 128 |
-| Mean task-result RTT | 158.021 ms |
-| Final smoothed task-result RTT | 135.939 ms |
-| Controller adjustments | 58 |
-| Coordinator elapsed time | 4.642594 s |
-| Effective verified FP4 rate | 3.61 million nodes/s |
-| Combined two-way application payload rate | 3.616 MB/s |
+Every session completed and verified 512 tasks, or 16,777,216 FP4 nodes. Each direction carried 8,392,704 bytes of packed task/result data.
 
-The first run showed the intended feedback behaviour: the window rose additively from 16 to 37 while result-return latency was stable; repeated latency spikes caused multiplicative reductions down to 8; when latency settled, the window began increasing again and finished at 14. Worker occupancy stayed low (maximum three slabs), so the decreases in this run were driven by RTT rather than memory pressure. The maximum in-flight count can remain temporarily above a newly reduced target because already-sent tasks cannot be recalled; the sender stops adding tasks until those outstanding tasks drain.
+| Session / run | Final target | Max in flight | Max slabs | Mean RTT | Elapsed | Verified FP4 rate | Worker C-kernel time |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 · [51970363410](https://github.com/pirateal/MatrixFlow/actions/runs/51970363410) | 14 | 37 | 3 | 158.021 ms | 4.643 s | 3.61 M/s | 0.007819 s |
+| 2 · [51970587707](https://github.com/pirateal/MatrixFlow/actions/runs/51970587707) | 71 | 63 | 7 | 123.884 ms | 2.584 s | 6.49 M/s | 0.018566 s |
+| 3 · [51970686358](https://github.com/pirateal/MatrixFlow/actions/runs/51970686358) | 79 | 70 | 6 | 73.889 ms | 1.284 s | 13.07 M/s | 0.020538 s |
+| 4 · [51973087578](https://github.com/pirateal/MatrixFlow/actions/runs/51973087578) | 79 | 70 | 8 | 114.088 ms | 1.990 s | 8.43 M/s | 0.018533 s |
+| 5 · [51973251856](https://github.com/pirateal/MatrixFlow/actions/runs/51973251856) | 79 | 70 | 9 | 126.544 ms | 2.214 s | 7.58 M/s | 0.018032 s |
 
-A second run (51970587707) backed off from 17 to 11 after an early latency spike, then increased steadily as the relay stabilized, finishing at 71 credits. It observed a maximum 63 in-flight tasks and seven occupied worker slabs, with mean result RTT 123.884 ms, elapsed time 2.583582 s, 6.49 million verified FP4 nodes/s, and 6.497 MB/s combined two-way payload throughput.
+The first session rose from 16 to 37 credits, detected repeated RTT spikes and backed off to 8 before recovering to 14. The second session backed off early from 17 to 11, then climbed to 71. Sessions 3–5 steadily reached 79. The maximum outstanding count can temporarily exceed a newly reduced target because tasks already on the wire cannot be recalled.
 
-A third run (51970686358) experienced a steadier route and finished at 79 credits. It observed a maximum of 70 in-flight tasks and six occupied worker slabs, with mean result RTT 73.889 ms, elapsed time 1.283762 s, 13.07 million verified FP4 nodes/s, and 13.075 MB/s combined two-way payload throughput.
+The worker now also records total process CPU time. In the two instrumented sessions it used 0.080898 s and 0.109453 s of worker process CPU time, including its networking, protocol and compute work. The C-kernel timer is reported separately and sums the per-task native transform timings.
 
-| Measurement | Session 1 (51970363410) | Session 2 (51970587707) | Session 3 (51970686358) |
-|---|---:|---:|---:|
-| Tasks / FP4 nodes | 512 / 16.78 million | 512 / 16.78 million | 512 / 16.78 million |
-| Final target window | 14 | 71 | 79 |
-| Highest target reached | 37 | 71 | 79 |
-| Maximum in-flight tasks | 37 | 63 | 70 |
-| Maximum occupied worker slabs | 3 / 128 | 7 / 128 | 6 / 128 |
-| Mean task-result RTT | 158.021 ms | 123.884 ms | 73.889 ms |
-| Final smoothed result RTT | 135.939 ms | 124.567 ms | 74.524 ms |
-| Coordinator elapsed time | 4.642594 s | 2.583582 s | 1.283762 s |
-| Verified FP4 rate | 3.61 million nodes/s | 6.49 million nodes/s | 13.07 million nodes/s |
-| Bidirectional payload rate | 3.616 MB/s | 6.497 MB/s | 13.075 MB/s |
-| Controller adjustments | 58 | 62 | 63 |
+These are measurements on a temporary relay route, not universal speed guarantees or evidence of direct peer-to-peer TCP, zero-copy NIC transfers, RDMA or remote physical-memory access.
 
-All three sessions completed and verified all 512 results, and each coordinator run passed the 31-test suite. The first session shows the controller backing off to a small window when result-return latency became unstable. The second and third sessions show it recovering into the previously measured 64–128 operating band as the relay stabilized. The large throughput spread demonstrates the variability of this temporary TCP relay path; the peak figure is not a universal throughput guarantee. These tests do not establish direct peer-to-peer TCP, zero-copy NIC transfer, RDMA, or access to remote physical memory.
+## Independent plain TCP control experiment
 
-Runs: [adaptive session 1](https://github.com/pirateal/MatrixFlow/actions/runs/51970363410), [adaptive session 2](https://github.com/pirateal/MatrixFlow/actions/runs/51970587707), [adaptive session 3](https://github.com/pirateal/MatrixFlow/actions/runs/51970686358), [protocol test 1](https://github.com/pirateal/MatrixFlow/actions/runs/51970363497), [protocol test 2](https://github.com/pirateal/MatrixFlow/actions/runs/51970587735)
+The plain-TCP implementation is intentionally independent of MatrixFlow. The files plain_tcp_fp4_coordinator.py and plain_tcp_fp4_worker.py use only Python's standard library: ordinary TCP sockets, sendall(), exact-length socket reads, a small PTCP binary header, SHA-256 payload checks, and a fixed 64-task in-flight window. There are no MatrixFlow imports, no MatrixFlow frame magic, and no native C library loaded by either process.
+
+The data workload is the same as the adaptive sessions:
+- 512 tasks, each containing 32,768 FP4 nodes.
+- The same deterministic packed FP4 input pattern and the same transformation, (v*v + 3*v + worker_id + sequence) modulo 16.
+- The same 8,392,704-byte downlink and 8,392,704-byte uplink application payload.
+- Each returned result is checked against a separately generated expected result at the coordinator.
+
+Four independent two-runner sessions passed all four baseline unit tests and verified every returned task.
+
+### Plain TCP results
+
+| Session / run | Fixed window | Mean RTT | P50 RTT | P95 RTT | Elapsed | Verified FP4 rate | Worker process CPU |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 · [51972417607](https://github.com/pirateal/MatrixFlow/actions/runs/51972417607) | 64 | 239.100 ms | 195.841 ms | 548.981 ms | 4.270 s | 3.93 M/s | 1.355870 s |
+| 2 · [51972599400](https://github.com/pirateal/MatrixFlow/actions/runs/51972599400) | 64 | 130.043 ms | 87.408 ms | 379.630 ms | 2.212 s | 7.59 M/s | 0.759408 s |
+| 3 · [51972728665](https://github.com/pirateal/MatrixFlow/actions/runs/51972728665) | 64 | 212.417 ms | 133.952 ms | 493.875 ms | 3.840 s | 4.37 M/s | 0.817832 s |
+| 4 · [51972967551](https://github.com/pirateal/MatrixFlow/actions/runs/51972967551) | 64 | 292.141 ms | 256.412 ms | 511.012 ms | 3.238 s | 5.18 M/s | 1.317784 s |
+
+The worker's measured Python FP4 transformation time was 1.312362 s, 0.735971 s, 0.789999 s and 1.272677 s respectively. Coordinator-side Python result verification took 2.365568 s, 1.316835 s, 2.432682 s and 1.912125 s. These timings show that ordinary TCP is quite capable of carrying the work, but the Python implementation spends substantial CPU time generating, transforming and verifying packed FP4 data.
+
+The four baseline runs had a median verified rate of about **4.78 million FP4 nodes/s** and a median mean-RTT of about **225.8 ms**. Their end-to-end rates varied with the temporary relay conditions.
+
+### What the first comparison establishes
+
+The most useful near-matched pair is plain-TCP session 2 and adaptive MatrixFlow session 5:
+
+| Measurement | Plain TCP · run 51972599400 | MatrixFlow · run 51973251856 |
+|---|---:|---:|
+| Tasks / FP4 nodes | 512 / 16.78 million | 512 / 16.78 million |
+| Mean result RTT | 130.043 ms | 126.544 ms |
+| Coordinator elapsed time | 2.211564 s | 2.213839 s |
+| Verified FP4 rate | 7.586 M/s | 7.578 M/s |
+| Worker process CPU time | 0.759408 s | 0.109453 s |
+| Worker transform timing | 0.735971 s Python | 0.018032 s native C kernel |
+
+The end-to-end throughput in this pair is effectively identical, and the measured mean RTTs are close. However, the MatrixFlow worker used about **6.9 times less process CPU time** for the same task count. This is the clearest early indication of a MatrixFlow implementation advantage: it performs the packed FP4 workload with substantially less worker CPU consumption. The native C transform and the MatrixFlow worker's four-thread execution are important contributors; this is not evidence that MatrixFlow changes how TCP itself works.
+
+Across all sessions, the adaptive MatrixFlow median throughput was about 7.58 million nodes/s, while the plain TCP median was about 4.78 million nodes/s. That difference must not be presented as a controlled speedup: the MatrixFlow sessions had a lower median mean-RTT (123.9 ms versus 225.8 ms), and their relay conditions were not identical. Indeed, the close-RTT pair above delivered practically the same end-to-end throughput.
+
+### Engineering conclusion
+
+1. **Ordinary TCP is sufficient for communication.** It independently transferred and verified the full workload over two separate runners.
+2. **MatrixFlow's strongest demonstrated difference is CPU efficiency.** In a near-matched pair, end-to-end rates were equal while the MatrixFlow worker required about 6.9 times less process CPU time.
+3. **Network conditions dominate end-to-end variability.** These runs do not yet prove that MatrixFlow increases throughput over an ordinary TCP system under strictly controlled identical network conditions.
+4. **The next decisive experiment is a crossover A/B test.** Run plain TCP and MatrixFlow alternately on the same two runners and relay session, reverse the order on repeats, and record worker process CPU, coordinator process CPU, RTT distributions, throughput and exact result validation.
+
+The baseline code and its dedicated workflow remain independent of MatrixFlow's protocol and native transport:
+- [Plain TCP coordinator](https://github.com/pirateal/MatrixFlow/blob/matrixflow-two-runner-fabric-v2/experiments/distributed_tcp_fabric/plain_tcp_fp4_coordinator.py)
+- [Plain TCP worker](https://github.com/pirateal/MatrixFlow/blob/matrixflow-two-runner-fabric-v2/experiments/distributed_tcp_fabric/plain_tcp_fp4_worker.py)
+- [Baseline tests](https://github.com/pirateal/MatrixFlow/blob/matrixflow-two-runner-fabric-v2/experiments/distributed_tcp_fabric/test_plain_tcp_fp4.py)
+- [Baseline workflow](https://github.com/pirateal/MatrixFlow/blob/matrixflow-two-runner-fabric-v2/.github/workflows/plain-tcp-fp4-baseline.yml)
