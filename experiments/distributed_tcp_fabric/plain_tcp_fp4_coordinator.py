@@ -265,3 +265,5 @@ if __name__ == "__main__":
     raise SystemExit(main())
 
 # This baseline is intentionally independent of MatrixFlow protocol and native helpers.
+
+# Repeat 3: obtain another relay sample with the same 512-task fixed-window workload.
