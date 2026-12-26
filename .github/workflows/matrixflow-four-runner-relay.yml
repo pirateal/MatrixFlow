@@ -38,10 +38,11 @@ jobs:
           set -euo pipefail
           python3 scripts/runner_fabric/tcp_relay.py --port 8765 > /tmp/mf-relay.log 2>&1 &
           echo $! > /tmp/mf-relay.pid
-          for i in $(seq 1 20); do
-            curl -fsS http://127.0.0.1:8765/recv/1 >/dev/null || test "$?" = 22
-            break
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/health >/dev/null; then break; fi
+            sleep 1
           done
+          curl -fsS http://127.0.0.1:8765/health >/dev/null
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
           chmod +x /tmp/cloudflared
           /tmp/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8765 > /tmp/cf.log 2>&1 &
