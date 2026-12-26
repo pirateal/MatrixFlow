@@ -170,6 +170,17 @@ jobs:
             -f body="$marker" >/dev/null
           echo "MFC_DURABLE_QUEUE_ENDPOINT_PUBLISHED=PASS"
 
+      - name: Obtain coordinator OIDC identity
+        run: |
+          set -euo pipefail
+          oidc=$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-control" | jq -r .value)
+          test -n "$oidc" && test "$oidc" != "null"
+          echo "::add-mask::$oidc"
+          echo "MFC_TOKEN=$oidc" >> "$GITHUB_ENV"
+          echo "MFC_COORDINATOR_OIDC=PASS"
+
       - name: Wait for all eight authenticated workers and release first-wave tasks
         env:
           MFC_URL: ${{ steps.tunnel.outputs.url }}
@@ -177,31 +188,22 @@ jobs:
           set -euo pipefail
           READY=0
           for attempt in $(seq 1 120); do
-            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
-            READY=0
-            for index in $(seq 0 7); do
-              marker="MFC_${GITHUB_RUN_ID}_WORKER_READY=worker-$index"
-              if printf '%s' "$comments" | jq -e --arg marker "$marker" \
-                'any(.[]; (.body | contains($marker)))' >/dev/null; then
-                READY=$((READY + 1))
-              fi
-            done
+            gate=$(curl --ipv4 --fail --silent --show-error --max-time 8 \
+              -H "Authorization: Bearer $MFC_TOKEN" \
+              "$MFC_URL/v1/compute/gates/workers-ready" || true)
+            READY=$(printf '%s' "$gate" | jq '[.acknowledgements[]? | select(.value == "ready")] | length' 2>/dev/null || echo 0)
             [ "$READY" -eq 8 ] && break
-            sleep 2
+            sleep 5
           done
           test "$READY" -eq 8
-          echo "MFC_EIGHT_AUTHENTICATED_WORKERS_READY=PASS"
+          echo "MFC_EIGHT_AUTHENTICATED_WORKERS_READY=PASS count=$READY"
 
-          oidc=$(curl --fail --silent --show-error \
-            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-control" | jq -r .value)
-          test -n "$oidc" && test "$oidc" != "null"
-          echo "::add-mask::$oidc"
           cd experiments/network_controller
-          MFC_TOKEN="$oidc" python -u compute_queue_demo.py phase1 --url "$MFC_URL"
-          marker="MFC_${GITHUB_RUN_ID}_PHASE1_RELEASE"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
-            -f body="$marker" >/dev/null
+          python -u compute_queue_demo.py phase1 --url "$MFC_URL"
+          curl --ipv4 --fail --silent --show-error --max-time 10 \
+            -X POST -H "Authorization: Bearer $MFC_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{"state":"released"}' "$MFC_URL/v1/compute/gates/phase1" >/dev/null
           echo "MFC_PHASE1_RELEASED=PASS"
 
       - name: Verify one task from every worker and release shared CPU queue
@@ -210,33 +212,24 @@ jobs:
         run: |
           set -euo pipefail
           COMPLETE=0
-          for attempt in $(seq 1 150); do
-            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
-            COMPLETE=0
-            for index in $(seq 0 7); do
-              marker="MFC_${GITHUB_RUN_ID}_PHASE1_DONE=worker-$index"
-              if printf '%s' "$comments" | jq -e --arg marker "$marker" \
-                'any(.[]; (.body | contains($marker)))' >/dev/null; then
-                COMPLETE=$((COMPLETE + 1))
-              fi
-            done
+          for attempt in $(seq 1 120); do
+            gate=$(curl --ipv4 --fail --silent --show-error --max-time 8 \
+              -H "Authorization: Bearer $MFC_TOKEN" \
+              "$MFC_URL/v1/compute/gates/phase1-done" || true)
+            COMPLETE=$(printf '%s' "$gate" | jq '[.acknowledgements[]? | select(.value == "done")] | length' 2>/dev/null || echo 0)
             [ "$COMPLETE" -eq 8 ] && break
-            sleep 2
+            sleep 5
           done
           test "$COMPLETE" -eq 8
-          echo "MFC_PHASE1_ALL_EIGHT_WORKERS_ACKNOWLEDGED=PASS"
+          echo "MFC_PHASE1_ALL_EIGHT_WORKERS_ACKNOWLEDGED=PASS count=$COMPLETE"
 
-          oidc=$(curl --fail --silent --show-error \
-            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-control" | jq -r .value)
-          test -n "$oidc" && test "$oidc" != "null"
-          echo "::add-mask::$oidc"
           cd experiments/network_controller
-          MFC_TOKEN="$oidc" python -u compute_queue_demo.py verify1 --url "$MFC_URL"
-          MFC_TOKEN="$oidc" python -u compute_queue_demo.py phase2 --url "$MFC_URL"
-          marker="MFC_${GITHUB_RUN_ID}_PHASE2_RELEASE"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
-            -f body="$marker" >/dev/null
+          python -u compute_queue_demo.py verify1 --url "$MFC_URL"
+          python -u compute_queue_demo.py phase2 --url "$MFC_URL"
+          curl --ipv4 --fail --silent --show-error --max-time 10 \
+            -X POST -H "Authorization: Bearer $MFC_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{"state":"released"}' "$MFC_URL/v1/compute/gates/phase2" >/dev/null
           echo "MFC_PHASE2_SHARED_QUEUE_RELEASED=PASS"
 
       - name: Verify all 64 distributed results and wait for worker shutdown
@@ -245,29 +238,23 @@ jobs:
         run: |
           set -euo pipefail
           DONE=0
-          for attempt in $(seq 1 180); do
-            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
-            DONE=0
-            for index in $(seq 0 7); do
-              marker="MFC_${GITHUB_RUN_ID}_WORKER_DONE=worker-$index"
-              if printf '%s' "$comments" | jq -e --arg marker "$marker" \
-                'any(.[]; (.body | contains($marker)))' >/dev/null; then
-                DONE=$((DONE + 1))
-              fi
-            done
+          for attempt in $(seq 1 120); do
+            gate=$(curl --ipv4 --fail --silent --show-error --max-time 8 \
+              -H "Authorization: Bearer $MFC_TOKEN" \
+              "$MFC_URL/v1/compute/gates/workers-done" || true)
+            DONE=$(printf '%s' "$gate" | jq '[.acknowledgements[]? | select(.value == "done")] | length' 2>/dev/null || echo 0)
             [ "$DONE" -eq 8 ] && break
-            sleep 2
+            sleep 5
           done
           test "$DONE" -eq 8
-          echo "MFC_EIGHT_WORKERS_DRAINED=PASS"
+          echo "MFC_EIGHT_WORKERS_DRAINED=PASS count=$DONE"
 
-          oidc=$(curl --fail --silent --show-error \
-            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-control" | jq -r .value)
-          test -n "$oidc" && test "$oidc" != "null"
-          echo "::add-mask::$oidc"
           cd experiments/network_controller
-          MFC_TOKEN="$oidc" python -u compute_queue_demo.py verifyall --url "$MFC_URL" --timeout 360
+          python -u compute_queue_demo.py verifyall --url "$MFC_URL" --timeout 360
+          curl --ipv4 --fail --silent --show-error --max-time 10 \
+            -X POST -H "Authorization: Bearer $MFC_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{"state":"done"}' "$MFC_URL/v1/compute/gates/workers-done" >/dev/null
           marker="MFC_${GITHUB_RUN_ID}_DURABLE_EIGHT_CPU_QUEUE=PASS"
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
             -f body="$marker" >/dev/null
