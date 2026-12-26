@@ -88,6 +88,17 @@ def main() -> int:
 
     manager = model.transformer.h.sequence_manager
     print("ROUTE_MANAGER_CREATED=PASS", flush=True)
+
+    # Petals RemoteSequenceManager.update(wait=True) only signals its
+    # background update thread; it does not start that thread. Normally
+    # make_sequence() starts it first, but this diagnostic client inspects
+    # raw route state instead. Start the same thread explicitly before
+    # requesting the first synchronous refresh, otherwise ready.wait()
+    # blocks forever and the client never discovers any model blocks.
+    if not manager._thread.is_alive():
+        manager._thread.start()
+    print("ROUTE_MANAGER_THREAD_STARTED=PASS", flush=True)
+
     deadline = time.monotonic() + ROUTE_TIMEOUT
     last_snapshot = None
     while time.monotonic() < deadline:
