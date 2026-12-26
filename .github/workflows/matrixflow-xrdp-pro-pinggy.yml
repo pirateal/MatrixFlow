@@ -1,0 +1,330 @@
+name: MatrixFlow XFCE Pro desktop - Chrome + RDP audio + Pinggy
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/xrdp-pro-trigger.txt'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-xrdp-pro-pinggy
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Install XFCE Pro, Chrome, PipeWire RDP audio and tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xfce4 xfce4-terminal xfce4-goodies dbus-daemon dbus-x11 \
+            xrdp xorgxrdp xvfb xauth x11-xserver-utils \
+            pipewire pipewire-audio pipewire-pulse wireplumber \
+            pipewire-module-xrdp pulseaudio-utils alsa-utils pavucontrol \
+            fonts-liberation fonts-noto-core fonts-noto-color-emoji \
+            openssh-client sshpass curl jq openssl netcat-openbsd
+
+          # Install Google's official 64-bit Debian package rather than the
+          # Ubuntu Snap wrapper, which is less reliable in minimal RDP sessions.
+          curl -fL --retry 3 \
+            https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
+            -o /tmp/google-chrome-stable.deb
+          sudo apt-get install -y /tmp/google-chrome-stable.deb
+
+      - name: Configure XFCE, Chrome, PipeWire audio and short temporary login
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          sudo useradd --create-home --shell /bin/bash alex
+          TEMP_PASSWORD="$(openssl rand -hex 4)"
+          echo "::add-mask::$TEMP_PASSWORD"
+          printf 'alex:%s\n' "$TEMP_PASSWORD" | sudo chpasswd
+          sudo usermod -aG ssl-cert alex
+
+          ALEX_UID="$(id -u alex)"
+          sudo install -d -o alex -g alex -m 700 "/run/user/$ALEX_UID"
+          sudo install -d -o alex -g alex -m 700 \
+            /home/alex/.cache /home/alex/.config /home/alex/.local/share \
+            /home/alex/Desktop
+
+          # This session wrapper gives PipeWire a runtime directory belonging
+          # to alex, creates its audio daemons, loads xrdp's audio bridge, and
+          # starts a normal XFCE X11 session under a private D-Bus session.
+          sudo tee /usr/local/bin/matrixflow-desktop-session >/dev/null <<'SESSION'
+          #!/bin/bash
+          set -euo pipefail
+          UID_NOW="$(id -u)"
+          export HOME=/home/alex
+          export XDG_RUNTIME_DIR="/run/user/$UID_NOW"
+          export XDG_CONFIG_HOME="$HOME/.config"
+          export XDG_CACHE_HOME="$HOME/.cache"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          export XDG_SESSION_TYPE=x11
+          export XDG_CURRENT_DESKTOP=XFCE
+          export XDG_SESSION_DESKTOP=xfce
+          export DESKTOP_SESSION=xfce
+          unset DBUS_SESSION_BUS_ADDRESS DBUS_SESSION_BUS_PID
+
+          mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
+          chmod 700 "$XDG_RUNTIME_DIR"
+
+          # Start the PipeWire stack in this RDP login. XDG_RUNTIME_DIR is
+          # deliberately per-user, not inherited from the GitHub runner.
+          pipewire >/tmp/matrixflow-pipewire.log 2>&1 &
+          PIPEWIRE_PID=$!
+          for n in $(seq 1 10); do
+            if pw-cli info 0 >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          if ! pw-cli info 0 >/dev/null 2>&1; then
+            cat /tmp/matrixflow-pipewire.log || true
+            echo "PipeWire did not start" >&2
+            exit 1
+          fi
+
+          wireplumber >/tmp/matrixflow-wireplumber.log 2>&1 &
+          WIREPLUMBER_PID=$!
+          pipewire-pulse >/tmp/matrixflow-pipewire-pulse.log 2>&1 &
+          PIPEWIRE_PULSE_PID=$!
+          for n in $(seq 1 10); do
+            if pactl info >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+
+          # The package's own desktop helper loads xrdp-sink/xrdp-source when
+          # this is an actual XRDP login (the server supplies these variables).
+          if [ -x /usr/libexec/pipewire-module-xrdp/load_pw_modules.sh ] &&
+             [ -n "${XRDP_SESSION:-}" ] && [ -n "${XRDP_SOCKET_PATH:-}" ]; then
+            /usr/libexec/pipewire-module-xrdp/load_pw_modules.sh || true
+          fi
+
+          exec startxfce4
+          SESSION
+          sudo chown root:root /usr/local/bin/matrixflow-desktop-session
+          sudo chmod 755 /usr/local/bin/matrixflow-desktop-session
+
+          sudo tee /home/alex/.xsession >/dev/null <<'XSESSION'
+          #!/bin/sh
+          exec dbus-run-session -- /usr/local/bin/matrixflow-desktop-session
+          XSESSION
+          sudo chown alex:alex /home/alex/.xsession
+          sudo chmod 755 /home/alex/.xsession
+
+          # Add clear desktop launchers for Chrome and the audio mixer.
+          sudo tee "/home/alex/Desktop/Google Chrome.desktop" >/dev/null <<'CHROME'
+          [Desktop Entry]
+          Version=1.0
+          Type=Application
+          Name=Google Chrome
+          Comment=Web browser
+          Exec=/usr/bin/google-chrome-stable --no-first-run %U
+          Icon=google-chrome
+          Terminal=false
+          Categories=Network;WebBrowser;
+          CHROME
+          sudo tee "/home/alex/Desktop/Audio Settings.desktop" >/dev/null <<'AUDIO'
+          [Desktop Entry]
+          Version=1.0
+          Type=Application
+          Name=Audio Settings
+          Comment=Remote audio output and volume controls
+          Exec=/usr/bin/pavucontrol
+          Icon=multimedia-volume-control
+          Terminal=false
+          Categories=AudioVideo;Audio;
+          AUDIO
+          sudo chown alex:alex /home/alex/Desktop/*.desktop
+          sudo chmod 755 /home/alex/Desktop/*.desktop
+
+          command -v google-chrome-stable
+          command -v pipewire
+          command -v wireplumber
+          command -v dbus-run-session
+          test -x /usr/libexec/pipewire-module-xrdp/load_pw_modules.sh
+          test -f /usr/lib/x86_64-linux-gnu/pipewire-0.3/libpipewire-module-xrdp.so || \
+            find /usr/lib -name 'libpipewire-module-xrdp.so' -print -quit | grep -q .
+
+          # Browser functional test as alex. It renders a page and returns DOM
+          # output instead of merely checking that the package is installed.
+          sudo -u alex -H env HOME=/home/alex \
+            XDG_CONFIG_HOME=/home/alex/.config \
+            XDG_CACHE_HOME=/home/alex/.cache \
+            XDG_DATA_HOME=/home/alex/.local/share \
+            google-chrome-stable --headless=new --no-sandbox --disable-gpu \
+              --disable-dev-shm-usage --no-first-run \
+              --user-data-dir=/tmp/matrixflow-chrome-smoke \
+              --dump-dom 'data:text/html,<html><body>MatrixFlowChromeOK</body></html>' \
+              >/tmp/matrixflow-chrome-smoke.html 2>/tmp/matrixflow-chrome-smoke.log
+          grep -q 'MatrixFlowChromeOK' /tmp/matrixflow-chrome-smoke.html
+
+          # Run the actual desktop wrapper on a private virtual X display and
+          # require all three XFCE components plus a functioning PipeWire server.
+          set +e
+          xvfb-run -a -s '-ac -screen 0 1440x900x24' bash -c '
+            set -eu
+            ALEX_UID="$(id -u alex)"
+            sudo -u alex -H env DISPLAY="$DISPLAY" HOME=/home/alex USER=alex LOGNAME=alex \
+              XDG_RUNTIME_DIR="/run/user/$ALEX_UID" \
+              XDG_CONFIG_HOME=/home/alex/.config \
+              XDG_CACHE_HOME=/home/alex/.cache \
+              XDG_DATA_HOME=/home/alex/.local/share \
+              XDG_SESSION_TYPE=x11 /home/alex/.xsession >/tmp/matrixflow-desktop-smoke.log 2>&1 &
+            SESSION_PID=$!
+            cleanup() {
+              sudo pkill -TERM -u alex -x xfce4-session 2>/dev/null || true
+              sudo pkill -TERM -u alex -x xfwm4 2>/dev/null || true
+              sudo pkill -TERM -u alex -x xfce4-panel 2>/dev/null || true
+              sudo pkill -TERM -u alex -x xfdesktop 2>/dev/null || true
+              sudo pkill -TERM -u alex -x wireplumber 2>/dev/null || true
+              sudo pkill -TERM -u alex -x pipewire-pulse 2>/dev/null || true
+              sudo pkill -TERM -u alex -x pipewire 2>/dev/null || true
+              kill "$SESSION_PID" 2>/dev/null || true
+            }
+            trap cleanup EXIT
+            for i in $(seq 1 20); do
+              if pgrep -u alex -x xfce4-session >/dev/null &&
+                 pgrep -u alex -x xfwm4 >/dev/null &&
+                 pgrep -u alex -x xfce4-panel >/dev/null &&
+                 sudo -u alex env XDG_RUNTIME_DIR="/run/user/$ALEX_UID" pw-cli info 0 >/dev/null 2>&1 &&
+                 sudo -u alex env XDG_RUNTIME_DIR="/run/user/$ALEX_UID" pactl info >/dev/null 2>&1; then
+                echo "XFCE desktop and PipeWire audio services are running."
+                exit 0
+              fi
+              if ! kill -0 "$SESSION_PID" 2>/dev/null; then
+                cat /tmp/matrixflow-desktop-smoke.log || true
+                exit 1
+              fi
+              sleep 1
+            done
+            cat /tmp/matrixflow-desktop-smoke.log || true
+            echo "XFCE or PipeWire smoke test failed."
+            exit 1
+          '
+          DESKTOP_SMOKE_STATUS=$?
+          set -e
+          if [ "$DESKTOP_SMOKE_STATUS" -ne 0 ]; then
+            echo "::error::XFCE/PipeWire desktop smoke test failed."
+            exit 1
+          fi
+
+          # Report package versions and audio-module availability without
+          # claiming the Windows audio path is proven before a client login.
+          CHROME_VERSION="$(google-chrome-stable --version)"
+          PIPEWIRE_VERSION="$(pipewire --version | tail -n1)"
+          {
+            echo "## MatrixFlow XFCE Pro desktop"
+            echo
+            echo "- Browser: $CHROME_VERSION"
+            echo "- Audio engine: PipeWire ($PIPEWIRE_VERSION)"
+            echo "- xrdp PipeWire bridge: installed"
+            echo "- XFCE + PipeWire smoke test: passed"
+            echo "- Chrome page-render smoke test: passed"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          sudo systemctl enable xrdp
+          sudo systemctl restart xrdp
+          sleep 3
+          if ! sudo ss -lntp | grep -q ':3389'; then
+            sudo systemctl status xrdp --no-pager || true
+            sudo journalctl -u xrdp --no-pager -n 80 || true
+            echo "::error::xrdp did not open TCP port 3389."
+            exit 1
+          fi
+          nc -z 127.0.0.1 3389
+
+          (tail -f /dev/null | sshpass -p '' ssh -tt -p 443 \
+            -o StrictHostKeyChecking=accept-new \
+            -o UserKnownHostsFile=/tmp/pinggy_known_hosts \
+            -o ServerAliveInterval=25 \
+            -o ServerAliveCountMax=3 \
+            -o ExitOnForwardFailure=yes \
+            -R 0:127.0.0.1:3389 \
+            tcp@free.pinggy.io) >/tmp/pinggy.log 2>&1 &
+          PINGGY_PID=$!
+
+          ENDPOINT=""
+          for i in $(seq 1 45); do
+            ENDPOINT="$(grep -Eo 'tcp://[A-Za-z0-9.-]+:[0-9]+' /tmp/pinggy.log | tail -n1 | sed 's#^tcp://##' || true)"
+            if [ -n "$ENDPOINT" ]; then break; fi
+            if ! kill -0 "$PINGGY_PID" 2>/dev/null; then
+              cat /tmp/pinggy.log
+              echo "::error::Pinggy TCP relay exited before assigning an endpoint."
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ -z "$ENDPOINT" ]; then
+            cat /tmp/pinggy.log
+            echo "::error::No public Pinggy TCP endpoint was assigned."
+            exit 1
+          fi
+
+          HOST="${ENDPOINT%:*}"
+          PORT="${ENDPOINT##*:}"
+          RELAY_IP="$(getent ahostsv4 "$HOST" | awk 'NR==1 {print $1}' || true)"
+
+          # Confirm that the public host:port accepts a TCP connection.
+          PUBLIC_TCP_OK=0
+          for i in $(seq 1 10); do
+            if nc -z -w 5 "$HOST" "$PORT"; then PUBLIC_TCP_OK=1; break; fi
+            sleep 2
+          done
+          if [ "$PUBLIC_TCP_OK" -ne 1 ]; then
+            cat /tmp/pinggy.log
+            echo "::error::Pinggy endpoint did not pass public TCP reachability."
+            exit 1
+          fi
+
+          {
+            echo "## Connect using Windows Remote Desktop"
+            echo
+            printf '**Host:** %s\n' "$HOST"
+            printf '**Port:** %s\n' "$PORT"
+            if [ -n "$RELAY_IP" ]; then printf '**Relay IPv4:** %s\n' "$RELAY_IP"; fi
+            echo
+            echo '**Username:** alex'
+            echo
+            echo "Open mstsc and connect to HOST:PORT."
+            echo "In Local Resources > Remote audio Settings, choose Play on this computer."
+            echo
+            echo "Temporary public tunnel; do not use for sensitive information."
+            echo "The one-time password is in the one-day connection artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          printf 'host=%s\nport=%s\nip=%s\nusername=alex\npassword=%s\n' \
+            "$HOST" "$PORT" "$RELAY_IP" "$TEMP_PASSWORD" > /tmp/xrdp-connection.txt
+          chmod 600 /tmp/xrdp-connection.txt
+          unset TEMP_PASSWORD
+          echo "XRDP_HOST=$HOST" >> "$GITHUB_ENV"
+          echo "XRDP_PORT=$PORT" >> "$GITHUB_ENV"
+          echo "Chrome, XFCE, PipeWire smoke tests and public TCP check passed."
+
+      - name: Publish one-day connection details
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-xrdp-pro-connection
+          path: /tmp/xrdp-connection.txt
+          retention-days: 1
+
+      - name: Keep desktop and tunnel alive
+        run: |
+          set -euo pipefail
+          echo "MatrixFlow XFCE Pro at $XRDP_HOST:$XRDP_PORT"
+          sleep 2400
+
+      - name: Stop desktop and Pinggy relay
+        if: always()
+        run: |
+          sudo systemctl stop xrdp || true
+          pkill -f 'tcp@free.pinggy.io' || true
+          pkill -f 'tail -f /dev/null' || true
