@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -31,6 +32,7 @@ if str(HERE) not in sys.path:
 from mf_tcp_protocol import (  # noqa: E402
     ACK, DONE, HEARTBEAT, HELLO, RESULT, TASK, TASK_REQUEST,
     MEMORY_ACK, MEMORY_GET, MEMORY_MISS, MEMORY_PUT, MEMORY_VALUE,
+    SERVICE_DISCOVER, SERVICE_LIST, SERVICE_MISS,
     Frame, generate_fp4_pattern_into, recv_frame, send_frame,
     transform_fp4_packed_into,
 )
@@ -180,6 +182,7 @@ class ODCServer:
         self.pending = deque(ids)
         self.workers: dict[int, WorkerState] = {}
         self.worker_history: dict[int, JSON] = {}
+        self.services: dict[str, dict[int, JSON]] = {}
         self.minimum_workers_ready = False
         self.initial_wave_pending: set[int] = set()
         self.lock = threading.RLock()
@@ -235,8 +238,32 @@ class ODCServer:
             worker_id = int(metadata["worker_id"])
             if not 1 <= worker_id <= 65535 or hello.peer_id != worker_id:
                 raise ValueError("worker ID must match the frame peer ID")
-            if "compute" not in metadata.get("roles", []):
-                raise ValueError("worker did not advertise the compute role")
+            roles = metadata.get("roles", [])
+            if not isinstance(roles, list) or not any(role in ("compute", "client") for role in roles):
+                raise ValueError("peer must advertise the compute or client role")
+            raw_services = metadata.get("services", [])
+            if not isinstance(raw_services, list):
+                raise ValueError("HELLO services must be a list")
+            normalized_services: list[JSON] = []
+            for raw_service in raw_services:
+                if isinstance(raw_service, str):
+                    raw_service = {"name": raw_service}
+                if not isinstance(raw_service, dict):
+                    raise ValueError("service entry must be an object or a service name")
+                service_name = str(raw_service.get("name", ""))
+                if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", service_name):
+                    raise ValueError("service name must contain 1..64 safe identifier characters")
+                capabilities = raw_service.get("capabilities", [])
+                if not isinstance(capabilities, list) or any(
+                    not isinstance(value, str) or not value or len(value) > 64
+                    for value in capabilities
+                ):
+                    raise ValueError("service capabilities must be short non-empty strings")
+                normalized_services.append({
+                    "name": service_name,
+                    "version": str(raw_service.get("version", "1"))[:32],
+                    "capabilities": sorted(set(capabilities)),
+                })
 
             with self.lock:
                 if worker_id in self.workers:
@@ -248,13 +275,26 @@ class ODCServer:
                     "hostname": str(metadata.get("hostname", "")),
                     "cpu_count": int(metadata.get("cpu_count", 0) or 0),
                     "host_cpu_count": int(metadata.get("host_cpu_count", metadata.get("cpu_count", 0)) or 0),
+                    "roles": list(roles),
+                    "services": [item["name"] for item in normalized_services],
                     "tasks_completed": 0,
                 }
-                if not self.minimum_workers_ready and len(self.workers) >= self.required_workers:
+                for service in normalized_services:
+                    self.services.setdefault(service["name"], {})[worker_id] = {
+                        "worker_id": worker_id,
+                        "node_id": str(metadata.get("node_id", metadata.get("hostname", worker_id))),
+                        "hostname": str(metadata.get("hostname", "")),
+                        "version": service["version"],
+                        "capabilities": list(service["capabilities"]),
+                    }
+                compute_ids = {
+                    peer_id for peer_id, peer in self.workers.items()
+                    if "compute" in peer.metadata.get("roles", [])
+                }
+                if not self.minimum_workers_ready and len(compute_ids) >= self.required_workers:
                     self.minimum_workers_ready = True
-                    # Give each node already present one first-wave task before
-                    # any fast local worker can drain the queue by itself.
-                    self.initial_wave_pending = set(self.workers)
+                    # Give each compute slot already present one first-wave task.
+                    self.initial_wave_pending = set(compute_ids)
                 print(
                     "ODC_WORKER_JOIN",
                     worker_id,
@@ -270,7 +310,26 @@ class ODCServer:
                 if frame.peer_id != worker_id:
                     raise ValueError("frame peer ID changed within a worker session")
 
-                if frame.frame_type == MEMORY_GET:
+                if frame.frame_type == SERVICE_DISCOVER:
+                    request = parse_json(frame.payload)
+                    service_name = str(request.get("service", ""))
+                    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", service_name):
+                        raise ValueError("invalid service discovery name")
+                    with self.lock:
+                        providers = [
+                            dict(provider)
+                            for _, provider in sorted(self.services.get(service_name, {}).items())
+                        ]
+                    response_type = SERVICE_LIST if providers else SERVICE_MISS
+                    self._send_worker_frame(
+                        worker_id, conn,
+                        Frame(response_type, worker_id, frame.sequence, json_bytes({
+                            "service": service_name,
+                            "providers": providers,
+                        })),
+                    )
+
+                elif frame.frame_type == MEMORY_GET:
                     if len(frame.payload) != 32:
                         raise ValueError("MEMORY_GET must contain a 32-byte SHA-256 address")
                     digest = frame.payload.hex()
@@ -443,6 +502,8 @@ class ODCServer:
             if worker is None:
                 raise ValueError("unregistered worker requested work")
             worker.last_seen = time.monotonic()
+            if "compute" not in worker.metadata.get("roles", []):
+                raise PermissionError("client-only peers cannot request compute tasks")
             if worker.busy_task is not None:
                 raise ValueError("worker requested another task while holding a lease")
             if not self.minimum_workers_ready:
@@ -505,6 +566,10 @@ class ODCServer:
             if worker is not None and worker.conn is conn:
                 self.workers.pop(worker_id, None)
                 self.initial_wave_pending.discard(worker_id)
+                for service_name in list(self.services):
+                    self.services[service_name].pop(worker_id, None)
+                    if not self.services[service_name]:
+                        self.services.pop(service_name, None)
                 task_id = worker.busy_task
                 if task_id is not None:
                     record = self.tasks[task_id]
@@ -547,6 +612,14 @@ class ODCServer:
             attempts = sum(item.attempts for item in self.tasks.values())
             return {
                 "workers_connected": len(self.workers),
+                "compute_workers_connected": sum(
+                    1 for worker in self.workers.values()
+                    if "compute" in worker.metadata.get("roles", [])
+                ),
+                "services": {
+                    name: [dict(provider) for _, provider in sorted(providers.items())]
+                    for name, providers in sorted(self.services.items())
+                },
                 "tasks": len(self.tasks),
                 "queued": counts["queued"],
                 "running": counts["running"],
@@ -563,6 +636,8 @@ class ODCServer:
     def _node_totals(self) -> list[JSON]:
         totals: dict[str, JSON] = {}
         for value in self.worker_history.values():
+            if "compute" not in value.get("roles", []):
+                continue
             node_id = str(value["node_id"])
             entry = totals.setdefault(node_id, {
                 "node_id": node_id,
@@ -607,6 +682,7 @@ def run_worker(
     auth_token: str | None = None,
     node_id: str | None = None,
     worker_cache_capacity_bytes: int = 64 * 1024 * 1024,
+    services: list[str] | None = None,
 ) -> JSON:
     """Connect outbound, advertise local resources, execute leases and report results."""
     if not 1 <= worker_id <= 65535:
@@ -636,6 +712,10 @@ def run_worker(
         "memory_bytes": memory_bytes(),
         "memory_scope": "host",
         "roles": ["compute"],
+        "services": [
+            {"name": name, "version": "1", "capabilities": []}
+            for name in (services or [])
+        ],
         "capabilities": ["sha256_batch", "fp4_transform", "logical-memory"],
         "transport": "matrixflow-framed-tcp",
         "auth_token": auth_token or "",
@@ -773,6 +853,49 @@ def run_worker(
     return stats
 
 
+def discover_service(
+    host: str,
+    port: int,
+    client_id: int,
+    service_name: str,
+    auth_token: str,
+) -> JSON:
+    """Open a client session and discover providers for one logical service."""
+    if not 1 <= client_id <= 65535:
+        raise ValueError("client ID must be in the range 1..65535")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", service_name):
+        raise ValueError("invalid service name")
+    conn = socket.create_connection((host, port), timeout=15)
+    try:
+        metadata = {
+            "worker_id": client_id,
+            "node_id": "service-discovery-client",
+            "hostname": socket.gethostname(),
+            "roles": ["client"],
+            "services": [],
+            "capabilities": [],
+            "auth_token": auth_token,
+        }
+        send_frame(conn, Frame(HELLO, client_id, 0, json_bytes(metadata)))
+        send_frame(conn, Frame(
+            SERVICE_DISCOVER, client_id, 1,
+            json_bytes({"service": service_name}),
+        ))
+        response = recv_frame(conn)
+        if response.peer_id != client_id or response.sequence != 1:
+            raise ValueError("service discovery response identity mismatch")
+        if response.frame_type not in (SERVICE_LIST, SERVICE_MISS):
+            raise ValueError("unexpected service discovery response")
+        result = parse_json(response.payload)
+        return {
+            "service": service_name,
+            "available": response.frame_type == SERVICE_LIST,
+            "providers": result.get("providers", []),
+        }
+    finally:
+        conn.close()
+
+
 def worker_pool_main(args: argparse.Namespace) -> int:
     """Launch several independent ODC worker sessions to use a node's CPU cores."""
     if args.count < 1 or args.worker_id_base < 1 or args.worker_id_base + args.count - 1 > 65535:
@@ -795,6 +918,8 @@ def worker_pool_main(args: argparse.Namespace) -> int:
             "--auth-token", args.auth_token,
         ]
         child = subprocess.Popen(command, cwd=str(HERE.parents[1]), env=environment)
+        for service_name in getattr(args, "services", []):
+            command.extend(["--service", service_name])
         children.append((worker_id, child))
         print("ODC_WORKER_POOL_SLOT_START", worker_id, flush=True)
 
@@ -887,6 +1012,12 @@ def build_parser() -> argparse.ArgumentParser:
     coordinator.add_argument("--lease-seconds", type=float, default=20.0)
     coordinator.add_argument("--timeout", type=float, default=600.0)
     coordinator.add_argument("--auth-token", default=os.environ.get("ODC_AUTH_TOKEN"))
+    discover = sub.add_parser("discover")
+    discover.add_argument("--host", required=True)
+    discover.add_argument("--port", type=int, required=True)
+    discover.add_argument("--client-id", type=int, required=True)
+    discover.add_argument("--service-name", required=True)
+    discover.add_argument("--auth-token", default=os.environ.get("ODC_AUTH_TOKEN"))
     worker = sub.add_parser("worker")
     worker.add_argument("--host", required=True)
     worker.add_argument("--port", type=int, required=True)
@@ -894,6 +1025,7 @@ def build_parser() -> argparse.ArgumentParser:
     worker.add_argument("--node-id", default=os.environ.get("ODC_NODE_ID"))
     worker.add_argument("--heartbeat-interval", type=float, default=1.0)
     worker.add_argument("--cache-capacity-mb", type=int, default=64)
+    worker.add_argument("--service", action="append", default=[])
     worker.add_argument("--auth-token", default=os.environ.get("ODC_AUTH_TOKEN"))
     pool = sub.add_parser("worker-pool")
     pool.add_argument("--host", required=True)
@@ -903,6 +1035,7 @@ def build_parser() -> argparse.ArgumentParser:
     pool.add_argument("--count", type=int, default=4)
     pool.add_argument("--heartbeat-interval", type=float, default=1.0)
     pool.add_argument("--cache-capacity-mb", type=int, default=64)
+    pool.add_argument("--service", action="append", default=[])
     pool.add_argument("--auth-token", default=os.environ.get("ODC_AUTH_TOKEN"))
     return parser
 
@@ -914,11 +1047,18 @@ def main() -> int:
         return 2
     if args.mode == "coordinator":
         return coordinator_main(args)
+    if args.mode == "discover":
+        result = discover_service(
+            args.host, args.port, args.client_id, args.service_name, args.auth_token
+        )
+        print("ODC_SERVICE_DISCOVERY", json.dumps(result, sort_keys=True), flush=True)
+        return 0 if result["available"] else 1
     if args.mode == "worker-pool":
         return worker_pool_main(args)
     stats = run_worker(
         args.host, args.port, args.worker_id, args.heartbeat_interval,
         args.auth_token, args.node_id, args.cache_capacity_mb * 1024 * 1024,
+        args.service,
     )
     print("ODC_WORKER_SUMMARY", json.dumps(stats, sort_keys=True), flush=True)
     return 0
