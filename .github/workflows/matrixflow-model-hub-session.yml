@@ -134,6 +134,7 @@ jobs:
             exit 1
           fi
           echo "MF_PUBLIC_URL=$URL" >> "$GITHUB_ENV"
+          export MF_PUBLIC_URL="$URL"
           python3 - <<'PY'
           import json, os
           with open("/tmp/mf-model-hub/session.json","w",encoding="utf-8") as f:
