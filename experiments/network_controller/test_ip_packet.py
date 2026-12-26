@@ -3,10 +3,45 @@
 import ipaddress
 import unittest
 
-from ip_packet import Packet, PacketError, OverlayRouter, decode_packet, encode_packet
+from ip_packet import (Packet, PacketError, OverlayRouter, decode_packet, encode_packet,\n                        decode_packet_batch, encode_packet_batch)
 
 
 class MVTCPPacketTests(unittest.TestCase):
+    def test_packet_batch_round_trip_preserves_each_mvt1_frame(self):
+        packets = [
+            Packet(ipaddress.ip_address("10.240.0.1"), ipaddress.ip_address("10.240.0.2"),
+                   6, 32, index + 1, bytes([index]) * (index + 3))
+            for index in range(3)
+        ]
+        frames = [encode_packet(packet) for packet in packets]
+        batch = encode_packet_batch(frames)
+        decoded_frames = decode_packet_batch(batch)
+        self.assertEqual(decoded_frames, tuple(frames))
+        self.assertEqual([decode_packet(frame) for frame in decoded_frames], packets)
+
+    def test_packet_batch_rejects_truncation_count_and_trailing_bytes(self):
+        frame = encode_packet(Packet(
+            ipaddress.ip_address("10.0.0.1"), ipaddress.ip_address("10.0.0.2"),
+            17, 8, 90, b"batch"
+        ))
+        batch = encode_packet_batch([frame])
+        with self.assertRaisesRegex(PacketError, "truncated"):
+            decode_packet_batch(batch[:-1])
+        with self.assertRaisesRegex(PacketError, "count"):
+            decode_packet_batch(batch[:4] + b"\\x00\\x00")
+        with self.assertRaisesRegex(PacketError, "trailing"):
+            decode_packet_batch(batch + b"x")
+
+    def test_packet_batch_enforces_packet_count_and_size(self):
+        frame = encode_packet(Packet(
+            ipaddress.ip_address("10.0.0.1"), ipaddress.ip_address("10.0.0.2"),
+            17, 8, 91, b"x"
+        ))
+        with self.assertRaisesRegex(PacketError, "count"):
+            encode_packet_batch([frame] * 33)
+        with self.assertRaisesRegex(PacketError, "configured limit"):
+            encode_packet_batch([frame], max_batch_bytes=8)
+
     def test_ipv4_packet_round_trip_is_byte_exact(self):
         packet = Packet(ipaddress.ip_address("10.240.0.10"),
                         ipaddress.ip_address("10.240.0.11"),
