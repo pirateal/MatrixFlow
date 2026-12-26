@@ -224,7 +224,8 @@ jobs:
           echo "MATRIXFLOW_K8S_TWO_NODE_CLUSTER=PASS"
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="MFK8S_${GITHUB_RUN_ID}_LIVE URL=$SITEURL" >/dev/null
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="MFK8S_${GITHUB_RUN_ID}_DONE" >/dev/null
-          sleep 240
+          # Keep the public demo available for seven minutes after verification.
+          sleep 420
           kill "$SITEPID" 2>/dev/null || true
           sudo systemctl stop k3s || true
           kill "$TUNPID" 2>/dev/null || true
