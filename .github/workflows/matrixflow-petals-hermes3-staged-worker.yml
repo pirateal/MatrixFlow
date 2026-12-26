@@ -27,7 +27,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
   issues: write
 
 concurrency:
@@ -66,30 +65,24 @@ jobs:
         with:
           python-version: "3.10"
 
-      - name: Register worker run ID with active coordinator
+      - name: Check coordinator mailbox before worker setup
+        id: controller_guard
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CONTROLLER_RUN_ID: ${{ inputs.controller_run_id }}
           ISSUE_NUMBER: ${{ inputs.issue_number }}
-          WORKER_ID: ${{ inputs.worker_id }}
-          BLOCK_RANGE: ${{ inputs.block_range }}
         run: |
           set -euo pipefail
-          parent_jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CONTROLLER_RUN_ID/jobs?per_page=100")
-          parent_status=$(printf '%s' "$parent_jobs" | jq -r '[.jobs[] | select(.name == "Staged Hermes 3 8B coordinator")] | last | .status // "missing"')
-          echo "PARENT_COORDINATOR_JOB_STATUS=$parent_status"
-          if [ "$parent_status" != "in_progress" ]; then
-            body="MFSTAGED_FAILED_${CONTROLLER_RUN_ID}_worker_${WORKER_ID} child_run=${GITHUB_RUN_ID} blocks=${BLOCK_RANGE} reason=parent_not_active"
-            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$body" >/dev/null || true
-            echo "WORKER_START_ABORTED=PASS reason=parent_not_active"
-            exit 0
+          issue_url="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER"
+          state=$(curl --fail --silent --show-error "$issue_url" | jq -r '.state')
+          echo "CONTROLLER_MAILBOX_STATE=$state"
+          if [ "$state" = "open" ]; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "active=false" >> "$GITHUB_OUTPUT"
+            echo "WORKER_START_ABORTED=PASS reason=coordinator_mailbox_closed"
           fi
-          host=$(hostname)
-          body="MFSTAGED_STARTED_${CONTROLLER_RUN_ID}_worker_${WORKER_ID} child_run=${GITHUB_RUN_ID} blocks=${BLOCK_RANGE} host=${host}"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$body" >/dev/null
-          echo "WORKER_RUN_REGISTERED=PASS child_run=$GITHUB_RUN_ID"
 
       - name: Install pinned Petals CPU runtime
+        if: steps.controller_guard.outputs.active == 'true'
         timeout-minutes: 18
         run: |
           set -euo pipefail
@@ -112,7 +105,25 @@ jobs:
           print("TORCH_NUMPY_BRIDGE=PASS")
           PY
 
+      - name: Check coordinator mailbox after runtime installation
+        id: after_install
+        if: steps.controller_guard.outputs.active == 'true'
+        env:
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+        run: |
+          set -euo pipefail
+          issue_url="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER"
+          state=$(curl --fail --silent --show-error "$issue_url" | jq -r '.state')
+          echo "CONTROLLER_MAILBOX_STATE_AFTER_INSTALL=$state"
+          if [ "$state" = "open" ]; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "active=false" >> "$GITHUB_OUTPUT"
+            echo "WORKER_START_ABORTED=PASS reason=coordinator_closed_during_install"
+          fi
+
       - name: Validate assigned shard and report CPU capacity
+        if: steps.controller_guard.outputs.active == 'true' && steps.after_install.outputs.active == 'true'
         run: |
           set -euo pipefail
           case "$WORKER_ID:$BLOCK_RANGE" in
@@ -130,6 +141,7 @@ jobs:
           df -h .
 
       - name: Start server, announce readiness, and hold until coordinator cancels this run
+        if: steps.controller_guard.outputs.active == 'true' && steps.after_install.outputs.active == 'true'
         timeout-minutes: 150
         run: |
           set -euo pipefail
@@ -158,6 +170,17 @@ jobs:
             if grep -Eqi 'Announced that blocks range' "$log_file" 2>/dev/null; then
               ready=1
               break
+            fi
+            if (( attempt % 60 == 0 )); then
+              state=$(curl --fail --silent --show-error "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" | jq -r '.state')
+              echo "CONTROLLER_MAILBOX_STATE_DURING_STARTUP=$state"
+              if [ "$state" != "open" ]; then
+                echo "WORKER_START_ABORTED=PASS reason=coordinator_closed_during_server_startup"
+                pkill -TERM -f "[m]atrixflow-hermes3-stage-$CONTROLLER_RUN_ID-worker-$WORKER_ID" 2>/dev/null || true
+                kill -TERM "$server_pid" 2>/dev/null || true
+                wait "$server_pid" || true
+                exit 0
+              fi
             fi
             if ! kill -0 "$server_pid" 2>/dev/null; then
               set +e
