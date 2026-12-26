@@ -125,6 +125,6 @@ class VirtualCircuit:
                 if len(source) != required:
                     raise CircuitError(f"{node.node_id}: packed FP4 input length mismatch")
                 output = bytearray(required)
-                transform_fp4_packed_into(source, output, count, worker_id, sequence)
+                transform_fp4_packed_into(bytearray(source), output, count, worker_id, sequence)
                 values[node.node_id] = bytes(output)
         return values
