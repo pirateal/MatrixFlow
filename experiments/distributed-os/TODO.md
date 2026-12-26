@@ -7,9 +7,9 @@
 - [x] Stage 1: Periodic heartbeat and reconnect loop.
 - [x] Stage 2 implementation: Shared live node registry and read-only HTTP JSON status endpoint.
 - [x] Stage 2 implementation: Mark nodes offline after 10 seconds without heartbeat; allow re-registration.
-- [ ] Stage 2 validation: GitHub Actions build, two-agent registration, heartbeat and status API smoke test.
-- [ ] Stage 3: Typed task protocol, task IDs, leases, bounded retries and result verification.
-- [ ] Stage 3: Coordinator dispatches only registered safe task types; no arbitrary shell execution.
+- [x] Stage 2 validation: GitHub Actions build, two-agent registration, heartbeat and status API smoke test.
+- [x] Stage 3 implementation: Typed task protocol, task IDs, leases, bounded retries and result verification.
+- [x] Stage 3 implementation: Coordinator dispatches only registered safe task types; no arbitrary shell execution.
 - [ ] Stage 4: Explicit sharded memory objects, checksums, ownership and local cache.
 - [ ] Stage 5: MatrixFlow FP4/lattice kernels integrated as registered task types.
 - [ ] Stage 6: Authenticated TLS transport, node credentials and access controls.
