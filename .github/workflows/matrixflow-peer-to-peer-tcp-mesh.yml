@@ -1,0 +1,229 @@
+name: MatrixFlow Eight-Runner Peer Messaging Mesh
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-two-runner-fabric-v2
+    paths:
+      - .github/workflows/matrixflow-peer-to-peer-tcp-mesh.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  coordinator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Start bidirectional peer-message broker
+        shell: bash
+        run: |
+          cat > /tmp/mf_mesh_server.py <<'PY'
+          import socket, threading, hashlib, time
+          W=8
+          peers={}; sendlocks={}; ready=set(); done=set()
+          lock=threading.Lock(); all_ready=threading.Event(); all_done=threading.Event()
+          errors=[]; msg_count=0; ack_count=0
+          def rx(c,n):
+              b=bytearray()
+              while len(b)<n:
+                  p=c.recv(n-len(b))
+                  if not p: raise ConnectionError("peer disconnected")
+                  b.extend(p)
+              return bytes(b)
+          def send(wid,data):
+              with sendlocks[wid]:
+                  peers[wid].sendall(data)
+          def handler(c,addr):
+              global msg_count,ack_count
+              wid=None
+              try:
+                  c.settimeout(120)
+                  h=rx(c,5)
+                  if h[:4]!=b"MF4H" or not 1<=h[4]<=W: raise ValueError("invalid hello")
+                  wid=h[4]
+                  with lock:
+                      if wid in peers: raise ValueError("duplicate worker id")
+                      peers[wid]=c; sendlocks[wid]=threading.Lock()
+                      ready.add(wid)
+                      print("MF_MESH_PEER_CONNECTED",wid,addr,flush=True)
+                      if len(ready)==W: all_ready.set()
+                  while True:
+                      magic=rx(c,4)
+                      if magic==b"MF4M":
+                          body=rx(c,35); src,dst,seq=body[:3]; payload=body[3:]
+                          if src!=wid or not 1<=dst<=W or dst==src: raise ValueError("invalid peer message routing")
+                          send(dst,b"MF4I"+body)
+                          with lock: msg_count+=1
+                          print("MF_MESH_MESSAGE_RELAYED",src,"TO",dst,"SEQ",seq,"BYTES",len(payload),flush=True)
+                      elif magic==b"MF4K":
+                          body=rx(c,35); src,dst,seq=body[:3]; digest=body[3:]
+                          if src!=wid or not 1<=dst<=W or dst==src: raise ValueError("invalid peer acknowledgement routing")
+                          send(dst,b"MF4A"+body)
+                          with lock: ack_count+=1
+                          print("MF_MESH_ACK_RELAYED",src,"TO",dst,"SEQ",seq,flush=True)
+                      elif magic==b"MF4D":
+                          target=rx(c,1)[0]
+                          if target!=wid: raise ValueError("invalid done id")
+                          with lock:
+                              done.add(wid)
+                              print("MF_MESH_PEER_DONE",wid,flush=True)
+                              if len(done)==W: all_done.set()
+                          return
+                      else: raise ValueError("unknown frame "+repr(magic))
+              except Exception as e:
+                  with lock:
+                      errors.append((wid,str(e)))
+                      print("MF_MESH_ERROR",wid,repr(e),flush=True)
+              finally:
+                  if wid is not None:
+                      with lock:
+                          if wid in peers: peers.pop(wid,None)
+                          sendlocks.pop(wid,None)
+                  try:c.close()
+                  except:pass
+          srv=socket.socket()
+          srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+          srv.bind(("127.0.0.1",8765)); srv.listen(W)
+          srv.settimeout(120)
+          print("MF_MESH_COORDINATOR_READY",flush=True)
+          threads=[]
+          for _ in range(W):
+              c,a=srv.accept()
+              t=threading.Thread(target=handler,args=(c,a),daemon=True)
+              t.start(); threads.append(t)
+          if not all_ready.wait(120): raise SystemExit("not all peers registered")
+          print("MF_MESH_ALL_PEERS_READY",W,flush=True)
+          for wid in range(1,W+1): send(wid,b"MF4S"+bytes([W]))
+          if not all_done.wait(120): raise SystemExit("not all peers completed")
+          for t in threads:t.join(timeout=5)
+          srv.close()
+          print("MF_MESH_SUMMARY","CONNECTED",len(ready),"MESSAGES",msg_count,"ACKS",ack_count,"DONE",len(done),"ERRORS",len(errors),flush=True)
+          if len(ready)!=W or msg_count!=W or ack_count!=W or len(done)!=W or errors: raise SystemExit(1)
+          print("MF_EIGHT_PEER_BIDIRECTIONAL_MESH_PASS",flush=True)
+          PY
+          python3 -u /tmp/mf_mesh_server.py > /tmp/mf-mesh.log 2>&1 &
+          echo $! > /tmp/mf-mesh.pid
+          for i in $(seq 1 20); do
+            grep -q MF_MESH_COORDINATOR_READY /tmp/mf-mesh.log && break
+            sleep 1
+          done
+          cat /tmp/mf-mesh.log
+      - name: Expose peer broker through reverse TCP
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-client
+          (ssh -p 443 \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o ExitOnForwardFailure=yes \
+            -o ServerAliveInterval=20 \
+            -R0:127.0.0.1:8765 tcp@free.pinggy.io) > /tmp/mf-mesh-pinggy.log 2>&1 &
+          echo $! > /tmp/mf-mesh-pinggy.pid
+          for i in $(seq 1 90); do
+            grep -Eqi 'tcp://' /tmp/mf-mesh-pinggy.log && break
+            if ! kill -0 "$(cat /tmp/mf-mesh-pinggy.pid)" 2>/dev/null; then cat /tmp/mf-mesh-pinggy.log; exit 1; fi
+            sleep 2
+          done
+          cat /tmp/mf-mesh-pinggy.log
+          python3 - <<'PY'
+          import re,pathlib,sys
+          s=pathlib.Path("/tmp/mf-mesh-pinggy.log").read_text(errors="replace")
+          m=re.search(r'tcp://([A-Za-z0-9.-]+):(\d{2,5})',s,re.I)
+          if not m: sys.exit("No public TCP endpoint")
+          pathlib.Path("endpoint.txt").write_text(m.group(1)+"\n"+m.group(2)+"\n")
+          print("MF_MESH_ENDPOINT",m.group(1),m.group(2))
+          PY
+      - name: Publish peer broker address
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-mesh-endpoint
+          path: endpoint.txt
+          retention-days: 1
+      - name: Verify peer message and acknowledgement routing
+        shell: bash
+        run: |
+          for i in $(seq 1 180); do
+            grep -q MF_EIGHT_PEER_BIDIRECTIONAL_MESH_PASS /tmp/mf-mesh.log && break
+            kill -0 "$(cat /tmp/mf-mesh.pid)" 2>/dev/null || break
+            sleep 2
+          done
+          cat /tmp/mf-mesh.log
+          kill "$(cat /tmp/mf-mesh.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/mf-mesh-pinggy.pid)" 2>/dev/null || true
+          grep -q MF_EIGHT_PEER_BIDIRECTIONAL_MESH_PASS /tmp/mf-mesh.log
+
+  peers:
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        peer_id: [1,2,3,4,5,6,7,8]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Download broker endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for i in $(seq 1 120); do
+            URL=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-mesh-endpoint"),""))')
+            if [ -n "$URL" ]; then
+              curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$URL" -o /tmp/m.zip
+              unzip -oq /tmp/m.zip -d /tmp/m
+              break
+            fi
+            sleep 2
+          done
+          test -f /tmp/m/endpoint.txt
+          sed -n '1p' /tmp/m/endpoint.txt > /tmp/host
+          sed -n '2p' /tmp/m/endpoint.txt > /tmp/port
+      - name: Exchange peer messages through persistent TCP session
+        env:
+          PEER_ID: ${{ matrix.peer_id }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import socket,pathlib,os,hashlib,sys
+          W=8; wid=int(os.environ["PEER_ID"]); nxt=wid%W+1; prev=(wid-2)%W+1
+          host=pathlib.Path("/tmp/host").read_text().strip(); port=int(pathlib.Path("/tmp/port").read_text().strip())
+          def rx(s,n):
+              b=bytearray()
+              while len(b)<n:
+                  p=s.recv(n-len(b))
+                  if not p: raise ConnectionError(f"EOF {len(b)}/{n}")
+                  b.extend(p)
+              return bytes(b)
+          payload=bytes((wid*17+i*13+5)&255 for i in range(32))
+          with socket.create_connection((host,port),timeout=60) as s:
+              s.settimeout(60)
+              s.sendall(b"MF4H"+bytes([wid]))
+              start=rx(s,5)
+              if start!=b"MF4S"+bytes([W]): sys.exit("bad mesh start")
+              s.sendall(b"MF4M"+bytes([wid,nxt,0])+payload)
+              got_in=False; got_ack=False
+              while not (got_in and got_ack):
+                  magic=rx(s,4); body=rx(s,35)
+                  src,dst,seq=body[:3]; data=body[3:]
+                  if seq!=0: sys.exit("bad sequence")
+                  if magic==b"MF4I":
+                      expected=bytes((src*17+i*13+5)&255 for i in range(32))
+                      if dst!=wid or src!=prev or data!=expected: sys.exit("peer payload mismatch")
+                      digest=hashlib.sha256(data).digest()
+                      s.sendall(b"MF4K"+bytes([wid,src,seq])+digest)
+                      got_in=True
+                      print("MF_MESH_RECEIVED_FROM",src,"BYTES",len(data))
+                  elif magic==b"MF4A":
+                      if src!=nxt or dst!=wid or data!=hashlib.sha256(payload).digest(): sys.exit("peer acknowledgement mismatch")
+                      got_ack=True
+                      print("MF_MESH_ACK_FROM",src,"VERIFIED")
+                  else: sys.exit("unexpected broker frame "+repr(magic))
+              s.sendall(b"MF4D"+bytes([wid]))
+          print("MF_MESH_PEER_PASS",wid,"SENT_TO",nxt,"RECEIVED_FROM",prev,flush=True)
+          PY
