@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   protocol-tests:
-    name: MFC1 codec and two-user relay tests
+    name: MFC1 relay and durable compute task API tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -44,9 +44,10 @@ jobs:
             experiments/network_controller/test_network_controller.py \
             experiments/network_controller/test_oidc_auth.py \
             experiments/network_controller/durable_task_queue.py \
-            experiments/network_controller/test_durable_task_queue.py
+            experiments/network_controller/test_durable_task_queue.py \
+            experiments/network_controller/test_controller_task_api.py
       - name: Run local two-user binary relay tests
         run: |
           set -euo pipefail
           cd experiments/network_controller
-          python -m unittest -v test_network_controller.py test_oidc_auth.py test_ip_packet.py test_durable_task_queue.py
+          python -m unittest -v test_network_controller.py test_oidc_auth.py test_ip_packet.py test_durable_task_queue.py test_controller_task_api.py
