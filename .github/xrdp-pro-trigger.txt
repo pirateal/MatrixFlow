@@ -1,1 +1,1 @@
-Launch the H.264-capable xrdp 0.10.8 desktop runner with x264 and xorgxrdp 0.10.5.
+Retry H.264-capable xrdp build after fixing pkg-config priority for source-installed xrdp 0.10.8.
