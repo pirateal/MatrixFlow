@@ -14,6 +14,7 @@ import hmac
 import json
 import os
 import re
+import select
 import socket
 import struct
 import subprocess
@@ -33,6 +34,7 @@ from mf_tcp_protocol import (  # noqa: E402
     ACK, DONE, HEARTBEAT, HELLO, RESULT, TASK, TASK_REQUEST,
     MEMORY_ACK, MEMORY_GET, MEMORY_MISS, MEMORY_PUT, MEMORY_VALUE,
     SERVICE_DISCOVER, SERVICE_LIST, SERVICE_MISS,
+    SERVICE_CALL, SERVICE_REQUEST, SERVICE_RESULT, SERVICE_ERROR,
     Frame, generate_fp4_pattern_into, recv_frame, send_frame,
     transform_fp4_packed_into,
 )
@@ -150,6 +152,15 @@ class WorkerState:
     send_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
+@dataclass
+class PendingServiceCall:
+    request_id: int
+    provider_worker_id: int
+    event: threading.Event = field(default_factory=threading.Event)
+    result: JSON | None = None
+    error: str | None = None
+
+
 class ODCServer:
     """Coordinator-side task scheduler and worker connection manager."""
 
@@ -183,6 +194,9 @@ class ODCServer:
         self.workers: dict[int, WorkerState] = {}
         self.worker_history: dict[int, JSON] = {}
         self.services: dict[str, dict[int, JSON]] = {}
+        self.pending_service_calls: dict[int, PendingServiceCall] = {}
+        self.next_service_call_id = 1
+        self.service_call_timeout = 20.0
         self.minimum_workers_ready = False
         self.initial_wave_pending: set[int] = set()
         self.lock = threading.RLock()
