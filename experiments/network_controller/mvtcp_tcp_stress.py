@@ -17,26 +17,45 @@ def server(local_ip: str) -> None:
     listener.listen(CONNECTIONS)
     listener.settimeout(90)
     print("MVTCP_TCP_STRESS_SERVER_READY", flush=True)
-    total = 0
-    for index in range(CONNECTIONS):
-        conn, _ = listener.accept()
-        with conn:
-            conn.settimeout(90)
-            chunks = []
-            while True:
-                chunk = conn.recv(4096)
-                if not chunk:
-                    break
-                chunks.append(chunk)
-            received = b"".join(chunks)
-            digest = hashlib.sha256(received).hexdigest()
-            assert received == PAYLOAD, (index, len(received), digest)
-            conn.sendall(received)
-            conn.shutdown(socket.SHUT_WR)
-            total += len(received)
-            print(f"MVTCP_TCP_STRESS_SERVER_FLOW index={index} bytes={len(received)} sha256={digest}", flush=True)
-    listener.close()
-    print(f"MVTCP_TCP_STRESS_SERVER_PASS connections={CONNECTIONS} bytes={total}", flush=True)
+    results = []
+    errors = []
+    lock = threading.Lock()
+    def handle(index: int, conn: socket.socket) -> None:
+        try:
+            with conn:
+                conn.settimeout(90)
+                chunks = []
+                while True:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                received = b"".join(chunks)
+                digest = hashlib.sha256(received).hexdigest()
+                assert received == PAYLOAD, (index, len(received), digest)
+                conn.sendall(received)
+                conn.shutdown(socket.SHUT_WR)
+                with lock:
+                    results.append((index, len(received), digest))
+                print(f"MVTCP_TCP_STRESS_SERVER_FLOW index={index} bytes={len(received)} sha256={digest}", flush=True)
+        except Exception as exc:
+            with lock:
+                errors.append(f"flow {index}: {exc}")
+    threads = []
+    try:
+        for index in range(CONNECTIONS):
+            conn, _ = listener.accept()
+            thread = threading.Thread(target=handle, args=(index, conn))
+            thread.start()
+            threads.append(thread)
+    finally:
+        listener.close()
+    for thread in threads:
+        thread.join(100)
+    assert all(not thread.is_alive() for thread in threads), "server flow thread timeout"
+    assert not errors, errors
+    assert len(results) == CONNECTIONS, results
+    print(f"MVTCP_TCP_STRESS_SERVER_PASS connections={len(results)} bytes={sum(x[1] for x in results)}", flush=True)
 
 def client(local_ip: str, peer_ip: str) -> None:
     results = []
@@ -71,7 +90,7 @@ def client(local_ip: str, peer_ip: str) -> None:
         thread.start()
     for thread in threads:
         thread.join(100)
-    assert all(not thread.is_alive() for thread in threads), "TCP flow thread timeout"
+    assert all(not thread.is_alive() for thread in threads), "client flow thread timeout"
     assert not errors, errors
     assert len(results) == CONNECTIONS, results
     results.sort()
