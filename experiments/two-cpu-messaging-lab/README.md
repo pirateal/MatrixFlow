@@ -34,3 +34,14 @@ The workflow is `.github/workflows/matrixflow-two-cpu-messaging-lab.yml`. It run
 ## Security
 
 No inbound public ports are opened. The coordinator binds only to loopback. No long-lived credentials or public unauthenticated broker are used. The NATS service is job-local and ephemeral.
+
+## Transport-hardening branch: `matrixflow-cpu-tcp-transport-v1`
+
+This development branch strengthens two local package probes:
+
+- ZeroMQ now binds a random loopback TCP port and performs a bidirectional PAIR exchange with a reply/acknowledgement. This replaces the earlier `inproc://` test.
+- Dask now requests two separate worker processes (`processes=True`) rather than two workers sharing one process.
+
+These remain **single-runner transport/process tests**. They do not claim direct A-to-B network connectivity across GitHub-hosted runners. The existing artifact-based A → B → A tile round trip remains the cross-runner verification mechanism.
+
+The branch is isolated from `main` so these changes can be validated before merging.
