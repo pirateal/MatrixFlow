@@ -40,6 +40,8 @@ textarea{min-height:230px;resize:vertical}.filelist{display:grid;gap:7px}.fileit
 .notice{padding:10px 12px;background:#182131;border:1px solid #34465a;border-radius:9px;color:#9fb3c8;font-size:11px;margin-top:10px}
 .footer{display:flex;justify-content:space-between;gap:10px;color:#61758c;font-size:10px;padding:10px 3px}
 .section-title{font-size:18px;margin:2px 0 5px}.section-sub{color:var(--muted);margin:0 0 16px;font-size:12px}
+.catalog-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.model-card{background:#0c1623;border:1px solid #293b50;border-radius:11px;padding:13px;min-width:0}.model-top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}.model-name{font-size:13px;font-weight:700}.model-size{font-size:11px;color:var(--cyan);white-space:nowrap}.model-meta{font-size:11px;color:#8ea3ba;margin:7px 0;min-height:33px}.model-status{font-size:10px;color:#91a3b9}.model-actions{display:flex;align-items:center;gap:8px;margin-top:9px}.tag{display:inline-block;border:1px solid #314b61;border-radius:999px;padding:2px 7px;margin:2px 3px 0 0;font-size:10px;color:#9bb4ca}.provider-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.provider-grid .field{display:flex;flex-direction:column;gap:6px}.provider-grid input,.provider-grid select{background:#080e17;border:1px solid #294057;border-radius:9px;color:var(--text);padding:10px;min-width:0}.provider-grid label{font-size:11px;color:#91a3b9}.model-progress{font-size:11px;color:var(--amber);overflow-wrap:anywhere}.api-secret{letter-spacing:1px}
+@media(max-width:1050px){.catalog-grid{grid-template-columns:1fr 1fr}}@media(max-width:700px){.catalog-grid,.provider-grid{grid-template-columns:1fr}}
 .chat-layout{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:13px}.chatlog{min-height:340px;max-height:470px;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:14px;background:#080e17;border:1px solid #1e3145;border-radius:11px}.bubble{max-width:88%;padding:10px 12px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}.bubble.user{align-self:flex-end;background:#143647;border:1px solid #2c6475;color:#e4f8ff}.bubble.assistant{align-self:flex-start;background:#121d2b;border:1px solid #293d53;color:#dbe8f5}.bubble-label{font-size:10px;letter-spacing:1px;color:#7fa6ba;margin-bottom:4px}.chat-entry{display:flex;gap:9px;margin-top:10px}.chat-entry textarea{min-height:68px;max-height:150px;flex:1}.chat-side{display:flex;flex-direction:column;gap:9px}.statbox{border:1px solid #25394f;background:#0d1724;border-radius:10px;padding:11px}.statbox small{display:block;color:#8298ae;font-size:10px}.statbox strong{display:block;font-size:19px;margin-top:4px}.chat-model{color:var(--green);font-size:11px}.chat-actions{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}.chat-error{color:var(--red)}@media(max-width:1050px){.chat-layout{grid-template-columns:1fr}.chat-side{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:700px){.chat-entry{flex-direction:column}.bubble{max-width:96%}}
 @media(max-width:1050px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:1fr}}
 @media(max-width:700px){.shell{padding:12px}.layout{grid-template-columns:1fr}.sidebar{position:static;display:flex;overflow:auto;gap:4px;padding:7px}.side-label,.side-note{display:none}.nav{white-space:nowrap;width:auto;flex:none}.nav .ico{width:auto;margin-right:5px}.top{align-items:flex-start}.statuspill{font-size:10px}.hero{padding:16px}.hero h2{font-size:19px}.cube-wrap{width:65px}.kv{grid-template-columns:105px minmax(0,1fr)}}
@@ -57,6 +59,8 @@ textarea{min-height:230px;resize:vertical}.filelist{display:grid;gap:7px}.fileit
   <button class="nav active" data-view="overview"><span class="ico">◈</span>Overview</button>
   <button class="nav" data-view="terminal"><span class="ico">›_</span>Terminal</button>
   <button class="nav" data-view="chat"><span class="ico">✦</span>AI Chat</button>
+  <button class="nav" data-view="models"><span class="ico">▦</span>Model Hub</button>
+  <button class="nav" data-view="apis"><span class="ico">⇄</span>API Connections</button>
   <button class="nav" data-view="compute"><span class="ico">▦</span>Compute lab</button>
   <button class="nav" data-view="workspace"><span class="ico">▤</span>Workspace</button>
   <div class="side-note">Session is temporary. Runner metrics are live; browser tools are intentionally restricted.</div>
@@ -96,13 +100,13 @@ textarea{min-height:230px;resize:vertical}.filelist{display:grid;gap:7px}.fileit
 <section class="view" id="chat">
   <h2 class="section-title">Local model chat</h2>
   <p class="section-sub">Chat runs on the GitHub-hosted runner through Ollama. Model is pinned for repeatable CPU-side measurements.</p>
-  <div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>Inference engine</h3><span id="llmState" class="chat-model">Checking Ollama…</span></div><div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><label for="modelSelect" class="tiny">ACTIVE MODEL</label><select id="modelSelect" class="calcinput" style="width:auto;min-width:250px"><option value="qwen3:8b-q4_K_M">Qwen3 8B · Q4_K_M · 5.2 GB</option><option value="qwen2.5:1.5b">Qwen2.5 1.5B · Q4_K_M · 986 MB</option></select></div><div class="kv"><span>Runtime</span><span>Ollama local API</span><span>Available models</span><span>Qwen2.5 1.5B and Qwen3 8B (Q4_K_M)</span><span>Context</span><span>2,048 tokens</span><span>Output cap</span><span>160 tokens per response</span><span>Compute</span><span>Hosted runner CPU (GPU not assumed)</span></div></div>
+  <div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>Inference engine</h3><span id="llmState" class="chat-model">Checking Ollama…</span></div><div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><label for="chatBackend" class="tiny">CHAT BACKEND</label><select id="chatBackend" class="calcinput" style="width:auto;min-width:230px"><option value="local">Local Ollama model</option><option value="external">External API provider</option></select><label for="modelSelect" class="tiny" id="modelSelectLabel">LOCAL MODEL</label><select id="modelSelect" class="calcinput" style="width:auto;min-width:250px"><option value="qwen3:8b-q4_K_M">Qwen3 8B · Q4_K_M</option></select></div><div class="kv"><span>Local engine</span><span>Ollama on this runner</span><span>External API</span><span id="externalInfo">Not configured</span><span>Context cap</span><span>2,048 tokens (local)</span><span>Output cap</span><span>160 tokens per response</span><span>Compute</span><span>Hosted runner CPU for local models</span></div><div class="tiny" style="margin-top:9px"><label><input type="checkbox" id="enableTools" style="accent-color:#63d6e8"> Enable MatrixFlow safe tool calls (local models)</label> · model can request runner telemetry or the deterministic matrix probe.</div></div>
   <div class="chat-layout">
     <div class="panel">
       <div class="panel-head"><h3>Conversation</h3><span class="tiny">STREAMING TOKENS</span></div>
       <div class="chatlog" id="chatLog" aria-live="polite"><div class="bubble assistant"><div class="bubble-label">MATRIXFLOW ASSISTANT</div>Ollama chat will appear here once the model is loaded. Ask about MatrixFlow, hardware, Linux or transformer inference.</div></div>
       <form id="chatForm" class="chat-entry"><textarea id="chatInput" placeholder="Ask the local model something…" rows="2" maxlength="1800"></textarea><button class="btn primary" id="sendChat" type="submit">Send</button></form>
-      <div class="chat-actions"><button class="btn warn" id="speedTest">Run standard token-speed test</button><button class="btn" id="clearChat">Clear conversation</button></div>
+      <div class="chat-actions"><button class="btn warn" id="speedTest">Run standard token-speed test</button><button class="btn" id="toolTest">Test MatrixFlow tool call</button><button class="btn" id="clearChat">Clear conversation</button><button class="btn" id="openModelHub">Manage models</button></div>
       <div class="tiny">One inference at a time · max 160 generated tokens · max 8 message turns in request · short cooldown between calls.</div>
     </div>
     <div class="chat-side">
@@ -114,6 +118,38 @@ textarea{min-height:230px;resize:vertical}.filelist{display:grid;gap:7px}.fileit
       <div class="notice">Speed is measured by Ollama's eval_count ÷ eval_duration. Results vary with prompt length, model warm-up, CPU load and queueing; compare repeated runs using the same test prompt.</div>
     </div>
   </div>
+</section>
+<section class="view" id="models">
+  <h2 class="section-title">Model Hub</h2>
+  <p class="section-sub">Browse a curated local model catalogue. Downloads are on-demand, sequential and restricted to approved Ollama model tags.</p>
+  <div class="grid two">
+    <div class="panel"><div class="panel-head"><h3>Runner capacity</h3><span id="catalogRunner" class="tiny">Reading telemetry…</span></div><div class="kv"><span>System memory</span><span id="catalogRam">—</span><span>Installed models</span><span id="installedCount">—</span><span>Active download</span><span id="pullModel">None</span></div><div class="notice">This runner has about 15.3 GiB RAM. Models with large total weights may exceed practical memory even when their active parameter count is small. Only one local model pull runs at a time.</div></div>
+    <div class="panel"><div class="panel-head"><h3>Download status</h3><span class="tiny" id="pullState">Idle</span></div><pre class="output" id="pullOutput">Choose a model to download.</pre></div>
+  </div>
+  <div class="panel"><div class="panel-head"><h3>Local model catalogue</h3><span class="tiny">OLLAMA LIBRARY · CURATED TAGS</span></div><div class="catalog-grid" id="catalogList"></div></div>
+  <div class="notice">Indicative published model sizes are not a guarantee of runtime RAM use. Context/KV cache and inference overhead consume additional memory. Large MoE models still need their full weights available even though only a subset of experts is active per token.</div>
+</section>
+<section class="view" id="apis">
+  <h2 class="section-title">External API Connections</h2>
+  <p class="section-sub">Connect this runner to an OpenAI-compatible or Ollama-compatible endpoint and test it from the same chat window.</p>
+  <div class="panel">
+    <div class="panel-head"><h3>Provider endpoint</h3><span id="providerState" class="tiny">Not configured</span></div>
+    <div class="provider-grid">
+      <div class="field"><label for="providerProtocol">API protocol</label><select id="providerProtocol"><option value="openai">OpenAI-compatible · /v1/chat/completions</option><option value="ollama">Ollama-compatible · /api/chat</option></select></div>
+      <div class="field"><label for="providerModel">Model ID</label><input id="providerModel" placeholder="e.g. gpt-4.1-mini or qwen3:8b"></div>
+      <div class="field" style="grid-column:1/-1"><label for="providerURL">HTTPS base URL</label><input id="providerURL" value="https://api.openai.com/v1" placeholder="https://api.example.com/v1"></div>
+      <div class="field" style="grid-column:1/-1"><label for="providerKey">API key (optional for self-hosted endpoints)</label><input id="providerKey" type="password" autocomplete="off" class="api-secret" placeholder="Paste provider key — never stored in the repo"></div>
+    </div>
+    <div class="actions" style="margin-top:13px"><button class="btn primary" id="saveProvider">Save endpoint</button><button class="btn" id="testProvider">Test connection / list models</button><button class="btn warn" id="clearProvider">Clear credentials</button></div>
+    <pre class="output" id="providerOutput" style="margin-top:12px">No external provider configured.</pre>
+    <div class="notice">The API key is sent over HTTPS to this session's runner and held in server memory only. It is not written to disk, GitHub, workflow logs or browser storage. Clearing the runner session removes it. Your prompts are sent to the provider you configure and may incur charges under your provider account.</div>
+  </div>
+  <div class="panel"><div class="panel-head"><h3>Connection examples</h3><span class="tiny">BASE URL + MODEL ID</span></div><div class="kv">
+    <span>OpenAI</span><span>https://api.openai.com/v1 · choose a model enabled for your API account</span>
+    <span>Ollama Cloud</span><span>https://ollama.com/api · use your Ollama API key and cloud model ID</span>
+    <span>Self-hosted OpenAI</span><span>Use your provider's public HTTPS URL ending in /v1</span>
+    <span>Self-hosted Ollama</span><span>Use a public HTTPS endpoint ending in /api</span>
+  </div><div class="notice">Local/private LAN URLs and non-HTTPS external endpoints are blocked. A self-hosted server must be exposed through a secure HTTPS endpoint accessible from the GitHub runner.</div></div>
 </section>
 <section class="view" id="compute">
   <h2 class="section-title">Compute lab</h2><p class="section-sub">Small repeatable experiments to inspect CPU-side capability before attempting MatrixFlow kernel work.</p>
@@ -141,7 +177,16 @@ textarea{min-height:230px;resize:vertical}.filelist{display:grid;gap:7px}.fileit
 const $=id=>document.getElementById(id);
 const fmt=n=>{if(n===null||n===undefined)return"—";let v=Number(n);if(!Number.isFinite(v))return"—";const units=["B","KB","MB","GB","TB"];let i=0;while(v>=1024&&i<units.length-1){v/=1024;i++}return v.toFixed(i===0?0:1)+" "+units[i]};
 const pct=(a,b)=>b?Math.max(0,Math.min(100,a/b*100)):0;
-async function api(path,body){const r=await fetch(path,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});const d=await r.json();if(!r.ok||d.ok===false)throw new Error(d.error||("HTTP "+r.status));return d}
+const SESSION_TOKEN=(()=>{
+ try{
+  const params=new URLSearchParams(location.hash.slice(1));
+  const incoming=params.get("token");
+  if(incoming){sessionStorage.setItem("mf-session-token",incoming);history.replaceState(null,"",location.pathname+location.search)}
+  return incoming||sessionStorage.getItem("mf-session-token")||"";
+ }catch(e){return ""}
+})();
+function authHeaders(){return SESSION_TOKEN?{"Authorization":"Bearer "+SESSION_TOKEN}:{}}
+async function api(path,body){const headers=Object.assign({},authHeaders());if(body)headers["Content-Type"]="application/json";const r=await fetch(path,body?{method:"POST",headers,body:JSON.stringify(body)}:{headers});const d=await r.json();if(!r.ok||d.ok===false)throw new Error(d.error||("HTTP "+r.status));return d}
 function setBar(id,v){$(id).style.width=Math.max(0,Math.min(100,v))+"%"}
 function setText(id,v){$(id).textContent=(v===undefined||v===null||v==="")?"—":String(v)}
 async function refresh(){
@@ -174,19 +219,22 @@ let chatHistory=[];
 let chatBusy=false;
 async function checkLLM(){
  try{
-  const d=await api("/api/llm/status");
+  const d=await api("/api/models");
   const models=d.models||{};
-  const select=$("modelSelect");
-  Array.from(select.options).forEach(option=>{
-   const state=models[option.value];
-   option.disabled=!!state&&!state.available;
-   if(state&&!state.available&&!option.textContent.includes("not downloaded"))option.textContent+=" · not downloaded";
+  const select=$("modelSelect"),previous=select.value;
+  select.textContent="";
+  Object.entries(models).forEach(([id,item])=>{
+   if(item.available){const opt=document.createElement("option");opt.value=id;opt.textContent=item.label+" · "+item.size;select.append(opt)}
   });
-  const selected=models[select.value];
-  $("llmState").textContent=selected?.available?"● MODEL READY":"● "+(d.state||"MODEL UNAVAILABLE");
-  $("llmState").style.color=selected?.available?"var(--green)":"var(--amber)";
- }catch(e){$("llmState").textContent="● OFFLINE"}
+  if(Array.from(select.options).some(x=>x.value===previous))select.value=previous;
+  else if(Array.from(select.options).some(x=>x.value==="qwen3:8b-q4_K_M"))select.value="qwen3:8b-q4_K_M";
+  $("llmState").textContent=select.options.length?"● "+select.options.length+" LOCAL MODELS READY":"● NO MODELS INSTALLED";
+  $("llmState").style.color=select.options.length?"var(--green)":"var(--amber)";
+  const p=await api("/api/provider/status");
+  $("externalInfo").textContent=p.configured?(p.protocol+" · "+p.model):"Not configured";
+ }catch(e){$("llmState").textContent="● SESSION AUTH / OLLAMA OFFLINE"}
 }
+
 function addBubble(role,text){
  const b=document.createElement("div");b.className="bubble "+role;
  const label=document.createElement("div");label.className="bubble-label"; const selected=$("modelSelect")?.selectedOptions?.[0]?.textContent||"OLLAMA MODEL";label.textContent=role==="user"?"YOU":selected;
@@ -201,13 +249,16 @@ async function sendChat(text){
  addBubble("user",message);const assistant=addBubble("assistant","");assistant.textContent="…";
  const started=performance.now();let firstToken=null,assembled="",stats=null,buffer="";
  try{
-  const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:chatHistory,model:$("modelSelect").value})});
+  const isExternal=$("chatBackend").value==="external";
+  const chatPath=isExternal?"/api/provider/chat":"/api/chat";
+  const response=await fetch(chatPath,{method:"POST",headers:Object.assign({"Content-Type":"application/json"},authHeaders()),body:JSON.stringify({messages:chatHistory,model:$("modelSelect").value,tools:$("enableTools").checked})});
   if(!response.ok){let err={};try{err=await response.json()}catch(e){}throw new Error(err.error||("HTTP "+response.status))}
   const reader=response.body.getReader();const decoder=new TextDecoder();
   const processLine=line=>{
    if(!line.trim())return;
    const item=JSON.parse(line);
    if(item.error)throw new Error(item.error);
+   if(item.tool_results){const summary=item.tool_results.map(x=>x.tool+" executed").join(", ");assembled+="\\n[MatrixFlow tools: "+summary+"]\\n";assistant.textContent=assembled;return}
    if(item.message&&item.message.content){
     if(firstToken===null)firstToken=performance.now();
     assembled+=item.message.content;assistant.textContent=assembled;$("chatLog").scrollTop=$("chatLog").scrollHeight;
@@ -233,6 +284,19 @@ async function sendChat(text){
  finally{chatBusy=false;$("sendChat").disabled=false;$("speedTest").disabled=false;$("chatInput").focus();checkLLM()}
 }
 $("chatForm").addEventListener("submit",e=>{e.preventDefault();const text=$("chatInput").value;$("chatInput").value="";sendChat(text)});
+$("chatBackend").addEventListener("change",()=>{
+ const ext=$("chatBackend").value==="external";
+ $("modelSelect").style.display=ext?"none":"";
+ $("modelSelectLabel").style.display=ext?"none":"";
+ if(ext){$("enableTools").checked=false; $("enableTools").disabled=true}
+ else $("enableTools").disabled=false;
+});
+$("toolTest").addEventListener("click",()=>{
+ if($("chatBackend").value!=="local"){$("chatBackend").value="local";$("chatBackend").dispatchEvent(new Event("change"))}
+ $("enableTools").checked=true;
+ sendChat("Use the available MatrixFlow tools now. Call get_runner_status and run_matrixflow_matrix_probe, then summarise the CPU, memory, matrix dimensions, checksum and elapsed time.");
+});
+$("openModelHub").addEventListener("click",()=>document.querySelector('[data-view="models"]').click());
 $("speedTest").addEventListener("click",()=>{const prompt="Benchmark prompt: Explain why matrix multiplication dominates transformer inference. Give exactly 8 concise numbered points, include the role of INT4 quantization, and finish with one practical CPU optimisation.";sendChat(prompt)});
 $("modelSelect").addEventListener("change",()=>{if(chatBusy)return;chatHistory=[];addBubble("assistant","Model changed. Conversation history cleared so the comparison starts clean.");checkLLM()});
 $("clearChat").addEventListener("click",()=>{if(chatBusy)return;chatHistory=[];$("chatLog").textContent="";addBubble("assistant","Conversation cleared. Ask a new question or run the standard speed test.");showMetric("ttft","—");showMetric("tokSpeed","—");showMetric("tokCount","—");showMetric("promptCount","—");showMetric("totalTime","—")});
@@ -240,6 +304,16 @@ try{$("scratchpad").value=localStorage.getItem("mf-workstation-notes")||""}catch
 $("saveNotes").addEventListener("click",()=>{try{localStorage.setItem("mf-workstation-notes",$("scratchpad").value);$("notesState").textContent="Saved in this browser"}catch(e){$("notesState").textContent="Browser storage unavailable"}});
 $("clearNotes").addEventListener("click",()=>{$("scratchpad").value="";try{localStorage.removeItem("mf-workstation-notes")}catch(e){}$("notesState").textContent="Cleared"});
 refresh();checkLLM();setInterval(refresh,5000);setInterval(checkLLM,15000);
+loadCatalog();loadProviderStatus();
+$("modelSelect").addEventListener("change",()=>{if(chatBusy)return;chatHistory=[];addBubble("assistant","Model changed. Conversation history cleared for a clean comparison.");checkLLM()});
+$("providerProtocol").addEventListener("change",()=>{if($("providerProtocol").value==="ollama")$("providerURL").value="https://ollama.com/api";else $("providerURL").value="https://api.openai.com/v1"});
+$("saveProvider").addEventListener("click",saveProvider);
+$("testProvider").addEventListener("click",testProvider);
+$("clearProvider").addEventListener("click",clearProvider);
+$("chatBackend").addEventListener("change",()=>{const external=$("chatBackend").value==="external";$("modelSelect").style.display=external?"none":"";$("modelSelectLabel").style.display=external?"none":"";$("enableTools").disabled=external;if(external)$("enableTools").checked=false});
+$("toolTest").addEventListener("click",()=>{if($("chatBackend").value!=="local"){$("chatBackend").value="local";$("chatBackend").dispatchEvent(new Event("change"))}$("enableTools").checked=true;sendChat("Use both available MatrixFlow tools now: call get_runner_status and run_matrixflow_matrix_probe. Then report the CPU, available memory, matrix dimensions, checksum and duration.")});
+$("openModelHub").addEventListener("click",()=>document.querySelector('[data-view="models"]').click());
+
 </script>
 </body>
 </html>
