@@ -121,7 +121,7 @@ jobs:
           TOKEN=$(printf '%s' "$OIDC" | jq -r .value)
           echo "::add-mask::$TOKEN"
           cd experiments/network_controller
-          sudo env MFC_TOKEN="$TOKEN" python -u mvtcp_tun_worker.py --url "$RELAY_URL" --user-id bob --peer-id alice --local-ip 10.240.0.2 --peer-ip 10.240.0.1 --role echo --transport tcp --ready-file /tmp/bob-tun-ready >/tmp/bob-tun.log 2>&1 &
+          sudo env MFC_TOKEN="$TOKEN" python -u mvtcp_tun_worker.py --url "$RELAY_URL" --user-id bob --peer-id alice --local-ip 10.240.0.2 --peer-ip 10.240.0.1 --role echo --transport tcp --host-network --ready-file /tmp/bob-tun-ready >/tmp/bob-tun.log 2>&1 &
           TUNPID=$!
           for i in $(seq 1 90); do [ -f /tmp/bob-tun-ready ] && break; kill -0 "$TUNPID" 2>/dev/null || { cat /tmp/bob-tun.log; exit 1; }; sleep 1; done
           test -f /tmp/bob-tun-ready
@@ -176,7 +176,7 @@ jobs:
           TOKEN=$(printf '%s' "$OIDC" | jq -r .value)
           echo "::add-mask::$TOKEN"
           cd experiments/network_controller
-          sudo env MFC_TOKEN="$TOKEN" python -u mvtcp_tun_worker.py --url "$RELAY_URL" --user-id alice --peer-id bob --local-ip 10.240.0.1 --peer-ip 10.240.0.2 --role client --transport tcp --ready-file /tmp/alice-tun-ready >/tmp/alice-tun.log 2>&1 &
+          sudo env MFC_TOKEN="$TOKEN" python -u mvtcp_tun_worker.py --url "$RELAY_URL" --user-id alice --peer-id bob --local-ip 10.240.0.1 --peer-ip 10.240.0.2 --role client --transport tcp --host-network --ready-file /tmp/alice-tun-ready >/tmp/alice-tun.log 2>&1 &
           TUNPID=$!
           for i in $(seq 1 90); do [ -f /tmp/alice-tun-ready ] && break; kill -0 "$TUNPID" 2>/dev/null || { cat /tmp/alice-tun.log; exit 1; }; sleep 1; done
           test -f /tmp/alice-tun-ready
