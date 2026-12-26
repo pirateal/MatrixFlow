@@ -524,3 +524,53 @@ Run: https://github.com/pirateal/MatrixFlow/actions/runs/51967471189
 ### Next experiments
 
 Promising follow-up directions are adaptive window sizing (4/8/16/32 slots based on measured result-return rate and slab occupancy), double-buffer prefetch for the worker's compute cores, and an isolated control/heartbeat lane so control frames cannot queue behind large data frames. True RDMA or remote-memory access would require compatible hardware and network support not present in these GitHub-hosted runners.
+
+## Directional credit-window tuning and congestion boundary
+
+Three same-session sweeps measured how many FP4 tasks should be allowed in flight before verified results return credit. Each phase used the same 32,768-node FP4 tasks, packed frame format, C transform, one persistent TCP connection and relay. The phase order was run forward and then in reverse to reduce warm-up/order bias. Every run validated every task result.
+
+### Small-window sweep
+
+Run 51967911068 tested windows 1, 4, 8, 16 and 32, with 48 tasks per phase and two observations per window. Mean verified rates:
+
+| In-flight window | Mean FP4 nodes/s |
+|---:|---:|
+| 1 | 0.332 million |
+| 4 | 1.789 million |
+| 8 | 3.828 million |
+| 16 | 6.584 million |
+| 32 | 9.130 million |
+
+The 32-task window was about 27.5 times faster than a single outstanding task in that run. The coordinator reached the configured credit limit in every phase.
+
+### Medium-window sweep
+
+Runs 51968049106 and 51968054048 tested windows 16, 32, 64 and 128, with 128 tasks per phase and two observations per window. Mean rates by run:
+
+| Window | Run 51968049106 | Run 51968054048 |
+|---:|---:|---:|
+| 16 | 23.23 million | 4.10 million |
+| 32 | 42.62 million | 8.06 million |
+| 64 | 65.32 million | 13.40 million |
+| 128 | 84.04 million | 18.17 million |
+
+Absolute throughput varied by roughly four to five times between runs, consistent with variability in the temporary relay route. Both runs nevertheless showed higher throughput as the window increased from 16 to 128. The worker's maximum occupied slabs remained well below the reserved capacity, peaking at 12 in the 128-window tests.
+
+### Large-window sweep
+
+Runs 51968214731 and 51968219820 tested windows 32, 64, 128 and 256, with 256 tasks per phase and two observations per window:
+
+| Window | Run 51968214731 | Run 51968219820 |
+|---:|---:|---:|
+| 32 | 11.72 million | 8.37 million |
+| 64 | 14.09 million | 15.79 million |
+| 128 | 10.24 million | 19.17 million |
+| 256 | 8.12 million | 15.74 million |
+
+At 256, one phase in each run suffered a large slowdown, and the mean did not reliably exceed the 64- or 128-window settings. The worker reserved 256 double-buffered slabs (about 8.4 MB), but observed occupancy still peaked at only 15. This is evidence of over-queuing and relay variability rather than a need for hundreds of active CPU buffers.
+
+### Engineering conclusion
+
+The useful operating region is currently around **64–128 in-flight tasks**. A fixed 64-slot window is the conservative starting point because it reserves about 2.1 MB per worker for the paired 16.4 KB input/output slabs, while the 128-slot window reserves about 4.2 MB. A 256-slot window reserves about 8.4 MB and did not show a dependable throughput benefit. Because route conditions change, the next scheduler improvement should use additive-increase/multiplicative-decrease credit control, guided by result-return latency and worker slab occupancy, rather than hard-code 128 or 256.
+
+All sweep workflows passed their 26-test native transport and memory-slab suite. Runs: [small-window](https://github.com/pirateal/MatrixFlow/actions/runs/51967911068), [medium-window forward/reverse](https://github.com/pirateal/MatrixFlow/actions/runs/51968049106), [medium-window repeat](https://github.com/pirateal/MatrixFlow/actions/runs/51968054048), [large-window forward/reverse](https://github.com/pirateal/MatrixFlow/actions/runs/51968214731), and [large-window repeat](https://github.com/pirateal/MatrixFlow/actions/runs/51968219820).
