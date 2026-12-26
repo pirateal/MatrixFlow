@@ -308,7 +308,7 @@ jobs:
         with:
           name: matrixflow-workstation-tape
           path: tape-output/
-          retention-days: 30
+          retention-days: 90
           if-no-files-found: warn
       - name: Stop desktop processes
         if: always()
