@@ -1,0 +1,151 @@
+name: MatrixFlow Petals Multi-Question Token Benchmark
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - '.github/workflows/matrixflow-petals-token-benchmark.yml'
+
+permissions:
+  contents: read
+
+env:
+  MODEL_NAME: bigscience/bloom-560m
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+
+jobs:
+  worker:
+    name: Public Petals CPU worker (BLOOM blocks 0-2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free runner disk
+        run: |
+          sudo apt-get clean
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /usr/local/share/powershell
+          docker system prune -af || true
+          df -h /
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install Petals CPU runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Join Petals and serve blocks during benchmark
+        run: |
+          set +e
+          timeout --foreground --signal=TERM --kill-after=10s 840s python -u -m petals.cli.run_server "$MODEL_NAME" \
+            --initial_peers "$BOOTSTRAP_PEER" \
+            --public_name "MatrixFlow-BLOOM560M-benchmark" \
+            --daemon_startup_timeout 300 \
+            --throughput 0.1 --device cpu --torch_dtype float32 \
+            --block_indices "0:3" --num_handlers 1 --sender_threads 1 \
+            --max_batch_size 1 --inference_max_length 96 --max_disk_space 4GB \
+            --update_period 15 --expiration 180 --balance_quality 0 2>&1 | tee worker.log
+          status=${PIPESTATUS[0]}
+          echo "WORKER_EXIT=$status"
+          grep -Ei "Announced that blocks|Loaded .* block|Started|request|inference|error|exception" worker.log || true
+          if grep -q "Announced that blocks range(0, 3)" worker.log && grep -q "Loaded bigscience/bloom-560m block 2" worker.log; then
+            echo "WORKER_BLOCKS_READY=PASS"
+          else
+            echo "WORKER_BLOCKS_READY=FAIL"
+            exit 1
+          fi
+          if [ "$status" -ne 124 ] && [ "$status" -ne 137 ] && [ "$status" -ne 0 ]; then exit "$status"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: petals-benchmark-worker-log
+          path: worker.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  benchmark-client:
+    name: Ask three questions and measure generated-token speed
+    runs-on: ubuntu-latest
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install Petals client runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python -m pip install "transformers==4.41.2"
+      - name: Connect to Petals, ask questions, and benchmark
+        run: |
+          cat > benchmark.py <<'PY'
+          import time, traceback
+          import torch
+          from transformers import AutoTokenizer
+          from petals import AutoDistributedModelForCausalLM
+
+          torch.set_num_threads(1)
+          model_name = "bigscience/bloom-560m"
+          print("WAITING_150_SECONDS_FOR_PUBLIC_WORKER", flush=True)
+          time.sleep(150)
+          print("LOADING_TOKENIZER_AND_DISTRIBUTED_MODEL", flush=True)
+          tokenizer = AutoTokenizer.from_pretrained(model_name)
+          model = AutoDistributedModelForCausalLM.from_pretrained(model_name)
+          questions = [
+              "What is a distributed computer? Explain briefly:",
+              "How can several CPU servers cooperate to run one neural network? Answer:",
+              "What is MatrixFlow and how might multidimensional matrices help computation? Answer:"
+          ]
+          total_tokens = 0
+          total_seconds = 0.0
+          for index, prompt in enumerate(questions, 1):
+              inputs = tokenizer(prompt, return_tensors="pt")
+              print(f"QUESTION_{index}={prompt}", flush=True)
+              start = time.perf_counter()
+              with torch.inference_mode():
+                  output = model.generate(**inputs, max_new_tokens=24, do_sample=False)
+              elapsed = time.perf_counter() - start
+              new_tokens = int(output.shape[1] - inputs["input_ids"].shape[1])
+              answer = tokenizer.decode(output[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True)
+              speed = new_tokens / elapsed if elapsed else 0.0
+              total_tokens += new_tokens
+              total_seconds += elapsed
+              print(f"ANSWER_{index}={answer}", flush=True)
+              print(f"QUESTION_{index}_NEW_TOKENS={new_tokens}", flush=True)
+              print(f"QUESTION_{index}_ELAPSED_SECONDS={elapsed:.3f}", flush=True)
+              print(f"QUESTION_{index}_TOKENS_PER_SECOND={speed:.3f}", flush=True)
+          print(f"TOTAL_NEW_TOKENS={total_tokens}", flush=True)
+          print(f"TOTAL_GENERATION_SECONDS={total_seconds:.3f}", flush=True)
+          print(f"OVERALL_TOKENS_PER_SECOND={total_tokens / total_seconds if total_seconds else 0:.3f}", flush=True)
+          print("PETALS_THREE_QUESTION_BENCHMARK=PASS", flush=True)
+          PY
+          set +e
+          timeout --foreground --signal=TERM --kill-after=10s 900s python -u benchmark.py 2>&1 | tee benchmark.log
+          status=${PIPESTATUS[0]}
+          echo "CLIENT_EXIT=$status"
+          if grep -q "PETALS_THREE_QUESTION_BENCHMARK=PASS" benchmark.log; then exit 0; fi
+          echo "PETALS_THREE_QUESTION_BENCHMARK=FAIL"
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: petals-three-question-benchmark-log
+          path: benchmark.log
+          if-no-files-found: ignore
+          retention-days: 7
