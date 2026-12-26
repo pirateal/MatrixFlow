@@ -1,0 +1,135 @@
+name: MatrixFlow XFCE desktop via xrdp + Pinggy (temporary)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/xrdp-trigger.txt'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-xrdp-pinggy
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Install XFCE, xrdp and tunnel tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xfce4 xfce4-terminal xfce4-goodies dbus-x11 xrdp xorgxrdp \
+            openssh-client sshpass curl jq openssl netcat-openbsd
+
+      - name: Configure alex desktop and start xrdp
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          sudo useradd --create-home --shell /bin/bash alex
+          TEMP_PASSWORD="$(openssl rand -hex 10)"
+          echo "::add-mask::$TEMP_PASSWORD"
+          printf 'alex:%s\n' "$TEMP_PASSWORD" | sudo chpasswd
+          sudo usermod -aG ssl-cert alex
+          printf '%s\n' 'startxfce4' | sudo tee /home/alex/.xsession >/dev/null
+          sudo chown alex:alex /home/alex/.xsession
+          sudo chmod 644 /home/alex/.xsession
+
+          # Let xrdp access its TLS key and run the Xorg-backed XFCE session.
+          sudo systemctl enable xrdp
+          sudo systemctl restart xrdp
+          sleep 3
+          if ! sudo ss -lntp | grep -q ':3389'; then
+            sudo systemctl status xrdp --no-pager || true
+            sudo journalctl -u xrdp --no-pager -n 80 || true
+            echo "::error::xrdp did not open TCP port 3389."
+            exit 1
+          fi
+          if ! nc -z 127.0.0.1 3389; then
+            echo "::error::xrdp failed its local TCP check."
+            exit 1
+          fi
+
+          # Publish only a temporary, random Pinggy TCP endpoint.
+          # The random password is kept out of the workflow logs and summary.
+          (tail -f /dev/null | sshpass -p '' ssh -tt -p 443 \
+            -o StrictHostKeyChecking=accept-new \
+            -o UserKnownHostsFile=/tmp/pinggy_known_hosts \
+            -o ServerAliveInterval=25 \
+            -o ServerAliveCountMax=3 \
+            -o ExitOnForwardFailure=yes \
+            -R 0:127.0.0.1:3389 \
+            tcp@free.pinggy.io) >/tmp/pinggy.log 2>&1 &
+          PINGGY_PID=$!
+
+          ENDPOINT=""
+          for i in $(seq 1 45); do
+            ENDPOINT="$(grep -Eo 'tcp://[A-Za-z0-9.-]+:[0-9]+' /tmp/pinggy.log | tail -n1 | sed 's#^tcp://##' || true)"
+            if [ -n "$ENDPOINT" ]; then break; fi
+            if ! kill -0 "$PINGGY_PID" 2>/dev/null; then
+              cat /tmp/pinggy.log
+              echo "::error::Pinggy TCP relay exited before assigning an endpoint."
+              exit 1
+            fi
+            sleep 2
+          done
+
+          if [ -z "$ENDPOINT" ]; then
+            cat /tmp/pinggy.log
+            echo "::error::No public Pinggy TCP endpoint was assigned."
+            exit 1
+          fi
+
+          HOST="${ENDPOINT%:*}"
+          PORT="${ENDPOINT##*:}"
+          RELAY_IP="$(getent ahostsv4 "$HOST" | awk 'NR==1 {print $1}' || true)"
+          {
+            echo "## MatrixFlow temporary XFCE desktop"
+            echo
+            printf '**Host:** %s\n' "$HOST"
+            printf '**Port:** %s\n' "$PORT"
+            if [ -n "$RELAY_IP" ]; then printf '**Relay IPv4:** %s\n' "$RELAY_IP"; fi
+            echo
+            echo '**Username:** alex'
+            echo
+            echo "Connect from Windows using Remote Desktop Connection (mstsc)."
+            echo
+            echo "Temporary public TCP tunnel. Use only for testing; do not enter sensitive information."
+            echo "The password is provided separately in the short-lived connection artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          printf 'host=%s\nport=%s\nip=%s\nusername=alex\npassword=%s\n' \
+            "$HOST" "$PORT" "$RELAY_IP" "$TEMP_PASSWORD" > /tmp/xrdp-connection.txt
+          chmod 600 /tmp/xrdp-connection.txt
+          unset TEMP_PASSWORD
+          echo "XRDP_HOST=$HOST" >> "$GITHUB_ENV"
+          echo "XRDP_PORT=$PORT" >> "$GITHUB_ENV"
+          echo "xrdp is listening and Pinggy assigned $HOST:$PORT"
+
+      - name: Publish one-day connection artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-xrdp-connection
+          path: /tmp/xrdp-connection.txt
+          retention-days: 1
+
+      - name: Keep desktop and tunnel alive
+        run: |
+          set -euo pipefail
+          echo "Temporary xrdp endpoint: $XRDP_HOST:$XRDP_PORT"
+          sleep 2400
+
+      - name: Stop xrdp and Pinggy relay
+        if: always()
+        run: |
+          sudo systemctl stop xrdp || true
+          pkill -f 'tcp@free.pinggy.io' || true
+          pkill -f 'tail -f /dev/null' || true
