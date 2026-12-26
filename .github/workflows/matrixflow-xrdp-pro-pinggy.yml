@@ -143,8 +143,8 @@ jobs:
           Terminal=false
           Categories=AudioVideo;Audio;
           AUDIO
-          sudo chown alex:alex /home/alex/Desktop/*.desktop
-          sudo chmod 755 /home/alex/Desktop/*.desktop
+          sudo chown alex:alex "/home/alex/Desktop/Google Chrome.desktop" "/home/alex/Desktop/Audio Settings.desktop"
+          sudo chmod 755 "/home/alex/Desktop/Google Chrome.desktop" "/home/alex/Desktop/Audio Settings.desktop"
 
           command -v google-chrome-stable
           command -v pipewire
