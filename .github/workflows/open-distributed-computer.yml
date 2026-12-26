@@ -8,6 +8,7 @@ on:
       - matrixflow-two-runner-fabric-v2
     paths:
       - experiments/distributed_tcp_fabric/odc_runtime.py
+      - experiments/distributed_tcp_fabric/odc_memory.py
       - experiments/distributed_tcp_fabric/test_odc_runtime.py
       - experiments/distributed_tcp_fabric/mf_tcp_protocol.py
       - experiments/distributed_tcp_fabric/mf_tcp_native.c
@@ -32,7 +33,8 @@ jobs:
         shell: bash
         run: |
           cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
-          PYTHONPATH=experiments/distributed_tcp_fabric python3 -m unittest experiments/distributed_tcp_fabric/test_odc_runtime.py -v
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 -m py_compile experiments/distributed_tcp_fabric/odc_runtime.py experiments/distributed_tcp_fabric/odc_memory.py
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 -m unittest experiments.distributed_tcp_fabric.test_odc_runtime -v
           PYTHONPATH=experiments/distributed_tcp_fabric python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('ODC_NATIVE_TRANSPORT', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
 
       - name: Create short-lived worker session token
@@ -44,7 +46,7 @@ jobs:
         shell: bash
         run: |
           PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py coordinator \
-            --host 0.0.0.0 --port 8771 --tasks 48 --count 32 --rounds 512 \
+            --host 0.0.0.0 --port 8771 --operation fp4_transform --tasks 48 --fp4-nodes 65536 \
             --required-workers 3 --heartbeat-timeout 12 --lease-seconds 25 \
             --timeout 900 --auth-token "$ODC_AUTH_TOKEN" > /tmp/odc-coordinator.log 2>&1 &
           echo $! > /tmp/odc-coordinator.pid
