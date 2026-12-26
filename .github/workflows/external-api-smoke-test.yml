@@ -80,9 +80,14 @@ jobs:
                   # DNS, TLS, route and upstream auth enforcement; no paid inference occurs.
                   code, payload = request("POST", "/api/provider/test", {})
                   error = str(payload.get("error", "")) if isinstance(payload, dict) else str(payload)
-                  if "HTTP 401" not in error and "401" not in error:
-                      raise AssertionError(protocol + " model-list endpoint did not return expected auth challenge: " + repr((code, payload)))
-                  print("PASS: " + protocol + " " + expected_path + " reached; upstream correctly requires bearer credentials (401)")
+                  if protocol == "openai":
+                      if code != 400 or ("HTTP 401" not in error and "401" not in error):
+                          raise AssertionError("OpenAI /models should be reachable and require bearer auth without a key: " + repr((code, payload)))
+                      print("PASS: OpenAI /v1/models reached; expected 401 authentication challenge received")
+                  else:
+                      if code != 200 or not isinstance(payload, dict) or not isinstance(payload.get("models"), list):
+                          raise AssertionError("Ollama /api/tags should return its model catalogue: " + repr((code, payload)))
+                      print("PASS: Ollama /api/tags returned " + str(payload.get("model_count")) + " public catalogue entries")
 
                   code, payload = request("POST", "/api/provider/chat", {
                       "messages": [{"role": "user", "content": "Reply with exactly: API CONNECTOR TEST"}]
@@ -94,7 +99,7 @@ jobs:
 
               request("POST", "/api/provider/config", {"action": "clear"})
               print("PASS: provider credentials/config cleared after test")
-              print("RESULT: Both external connector paths reached their official HTTPS endpoints.")
+              print("RESULT: Both external connector paths reached their official HTTPS endpoints; Ollama model listing is public and cloud chat requires a key.")
               print("RESULT: Successful inference was not attempted because no API credentials were supplied; no usage charges were incurred.")
           finally:
               server.shutdown()
