@@ -283,3 +283,46 @@ Worker 2's status JSON is verified on `mf-hermes-v6-51922939774-worker-2-ready`:
 The coordinator then dispatched the final worker [#51923832855](https://github.com/pirateal/MatrixFlow/actions/runs/51923832855), assigned blocks `24:32`. At dispatch it had passed checkout, Python setup, and the initial coordinator-lease check, and was installing the pinned Petals runtime.
 
 Three independent worker READY markers now validate all of blocks 0–23. Worker 3 must pass the same relay validation and individual per-block load gate before the controller proceeds to route discovery and inference.
+
+## v6 first full-route inference attempt and relay data cap diagnosis
+
+The corrected v6 coordinator [#51922939774](https://github.com/pirateal/MatrixFlow/actions/runs/51922939774) passed all four worker stages and discovered the complete live route:
+
+- `REMOTE_BLOCK_COVERAGE=32/32`
+- `REMOTE_WORKER_COUNT=4`
+- `DIRECT_RPC_TEST=PASS`, logits shape `(1, 1, 128256)`, elapsed `4.135866 s`
+- A 65,536-byte bidirectional raw echo passed.
+- The 262,144-byte, 1 MiB, and 4 MiB raw echo probes failed.
+- The first 262,722-byte KV inference request did not arrive intact; the server reported `IncompleteReadError: 114688 bytes read on a total of 262722 expected bytes`, and the cached `InferenceSession` ended with `ConnectionResetError`.
+- The server had entered `TransformerConnectionHandler.rpc_inference` and was waiting for the first request. This was a transport truncation before Petals could process the ExpertRequest, not a model-block or route-discovery error.
+
+### Relay v2 limit matches the observed byte boundary
+
+The Hivemind-maintained `go-libp2p-daemon` v0.5.0 module pins `github.com/libp2p/go-libp2p v0.32.1` in its [go.mod](https://github.com/learning-at-home/go-libp2p-daemon/blob/v0.5.0/go.mod). The matching [v0.32.1 relay resources source](https://github.com/libp2p/go-libp2p/blob/v0.32.1/p2p/protocol/circuitv2/relay/resources.go) sets `RelayLimit.Data = 1 << 17` (131,072 bytes / 128 KiB) by default, in each direction per relayed connection. Its [relayLimited implementation](https://github.com/libp2p/go-libp2p/blob/v0.32.1/p2p/protocol/circuitv2/relay/relay.go#L461-L477) wraps the source stream in `io.LimitReader` and closes the read side when the limit is reached.
+
+The server received 114,688 bytes of a 262,722-byte request. That is exactly 131,072 minus 16,384 bytes, consistent with 16 KiB of earlier traffic having already consumed part of the same relayed connection's inbound allowance. The raw echo trace also showed the 256 KiB test being cut off after 32,768 payload bytes, and the 1 MiB/4 MiB tests after 114,688 bytes. This byte-boundary pattern is strong evidence of the relay's per-direction data budget. The specific remote relay peers may override their default; their negotiated limit has not yet been read directly, so record this as a well-supported diagnosis rather than a confirmed configuration read from each relay.
+
+### Relay-budget-safe inference retry
+
+The next controller is [#51924853446](https://github.com/pirateal/MatrixFlow/actions/runs/51924853446). Its client run is configured to:
+- skip the large raw echo probes so diagnostics do not consume the model connections' relay budget;
+- use a one-token diagnostic prompt and one-token prefill chunk;
+- attempt five generated tokens using the normal cached `InferenceSession` path;
+- retain the full 32-block / four-worker route validation and the one-token direct RPC test.
+
+The client added `MF_SKIP_RAW_ECHO_PROBES` support and records the setting in its metrics JSON. The controller sets it to `1` for this retry. This test is intentionally diagnostic and does not validate the expected Hermes tool-call format because the prompt is truncated to one token.
+
+The retry is currently in progress; no cached decode success or tokens/second result should be claimed until its logs show `KV_PREFILL_CHUNK=PASS` and one or more `KV_DECODE_STEP=... RPC=PASS` lines.
+
+## Current verified capability matrix
+
+| Capability | Evidence |
+|---|---|
+| Four staged CPU workers | All 4 READY status records in v6 run #51922939774 |
+| 32 model blocks discovered | `REMOTE_BLOCK_COVERAGE=32/32` |
+| Four remote worker peers | `REMOTE_WORKER_COUNT=4` |
+| Distributed one-token forward | `DIRECT_RPC_TEST=PASS`, 4.136 s |
+| Small relayed binary echo | 65,536 bytes, SHA-256 verified |
+| Large relayed stream | Fails at a byte boundary consistent with the 128 KiB relay budget |
+| Cached KV prefill/decode | First large request is truncated; retry #51924853446 tests a short prompt under the relay budget |
+| Tokens/second | Not yet measured successfully |
