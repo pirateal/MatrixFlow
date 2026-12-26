@@ -1,0 +1,110 @@
+name: MatrixFlow CPU Distributed Matrix Multiply
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "experiments/two-cpu-messaging-lab/distributed_matmul.py"
+      - ".github/workflows/matrixflow-distributed-matmul.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-distributed-matmul
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare deterministic FP4-like matrices
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install NumPy
+        run: python -m pip install --upgrade pip numpy
+      - name: Generate operands and serial reference
+        run: |
+          python experiments/two-cpu-messaging-lab/distributed_matmul.py prepare --size 64 --seed 20261226 --output matrix-input.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-matmul-input
+          path: matrix-input.json
+          retention-days: 2
+
+  workers:
+    name: Matrix worker \${{ matrix.worker_name }}
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - worker_index: 0
+            worker_name: cpu-a
+          - worker_index: 1
+            worker_name: cpu-b
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install NumPy
+        run: python -m pip install --upgrade pip numpy
+      - name: Download common matrix operands
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-matmul-input
+          path: matrix-input
+      - name: Compute assigned output rows
+        run: |
+          python experiments/two-cpu-messaging-lab/distributed_matmul.py worker \
+            --input matrix-input/matrix-input.json \
+            --worker-index \${{ matrix.worker_index }} --workers 2 \
+            --worker-name \${{ matrix.worker_name }} \
+            --output worker-\${{ matrix.worker_index }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-matmul-worker-\${{ matrix.worker_index }}
+          path: worker-\${{ matrix.worker_index }}.json
+          retention-days: 2
+
+  aggregate:
+    name: Reassemble and verify distributed result
+    needs: [prepare, workers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install NumPy
+        run: python -m pip install --upgrade pip numpy
+      - name: Download original operands
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-matmul-input
+          path: matrix-input
+      - name: Download both worker results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: matrixflow-matmul-worker-*
+          path: worker-results
+          merge-multiple: true
+      - name: Assemble and compare against serial GEMM
+        run: |
+          python experiments/two-cpu-messaging-lab/distributed_matmul.py aggregate \
+            --input matrix-input/matrix-input.json \
+            --results-glob "worker-results/worker-*.json" \
+            --workers 2 --output distributed-matmul-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-distributed-matmul-report
+          path: distributed-matmul-report.json
+          retention-days: 7
