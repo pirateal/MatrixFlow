@@ -401,3 +401,16 @@ The relay/client follow-up has been consolidated into a clean queued controller:
 - The client script includes guaranteed manager/DHT cleanup in `finally`.
 
 The earlier queued five-relay controller [#51931570125](https://github.com/pirateal/MatrixFlow/actions/runs/51931570125) was superseded/cancelled by the later run after the client cleanup and generation-only changes were committed.
+
+#### Runner hardware recorded by the READY markers
+
+For [coordinator #51931342080](https://github.com/pirateal/MatrixFlow/actions/runs/51931342080), the four independent worker markers record:
+
+| Worker | Blocks | CPU | READY time (UTC) |
+|---:|---:|---|---|
+| 0 | 0:8 | Intel Xeon Platinum 8573C | 10:00:21 |
+| 1 | 8:16 | Intel Xeon Platinum 8370C | 10:02:31 |
+| 2 | 16:24 | AMD EPYC 7763 64-Core | 10:04:39 |
+| 3 | 24:32 | Intel Xeon Platinum 8573C | 10:06:37 |
+
+Each marker has a distinct boot ID and child workflow run ID. All four READY refs are present, and the coordinator has completed its sequential worker-dispatch step. The client inference step is currently running; its final result has not yet been observed.
