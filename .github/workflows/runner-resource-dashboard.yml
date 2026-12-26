@@ -1,0 +1,66 @@
+name: MatrixFlow Single Runner Resource Dashboard
+on:
+  push:
+    branches: [single-runner-resource-dashboard]
+    paths:
+      - '.github/workflows/runner-resource-dashboard.yml'
+      - 'experiments/runner-dashboard/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-runner-resource-dashboard
+  cancel-in-progress: true
+jobs:
+  resource-dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout dashboard
+        uses: actions/checkout@v4
+      - name: Start resource API and public tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 experiments/runner-dashboard/server.py >/tmp/mf-dashboard.log 2>&1 &
+          echo $! >/tmp/mf-dashboard.pid
+          for i in {1..20}; do
+            if curl -fsS http://127.0.0.1:8000/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/api/status >/tmp/mf-status.json
+          echo "Runner status captured:"
+          python3 -c 'import json; d=json.load(open("/tmp/mf-status.json")); print("CPU:",d["cpu"]["model"],"| cores:",d["cpu"]["logical_cores"],"| RAM:",d["memory"]["total_bytes"])'
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared tunnel --url http://127.0.0.1:8000 --no-autoupdate --logfile /tmp/mf-tunnel.log >/tmp/mf-tunnel.out 2>&1 &
+          echo $! >/tmp/mf-tunnel.pid
+          URL=""
+          for i in {1..60}; do
+            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/mf-tunnel.log /tmp/mf-tunnel.out 2>/dev/null | head -n1 || true)
+            if [ -n "$URL" ]; then break; fi
+            sleep 2
+          done
+          if [ -z "$URL" ]; then
+            echo "ERROR: public tunnel URL not issued"
+            cat /tmp/mf-tunnel.log /tmp/mf-tunnel.out || true
+            exit 1
+          fi
+          echo "## MatrixFlow Resource Dashboard" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Live dashboard:** $URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**JSON telemetry:** $URL/api/status" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Health endpoint:** $URL/health" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Runner will remain available for approximately 30 minutes."
+          echo "Dashboard URL: $URL"
+          for i in {1..180}; do
+            if ! kill -0 "$(cat /tmp/mf-dashboard.pid)" 2>/dev/null; then echo "Dashboard server stopped"; exit 1; fi
+            sleep 10
+          done
+      - name: Stop dashboard and tunnel
+        if: always()
+        run: |
+          kill "$(cat /tmp/mf-tunnel.pid)" "$(cat /tmp/mf-dashboard.pid)" 2>/dev/null || true
