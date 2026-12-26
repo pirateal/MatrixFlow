@@ -253,3 +253,20 @@ The Petals CLI smoke test [#51923128973](https://github.com/pirateal/MatrixFlow/
 The duplicate simultaneous four-worker speed test [#51923128898](https://github.com/pirateal/MatrixFlow/actions/runs/51923128898) and the older tool-inference attempt [#51923128932](https://github.com/pirateal/MatrixFlow/actions/runs/51923128932) were cancelled so they would not consume resources alongside the staged experiment.
 
 **Current inference status:** worker 0's eight-block load is verified through its READY gate; worker 1 is installing; workers 2–3 are not yet started. No complete 32/32 remote-block route, successful transformer inference RPC, generated token, or tokens/second result has yet been recorded.
+
+### v6 progression update: second shard loaded, third dispatched
+
+Worker 1's status JSON is verified on `mf-hermes-v6-51922939774-worker-1-ready`:
+
+- `state: ready`, worker `1`, blocks `8:16`
+- child run [#51923346310](https://github.com/pirateal/MatrixFlow/actions/runs/51923346310)
+- CPU: `Intel(R) Xeon(R) 6973P-C`
+- READY timestamp: `2026-12-26T08:44:31Z`
+
+The strict worker gate has therefore now passed for two independent eight-block ranges: `0:8` and `8:16`. Both worker processes remain in their serving step, watching the coordinator lease.
+
+The coordinator has dispatched worker 2 [#51923557543](https://github.com/pirateal/MatrixFlow/actions/runs/51923557543), assigned blocks `16:24`. It has completed checkout and started Python setup. Worker 3 is not yet dispatched; the controller still advances sequentially.
+
+The successful two-runner DHT binary transfer recorded the SHA-256 digest:
+`0bca3b5b2577c1341e7c61a10d9b664333ab04ed8976c8b594a75353dc2fb0ef`
+for the 65,536-byte payload retrieved by worker B.
