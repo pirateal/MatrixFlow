@@ -189,7 +189,9 @@ jobs:
               --block_indices "${{ matrix.worker.blocks }}" \
               --num_handlers 1 \
               --sender_threads 1 \
-              --max_batch_size 1 \
+              # max_batch_size counts total prefill/decode tokens, not sequences.
+              # The Hermes tool prompt is multi-token; 1 would reject its first prefill.
+              --max_batch_size 256 \
               --inference_max_length 256 \
               --max_disk_space 8GB \
               --update_period 15 \
