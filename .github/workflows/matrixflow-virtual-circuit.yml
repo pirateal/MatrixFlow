@@ -14,9 +14,14 @@ on:
       - experiments/distributed_tcp_fabric/test_mf_vic_fabric.py
       - experiments/distributed_tcp_fabric/mf_tcp_native.c
       - experiments/distributed_tcp_fabric/mf_tcp_protocol.py
+      - experiments/distributed_tcp_fabric/odc_runtime.py
+      - experiments/distributed_tcp_fabric/test_odc_runtime.py
+      - docs/distributed-cpu-fabric/OPEN_DISTRIBUTED_COMPUTER.md
+      - .github/workflows/open-distributed-computer.yml
       - .github/workflows/matrixflow-virtual-circuit.yml
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -38,3 +43,9 @@ jobs:
           python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_vic_fabric.py' -v
           python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_tcp_protocol.py' -v
           python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('VIC_NATIVE_FP4_BACKEND', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
+
+  odc-four-runner:
+    uses: ./.github/workflows/open-distributed-computer.yml
+    permissions:
+      actions: read
+      contents: read
