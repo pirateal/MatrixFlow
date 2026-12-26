@@ -387,3 +387,17 @@ A consistent five-relay v6 controller [#51931570125](https://github.com/pirateal
 Worker 1 has now published READY for blocks `8:16` (child run [#51931689339](https://github.com/pirateal/MatrixFlow/actions/runs/51931689339)). Worker 2 has been dispatched as [#51931924642](https://github.com/pirateal/MatrixFlow/actions/runs/51931924642) and is installing its pinned CPU runtime. At this check the coordinator has two validated READY status refs and is waiting on worker 2.
 
 The client cleanup path has also been corrected in commit `a0ac268aaad5f5157f5e4a077d36d397f6f81ca5` in `run_client_hermes3_four_worker_speed.py`: the active route manager and DHT are now shut down in a top-level `finally` block, with explicit shutdown markers. Previously, cleanup ran only after successful generation. An inference exception could leave Petals background services alive and keep the workflow step hanging until its 35-minute timeout. The queued consistent five-relay controller will pick up this client change; the already-running coordinator has the earlier checkout.
+
+The same run has now advanced through worker 2:
+- Worker 2 [#51931924642](https://github.com/pirateal/MatrixFlow/actions/runs/51931924642) published READY for blocks `16:24`.
+- Worker 3 [#51932147502](https://github.com/pirateal/MatrixFlow/actions/runs/51932147502) has been dispatched for blocks `24:32`.
+- The coordinator is still at the sequential dispatch gate. It will start inference only after worker 3's READY marker.
+
+The relay/client follow-up has been consolidated into a clean queued controller:
+- [#51932212903](https://github.com/pirateal/MatrixFlow/actions/runs/51932212903), queued behind #51931342080.
+- Five static relays, excluding the relay that correlated with the pair of simultaneous resets.
+- Full prompt, 16-token prefill chunks, two generated tokens.
+- `MF_SKIP_TOOL_VALIDATION=1`: the test checks that tokens are generated but does not falsely claim a two-token output is a complete structured tool call.
+- The client script includes guaranteed manager/DHT cleanup in `finally`.
+
+The earlier queued five-relay controller [#51931570125](https://github.com/pirateal/MatrixFlow/actions/runs/51931570125) was superseded/cancelled by the later run after the client cleanup and generation-only changes were committed.
