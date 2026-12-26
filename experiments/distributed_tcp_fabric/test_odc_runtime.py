@@ -10,7 +10,7 @@ from mf_tcp_protocol import HELLO, TASK, TASK_REQUEST, Frame, recv_frame, send_f
 from odc_runtime import ODCServer, hash_batch, json_bytes, make_demo_tasks, run_worker
 
 
-def crash_after_first_lease(host: str, port: int, worker_id: int) -> int:
+def crash_after_first_lease(host: str, port: int, worker_id: int, auth_token: str) -> int:
     """Connect as a normal worker, accept one lease, then disappear."""
     conn = socket.create_connection((host, port), timeout=5)
     metadata = {
@@ -20,6 +20,7 @@ def crash_after_first_lease(host: str, port: int, worker_id: int) -> int:
         "memory_bytes": 0,
         "roles": ["compute"],
         "capabilities": ["sha256_batch"],
+        "auth_token": auth_token,
     }
     send_frame(conn, Frame(HELLO, worker_id, 0, json_bytes(metadata)))
     send_frame(conn, Frame(TASK_REQUEST, worker_id, 1, b""))
@@ -46,6 +47,7 @@ class TestOpenDistributedComputer(unittest.TestCase):
             required_workers=3,
             heartbeat_timeout=5,
             lease_seconds=5,
+            auth_token="test-session",
         )
         host, port = server.start()
         outcomes: dict[int, dict] = {}
@@ -53,7 +55,7 @@ class TestOpenDistributedComputer(unittest.TestCase):
 
         def run(worker_id: int):
             try:
-                outcomes[worker_id] = run_worker(host, port, worker_id, heartbeat_interval=0.1)
+                outcomes[worker_id] = run_worker(host, port, worker_id, heartbeat_interval=0.1, auth_token="test-session")
             except BaseException as exc:
                 failures.append(exc)
 
@@ -92,13 +94,13 @@ class TestOpenDistributedComputer(unittest.TestCase):
         )
         host, port = server.start()
         try:
-            lost_task_id = crash_after_first_lease(host, port, 91)
+            lost_task_id = crash_after_first_lease(host, port, 91, "test-session")
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline and server.summary()["requeued"] == 0:
                 time.sleep(0.05)
             self.assertEqual(server.summary()["requeued"], 1)
 
-            result = run_worker(host, port, 1, heartbeat_interval=0.1)
+            result = run_worker(host, port, 1, heartbeat_interval=0.1, auth_token="test-session")
             self.assertTrue(server.done.wait(5))
             summary = server.summary()
             self.assertEqual(summary["completed"], 6)
