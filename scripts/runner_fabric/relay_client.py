@@ -27,11 +27,26 @@ def endpoint(repo, token, run_id):
         time.sleep(2)
     raise TimeoutError("Timed out waiting for relay endpoint publication")
 
-def call(url, token=None, payload=None):
+def call(url, payload=None, retries=7):
+    """Retry transient Cloudflare/relay gateway failures without hiding client errors."""
     raw = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(url, data=raw, headers={"Content-Type":"application/json","User-Agent":"MatrixFlow-node"})
-    with urllib.request.urlopen(req, timeout=25) as r:
-        return r.status, r.read()
+    delay = 0.25
+    for attempt in range(retries + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=25) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code == 204:
+                return 204, exc.read()
+            if exc.code not in (429, 500, 502, 503, 504) or attempt == retries:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == retries:
+                raise
+        time.sleep(delay)
+        delay = min(delay * 2, 4.0)
+    raise RuntimeError("relay request retry loop exhausted")
 
 def main():
     ap = argparse.ArgumentParser()
@@ -41,7 +56,6 @@ def main():
     args = ap.parse_args()
     token = os.environ["GH_TOKEN"]
     base = endpoint(args.repo, token, args.run_id)
-    # Quick Tunnel DNS can take a short time to propagate to a fresh runner.
     ready = False
     last_error = None
     for attempt in range(60):
@@ -60,21 +74,24 @@ def main():
     for peer in peers:
         call(base + "/send", payload={"from":str(args.node),"to":str(peer),"payload":f"hello:{args.node}->{peer}"})
     received, latencies = set(), []
-    deadline = time.time() + 100
+    deadline = time.time() + 150
+    transient_errors = 0
     while len(received) < 3 and time.time() < deadline:
         try:
             status, raw = call(base + f"/recv/{args.node}")
             if status == 204:
+                time.sleep(0.2)
                 continue
             if status == 200:
                 msg = json.loads(raw)
                 received.add(msg["from"])
                 latencies.append((time.time()-msg["sent_at"])*1000)
-        except urllib.error.HTTPError as e:
-            if e.code != 204: raise
-        if len(received) < 3: time.sleep(0.2)
+        except Exception as exc:
+            transient_errors += 1
+            print(f"temporary receive error ({transient_errors}): {exc}", flush=True)
+            time.sleep(0.5)
     elapsed = time.perf_counter()-start
-    print(json.dumps({"node":args.node,"relay":base,"peers_received":sorted(received),"messages":len(received),"elapsed_s":round(elapsed,3),"avg_delivery_ms":round(sum(latencies)/len(latencies),1) if latencies else None},indent=2))
+    print(json.dumps({"node":args.node,"relay":base,"peers_received":sorted(received),"messages":len(received),"elapsed_s":round(elapsed,3),"avg_delivery_ms":round(sum(latencies)/len(latencies),1) if latencies else None,"transient_errors":transient_errors},indent=2))
     if len(received) != 3: raise SystemExit(f"node {args.node} did not receive all peer messages: {received}")
 
 if __name__ == "__main__": main()
