@@ -14,6 +14,7 @@ import hmac
 import json
 import os
 import socket
+import struct
 import threading
 import time
 from collections import deque
@@ -28,8 +29,11 @@ if str(HERE) not in sys.path:
 
 from mf_tcp_protocol import (  # noqa: E402
     ACK, DONE, HEARTBEAT, HELLO, RESULT, TASK, TASK_REQUEST,
-    Frame, recv_frame, send_frame,
+    MEMORY_ACK, MEMORY_GET, MEMORY_MISS, MEMORY_PUT, MEMORY_VALUE,
+    Frame, generate_fp4_pattern_into, recv_frame, send_frame,
+    transform_fp4_packed_into,
 )
+from odc_memory import ContentAddressedMemory, MemoryCapacityError
 
 JSON = dict[str, Any]
 
@@ -70,6 +74,28 @@ def hash_batch(task: JSON) -> str:
             value = hashlib.sha256(value).digest()
         aggregate.update(value)
     return aggregate.hexdigest()
+
+
+def make_fp4_tasks(
+    memory: ContentAddressedMemory,
+    total: int = 48,
+    node_count: int = 65536,
+) -> list[JSON]:
+    """Seed the logical memory store with immutable packed-FP4 input objects."""
+    if total < 1 or not 1 <= node_count <= 8 * 1024 * 1024:
+        raise ValueError("FP4 task count or node_count is outside supported limits")
+    tasks: list[JSON] = []
+    for task_id in range(1, total + 1):
+        packed = bytearray((node_count + 1) // 2)
+        generate_fp4_pattern_into(packed, node_count, seed=task_id)
+        input_key = memory.put(packed)
+        tasks.append({
+            "task_id": task_id,
+            "operation": "fp4_transform",
+            "input_key": input_key,
+            "node_count": node_count,
+        })
+    return tasks
 
 
 def make_demo_tasks(total: int = 48, count: int = 32, rounds: int = 512) -> list[JSON]:
@@ -118,6 +144,7 @@ class ODCServer:
         heartbeat_timeout: float = 12.0,
         lease_seconds: float = 20.0,
         auth_token: str | None = None,
+        memory_store: ContentAddressedMemory | None = None,
     ) -> None:
         task_list = tasks if tasks is not None else make_demo_tasks()
         ids = [int(item["task_id"]) for item in task_list]
@@ -132,6 +159,7 @@ class ODCServer:
         self.heartbeat_timeout = heartbeat_timeout
         self.lease_seconds = lease_seconds
         self.auth_token = auth_token
+        self.memory = memory_store or ContentAddressedMemory()
         self.tasks = {int(item["task_id"]): TaskState(dict(item)) for item in task_list}
         self.pending = deque(ids)
         self.workers: dict[int, WorkerState] = {}
@@ -210,7 +238,34 @@ class ODCServer:
                 if frame.peer_id != worker_id:
                     raise ValueError("frame peer ID changed within a worker session")
 
-                if frame.frame_type == HEARTBEAT:
+                if frame.frame_type == MEMORY_GET:
+                    if len(frame.payload) != 32:
+                        raise ValueError("MEMORY_GET must contain a 32-byte SHA-256 address")
+                    digest = frame.payload.hex()
+                    try:
+                        payload = self.memory.get(digest)
+                        self._send_worker_frame(
+                            worker_id, conn,
+                            Frame(MEMORY_VALUE, worker_id, frame.sequence, payload),
+                        )
+                    except KeyError:
+                        self._send_worker_frame(
+                            worker_id, conn,
+                            Frame(MEMORY_MISS, worker_id, frame.sequence, frame.payload),
+                        )
+
+                elif frame.frame_type == MEMORY_PUT:
+                    if len(frame.payload) < 32:
+                        raise ValueError("MEMORY_PUT is missing its 32-byte content address")
+                    digest = frame.payload[:32].hex()
+                    payload = frame.payload[32:]
+                    actual = self.memory.put(payload, expected_digest=digest)
+                    self._send_worker_frame(
+                        worker_id, conn,
+                        Frame(MEMORY_ACK, worker_id, frame.sequence, bytes.fromhex(actual)),
+                    )
+
+                elif frame.frame_type == HEARTBEAT:
                     heartbeat = parse_json(frame.payload)
                     with self.lock:
                         worker = self.workers.get(worker_id)
@@ -247,8 +302,13 @@ class ODCServer:
                         )
                     accepted = False
                     if is_current and record is not None:
-                        expected = hash_batch(record.spec)
-                        accepted = supplied_digest == expected
+                        if record.spec.get("operation") == "sha256_batch":
+                            expected = hash_batch(record.spec)
+                            accepted = supplied_digest == expected
+                        elif record.spec.get("operation") == "fp4_transform":
+                            accepted = self._verify_fp4_result(record.spec, worker_id, task_id, supplied_digest)
+                        else:
+                            raise ValueError("coordinator cannot verify task operation")
                     completed_all = False
                     with self.lock:
                         worker = self.workers.get(worker_id)
@@ -301,6 +361,20 @@ class ODCServer:
                     conn.close()
                 except OSError:
                     pass
+
+    def _verify_fp4_result(self, task: JSON, worker_id: int, task_id: int, supplied_digest: str) -> bool:
+        try:
+            source = self.memory.get(str(task["input_key"]))
+            count = int(task["node_count"])
+            expected_output = bytearray((count + 1) // 2)
+            transform_fp4_packed_into(source, expected_output, count, worker_id, task_id)
+            expected_digest = self.memory.digest(expected_output)
+            if supplied_digest != expected_digest:
+                return False
+            received = self.memory.get(supplied_digest)
+            return received == bytes(expected_output)
+        except (KeyError, ValueError, TypeError):
+            return False
 
     def _send_worker_frame(self, worker_id: int, conn: socket.socket, frame: Frame) -> bool:
         with self.lock:
@@ -419,6 +493,7 @@ class ODCServer:
                 "attempts": attempts,
                 "requeued": self.requeued,
                 "verified_results": self.accepted_results,
+                "logical_memory": self.memory.stats().__dict__,
                 "errors": list(self.errors),
             }
 
@@ -472,7 +547,7 @@ def run_worker(
         "cpu_count": os.cpu_count() or 1,
         "memory_bytes": memory_bytes(),
         "roles": ["compute"],
-        "capabilities": ["sha256_batch"],
+        "capabilities": ["sha256_batch", "fp4_transform", "logical-memory"],
         "transport": "matrixflow-framed-tcp",
         "auth_token": auth_token or "",
     }
@@ -496,6 +571,37 @@ def run_worker(
 
     heartbeat_thread = threading.Thread(target=heartbeat_sender, daemon=True)
     heartbeat_thread.start()
+    def memory_get(digest: str, sequence: int) -> bytes:
+        raw_digest = bytes.fromhex(digest)
+        if len(raw_digest) != 32:
+            raise ValueError("invalid logical-memory content address")
+        with send_lock:
+            send_frame(conn, Frame(MEMORY_GET, worker_id, sequence, raw_digest))
+        response = recv_frame(conn)
+        if response.peer_id != worker_id or response.sequence != sequence:
+            raise ValueError("logical-memory response identity mismatch")
+        if response.frame_type == MEMORY_MISS:
+            raise KeyError(digest)
+        if response.frame_type != MEMORY_VALUE:
+            raise ValueError("unexpected logical-memory read response")
+        if hashlib.sha256(response.payload).hexdigest() != digest:
+            raise ValueError("logical-memory object failed client-side SHA-256 check")
+        return response.payload
+
+    def memory_put(payload: bytes, sequence: int) -> str:
+        digest = hashlib.sha256(payload).hexdigest()
+        with send_lock:
+            send_frame(conn, Frame(MEMORY_PUT, worker_id, sequence, bytes.fromhex(digest) + payload))
+        response = recv_frame(conn)
+        if (
+            response.frame_type != MEMORY_ACK
+            or response.peer_id != worker_id
+            or response.sequence != sequence
+            or response.payload != bytes.fromhex(digest)
+        ):
+            raise ValueError("logical-memory write was not acknowledged")
+        return digest
+
     request_sequence = 0
     try:
         while True:
@@ -523,13 +629,28 @@ def run_worker(
             with state_lock:
                 current.update({"task_id": task_id, "attempt": attempt})
             started = time.process_time()
-            digest = hash_batch(task)
+            operation = task.get("operation")
+            if operation == "sha256_batch":
+                digest = hash_batch(task)
+                work_units = int(task["count"]) * int(task["rounds"])
+            elif operation == "fp4_transform":
+                source = memory_get(str(task["input_key"]), task_id)
+                node_count = int(task["node_count"])
+                required = (node_count + 1) // 2
+                if len(source) != required:
+                    raise ValueError("logical-memory FP4 input has incorrect packed size")
+                output = bytearray(required)
+                transform_fp4_packed_into(source, output, node_count, worker_id, task_id)
+                digest = memory_put(bytes(output), task_id)
+                work_units = node_count
+            else:
+                raise ValueError("worker does not support task operation: %s" % operation)
             cpu_seconds = time.process_time() - started
             result = {
                 "task_id": task_id,
                 "attempt": attempt,
                 "digest": digest,
-                "work_units": int(task["count"]) * int(task["rounds"]),
+                "work_units": work_units,
                 "cpu_seconds": cpu_seconds,
             }
             with send_lock:
@@ -561,7 +682,15 @@ def coordinator_main(args: argparse.Namespace) -> int:
     server = ODCServer(
         host=args.host,
         port=args.port,
-        tasks=make_demo_tasks(args.tasks, args.count, args.rounds),
+        tasks=(
+            make_fp4_tasks(
+                ContentAddressedMemory(args.memory_capacity_mb * 1024 * 1024),
+                args.tasks,
+                args.fp4_nodes,
+            )
+            if args.operation == "fp4_transform"
+            else make_demo_tasks(args.tasks, args.count, args.rounds)
+        ),
         required_workers=args.required_workers,
         heartbeat_timeout=args.heartbeat_timeout,
         lease_seconds=args.lease_seconds,
@@ -606,6 +735,9 @@ def build_parser() -> argparse.ArgumentParser:
     coordinator.add_argument("--tasks", type=int, default=48)
     coordinator.add_argument("--count", type=int, default=32)
     coordinator.add_argument("--rounds", type=int, default=512)
+    coordinator.add_argument("--operation", choices=("sha256_batch", "fp4_transform"), default="sha256_batch")
+    coordinator.add_argument("--fp4-nodes", type=int, default=65536)
+    coordinator.add_argument("--memory-capacity-mb", type=int, default=128)
     coordinator.add_argument("--required-workers", type=int, default=3)
     coordinator.add_argument("--heartbeat-timeout", type=float, default=12.0)
     coordinator.add_argument("--lease-seconds", type=float, default=20.0)
