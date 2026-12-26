@@ -461,6 +461,50 @@ class ControllerState:
             return 403, {"ok": False, "error": "compute_admin_required"}
         return 200, {"ok": True, **self.task_queue.stats()}
 
+    def set_compute_gate(
+        self, requester: str, gate_name: str, body: dict[str, Any]
+    ) -> tuple[int, dict[str, Any]]:
+        if self.task_queue is None:
+            return 503, {"ok": False, "error": "compute_queue_disabled"}
+        if not self.is_admin(requester):
+            return 403, {"ok": False, "error": "compute_admin_required"}
+        state = body.get("state") if isinstance(body, dict) else None
+        if state not in {"pending", "released", "aborted", "done"}:
+            return 400, {"ok": False, "error": "invalid_gate_state"}
+        try:
+            value = self.task_queue.set_gate(gate_name, state)
+        except (TypeError, ValueError) as exc:
+            return 400, {"ok": False, "error": "invalid_gate", "detail": str(exc)}
+        return 200, {"ok": True, **value}
+
+    def get_compute_gate(
+        self, requester: str, gate_name: str
+    ) -> tuple[int, dict[str, Any]]:
+        if self.task_queue is None:
+            return 503, {"ok": False, "error": "compute_queue_disabled"}
+        if not self.is_admin(requester) and requester not in self.task_workers:
+            return 403, {"ok": False, "error": "compute_identity_required"}
+        try:
+            return 200, {"ok": True, **self.task_queue.get_gate(gate_name)}
+        except (TypeError, ValueError) as exc:
+            return 400, {"ok": False, "error": "invalid_gate", "detail": str(exc)}
+
+    def acknowledge_compute_gate(
+        self, worker_id: str, gate_name: str, body: dict[str, Any]
+    ) -> tuple[int, dict[str, Any]]:
+        if self.task_queue is None:
+            return 503, {"ok": False, "error": "compute_queue_disabled"}
+        if worker_id not in self.task_workers:
+            return 403, {"ok": False, "error": "compute_worker_required"}
+        value = body.get("value") if isinstance(body, dict) else None
+        if not isinstance(value, str):
+            return 400, {"ok": False, "error": "gate_ack_value_required"}
+        try:
+            ack = self.task_queue.acknowledge_gate(gate_name, worker_id, value)
+        except (TypeError, ValueError) as exc:
+            return 400, {"ok": False, "error": "invalid_gate_ack", "detail": str(exc)}
+        return 200, {"ok": True, **ack}
+
 
 def make_handler(state: ControllerState):
     class Handler(BaseHTTPRequestHandler):
@@ -564,6 +608,41 @@ def make_handler(state: ControllerState):
                 self._send_json(status, result)
                 return
 
+
+            if path.startswith("/v1/compute/gates/"):
+                suffix = path[len("/v1/compute/gates/"):]
+                parts = suffix.split("/")
+                gate_name = parts[0] if parts else ""
+                if len(parts) == 2 and parts[1] == "ack":
+                    raw = self._read_body(MAX_JSON_BYTES)
+                    if raw is None:
+                        return
+                    try:
+                        body = json.loads(raw.decode("utf-8") or "{}")
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        self._send_json(400, {"ok": False, "error": "invalid_json"})
+                        return
+                    if not isinstance(body, dict):
+                        self._send_json(400, {"ok": False, "error": "json_object_required"})
+                        return
+                    status, result = state.acknowledge_compute_gate(user_id, gate_name, body)
+                    self._send_json(status, result)
+                    return
+                if len(parts) == 1:
+                    raw = self._read_body(MAX_JSON_BYTES)
+                    if raw is None:
+                        return
+                    try:
+                        body = json.loads(raw.decode("utf-8") or "{}")
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        self._send_json(400, {"ok": False, "error": "invalid_json"})
+                        return
+                    if not isinstance(body, dict):
+                        self._send_json(400, {"ok": False, "error": "json_object_required"})
+                        return
+                    status, result = state.set_compute_gate(user_id, gate_name, body)
+                    self._send_json(status, result)
+                    return
 
             if path == "/v1/tasks":
                 if state.task_queue is None:
@@ -690,6 +769,14 @@ def make_handler(state: ControllerState):
             if parsed.path == "/v1/status":
                 self._send_json(200, state.status(user_id))
                 return
+
+            if parsed.path.startswith("/v1/compute/gates/"):
+                suffix = parsed.path[len("/v1/compute/gates/"):]
+                parts = suffix.split("/")
+                if len(parts) == 1:
+                    status, result = state.get_compute_gate(user_id, parts[0])
+                    self._send_json(status, result)
+                    return
 
             if parsed.path == "/v1/tasks/stats":
                 status, result = state.task_stats(user_id)
