@@ -23,6 +23,7 @@ from mf_tcp_protocol import (
     pack_fp4,
     recv_frame,
     send_frame,
+    send_frames,
     unpack_fp4,
 )
 
@@ -55,7 +56,9 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         send_frame(sock, Frame(HELLO, worker_id, 0, bytes([worker_id])))
 
-        # Stage 1: coordinator-to-worker FP4 tasks and checked results.
+        # Stage 1: receive the complete task window before returning a batched response.
+        core_responses: list[Frame] = []
+        expected_core_acks: dict[int, tuple[int, bytes]] = {}
         for sequence in range(rounds):
             task = recv_frame(sock)
             if task.frame_type != TASK or task.peer_id != worker_id or task.sequence != sequence:
@@ -68,10 +71,17 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
 
             values = unpack_fp4(task.payload[8:], count)
             packed_result = pack_fp4(transform(values, worker_id, sequence))
-            send_frame(sock, Frame(HEARTBEAT, worker_id, sequence, struct.pack("!I", task_id)))
+            core_responses.append(
+                Frame(HEARTBEAT, worker_id, sequence, struct.pack("!I", task_id))
+            )
             result_body = struct.pack("!II", task_id, count) + packed_result
-            send_frame(sock, Frame(RESULT, worker_id, sequence, result_body))
+            core_responses.append(Frame(RESULT, worker_id, sequence, result_body))
+            expected_core_acks[sequence] = (task_id, packed_result)
 
+        # One outbound write flushes all heartbeats and results for this task window.
+        send_frames(sock, core_responses)
+        for sequence in range(rounds):
+            task_id, packed_result = expected_core_acks[sequence]
             ack = recv_frame(sock)
             expected_ack = struct.pack("!I", task_id) + hashlib.sha256(packed_result).digest()
             if (
