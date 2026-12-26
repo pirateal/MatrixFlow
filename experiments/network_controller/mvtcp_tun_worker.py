@@ -228,9 +228,14 @@ def main():
         if endpoint.errors:
             raise RuntimeError("; ".join(endpoint.errors))
         print("MVTCP_CROSS_RUNNER_TUN=PASS")
+        print("transport=" + args.transport.upper())
         print("role=" + args.role)
         print("local_ip=" + args.local_ip + " peer_ip=" + args.peer_ip)
         print("relay_acknowledged=" + str(endpoint.acks))
+        if args.transport == "tcp":
+            print("MVTCP_CROSS_RUNNER_TCP=PASS")
+        else:
+            print("MVTCP_CROSS_RUNNER_UDP=PASS")
     finally:
         if echo and echo.poll() is None:
             echo.terminate()
