@@ -144,6 +144,36 @@ class NetworkControllerIntegrationTest(unittest.TestCase):
             alice.close()
             bob.close()
 
+    def test_poll_acknowledges_previous_message_and_returns_next(self):
+        alice = NetworkAgent(f"http://127.0.0.1:{self.port}", "alice", ALICE_TOKEN)
+        bob = NetworkAgent(f"http://127.0.0.1:{self.port}", "bob", BOB_TOKEN)
+        try:
+            alice.connect()
+            bob.connect()
+            first = alice.send("bob", b"first", message_id="inline-ack-1")
+            second = alice.send("bob", b"second", message_id="inline-ack-2")
+            self.assertTrue(first["queued"])
+            self.assertTrue(second["queued"])
+
+            first_received = bob.receive(0)
+            self.assertIsNotNone(first_received)
+            first_metadata, first_payload = first_received
+            self.assertEqual(first_metadata["message_id"], "inline-ack-1")
+            self.assertEqual(first_payload, b"first")
+
+            # The next poll ACKs the previous frame and fetches the next one
+            # in a single HTTP request.
+            second_received = bob.receive(0, acknowledge_id=first_metadata["message_id"])
+            self.assertIsNotNone(second_received)
+            second_metadata, second_payload = second_received
+            self.assertEqual(second_metadata["message_id"], "inline-ack-2")
+            self.assertEqual(second_payload, b"second")
+            bob.acknowledge(second_metadata["message_id"])
+            self.assertEqual(self.server.state.total_acknowledged, 2)
+        finally:
+            alice.close()
+            bob.close()
+
     def test_http11_connection_is_reused_across_agent_requests(self):
         agent = NetworkAgent(f"http://127.0.0.1:{self.port}", "alice", ALICE_TOKEN)
         try:
