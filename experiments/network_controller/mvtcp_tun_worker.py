@@ -149,10 +149,14 @@ def main():
         ns("ip", "addr", "add", args.local_ip + "/32", "dev", tun.name, check=True)
         ns("ip", "route", "add", args.peer_ip + "/32", "dev", tun.name, check=True)
 
-        sender = NetworkAgent(args.url, args.user_id, token, timeout=30)
-        receiver = NetworkAgent(args.url, args.user_id, token, timeout=30)
+        print("MVTCP_AGENT_CONNECT_START role=" + args.role + " endpoint=sender", flush=True)
+        sender = NetworkAgent(args.url, args.user_id, token, timeout=20)
+        receiver = NetworkAgent(args.url, args.user_id, token, timeout=20)
         sender.connect("mvtcp-sender-" + args.user_id)
+        print("MVTCP_AGENT_CONNECT_PASS role=" + args.role + " endpoint=sender", flush=True)
+        print("MVTCP_AGENT_CONNECT_START role=" + args.role + " endpoint=receiver", flush=True)
         receiver.connect("mvtcp-receiver-" + args.user_id)
+        print("MVTCP_AGENT_CONNECT_PASS role=" + args.role + " endpoint=receiver", flush=True)
         endpoint = Endpoint(args, tun, sender, receiver)
         endpoint.start()
 
