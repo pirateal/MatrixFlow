@@ -17,6 +17,7 @@ from pathlib import Path
 MAGIC = b"MF4!"
 VERSION = 1
 MAX_PAYLOAD = 16 * 1024 * 1024
+MAX_BATCH_BYTES = 16 * 1024 * 1024
 _HEADER = struct.Struct("!4sBBHHII32s")
 
 HELLO = 1
@@ -55,6 +56,10 @@ def _load_native():
             ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
         ]
         library.mf_send_frame.restype = ctypes.c_int
+        library.mf_send_raw.argtypes = [
+            ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
+        ]
+        library.mf_send_raw.restype = ctypes.c_int
         library.mf_recv_frame.argtypes = [
             ctypes.c_int, ctypes.POINTER(ctypes.c_uint8),
             ctypes.POINTER(ctypes.c_uint16), ctypes.POINTER(ctypes.c_uint16),
@@ -164,6 +169,38 @@ def send_frame(sock: socket.socket, frame: Frame) -> None:
     rc = _NATIVE.mf_send_frame(
         sock.fileno(), frame.frame_type, frame.flags, frame.peer_id,
         frame.sequence, payload_pointer, len(payload), _timeout_ms(sock),
+    )
+    if rc != 0:
+        error_number = ctypes.get_errno() or 5
+        raise OSError(error_number, os.strerror(error_number))
+
+
+def send_frames_python(sock: socket.socket, frames) -> None:
+    """Send a bounded group of frames in one contiguous socket write."""
+    encoded = [encode_frame(frame) for frame in frames]
+    total_bytes = sum(map(len, encoded))
+    if total_bytes > MAX_BATCH_BYTES:
+        raise ValueError("frame batch exceeds MAX_BATCH_BYTES")
+    if encoded:
+        sock.sendall(b"".join(encoded))
+
+
+def send_frames(sock: socket.socket, frames) -> None:
+    """Send several complete frames in one native write, with Python fallback."""
+    encoded = [encode_frame(frame) for frame in frames]
+    total_bytes = sum(map(len, encoded))
+    if total_bytes > MAX_BATCH_BYTES:
+        raise ValueError("frame batch exceeds MAX_BATCH_BYTES")
+    if not encoded:
+        return
+
+    batch = b"".join(encoded)
+    if _NATIVE is None:
+        sock.sendall(batch)
+        return
+
+    rc = _NATIVE.mf_send_raw(
+        sock.fileno(), ctypes.c_char_p(batch), len(batch), _timeout_ms(sock),
     )
     if rc != 0:
         error_number = ctypes.get_errno() or 5
