@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import socket
 import threading
@@ -9,7 +10,8 @@ import unittest
 from mf_tcp_protocol import HELLO, TASK, TASK_REQUEST, Frame, recv_frame, send_frame
 from odc_memory import ContentAddressedMemory, MemoryCapacityError, MemoryIntegrityError
 from odc_runtime import (
-    ODCServer, hash_batch, json_bytes, make_demo_tasks, make_fp4_tasks, run_worker,
+    ODCServer, hash_batch, json_bytes, make_demo_tasks, make_fp4_tasks,
+    run_worker, worker_pool_main,
 )
 
 
@@ -180,6 +182,35 @@ class TestOpenDistributedComputer(unittest.TestCase):
                 output = memory.get(record.result)
                 self.assertEqual(len(output), (record.spec["node_count"] + 1) // 2)
                 self.assertEqual(memory.digest(output), record.result)
+        finally:
+            server.stop()
+
+    def test_worker_pool_uses_multiple_independent_cpu_sessions(self):
+        server = ODCServer(
+            host="127.0.0.1",
+            port=0,
+            tasks=make_demo_tasks(total=16, count=8, rounds=16),
+            required_workers=4,
+            heartbeat_timeout=5,
+            lease_seconds=5,
+            auth_token="test-session",
+        )
+        host, port = server.start()
+        try:
+            rc = worker_pool_main(argparse.Namespace(
+                host=host,
+                port=port,
+                worker_id_base=50,
+                count=4,
+                heartbeat_interval=0.1,
+                auth_token="test-session",
+            ))
+            self.assertEqual(rc, 0)
+            self.assertTrue(server.done.wait(2))
+            summary = server.summary()
+            self.assertEqual(summary["completed"], 16)
+            self.assertEqual(summary["verified_results"], 16)
+            self.assertEqual(summary["errors"], [])
         finally:
             server.stop()
 
