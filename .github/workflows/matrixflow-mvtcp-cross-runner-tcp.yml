@@ -1,12 +1,6 @@
 name: MatrixFlow MVTCP Cross-Runner TCP Stream
 
 on:
-  push:
-    branches:
-      - cache-aware-matrixflow-lab
-    paths:
-      - ".github/workflows/matrixflow-mvtcp-cross-runner-tcp.yml"
-      - "experiments/network_controller/**"
   workflow_dispatch:
 
 permissions:
@@ -15,8 +9,8 @@ permissions:
   id-token: write
 
 concurrency:
-  group: mvtcp-cross-runner-${{ github.run_id }}
-  cancel-in-progress: false
+  group: mvtcp-cross-runner-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   bootstrap:
