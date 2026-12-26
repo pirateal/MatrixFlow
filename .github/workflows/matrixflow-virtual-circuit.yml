@@ -28,7 +28,7 @@ jobs:
       - name: Build native FP4 execution backend
         run: |
           cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
-      - name: Run local and remote circuit tests
+      - name: Run local circuit graph and remote socketpair tests
         env:
           PYTHONPATH: experiments/distributed_tcp_fabric
         run: |
