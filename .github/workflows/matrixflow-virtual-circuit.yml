@@ -16,6 +16,7 @@ on:
       - experiments/distributed_tcp_fabric/mf_discovery.py
       - experiments/distributed_tcp_fabric/test_mf_discovery.py
       - experiments/distributed_tcp_fabric/MATRIXFLOW_DISCOVERY.md
+      - START_MATRIXFLOW_DISCOVERY.bat
       - experiments/distributed_tcp_fabric/test_mf_cuda_worker.py
       - experiments/distributed_tcp_fabric/cuda_tile_smoke.py
       - experiments/distributed_tcp_fabric/REMOTE_CUDA_TILE.md
