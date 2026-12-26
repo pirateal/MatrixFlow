@@ -103,13 +103,15 @@ def remote_fp4_transform(
     node_count: int,
     sequence: int,
     worker_id: int = VIC_PEER_ID,
+    configured: bool = False,
 ) -> bytes:
     """Execute one FP4 circuit node remotely on an already connected tile."""
     conn.settimeout(120)
-    send_frame(conn, Frame(HELLO, 1, 0, b"MF_VIC_TILE_READY"))
-    hello = recv_frame(conn)
-    if hello.frame_type != HELLO or hello.payload != b"MF_VIC_TILE_CONFIGURED":
-        raise RuntimeError("remote VIC tile did not configure")
+    if not configured:
+        send_frame(conn, Frame(HELLO, 1, 0, b"MF_VIC_TILE_READY"))
+        hello = recv_frame(conn)
+        if hello.frame_type != HELLO or hello.payload != b"MF_VIC_TILE_CONFIGURED":
+            raise RuntimeError("remote VIC tile did not configure")
     meta = {
         "operation": "fp4_transform",
         "node_count": int(node_count),
