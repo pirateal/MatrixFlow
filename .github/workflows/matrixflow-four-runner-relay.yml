@@ -1,0 +1,81 @@
+name: MatrixFlow Four-Runner TCP Relay Experiment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: matrixflow-four-runner-relay
+  cancel-in-progress: false
+
+jobs:
+  node:
+    name: Relay node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start temporary relay and publish endpoint (node 1)
+        if: matrix.node == 1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_REF: ${{ github.ref_name }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 scripts/runner_fabric/tcp_relay.py --port 8765 > /tmp/mf-relay.log 2>&1 &
+          echo $! > /tmp/mf-relay.pid
+          for i in $(seq 1 20); do
+            curl -fsS http://127.0.0.1:8765/recv/1 >/dev/null || test "$?" = 22
+            break
+          done
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8765 > /tmp/cf.log 2>&1 &
+          echo $! > /tmp/cf.pid
+          for i in $(seq 1 60); do
+            URL=$(grep -o 'https://[a-zA-Z0-9-]*\.trycloudflare\.com' /tmp/cf.log | head -n1 || true)
+            if [ -n "$URL" ]; then break; fi
+            sleep 2
+          done
+          test -n "${URL:-}" || { cat /tmp/cf.log; exit 1; }
+          python3 - <<'PY'
+          import base64,json,os,urllib.request
+          repo=os.environ["GH_REPOSITORY"]; path="experiments/distributed_runners/relay-endpoint.json"
+          api=f"https://api.github.com/repos/{repo}/contents/{path}"
+          token=os.environ["GH_TOKEN"]
+          headers={"Authorization":f"Bearer {token}","Accept":"application/vnd.github+json","User-Agent":"MatrixFlow"}
+          try:
+              req=urllib.request.Request(api+"?ref="+os.environ["GH_REF"],headers=headers)
+              with urllib.request.urlopen(req) as r: sha=json.load(r)["sha"]
+          except Exception: sha=None
+          obj={"run_id":os.environ["GH_RUN_ID"],"url":os.environ["RELAY_URL"]}
+          body={"message":"Publish temporary runner relay endpoint","content":base64.b64encode(json.dumps(obj).encode()).decode(),"branch":os.environ["GH_REF"]}
+          if sha: body["sha"]=sha
+          req=urllib.request.Request(api,data=json.dumps(body).encode(),headers={**headers,"Content-Type":"application/json"},method="PUT")
+          with urllib.request.urlopen(req) as r: print("Published relay endpoint:",r.status)
+          PY
+        env:
+          RELAY_URL: ${{ steps.relay.outputs.url }}
+
+      - name: Wait for relay endpoint and exchange messages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/runner_fabric/relay_client.py \
+            --node "${{ matrix.node }}" \
+            --repo "${{ github.repository }}" \
+            --run-id "${{ github.run_id }}"
+
+      - name: Stop relay processes (node 1)
+        if: always() && matrix.node == 1
+        run: |
+          kill "$(cat /tmp/cf.pid)" "$(cat /tmp/mf-relay.pid)" 2>/dev/null || true
