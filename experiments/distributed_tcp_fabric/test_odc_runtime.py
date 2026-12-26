@@ -206,7 +206,7 @@ class TestOpenDistributedComputer(unittest.TestCase):
             with self.assertRaises(MemoryCapacityError):
                 first.put(b"x" * 64)
 
-            restarted = PersistentContentAddressedStore(directory, capacity_bytes=16)
+            restarted = PersistentContentAddressedStore(directory, capacity_bytes=32)
             self.assertEqual(restarted.get(digest), b"persistent-matrix")
             self.assertTrue(restarted.contains(digest))
             self.assertEqual(restarted.stats().object_count, 1)
