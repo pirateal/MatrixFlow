@@ -419,8 +419,18 @@ jobs:
           sudo cp /var/log/xrdp-sesman.log /tmp/matrixflow-rdp-diagnostics/ 2>/dev/null || true
           sudo find /home/alex -maxdepth 1 -name '.xorgxrdp.*.log' \
             -exec cp {} /tmp/matrixflow-rdp-diagnostics/ \; 2>/dev/null || true
-          ps -ef | grep -E 'xfce4-session|xfwm4|xfce4-panel|xfdesktop|xfconfd|plank' \
+          ps -ef | grep -E 'xfce4-session|xfwm4|xfce4-panel|xfdesktop|xfconfd|plank|Xorg|xrdp' \
             | grep -v grep > /tmp/matrixflow-rdp-diagnostics/desktop-processes.txt || true
+          sudo chown -R "$USER:$USER" /tmp/matrixflow-rdp-diagnostics
+          chmod -R a+rX /tmp/matrixflow-rdp-diagnostics
+          sudo systemctl status xrdp xrdp-sesman --no-pager -l || true
+          sudo ss -lntp | grep -E ':(3389|3350)\\b' || true
+          sudo journalctl -u xrdp -u xrdp-sesman --no-pager -n 180 || true
+          cat /tmp/matrixflow-rdp-diagnostics/freerdp-client.log || true
+          cat /tmp/matrixflow-rdp-diagnostics/desktop-processes.txt || true
+          for logfile in /home/alex/.xorgxrdp.*.log /home/alex/.xsession-errors; do
+            if [ -f "$logfile" ]; then echo "===== $logfile ====="; sudo tail -n 180 "$logfile"; fi
+          done
           if [ "$RDP_SELFTEST_STATUS" -ne 0 ]; then
             echo "::error::Real xrdp login test failed; see matrixflow-xrdp-desktop-diagnostics artifact."
             exit 1
