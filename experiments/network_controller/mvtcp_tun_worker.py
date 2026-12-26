@@ -109,7 +109,7 @@ class Endpoint:
                     if packet.source != self.peer or packet.destination != self.local:
                         raise RuntimeError("virtual IP source/destination ACL mismatch")
                     flags = packet.payload[33] if packet.protocol == 6 and len(packet.payload) >= 34 else 0
-                    if self.drop_first_tcp_data and self.args.role == "echo" and packet.protocol == 6:
+                    if self.drop_first_tcp_data and packet.protocol == 6:
                         ip_header_len = (packet.payload[0] & 15) * 4
                         tcp_header_len = ((packet.payload[ip_header_len + 12] >> 4) * 4)
                         tcp_payload_len = len(packet.payload) - ip_header_len - tcp_header_len
@@ -274,6 +274,15 @@ def main():
                 if result.returncode != 0 or "MVTCP_TCP_STRESS_CLIENT_PASS" not in result.stdout:
                     raise RuntimeError("TCP client failed: " + result.stderr + result.stdout)
                 print(result.stdout, end="", flush=True)
+                if args.drop_first_tcp_data:
+                    if endpoint.dropped_tcp_sequence is None:
+                        raise RuntimeError("client-side fault injection did not drop a TCP data segment")
+                    if not endpoint.retransmitted_dropped_tcp_sequence:
+                        raise RuntimeError("remote TCP sender did not retransmit the deliberately dropped segment")
+                    print(
+                        "MVTCP_TCP_LOSS_RECOVERY_PASS role=" + args.role
+                        + " seq=" + str(endpoint.dropped_tcp_sequence), flush=True
+                    )
             else:
                 client_code = (
                     "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
