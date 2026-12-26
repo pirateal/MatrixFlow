@@ -1,4 +1,4 @@
-name: MatrixFlow Four-Worker Petals IPFS Distributed Inference
+name: MatrixFlow Two-Worker Petals IPFS Distributed Inference
 
 on:
   workflow_dispatch:
@@ -81,13 +81,13 @@ jobs:
             experiments/petals-eight-worker/run_worker_supervised.py \
             experiments/petals-eight-worker/test_worker_supervisor.py
           (cd experiments/petals-eight-worker && python -m unittest -v test_worker_supervisor.py)
-      - name: Serve three BLOOM-560M blocks through IPFS-bootstrapped Petals
+      - name: Serve twelve BLOOM-560M blocks through IPFS-bootstrapped Petals
         timeout-minutes: 11
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
-          MF_CLIENT_JOB_NAME: "Generate tokens through eight Petals CPU workers"
+          MF_CLIENT_JOB_NAME: "Generate tokens through two Petals CPU workers"
         run: |
           set +e
           timeout --foreground --signal=TERM --kill-after=12s 600s \
@@ -139,7 +139,7 @@ jobs:
           retention-days: 5
 
   distributed-generation:
-    name: Generate tokens through eight Petals CPU workers
+    name: Generate tokens through two Petals CPU workers
     runs-on: ubuntu-latest
     timeout-minutes: 23
     # Must run alongside the servers; Petals model blocks are only available
