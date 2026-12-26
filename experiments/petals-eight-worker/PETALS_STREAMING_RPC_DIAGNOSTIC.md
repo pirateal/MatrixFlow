@@ -52,7 +52,9 @@ The single-worker trace [#51896439044](https://github.com/pirateal/MatrixFlow/ac
 
 This moves the problem below the model and below client-side queue handling: the request is written into a libp2p stream, but the worker-side Python callback does not receive it.
 
-Commit [`397e733`](https://github.com/pirateal/MatrixFlow/commit/397e7332d82892d23b71d14e1525b6656ce0c6ec) adds a trace at `ControlClient._handler`, the worker's local incoming-stream callback, plus a raw `MatrixFlowStreamProbe.echo` protocol registered on the same worker P2P daemon. A matching client sends an eight-byte echo probe after ordinary remote forward. This separates generic stream delivery from Petals-specific inference dispatch. Retest [#51897465050](https://github.com/pirateal/MatrixFlow/actions/runs/51897465050) is active; its worker and client were both installing the original Petals/Hivemind runtime at the last status check.
+Retest [#51897465050](https://github.com/pirateal/MatrixFlow/actions/runs/51897465050) verified that the raw echo path fails in the same way as inference: the client opens `MatrixFlowStreamProbe.echo`, sends eight bytes, then receives immediate EOF. On the worker, the inference and echo handlers are registered, `listen_task_done=False`, but there is no `MFC_SERVER_CONTROL_STREAM=ENTER` and no raw echo callback. The worker peer ID in the client stream info exactly matches `MFC_PETALS_TRANSPORT_PEER_ID`, so peer selection is not the issue.
+
+The next patch adds a local Unix-socket self-test that bypasses libp2p and sends a synthetic `StreamInfo` plus eight bytes directly to the worker's `ControlClient` listener. If it passes, the Python listener and callback are healthy and the failure lies in p2pd/libp2p's remote stream delivery. If it fails, the local callback listener setup is defective. This probe is in [commit `302ee2a`](https://github.com/pirateal/MatrixFlow/commit/302ee2a577355edb50dd4eb3e4ab5fa86726fd63).
 
 Keep the next run at one worker. Do not restart the seven-worker Hermes layout until the single-worker raw echo and inference stream are working.
 

@@ -56,6 +56,7 @@ Test overlay addresses: Alice `10.240.0.1`, Bob `10.240.0.2`. The example prefix
 | Eight-worker MFC1 logical mesh: 56 directed binary messages, 56 ACKs | [#51895482299](https://github.com/pirateal/MatrixFlow/actions/runs/51895482299) | PASS |
 | Eight-worker MFC1 mesh rerun: 56 directed binary messages, 56 ACKs | [#51896115560](https://github.com/pirateal/MatrixFlow/actions/runs/51896115560) | PASS |
 | Public HTTPS MFC1 two-user relay: 16 KiB binary payload hash-checked and recipient acknowledged | [#51896115535](https://github.com/pirateal/MatrixFlow/actions/runs/51896115535) | PASS |
+| Public HTTPS relay rerun: 16-KiB binary payload, SHA-256 checked, recipient acknowledged | [#51897427317](https://github.com/pirateal/MatrixFlow/actions/runs/51897427317) | Alice, Bob and gateway PASS; cleanup PASS |
 | Public two-user HTTPS relay: 16-KiB binary transfer, SHA-256 verified, recipient ACK | [#51897427317](https://github.com/pirateal/MatrixFlow/actions/runs/51897427317) | Alice/Bob/gateway PASS; cleanup completed |
 
 ### Eight-flow acceptance figures
