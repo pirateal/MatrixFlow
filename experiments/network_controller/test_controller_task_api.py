@@ -163,6 +163,7 @@ class DurableTaskControllerApiTests(unittest.TestCase):
         self.assertEqual(status, 200, raw)
         task_status = json.loads(raw)["task"]
         self.assertEqual(task_status["status"], "succeeded")
+        self.assertEqual(task_status["completed_by"], "worker-a")
         self.assertNotIn("lease_token", task_status)
         self.assertNotIn("payload", task_status)
         self.assertNotIn("result", task_status)
