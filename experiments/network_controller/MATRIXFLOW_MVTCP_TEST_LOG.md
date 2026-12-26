@@ -92,7 +92,11 @@ The corrected same-flow test passed: [run #51896134017](https://github.com/pirat
 
 The earlier run #51895487480 remains explicitly excluded as proof because its first test implementation did not bind the two packets to the same connection. The corrected code now keys by IPv4 source/destination addresses and TCP source/destination ports, and the workflow grep requires `same_flow=true`.
 
-## 5. Important implementation and test details
+## 5. Current larger-transfer experiment
+
+The eight-flow payload was increased from 16 KiB to 64 KiB per connection and the test now reports elapsed time and application MiB/s. The first attempt, [run #51896396281](https://github.com/pirateal/MatrixFlow/actions/runs/51896396281), did not complete: Alice's subprocess hit the worker's 110-second client deadline while the relay was still moving TCP segments. It is not an accepted throughput result. The client deadline has been raised to 240 seconds; the socket and server accept deadlines are 240 seconds, and the worker server wait is 300 seconds. The next run must complete on both sides and expose the new elapsed/throughput markers before any performance figure is recorded.
+
+## 6. Important implementation and test details
 
 - Worker starts the privileged process with `sudo env MFC_TOKEN="$token" python -u ...` so the OIDC token survives `sudo`.
 - The relay's in-memory mailbox is at-least-once delivery with ACK/retry. Message IDs provide idempotency for MFC1 sends/ACKs.
@@ -102,7 +106,7 @@ The earlier run #51895487480 remains explicitly excluded as proof because its fi
 - The MVTCP workflow checks TCP-specific pass markers; UDP and TCP tests must not be conflated.
 - Documentation-only edits under this directory are excluded from the network workflows' push path filters so updating Markdown does not flood the Actions queue.
 
-## 6. Known limitations — do not overclaim
+## 7. Known limitations — do not overclaim
 
 1. **No durable relay mailbox.** Controller restart loses queued/in-flight messages. TCP connections are not promised to survive relay restart.
 2. **Polling transport.** The current data plane is HTTPS polling/mailbox delivery, not a persistent high-throughput channel. Latency and throughput have not been characterized rigorously.
@@ -113,7 +117,7 @@ The earlier run #51895487480 remains explicitly excluded as proof because its fi
 7. **Linux only.** Windows Wintun integration is not implemented.
 8. **Ephemeral test infrastructure.** Hosted runners and Quick Tunnels are temporary and do not provide an always-on network.
 
-## 7. Next engineering sequence
+## 8. Next engineering sequence
 
 1. Finish and verify the current out-of-order delivery run. Inspect Alice/Bob logs for both reorder markers, all eight stream hashes, gateway pass and cleanup.
 2. Add controlled per-packet delay/jitter and measure end-to-end latency. Keep delay bounded and deterministic.
@@ -124,7 +128,7 @@ The earlier run #51895487480 remains explicitly excluded as proof because its fi
 7. Replace per-packet HTTPS polling with a persistent outbound TLS framed stream; evaluate QUIC only as a later transport option.
 8. Add IPv6/ICMP/MTU and then Windows Wintun after the Linux data path is stable.
 
-## 8. Reproduction
+## 9. Reproduction
 
 Open the GitHub Actions run links above and inspect the Alice, Bob and gateway logs. The dedicated TCP workflow can also be started manually from GitHub Actions:
 
