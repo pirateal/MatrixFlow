@@ -264,6 +264,8 @@ jobs:
           grep -q "MVTCP_EGRESS_GATEWAY_READY" /tmp/mvtcp-egress-bob.log
           grep -q "MVTCP_EGRESS_POLICY=DEFAULT_DENY" /tmp/mvtcp-egress-bob.log
           grep -q "MVTCP_EGRESS_GATEWAY_PASS" /tmp/mvtcp-egress-bob.log
+          grep -q "MVTCP_EGRESS_PACKET_PROFILE" /tmp/mvtcp-egress-bob.log
+          grep -q "MVTCP_EGRESS_GATEWAY_CLEANUP=PASS" /tmp/mvtcp-egress-bob.log
           grep -q "MVTCP_EGRESS_GATEWAY_CLEANUP=PASS" /tmp/mvtcp-egress-bob.log
 
   alice:

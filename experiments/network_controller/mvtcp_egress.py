@@ -184,6 +184,10 @@ class RestrictedEgressGateway:
         self._run(["ip", "link", "set", "dev", self.host_if, "mtu", "1300", "up"])
         self._ns("ip", "addr", "add", self.ns_ip + "/30", "dev", self.ns_if)
         self._ns("ip", "link", "set", "dev", self.ns_if, "mtu", "1300", "up")
+        # Keep this veth strictly IPv4-only: the overlay ACL and NAT rules
+        # intentionally authorize one IPv4 destination and TCP port.
+        self._run(["sysctl", "-w", f"net.ipv6.conf.{self.host_if}.disable_ipv6=1"])
+        self._ns("sysctl", "-w", f"net.ipv6.conf.{self.ns_if}.disable_ipv6=1")
         self._ns("ip", "route", "add", "default", "via", self.host_ip, "dev", self.ns_if)
 
         # Return packets are routed from the host back into Bob's namespace,
