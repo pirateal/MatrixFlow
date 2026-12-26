@@ -5,6 +5,10 @@ on:
   push:
     branches:
       - matrixflow-two-runner-fabric-v2
+    paths:
+      - experiments/distributed_tcp_fabric/plain_tcp_fp4_coordinator.py
+      - experiments/distributed_tcp_fabric/plain_tcp_fp4_worker.py
+      - experiments/distributed_tcp_fabric/test_plain_tcp_fp4.py
 
 permissions:
   actions: read
@@ -60,7 +64,7 @@ jobs:
           print("PLAIN_TCP_ENDPOINT",match.group(1),match.group(2))
           PY
 
-      - name: Publish temporary baseline endpoint
+      - name: Publish temporary plain TCP endpoint
         uses: actions/upload-artifact@v4
         with:
           name: plain-tcp-baseline-endpoint
@@ -104,6 +108,7 @@ jobs:
       - name: Download endpoint (attempt 2)
         id: endpoint_2
         if: steps.endpoint_1.outcome != 'success'
+        uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           name: plain-tcp-baseline-endpoint
@@ -116,12 +121,13 @@ jobs:
       - name: Download endpoint (attempt 3)
         id: endpoint_3
         if: steps.endpoint_1.outcome != 'success' && steps.endpoint_2.outcome != 'success'
+        uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           name: plain-tcp-baseline-endpoint
           path: /tmp/plain-tcp-baseline-3
 
-      - name: Validate baseline endpoint
+      - name: Validate plain TCP worker endpoint
         shell: bash
         run: |
           mkdir -p /tmp/plain-tcp-baseline
@@ -129,15 +135,15 @@ jobs:
             if [ -s "$d/plain-tcp-endpoint.txt" ]; then cp "$d/plain-tcp-endpoint.txt" /tmp/plain-tcp-baseline/endpoint.txt; break; fi
           done
           test -s /tmp/plain-tcp-baseline/endpoint.txt
-          sed -n '1p' /tmp/plain-tcp-baseline/endpoint.txt > /tmp/plain-tcp-host
-          sed -n '2p' /tmp/plain-tcp-baseline/endpoint.txt > /tmp/plain-tcp-port
-          test -s /tmp/plain-tcp-host && test -s /tmp/plain-tcp-port
+          sed -n '1p' /tmp/plain-tcp-baseline/endpoint.txt > /tmp/plain-tcp-baseline-host
+          sed -n '2p' /tmp/plain-tcp-baseline/endpoint.txt > /tmp/plain-tcp-baseline-port
+          test -s /tmp/plain-tcp-baseline-host && test -s /tmp/plain-tcp-baseline-port
           echo "PLAIN_TCP_ENDPOINT_READY"
 
       - name: Run independent plain TCP FP4 worker
         env:
-          PLAIN_TCP_HOST_FILE: /tmp/plain-tcp-host
-          PLAIN_TCP_PORT_FILE: /tmp/plain-tcp-port
+          PLAIN_TCP_HOST_FILE: /tmp/plain-tcp-baseline-host
+          PLAIN_TCP_PORT_FILE: /tmp/plain-tcp-baseline-port
         shell: bash
         run: |
           export PLAIN_TCP_HOST="$(cat "$PLAIN_TCP_HOST_FILE")"
