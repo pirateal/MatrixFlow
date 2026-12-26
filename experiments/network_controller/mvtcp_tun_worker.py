@@ -41,6 +41,8 @@ class Endpoint:
         self.stop = threading.Event()
         self.errors = []
         self.acks = 0
+        self.tx_packets = 0
+        self.tcp_payload_tx = threading.Event()
         self.tx = threading.Thread(target=self.read_tun, daemon=True)
         self.rx = threading.Thread(target=self.read_relay, daemon=True)
 
@@ -63,11 +65,17 @@ class Endpoint:
                     continue
                 packet = Packet(src, dst, proto, ttl, int(uuid.uuid4().hex[:16], 16), raw)
                 flags = raw[33] if proto == 6 and len(raw) >= 34 else 0
-                print("MVTCP_TRACE_TX role=" + self.args.role + " proto=" + str(proto) + " src=" + str(src) + " dst=" + str(dst) + " bytes=" + str(len(raw)) + " tcp_flags=" + hex(flags), flush=True)
+                ihl = (raw[0] & 15) * 4
+                tcp_header_len = ((raw[ihl + 12] >> 4) * 4) if proto == 6 and len(raw) >= ihl + 13 else 0
+                tcp_payload_len = max(0, len(raw) - ihl - tcp_header_len) if proto == 6 else 0
+                print("MVTCP_TRACE_TX role=" + self.args.role + " proto=" + str(proto) + " src=" + str(src) + " dst=" + str(dst) + " bytes=" + str(len(raw)) + " tcp_flags=" + hex(flags) + " tcp_payload=" + str(tcp_payload_len), flush=True)
                 result = self.sender.send(
                     self.args.peer_id, encode_packet(packet, max_packet_bytes=65535),
                     CONTENT_TYPE, message_id="mvtcp-" + uuid.uuid4().hex,
                 )
+                if result.get("ok") and proto == 6 and tcp_payload_len > 0:
+                    self.tcp_payload_tx.set()
+                self.tx_packets += 1
                 print("MVTCP_TRACE_QUEUED role=" + self.args.role + " result=" + str(result), flush=True)
             except Exception as exc:
                 if not self.stop.is_set():
@@ -153,8 +161,10 @@ def main():
                     "print('MVTCP_TCP_ECHO_READY',flush=True); "
                     "c,a=s.accept(); c.settimeout(30); "
                     "d=c.recv(4096); "
+                    "print('MVTCP_TCP_ECHO_RECV bytes='+str(len(d)),flush=True); "
                     "assert d==b'matrixflow-cross-runner-tcp-ping',(d,a); "
                     "c.sendall(b'matrixflow-cross-runner-tcp-pong'); "
+                    "print('MVTCP_TCP_ECHO_SENT bytes='+str(len(b'matrixflow-cross-runner-tcp-pong')),flush=True); "
                     "c.close(); s.close(); print('MVTCP_TCP_ECHO_PASS',flush=True)"
                 )
             else:
@@ -189,6 +199,10 @@ def main():
             passed = "MVTCP_TCP_ECHO_PASS" if args.transport == "tcp" else "MVTCP_ECHO_PASS"
             if echo.returncode != 0 or passed not in out:
                 raise RuntimeError(args.transport.upper() + " echo server failed: " + err + out)
+            if args.transport == "tcp":
+                print(out, end="", flush=True)
+                if not endpoint.tcp_payload_tx.wait(10):
+                    raise RuntimeError("TCP echo application replied, but no TCP response payload was transmitted through TUN")
             deadline = time.monotonic() + 10
             while endpoint.acks < 1 and time.monotonic() < deadline:
                 time.sleep(0.05)
