@@ -10,6 +10,8 @@ on:
       - "experiments/petals-eight-worker/ipfs_hivemind_patch.py"
       - "experiments/petals-eight-worker/run_worker_supervised.py"
       - "experiments/petals-eight-worker/test_worker_supervisor.py"
+      - "experiments/petals-eight-worker/run_client_hermes3_stream_probe.py"
+      - "experiments/petals-eight-worker/run_server_hermes_stream_probe.py"
   workflow_dispatch:
 
 permissions:
@@ -147,7 +149,9 @@ jobs:
             experiments/petals-eight-worker/ipfs_hivemind_patch.py \
             experiments/petals-eight-worker/run_server_ipfs.py \
             experiments/petals-eight-worker/run_client_hermes3_tool.py \
-            experiments/petals-eight-worker/run_worker_supervised.py
+            experiments/petals-eight-worker/run_worker_supervised.py \
+            experiments/petals-eight-worker/run_client_hermes3_stream_probe.py \
+            experiments/petals-eight-worker/run_server_hermes_stream_probe.py
           PYTHONPATH=experiments/petals-eight-worker python -m unittest -v test_worker_supervisor
           PYTHONPATH=experiments/petals-eight-worker python -u - <<'PY'
           from ipfs_hivemind_patch import MatrixFlowIPFSDHT
@@ -163,7 +167,7 @@ jobs:
     timeout-minutes: 26
     env:
       GITHUB_TOKEN: ${{ github.token }}
-      MF_CLIENT_JOB_NAME: "Generate Hermes 3 8B tokens and parse tool call across eight workers"
+      MF_CLIENT_JOB_NAME: "Probe Hermes raw-stream sizes and cached decode across eight workers"
     strategy:
       fail-fast: false
       max-parallel: 8
@@ -223,7 +227,7 @@ jobs:
             --client-job-name "$MF_CLIENT_JOB_NAME" \
             -- bash -c '
               set +e
-              python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+              python -u experiments/petals-eight-worker/run_server_hermes_stream_probe.py "$MODEL_NAME" \
                 --initial_peers "$BOOTSTRAP_PEER" \
                 --dht_prefix "$MF_DHT_PREFIX" \
                 --public_name "${{ matrix.worker.name }}" \
@@ -264,7 +268,7 @@ jobs:
           retention-days: 7
 
   distributed-generation:
-    name: Generate Hermes 3 8B tokens and parse tool call across eight workers
+    name: Probe Hermes raw-stream sizes and cached decode across eight workers
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 26
@@ -275,7 +279,8 @@ jobs:
       MF_REQUEST_TIMEOUT: "150"
       MF_MAX_RETRIES: "1"
       MF_WORKER_MAX_LENGTH: "256"
-      MF_GENERATION_TOKENS: "48"
+      MF_GENERATION_TOKENS: "2"
+      MF_DIAGNOSTIC_PROMPT_TOKENS: "1"
       MFC_REQUIRE_RELAY_CIRCUIT: "0"
     steps:
       - uses: actions/checkout@v4
@@ -292,11 +297,11 @@ jobs:
           python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt \
             "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
-      - name: Discover all 32 remote blocks, test forward, generate cached tokens and parse tool call
+      - name: Discover all 32 remote blocks, probe raw stream payload sizes, and test one-token cached decode
         timeout-minutes: 24
         run: |
           set -euo pipefail
-          python -u experiments/petals-eight-worker/run_client_hermes3_tool.py 2>&1 | tee petals-hermes3-8b-client.log
+          python -u experiments/petals-eight-worker/run_client_hermes3_stream_probe.py 2>&1 | tee petals-hermes3-8b-client.log
       - name: Upload distributed inference log and metrics
         if: always()
         uses: actions/upload-artifact@v4

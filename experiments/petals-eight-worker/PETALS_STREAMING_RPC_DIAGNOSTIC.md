@@ -280,3 +280,32 @@ Removing `--foreground` lets timeout manage the command process group so the chi
 - Forward RPC, cached decode, generated token response, and tool-call parsing: NOT RUN.
 
 A newer 8B run [#51909239696](https://github.com/pirateal/MatrixFlow/actions/runs/51909239696) was launched from a commit that includes the 280/281 registry fix. Its preflight passed and its model-worker/client steps started. Its result must be inspected separately; do not infer 8B inference success from the earlier bridge regression or from the preflight.
+
+
+## Hermes 3 8B: unary forward passes, first KV stream resets — 26 December 2026
+
+Run [#51910076712](https://github.com/pirateal/MatrixFlow/actions/runs/51910076712) passed model preflight and established 32/32 online transformer blocks across eight distinct CPU workers.
+
+The client completed an ordinary one-token remote Llama forward:
+
+- `DIRECT_RPC_TEST=PASS`
+- logits shape: `(1, 1, 128256)`
+- elapsed: 4.266900 seconds
+
+It then opened all eight Petals `rpc_inference` streams successfully. On the first cached prefill request, the client logged `MFC_CLIENT_P2P_STREAM_SEND=START` but never logged `SEND=PASS`; the response reader received `ConnectionResetError: [Errno 104] Connection reset by peer`. All eight worker-side handlers were entered and then cancelled before emitting an inference response. No token was produced.
+
+This shows that the eight-worker model route and unary remote compute are functioning. It isolates the outstanding defect to the first bidirectional KV-cache request/response exchange.
+
+The first tool prompt is 206 tokens. The known-good one-worker BLOOM-560M stream tests used the one-token prompt `The`. A larger activation payload is therefore a plausible cause, but it is not yet established.
+
+### Next size-scaled isolation
+
+The next diagnostic uses separate probe scripts, without changing the shared 3B Hermes client:
+
+- The worker registers a framed raw echo stream with request sizes 64 KiB, 256 KiB, 1 MiB and 4 MiB. It returns the exact payload; the client verifies length and SHA-256.
+- The client retains the direct 8B unary-forward test, then truncates the KV prompt to one token for diagnostic mode and requests two cached decode tokens.
+- The client logs serialized `ExpertRequest` byte size and captures `BaseException` from the protobuf send task, including cancellation.
+- The worker uses the existing debug wrapper, including low-level p2pd/control-stream tracing and a local UNIX callback self-test.
+- The run will distinguish a raw libp2p size/backpressure limit from a Petals protobuf/RPC-specific failure. A diagnostic-mode token is not counted as a valid Hermes tool call.
+
+The new diagnostic must show raw echo byte/hash results, a successful 1-token prefill/decode if the small-request path works, or the exact first transport boundary if it does not. No 8B generated-token success has been recorded as of this report entry.
