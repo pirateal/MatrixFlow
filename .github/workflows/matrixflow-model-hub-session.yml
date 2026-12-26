@@ -31,6 +31,30 @@ jobs:
           dig -v | head -n 1
           nc -h 2>&1 | head -n 1 || true
 
+      - name: Probe external provider endpoints (no API key)
+        shell: bash
+        run: |
+          set +e
+          for host in api.openai.com ollama.com; do
+            echo "DNS $host:"
+            dig +short "$host" A | head -n 4
+            if nc -z -w 4 "$host" 443; then
+              echo "TCP 443 $host: PASS"
+            else
+              echo "TCP 443 $host: FAIL"
+            fi
+          done
+          OPENAI_CODE=$(curl -sS --max-time 12 -o /tmp/mf-openai-models.json -w '%{http_code}' https://api.openai.com/v1/models 2>/dev/null)
+          [ -n "$OPENAI_CODE" ] || OPENAI_CODE=unavailable
+          echo "OpenAI /v1/models without key: HTTP $OPENAI_CODE (401 is the expected auth challenge)"
+          OLLAMA_CODE=$(curl -sS --max-time 20 -o /tmp/mf-ollama-tags.json -w '%{http_code}' https://ollama.com/api/tags 2>/dev/null)
+          [ -n "$OLLAMA_CODE" ] || OLLAMA_CODE=unavailable
+          echo "Ollama /api/tags without key: HTTP $OLLAMA_CODE"
+          if [ "$OLLAMA_CODE" = "200" ]; then
+            echo "Public Ollama model catalogue entries: $(jq '.models | length' /tmp/mf-ollama-tags.json)"
+          fi
+          echo "No API key was supplied; no paid inference was attempted."
+
       - name: Generate private session access token
         shell: bash
         run: |
