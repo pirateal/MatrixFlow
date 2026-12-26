@@ -129,10 +129,14 @@ class TunRelayNode:
         self.agent_recv.close()
 
 
-def configure(tun, address, peer):
-    subprocess.run(["ip", "link", "set", "dev", tun.name, "mtu", "1300", "up"], check=True)
-    subprocess.run(["ip", "addr", "add", f"{address}/32", "dev", tun.name], check=True)
-    subprocess.run(["ip", "route", "add", f"{peer}/32", "dev", tun.name], check=True)
+def ns_run(namespace, *args, **kwargs):
+    return subprocess.run(["ip", "netns", "exec", namespace, *args], **kwargs)
+
+
+def configure(namespace, tun, address, peer):
+    ns_run(namespace, "ip", "link", "set", "dev", tun.name, "mtu", "1300", "up", check=True)
+    ns_run(namespace, "ip", "addr", "add", f"{address}/32", "dev", tun.name, check=True)
+    ns_run(namespace, "ip", "route", "add", f"{peer}/32", "dev", tun.name, check=True)
 
 
 def main():
@@ -151,11 +155,17 @@ def main():
     tun_a = tun_b = None
     node_a = node_b = None
     sockets = []
+    namespaces = ["mvtcp-a-" + uuid.uuid4().hex[:6], "mvtcp-b-" + uuid.uuid4().hex[:6]]
+    echo_process = None
     try:
+        subprocess.run(["ip", "netns", "add", namespaces[0]], check=True)
+        subprocess.run(["ip", "netns", "add", namespaces[1]], check=True)
         tun_a = LinuxTun("mfa%d", mtu=1300)
         tun_b = LinuxTun("mfb%d", mtu=1300)
-        configure(tun_a, A_IP, B_IP)
-        configure(tun_b, B_IP, A_IP)
+        subprocess.run(["ip", "link", "set", "dev", tun_a.name, "netns", namespaces[0]], check=True)
+        subprocess.run(["ip", "link", "set", "dev", tun_b.name, "netns", namespaces[1]], check=True)
+        configure(namespaces[0], tun_a, A_IP, B_IP)
+        configure(namespaces[1], tun_b, B_IP, A_IP)
 
         agents = []
         for user, token in (("alice", ALICE_TOKEN), ("bob", BOB_TOKEN)):
@@ -170,22 +180,39 @@ def main():
         node_a.start()
         node_b.start()
 
-        sock_b = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock_a = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sockets.extend([sock_a, sock_b])
-        sock_b.settimeout(8)
-        sock_a.settimeout(8)
-        sock_b.bind((B_IP, PORT_B))
-        sock_a.bind((A_IP, PORT_A))
-
-        sock_a.sendto(b"matrixflow-live-tun-ping", (B_IP, PORT_B))
-        payload, peer = sock_b.recvfrom(2048)
-        if payload != b"matrixflow-live-tun-ping" or peer[0] != A_IP:
-            raise RuntimeError(f"bad UDP request {payload!r} from {peer!r}")
-        sock_b.sendto(b"matrixflow-live-tun-pong", (A_IP, PORT_A))
-        response, peer = sock_a.recvfrom(2048)
-        if response != b"matrixflow-live-tun-pong" or peer[0] != B_IP:
-            raise RuntimeError(f"bad UDP response {response!r} from {peer!r}")
+        # Separate network namespaces prevent Linux's local-address table from
+        # short-circuiting traffic between the two virtual endpoints.
+        echo_code = (
+            "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
+            f"s.bind(('{B_IP}',{PORT_B})); "
+            "d,a=s.recvfrom(2048); "
+            "assert d==b'matrixflow-live-tun-ping', (d,a); "
+            f"s.sendto(b'matrixflow-live-tun-pong',('{A_IP}',{PORT_A})); "
+            "print('UDP_ECHO_OK', flush=True)"
+        )
+        echo_process = subprocess.Popen(
+            ["ip", "netns", "exec", namespaces[1], "python3", "-c", echo_code],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        time.sleep(0.25)
+        client_code = (
+            "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
+            "s.settimeout(8); "
+            f"s.bind(('{A_IP}',{PORT_A})); "
+            f"s.sendto(b'matrixflow-live-tun-ping',('{B_IP}',{PORT_B})); "
+            "d,a=s.recvfrom(2048); "
+            "assert d==b'matrixflow-live-tun-pong', (d,a); "
+            "print('UDP_CLIENT_OK', flush=True)"
+        )
+        client = ns_run(namespaces[0], "python3", "-c", client_code,
+                        capture_output=True, text=True, timeout=12)
+        if client.returncode != 0:
+            raise RuntimeError(f"namespace UDP client failed: {client.stderr}")
+        echo_out, echo_err = echo_process.communicate(timeout=3)
+        if echo_process.returncode != 0:
+            raise RuntimeError(f"namespace UDP echo failed: {echo_err}")
+        if "UDP_CLIENT_OK" not in client.stdout or "UDP_ECHO_OK" not in echo_out:
+            raise RuntimeError("namespace UDP endpoints did not confirm both directions")
 
         if node_a.errors or node_b.errors:
             raise RuntimeError("; ".join(node_a.errors + node_b.errors))
@@ -199,15 +226,21 @@ def main():
     finally:
         for sock in sockets:
             sock.close()
+        if echo_process and echo_process.poll() is None:
+            echo_process.terminate()
+            try:
+                echo_process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                echo_process.kill()
         if node_a:
             node_a.close()
         if node_b:
             node_b.close()
         for tun in (tun_a, tun_b):
             if tun:
-                name = tun.name
                 tun.close()
-                subprocess.run(["ip", "link", "del", name], check=False, capture_output=True)
+        for namespace in namespaces:
+            subprocess.run(["ip", "netns", "del", namespace], check=False, capture_output=True)
         server.shutdown()
         server.server_close()
         server_thread.join(timeout=2)
