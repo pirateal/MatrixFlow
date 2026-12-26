@@ -20,7 +20,7 @@ Submit a safe built-in task:
 ./target/release/mf-node submit COORDINATOR_HOST:47831 task-002 fp4_xor 13 6
 ```
 
-Allowed operations are `fp4_add` (addition modulo 16) and `fp4_xor` (bitwise XOR); operands must be 0..15. Workers receive work on heartbeat, compute it locally, and return the result. The coordinator independently recomputes and verifies every result. Leases expire after 15 seconds and are retried up to three total attempts.
+Allowed operations are `fp4_add` (addition modulo 16), `fp4_xor` (bitwise XOR), and `fp4_mul` (multiplication modulo 16); operands must be 0..15. Workers receive work on heartbeat, compute it locally, and return the result. The coordinator independently recomputes and verifies every result. Leases expire after 15 seconds and are retried up to three total attempts.
 
 Upload a small object and split it across connected worker agents:
 ```sh
