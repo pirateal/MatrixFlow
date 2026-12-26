@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   group: mvtcp-restricted-egress-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   EGRESS_IP: 1.1.1.1
