@@ -56,42 +56,93 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         send_frame(sock, Frame(HELLO, worker_id, 0, bytes([worker_id])))
 
-        # Stage 1: receive the complete task window before returning a batched response.
-        core_responses: list[Frame] = []
-        expected_core_acks: dict[int, tuple[int, bytes]] = {}
-        for sequence in range(rounds):
-            task = recv_frame(sock)
-            if task.frame_type != TASK or task.peer_id != worker_id or task.sequence != sequence:
-                raise RuntimeError("invalid coordinator task frame")
-            if len(task.payload) < 8:
-                raise RuntimeError("short coordinator task payload")
-            task_id, count = struct.unpack("!II", task.payload[:8])
-            if task_id != ((worker_id << 16) | sequence) or count != expected_nodes:
-                raise RuntimeError("coordinator task metadata mismatch")
+        # Stage 1: alternating sequential baseline and pipelined batch on this same TCP session.
+        mode_order = ("sequential", "batched") if worker_id % 2 else ("batched", "sequential")
+        for mode in mode_order:
+            mode_id = 1 if mode == "sequential" else 2
+            mode_started = time.perf_counter()
 
-            values = unpack_fp4(task.payload[8:], count)
-            packed_result = pack_fp4(transform(values, worker_id, sequence))
-            core_responses.append(
-                Frame(HEARTBEAT, worker_id, sequence, struct.pack("!I", task_id))
+            if mode == "sequential":
+                # Reference path: one task/result/ack exchange at a time.
+                for sequence in range(rounds):
+                    task = recv_frame(sock)
+                    if task.frame_type != TASK or task.peer_id != worker_id or task.sequence != sequence:
+                        raise RuntimeError("invalid sequential core task frame")
+                    if len(task.payload) < 8:
+                        raise RuntimeError("short sequential core task payload")
+                    task_id, count = struct.unpack("!II", task.payload[:8])
+                    expected_id = (worker_id << 16) | (mode_id << 8) | sequence
+                    if task_id != expected_id or count != expected_nodes:
+                        raise RuntimeError("sequential core task metadata mismatch")
+
+                    values = unpack_fp4(task.payload[8:], count)
+                    packed_result = pack_fp4(transform(values, worker_id, sequence))
+                    send_frame(
+                        sock,
+                        Frame(HEARTBEAT, worker_id, sequence, struct.pack("!I", task_id)),
+                    )
+                    result_body = struct.pack("!II", task_id, count) + packed_result
+                    send_frame(sock, Frame(RESULT, worker_id, sequence, result_body))
+
+                    ack = recv_frame(sock)
+                    expected_ack = struct.pack("!I", task_id) + hashlib.sha256(packed_result).digest()
+                    if (
+                        ack.frame_type != ACK
+                        or ack.peer_id != worker_id
+                        or ack.sequence != sequence
+                        or ack.payload != expected_ack
+                    ):
+                        raise RuntimeError("sequential core ACK verification failed")
+                    completed += 1
+
+            else:
+                # Pipeline path: accept the complete task window, then send all results in one batch.
+                core_responses: list[Frame] = []
+                expected_core_acks: dict[int, tuple[int, bytes]] = {}
+                for sequence in range(rounds):
+                    task = recv_frame(sock)
+                    if task.frame_type != TASK or task.peer_id != worker_id or task.sequence != sequence:
+                        raise RuntimeError("invalid batched core task frame")
+                    if len(task.payload) < 8:
+                        raise RuntimeError("short batched core task payload")
+                    task_id, count = struct.unpack("!II", task.payload[:8])
+                    expected_id = (worker_id << 16) | (mode_id << 8) | sequence
+                    if task_id != expected_id or count != expected_nodes:
+                        raise RuntimeError("batched core task metadata mismatch")
+
+                    values = unpack_fp4(task.payload[8:], count)
+                    packed_result = pack_fp4(transform(values, worker_id, sequence))
+                    core_responses.append(
+                        Frame(HEARTBEAT, worker_id, sequence, struct.pack("!I", task_id))
+                    )
+                    result_body = struct.pack("!II", task_id, count) + packed_result
+                    core_responses.append(Frame(RESULT, worker_id, sequence, result_body))
+                    expected_core_acks[sequence] = (task_id, packed_result)
+
+                send_frames(sock, core_responses)
+                for sequence in range(rounds):
+                    task_id, packed_result = expected_core_acks[sequence]
+                    ack = recv_frame(sock)
+                    expected_ack = struct.pack("!I", task_id) + hashlib.sha256(packed_result).digest()
+                    if (
+                        ack.frame_type != ACK
+                        or ack.peer_id != worker_id
+                        or ack.sequence != sequence
+                        or ack.payload != expected_ack
+                    ):
+                        raise RuntimeError("batched core ACK verification failed")
+                    completed += 1
+
+            print(
+                "MF_WORKER_CORE_MODE_TIMING",
+                worker_id,
+                mode,
+                "TASKS",
+                rounds,
+                "SECONDS",
+                round(time.perf_counter() - mode_started, 6),
+                flush=True,
             )
-            result_body = struct.pack("!II", task_id, count) + packed_result
-            core_responses.append(Frame(RESULT, worker_id, sequence, result_body))
-            expected_core_acks[sequence] = (task_id, packed_result)
-
-        # One outbound write flushes all heartbeats and results for this task window.
-        send_frames(sock, core_responses)
-        for sequence in range(rounds):
-            task_id, packed_result = expected_core_acks[sequence]
-            ack = recv_frame(sock)
-            expected_ack = struct.pack("!I", task_id) + hashlib.sha256(packed_result).digest()
-            if (
-                ack.frame_type != ACK
-                or ack.peer_id != worker_id
-                or ack.sequence != sequence
-                or ack.payload != expected_ack
-            ):
-                raise RuntimeError("coordinator ACK verification failed")
-            completed += 1
 
         send_frame(sock, Frame(DONE, worker_id, rounds, b"core-complete"))
         ready = recv_frame(sock)
@@ -301,7 +352,7 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
         round(elapsed, 3),
         flush=True,
     )
-    if completed != rounds or len(peer_results) != 3 or len(peer_served) != 3:
+    if completed != rounds * 2 or len(peer_results) != 3 or len(peer_served) != 3:
         raise RuntimeError("worker did not complete all assigned work")
     if worker_id == 4:
         raise RuntimeError("worker 4 should have performed the deliberate lease drop")
