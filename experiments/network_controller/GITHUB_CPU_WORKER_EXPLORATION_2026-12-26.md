@@ -186,3 +186,29 @@ This is a scheduling/resource-efficiency improvement, not an inference fix. It s
 - Confirmed: all eight workers loaded their assigned four-layer shard and entered the first server-side inference handler in run #51909239696.
 - Not confirmed: successful 8B prefill, any generated token, a valid tool-call parse, or a successful multi-worker inference session.
 - The next diagnostic uses a one-token ordinary Llama forward before the cached session and traces the real P2P stream open, request write and response read. This will distinguish ordinary remote-forward failure from the KV-cache stream failure.
+
+
+## Durable MatrixFlow task queue prototype — 26 December 2026
+
+The existing MFC1 controller uses bounded in-memory mailboxes. That is useful for live relay messages, but a controller restart loses messages that have not been acknowledged. To explore a persistent compute/control plane without changing the established MFC1 message protocol, a transport-neutral SQLite queue has been added:
+
+- experiments/network_controller/durable_task_queue.py
+- experiments/network_controller/test_durable_task_queue.py
+
+The queue is file-backed and uses SQLite WAL with full synchronous commits. It provides:
+
+1. Idempotent task submission by stable task ID, with conflicting ID reuse rejected.
+2. Atomic task claims serialized by BEGIN IMMEDIATE.
+3. Per-claim fencing tokens so an old worker cannot complete work after its lease has expired and another worker has reclaimed it.
+4. Lease heartbeats and explicit expiry recovery.
+5. Bounded retry attempts, delayed requeue and terminal failure state.
+6. Binary input and result persistence with SHA-256 digests.
+7. Queue-level status counters.
+
+**GitHub validation:** [run #51910426553](https://github.com/pirateal/MatrixFlow/actions/runs/51910426553) passed the complete network-controller suite: **41 tests in 1.59 seconds**, including all nine new durable queue tests. The tests cover restart persistence, duplicate submission, simultaneous worker claims, heartbeat renewal, lease expiry, stale-worker rejection, retry exhaustion, delayed availability, payload bounds and queue statistics.
+
+### Integration boundary
+
+This is a validated standalone storage/queue engine, not yet an endpoint in controller.py. The next integration step is to expose restricted task-submit, claim, heartbeat, complete and fail operations over authenticated MFC1 identities, while preserving the existing default-deny recipient ACLs. Task payloads should remain bounded binary frames, and worker results should be acknowledged only after the durable result transaction commits.
+
+The queue is not a persistent GitHub-hosted runner. It provides the durable task state that can coordinate temporary GitHub CPU workers, or later workers connected to a persistent MatrixFlow control host.
