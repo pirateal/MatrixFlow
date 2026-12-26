@@ -45,6 +45,17 @@ jobs:
           GITHUB_RUN_ID: ${{ github.run_id }}
           WORKFLOW_FILE: matrixflow-persistent-linux-desktop.yml
         run: sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,WORKFLOW_FILE bash experiments/single-linux-desktop/tape-restore.sh
+      - name: Verify restored user access and OpenCode
+        run: |
+          set -euo pipefail
+          sudo -iu alex bash -lc 'command -v opencode && opencode --version && sudo -n true'
+          sudo -u alex test -w /home/alex/workspace
+          sudo -u runner test -w /home/alex/workspace
+          test -x /usr/bin/google-chrome-stable
+          sudo -iu alex bash -lc 'touch "$HOME/workspace/.matrixflow-alex-write-test"'
+          test -f /home/alex/workspace/.matrixflow-alex-write-test
+          rm -f /home/alex/workspace/.matrixflow-alex-write-test
+          echo "OpenCode, sudo and shared workspace permission tests passed."
       - name: Start virtual display and XFCE
         run: |
           set -euo pipefail
