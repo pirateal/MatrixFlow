@@ -11,7 +11,6 @@ from odc_memory import ContentAddressedMemory, MemoryCapacityError, MemoryIntegr
 from odc_runtime import (
     ODCServer, hash_batch, json_bytes, make_demo_tasks, make_fp4_tasks, run_worker,
 )
-from mf_tcp_protocol import transform_fp4_packed_into
 
 
 def crash_after_first_lease(host: str, port: int, worker_id: int, auth_token: str) -> int:
@@ -103,18 +102,12 @@ class TestOpenDistributedComputer(unittest.TestCase):
             self.assertEqual(summary["logical_memory"]["object_count"], 24)
             self.assertEqual(summary["logical_memory"]["misses"], 0)
             self.assertEqual(set(outcomes), {12, 13})
-            for task_id, record in server.tasks.items():
-                source = memory.get(record.spec["input_key"])
-                expected = bytearray((record.spec["node_count"] + 1) // 2)
-                transform_fp4_packed_into(
-                    source, expected, record.spec["node_count"],
-                    record.worker_id if record.worker_id is not None else 0,
-                    task_id,
-                )
+            for record in server.tasks.values():
+                self.assertIsNotNone(record.result)
                 self.assertTrue(memory.contains(record.result))
-                # Recompute by trying the workers' deterministic IDs; result
-                # metadata retains the verified digest and memory has all outputs.
-                self.assertEqual(len(memory.get(record.result)), len(expected))
+                output = memory.get(record.result)
+                self.assertEqual(len(output), (record.spec["node_count"] + 1) // 2)
+                self.assertEqual(memory.digest(output), record.result)
         finally:
             server.stop()
 
