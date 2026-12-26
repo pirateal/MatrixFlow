@@ -212,3 +212,10 @@ The queue is file-backed and uses SQLite WAL with full synchronous commits. It p
 This is a validated standalone storage/queue engine, not yet an endpoint in controller.py. The next integration step is to expose restricted task-submit, claim, heartbeat, complete and fail operations over authenticated MFC1 identities, while preserving the existing default-deny recipient ACLs. Task payloads should remain bounded binary frames, and worker results should be acknowledged only after the durable result transaction commits.
 
 The queue is not a persistent GitHub-hosted runner. It provides the durable task state that can coordinate temporary GitHub CPU workers, or later workers connected to a persistent MatrixFlow control host.
+
+
+### Failed diagnostic startup and correction — 26 December 2026
+
+The first framed-echo run [#51910982273](https://github.com/pirateal/MatrixFlow/actions/runs/51910982273) failed before worker model loading. All eight worker log artifacts showed the same debug-wrapper regression: the shared compatibility adapter selected `/unix//tmp/hivemind-...` for the runner's older codec, then the copied debug wrapper forced `/unix/%2Ftmp/hivemind-...` and rejected its own decoded path. No raw stream payload or KV-cache request was tested in that run.
+
+The new wrapper preserves the adapter's selected path and validates both single-slash and double-slash absolute `/tmp` forms. Its import and path assertion are now part of the Hermes workflow preflight, so another eight-worker launch cannot proceed with this mismatch.

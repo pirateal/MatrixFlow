@@ -309,3 +309,17 @@ The next diagnostic uses separate probe scripts, without changing the shared 3B 
 - The run will distinguish a raw libp2p size/backpressure limit from a Petals protobuf/RPC-specific failure. A diagnostic-mode token is not counted as a valid Hermes tool call.
 
 The new diagnostic must show raw echo byte/hash results, a successful 1-token prefill/decode if the small-request path works, or the exact first transport boundary if it does not. No 8B generated-token success has been recorded as of this report entry.
+
+
+### Follow-up: debug-wrapper socket override corrected
+
+The first size-scaled diagnostic attempt, [#51910982273](https://github.com/pirateal/MatrixFlow/actions/runs/51910982273), did not reach model serving. All eight workers failed before loading their assigned layers because the copied debug wrapper unconditionally reset `P2P._UNIX_SOCKET_PREFIX` to `/unix/%2Ftmp/...`.
+
+On this pinned runner environment, the compatibility adapter had correctly selected `/unix//tmp/...`, which decodes to the absolute Linux socket path `//tmp/hivemind-...`. The wrapper then overwrote that valid choice and its own strict check failed:
+
+```
+MFC_P2PD_UNIX_MADDR_ABSOLUTE_PATH=PASS path=//tmp/hivemind-matrixflow-probe.sock
+RuntimeError: Hivemind UNIX multiaddr did not serialize an absolute /tmp path
+```
+
+This was a diagnostic-wrapper defect, not an inference or networking result. The wrapper now preserves the version-adaptive selection made by `ipfs_hivemind_patch.py` and checks that the decoded path is absolute and resolves under `/tmp`. The workflow preflight imports the debug wrapper and verifies this path before starting the eight workers.

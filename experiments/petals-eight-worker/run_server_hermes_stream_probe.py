@@ -24,16 +24,20 @@ import run_server_ipfs as petals_server_runtime
 # previous "/unix/tmp/..." spelling, go-libp2p-daemon decoded the address as
 # the relative filesystem path "tmp/...", while Python listened on "/tmp/...".
 # The extra slash makes the serialized UNIX path absolute on both endpoints.
-P2P._UNIX_SOCKET_PREFIX = "/unix/%2Ftmp/hivemind-"
+# run_server_ipfs imported MatrixFlowIPFSDHT before this point. That adapter
+# selects the correct absolute Unix socket form for the pinned multiaddr
+# codec (percent-encoded /tmp or the compatible //tmp spelling). Preserve
+# that selection rather than forcing one spelling here.
 _probe_unix_maddr = Multiaddr(P2P._UNIX_SOCKET_PREFIX + "matrixflow-probe.sock")
 _probe_unix_path = _probe_unix_maddr.value_for_protocol(protocols.P_UNIX)
-if b"/tmp/hivemind-matrixflow-probe.sock" not in _probe_unix_maddr.to_bytes():
+if (
+    not _probe_unix_path.startswith("/")
+    or _probe_unix_path.lstrip("/") != "tmp/hivemind-matrixflow-probe.sock"
+):
     raise RuntimeError(
-        "Hivemind UNIX multiaddr did not serialize an absolute /tmp path: "
-        + repr(_probe_unix_maddr.to_bytes())
+        "Hivemind UNIX multiaddr is not an absolute /tmp path: "
+        + repr(_probe_unix_path)
     )
-if _probe_unix_path != "/tmp/hivemind-matrixflow-probe.sock":
-    raise RuntimeError("Unexpected Python UNIX socket path: " + repr(_probe_unix_path))
 print("MFC_P2PD_UNIX_MADDR_ABSOLUTE_PATH=PASS path=" + _probe_unix_path, flush=True)
 
 print("MFC_P2PD_UNIX_SOCKET_PREFIX=" + P2P._UNIX_SOCKET_PREFIX, flush=True)

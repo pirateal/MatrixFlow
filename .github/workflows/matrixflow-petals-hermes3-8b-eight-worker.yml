@@ -156,8 +156,15 @@ jobs:
           PYTHONPATH=experiments/petals-eight-worker python -u - <<'PY'
           from ipfs_hivemind_patch import MatrixFlowIPFSDHT
           from petals.server import server as petals_server
+          import run_server_hermes_stream_probe
+          from hivemind.p2p import P2P
+          from multiaddr import Multiaddr, protocols
+          probe = Multiaddr(P2P._UNIX_SOCKET_PREFIX + "matrixflow-preflight.sock")
+          socket_path = probe.value_for_protocol(protocols.P_UNIX)
+          assert socket_path.startswith("/") and socket_path.lstrip("/") == "tmp/hivemind-preflight.sock", socket_path
           print("MATRIXFLOW_RELAY_ADAPTER=PASS")
           print("PETALS_SERVER_IMPORT=PASS")
+          print("HERMES_STREAM_PROBE_SOCKET_COMPAT=PASS path=" + socket_path)
           PY
 
   petals-workers:
