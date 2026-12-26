@@ -63,7 +63,13 @@ def load_native_matvec(path: str | None):
     if not path:
         return None, None
     library = ctypes.CDLL(path)
-    kernel = library.mfrc_int8_matvec
+    # Prefer the runtime-dispatched entry point. Older shared libraries
+    # remain compatible through the portable scalar symbol.
+    kernel = getattr(
+        library,
+        "mfrc_int8_matvec_auto",
+        library.mfrc_int8_matvec,
+    )
     int8_pointer = ctypes.POINTER(ctypes.c_int8)
     int64_pointer = ctypes.POINTER(ctypes.c_int64)
     kernel.argtypes = [
@@ -75,6 +81,17 @@ def load_native_matvec(path: str | None):
     ]
     kernel.restype = ctypes.c_int
     return kernel, library
+
+
+def native_matvec_backend(library) -> str:
+    """Report the implementation selected by the runtime dispatcher."""
+    try:
+        available = library.mfrc_int8_matvec_avx2_available
+    except AttributeError:
+        return "native-c-scalar"
+    available.argtypes = []
+    available.restype = ctypes.c_int
+    return "native-c-avx2" if available() else "native-c-portable"
 
 
 def compute_int8_matvec_native(payload: bytes, kernel) -> bytes:
@@ -128,10 +145,27 @@ def self_test() -> None:
                 raise AssertionError(
                     f"native/Python INT8 MatVec mismatch for seed {seed}"
                 )
+
+    # Exercise vector widths, odd tails, and a longer accumulation path. The
+    # AVX2 implementation must match the portable Python reference exactly.
+    for rows, columns, seed in ((1, 1, 3), (2, 15, 5), (3, 16, 9), (7, 17, 11), (5, 255, 19)):
+        payload = make_task_payload(seed, rows=rows, columns=columns)
+        reference = compute_int8_matvec(payload)
+        if kernel is not None:
+            native_result = compute_int8_matvec_native(payload, kernel)
+            if native_result != reference:
+                raise AssertionError(
+                    f"native/Python INT8 MatVec tail mismatch "
+                    f"shape={rows}x{columns} seed={seed}"
+                )
     if kernel is not None:
-        # Keep an explicit local reference until the self-test has completed.
         assert library is not None
-        print("MFC_INT8_MATVEC_NATIVE_C=PASS reference=python-int64", flush=True)
+        backend = native_matvec_backend(library)
+        print(
+            f"MFC_INT8_MATVEC_NATIVE_C=PASS backend={backend} "
+            "reference=python-int64",
+            flush=True,
+        )
     print("MFC_INT8_MATVEC_SELF_TEST=PASS", flush=True)
 
 
@@ -213,9 +247,11 @@ def run_worker(
     native_kernel, native_library = load_native_matvec(
         os.environ.get("MFRC_MATVEC_LIB")
     )
-    backend = "native-c" if native_kernel is not None else "python-reference"
-    if native_kernel is not None:
-        assert native_library is not None
+    backend = (
+        native_matvec_backend(native_library)
+        if native_kernel is not None and native_library is not None
+        else "python-reference"
+    )
     client = NetworkAgent(url, worker_id, token, timeout=45)
     started = time.monotonic()
     last_work = started
