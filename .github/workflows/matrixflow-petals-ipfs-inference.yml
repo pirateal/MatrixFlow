@@ -7,6 +7,8 @@ on:
     paths:
       - experiments/petals-eight-worker/run_client_ipfs.py
       - experiments/petals-eight-worker/run_server_ipfs.py
+      - experiments/petals-eight-worker/run_client_ipfs_stream_debug.py
+      - experiments/petals-eight-worker/run_server_ipfs_stream_debug.py
       - .github/workflows/matrixflow-petals-ipfs-inference.yml
 
 permissions:
@@ -80,7 +82,9 @@ jobs:
         run: |
           python -m py_compile \
             experiments/petals-eight-worker/run_worker_supervised.py \
-            experiments/petals-eight-worker/test_worker_supervisor.py
+            experiments/petals-eight-worker/test_worker_supervisor.py \\
+            experiments/petals-eight-worker/run_client_ipfs_stream_debug.py \\
+            experiments/petals-eight-worker/run_server_ipfs_stream_debug.py
           (cd experiments/petals-eight-worker && python -m unittest -v test_worker_supervisor.py)
       - name: Serve all 24 BLOOM-560M blocks on one CPU worker
         timeout-minutes: 11
@@ -96,7 +100,7 @@ jobs:
               --max-runtime 570 \
               --client-job-name "$MF_CLIENT_JOB_NAME" \
               -- \
-            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+            python -u experiments/petals-eight-worker/run_server_ipfs_stream_debug.py "$MODEL_NAME" \
               --initial_peers "$BOOTSTRAP_PEER" \
               --dht_prefix "$MF_DHT_PREFIX" \
               --public_name "${{ matrix.worker.name }}" \
@@ -177,12 +181,12 @@ jobs:
         timeout-minutes: 18
         run: |
           set -euo pipefail
-          python -u experiments/petals-eight-worker/run_client_ipfs.py 2>&1 | tee petals-client.log
+          python -u experiments/petals-eight-worker/run_client_ipfs_stream_debug.py 2>&1 | tee petals-client.log
       - name: Upload distributed inference metrics and client log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: petals-ipfs-four-worker-generation
+          name: petals-ipfs-single-worker-stream-generation
           path: |
             petals_distributed_metrics.json
             petals-client.log

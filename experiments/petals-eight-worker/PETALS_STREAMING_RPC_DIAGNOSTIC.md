@@ -38,28 +38,22 @@ The current trace does not prove that the protobuf request was successfully writ
 
 Do not label this as a Petals model-loading failure. Do not label it as a MatrixFlow TCP/TUN failure either.
 
-## Next diagnostic patch
+## P2P stream instrumentation staged for the next run
 
-Instrument Hivemind's P2P boundary on both endpoints, only for `TransformerConnectionHandler.rpc_inference`:
+Two dedicated entry points have been added so the already-validated baseline scripts remain unchanged:
 
-Client:
-- Log entry and successful return from `P2P.call_binary_stream_handler(peer_id, handler_name)`.
-- Log before and after `P2P.send_protobuf(ExpertRequest, writer)`.
-- Log when `P2P.receive_protobuf(ExpertResponse, reader)` starts, returns a response, or returns an RPC error.
+- `run_client_ipfs_stream_debug.py` traces `P2P.call_binary_stream_handler`, the actual `P2P.send_protobuf(ExpertRequest)` write, and the first `P2P.receive_protobuf(ExpertResponse)`.
+- `run_server_ipfs_stream_debug.py` confirms Hivemind registered `TransformerConnectionHandler.rpc_inference`, then wraps the P2P stream handler to log entry before Petals waits for its first request.
 
-Worker:
-- Log registration of the `TransformerConnectionHandler.rpc_inference` protobuf stream handler.
-- Wrap that handler to log entry before it awaits the first request, and log each response.
-- Keep the existing annotated Petals method wrapper so the actual `rpc_inference` method entry is separately visible.
+The single-worker workflow invokes these wrappers and compiles them before startup. Interpret the next logs as follows:
 
-Interpretation:
-- Stream open fails: investigate peer/handler registration and libp2p stream negotiation.
-- Stream open passes but protobuf send does not: investigate client writer/backpressure.
-- Send passes but worker P2P handler never enters: investigate relay delivery / stream routing / handler registration.
-- Worker P2P handler enters but Petals method does not: investigate Hivemind request parsing and handler invocation.
-- Petals method enters but no response: investigate server cache allocation and inference execution.
+- Client stream open fails: inspect peer/handler negotiation.
+- Stream open passes but protobuf send does not: inspect client writer/backpressure.
+- Send passes but worker P2P stream handler never enters: inspect libp2p relay delivery or remote handler registration.
+- Worker P2P stream handler enters but the Petals method does not: inspect request parsing and dispatch.
+- Petals method enters but no response arrives: inspect server-side cache allocation and inference execution.
 
-Keep one worker and one client for this isolation. Do not fan out to multiple model shards until the first streamed request and response work.
+Keep this test at one worker. Do not fan out to multiple model shards until one streamed request and response succeeds.
 
 ## Concurrent Hermes 3 test
 
