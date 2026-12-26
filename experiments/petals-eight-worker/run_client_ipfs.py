@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate with the original Petals client over MatrixFlow's IPFS-bootstrap bridge.
 
-KV-cache diagnostics are emitted per prefill/decode RPC for fault isolation.
+KV-cache diagnostics are emitted per prefill/decode RPC. The paired worker wrapper traces server-side inference RPC dispatch.
 """
 from __future__ import annotations
 
