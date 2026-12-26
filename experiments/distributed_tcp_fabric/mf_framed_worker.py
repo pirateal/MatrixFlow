@@ -47,6 +47,7 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
     peer_served: set[int] = set()
     scheduler_completed: set[int] = set()
     adaptive_completed: set[int] = set()
+    adaptive_nodes_completed = 0
     started = time.perf_counter()
 
     with socket.create_connection((host, port), timeout=90) as sock:
@@ -232,6 +233,7 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
                 ):
                     raise RuntimeError("adaptive tile acknowledgement failed")
                 adaptive_completed.add(task_id)
+                adaptive_nodes_completed += count
                 print("MF_ADAPTIVE_WORKER_TILE", wid, task_id, count, flush=True)
                 continue
 
@@ -283,7 +285,7 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
         "ADAPTIVE_TASKS",
         len(adaptive_completed),
         "ADAPTIVE_NODES",
-        sum(1 for _ in adaptive_completed),
+        adaptive_nodes_completed,
         "SECONDS",
         round(elapsed, 3),
         flush=True,
