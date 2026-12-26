@@ -1,1 +1,1 @@
-Retry the XFCE desktop startup smoke test with X display authorization preserved.
+Retry XFCE smoke test using sudo and an isolated Xvfb display with explicit DISPLAY forwarding.
