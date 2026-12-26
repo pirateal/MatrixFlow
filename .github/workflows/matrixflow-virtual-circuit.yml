@@ -7,7 +7,9 @@ on:
       - matrixflow-two-runner-fabric-v2
     paths:
       - experiments/distributed_tcp_fabric/mf_vic.py
+      - experiments/distributed_tcp_fabric/mf_vic_remote.py
       - experiments/distributed_tcp_fabric/test_mf_vic.py
+      - experiments/distributed_tcp_fabric/test_mf_vic_remote.py
       - experiments/distributed_tcp_fabric/mf_tcp_native.c
       - experiments/distributed_tcp_fabric/mf_tcp_protocol.py
       - .github/workflows/matrixflow-virtual-circuit.yml
@@ -26,10 +28,10 @@ jobs:
       - name: Build native FP4 execution backend
         run: |
           cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
-      - name: Run VIC and transport tests
+      - name: Run local and remote circuit tests
         env:
           PYTHONPATH: experiments/distributed_tcp_fabric
         run: |
-          python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_vic.py' -v
+          python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_vic*.py' -v
           python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_tcp_protocol.py' -v
           python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('VIC_NATIVE_FP4_BACKEND', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
