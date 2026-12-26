@@ -43,6 +43,7 @@ class Endpoint:
         self.acks = 0
         self.tx_packets = 0
         self.tcp_payload_tx = threading.Event()
+        self.tcp_fin_tx = threading.Event()
         self.tx = threading.Thread(target=self.read_tun, daemon=True)
         self.rx = threading.Thread(target=self.read_relay, daemon=True)
 
@@ -73,8 +74,11 @@ class Endpoint:
                     self.args.peer_id, encode_packet(packet, max_packet_bytes=65535),
                     CONTENT_TYPE, message_id="mvtcp-" + uuid.uuid4().hex,
                 )
-                if result.get("ok") and proto == 6 and tcp_payload_len > 0:
-                    self.tcp_payload_tx.set()
+                if result.get("ok") and proto == 6:
+                    if tcp_payload_len > 0:
+                        self.tcp_payload_tx.set()
+                    if flags & 0x01:
+                        self.tcp_fin_tx.set()
                 self.tx_packets += 1
                 print("MVTCP_TRACE_QUEUED role=" + self.args.role + " result=" + str(result), flush=True)
             except Exception as exc:
@@ -159,12 +163,13 @@ def main():
                     "s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); "
                     f"s.bind(('{args.local_ip}',{PORT_B})); s.listen(1); "
                     "print('MVTCP_TCP_ECHO_READY',flush=True); "
-                    "c,a=s.accept(); c.settimeout(30); "
-                    "d=c.recv(4096); "
+                    "import hashlib; c,a=s.accept(); c.settimeout(30); parts=[]; "
+                    "exec('while True:\\n d=c.recv(4096)\\n if not d: break\\n parts.append(d)'); "
+                    "d=b''.join(parts); expected=bytes(range(256))*64; "
                     "print('MVTCP_TCP_ECHO_RECV bytes='+str(len(d)),flush=True); "
-                    "assert d==b'matrixflow-cross-runner-tcp-ping',(d,a); "
-                    "c.sendall(b'matrixflow-cross-runner-tcp-pong'); "
-                    "print('MVTCP_TCP_ECHO_SENT bytes='+str(len(b'matrixflow-cross-runner-tcp-pong')),flush=True); "
+                    "assert d==expected,(len(d),hashlib.sha256(d).hexdigest()); "
+                    "c.sendall(d); c.shutdown(socket.SHUT_WR); "
+                    "print('MVTCP_TCP_ECHO_SENT bytes='+str(len(d))+' sha256='+hashlib.sha256(d).hexdigest(),flush=True); "
                     "c.close(); s.close(); print('MVTCP_TCP_ECHO_PASS',flush=True)"
                 )
             else:
@@ -203,6 +208,8 @@ def main():
                 print(out, end="", flush=True)
                 if not endpoint.tcp_payload_tx.wait(10):
                     raise RuntimeError("TCP echo application replied, but no TCP response payload was transmitted through TUN")
+                if not endpoint.tcp_fin_tx.wait(10):
+                    raise RuntimeError("TCP echo application closed, but its FIN was not transmitted through TUN")
             deadline = time.monotonic() + 10
             while endpoint.acks < 1 and time.monotonic() < deadline:
                 time.sleep(0.05)
@@ -211,19 +218,22 @@ def main():
         else:
             if args.transport == "tcp":
                 client_code = (
-                    "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_STREAM); "
+                    "import socket,hashlib; s=socket.socket(socket.AF_INET,socket.SOCK_STREAM); "
                     "s.settimeout(45); "
                     f"s.bind(('{args.local_ip}',{PORT_A})); "
                     f"s.connect(('{args.peer_ip}',{PORT_B})); "
-                    "s.sendall(b'matrixflow-cross-runner-tcp-ping'); "
-                    "d=s.recv(4096); "
-                    "assert d==b'matrixflow-cross-runner-tcp-pong',(d,); "
-                    "s.close(); print('MVTCP_TCP_CLIENT_PASS',flush=True)"
+                    "payload=bytes(range(256))*64; "
+                    "exec('for i in range(0,len(payload),1024):\\n s.sendall(payload[i:i+1024])'); "
+                    "s.shutdown(socket.SHUT_WR); parts=[]; "
+                    "exec('while True:\\n d=s.recv(4096)\\n if not d: break\\n parts.append(d)'); "
+                    "reply=b''.join(parts); assert reply==payload,(len(reply),hashlib.sha256(reply).hexdigest()); "
+                    "print('MVTCP_TCP_CLIENT_PASS bytes='+str(len(reply))+' sha256='+hashlib.sha256(reply).hexdigest(),flush=True); s.close()"
                 )
                 result = ns("python3", "-u", "-c", client_code,
                             capture_output=True, text=True, timeout=55)
                 if result.returncode != 0 or "MVTCP_TCP_CLIENT_PASS" not in result.stdout:
                     raise RuntimeError("TCP client failed: " + result.stderr + result.stdout)
+                print(result.stdout, end="", flush=True)
             else:
                 client_code = (
                     "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
