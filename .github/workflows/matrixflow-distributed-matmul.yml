@@ -37,7 +37,7 @@ jobs:
           retention-days: 2
 
   workers:
-    name: Matrix worker \${{ matrix.worker_name }}
+    name: Matrix worker ${{ matrix.worker_name }}
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -65,13 +65,13 @@ jobs:
         run: |
           python experiments/two-cpu-messaging-lab/distributed_matmul.py worker \
             --input matrix-input/matrix-input.json \
-            --worker-index \${{ matrix.worker_index }} --workers 2 \
-            --worker-name \${{ matrix.worker_name }} \
-            --output worker-\${{ matrix.worker_index }}.json
+            --worker-index ${{ matrix.worker_index }} --workers 2 \
+            --worker-name ${{ matrix.worker_name }} \
+            --output worker-${{ matrix.worker_index }}.json
       - uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-matmul-worker-\${{ matrix.worker_index }}
-          path: worker-\${{ matrix.worker_index }}.json
+          name: matrixflow-matmul-worker-${{ matrix.worker_index }}
+          path: worker-${{ matrix.worker_index }}.json
           retention-days: 2
 
   aggregate:
