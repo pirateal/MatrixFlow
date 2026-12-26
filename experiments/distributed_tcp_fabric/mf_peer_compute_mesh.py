@@ -19,7 +19,7 @@ from mf_tcp_protocol import (
     recv_frame, send_frame, pack_fp4, unpack_fp4,
 )
 
-WORKERS = 4
+WORKERS = 8
 ROUNDS = 4
 NODES = 4096
 TASKS_PER_WORKER = (WORKERS - 1) * ROUNDS
