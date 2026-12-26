@@ -381,3 +381,9 @@ The full-prompt, two-token trial is now active:
 The controller run is pinned to its earlier six-relay workflow revision; worker 0 also started with that earlier revision. The worker workflow was then updated to five relays and the worker preflight now checks for exactly five. The worker 1 run picked up that five-relay workflow revision. This current experiment therefore has a mixed relay configuration and should be treated as a transition test, not the clean five-relay comparison.
 
 A consistent five-relay v6 controller [#51931570125](https://github.com/pirateal/MatrixFlow/actions/runs/51931570125) is queued behind this active controller by the workflow concurrency group. It uses the five-relay list and validates five entries itself; its worker dispatches should use the matching five-relay worker workflow.
+
+### Progress update for full-prompt run #51931342080
+
+Worker 1 has now published READY for blocks `8:16` (child run [#51931689339](https://github.com/pirateal/MatrixFlow/actions/runs/51931689339)). Worker 2 has been dispatched as [#51931924642](https://github.com/pirateal/MatrixFlow/actions/runs/51931924642) and is installing its pinned CPU runtime. At this check the coordinator has two validated READY status refs and is waiting on worker 2.
+
+The client cleanup path has also been corrected in commit `a0ac268aaad5f5157f5e4a077d36d397f6f81ca5` in `run_client_hermes3_four_worker_speed.py`: the active route manager and DHT are now shut down in a top-level `finally` block, with explicit shutdown markers. Previously, cleanup ran only after successful generation. An inference exception could leave Petals background services alive and keep the workflow step hanging until its 35-minute timeout. The queued consistent five-relay controller will pick up this client change; the already-running coordinator has the earlier checkout.
