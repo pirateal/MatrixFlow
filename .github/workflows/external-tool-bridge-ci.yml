@@ -1,0 +1,27 @@
+name: MatrixFlow External Tool Bridge CI
+on:
+  push:
+    branches: [matrixflow-external-tool-bridge-v1]
+    paths:
+      - 'experiments/ai-workstation/server.py'
+      - 'experiments/ai-workstation/index.html'
+      - 'experiments/ai-workstation/tests/**'
+      - '.github/workflows/external-tool-bridge-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  external-tool-round-trip:
+    name: Test OpenAI SSE and Ollama NDJSON round trips
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+      - name: Check Python syntax
+        run: python3 -m py_compile experiments/ai-workstation/server.py experiments/ai-workstation/tests/test_external_tool_bridge.py
+      - name: Run deterministic two-way connector integration tests
+        run: python3 -m unittest discover -s experiments/ai-workstation/tests -p 'test_*.py' -v
+      - name: Validate browser JavaScript syntax
+        run: |
+          node --check <(sed -n '/<script>/,/<\/script>/p' experiments/ai-workstation/index.html | sed '1d;$d')
