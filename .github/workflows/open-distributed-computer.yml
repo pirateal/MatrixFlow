@@ -1,0 +1,178 @@
+name: Open Distributed Computer - Four Runner Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-two-runner-fabric-v2
+    paths:
+      - experiments/distributed_tcp_fabric/odc_runtime.py
+      - experiments/distributed_tcp_fabric/test_odc_runtime.py
+      - experiments/distributed_tcp_fabric/mf_tcp_protocol.py
+      - experiments/distributed_tcp_fabric/mf_tcp_native.c
+      - docs/distributed-cpu-fabric/OPEN_DISTRIBUTED_COMPUTER.md
+      - .github/workflows/open-distributed-computer.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  coordinator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+        with:
+          ref: matrixflow-two-runner-fabric-v2
+
+      - name: Build native transport and run ODC tests
+        shell: bash
+        run: |
+          cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 -m unittest experiments/distributed_tcp_fabric/test_odc_runtime.py -v
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('ODC_NATIVE_TRANSPORT', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
+
+      - name: Create short-lived worker session token
+        shell: bash
+        run: |
+          echo "ODC_AUTH_TOKEN=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> "$GITHUB_ENV"
+
+      - name: Start ODC coordinator
+        shell: bash
+        run: |
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py coordinator \
+            --host 0.0.0.0 --port 8771 --tasks 48 --count 32 --rounds 512 \
+            --required-workers 3 --heartbeat-timeout 12 --lease-seconds 25 \
+            --timeout 900 --auth-token "$ODC_AUTH_TOKEN" > /tmp/odc-coordinator.log 2>&1 &
+          echo $! > /tmp/odc-coordinator.pid
+          for i in $(seq 1 30); do
+            grep -q ODC_COORDINATOR_READY /tmp/odc-coordinator.log && break
+            kill -0 "$(cat /tmp/odc-coordinator.pid)" 2>/dev/null || break
+            sleep 1
+          done
+          cat /tmp/odc-coordinator.log
+          grep -q ODC_COORDINATOR_READY /tmp/odc-coordinator.log
+
+      - name: Expose coordinator through temporary TCP relay
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-client
+          (ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -R0:127.0.0.1:8771 tcp@free.pinggy.io) > /tmp/odc-relay.log 2>&1 &
+          echo $! > /tmp/odc-relay.pid
+          for i in $(seq 1 90); do
+            grep -Eqi 'tcp://' /tmp/odc-relay.log && break
+            if ! kill -0 "$(cat /tmp/odc-relay.pid)" 2>/dev/null; then cat /tmp/odc-relay.log; exit 1; fi
+            sleep 2
+          done
+          cat /tmp/odc-relay.log
+          python3 - <<'PY'
+          import pathlib, re, sys
+          relay = pathlib.Path("/tmp/odc-relay.log").read_text(errors="replace")
+          match = re.search(r"tcp://([A-Za-z0-9.-]+):(\d{2,5})", relay, re.I)
+          if not match:
+              sys.exit("No temporary TCP endpoint discovered")
+          token = pathlib.Path("/dev/null").read_text() if False else __import__("os").environ["ODC_AUTH_TOKEN"]
+          pathlib.Path("odc-endpoint.txt").write_text(
+              match.group(1) + "\n" + match.group(2) + "\n" + token + "\n"
+          )
+          print("ODC_ENDPOINT_READY", match.group(1), match.group(2))
+          PY
+
+      - name: Publish temporary worker endpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: odc-four-runner-endpoint
+          path: odc-endpoint.txt
+          retention-days: 1
+
+      - name: Wait for distributed task completion
+        shell: bash
+        run: |
+          for i in $(seq 1 450); do
+            grep -q ODC_RUN_PASS /tmp/odc-coordinator.log && break
+            kill -0 "$(cat /tmp/odc-coordinator.pid)" 2>/dev/null || break
+            sleep 2
+          done
+          cat /tmp/odc-coordinator.log
+          kill "$(cat /tmp/odc-coordinator.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/odc-relay.pid)" 2>/dev/null || true
+          grep -q ODC_RUN_PASS /tmp/odc-coordinator.log
+
+  workers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        worker_id: [2, 3, 4]
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+        with:
+          ref: matrixflow-two-runner-fabric-v2
+
+      - name: Build native transport
+        shell: bash
+        run: |
+          cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('ODC_NATIVE_TRANSPORT', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
+
+      - name: Download endpoint (attempt 1)
+        id: endpoint_1
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: odc-four-runner-endpoint
+          path: /tmp/odc-endpoint-1
+
+      - name: Wait before endpoint retry 2
+        if: steps.endpoint_1.outcome != 'success'
+        run: sleep 5
+
+      - name: Download endpoint (attempt 2)
+        id: endpoint_2
+        if: steps.endpoint_1.outcome != 'success'
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: odc-four-runner-endpoint
+          path: /tmp/odc-endpoint-2
+
+      - name: Wait before endpoint retry 3
+        if: steps.endpoint_1.outcome != 'success' && steps.endpoint_2.outcome != 'success'
+        run: sleep 8
+
+      - name: Download endpoint (attempt 3)
+        id: endpoint_3
+        if: steps.endpoint_1.outcome != 'success' && steps.endpoint_2.outcome != 'success'
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: odc-four-runner-endpoint
+          path: /tmp/odc-endpoint-3
+
+      - name: Validate endpoint and run ODC worker
+        env:
+          ODC_WORKER_ID: \${{ matrix.worker_id }}
+        shell: bash
+        run: |
+          endpoint=""
+          for d in /tmp/odc-endpoint-1 /tmp/odc-endpoint-2 /tmp/odc-endpoint-3; do
+            if [ -s "$d/odc-endpoint.txt" ]; then endpoint="$d/odc-endpoint.txt"; break; fi
+          done
+          test -n "$endpoint"
+          sed -n '1p' "$endpoint" > /tmp/odc-host
+          sed -n '2p' "$endpoint" > /tmp/odc-port
+          sed -n '3p' "$endpoint" > /tmp/odc-token
+          ODC_HOST="$(cat /tmp/odc-host)"
+          ODC_PORT="$(cat /tmp/odc-port)"
+          ODC_TOKEN="$(cat /tmp/odc-token)"
+          test -n "$ODC_HOST" && test -n "$ODC_PORT" && test -n "$ODC_TOKEN"
+          echo "ODC_WORKER_CONNECTING" "$ODC_WORKER_ID" "$ODC_HOST" "$ODC_PORT"
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py worker \
+            --host "$ODC_HOST" --port "$ODC_PORT" --worker-id "$ODC_WORKER_ID" \
+            --heartbeat-interval 1 --auth-token "$ODC_TOKEN"
