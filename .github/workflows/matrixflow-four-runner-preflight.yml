@@ -1,0 +1,124 @@
+name: MatrixFlow Four-Runner K3s Preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      runtime_minutes:
+        description: "How long each runner should report heartbeats (1-20 minutes)"
+        required: true
+        default: "2"
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "5"
+          - "10"
+          - "20"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-four-runner-preflight
+  cancel-in-progress: false
+
+jobs:
+  node:
+    name: Runner node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [1, 2, 3, 4]
+    steps:
+      - name: Check out MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Collect runner heartbeat and hardware information
+        run: |
+          python3 scripts/runner_fabric/probe.py \
+            --node "${{ matrix.node }}" \
+            --minutes "${{ inputs.runtime_minutes }}" \
+            --output "reports/node-${{ matrix.node }}.json"
+
+      - name: Install K3s single-node smoke-test cluster
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sfL https://get.k3s.io | sudo sh -s - --write-kubeconfig-mode 644
+          for attempt in $(seq 1 60); do
+            if sudo k3s kubectl get nodes >/tmp/k3s-nodes.txt 2>&1; then
+              break
+            fi
+            sleep 5
+          done
+          sudo k3s kubectl get nodes
+          sudo k3s kubectl create deployment matrixflow-smoke --image=nginx:alpine
+          sudo k3s kubectl rollout status deployment/matrixflow-smoke --timeout=120s
+          sudo k3s kubectl get pods -o wide
+          sudo k3s kubectl delete deployment matrixflow-smoke
+
+      - name: Add K3s result to node report
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p reports
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          p = Path("reports/node-${{ matrix.node }}.json")
+          data = json.loads(p.read_text()) if p.exists() else {"node": "${{ matrix.node }}"}
+          data["k3s_smoke_test"] = "passed" if os.environ.get("K3S_STEP_OUTCOME") == "success" else "not_confirmed"
+          p.write_text(json.dumps(data, indent=2) + "\n")
+          PY
+        env:
+          K3S_STEP_OUTCOME: ${{ steps.k3s.outcome }}
+
+      - name: Upload node report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-node-${{ matrix.node }}
+          path: reports/node-${{ matrix.node }}.json
+          if-no-files-found: warn
+          retention-days: 3
+
+  coordinator:
+    name: Verify four node reports
+    if: always()
+    needs: [node]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download node reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: matrixflow-node-*
+          path: reports
+          merge-multiple: true
+
+      - name: Validate node membership
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          files = sorted(Path("reports").glob("node-*.json"))
+          print(f"Reports received: {len(files)}")
+          for path in files:
+              data = json.loads(path.read_text())
+              print(
+                  f"node={data.get('node')} "
+                  f"runner={data.get('runner_name')} "
+                  f"cores={data.get('cpu_count')} "
+                  f"k3s={data.get('k3s_smoke_test', 'unknown')}"
+              )
+          if len(files) != 4:
+              raise SystemExit("Expected reports from all four runner nodes")
+          nodes = {str(json.loads(p.read_text()).get("node")) for p in files}
+          if nodes != {"1", "2", "3", "4"}:
+              raise SystemExit(f"Unexpected node membership: {nodes}")
+          print("PASS: all four runner jobs reported.")
+          print("NOTE: each K3s smoke test is an independent single-node cluster.")
+          print("This preflight does not yet create a shared multi-host Kubernetes cluster.")
+          PY
