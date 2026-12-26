@@ -1,6 +1,10 @@
 name: MatrixFlow Persistent Linux Desktop
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'experiments/single-linux-desktop/matrixflow_tapedrive.py'
+      - '.github/workflows/matrixflow-persistent-linux-desktop.yml'
 permissions:
   contents: read
   actions: read
@@ -187,6 +191,24 @@ jobs:
           GITHUB_RUN_ID: ${{ github.run_id }}
           RUNNER_NAME: ${{ runner.name }}
         run: sudo --preserve-env=GITHUB_WORKSPACE,GITHUB_REPOSITORY,GITHUB_RUN_ID,RUNNER_NAME bash experiments/single-linux-desktop/tape-save.sh
+      - name: Create and verify full Linux system tape
+        if: always() && steps.tunnel_ready.outcome == 'success'
+        run: |
+          set -euo pipefail
+          mkdir -p tape-output
+          # Capture the runner's full root filesystem. Exclude hosted build caches
+          # and the checked-out repository workspace; these are reproducible.
+          sudo python3 experiments/single-linux-desktop/matrixflow_tapedrive.py backup \
+            --root / \
+            --output "$GITHUB_WORKSPACE/tape-output/matrixflow-linux-system.mftape" \
+            --exclude home/runner/work \
+            --exclude opt/hostedtoolcache \
+            --exclude usr/share/dotnet \
+            --exclude usr/local/share/powershell
+          sudo python3 experiments/single-linux-desktop/matrixflow_tapedrive.py verify \
+            "$GITHUB_WORKSPACE/tape-output/matrixflow-linux-system.mftape"
+          sha256sum tape-output/matrixflow-linux-system.mftape > tape-output/matrixflow-linux-system.mftape.sha256
+          ls -lh tape-output/
       - name: Upload MatrixFlow TapeDrive
         if: always() && steps.tunnel_ready.outcome == 'success'
         uses: actions/upload-artifact@v4
