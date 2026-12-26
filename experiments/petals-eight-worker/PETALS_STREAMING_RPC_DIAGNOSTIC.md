@@ -211,4 +211,10 @@ Do not count the experiment as passed until the same run proves all of the follo
 - The parser emits `HERMES_TOOL_CALL_FORMAT=PASS` with the expected tool name and `cluster=alpha`.
 - All eight worker jobs and the distributed client job finish successfully.
 
-The first run is [#51906554786](https://github.com/pirateal/MatrixFlow/actions/runs/51906554786), created from commit [0a58833](https://github.com/pirateal/MatrixFlow/commit/0a588332e6b2c487304b76ef12c533ea762a959e). Its preflight was still installing Petals at the time of this note; no 8B block load or inference result is claimed yet.
+The first run is [#51906554786](https://github.com/pirateal/MatrixFlow/actions/runs/51906554786), created from commit [0a58833](https://github.com/pirateal/MatrixFlow/commit/0a588332e6b2c487304b76ef12c533ea762a959e). Its preflight has now passed with Petals `2.3.0.dev2` and Transformers `4.43.1`:
+- `MODEL_TYPE=llama`, `MODEL_ARCHITECTURE=['LlamaForCausalLM']`, `MODEL_BLOCKS=32`, `MODEL_HIDDEN_SIZE=4096`.
+- Tokenizer reports a native chat template; the exact client tool prompt is 206 tokens, and the 48-token generation budget fits the configured 256-token worker context.
+- The safetensors index contains four shards and all 32 block prefixes.
+- Preflight printed the per-worker file map. Workers 0/1 use shard 1; workers 3/4 use shard 2; worker 6 uses shard 3; worker 2 spans shards 1+2; worker 5 spans shards 2+3; worker 7 spans shards 3+4.
+
+The eight model-worker jobs and the client job have started runtime installation. This is preflight/model-layout validation only: no remote block announcement, 32/32 coverage, generated token response or tool-call parse has passed yet.
