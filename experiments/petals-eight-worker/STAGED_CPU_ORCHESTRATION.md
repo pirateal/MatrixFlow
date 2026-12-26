@@ -215,3 +215,41 @@ Relevant commits:
 - Corrected v6 retry [#51922939774](https://github.com/pirateal/MatrixFlow/actions/runs/51922939774) was queued with the fixed controller revision. It is the run to inspect next. It should dispatch the updated worker workflow from the feature branch and perform relay preflight before creating a worker lease.
 
 Do not report successful relay validation, model-block loading, or inference until the corrected run's logs prove those steps.
+
+## Corrected v6 run: worker 0 READY and worker 1 dispatched
+
+Coordinator [#51922939774](https://github.com/pirateal/MatrixFlow/actions/runs/51922939774) passed runtime installation, model/shard preflight, the six-peer relay Multiaddr preflight, and creation of its active Git lease.
+
+Worker 0 [#51923126606](https://github.com/pirateal/MatrixFlow/actions/runs/51923126606) published a status-only Git ref:
+`mf-hermes-v6-51922939774-worker-0-ready`
+
+The status JSON was read from the branch and confirmed:
+
+- `state: ready`
+- `worker_id: 0`
+- `blocks: 0:8`
+- `child_run_id: 51923126606`
+- CPU: `Intel(R) Xeon(R) 6975P-C`
+- READY timestamp: `2026-12-26T08:42:17Z`
+
+The worker readiness gate in the workflow requires the Petals range announcement and a separate `Loaded NousResearch/Hermes-3-Llama-3.1-8B block N` line for every block from 0 through 7 before publishing this marker. This is the first successful v6 stage. Worker 0 remains alive serving its range.
+
+After validating worker 0's READY JSON, the coordinator dispatched worker 1 [#51923346310](https://github.com/pirateal/MatrixFlow/actions/runs/51923346310), assigned blocks `8:16`. Worker 1 has passed checkout, Python setup, and the initial coordinator-lease check; it is installing the pinned Petals runtime. Workers 2 and 3 have not yet been dispatched.
+
+## Separate two-runner MatrixFlow/Hivemind DHT transport test
+
+The IPFS bridge workflow [#51923128995](https://github.com/pirateal/MatrixFlow/actions/runs/51923128995) completed successfully on both runners:
+
+- Both runners established the MatrixFlow libp2p/Petals DHT transport and reported `MFC_PETALS_DHT_BOOTSTRAP=PASS`.
+- The transport published relay circuit addresses (`MFC_PETALS_TRANSPORT_CIRCUITS=2` on worker A and `8` on worker B).
+- Worker A published a 65,536-byte binary payload and received Worker B's acknowledgement.
+- Worker B retrieved all 65,536 bytes, verified the SHA-256 digest, printed `IPFS_BOOTSTRAPPED_PETALS_DHT_BINARY=PASS`, and published its acknowledgement.
+- Worker A printed `WORKER_A_RECEIVED_ACK=PASS`.
+
+The workflow's original environment included the seventh relay with the full peer ID ending in `...CgY9q` (52 characters). That spelling successfully parsed; the earlier staged v5 workflow had accidentally omitted the final `q`, making the peer ID only 51 characters. The staged v6 workflow currently uses the six other peers and validates their Multiaddrs before creating a lease. The bridge result independently confirms that relay-based DHT record and binary-payload exchange works between two GitHub-hosted runners. It is a transport/data test, not a model inference benchmark.
+
+The Petals CLI smoke test [#51923128973](https://github.com/pirateal/MatrixFlow/actions/runs/51923128973) also completed successfully, covering pinned Petals/Hivemind imports and both the original and MatrixFlow-patched server command parsers.
+
+The duplicate simultaneous four-worker speed test [#51923128898](https://github.com/pirateal/MatrixFlow/actions/runs/51923128898) and the older tool-inference attempt [#51923128932](https://github.com/pirateal/MatrixFlow/actions/runs/51923128932) were cancelled so they would not consume resources alongside the staged experiment.
+
+**Current inference status:** worker 0's eight-block load is verified through its READY gate; worker 1 is installing; workers 2–3 are not yet started. No complete 32/32 remote-block route, successful transformer inference RPC, generated token, or tokens/second result has yet been recorded.
