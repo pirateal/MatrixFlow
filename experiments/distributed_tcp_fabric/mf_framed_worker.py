@@ -52,6 +52,7 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
 
     with socket.create_connection((host, port), timeout=90) as sock:
         sock.settimeout(120)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         send_frame(sock, Frame(HELLO, worker_id, 0, bytes([worker_id])))
 
         # Stage 1: coordinator-to-worker FP4 tasks and checked results.
