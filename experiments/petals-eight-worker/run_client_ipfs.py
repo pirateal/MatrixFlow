@@ -144,61 +144,54 @@ def main() -> int:
             flush=True,
         )
 
-    messages = [{"role": "user", "content": "In one concise sentence, explain what a distributed computer does."}]
-    if getattr(tokenizer, "chat_template", None):
-        input_ids = tokenizer.apply_chat_template(
-            messages, tokenize=True, add_generation_prompt=True, return_tensors="pt"
-        )
-        inputs = {"input_ids": input_ids}
-        prompt = messages[0]["content"]
-    else:
-        prompt = messages[0]["content"]
-        inputs = tokenizer(prompt, return_tensors="pt")
-    prompt_tokens = int(inputs["input_ids"].shape[1])
-    requested_new_tokens = 8
-
-    print("PROMPT=" + prompt, flush=True)
-    print("PROMPT_TOKENS=" + str(prompt_tokens), flush=True)
-    print("REQUESTED_NEW_TOKENS=" + str(requested_new_tokens), flush=True)
-    start = time.perf_counter()
+    # First isolate Petals' actual remote-forward RPC from tokenizer/generation logic.
+    # A two-token synthetic hidden-state tensor is the same shape used by Petals'
+    # own RemoteSequential tests. This exercises the worker RPC handlers across
+    # both 12-block spans without sampling or decoding.
+    manager.config.request_timeout = 30
+    manager.config.max_retries = 1
+    manager.config.ping_timeout = 5
+    hidden_size = int(model.config.hidden_size)
+    test_inputs = torch.randn(1, 2, hidden_size, dtype=torch.float32)
+    print(
+        f"DIRECT_RPC_TEST=START shape={tuple(test_inputs.shape)} "
+        f"hidden_size={hidden_size} request_timeout={manager.config.request_timeout}s",
+        flush=True,
+    )
+    rpc_start = time.perf_counter()
     with torch.inference_mode():
-        outputs = model.generate(
-            **inputs,
-            max_new_tokens=requested_new_tokens,
-            do_sample=False,
-            use_cache=True,
+        rpc_outputs = model.transformer.h(test_inputs)
+    rpc_elapsed = time.perf_counter() - rpc_start
+    if not isinstance(rpc_outputs, torch.Tensor):
+        raise RuntimeError(f"Remote forward returned {type(rpc_outputs)!r}, not a tensor")
+    if tuple(rpc_outputs.shape) != tuple(test_inputs.shape):
+        raise RuntimeError(
+            f"Remote forward shape mismatch: expected {tuple(test_inputs.shape)}, "
+            f"got {tuple(rpc_outputs.shape)}"
         )
-    elapsed = time.perf_counter() - start
-
-    generated_tokens = int(outputs.shape[1] - prompt_tokens)
-    if generated_tokens <= 0:
-        raise RuntimeError("Petals returned no generated tokens")
-    generated_text = tokenizer.decode(outputs[0], skip_special_tokens=True)
-    end_to_end_tps = generated_tokens / elapsed
+    if not torch.isfinite(rpc_outputs).all():
+        raise RuntimeError("Remote forward returned NaN or Inf values")
 
     metrics = {
         "model": MODEL_NAME,
-        "transport": "Hivemind DHT + IPFS-bootstrapped libp2p P2P",
+        "transport": "Hivemind DHT + MatrixFlow static relay",
         "dht_prefix": DHT_PREFIX,
         "workers": len(workers),
         "remote_blocks": EXPECTED_BLOCKS,
-        "prompt": prompt,
-        "prompt_tokens": prompt_tokens,
-        "generated_tokens": generated_tokens,
-        "generation_seconds": elapsed,
-        "end_to_end_tokens_per_second": end_to_end_tps,
+        "test": "full-sequence synthetic hidden-state forward",
+        "input_shape": list(test_inputs.shape),
+        "output_shape": list(rpc_outputs.shape),
+        "rpc_seconds": rpc_elapsed,
+        "request_timeout_seconds": manager.config.request_timeout,
         "torch_threads": 1,
-        "generated_text": generated_text,
     }
     Path("petals_distributed_metrics.json").write_text(
         json.dumps(metrics, indent=2) + "\n", encoding="utf-8"
     )
+    print(f"DIRECT_RPC_TEST=PASS output_shape={tuple(rpc_outputs.shape)}", flush=True)
+    print(f"DIRECT_RPC_SECONDS={rpc_elapsed:.6f}", flush=True)
+    print("DISTRIBUTED_PETALS_FORWARD=PASS", flush=True)
 
-    print("GENERATED_TEXT=" + generated_text, flush=True)
-    print(f"GENERATION_SECONDS={elapsed:.6f}", flush=True)
-    print(f"GENERATED_TOKENS={generated_tokens}", flush=True)
-    print(f"END_TO_END_TOKENS_PER_SECOND={end_to_end_tps:.6f}", flush=True)
-    print("DISTRIBUTED_PETALS_INFERENCE=PASS", flush=True)
     try:
         manager.shutdown()
     except Exception:
