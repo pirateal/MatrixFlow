@@ -18,7 +18,8 @@
 - [x] Stage 4 fetch validation: CI stored `abcdefghij` as four shards across both agents, fetched it back, and verified exact hex `6162636465666768696a`; 10/10 Rust tests passed.
 - [x] Stage 4 recovery implementation: Keep a coordinator recovery copy; when a worker expires, invalidate its placements and requeue lost or unacknowledged shards to surviving workers.
 - [x] Stage 4 recovery validation: CI killed `ci-node-a`; coordinator marked it offline, requeued its two lost shards, and `ci-node-b` restored all four placements. The test verified one live node, four stored shards, and an empty recovery queue.
-- [ ] Stage 4 replication follow-up: Maintain independent worker replicas rather than relying on the coordinator recovery copy.
+- [x] Stage 4 replication implementation: After primary placement, dispatch a second checksummed copy to a different online worker and track its owner separately.
+- [ ] Stage 4 replication validation: Verify every shard has a distinct second worker copy and promote replicas after primary loss.
 - [x] Stage 5 foundation: Register FP4 modulo-16 add, XOR and multiply as typed worker operations with coordinator-side independent verification.
 - [ ] Stage 5 follow-up: Packed multi-lane FP4 and multidimensional MatrixFlow lattice kernels with reference-vector tests.
 - [ ] Stage 6: Authenticated TLS transport, node credentials and access controls.
