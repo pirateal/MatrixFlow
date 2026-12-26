@@ -1,4 +1,4 @@
-name: MatrixFlow Adaptive Directional Credit Fabric
+name: MatrixFlow Plain TCP FP4 Baseline
 
 on:
   workflow_dispatch:
@@ -6,12 +6,9 @@ on:
     branches:
       - matrixflow-two-runner-fabric-v2
     paths:
-      - experiments/distributed_tcp_fabric/mf_tcp_native.c
-      - experiments/distributed_tcp_fabric/mf_tcp_protocol.py
-      - experiments/distributed_tcp_fabric/mf_directional_credit.py
-      - experiments/distributed_tcp_fabric/test_mf_directional_credit.py
-      - experiments/distributed_tcp_fabric/mf_directional_adaptive_coordinator.py
-      - experiments/distributed_tcp_fabric/mf_directional_adaptive_worker.py
+      - experiments/distributed_tcp_fabric/plain_tcp_fp4_coordinator.py
+      - experiments/distributed_tcp_fabric/plain_tcp_fp4_worker.py
+      - experiments/distributed_tcp_fabric/test_plain_tcp_fp4.py
 
 permissions:
   actions: read
@@ -27,67 +24,65 @@ jobs:
         with:
           ref: matrixflow-two-runner-fabric-v2
 
-      - name: Build native C transport and run tests
+      - name: Test baseline protocol and FP4 reference math
         shell: bash
         run: |
-          cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
-          PYTHONPATH=experiments/distributed_tcp_fabric python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_*.py' -v
-          PYTHONPATH=experiments/distributed_tcp_fabric python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('MF_NATIVE_TRANSPORT_ENABLED', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 -m unittest experiments.distributed_tcp_fabric.test_plain_tcp_fp4 -v
 
-      - name: Start adaptive directional coordinator
+      - name: Start independent plain TCP coordinator
         shell: bash
         run: |
-          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/mf_directional_adaptive_coordinator.py > /tmp/mf-adaptive-credit.log 2>&1 &
-          echo $! > /tmp/mf-adaptive-credit.pid
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/plain_tcp_fp4_coordinator.py > /tmp/plain-tcp-baseline.log 2>&1 &
+          echo $! > /tmp/plain-tcp-baseline.pid
           for i in $(seq 1 30); do
-            grep -q MF_ADAPTIVE_CREDIT_COORDINATOR_READY /tmp/mf-adaptive-credit.log && break
-            kill -0 "$(cat /tmp/mf-adaptive-credit.pid)" 2>/dev/null || break
+            grep -q PLAIN_TCP_COORDINATOR_READY /tmp/plain-tcp-baseline.log && break
+            kill -0 "$(cat /tmp/plain-tcp-baseline.pid)" 2>/dev/null || break
             sleep 1
           done
-          cat /tmp/mf-adaptive-credit.log
-          grep -q MF_ADAPTIVE_CREDIT_COORDINATOR_READY /tmp/mf-adaptive-credit.log
+          cat /tmp/plain-tcp-baseline.log
+          grep -q PLAIN_TCP_COORDINATOR_READY /tmp/plain-tcp-baseline.log
 
       - name: Expose coordinator through temporary TCP relay
         shell: bash
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq openssh-client
-          (ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -R0:127.0.0.1:8769 tcp@free.pinggy.io) > /tmp/mf-adaptive-credit-relay.log 2>&1 &
-          echo $! > /tmp/mf-adaptive-credit-relay.pid
+          (ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -R0:127.0.0.1:8770 tcp@free.pinggy.io) > /tmp/plain-tcp-baseline-relay.log 2>&1 &
+          echo $! > /tmp/plain-tcp-baseline-relay.pid
           for i in $(seq 1 90); do
-            grep -Eqi 'tcp://' /tmp/mf-adaptive-credit-relay.log && break
-            if ! kill -0 "$(cat /tmp/mf-adaptive-credit-relay.pid)" 2>/dev/null; then cat /tmp/mf-adaptive-credit-relay.log; exit 1; fi
+            grep -Eqi 'tcp://' /tmp/plain-tcp-baseline-relay.log && break
+            if ! kill -0 "$(cat /tmp/plain-tcp-baseline-relay.pid)" 2>/dev/null; then cat /tmp/plain-tcp-baseline-relay.log; exit 1; fi
             sleep 2
           done
-          cat /tmp/mf-adaptive-credit-relay.log
+          cat /tmp/plain-tcp-baseline-relay.log
           python3 - <<'PY'
           import pathlib,re,sys
-          content=pathlib.Path("/tmp/mf-adaptive-credit-relay.log").read_text(errors="replace")
+          content=pathlib.Path("/tmp/plain-tcp-baseline-relay.log").read_text(errors="replace")
           match=re.search(r'tcp://([A-Za-z0-9.-]+):(\d{2,5})',content,re.I)
           if not match: sys.exit("No public TCP endpoint discovered")
-          pathlib.Path("adaptive-credit-endpoint.txt").write_text(match.group(1)+"\n"+match.group(2)+"\n")
-          print("MF_ADAPTIVE_CREDIT_ENDPOINT",match.group(1),match.group(2))
+          pathlib.Path("plain-tcp-endpoint.txt").write_text(match.group(1)+"\n"+match.group(2)+"\n")
+          print("PLAIN_TCP_ENDPOINT",match.group(1),match.group(2))
           PY
 
-      - name: Publish temporary adaptive endpoint
+      - name: Publish temporary plain TCP endpoint
         uses: actions/upload-artifact@v4
         with:
-          name: mf-adaptive-credit-endpoint
-          path: adaptive-credit-endpoint.txt
+          name: plain-tcp-baseline-endpoint
+          path: plain-tcp-endpoint.txt
           retention-days: 1
 
-      - name: Verify adaptive credit completion
+      - name: Verify plain TCP baseline completion
         shell: bash
         run: |
           for i in $(seq 1 600); do
-            grep -q MF_ADAPTIVE_CREDIT_PASS /tmp/mf-adaptive-credit.log && break
-            kill -0 "$(cat /tmp/mf-adaptive-credit.pid)" 2>/dev/null || break
+            grep -q PLAIN_TCP_BASELINE_PASS /tmp/plain-tcp-baseline.log && break
+            kill -0 "$(cat /tmp/plain-tcp-baseline.pid)" 2>/dev/null || break
             sleep 2
           done
-          cat /tmp/mf-adaptive-credit.log
-          kill "$(cat /tmp/mf-adaptive-credit.pid)" 2>/dev/null || true
-          kill "$(cat /tmp/mf-adaptive-credit-relay.pid)" 2>/dev/null || true
-          grep -q MF_ADAPTIVE_CREDIT_PASS /tmp/mf-adaptive-credit.log
+          cat /tmp/plain-tcp-baseline.log
+          kill "$(cat /tmp/plain-tcp-baseline.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/plain-tcp-baseline-relay.pid)" 2>/dev/null || true
+          grep -q PLAIN_TCP_BASELINE_PASS /tmp/plain-tcp-baseline.log
 
   worker:
     runs-on: ubuntu-latest
@@ -98,19 +93,13 @@ jobs:
         with:
           ref: matrixflow-two-runner-fabric-v2
 
-      - name: Build native C transport
-        shell: bash
-        run: |
-          cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
-          PYTHONPATH=experiments/distributed_tcp_fabric python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('MF_NATIVE_TRANSPORT_ENABLED', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
-
       - name: Download endpoint (attempt 1)
         id: endpoint_1
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: mf-adaptive-credit-endpoint
-          path: /tmp/mf-adaptive-credit-1
+          name: plain-tcp-baseline-endpoint
+          path: /tmp/plain-tcp-baseline-1
 
       - name: Wait before endpoint retry 2
         if: steps.endpoint_1.outcome != 'success'
@@ -122,8 +111,8 @@ jobs:
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: mf-adaptive-credit-endpoint
-          path: /tmp/mf-adaptive-credit-2
+          name: plain-tcp-baseline-endpoint
+          path: /tmp/plain-tcp-baseline-2
 
       - name: Wait before endpoint retry 3
         if: steps.endpoint_1.outcome != 'success' && steps.endpoint_2.outcome != 'success'
@@ -135,28 +124,28 @@ jobs:
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: mf-adaptive-credit-endpoint
-          path: /tmp/mf-adaptive-credit-3
+          name: plain-tcp-baseline-endpoint
+          path: /tmp/plain-tcp-baseline-3
 
-      - name: Validate adaptive worker endpoint
+      - name: Validate plain TCP worker endpoint
         shell: bash
         run: |
-          mkdir -p /tmp/mf-adaptive-credit
-          for d in /tmp/mf-adaptive-credit-1 /tmp/mf-adaptive-credit-2 /tmp/mf-adaptive-credit-3; do
-            if [ -s "$d/adaptive-credit-endpoint.txt" ]; then cp "$d/adaptive-credit-endpoint.txt" /tmp/mf-adaptive-credit/endpoint.txt; break; fi
+          mkdir -p /tmp/plain-tcp-baseline
+          for d in /tmp/plain-tcp-baseline-1 /tmp/plain-tcp-baseline-2 /tmp/plain-tcp-baseline-3; do
+            if [ -s "$d/plain-tcp-endpoint.txt" ]; then cp "$d/plain-tcp-endpoint.txt" /tmp/plain-tcp-baseline/endpoint.txt; break; fi
           done
-          test -s /tmp/mf-adaptive-credit/endpoint.txt
-          sed -n '1p' /tmp/mf-adaptive-credit/endpoint.txt > /tmp/mf-adaptive-credit-host
-          sed -n '2p' /tmp/mf-adaptive-credit/endpoint.txt > /tmp/mf-adaptive-credit-port
-          test -s /tmp/mf-adaptive-credit-host && test -s /tmp/mf-adaptive-credit-port
-          echo "MF_ADAPTIVE_CREDIT_ENDPOINT_READY"
+          test -s /tmp/plain-tcp-baseline/endpoint.txt
+          sed -n '1p' /tmp/plain-tcp-baseline/endpoint.txt > /tmp/plain-tcp-baseline-host
+          sed -n '2p' /tmp/plain-tcp-baseline/endpoint.txt > /tmp/plain-tcp-baseline-port
+          test -s /tmp/plain-tcp-baseline-host && test -s /tmp/plain-tcp-baseline-port
+          echo "PLAIN_TCP_ENDPOINT_READY"
 
-      - name: Run adaptive full-duplex FP4 worker
+      - name: Run independent plain TCP FP4 worker
         env:
-          MF_DIRECTIONAL_HOST_FILE: /tmp/mf-adaptive-credit-host
-          MF_DIRECTIONAL_PORT_FILE: /tmp/mf-adaptive-credit-port
+          PLAIN_TCP_HOST_FILE: /tmp/plain-tcp-baseline-host
+          PLAIN_TCP_PORT_FILE: /tmp/plain-tcp-baseline-port
         shell: bash
         run: |
-          export MF_DIRECTIONAL_HOST="$(cat "$MF_DIRECTIONAL_HOST_FILE")"
-          export MF_DIRECTIONAL_PORT="$(cat "$MF_DIRECTIONAL_PORT_FILE")"
-          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/mf_directional_adaptive_worker.py
+          export PLAIN_TCP_HOST="$(cat "$PLAIN_TCP_HOST_FILE")"
+          export PLAIN_TCP_PORT="$(cat "$PLAIN_TCP_PORT_FILE")"
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/plain_tcp_fp4_worker.py
