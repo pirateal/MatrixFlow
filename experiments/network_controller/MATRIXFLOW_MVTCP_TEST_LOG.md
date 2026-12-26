@@ -125,7 +125,16 @@ Measured TCP application throughput after batching:
 - The pre-batching baseline [#51896747092](https://github.com/pirateal/MatrixFlow/actions/runs/51896747092) was approximately 0.004 MiB/s in each direction for the same 64 KiB × 8 workload.
 - This is roughly an 11–12× measured improvement under the same hosted-runner relay test conditions. It remains a prototype benchmark, not a production throughput guarantee.
 
-## 7. Important implementation and test details
+## 7. HTTP/1.1 persistent connection reuse — validated
+
+The controller handler now speaks HTTP/1.1. Its JSON and binary responses already set explicit `Content-Length`, so the MFC1 agents can retain their HTTPS sockets across multiple requests instead of reconnecting for every poll/send/ACK. The local integration test asserts that the same socket object remains open across `connect`, `status` and `receive`.
+
+- [Local CI run #51897675331](https://github.com/pirateal/MatrixFlow/actions/runs/51897675331): 29 tests passed, including `test_http11_connection_is_reused_across_agent_requests`.
+- [Cross-runner TCP run #51897686928](https://github.com/pirateal/MatrixFlow/actions/runs/51897686928): eight 64 KiB flows passed with batching and same-flow reordering. Measured 0.037 MiB/s at Alice and 0.035 MiB/s at Bob.
+
+The earlier batch-only run #51897383192 measured 0.049 and 0.045 MiB/s. This single persistent-connection run was slower, so **no throughput gain from keep-alive is claimed yet**; hosted-runner variance and relay scheduling may explain the difference. Keep-alive is functionally validated, but it needs repeated controlled benchmarks before attributing performance improvement.
+
+## 8. Important implementation and test details
 
 - Worker starts the privileged process with `sudo env MFC_TOKEN="$token" python -u ...` so the OIDC token survives `sudo`.
 - The relay's in-memory mailbox is at-least-once delivery with ACK/retry. Message IDs provide idempotency for MFC1 sends/ACKs.
@@ -135,7 +144,7 @@ Measured TCP application throughput after batching:
 - The MVTCP workflow checks TCP-specific pass markers; UDP and TCP tests must not be conflated.
 - Documentation-only edits under this directory are excluded from the network workflows' push path filters so updating Markdown does not flood the Actions queue.
 
-## 8. Known limitations — do not overclaim
+## 9. Known limitations — do not overclaim
 
 1. **No durable relay mailbox.** Controller restart loses queued/in-flight messages. TCP connections are not promised to survive relay restart.
 2. **Polling transport.** The current data plane is HTTPS polling/mailbox delivery, not a persistent high-throughput channel. Latency and throughput have not been characterized rigorously.
@@ -146,7 +155,7 @@ Measured TCP application throughput after batching:
 7. **Linux only.** Windows Wintun integration is not implemented.
 8. **Ephemeral test infrastructure.** Hosted runners and Quick Tunnels are temporary and do not provide an always-on network.
 
-## 9. Next engineering sequence
+## 10. Next engineering sequence
 
 1. Finish and verify the current out-of-order delivery run. Inspect Alice/Bob logs for both reorder markers, all eight stream hashes, gateway pass and cleanup.
 2. Add controlled per-packet delay/jitter and measure end-to-end latency. Keep delay bounded and deterministic.
@@ -157,7 +166,7 @@ Measured TCP application throughput after batching:
 7. Replace per-packet HTTPS polling with a persistent outbound TLS framed stream; evaluate QUIC only as a later transport option.
 8. Add IPv6/ICMP/MTU and then Windows Wintun after the Linux data path is stable.
 
-## 10. Reproduction
+## 11. Reproduction
 
 Open the GitHub Actions run links above and inspect the Alice, Bob and gateway logs. The dedicated TCP workflow can also be started manually from GitHub Actions:
 
