@@ -105,6 +105,7 @@ forced_drop_assigned = False
 
 calibration_rates: dict[int, float] = {}
 adaptive_tile_sizes: dict[int, int] = {}
+adaptive_budget_by_worker: dict[int, int] = {}
 adaptive_ready = threading.Event()
 adaptive_remaining = ADAPTIVE_TOTAL_NODES
 adaptive_next_task_id = ADAPTIVE_TASK_BASE
@@ -134,6 +135,39 @@ def adaptive_tile_size(rate_nodes_per_second: float) -> int:
     raw_nodes = rate_nodes_per_second * ADAPTIVE_TARGET_SECONDS
     rounded = int(round(raw_nodes / ADAPTIVE_TILE_UNIT)) * ADAPTIVE_TILE_UNIT
     return max(ADAPTIVE_MIN_TILE, min(ADAPTIVE_MAX_TILE, rounded))
+
+
+def adaptive_work_budgets(rates: dict[int, float]) -> dict[int, int]:
+    """Split the total FP4 node budget by measured worker rate using largest remainders."""
+    if set(rates) != ACTIVE_WORKERS or any(rate <= 0.0 for rate in rates.values()):
+        raise ValueError("adaptive work budgets require one positive rate per active worker")
+
+    total_units = ADAPTIVE_TOTAL_NODES // ADAPTIVE_TILE_UNIT
+    total_rate = sum(rates.values())
+    exact_units = {
+        worker_id: total_units * rates[worker_id] / total_rate
+        for worker_id in ACTIVE_WORKERS
+    }
+    assigned_units = {
+        worker_id: max(1, int(exact_units[worker_id]))
+        for worker_id in ACTIVE_WORKERS
+    }
+    remaining_units = total_units - sum(assigned_units.values())
+
+    order = sorted(
+        ACTIVE_WORKERS,
+        key=lambda worker_id: (exact_units[worker_id] - int(exact_units[worker_id]), -worker_id),
+        reverse=True,
+    )
+    for worker_id in order[:remaining_units]:
+        assigned_units[worker_id] += 1
+
+    if sum(assigned_units.values()) != total_units:
+        raise RuntimeError("adaptive work budget rounding did not conserve all FP4 nodes")
+    return {
+        worker_id: assigned_units[worker_id] * ADAPTIVE_TILE_UNIT
+        for worker_id in ACTIVE_WORKERS
+    }
 
 
 def adaptive_input_values(task_id: int, count: int) -> list[int]:
@@ -251,6 +285,7 @@ def handle_adaptive_scheduler(conn: socket.socket, worker_id: int) -> None:
         if set(calibration_rates) == ACTIVE_WORKERS:
             for active_id, rate in calibration_rates.items():
                 adaptive_tile_sizes[active_id] = adaptive_tile_size(rate)
+            adaptive_budget_by_worker.update(adaptive_work_budgets(calibration_rates))
             adaptive_ready.set()
 
     log(
@@ -280,8 +315,11 @@ def handle_adaptive_scheduler(conn: socket.socket, worker_id: int) -> None:
             if worker_id in adaptive_inflight:
                 raise RuntimeError("worker requested new adaptive work while holding a lease")
 
-            if adaptive_remaining > 0:
-                count = min(chosen_tile, adaptive_remaining)
+            worker_budget_remaining = (
+                adaptive_budget_by_worker[worker_id] - adaptive_nodes_by_worker[worker_id]
+            )
+            if worker_budget_remaining > 0 and adaptive_remaining > 0:
+                count = min(chosen_tile, worker_budget_remaining, adaptive_remaining)
                 task_id = adaptive_next_task_id
                 adaptive_next_task_id += 1
                 adaptive_remaining -= count
@@ -294,8 +332,10 @@ def handle_adaptive_scheduler(conn: socket.socket, worker_id: int) -> None:
                 action = "task"
                 log("MF_ADAPTIVE_LEASED", worker_id, task_id, count)
 
-            elif adaptive_remaining == 0 and not adaptive_inflight:
+            elif worker_budget_remaining == 0 and worker_id not in adaptive_inflight:
                 action = "done"
+            elif adaptive_remaining == 0:
+                raise RuntimeError("global adaptive queue exhausted before worker budget")
 
         if action == "wait":
             send_to(worker_id, Frame(HEARTBEAT, worker_id, request.sequence, b"WAIT"))
@@ -698,6 +738,7 @@ def main() -> int:
         "LOCAL_WORKER_RC", local_worker_rc,
         "CALIBRATION_RATES", {wid: round(rate, 2) for wid, rate in calibration_rates.items()},
         "ADAPTIVE_TILES", adaptive_tile_sizes,
+        "ADAPTIVE_BUDGETS", adaptive_budget_by_worker,
         "ADAPTIVE_TASKS", totals["adaptive_tasks"],
         "ADAPTIVE_NODES", totals["adaptive_nodes"],
         "ADAPTIVE_PER_WORKER", {
@@ -732,6 +773,9 @@ def main() -> int:
         and not inflight
         and set(calibration_rates) == ACTIVE_WORKERS
         and set(adaptive_tile_sizes) == ACTIVE_WORKERS
+        and set(adaptive_budget_by_worker) == ACTIVE_WORKERS
+        and sum(adaptive_budget_by_worker.values()) == ADAPTIVE_TOTAL_NODES
+        and adaptive_nodes_by_worker == adaptive_budget_by_worker
         and totals["adaptive_tasks"] == len(adaptive_completed_ids)
         and totals["adaptive_nodes"] == ADAPTIVE_TOTAL_NODES
         and adaptive_remaining == 0
