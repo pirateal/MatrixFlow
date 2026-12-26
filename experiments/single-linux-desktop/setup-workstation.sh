@@ -17,10 +17,23 @@ id "$desktop_user" >/dev/null 2>&1 || desktop_user=runner
 # Install one system-wide OpenCode binary so both the desktop account and alex
 # resolve the exact same executable without relying on per-user shell PATH setup.
 curl -fsSL https://opencode.ai/v2/install -o /tmp/matrixflow-opencode-install.sh
-OPENCODE_INSTALL_DIR=/usr/local/bin bash /tmp/matrixflow-opencode-install.sh
+# The upstream installer currently places the executable in the invoking
+# user's home directory even when OPENCODE_INSTALL_DIR is set. Install it
+# explicitly into /usr/local/bin so runner and alex share a stable PATH.
+bash /tmp/matrixflow-opencode-install.sh
 rm -f /tmp/matrixflow-opencode-install.sh
-command -v opencode
-opencode --version
+if [ -x /root/.opencode/bin/opencode ]; then
+  install -m 0755 /root/.opencode/bin/opencode /usr/local/bin/opencode
+elif command -v opencode >/dev/null 2>&1; then
+  install -m 0755 "$(command -v opencode)" /usr/local/bin/opencode
+else
+  echo "OpenCode installer completed but executable was not found" >&2
+  find /root/.opencode /usr/local/bin -maxdepth 3 -type f -name opencode -print 2>/dev/null || true
+  exit 1
+fi
+hash -r
+test -x /usr/local/bin/opencode
+/usr/local/bin/opencode --version
 usermod -aG matrixflow "$desktop_user"
 mkdir -p /home/alex/workspace
 chown -R alex:matrixflow /home/alex/workspace
