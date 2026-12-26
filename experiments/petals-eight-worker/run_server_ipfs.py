@@ -2,18 +2,25 @@
 """Run Petals with MatrixFlow DHT bootstrap and inference-handler tracing."""
 from __future__ import annotations
 
+from typing import AsyncIterator
+
+from hivemind.p2p import P2PContext
+from hivemind.proto import runtime_pb2
 from petals.server import server as petals_server_module
 from petals.server.handler import TransformerConnectionHandler
 
 from ipfs_hivemind_patch import MatrixFlowIPFSDHT
 
-# Trace server-side entry into the bidirectional inference RPC. This wrapper
-# does not consume or alter requests; it records whether Hivemind dispatches
-# the stream to Petals before delegating to the original implementation.
+# Preserve the exact annotations required by Hivemind's RPC handler registry.
+# The wrapper only observes stream dispatch and delegates unchanged.
 _original_rpc_inference = TransformerConnectionHandler.rpc_inference
 
 
-async def _matrixflow_traced_rpc_inference(self, requests, context):
+async def _matrixflow_traced_rpc_inference(
+    self,
+    requests: AsyncIterator[runtime_pb2.ExpertRequest],
+    context: P2PContext,
+) -> AsyncIterator[runtime_pb2.ExpertResponse]:
     print("MFC_SERVER_RPC_INFERENCE=ENTER", flush=True)
     try:
         async for response in _original_rpc_inference(self, requests, context):
