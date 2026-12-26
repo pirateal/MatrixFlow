@@ -128,6 +128,7 @@ class OIDCIdentityTest(unittest.TestCase):
             self.assertIsNone(verifier.run_id)
 
             config["oidc"]["run_id"] = "123456789"
+            path.write_text(json.dumps(config), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "not both"):
                 load_config(str(path))
 
