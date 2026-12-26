@@ -386,6 +386,8 @@ def main():
     parser.add_argument("--egress-gateway", action="store_true")
     parser.add_argument("--stop-file")
     parser.add_argument("--ready-file")
+    parser.add_argument("--host-network", action="store_true",
+                        help="create the TUN in the runner host network namespace")
     parser.add_argument(
         "--drop-first-tcp-data", action="store_true",
         help="test-only: discard the first inbound TCP data segment",
@@ -430,10 +432,14 @@ def main():
     echo = None
     egress_gateway = None
     try:
-        subprocess.run(["ip", "netns", "add", namespace], check=True)
+        if not args.host_network:
+            subprocess.run(["ip", "netns", "add", namespace], check=True)
         tun = LinuxTun("mvt%d", mtu=1300)
-        subprocess.run(["ip", "link", "set", "dev", tun.name, "netns", namespace], check=True)
+        if not args.host_network:
+            subprocess.run(["ip", "link", "set", "dev", tun.name, "netns", namespace], check=True)
         def ns(*argv, **kwargs):
+            if args.host_network:
+                return subprocess.run(list(argv), **kwargs)
             return subprocess.run(["ip", "netns", "exec", namespace, *argv], **kwargs)
         ns("ip", "link", "set", "dev", tun.name, "mtu", "1300", "up", check=True)
         ns("ip", "addr", "add", args.local_ip + "/32", "dev", tun.name, check=True)
@@ -666,7 +672,8 @@ def main():
             egress_gateway.close()
         if tun:
             tun.close()
-        subprocess.run(["ip", "netns", "del", namespace], check=False, capture_output=True)
+        if not args.host_network:
+            subprocess.run(["ip", "netns", "del", namespace], check=False, capture_output=True)
 
 
 if __name__ == "__main__":
