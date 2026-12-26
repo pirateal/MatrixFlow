@@ -1,0 +1,106 @@
+name: MatrixFlow NoMachine via Bore (temporary)
+
+on:
+  workflow_dispatch:
+    inputs:
+      alex_password:
+        description: "Temporary password for the alex desktop account (use a one-off password)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-nomachine-bore
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Install XFCE, NoMachine and build tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xfce4 xfce4-terminal dbus-x11 xvfb curl ca-certificates \
+            build-essential pkg-config libssl-dev cargo
+          curl -fL --retry 3 \
+            https://web9001.nomachine.com/download/10.3/Linux/nomachine-personal-edition_10.3.10_1_amd64.deb \
+            -o /tmp/nomachine.deb
+          echo "89830c9bafc04efe953f7908e26ddc66  /tmp/nomachine.deb" | md5sum -c -
+          sudo apt-get install -y /tmp/nomachine.deb
+          cargo install bore-cli --version 0.6.0 --locked
+
+      - name: Start authenticated desktop and TCP relay
+        shell: bash
+        env:
+          ALEX_PASSWORD: ${{ inputs.alex_password }}
+        run: |
+          set -euo pipefail
+          if [ "${#ALEX_PASSWORD}" -lt 14 ]; then
+            echo "::error::Use a one-off password at least 14 characters long."
+            exit 1
+          fi
+          echo "::add-mask::$ALEX_PASSWORD"
+          sudo useradd --create-home --shell /bin/bash alex
+          printf 'alex:%s\n' "$ALEX_PASSWORD" | sudo chpasswd
+          unset ALEX_PASSWORD
+
+          Xvfb :0 -screen 0 1440x900x24 -ac -nolisten tcp >/tmp/xvfb.log 2>&1 &
+          sleep 2
+          sudo -u alex env DISPLAY=:0 dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
+          sudo /etc/NX/nxserver --startup
+          sudo /etc/NX/nxserver --status || true
+          sleep 5
+          if ! sudo ss -lnt | grep -q ':4000 '; then
+            echo "::error::NoMachine is not listening on TCP 4000."
+            sudo /etc/NX/nxserver --status || true
+            exit 1
+          fi
+
+          bore local 4000 --to bore.pub >/tmp/bore.log 2>&1 &
+          BORE_PID=$!
+          for i in $(seq 1 60); do
+            ENDPOINT="$(grep -Eo 'bore\.pub:[0-9]+' /tmp/bore.log | tail -n1 || true)"
+            if [ -n "$ENDPOINT" ]; then break; fi
+            if ! kill -0 "$BORE_PID" 2>/dev/null; then
+              cat /tmp/bore.log
+              echo "::error::Bore relay exited before assigning a port."
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ -z "${ENDPOINT:-}" ]; then
+            cat /tmp/bore.log
+            echo "::error::No public Bore endpoint was assigned."
+            exit 1
+          fi
+          HOST="${ENDPOINT%:*}"
+          PORT="${ENDPOINT##*:}"
+          {
+            echo "## MatrixFlow NoMachine desktop"
+            echo
+            echo "**Connection host:** `$HOST`"
+            echo
+            echo "**Connection port:** `$PORT`"
+            echo
+            echo "**Login:** `alex`"
+            echo
+            echo "Use the one-off password you entered when starting this workflow. Do not reuse a personal password."
+            echo
+            echo "This is a temporary shared public TCP relay. Stop the workflow when finished; do not use it for sensitive data."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "NoMachine is ready through the temporary Bore relay."
+          sleep 2400
+
+      - name: Stop remote desktop and relay
+        if: always()
+        run: |
+          sudo /etc/NX/nxserver --shutdown || true
+          pkill -f 'bore local' || true
+          pkill -f 'Xvfb :0' || true
