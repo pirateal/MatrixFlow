@@ -1,28 +1,42 @@
-# MatrixFlow Browser Lite
+# MatrixFlow Browser Lite + Remote Desktop
 
-A minimal browser responsiveness baseline for the GitHub-hosted Linux CPU runner.
+This branch keeps the browser responsiveness baseline lightweight and adds an **on-demand, temporary XFCE desktop** for NoMachine access.
 
-## Design goals
+## What it does
 
-- Let the user's own browser render the interface.
-- Keep the Linux service lightweight: Python standard library only.
-- No XFCE, VNC, remote Chromium, FFmpeg, media processing, backups, or long-running desktop workflow.
-- Expose simple health and ping endpoints so we can measure request latency.
-- Keep GitHub Actions jobs finite and cancellable through workflow concurrency.
+- GitHub-hosted Ubuntu 24.04 runner.
+- XFCE desktop and NoMachine Personal Edition.
+- Private network access through Tailscale; no public NoMachine port is opened.
+- 45-minute maximum session; the runner is destroyed when the job ends.
+- No tape backup, persistent disk, background service, or GPU allocation.
 
-## Run locally
+**Important:** GitHub-hosted runners are temporary CPU virtual machines. This does not expose your Windows/Mac GPU to Linux applications. Your local GPU can decode/render the incoming desktop stream, but 3D applications inside GitHub still use the runner's available graphics capabilities (normally software rendering).
 
-```bash
-cd experiments/browser-lite
-python3 server.py
-```
+## One-time setup
 
-Open `http://localhost:8080`. The dashboard measures browser-to-service HTTP round-trip time and browser animation-frame intervals.
+In the repository, open **Settings → Secrets and variables → Actions → New repository secret** and add:
 
-## GitHub CPU test
+1. `TS_AUTHKEY`: a Tailscale auth key for your tailnet. Use a short-lived/ephemeral key if possible. Do not put the key in source code or workflow inputs.
+2. `DESKTOP_PASSWORD`: a strong, unique password for the temporary Linux `runner` account.
 
-The workflow runs unit tests and a short HTTP smoke test on `ubuntu-24.04`. It installs no packages and uploads no artifacts.
+The workflow uses the official NoMachine Personal Edition DEB package (version 10.3.10_1) and verifies its published MD5 checksum before installation. NoMachine download page: https://download.nomachine.com/download/?id=43&platform=linux
 
-## Important limitation
+## Start a session
 
-This is a baseline service, not a remote desktop or a persistent public server. GitHub-hosted runners are temporary. For an always-on service, use a machine you control or a self-hosted runner. Audio/video and WebRTC are intentionally deferred until the basic latency measurements are working.
+1. Open **Actions → MatrixFlow NoMachine Linux Desktop**.
+2. Choose **Run workflow** on branch `browser-lite-v1`.
+3. Open the running job and find the **Connection details** step.
+4. On Windows or macOS, install NoMachine Player from https://www.nomachine.com/download.
+5. Create an NX connection to the Tailscale IP shown in the log, port `4000`.
+6. Sign in as user `runner` with the `DESKTOP_PASSWORD` secret.
+
+Both devices must be connected to the same Tailscale network. The runner will stop automatically after 45 minutes. Starting a replacement run cancels the previous run in this concurrency group.
+
+## Safety and limitations
+
+- Never publish the Tailscale auth key or desktop password.
+- NoMachine is reachable only over the private Tailscale network.
+- GitHub runner IPs and machine state are temporary.
+- Do not use this as a permanent server or store important files on the runner.
+- The first live run is an integration test; if NoMachine does not create a usable XFCE virtual session on the hosted runner, we will inspect the job logs and adjust rather than claim it works.
+- The existing Browser Lite HTTP tests remain separate and lightweight.
