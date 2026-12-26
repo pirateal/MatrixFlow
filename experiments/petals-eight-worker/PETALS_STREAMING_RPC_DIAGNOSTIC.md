@@ -121,3 +121,37 @@ The next Hermes run must show:
 - `REMOTE_BLOCK_COVERAGE=28/28` and seven distinct workers.
 - A successful remote inference/tool-call format validation before the Hermes experiment is counted as complete.
 
+## Verified 20-token cached-inference control and Hermes prefill limit correction
+
+### Stable one-worker control — PASS
+
+Run [#51903261124](https://github.com/pirateal/MatrixFlow/actions/runs/51903261124) completed successfully on both client and worker jobs using the stable Petals/Hivemind CPU runtime:
+
+- Worker announced and served all 24/24 BLOOM-560M blocks on one CPU runner.
+- Direct remote forward passed.
+- Client reused one explicit `InferenceSession` and completed 20 sequential cached decode RPCs.
+- Client logged `MFC_CLIENT_P2P_STREAM_SEND=PASS` and `MFC_CLIENT_P2P_STREAM_RECEIVE=PASS tensors=1` for each request.
+- Worker-side tracing showed 20 `MFC_SERVER_RPC_INFERENCE=RESPONSE` events and 20 `MFC_SERVER_P2P_STREAM_HANDLER=RESPONSE` events.
+- Client ended the stream cleanly and logged `TOKEN_GENERATION=PASS new_tokens=20`.
+- Generated text: `The first step is to determine the number of points in the image that are in the image plane. The`.
+
+This proves the MatrixFlow P2P stream and Petals KV-cache decode path for this one-worker BLOOM configuration. It does not, by itself, prove Hermes 3 or a multi-worker Llama run.
+
+### Hermes 3 worker prefill configuration defect — corrected, awaiting run
+
+Inspection of the pinned Petals source at commit `22afba627a7eb4fcfe9418c49472c6a51334b8ac` identified a concrete mismatch in the Hermes workflow:
+
+- Petals `PrioritizedTaskPool` defines `max_batch_size` in **total tokens**, calculated as batch size multiplied by sequence length.
+- Its task submission path explicitly raises `ValueError` when a task's token count exceeds `max_batch_size`.
+- The Hermes worker command had `--max_batch_size 1`, while the client sends a multi-token tool prompt as its first prefill request. That setting cannot accept a prompt longer than one token.
+- The worker's `--inference_max_length` was already 256, so the limit was inconsistent with the context it was configured to serve.
+
+Corrected the Hermes worker command to `--max_batch_size 256`, matching `--inference_max_length 256`. This still limits requests to one sequence (batch size 1), but allows a prefill up to the worker's configured sequence length. The change is in commit [127777d](https://github.com/pirateal/MatrixFlow/commit/127777d50a23170522d96c777e657895cbbd9cf1).
+
+This is a source-confirmed configuration defect and a necessary fix. The corrected seven-worker run [#51903722306](https://github.com/pirateal/MatrixFlow/actions/runs/51903722306) was queued at the time of this note. Do not count Hermes as passing until the run demonstrates 28/28 remote blocks, successful prefill and cached decode RPCs, a parsed `get_cluster_status` call for cluster `alpha`, and successful client/worker job conclusions.
+
+### Hermes diagnostic improvements
+
+- Commit [c447c95](https://github.com/pirateal/MatrixFlow/commit/c447c95dda68a70b3f11e8f8d2e394389a7f1b90) changed the server-side inference trace to log `BaseException` terminations, including `asyncio.CancelledError`, not only ordinary exceptions.
+- Commit [7db0840](https://github.com/pirateal/MatrixFlow/commit/7db0840cd839c24a61a13fc00ad75502527185cb) changed Hermes generation to use one explicit Petals `InferenceSession`, one token per decode RPC, and bounded request retries/timeouts. It also traces requests entering the client's queue-to-stream adapter.
+- Earlier Hermes run [#51900591406](https://github.com/pirateal/MatrixFlow/actions/runs/51900591406) discovered all 28 blocks across seven workers, but did not complete inference. That remains a failed inference attempt, not a success.
