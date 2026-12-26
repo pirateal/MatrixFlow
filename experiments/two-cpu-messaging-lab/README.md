@@ -67,3 +67,14 @@ The workflow `.github/workflows/matrixflow-dlme.yml` validates a first worker-lo
 The input job creates 96×96 source matrices with values 0–15 and serial int64 references for three operations: (A×B), ((A+I)×B), and (A×(B+I)). Each worker receives the initial input artifact once, then retains accessed 16×16 A/B tiles in a bounded LRU cache while executing its assigned output tiles for all three operations. The aggregator verifies tile checksums, ownership, exact one-time coverage, cache hit/miss/eviction statistics, and exact equality with all three serial references.
 
 This is intentionally a local-memory prototype, not unified physical RAM: each runner has its own memory and receives a copy of the input artifact. It tests persistence and reuse of tiles within a worker across multiple matrix operations. It does not yet provide remote memory access, live network transport, a global distributed object store, or a speedup claim. Source FP4-like nodes are widened to int64 for exact accumulation; the multiply is not yet native FP4 hardware arithmetic.
+
+
+## Transfer-aware DLME scheduler
+
+The workflow `.github/workflows/matrixflow-dlme-sharded.yml` tests worker-specific source-tile placement. A scheduler divides output tile rows between workers, calculates each worker's exact A/B tile dependencies, and creates separate input artifacts. Each compute worker downloads only its own dependency bundle rather than receiving both complete matrices.
+
+For the 96×96 test with 16×16 tiles, each worker receives 18 A tiles for its three output tile rows and 36 B tiles for all K/column combinations: 54 tiles total. The full A+B pair is 72 tiles. In dense int64 logical-value terms, that is 110,592 bytes per worker instead of 147,456 bytes, a 25% reduction in source matrix values assigned per worker. The workflow records logical tile-value bytes; JSON and artifact overhead are not included in that comparison.
+
+The workers reuse the assigned tiles across three operations using a 64-entry local cache. The aggregator checks source and result checksums, worker-specific ownership, cache hits/misses/evictions, exact tile coverage, and equality against all serial references.
+
+This remains a staged artifact-based transfer, not live network requests or unified remote RAM. It is a useful intermediate step toward a real object service where workers request tile IDs on demand, and toward measuring actual bytes on the wire.
