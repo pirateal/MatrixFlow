@@ -176,8 +176,9 @@ class TestOpenDistributedComputer(unittest.TestCase):
             self.assertEqual(summary["completed"], 12)
             self.assertEqual(summary["verified_results"], 12)
             self.assertEqual(summary["errors"], [])
-            unique_results = {record.result for record in server.tasks.values()}
-            self.assertEqual(summary["logical_memory"]["object_count"], 1 + len(unique_results))
+            stored_keys = {record.spec["input_key"] for record in server.tasks.values()}
+            stored_keys.update(record.result for record in server.tasks.values())
+            self.assertEqual(summary["logical_memory"]["object_count"], len(stored_keys))
             self.assertEqual(summary["logical_memory"]["puts"], 13)
             self.assertEqual(summary["logical_memory"]["misses"], 0)
             self.assertEqual(len({record.spec["input_key"] for record in server.tasks.values()}), 1)
@@ -197,13 +198,13 @@ class TestOpenDistributedComputer(unittest.TestCase):
 
     def test_persistent_object_store_recovers_after_restart(self):
         with tempfile.TemporaryDirectory() as directory:
-            first = PersistentContentAddressedStore(directory, capacity_bytes=16)
+            first = PersistentContentAddressedStore(directory, capacity_bytes=32)
             digest = first.put(b"persistent-matrix")
             self.assertEqual(first.put(b"persistent-matrix"), digest)
             self.assertEqual(first.stats().object_count, 1)
             self.assertEqual(first.stats().deduplicated_puts, 1)
             with self.assertRaises(MemoryCapacityError):
-                first.put(b"x" * 32)
+                first.put(b"x" * 64)
 
             restarted = PersistentContentAddressedStore(directory, capacity_bytes=16)
             self.assertEqual(restarted.get(digest), b"persistent-matrix")
