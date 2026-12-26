@@ -71,3 +71,30 @@ The free Pinggy tunnel is temporary (advertised 60-minute lifetime) and its host
 - The current free relay endpoint is ephemeral and should never be hardcoded.
 - GitHub artifacts carry only the endpoint metadata; the task payloads use TCP.
 - Never treat a green workflow as proof of TCP success unless the logs contain the worker and coordinator verification markers.
+
+
+## Persistent bidirectional sessions
+
+Run 51957756518 verified eight persistent TCP sessions. Each worker kept one connection open for 16 request/response rounds. Every round carried a worker heartbeat, a coordinator-to-worker task, a worker-to-coordinator computed result, and a coordinator-to-worker checksum acknowledgement.
+
+- Workers: 8
+- Rounds per worker: 16
+- Total verified rounds: 128
+- FP4 nodes computed: 524,288
+- Coordinator errors: 0
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51957756518
+
+## Peer-to-peer messaging through the TCP hub
+
+Run 51957893116 verified a ring of eight independent runners exchanging messages with each other through the coordinator. Each peer sent a 32-byte message to its next peer; the recipient checked the payload and returned a SHA-256 acknowledgement to the sender. The broker forwarded both messages and acknowledgements over the peers' persistent TCP connections.
+
+- Peers connected: 8
+- Peer messages relayed: 8
+- Peer acknowledgements relayed: 8
+- Peers completed: 8
+- Errors: 0
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51957893116
+
+This is application-level peer-to-peer messaging through a hub, not direct socket connections between worker machines. It proves that any connected worker can address another worker and receive a verified reply without the workers needing inbound public ports. The coordinator is currently the message relay and rendezvous point.
