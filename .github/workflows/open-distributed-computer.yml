@@ -101,6 +101,52 @@ jobs:
           path: odc-endpoint.txt
           retention-days: 1
 
+      - name: Verify remote storage service over the ODC fabric
+        shell: bash
+        run: |
+          endpoint=odc-endpoint.txt
+          test -s "$endpoint"
+          for i in $(seq 1 90); do
+            if PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py discover \
+              --host "$(sed -n '1p' "$endpoint")" --port "$(sed -n '2p' "$endpoint")" \
+              --client-id 600 --service-name matrixflow-object-store \
+              --auth-token "$(sed -n '3p' "$endpoint")" > /tmp/odc-service-discovery.log 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          cat /tmp/odc-service-discovery.log
+          grep -q ODC_SERVICE_DISCOVERY /tmp/odc-service-discovery.log
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          from odc_runtime import call_service
+
+          host, port, token = Path("odc-endpoint.txt").read_text().splitlines()
+          port = int(port)
+          payload = b"MatrixFlow ODC remote object-store round trip"
+          expected = hashlib.sha256(payload).hexdigest()
+          stored = call_service(
+              host, port, 601, "matrixflow-object-store", "put",
+              {"data_hex": payload.hex(), "expected_digest": expected}, token,
+          )
+          assert stored["result"]["digest"] == expected
+          fetched = call_service(
+              host, port, 602, "matrixflow-object-store", "get",
+              {"digest": expected}, token,
+          )
+          assert bytes.fromhex(fetched["result"]["data_hex"]) == payload
+          node = call_service(host, port, 603, "odc.node-info", "info", {}, token)
+          assert node["result"]["status"] == "ok"
+          print("ODC_REMOTE_OBJECT_STORE_PASS", json.dumps({
+              "provider_worker_id": stored["provider_worker_id"],
+              "digest": expected,
+              "bytes": len(payload),
+              "node_id": node["result"]["node_id"],
+          }, sort_keys=True))
+          PY
+
       - name: Wait for distributed task completion
         shell: bash
         run: |
@@ -182,7 +228,24 @@ jobs:
           ODC_PORT="$(cat /tmp/odc-port)"
           ODC_TOKEN="$(cat /tmp/odc-token)"
           test -n "$ODC_HOST" && test -n "$ODC_PORT" && test -n "$ODC_TOKEN"
+          if [ "$ODC_NODE_ID" = "3" ]; then
+            PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py service-worker \
+              --host "$ODC_HOST" --port "$ODC_PORT" --worker-id 40 \
+              --node-id "storage-node-$ODC_NODE_ID" \
+              --service matrixflow-object-store --service odc.node-info \
+              --store-dir "$RUNNER_TEMP/odc-service-store" --capacity-mb 128 \
+              --heartbeat-interval 1 --auth-token "$ODC_TOKEN" > /tmp/odc-service-worker.log 2>&1 &
+            echo $! > /tmp/odc-service-worker.pid
+          fi
           echo "ODC_COMPUTE_NODE_CONNECTING" "$ODC_NODE_ID" "$ODC_HOST" "$ODC_PORT" "CPU_SLOTS=4"
           PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py worker-pool \
             --host "$ODC_HOST" --port "$ODC_PORT" --worker-id-base "$ODC_WORKER_ID_BASE" \
             --count 4 --heartbeat-interval 1 --cache-capacity-mb 64 --auth-token "$ODC_TOKEN"
+          if [ -f /tmp/odc-service-worker.pid ]; then
+            for i in $(seq 1 60); do
+              kill -0 "$(cat /tmp/odc-service-worker.pid)" 2>/dev/null || break
+              sleep 1
+            done
+            kill "$(cat /tmp/odc-service-worker.pid)" 2>/dev/null || true
+            cat /tmp/odc-service-worker.log
+          fi
