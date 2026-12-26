@@ -40,6 +40,69 @@ jobs:
             -o /tmp/google-chrome-stable.deb
           sudo apt-get install -y /tmp/google-chrome-stable.deb
 
+      - name: Build xrdp 0.10.8 with H.264 and xorgxrdp 0.10.5
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential git autoconf automake libtool pkg-config nasm \
+            libssl-dev libpam0g-dev libx11-dev libxfixes-dev libxrandr-dev \
+            libjpeg-dev libfuse3-dev libpixman-1-dev libx264-dev \
+            libmp3lame-dev libopus-dev xserver-xorg-dev xutils-dev
+
+          mkdir -p /tmp/matrixflow-xrdp-build
+          cd /tmp/matrixflow-xrdp-build
+
+          git clone --depth 1 --branch v0.10.8 https://github.com/neutrinolabs/xrdp.git
+          cd xrdp
+          ./bootstrap
+          ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
+            --with-systemdsystemunitdir=/lib/systemd/system \
+            --enable-x264 --enable-mp3lame --enable-opus --enable-pixman --enable-fuse
+          make -j2
+          sudo make install
+
+          cd /tmp/matrixflow-xrdp-build
+          git clone --depth 1 --branch v0.10.5 https://github.com/neutrinolabs/xorgxrdp.git
+          cd xorgxrdp
+          ./bootstrap
+          ./configure --prefix=/usr --sysconfdir=/etc
+          make -j2
+          sudo make install
+
+          # Prefer H.264 for Windows RDP clients, with RFX as a fallback.
+          sudo tee /etc/xrdp/gfx.toml >/dev/null <<'GFX'
+          [codec]
+          order = [ "H.264", "RFX" ]
+          h264_encoder = "x264"
+
+          [x264.default]
+          preset = "ultrafast"
+          tune = "zerolatency"
+          profile = "main"
+          fps_num = 30
+          fps_den = 1
+          threads = 1
+          GFX
+
+          sudo usermod -aG ssl-cert xrdp || true
+          sudo systemctl daemon-reload
+
+          XRDP_VERSION="$(xrdp --version 2>&1 | head -n1)"
+          X264_VERSION="$(pkg-config --modversion x264)"
+          XORGXRDP_MODULE="$(find /usr/lib /usr/lib64 -name 'libxorgxrdp.so' -o -name 'xrdpdev_drv.so' 2>/dev/null | head -n1)"
+          test -n "$XORGXRDP_MODULE"
+          {
+            echo "## H.264 remote desktop build"
+            echo
+            echo "- xrdp: $XRDP_VERSION"
+            echo "- x264: $X264_VERSION"
+            echo "- xorgxrdp module: $XORGXRDP_MODULE"
+            echo "- H.264 preference: enabled; RFX fallback configured"
+            echo "- Encoder profile: ultrafast / zerolatency / 30 fps / 1 thread"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Configure XFCE, Chrome, PipeWire audio and short temporary login
         shell: bash
         run: |
@@ -74,6 +137,11 @@ jobs:
           export XDG_SESSION_DESKTOP=xfce
           export DESKTOP_SESSION=xfce
           unset DBUS_SESSION_BUS_ADDRESS DBUS_SESSION_BUS_PID
+
+          # Disable XFCE desktop compositing to reduce CPU and frame-copy work.
+          if command -v xfconf-query >/dev/null 2>&1; then
+            xfconf-query -c xfwm4 -p /general/use_compositing --create -t bool -s false >/dev/null 2>&1 || true
+          fi
 
           mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
           chmod 700 "$XDG_RUNTIME_DIR"
