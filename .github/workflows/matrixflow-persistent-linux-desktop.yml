@@ -24,13 +24,299 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          API="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/matrixflow-persistent-linux-desktop.yml/runs?per_page=100"
-          RUN_LIST="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "${API}" | jq -r --arg current "${GITHUB_RUN_ID}" '.workflow_runs[] | select((.id | tostring) != $current and (.status == "in_progress" or .status == "queued" or .status == "pending")) | .id')"
-          while IFS= read -r run_id; do
+          API="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions"
+          RUNS_JSON="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "${API}/workflows/matrixflow-persistent-linux-desktop.yml/runs?per_page=100")"
+          while IFS=      - name: Validate workstation scripts
+        run: |
+          for script in experiments/single-linux-desktop/setup-workstation.sh experiments/single-linux-desktop/tape-restore.sh experiments/single-linux-desktop/tape-save.sh experiments/single-linux-desktop/gpu-diagnostics.sh; do
+            bash -n "$script"
+          done
+          python3 -m py_compile experiments/single-linux-desktop/matrixflow_tapedrive.py
+          TEST_ROOT="$(mktemp -d)"
+          TEST_RESTORE="$(mktemp -d)"
+          mkdir -p "$TEST_ROOT/etc/matrixflow" "$TEST_ROOT/home/alex/Desktop"
+          printf 'server-config-test\n' > "$TEST_ROOT/etc/matrixflow/test.conf"
+          printf 'desktop-persistence-test\n' > "$TEST_ROOT/home/alex/Desktop/persist.txt"
+          python3 experiments/single-linux-desktop/matrixflow_tapedrive.py backup --root "$TEST_ROOT" --output "$RUNNER_TEMP/matrixflow-selftest.mftape"
+          python3 experiments/single-linux-desktop/matrixflow_tapedrive.py verify "$RUNNER_TEMP/matrixflow-selftest.mftape"
+          python3 experiments/single-linux-desktop/matrixflow_tapedrive.py restore "$RUNNER_TEMP/matrixflow-selftest.mftape" --target "$TEST_RESTORE"
+          cmp "$TEST_ROOT/etc/matrixflow/test.conf" "$TEST_RESTORE/etc/matrixflow/test.conf"
+          cmp "$TEST_ROOT/home/alex/Desktop/persist.txt" "$TEST_RESTORE/home/alex/Desktop/persist.txt"
+          rm -rf "$TEST_ROOT" "$TEST_RESTORE" "$RUNNER_TEMP/matrixflow-selftest.mftape"
+          echo "Single-file TapeDrive create/verify/restore self-test passed."
+      - name: Create alex sudo administrator
+        run: |
+          set -euo pipefail
+          if ! id alex >/dev/null 2>&1; then sudo useradd --create-home --shell /bin/bash alex; fi
+          sudo usermod -aG sudo alex
+          echo 'alex ALL=(ALL:ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/90-matrixflow-alex >/dev/null
+          sudo chmod 0440 /etc/sudoers.d/90-matrixflow-alex
+          sudo visudo -cf /etc/sudoers.d/90-matrixflow-alex
+          sudo -iu alex sudo -n true
+      - name: Check private SSH configuration
+        id: tailscale_config
+        env:
+          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${TAILSCALE_AUTHKEY:-}" ]; then
+            echo "enabled=true" >>"$GITHUB_OUTPUT"
+            echo "Tailscale private SSH is configured."
+          else
+            echo "enabled=false" >>"$GITHUB_OUTPUT"
+            echo "::notice::Tailscale SSH is disabled. Add the TAILSCALE_AUTHKEY repository secret to enable it."
+          fi
+      - name: Join private Tailscale network and enable SSH
+        if: steps.tailscale_config.outputs.enabled == 'true'
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          hostname: matrixflow-desktop-${{ github.run_id }}
+          args: --ssh
+      - name: Publish private SSH connection details
+        if: steps.tailscale_config.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          SSH_HOST="matrixflow-desktop-${GITHUB_RUN_ID}"
+          TAILSCALE_IP="$(sudo tailscale ip -4 | head -n1)"
+          {
+            echo "### Private SSH access"
+            echo "Connect from a device signed in to your authorized Tailscale network:"
+            echo "PowerShell: tailscale ssh alex@${SSH_HOST}"
+            echo "Private Tailscale IP: ${TAILSCALE_IP}"
+            echo "The SSH endpoint is private to the tailnet and disappears when this runner shuts down."
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Explain private SSH is not configured
+        if: steps.tailscale_config.outputs.enabled != 'true'
+        run: |
+          {
+            echo "### Private SSH access"
+            echo "Not enabled: add the TAILSCALE_AUTHKEY repository secret and relaunch the desktop."
+            echo "Setup instructions: experiments/single-linux-desktop/SSH-ACCESS.md"
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Install desktop, Chrome and OpenCode
+        run: |
+          sudo bash experiments/single-linux-desktop/setup-workstation.sh
+          sudo -u alex env HOME=/home/alex XDG_CONFIG_HOME=/home/alex/.config bash -c 'command -v opencode && opencode --version && sudo -n true'
+          command -v opencode
+          opencode --version
+      - name: Restore latest MatrixFlow tape
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          WORKFLOW_FILE: matrixflow-persistent-linux-desktop.yml
+        run: sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,WORKFLOW_FILE bash experiments/single-linux-desktop/tape-restore.sh
+      - name: Verify restored user access and OpenCode
+        run: |
+          set -euo pipefail
+          sudo -u alex env HOME=/home/alex XDG_CONFIG_HOME=/home/alex/.config bash -c 'command -v opencode && opencode --version && sudo -n true'
+          sudo -u alex test -w /home/alex/workspace
+          sudo -u runner test -w /home/alex/workspace
+          test -x /usr/bin/google-chrome-stable
+          sudo -u alex env HOME=/home/alex bash -c 'touch "$HOME/workspace/.matrixflow-alex-write-test"'
+          test -f /home/alex/workspace/.matrixflow-alex-write-test
+          rm -f /home/alex/workspace/.matrixflow-alex-write-test
+          echo "OpenCode, sudo and shared workspace permission tests passed."
+      - name: Start virtual display and XFCE
+        run: |
+          set -euo pipefail
+          sudo install -d -o alex -g alex -m 0700 /home/alex/.cache /home/alex/.config /home/alex/.dbus
+          sudo install -d -o alex -g alex -m 0700 /tmp/matrixflow-runtime
+          sudo -u alex touch /home/alex/.ICEauthority
+          sudo chown alex:alex /home/alex/.ICEauthority
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1600x900x24 -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &
+          for i in $(seq 1 30); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 1; done
+          xdpyinfo -display :99 >/dev/null 2>&1 || { cat /tmp/xvfb.log; exit 1; }
+          sudo -u alex env HOME=/home/alex USER=alex LOGNAME=alex DISPLAY=:99 XDG_CONFIG_HOME=/home/alex/.config XDG_CACHE_HOME=/home/alex/.cache XDG_RUNTIME_DIR=/tmp/matrixflow-runtime dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
+          sleep 10
+          pgrep -u alex -x xfce4-session >/dev/null || { cat /tmp/xfce.log; exit 1; }
+      - name: Interrogate GPU and graphics hardware
+        env:
+          DISPLAY: :99
+        run: |
+          set -euo pipefail
+          bash experiments/single-linux-desktop/gpu-diagnostics.sh /tmp/matrixflow-gpu-report.txt
+          {
+            echo "### GPU and graphics interrogation"
+            cat /tmp/matrixflow-gpu-report.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Start private VNC and noVNC services
+        run: |
+          set -euo pipefail
+          x11vnc -display :99 -localhost -forever -shared -nopw -rfbport 5900 >/tmp/x11vnc.log 2>&1 &
+          websockify --web=/usr/share/novnc/ 127.0.0.1:6080 127.0.0.1:5900 >/tmp/websockify.log 2>&1 &
+          sudo mkdir -p /opt/matrixflow-desktop
+          sudo tee /opt/matrixflow-desktop/index.html >/dev/null <<'HTML'
+          <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MatrixFlow Persistent Desktop</title>
+          <style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#17191d;color:white;font:14px system-ui}header{height:48px;display:flex;align-items:center;gap:14px;padding:0 14px;background:#252a32}header span{opacity:.75;flex:1}button{border:0;border-radius:6px;padding:9px 15px;background:#bd3838;color:white;font-weight:700;cursor:pointer}iframe{display:block;width:100%;height:calc(100% - 48px);border:0}</style></head>
+          <body><header><strong>MatrixFlow Persistent Linux</strong><span>TapeDrive · OpenCode · Chrome · GPU diagnostics</span><button id="shutdown">Save tape & shut down</button></header>
+          <iframe title="Linux desktop" src="/vnc.html?autoconnect=true&resize=scale"></iframe>
+          <script>document.getElementById('shutdown').onclick=async()=>{if(!confirm('Save the workstation tape and shut down this runner?'))return;const b=document.getElementById('shutdown');b.disabled=true;b.textContent='Saving and shutting down…';try{const r=await fetch('/shutdown',{method:'POST'});if(!r.ok)throw Error('HTTP '+r.status);document.body.innerHTML='<div style="padding:40px">Shutdown requested. The workstation tape will be uploaded.</div>'}catch(e){b.disabled=false;b.textContent='Retry shutdown';alert(e)}}</script></body></html>
+          HTML
+          sudo tee /tmp/matrixflow-shutdown-server.py >/dev/null <<'PY'
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          from pathlib import Path
+          class Handler(BaseHTTPRequestHandler):
+              def do_POST(self):
+                  if self.path != "/shutdown":
+                      self.send_error(404)
+                      return
+                  Path("/tmp/matrixflow-shutdown.requested").write_text("save-and-shutdown\n")
+                  self.send_response(200)
+                  self.end_headers()
+                  self.wfile.write(b"Shutdown requested")
+              def log_message(self, *args):
+                  pass
+          HTTPServer(("127.0.0.1", 8090), Handler).serve_forever()
+          PY
+          python3 /tmp/matrixflow-shutdown-server.py >/tmp/matrixflow-shutdown.log 2>&1 &
+          sudo tee /etc/nginx/sites-available/default >/dev/null <<'NGINX'
+          server {
+            listen 8080;
+            server_name _;
+            location = / { root /opt/matrixflow-desktop; try_files /index.html =404; }
+            location = /shutdown { proxy_pass http://127.0.0.1:8090/shutdown; }
+            location / {
+              proxy_pass http://127.0.0.1:6080;
+              proxy_http_version 1.1;
+              proxy_set_header Host $host;
+              proxy_set_header Upgrade $http_upgrade;
+              proxy_set_header Connection "upgrade";
+              proxy_read_timeout 3600s;
+            }
+          }
+          NGINX
+          sudo nginx -t
+          sudo systemctl restart nginx
+          curl -fsS http://127.0.0.1:8080/ | grep -q 'Save tape'
+      - name: Open temporary HTTPS remote connection
+        id: tunnel_ready
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 >/tmp/cloudflared.log 2>&1 &
+          for i in $(seq 1 90); do
+            URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n1 || true)
+            [ -z "$URL" ] || break
+            sleep 2
+          done
+          if [ -z "${URL:-}" ]; then cat /tmp/cloudflared.log; echo "::error::Cloudflare tunnel URL not found."; exit 1; fi
+          echo "::add-mask::$URL"
+          mkdir -p remote-desktop-connection
+          printf '%s\n' "$URL" >remote-desktop-connection/desktop-url.txt
+          {
+            echo "### MatrixFlow Persistent Desktop"
+            echo "**Desktop address:** [$URL]($URL)"
+            echo "The browser URL is an unauthenticated bearer secret. Keep it private."
+            echo "Use **Save tape & shut down** to save the workstation before ending the run."
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Publish connection URL
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-desktop-connection
+          path: remote-desktop-connection/desktop-url.txt
+          retention-days: 1
+      - name: Keep desktop available until shutdown requested
+        run: |
+          echo "Desktop ready. Press Save tape & shut down when finished."
+          while [ ! -f /tmp/matrixflow-shutdown.requested ]; do sleep 2; done
+          echo "Shutdown requested; preparing TapeDrive snapshot."
+      - name: Create MatrixFlow TapeDrive snapshot
+        if: always() && steps.tunnel_ready.outcome == 'success'
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          RUNNER_NAME: ${{ runner.name }}
+        run: sudo --preserve-env=GITHUB_WORKSPACE,GITHUB_REPOSITORY,GITHUB_RUN_ID,RUNNER_NAME bash experiments/single-linux-desktop/tape-save.sh
+      - name: Create and verify MatrixFlow system-state tape
+        if: always() && steps.tunnel_ready.outcome == 'success'
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/matrixflow-system-state"
+          OUT="$GITHUB_WORKSPACE/tape-output"
+          mkdir -p "$STAGE" "$OUT"
+          # Preserve user data and mutable system state, not the disposable
+          # GitHub-hosted Ubuntu image or its preinstalled tool caches.
+          for path in etc home/alex root usr/local opt var/lib var/log; do
+            if [ -e "/$path" ]; then
+              sudo mkdir -p "$STAGE/$path"
+              sudo rsync -aH --numeric-ids "/$path/" "$STAGE/$path/"
+            fi
+          done
+          # Drop transient, regenerable state and bulky package/container caches.
+          sudo rm -rf "$STAGE/var/lib/apt/lists" "$STAGE/var/lib/apt/periodic" "$STAGE/var/lib/docker" "$STAGE/var/lib/containerd" "$STAGE/var/lib/snapd/cache" "$STAGE/var/log/journal"
+          sudo find "$STAGE/home/alex" -type d \( -name .cache -o -name cache -o -name Cache -o -name node_modules -o -name .npm -o -name .cargo/registry -o -name .rustup \) -prune -exec rm -rf {} +
+          sudo mkdir -p "$STAGE/var/lib/matrixflow-tapedrive"
+          {
+            echo "MatrixFlow system-state inventory"
+            echo "Captured UTC: $(date -u +%FT%TZ)"
+            echo
+            echo "## OS"
+            cat /etc/os-release
+            echo
+            echo "## Kernel"
+            uname -a
+            echo
+            echo "## Installed Debian packages"
+            dpkg-query -W -f='${binary:Package}\t${Version}\n' | sort
+            echo
+            echo "## Manually installed packages"
+            apt-mark showmanual | sort
+            echo
+            echo "## Enabled services"
+            systemctl list-unit-files --state=enabled --no-pager || true
+            echo
+            echo "## Python"
+            python3 --version
+            python3 -m pip list --format=freeze 2>/dev/null || true
+            echo
+            echo "## Disk"
+            df -h
+          } | sudo tee "$STAGE/var/lib/matrixflow-tapedrive/system-inventory.txt" >/dev/null
+          sudo chown -R root:root "$STAGE"
+          echo "Staged system-state size:"
+          sudo du -sh "$STAGE"
+          sudo python3 experiments/single-linux-desktop/matrixflow_tapedrive.py backup --root "$STAGE" --output "$OUT/matrixflow-system-state.mftape"
+          sudo python3 experiments/single-linux-desktop/matrixflow_tapedrive.py verify "$OUT/matrixflow-system-state.mftape"
+          sudo sha256sum "$OUT/matrixflow-system-state.mftape" > "$OUT/matrixflow-system-state.mftape.sha256"
+          sudo chown -R runner:runner "$OUT"
+          ls -lh "$OUT/"
+      - name: Upload MatrixFlow TapeDrive
+        if: always() && steps.tunnel_ready.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-workstation-tape
+          path: tape-output/
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Stop desktop processes
+        if: always()
+        run: |
+          sudo pkill -f 'cloudflared tunnel' || true
+          sudo pkill -f matrixflow-shutdown-server.py || true
+          sudo pkill -f websockify || true
+          sudo pkill -f x11vnc || true
+          sudo pkill -f 'Xvfb :99' || true
+\\t' read -r run_id run_status; do
             [ -n "${run_id}" ] || continue
-            echo "Cancelling superseded MatrixFlow desktop run ${run_id}"
-            curl -fsS -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/cancel"
-          done <<< "${RUN_LIST}"
+            if [ "${run_status}" = "in_progress" ]; then
+              if ! JOBS_JSON="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "${API}/runs/${run_id}/jobs?per_page=100")"; then
+                echo "::warning::Could not inspect run ${run_id}; preserving it rather than interrupting a possible backup."
+                continue
+              fi
+              FINALIZING="$(jq '[.jobs[]?.steps[]? | select(.status == "in_progress" and (.name == "Create MatrixFlow TapeDrive snapshot" or .name == "Create and verify MatrixFlow system-state tape" or .name == "Upload MatrixFlow TapeDrive" or .name == "Stop desktop processes"))] | length' <<<"${JOBS_JSON}")"
+              if [ "${FINALIZING}" -gt 0 ]; then
+                echo "Preserving run ${run_id}: it is finalizing or uploading a TapeDrive backup."
+                continue
+              fi
+            fi
+            echo "Cancelling superseded MatrixFlow desktop run ${run_id} (${run_status})"
+            curl -fsS -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "${API}/runs/${run_id}/cancel"
+          done < <(jq -r --arg current "${GITHUB_RUN_ID}" '.workflow_runs[] | select((.id | tostring) != $current and (.status == "in_progress" or .status == "queued" or .status == "pending")) | [(.id|tostring), .status] | @tsv' <<<"${RUNS_JSON}")
       - name: Validate workstation scripts
         run: |
           for script in experiments/single-linux-desktop/setup-workstation.sh experiments/single-linux-desktop/tape-restore.sh experiments/single-linux-desktop/tape-save.sh experiments/single-linux-desktop/gpu-diagnostics.sh; do
