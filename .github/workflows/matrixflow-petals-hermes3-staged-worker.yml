@@ -27,6 +27,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   issues: write
 
 concurrency:
@@ -64,6 +65,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"
+
+      - name: Register worker run ID with active coordinator
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CONTROLLER_RUN_ID: ${{ inputs.controller_run_id }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+          WORKER_ID: ${{ inputs.worker_id }}
+          BLOCK_RANGE: ${{ inputs.block_range }}
+        run: |
+          set -euo pipefail
+          parent_jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CONTROLLER_RUN_ID/jobs?per_page=100")
+          parent_status=$(printf '%s' "$parent_jobs" | jq -r '[.jobs[] | select(.name == "Staged Hermes 3 8B coordinator")] | last | .status // "missing"')
+          echo "PARENT_COORDINATOR_JOB_STATUS=$parent_status"
+          if [ "$parent_status" != "in_progress" ]; then
+            body="MFSTAGED_FAILED_${CONTROLLER_RUN_ID}_worker_${WORKER_ID} child_run=${GITHUB_RUN_ID} blocks=${BLOCK_RANGE} reason=parent_not_active"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$body" >/dev/null || true
+            echo "WORKER_START_ABORTED=PASS reason=parent_not_active"
+            exit 0
+          fi
+          host=$(hostname)
+          body="MFSTAGED_STARTED_${CONTROLLER_RUN_ID}_worker_${WORKER_ID} child_run=${GITHUB_RUN_ID} blocks=${BLOCK_RANGE} host=${host}"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$body" >/dev/null
+          echo "WORKER_RUN_REGISTERED=PASS child_run=$GITHUB_RUN_ID"
 
       - name: Install pinned Petals CPU runtime
         timeout-minutes: 18
