@@ -62,9 +62,25 @@ jobs:
           set -euo pipefail
           go mod tidy
           go build -trimpath -v -o "$RUNNER_TEMP/${{ matrix.output }}" .
+      - name: Assemble Windows deployment bundle
+        if: matrix.goos == 'windows'
+        working-directory: experiments/petals-eight-worker/relay-server
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/matrixflow-relay-windows-bundle"
+          mkdir -p "$bundle"
+          cp "$RUNNER_TEMP/${{ matrix.output }}" "$bundle/matrixflow-relay.exe"
+          cp start-relay-windows.bat install-relay-firewall.bat remove-relay-firewall.bat README.md "$bundle/"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.output }}
           path: ${{ runner.temp }}/${{ matrix.output }}
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: matrix.goos == 'windows'
+        with:
+          name: matrixflow-relay-windows-deployment
+          path: ${{ runner.temp }}/matrixflow-relay-windows-bundle/
           if-no-files-found: error
           retention-days: 14
