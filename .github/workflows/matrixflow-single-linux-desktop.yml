@@ -90,7 +90,7 @@ jobs:
                   if self.path != "/shutdown":
                       self.send_error(404)
                       return
-                  Path("/tmp/matrixflow-shutdown.requested").write_text("shutdown\\n")
+                  Path("/tmp/matrixflow-shutdown.requested").write_text("shutdown\n")
                   self.send_response(200)
                   self.send_header("Content-Type", "text/plain")
                   self.end_headers()
@@ -132,7 +132,7 @@ jobs:
           sudo dpkg -i /tmp/cloudflared.deb
           cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 >/tmp/cloudflared.log 2>&1 &
           for i in $(seq 1 90); do
-            URL=$(grep -Eo 'https://[a-z0-9-]+\\.trycloudflare\\.com' /tmp/cloudflared.log | head -n1 || true)
+            URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n1 || true)
             if [ -n "$URL" ]; then break; fi
             sleep 2
           done
@@ -143,7 +143,7 @@ jobs:
           fi
           echo "::add-mask::$URL"
           mkdir -p remote-desktop-connection
-          printf '%s\\n' "$URL" > remote-desktop-connection/desktop-url.txt
+          printf '%s\n' "$URL" > remote-desktop-connection/desktop-url.txt
           {
             echo "### MatrixFlow Linux Desktop"
             echo ""
@@ -164,7 +164,7 @@ jobs:
       - name: Report runner hardware and network
         run: |
           echo "Runner hardware:" >> "$GITHUB_STEP_SUMMARY"
-          lscpu | grep -E '^(Architecture|CPU\\(s\\)|Model name|Thread|Core|Socket)' >> "$GITHUB_STEP_SUMMARY" || true
+          lscpu | grep -E '^(Architecture|CPU\(s\)|Model name|Thread|Core|Socket)' >> "$GITHUB_STEP_SUMMARY" || true
           free -h >> "$GITHUB_STEP_SUMMARY"
           df -h / >> "$GITHUB_STEP_SUMMARY"
           ip -brief address >> "$GITHUB_STEP_SUMMARY"
