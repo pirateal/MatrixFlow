@@ -44,6 +44,26 @@ The example grants SSH to members of your tailnet. For a multi-user tailnet, nar
 
 **Never paste the auth key into chat, a workflow log, or a committed file.** Store it only as the encrypted GitHub Actions secret.
 
+
+
+## Important: enabling SSH on the next desktop run
+
+The workflow checks `TAILSCALE_AUTHKEY` once, near the beginning of startup. If that secret is missing, the desktop still starts, but the Tailscale join and SSH connection steps are skipped. Adding the secret while a desktop is already running does **not** enable SSH in that existing run.
+
+After saving the secret:
+
+1. Let the current desktop finish its **Save tape & shut down** process. Do not cancel a run while it is creating or uploading a TapeDrive backup.
+2. Open **Actions → MatrixFlow Persistent Linux Desktop → Run workflow** and start a fresh run.
+3. In the new run, confirm that **Join private Tailscale network and enable SSH** and **Publish private SSH connection details** both complete successfully. The workflow summary will show the hostname and private Tailscale IP.
+4. On Windows, confirm the Tailscale client is signed in to the same tailnet, then connect using the hostname shown in the summary:
+
+   ```powershell
+   tailscale status
+   tailscale ssh alex@matrixflow-desktop-RUN_ID
+   ```
+
+If the workflow reports that SSH is not enabled, check the secret name exactly (`TAILSCALE_AUTHKEY`), the key's `tag:matrixflow-ci` assignment, and the tailnet's device-approval and SSH access policy. Never print the key in logs or paste it into chat.
+
 ## Connecting from Windows
 
 Install and sign in to the [Tailscale client](https://tailscale.com/download) using the same tailnet identity. When the workflow summary shows the runner hostname, open PowerShell or Windows Terminal and run:
