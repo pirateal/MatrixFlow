@@ -65,6 +65,10 @@ CPU fallback is not GPU success. Standard GitHub-hosted Ubuntu runners do not gu
 - Diagnostics: gpu-diagnostics.sh
 - Original fallback: .github/workflows/matrixflow-single-linux-desktop.yml
 
+## MatrixFlow accelerator direction
+
+See [MATRIXFLOW_ACCELERATOR_PATH.md](MATRIXFLOW_ACCELERATOR_PATH.md) for a staged design of a CPU-first MatrixFlow tile engine with an optional CUDA backend and a future FPGA/RTL path. This is a software/hardware architecture proposal, not a claim that a physical GPU has been created.
+
 ## Security
 
 The browser URL is a bearer credential: anyone who obtains it can control the desktop. Keep it private and shut down when finished. Never include API keys, provider credentials, SSH keys or browser sessions in the tape.
