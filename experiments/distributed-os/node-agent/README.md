@@ -36,3 +36,12 @@ The JSON response includes online/total nodes and queued, leased and completed t
 - A task is assigned to one worker; independent verification detects incorrect results but is not redundant multi-worker execution.
 - **Development prototype only:** control-plane TCP and the read-only status endpoint are unauthenticated and unencrypted. Use only on localhost or a trusted isolated LAN. Do not expose either port to the public internet. TLS, node credentials, durable queue storage and richer task types are future work.
 - RAM reporting currently reads Linux `/proc/meminfo`; unsupported platforms report zero.
+
+## Distributed memory foundation (Stage 4)
+
+`src/memory.rs` now provides:
+- Deterministic fixed-size object sharding with object ID, index, total count, byte offset and FNV-1a checksum.
+- Order-independent shard reassembly with checks for missing, duplicate, mixed, corrupt and non-contiguous shards.
+- A bounded in-process LRU cache for immutable shards.
+
+These are tested memory primitives, not yet a networked distributed object store. The next memory milestone wires shard placement and fetch into the node protocol, records ownership/replicas in the coordinator, and tests recovery after a node disconnects. The current LRU cache is per-process and volatile.
