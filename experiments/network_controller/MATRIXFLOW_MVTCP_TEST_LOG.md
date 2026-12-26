@@ -49,6 +49,7 @@ Test overlay addresses: Alice `10.240.0.1`, Bob `10.240.0.2`. The example prefix
 | Eight simultaneous TCP connections, 16 KiB per flow each direction | [#51893847116](https://github.com/pirateal/MatrixFlow/actions/runs/51893847116) | PASS |
 | One deliberately dropped TCP data segment; retransmission observed | [#51894304110](https://github.com/pirateal/MatrixFlow/actions/runs/51894304110) | PASS |
 | Eight simultaneous TCP flows (16 KiB each way per flow), plus a deliberately dropped data segment in both directions; byte hashes and retransmissions verified | [#51894556270](https://github.com/pirateal/MatrixFlow/actions/runs/51894556270) | PASS |
+| Same-flow TCP out-of-order delivery at both endpoints; eight hash-verified streams completed | [#51896134017](https://github.com/pirateal/MatrixFlow/actions/runs/51896134017) | PASS |
 
 | Live UDP request/reply through separate Alice/Bob TUN interfaces | [#51894803379](https://github.com/pirateal/MatrixFlow/actions/runs/51894803379) | PASS |
 | Eight-worker MFC1 logical mesh: 56 directed binary messages, 56 ACKs | [#51895482299](https://github.com/pirateal/MatrixFlow/actions/runs/51895482299) | PASS |
