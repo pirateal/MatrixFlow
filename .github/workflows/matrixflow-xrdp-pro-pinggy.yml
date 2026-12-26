@@ -33,7 +33,7 @@ jobs:
             fonts-liberation fonts-noto-core fonts-noto-color-emoji fonts-ubuntu \
             yaru-theme-gtk yaru-theme-icon yaru-theme-sound ubuntu-wallpapers-noble \
             plank xfce4-whiskermenu-plugin \
-            openssh-client sshpass curl jq openssl netcat-openbsd
+            openssh-client sshpass curl jq openssl netcat-openbsd freerdp3-x11 x11-apps
 
           # Install Google's official 64-bit Debian package rather than the
           # Ubuntu Snap wrapper, which is less reliable in minimal RDP sessions.
@@ -373,6 +373,59 @@ jobs:
           fi
           nc -z 127.0.0.1 3389
 
+          # Test the real xrdp login path, not just a separate Xvfb desktop.
+          # FreeRDP runs as a local client inside Xvfb; the server must create
+          # a real Xorg/XFCE session for alex, including xfdesktop and xfconfd.
+          mkdir -p /tmp/matrixflow-rdp-diagnostics
+          export MATRIXFLOW_RDP_PASSWORD="$TEMP_PASSWORD"
+          set +e
+          xvfb-run -a -s '-screen 0 1440x900x24' bash -c '
+            set -u
+            ALEX_UID="$(id -u alex)"
+            xfreerdp3 /v:127.0.0.1:3389 /u:alex /p:"$MATRIXFLOW_RDP_PASSWORD" \
+              /cert:ignore /size:1440x900 /network:lan /log-level:INFO \
+              >/tmp/matrixflow-rdp-diagnostics/freerdp-client.log 2>&1 &
+            CLIENT_PID=$!
+            trap "kill $CLIENT_PID 2>/dev/null || true" EXIT
+            READY=0
+            for i in $(seq 1 40); do
+              if pgrep -u "$ALEX_UID" -x xfce4-session >/dev/null &&
+                 pgrep -u "$ALEX_UID" -x xfwm4 >/dev/null &&
+                 pgrep -u "$ALEX_UID" -x xfce4-panel >/dev/null &&
+                 pgrep -u "$ALEX_UID" -x xfdesktop >/dev/null &&
+                 pgrep -u "$ALEX_UID" -x xfconfd >/dev/null; then
+                READY=1
+                break
+              fi
+              if ! kill -0 "$CLIENT_PID" 2>/dev/null; then break; fi
+              sleep 1
+            done
+            sleep 3
+            xwd -root -silent -out /tmp/matrixflow-rdp-diagnostics/rdp-desktop.xwd 2>/dev/null || true
+            if [ "$READY" -eq 1 ]; then
+              echo "Real xrdp login started xfce4-session, xfwm4, xfce4-panel, xfdesktop and xfconfd."
+              exit 0
+            fi
+            echo "Real xrdp desktop session did not become ready."
+            cat /tmp/matrixflow-rdp-diagnostics/freerdp-client.log || true
+            exit 1
+          '
+          RDP_SELFTEST_STATUS=$?
+          set -e
+          unset MATRIXFLOW_RDP_PASSWORD
+          sudo journalctl -u xrdp -u xrdp-sesman --no-pager -n 200 \
+            > /tmp/matrixflow-rdp-diagnostics/xrdp-journal.log 2>&1 || true
+          sudo cp /var/log/xrdp.log /tmp/matrixflow-rdp-diagnostics/ 2>/dev/null || true
+          sudo cp /var/log/xrdp-sesman.log /tmp/matrixflow-rdp-diagnostics/ 2>/dev/null || true
+          sudo find /home/alex -maxdepth 1 -name '.xorgxrdp.*.log' \
+            -exec cp {} /tmp/matrixflow-rdp-diagnostics/ \; 2>/dev/null || true
+          ps -ef | grep -E 'xfce4-session|xfwm4|xfce4-panel|xfdesktop|xfconfd|plank' \
+            | grep -v grep > /tmp/matrixflow-rdp-diagnostics/desktop-processes.txt || true
+          if [ "$RDP_SELFTEST_STATUS" -ne 0 ]; then
+            echo "::error::Real xrdp login test failed; see matrixflow-xrdp-desktop-diagnostics artifact."
+            exit 1
+          fi
+
           (tail -f /dev/null | sshpass -p '' ssh -tt -p 443 \
             -o StrictHostKeyChecking=accept-new \
             -o UserKnownHostsFile=/tmp/pinggy_known_hosts \
@@ -446,6 +499,15 @@ jobs:
           name: matrixflow-xrdp-pro-connection
           path: /tmp/xrdp-connection.txt
           retention-days: 1
+
+      - name: Publish actual RDP desktop diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-xrdp-desktop-diagnostics
+          path: /tmp/matrixflow-rdp-diagnostics/
+          retention-days: 1
+          if-no-files-found: warn
 
       - name: Keep desktop and tunnel alive
         run: |
