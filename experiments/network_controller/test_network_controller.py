@@ -144,6 +144,20 @@ class NetworkControllerIntegrationTest(unittest.TestCase):
             alice.close()
             bob.close()
 
+    def test_http11_connection_is_reused_across_agent_requests(self):
+        agent = NetworkAgent(f"http://127.0.0.1:{self.port}", "alice", ALICE_TOKEN)
+        try:
+            agent.connect("keepalive-test")
+            connection_socket = agent.connection.sock
+            self.assertIsNotNone(connection_socket)
+            status = agent.status()
+            self.assertEqual(status["user_id"], "alice")
+            self.assertIs(agent.connection.sock, connection_socket)
+            agent.receive(0)
+            self.assertIs(agent.connection.sock, connection_socket)
+        finally:
+            agent.close()
+
     def test_duplicate_send_is_idempotent(self):
         self.connect(ALICE_TOKEN)
         self.connect(BOB_TOKEN)
