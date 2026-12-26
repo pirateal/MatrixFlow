@@ -786,7 +786,7 @@ def worker_pool_main(args: argparse.Namespace) -> int:
             "--worker-id", str(worker_id),
             "--node-id", node_id,
             "--heartbeat-interval", str(args.heartbeat_interval),
-            "--cache-capacity-mb", str(args.cache_capacity_mb),
+            "--cache-capacity-mb", str(getattr(args, "cache_capacity_mb", 64)),
             "--auth-token", args.auth_token,
         ]
         child = subprocess.Popen(command, cwd=str(HERE.parents[1]), env=environment)
