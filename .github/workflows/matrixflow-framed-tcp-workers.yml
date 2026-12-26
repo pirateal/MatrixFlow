@@ -153,36 +153,66 @@ jobs:
         with:
           ref: matrixflow-two-runner-fabric-v2
 
-      - name: Download temporary TCP endpoint
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Download temporary TCP endpoint (attempt 1)
+        id: endpoint_download_1
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: mf-framed-endpoint
+          path: /tmp/mf-endpoint-1
+
+      - name: Wait before endpoint download retry 2
+        if: steps.endpoint_download_1.outcome != 'success'
+        run: sleep 5
+
+      - name: Download temporary TCP endpoint (attempt 2)
+        id: endpoint_download_2
+        if: steps.endpoint_download_1.outcome != 'success'
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: mf-framed-endpoint
+          path: /tmp/mf-endpoint-2
+
+      - name: Wait before endpoint download retry 3
+        if: steps.endpoint_download_1.outcome != 'success' && steps.endpoint_download_2.outcome != 'success'
+        run: sleep 8
+
+      - name: Download temporary TCP endpoint (attempt 3)
+        id: endpoint_download_3
+        if: steps.endpoint_download_1.outcome != 'success' && steps.endpoint_download_2.outcome != 'success'
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: mf-framed-endpoint
+          path: /tmp/mf-endpoint-3
+
+      - name: Wait before endpoint download retry 4
+        if: steps.endpoint_download_1.outcome != 'success' && steps.endpoint_download_2.outcome != 'success' && steps.endpoint_download_3.outcome != 'success'
+        run: sleep 12
+
+      - name: Download temporary TCP endpoint (attempt 4)
+        id: endpoint_download_4
+        if: steps.endpoint_download_1.outcome != 'success' && steps.endpoint_download_2.outcome != 'success' && steps.endpoint_download_3.outcome != 'success'
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: mf-framed-endpoint
+          path: /tmp/mf-endpoint-4
+
+      - name: Validate and load TCP endpoint
         shell: bash
         run: |
           mkdir -p /tmp/e
-          for i in $(seq 1 150); do
-            META=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" || true)
-            URL=$(printf '%s' "$META" | python3 -c 'import json,sys; d=json.load(sys.stdin) if sys.stdin.readable() else {}; print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-framed-endpoint" and not a.get("expired")), ""))' 2>/dev/null || true)
-            if [ -n "$URL" ]; then
-              rm -f /tmp/e.zip
-              if curl -fsSL --retry 2 --retry-all-errors --retry-delay 1 -H "Authorization: Bearer $GH_TOKEN" "$URL" -o /tmp/e.zip; then
-                if unzip -tq /tmp/e.zip >/dev/null 2>&1; then
-                  unzip -oq /tmp/e.zip -d /tmp/e
-                  if [ -s /tmp/e/endpoint.txt ]; then
-                    echo "MF_FRAMED_ENDPOINT_ARTIFACT_READY attempt=$i"
-                    break
-                  fi
-                fi
-              fi
-            fi
-            sleep 2
+          for d in /tmp/mf-endpoint-1 /tmp/mf-endpoint-2 /tmp/mf-endpoint-3 /tmp/mf-endpoint-4; do
+            if [ -s "$d/endpoint.txt" ]; then cp "$d/endpoint.txt" /tmp/e/endpoint.txt; break; fi
           done
           test -s /tmp/e/endpoint.txt
           sed -n '1p' /tmp/e/endpoint.txt > /tmp/host
           sed -n '2p' /tmp/e/endpoint.txt > /tmp/port
           test -s /tmp/host && test -s /tmp/port
           echo "MF_FRAMED_ENDPOINT_DOWNLOADED"
-
+  
       - name: Run persistent framed FP4 task session
         env:
           WORKER_ID: ${{ matrix.worker_id }}
