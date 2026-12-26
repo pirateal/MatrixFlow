@@ -270,3 +270,16 @@ The coordinator has dispatched worker 2 [#51923557543](https://github.com/pirate
 The successful two-runner DHT binary transfer recorded the SHA-256 digest:
 `0bca3b5b2577c1341e7c61a10d9b664333ab04ed8976c8b594a75353dc2fb0ef`
 for the 65,536-byte payload retrieved by worker B.
+
+### v6 progression update: third shard loaded, final shard dispatched
+
+Worker 2's status JSON is verified on `mf-hermes-v6-51922939774-worker-2-ready`:
+
+- `state: ready`, worker `2`, blocks `16:24`
+- child run [#51923557543](https://github.com/pirateal/MatrixFlow/actions/runs/51923557543)
+- CPU: `AMD EPYC 9V74 80-Core Processor`
+- READY timestamp: `2026-12-26T08:46:50Z`
+
+The coordinator then dispatched the final worker [#51923832855](https://github.com/pirateal/MatrixFlow/actions/runs/51923832855), assigned blocks `24:32`. At dispatch it had passed checkout, Python setup, and the initial coordinator-lease check, and was installing the pinned Petals runtime.
+
+Three independent worker READY markers now validate all of blocks 0–23. Worker 3 must pass the same relay validation and individual per-block load gate before the controller proceeds to route discovery and inference.
