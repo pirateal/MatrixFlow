@@ -312,3 +312,10 @@ This reduces request/round-trip overhead per batch. It is not yet claimed as a t
 ## 1 MiB-per-flow cross-runner TCP test verified
 
 [Run #51898601363](https://github.com/pirateal/MatrixFlow/actions/runs/51898601363) passed with eight concurrent connections, each carrying 1 MiB in both directions: 8 MiB Alice-to-Bob and 8 MiB Bob-to-Alice. All per-flow SHA-256 checks and same-flow reordering assertions passed; all eight FIN packets drained; gateway and cleanup passed. Measured rates were 0.062 MiB/s at Alice and 0.076 MiB/s at Bob. These are prototype hosted-runner measurements, not production guarantees.
+
+
+## Controlled TCP delay/jitter test
+
+The TCP workflow now injects 1 ms base delay plus deterministic 0–2 ms jitter on inbound TCP data segments at both TUN endpoints. The 256 KiB-per-flow, eight-connection test passed ([#51899986441](https://github.com/pirateal/MatrixFlow/actions/runs/51899986441)): 2 MiB transferred each way, all eight hashes and reorder assertions passed, and all response FIN packets drained. Alice measured 0.015 MiB/s; Bob measured 0.019 MiB/s.
+
+The 1 MiB-per-flow attempt with the same impairment timed out ([#51899337994](https://github.com/pirateal/MatrixFlow/actions/runs/51899337994)); it is explicitly not accepted as a pass. The current delay injector sleeps inside the relay receive thread and therefore creates head-of-line blocking. This test demonstrates bounded-delay correctness for the smaller workload, not a realistic WAN jitter model.
