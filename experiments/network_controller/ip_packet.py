@@ -21,6 +21,12 @@ MAX_PACKET_BYTES = 256 * 1024
 FIXED_HEADER = struct.Struct("!4sBBBBQI")
 DIGEST_BYTES = 32
 
+BATCH_MAGIC = b"MVB1"
+BATCH_HEADER = struct.Struct("!4sH")
+BATCH_LENGTH = struct.Struct("!I")
+MAX_BATCH_PACKETS = 32
+
+
 
 class PacketError(ValueError):
     """Malformed or policy-invalid MVTCP packet."""
@@ -97,6 +103,61 @@ def decode_packet(frame: bytes, max_packet_bytes: int = MAX_PACKET_BYTES) -> Pac
     )
     payload = frame[header_end:-DIGEST_BYTES]
     return Packet(source, destination, protocol, hop_limit, packet_id, payload)
+
+
+
+def encode_packet_batch(
+    frames: Iterable[bytes],
+    max_batch_bytes: int = MAX_PACKET_BYTES,
+) -> bytes:
+    """Pack several complete MVT1 frames into one bounded MVB1 relay payload."""
+    items = list(frames)
+    if not items or len(items) > MAX_BATCH_PACKETS:
+        raise PacketError("batch packet count is outside the supported range")
+    output = bytearray(BATCH_HEADER.pack(BATCH_MAGIC, len(items)))
+    for frame in items:
+        if not isinstance(frame, bytes) or not frame:
+            raise PacketError("batch entries must be non-empty byte frames")
+        if len(frame) > MAX_PACKET_BYTES:
+            raise PacketError("batch entry exceeds the packet limit")
+        output.extend(BATCH_LENGTH.pack(len(frame)))
+        output.extend(frame)
+        if len(output) > max_batch_bytes:
+            raise PacketError("encoded packet batch exceeds configured limit")
+    return bytes(output)
+
+
+def decode_packet_batch(
+    frame: bytes,
+    max_batch_bytes: int = MAX_PACKET_BYTES,
+) -> tuple[bytes, ...]:
+    """Decode a bounded MVB1 batch without altering its enclosed MVT1 frames."""
+    if not isinstance(frame, bytes):
+        raise PacketError("batch frame must be bytes")
+    if len(frame) < BATCH_HEADER.size or len(frame) > max_batch_bytes:
+        raise PacketError("batch frame length is outside the configured limit")
+    magic, count = BATCH_HEADER.unpack_from(frame)
+    if magic != BATCH_MAGIC:
+        raise PacketError("unsupported MVTCP batch frame")
+    if not 1 <= count <= MAX_BATCH_PACKETS:
+        raise PacketError("batch packet count is outside the supported range")
+    offset = BATCH_HEADER.size
+    packets = []
+    for _ in range(count):
+        if len(frame) - offset < BATCH_LENGTH.size:
+            raise PacketError("truncated batch entry length")
+        length = BATCH_LENGTH.unpack_from(frame, offset)[0]
+        offset += BATCH_LENGTH.size
+        if length == 0 or length > MAX_PACKET_BYTES:
+            raise PacketError("batch entry length is outside the packet limit")
+        end = offset + length
+        if end > len(frame):
+            raise PacketError("truncated batch entry")
+        packets.append(frame[offset:end])
+        offset = end
+    if offset != len(frame):
+        raise PacketError("batch contains trailing bytes")
+    return tuple(packets)
 
 
 @dataclass(frozen=True)
