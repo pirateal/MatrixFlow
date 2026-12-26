@@ -16,7 +16,7 @@ from odc_memory import (
 )
 from odc_runtime import (
     ODCServer, hash_batch, json_bytes, make_demo_tasks, make_fp4_tasks,
-    run_worker, worker_pool_main,
+    discover_service, run_worker, worker_pool_main,
 )
 
 
@@ -194,6 +194,75 @@ class TestOpenDistributedComputer(unittest.TestCase):
                 self.assertEqual(len(output), (record.spec["node_count"] + 1) // 2)
                 self.assertEqual(memory.digest(output), record.result)
         finally:
+            server.stop()
+
+    def test_service_registry_discovers_and_expires_providers(self):
+        server = ODCServer(
+            host="127.0.0.1",
+            port=0,
+            tasks=make_demo_tasks(total=1, count=1, rounds=1),
+            required_workers=1,
+            heartbeat_timeout=5,
+            lease_seconds=5,
+            auth_token="test-session",
+        )
+        host, port = server.start()
+        provider = socket.create_connection((host, port), timeout=5)
+        metadata = {
+            "worker_id": 78,
+            "node_id": "storage-node-1",
+            "hostname": "local-storage-node",
+            "cpu_count": 1,
+            "host_cpu_count": 4,
+            "memory_bytes": 0,
+            "roles": ["compute"],
+            "capabilities": ["sha256_batch"],
+            "services": [{
+                "name": "matrixflow-object-store",
+                "version": "v1",
+                "capabilities": ["object-get", "object-put"],
+            }],
+            "auth_token": "test-session",
+        }
+        try:
+            send_frame(provider, Frame(HELLO, 78, 0, json_bytes(metadata)))
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with server.lock:
+                    if "matrixflow-object-store" in server.services:
+                        break
+                time.sleep(0.02)
+
+            found = discover_service(
+                host, port, 79, "matrixflow-object-store", "test-session"
+            )
+            self.assertTrue(found["available"])
+            self.assertEqual(len(found["providers"]), 1)
+            self.assertEqual(found["providers"][0]["worker_id"], 78)
+            self.assertEqual(found["providers"][0]["node_id"], "storage-node-1")
+            self.assertEqual(
+                found["providers"][0]["capabilities"],
+                ["object-get", "object-put"],
+            )
+
+            provider.close()
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with server.lock:
+                    if "matrixflow-object-store" not in server.services:
+                        break
+                time.sleep(0.02)
+
+            missing = discover_service(
+                host, port, 80, "matrixflow-object-store", "test-session"
+            )
+            self.assertFalse(missing["available"])
+            self.assertEqual(missing["providers"], [])
+        finally:
+            try:
+                provider.close()
+            except OSError:
+                pass
             server.stop()
 
     def test_persistent_object_store_recovers_after_restart(self):
