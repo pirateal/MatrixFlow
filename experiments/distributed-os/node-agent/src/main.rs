@@ -167,7 +167,7 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
         let response = match serde_json::from_str::<Message>(&line) {
             Ok(Message::Register { node_id, hostname, os, arch, logical_cpus, total_memory_mb, agent_version }) => {
                 if node_id.trim().is_empty() || node_id.len() > 128 {
-                    Message::Ack { accepted: false, message: "node_id must contain 1-128 characters".into(), task: None, shard: None }
+                    Message::Ack { accepted: false, message: "node_id must contain 1-128 characters".into(), task: None, shard: None, fetch: None, object_bytes: None }
                 } else {
                     let info = NodeInfo { node_id: node_id.clone(), hostname: hostname.clone(), os: os.clone(), arch: arch.clone(), logical_cpus, total_memory_mb, available_memory_mb: 0, agent_version, last_seen_unix: now(), online: true };
                     state.lock().unwrap().nodes.insert(node_id.clone(), info);
