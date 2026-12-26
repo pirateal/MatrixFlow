@@ -98,3 +98,18 @@ Run 51957893116 verified a ring of eight independent runners exchanging messages
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/51957893116
 
 This is application-level peer-to-peer messaging through a hub, not direct socket connections between worker machines. It proves that any connected worker can address another worker and receive a verified reply without the workers needing inbound public ports. The coordinator is currently the message relay and rendezvous point.
+
+
+## Eight-peer all-to-all messaging
+
+Run 51958187875 verified a complete directed message exchange among eight runners over persistent TCP sessions through the broker. Every peer sent one 256-byte payload to each of the other seven peers, received and validated seven incoming messages, and received seven SHA-256 acknowledgements for its outgoing messages.
+
+- Peers: 8
+- Directed peer messages: 56
+- Verified acknowledgements: 56
+- Each peer: 7 sent, 7 received, 7 acknowledgements
+- Errors: 0
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51958187875
+
+This is a full logical all-to-all communication mesh implemented by a TCP hub. Every peer can address every other peer, while only needing an outbound connection. The hub forwards payloads and acknowledgements. The worker machines do not yet have direct peer-to-peer sockets; the hub remains the network relay.
