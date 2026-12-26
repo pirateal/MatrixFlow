@@ -3,7 +3,8 @@
 import ipaddress
 import unittest
 
-from ip_packet import (Packet, PacketError, OverlayRouter, decode_packet, encode_packet,\n                        decode_packet_batch, encode_packet_batch)
+from ip_packet import (Packet, PacketError, OverlayRouter, decode_packet, encode_packet,
+                        decode_packet_batch, encode_packet_batch)
 
 
 class MVTCPPacketTests(unittest.TestCase):
@@ -28,7 +29,7 @@ class MVTCPPacketTests(unittest.TestCase):
         with self.assertRaisesRegex(PacketError, "truncated"):
             decode_packet_batch(batch[:-1])
         with self.assertRaisesRegex(PacketError, "count"):
-            decode_packet_batch(batch[:4] + b"\\x00\\x00")
+            decode_packet_batch(batch[:4] + b"\x00\x00")
         with self.assertRaisesRegex(PacketError, "trailing"):
             decode_packet_batch(batch + b"x")
 
