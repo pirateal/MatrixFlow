@@ -159,3 +159,5 @@ jobs:
           export MF_DIRECTIONAL_HOST="$(cat "$MF_DIRECTIONAL_HOST_FILE")"
           export MF_DIRECTIONAL_PORT="$(cat "$MF_DIRECTIONAL_PORT_FILE")"
           PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/mf_directional_adaptive_worker.py
+
+# Workflow also exists on the default branch so GitHub can register branch pushes.
