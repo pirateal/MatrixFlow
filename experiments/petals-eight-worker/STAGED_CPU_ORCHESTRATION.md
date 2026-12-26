@@ -179,3 +179,39 @@ V6 [#51920606265](https://github.com/pirateal/MatrixFlow/actions/runs/5192060626
 The active worker run [#51920514655](https://github.com/pirateal/MatrixFlow/actions/runs/51920514655) was dispatched at workflow revision `8fb7100f74234b51ba76d83b906aa1903af16548`. Inspection of the worker workflow at that exact SHA confirms it still creates its READY/FAILED status commit from the feature-branch checkout. It does **not** contain the later main-parent temporary-index publisher.
 
 The later worker workflow revision on `cache-aware-matrixflow-lab` and `main` creates the status commit as a child of `main` and stages only the JSON file under `.matrixflow/staged/`. This avoids carrying feature-branch workflow-file changes in a status-ref push. The active worker cannot receive that later workflow edit after checkout; its READY push must be judged from its own run logs. V6 is configured to dispatch the updated worker workflow if it is needed. Do not infer a push failure merely from the older code path; the current v5 controller lease push did succeed at the same feature-branch revision.
+
+## Root cause from the v5 worker logs: malformed static relay peer ID
+
+Worker [#51920514655](https://github.com/pirateal/MatrixFlow/actions/runs/51920514655) completed its Python/Petals installation, lease checks, and assigned-shard validation, but failed before loading a transformer block.
+
+The decisive log evidence:
+
+- Petals started and reported `This server is accessible via relays`.
+- MatrixFlow selected `MFC_RELAY_BOOTSTRAP_MODE=static-tested` and loaded seven configured static relay addresses.
+- DHT setup then failed at the seventh address, `/ip4/169.58.130.16/tcp/4001/p2p/12D3KooWGZjwcCwixACHtQJGs6bWbNJvy2TMKRu1p1xGk3yCgY9`.
+- The peer ID in that address is 51 characters; the six preceding peer IDs are 52 characters. Multiaddr rejected it with `Inconsistent multihash length 34 != 1055`.
+- The failed DHT setup crossed Hivemind's multiprocessing update channel and produced a secondary `StringParseError.__init__() missing 1 required positional argument: 'string'` traceback.
+- The worker timed out without a Petals block-range announcement or a `Loaded ... block N` line. No model blocks were loaded in this v5 attempt.
+
+The worker writes both READY and FAILED JSON to the same status-ref name, so the ref's existence alone does not mean READY. The v5 controller correctly fetched the JSON and saw `state: "failed"`. Cleanup removed the status and active lease refs.
+
+### Corrective changes committed
+
+- Removed the malformed `169.58.130.16` relay entry. The six preceding relay addresses remain configured; no replacement peer ID was guessed.
+- Added a preflight step in the staged worker and v6 coordinator that parses every configured address with the installed `multiaddr.Multiaddr` implementation and checks that six peer IDs are present and each is 52 characters. This validation has been committed but still needs a successful Actions run.
+- Increased the worker's local block-load readiness loop from 20 to 30 minutes.
+- Increased the controller's per-worker stage deadline from 25 to 32.5 minutes and its dispatch step limit from 112 to 140 minutes.
+- Updated both the default-branch and feature-branch worker workflow copies so subsequent workflow dispatches can use the corrected environment and the main-parent status-ref publisher.
+
+Relevant commits:
+- Worker workflow on main: `4a12875c585c880540526848e0c359b520557192`
+- Worker workflow on `cache-aware-matrixflow-lab`: `f47912214b987601ff797238191c695548a04e6b`
+- v6 controller on `cache-aware-matrixflow-lab`: `ef3c54ccd80a2223eec519f2aa1131ee6d1154b2`
+
+### Retry runs
+
+- The first v6 run [#51922789916](https://github.com/pirateal/MatrixFlow/actions/runs/51922789916) and its worker [#51922920387](https://github.com/pirateal/MatrixFlow/actions/runs/51922920387) were launched from the pre-relay-fix revision. They must not be counted as a test of the fix.
+- Cancellation helper run [#51922957963](https://github.com/pirateal/MatrixFlow/actions/runs/51922957963) successfully requested cancellation of the stale controller. A second helper was queued to cancel the stale worker directly.
+- Corrected v6 retry [#51922939774](https://github.com/pirateal/MatrixFlow/actions/runs/51922939774) was queued with the fixed controller revision. It is the run to inspect next. It should dispatch the updated worker workflow from the feature branch and perform relay preflight before creating a worker lease.
+
+Do not report successful relay validation, model-block loading, or inference until the corrected run's logs prove those steps.
