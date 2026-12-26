@@ -10,7 +10,7 @@ if ! command -v google-chrome >/dev/null 2>&1; then
 fi
 if ! id alex >/dev/null 2>&1; then useradd --create-home --shell /bin/bash alex; fi
 usermod -aG sudo alex
-desktop_user="\${SUDO_USER:-runner}"
+desktop_user="${SUDO_USER:-runner}"
 id "$desktop_user" >/dev/null 2>&1 || desktop_user=runner
 install_opencode_for() {
   local u="$1" h
