@@ -78,6 +78,26 @@ Run [#51894792767](https://github.com/pirateal/MatrixFlow/actions/runs/518947927
 Several later TCP/TUN workflow attempts were queued because hosted runners had not started. A queued job has not begun execution; do not confuse runner scheduling delay with a test failure. Avoid creating overlapping duplicate runs while a prior network test is waiting for runners.
 
 
+### 20-token repeat validation
+
+Run [#51900392013](https://github.com/pirateal/MatrixFlow/actions/runs/51900392013) completed successfully on both the BLOOM client and worker jobs after the shared transport changes:
+
+- The shared adapter asserted the absolute Unix socket path on the client and worker.
+- Client discovered all 24/24 BLOOM blocks on one remote CPU worker.
+- Ordinary remote forward passed in 0.4934 seconds.
+- Raw remote echo passed.
+- All 20 cached decode RPCs passed.
+- `TOKEN_GENERATION=PASS new_tokens=20`.
+- Generation elapsed 6.7852 seconds (about 2.95 tokens/second end-to-end for this small CPU test).
+- Generated text: `The first step is to determine the number of points in the image that are in the image plane. The`.
+- Both jobs completed successfully, and worker supervisor cleanup passed.
+
+Related transport checks on the same commit also passed:
+- [#51900392037](https://github.com/pirateal/MatrixFlow/actions/runs/51900392037): both independent workers passed the IPFS bootstrap plus Petals DHT bridge test.
+- [#51900392046](https://github.com/pirateal/MatrixFlow/actions/runs/51900392046): Petals CLI install/import/command smoke test passed.
+
+This validates the 20-token run. It does not yet resolve the 24th-request stream termination seen only in the 32-token experiment.
+
 ## Longer-session and Hermes follow-up
 
 ### BLOOM-560M 32-token probe
