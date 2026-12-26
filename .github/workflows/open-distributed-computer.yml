@@ -110,9 +110,13 @@ jobs:
           done
           cat /tmp/odc-coordinator.log
           grep -q ODC_RUN_PASS /tmp/odc-coordinator.log
-          wait "$(cat /tmp/odc-local-workers.pid)"
+          for i in $(seq 1 60); do
+            grep -q ODC_WORKER_POOL_SUMMARY /tmp/odc-local-workers.log && break
+            sleep 1
+          done
           cat /tmp/odc-local-workers.log
           grep -q ODC_WORKER_POOL_SUMMARY /tmp/odc-local-workers.log
+          grep -Fq '"failed": []' /tmp/odc-local-workers.log
           kill "$(cat /tmp/odc-coordinator.pid)" 2>/dev/null || true
           kill "$(cat /tmp/odc-relay.pid)" 2>/dev/null || true
 
