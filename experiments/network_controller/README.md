@@ -268,6 +268,10 @@ Scope: one controlled dropped data segment in each direction. Random loss, packe
 
 A stronger bidirectional fault-injection run also passed: [run #51894556270](https://github.com/pirateal/MatrixFlow/actions/runs/51894556270). Both Alice and Bob independently discarded their first inbound TCP data segment, observed retransmission of the same TCP sequence number, and completed all eight streams. All 16 application-side per-flow SHA-256 checks matched. This verifies single-segment loss recovery in both directions for this test configuration; it is not a random-loss or sustained-loss benchmark.
 
+### HTTP/1.1 keep-alive
+
+The MFC1 controller now supports HTTP/1.1 persistent connections, and a local integration test confirms that an agent reuses the same HTTPS socket across connect/status/poll requests. [CI run #51897675331](https://github.com/pirateal/MatrixFlow/actions/runs/51897675331) passed all 29 tests. The cross-runner TCP test also passed with keep-alive enabled ([#51897686928](https://github.com/pirateal/MatrixFlow/actions/runs/51897686928)). Its measured throughput was 0.037 MiB/s at Alice and 0.035 MiB/s at Bob, below the previous batch-only run's 0.049/0.045 MiB/s; no speed improvement is claimed until repeated controlled runs confirm one.
+
 ### Verified MVT1 packet batching
 
 The live MVTCP worker now batches up to 32 MVT1 IP packets into a bounded MVB1 frame (128 KiB maximum) and sends one authenticated MFC1 relay message for the batch. The receiver validates each packet and ACKs the batch.
