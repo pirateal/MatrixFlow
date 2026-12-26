@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import json
+import socket
+import threading
+import time
+import unittest
+
+from mf_tcp_protocol import HELLO, TASK, TASK_REQUEST, Frame, recv_frame, send_frame
+from odc_runtime import ODCServer, hash_batch, json_bytes, make_demo_tasks, run_worker
+
+
+def crash_after_first_lease(host: str, port: int, worker_id: int) -> int:
+    """Connect as a normal worker, accept one lease, then disappear."""
+    conn = socket.create_connection((host, port), timeout=5)
+    metadata = {
+        "worker_id": worker_id,
+        "hostname": "intentional-crash-test",
+        "cpu_count": 1,
+        "memory_bytes": 0,
+        "roles": ["compute"],
+        "capabilities": ["sha256_batch"],
+    }
+    send_frame(conn, Frame(HELLO, worker_id, 0, json_bytes(metadata)))
+    send_frame(conn, Frame(TASK_REQUEST, worker_id, 1, b""))
+    frame = recv_frame(conn)
+    if frame.frame_type != TASK:
+        conn.close()
+        raise AssertionError("crash-test worker did not receive a task")
+    task = json.loads(frame.payload.decode("utf-8"))["task"]
+    task_id = int(task["task_id"])
+    conn.close()
+    return task_id
+
+
+class TestOpenDistributedComputer(unittest.TestCase):
+    def test_hash_batch_is_deterministic(self):
+        task = make_demo_tasks(total=1, count=4, rounds=7)[0]
+        self.assertEqual(hash_batch(task), hash_batch(task))
+
+    def test_three_workers_execute_verified_tasks(self):
+        server = ODCServer(
+            host="127.0.0.1",
+            port=0,
+            tasks=make_demo_tasks(total=24, count=4, rounds=8),
+            required_workers=3,
+            heartbeat_timeout=5,
+            lease_seconds=5,
+        )
+        host, port = server.start()
+        outcomes: dict[int, dict] = {}
+        failures: list[BaseException] = []
+
+        def run(worker_id: int):
+            try:
+                outcomes[worker_id] = run_worker(host, port, worker_id, heartbeat_interval=0.1)
+            except BaseException as exc:
+                failures.append(exc)
+
+        threads = [
+            threading.Thread(target=run, args=(worker_id,), daemon=True)
+            for worker_id in (2, 3, 4)
+        ]
+        try:
+            for thread in threads:
+                thread.start()
+            self.assertTrue(server.done.wait(15), "coordinator did not finish the task set")
+            for thread in threads:
+                thread.join(timeout=10)
+            self.assertFalse(failures, repr(failures))
+            self.assertTrue(all(not thread.is_alive() for thread in threads))
+            summary = server.summary()
+            self.assertEqual(summary["completed"], 24)
+            self.assertEqual(summary["verified_results"], 24)
+            self.assertEqual(summary["queued"], 0)
+            self.assertEqual(summary["running"], 0)
+            self.assertEqual(summary["requeued"], 0)
+            self.assertEqual(set(outcomes), {2, 3, 4})
+            self.assertEqual(sum(item["tasks"] for item in outcomes.values()), 24)
+            self.assertEqual(summary["errors"], [])
+        finally:
+            server.stop()
+
+    def test_disconnected_worker_task_is_requeued_and_verified(self):
+        server = ODCServer(
+            host="127.0.0.1",
+            port=0,
+            tasks=make_demo_tasks(total=6, count=3, rounds=5),
+            required_workers=1,
+            heartbeat_timeout=5,
+            lease_seconds=5,
+        )
+        host, port = server.start()
+        try:
+            lost_task_id = crash_after_first_lease(host, port, 91)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and server.summary()["requeued"] == 0:
+                time.sleep(0.05)
+            self.assertEqual(server.summary()["requeued"], 1)
+
+            result = run_worker(host, port, 1, heartbeat_interval=0.1)
+            self.assertTrue(server.done.wait(5))
+            summary = server.summary()
+            self.assertEqual(summary["completed"], 6)
+            self.assertEqual(summary["verified_results"], 6)
+            self.assertEqual(summary["requeued"], 1)
+            self.assertEqual(summary["attempts"], 7)
+            self.assertEqual(result["tasks"], 6)
+            self.assertEqual(server.tasks[lost_task_id].attempts, 2)
+            self.assertEqual(server.tasks[lost_task_id].status, "complete")
+            self.assertEqual(summary["errors"], [])
+        finally:
+            server.stop()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
