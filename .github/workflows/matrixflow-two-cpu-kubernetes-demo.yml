@@ -6,7 +6,8 @@ on:
     branches: [cache-aware-matrixflow-lab]
     paths:
       - ".github/workflows/matrixflow-two-cpu-kubernetes-demo.yml"
-      - "experiments/network_controller/k8s-cube/**"
+      - "experiments/network_controller/k8s-cube/index.html"
+      - "experiments/network_controller/k8s-cube/deployment.yaml"
       - "experiments/network_controller/mvtcp_tun_worker.py"
 
 permissions:
@@ -188,6 +189,12 @@ jobs:
           curl -fsSL https://get.k3s.io | sudo env K3S_TOKEN="$CLUSTER_TOKEN" INSTALL_K3S_VERSION="v1.31.6+k3s1" sh -s - server --node-name alice --node-ip 10.240.0.1 --advertise-address 10.240.0.1 --tls-san 10.240.0.1 --flannel-iface mvtun0 --flannel-backend host-gw --write-kubeconfig-mode 644
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
           for i in $(seq 1 120); do sudo env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get nodes >/dev/null 2>&1 && break; sleep 2; done
+          ALICE=0
+          for i in $(seq 1 60); do
+            sudo env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get node alice >/dev/null 2>&1 && ALICE=1 && break
+            sleep 2
+          done
+          if [ "$ALICE" -ne 1 ]; then sudo journalctl -u k3s --no-pager -n 120; exit 1; fi
           sudo env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl wait --for=condition=Ready node/alice --timeout=120s
           BOB=0
           for i in $(seq 1 120); do
