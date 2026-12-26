@@ -37,9 +37,11 @@ jobs:
       - name: Compile benchmark
         run: |
           g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/packed_int4_dot.cpp -o packed_int4_dot
-      - name: Run exactness and performance benchmark
+      - name: Run exactness and performance benchmark at three working-set sizes
         run: |
-          ./packed_int4_dot 1048576 11 | tee cpu-lattice-${{ matrix.suffix }}.txt
+          for n in 65536 1048576 16777216; do
+            ./packed_int4_dot $n 9
+          done | tee cpu-lattice-${{ matrix.suffix }}.txt
       - name: Upload benchmark output
         uses: actions/upload-artifact@v4
         with:
