@@ -43,7 +43,7 @@ class TestOpenDistributedComputer(unittest.TestCase):
         server = ODCServer(
             host="127.0.0.1",
             port=0,
-            tasks=make_demo_tasks(total=24, count=4, rounds=8),
+            tasks=make_demo_tasks(total=24, count=32, rounds=256),
             required_workers=3,
             heartbeat_timeout=5,
             lease_seconds=5,
@@ -79,6 +79,7 @@ class TestOpenDistributedComputer(unittest.TestCase):
             self.assertEqual(summary["requeued"], 0)
             self.assertEqual(set(outcomes), {2, 3, 4})
             self.assertEqual(sum(item["tasks"] for item in outcomes.values()), 24)
+            self.assertTrue(all(item["tasks"] > 0 for item in outcomes.values()))
             self.assertEqual(summary["errors"], [])
         finally:
             server.stop()
