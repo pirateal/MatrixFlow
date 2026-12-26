@@ -81,26 +81,32 @@ def main() -> None:
         started = time.perf_counter()
 
         def send_results() -> None:
-            nonlocal sent_results, sent_result_bytes
-            while True:
-                item = results.get()
-                if item is None:
-                    send_frame(sock, Frame(DONE, WORKER_ID, TASK_COUNT, b"MF_WORKER_DONE"))
-                    return
-                slot, sequence, payload_length = item
-                send_frame_buffer(
-                    sock,
-                    RESULT,
-                    WORKER_ID,
-                    sequence,
-                    memoryview(slot.outbound)[:payload_length],
-                )
-                sent_results += 1
-                sent_result_bytes += payload_length
-                free_slots.put(slot)
-                with slots_lock:
-                    nonlocal_slots = None
-                    del nonlocal_slots
+            nonlocal sent_results, sent_result_bytes, slots_in_use
+            try:
+                while True:
+                    item = results.get()
+                    if item is None:
+                        send_frame(sock, Frame(DONE, WORKER_ID, TASK_COUNT, b"MF_WORKER_DONE"))
+                        return
+                    slot, sequence, payload_length = item
+                    send_frame_buffer(
+                        sock,
+                        RESULT,
+                        WORKER_ID,
+                        sequence,
+                        memoryview(slot.outbound)[:payload_length],
+                    )
+                    sent_results += 1
+                    sent_result_bytes += payload_length
+                    with slots_lock:
+                        slots_in_use -= 1
+                    free_slots.put(slot)
+            except BaseException as exc:
+                failures.append(exc)
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
 
         sender = threading.Thread(target=send_results, name="mf-uplink-sender", daemon=True)
         sender.start()
@@ -127,8 +133,9 @@ def main() -> None:
                 total_compute_seconds += elapsed
             return SLAB_BYTES
 
+        received_tasks = 0
         with ThreadPoolExecutor(max_workers=CPU_WORKERS) as executor:
-            for _ in range(TASK_COUNT):
+            for _ in range(TASK_COUNT + 1):
                 slot = free_slots.get()
                 with slots_lock:
                     slots_in_use += 1
@@ -159,6 +166,7 @@ def main() -> None:
                 if frame.sequence >= TASK_COUNT:
                     raise RuntimeError("directional task sequence out of range")
 
+                received_tasks += 1
                 future = executor.submit(
                     compute_task, slot, frame.payload, frame.sequence
                 )
@@ -176,6 +184,8 @@ def main() -> None:
                 raise RuntimeError("coordinator did not send task-stream completion marker")
 
         # All compute jobs and callbacks have finished before the writer sentinel.
+        if received_tasks != TASK_COUNT:
+            raise RuntimeError(f"worker received {received_tasks} tasks, expected {TASK_COUNT}")
         if failures:
             raise RuntimeError("directional compute worker failed") from failures[0]
         results.put(None)
