@@ -103,6 +103,7 @@ class WorkerState:
     metadata: JSON
     last_seen: float = field(default_factory=time.monotonic)
     busy_task: int | None = None
+    send_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 class ODCServer:
@@ -224,7 +225,10 @@ class ODCServer:
 
                 elif frame.frame_type == TASK_REQUEST:
                     response_type, response = self._lease_next(worker_id)
-                    send_frame(conn, Frame(response_type, worker_id, frame.sequence, json_bytes(response)))
+                    self._send_worker_frame(
+                        worker_id, conn,
+                        Frame(response_type, worker_id, frame.sequence, json_bytes(response)),
+                    )
                     if response_type == DONE:
                         break
 
@@ -245,6 +249,7 @@ class ODCServer:
                     if is_current and record is not None:
                         expected = hash_batch(record.spec)
                         accepted = supplied_digest == expected
+                    completed_all = False
                     with self.lock:
                         worker = self.workers.get(worker_id)
                         record = self.tasks.get(task_id)
@@ -263,18 +268,20 @@ class ODCServer:
                             record.deadline = 0.0
                             worker.busy_task = None
                             self.accepted_results += 1
-                            if all(item.status == "complete" for item in self.tasks.values()):
-                                self.done.set()
+                            completed_all = all(item.status == "complete" for item in self.tasks.values())
                         # On rejection, retain the lease until disconnect cleanup
                         # requeues it. Never strand a task in the running state.
-                    send_frame(
-                        conn,
+                    self._send_worker_frame(
+                        worker_id, conn,
                         Frame(ACK, worker_id, frame.sequence, json_bytes({
                             "task_id": task_id, "attempt": attempt, "accepted": accepted
                         })),
                     )
                     if not accepted:
                         raise ValueError("task result failed identity or digest verification")
+                    if completed_all:
+                        self._broadcast_done()
+                        self.done.set()
                     print("ODC_TASK_COMPLETE", task_id, "WORKER", worker_id, flush=True)
 
                 else:
@@ -294,6 +301,31 @@ class ODCServer:
                     conn.close()
                 except OSError:
                     pass
+
+    def _send_worker_frame(self, worker_id: int, conn: socket.socket, frame: Frame) -> bool:
+        with self.lock:
+            worker = self.workers.get(worker_id)
+            if worker is None or worker.conn is not conn:
+                return False
+            send_lock = worker.send_lock
+        with send_lock:
+            send_frame(conn, frame)
+        return True
+
+    def _broadcast_done(self) -> None:
+        payload = json_bytes({"state": "complete"})
+        with self.lock:
+            targets = [
+                (worker.worker_id, worker.conn, worker.send_lock)
+                for worker in self.workers.values()
+                if worker.busy_task is None
+            ]
+        for worker_id, conn, send_lock in targets:
+            try:
+                with send_lock:
+                    send_frame(conn, Frame(DONE, worker_id, 0, payload))
+            except OSError:
+                self._drop_worker(worker_id, conn)
 
     def _lease_next(self, worker_id: int) -> tuple[int, JSON]:
         with self.lock:
