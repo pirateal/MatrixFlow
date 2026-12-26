@@ -1,4 +1,5 @@
 name: MatrixFlow Staged Hermes 3 8B CPU Worker
+run-name: Staged Hermes worker ${{ inputs.worker_id }} for controller ${{ inputs.controller_run_id }}
 
 on:
   workflow_dispatch:
@@ -109,7 +110,7 @@ jobs:
         run: |
           set -euo pipefail
           log_file="petals-hermes3-staged-worker-$WORKER_ID.log"
-          timeout --signal=INT --kill-after=20 145m \
+          timeout --signal=INT --kill-after=20 138m \
             python -u experiments/petals-eight-worker/run_server_hermes_stream_probe.py "$MODEL_NAME" \
               --initial_peers "$BOOTSTRAP_PEER" \
               --dht_prefix "$DHT_PREFIX" \
