@@ -149,9 +149,13 @@ class Endpoint:
                 break
 
     def read_relay(self):
+        pending_ack = None
         while not self.stop.is_set():
             try:
-                item = self.receiver.receive(2)
+                # The next poll ACKs the previous batch and fetches another
+                # one in the same HTTP request, avoiding a separate round trip.
+                item = self.receiver.receive(2, acknowledge_id=pending_ack)
+                pending_ack = None
                 if item is None:
                     continue
                 metadata, frame = item
@@ -230,12 +234,17 @@ class Endpoint:
                         print("MVTCP_TRACE_RX role=" + self.args.role + " proto=" + str(packet.protocol) + " src=" + str(packet.source) + " dst=" + str(packet.destination) + " bytes=" + str(len(packet.payload)) + " tcp_flags=" + hex(flags), flush=True)
                         self.tun.write_packet(packet.payload)
                 finally:
-                    self.receiver.acknowledge(metadata["message_id"])
+                    pending_ack = metadata["message_id"]
                     self.acks += 1
             except Exception as exc:
                 if not self.stop.is_set():
                     self.errors.append("relay receive: " + str(exc))
                     self.stop.set()
+        if pending_ack is not None:
+            try:
+                self.receiver.acknowledge(pending_ack)
+            except Exception as exc:
+                self.errors.append("final relay acknowledgement: " + str(exc))
 
     def close(self):
         self.stop.set()
