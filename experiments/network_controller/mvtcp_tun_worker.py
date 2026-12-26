@@ -186,7 +186,7 @@ def main():
             ready = False
             while time.monotonic() < ready_deadline:
                 line = echo.stdout.readline()
-                expected = "MVTCP_TCP_ECHO_READY" if args.transport == "tcp" else "MVTCP_ECHO_READY"
+                expected = "MVTCP_TCP_STRESS_SERVER_READY" if args.transport == "tcp" else "MVTCP_ECHO_READY"
                 if expected in line:
                     ready = True
                     break
