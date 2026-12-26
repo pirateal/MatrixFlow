@@ -177,3 +177,5 @@ jobs:
             petals-client.log
           if-no-files-found: ignore
           retention-days: 30
+
+# Regression trigger: verify the client starts Petals' route-manager update thread before refresh.
