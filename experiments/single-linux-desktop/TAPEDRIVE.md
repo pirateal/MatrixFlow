@@ -1,60 +1,63 @@
 # MatrixFlow TapeDrive — Persistent Linux Workstation
 
-**Status:** Initial artifact-backed persistence prototype.
+**Status:** Artifact-backed persistence prototype with desktop-folder and package-manifest restoration.
 
 ## Goal
 
-Keep the working browser-accessible XFCE desktop, but restore useful state on a fresh GitHub-hosted Ubuntu runner. The original workflow remains the fallback at .github/workflows/matrixflow-single-linux-desktop.yml.
+Rebuild a useful browser-accessible XFCE desktop on a fresh GitHub-hosted Ubuntu runner. The original workflow remains the fallback at .github/workflows/matrixflow-single-linux-desktop.yml.
 
 ## What is preserved
 
-The compressed matrixflow-workstation-tape.tar.gz contains a whitelist of useful state under /home/alex:
-- workspace/ projects and working files
-- selected XFCE, terminal and Thunar preferences for both alex and the active desktop account (normally runner)
+The tape archives useful state for the dedicated desktop user, alex:
+- workspace projects and working files
+- Desktop, Documents, Downloads, Pictures, Videos, Public and Templates folders
+- XFCE, terminal and Thunar preferences
 - selected OpenCode configuration, excluding authentication
-- shell startup configuration
-- a list of extra manually installed apt packages
-- optional Python requirements from /home/alex/.venvs/matrixflow
+- shell startup configuration and local command scripts
+- additional manually installed apt packages, compared with the base workstation package list
+- Python requirements from the standard MatrixFlow virtual environment and alex's user Python site
 
-Credentials, SSH keys, browser profiles/cookies and caches are excluded. The active desktop account's settings are stored under its own home directory in the archive, while the shared project workspace is stored under /home/alex. A SHA-256 checksum is verified before extraction.
+Credentials, SSH keys, browser profiles/cookies and caches are deliberately excluded. The archive is checksummed and the restore step fails rather than silently continuing if a tape or checksum is missing or invalid.
+
+## Package persistence
+
+This is a reproducible package restore, not a full disk image:
+- Base OS/desktop packages are installed by setup-workstation.sh on every boot.
+- Additional apt packages installed during a session are recorded from apt's manually-installed package list and reinstalled on the next boot.
+- Python packages in /home/alex/.venvs/matrixflow are saved with pip freeze and reinstalled into that virtual environment.
+- Python packages installed into alex's user site are separately recorded and restored.
+- Packages installed by other managers (for example, custom source builds, downloaded standalone binaries, Conda environments, npm globals, or manually edited system files) are not automatically guaranteed. Add those to workspace install scripts or a future package-manifest adapter.
+
+For reliable project environments, use the persistent workspace and the standard virtual environment:
+`python3 -m venv ~/.venvs/matrixflow`
+`~/.venvs/matrixflow/bin/pip install <package>`
 
 ## Lifecycle
 
 1. Start a fresh Ubuntu 24.04 runner.
-2. Install the desktop, Chrome, development tools and OpenCode.
-3. Find the latest successful run of this workflow.
-4. Download its newest unexpired matrixflow-workstation-tape artifact.
-5. Verify and restore the archive and extra apt packages.
-6. Start the desktop and temporary HTTPS tunnel.
-7. On shutdown, create a new tape and upload it as a 30-day artifact.
+2. Install the base desktop, Chrome, development tools and OpenCode.
+3. Find the latest successful run of this workflow and download its newest unexpired tape artifact.
+4. Verify and restore the archive, user folders and supported package manifests.
+5. Start XFCE, VNC and the temporary HTTPS tunnel.
+6. On shutdown, create a new tape and upload it as a 30-day artifact.
 
-The first run has no tape and starts clean.
+The first run starts clean. Subsequent runs restore the most recent successful tape. The workflow must complete the save/upload stage before a new run can restore that snapshot.
 
 ## Using the workstation
 
-- Open **Applications → Internet → Google Chrome** to launch the installed browser.
-- A new terminal opens in the shared workspace at ~/workspace.
-- The workspace is shared between the desktop runner account and alex, so files created by either account can be backed up.
-- Run opencode in the terminal. To use the alex account and its home configuration, enter it with sudo -iu alex.
-- OpenCode provider sign-in is deliberately not included in the tape. Reconnect with /connect after a fresh runner starts; API keys and credentials must not be backed up into the archive.
+- Use `~/workspace` for projects and source code.
+- Desktop files and common user folders are also included in the tape.
+- Open Applications → Internet → Google Chrome.
+- Run `opencode` in a terminal. The CLI is installed system-wide.
+- OpenCode provider sign-in is deliberately excluded. Reconnect with `/connect`; credentials must not be backed up.
 
-## Persistence limitation
+## Persistence limits
 
-GitHub Actions artifacts survive across runs for their retention period, but are not permanent disks. This prototype retains the tape for 30 days. A future Google Drive adapter can provide a longer-lived tape library using OAuth credentials stored only in GitHub Actions Secrets.
+GitHub Actions artifacts are temporary storage, not a permanent disk. The tape is retained for 30 days. A future external storage adapter can provide longer-lived backups. This is not a whole Linux disk image: the runner kernel, base image and hardware are recreated each run.
 
-This is a portable application/workspace backup, not a whole Linux disk image. A new runner still receives a new kernel, base image and hardware.
+## Security
 
-## OpenCode and browser
-
-OpenCode CLI is installed with the official Linux installer for the runner desktop account and alex. Google Chrome Stable is installed as a real desktop browser to avoid relying on snap wrappers. GPU browser acceleration is not assumed.
-
-Official installation guide: https://opencode.ai/docs/
-
-## GPU interrogation
-
-gpu-diagnostics.sh records PCI display/accelerator devices, kernel drivers, NVIDIA device nodes, nvidia-smi, CUDA compiler/runtime presence, OpenGL renderer, PyTorch CUDA availability and CuPy device count when those libraries exist.
-
-CPU fallback is not GPU success. Standard GitHub-hosted Ubuntu runners do not guarantee a physical GPU. Actual CUDA testing requires a GPU-enabled runner or another GPU host.
+The browser URL is an unauthenticated bearer secret: anyone who obtains it can control the desktop. Keep it private and shut down when finished. Never include API keys, provider credentials, SSH keys or browser sessions in the tape.
 
 ## Files
 
@@ -64,15 +67,4 @@ CPU fallback is not GPU success. Standard GitHub-hosted Ubuntu runners do not gu
 - Save: tape-save.sh
 - Diagnostics: gpu-diagnostics.sh
 - Original fallback: .github/workflows/matrixflow-single-linux-desktop.yml
-
-## MatrixFlow accelerator direction
-
-See [MATRIXFLOW_ACCELERATOR_PATH.md](MATRIXFLOW_ACCELERATOR_PATH.md) for a staged design of a CPU-first MatrixFlow tile engine with an optional CUDA backend and a future FPGA/RTL path. This is a software/hardware architecture proposal, not a claim that a physical GPU has been created.
-
-## Permission and startup checks
-
-The workflow checks shell syntax, confirms OpenCode runs as both users, verifies alex can use sudo without prompting, and tests that both runner and alex can write to the shared workspace after tape restoration. A Chrome desktop shortcut is created explicitly.
-
-## Security
-
-The browser URL is a bearer credential: anyone who obtains it can control the desktop. Keep it private and shut down when finished. Never include API keys, provider credentials, SSH keys or browser sessions in the tape.
+- Accelerator direction: MATRIXFLOW_ACCELERATOR_PATH.md
