@@ -130,3 +130,20 @@ Run 51958375469 extended the eight-peer full mesh to 32 message rounds per desti
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/51958375469
 
 The hub now passes both a one-shot all-to-all exchange and a sustained multi-frame exchange. This is a more meaningful communication test than simply opening sockets: it validates repeated routing, message framing, per-message integrity, acknowledgements, and persistent connections.
+
+
+## TCP reconnect and task recovery
+
+Run 51958554735 deliberately dropped worker 2's TCP connection after it had completed and acknowledged round 2. The worker then opened a new outbound TCP connection and supplied its last completed round. The coordinator verified that offset and resumed at round 3, without replaying or skipping completed work.
+
+- Workers: 4
+- Tasks completed: 64 of 64
+- FP4 nodes: 262,144
+- Connections: 5 (four initial sessions plus one reconnect)
+- Forced disconnects: 1
+- Successful resumptions: 1
+- Coordinator errors: 0
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51958554735
+
+This validates application-level reconnect and exact task resumption. It is not transparent TCP session migration: the worker reconnects and resumes from a verified application checkpoint.
