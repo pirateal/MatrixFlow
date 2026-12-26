@@ -387,3 +387,49 @@ This is a functional scheduler test, not a distributed speedup benchmark. The ca
 Run 51963483380 passed all 19 unit tests: 10 framed TCP/FP4 transport tests and 9 adaptive scheduler tests covering deterministic transforms, tile bounds, tile-size scaling, rate-proportional budgets, and exact work conservation.
 
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/51963483380
+
+## Native C TCP transport fast path
+
+Run 51964248601 passed the full distributed FP4 workflow with the framed transport switched to a compiled native C implementation. The original Python wire format is unchanged (MF4!, version 1, 50-byte header, payload length, peer ID, sequence, flags, and SHA-256 digest), so existing workers remain protocol-compatible.
+
+The native implementation is in:
+- `experiments/distributed_tcp_fabric/mf_tcp_native.c`
+- `experiments/distributed_tcp_fabric/mf_tcp_protocol.py`
+- `experiments/distributed_tcp_fabric/bench_mf_tcp_transport.py`
+- `experiments/distributed_tcp_fabric/test_mf_tcp_native.py`
+
+The C library now handles:
+- TCP frame send and receive using native socket syscalls, poll() timeout handling, and partial-read/write loops.
+- SHA-256 frame integrity checks using OpenSSL.
+- FP4 nibble packing and unpacking, including odd-length padding validation.
+- Native allocation and release of received payload buffers.
+
+The Python protocol module automatically loads libmf_tcp_native.so when it is present. If it is absent, the original Python implementation remains available as a fallback. The Actions coordinator and each remote worker compile the C shared library before running; the coordinator also runs the transport/scheduler test suite and a Python-versus-C microbenchmark.
+
+### Native transport verification
+
+Run 51964248601 completed successfully:
+- Coordinator: passed.
+- Remote workers 2, 3, and 4: passed.
+- Native library loaded: MF_NATIVE_TRANSPORT_ENABLED 1.
+- Unit tests: 21 passed.
+- Four logical peers connected; 32 coordinator FP4 tasks and 12 directed peer tasks passed.
+- Worker 4 deliberately disconnected while holding task 9000; the coordinator detected EOF and reassigned the task successfully.
+- Adaptive workload: 196,608 FP4 nodes completed, with zero queued work, zero in-flight leases, and zero coordinator errors.
+- Final marker: MF_FRAMED_TCP_ADAPTIVE_RECOVERY_PASS.
+
+### Local framing benchmark
+
+The benchmark used a local UNIX socketpair to isolate framing and socket-call overhead. Each result is a request/response round trip with a 256-byte payload. It ran 1,000 iterations for each implementation on the coordinator runner.
+
+| Metric | Python | Native C | Change |
+|---|---:|---:|---:|
+| Median round-trip | 0.041651 ms | 0.034410 ms | 17.4% lower |
+| 95th percentile | 0.045076 ms | 0.041821 ms | 7.2% lower |
+| Round trips / second | 23,173.5 | 27,271.8 | 17.7% higher |
+
+This is a local transport microbenchmark, not a measurement of inter-runner WAN latency. The successful distributed run confirms that the native path works over the existing outbound TCP sessions and temporary reverse relay, but a controlled Python-versus-C WAN comparison is still required to quantify latency savings across machines.
+
+The implementation is a user-space native C transport using the operating system's TCP socket interface. It is not a Linux kernel module and does not replace the operating system TCP/IP stack. Moving framing and FP4 packing out of Python reduces interpreter overhead without requiring a custom kernel driver.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51964248601
