@@ -69,6 +69,10 @@ CPU fallback is not GPU success. Standard GitHub-hosted Ubuntu runners do not gu
 
 See [MATRIXFLOW_ACCELERATOR_PATH.md](MATRIXFLOW_ACCELERATOR_PATH.md) for a staged design of a CPU-first MatrixFlow tile engine with an optional CUDA backend and a future FPGA/RTL path. This is a software/hardware architecture proposal, not a claim that a physical GPU has been created.
 
+## Permission and startup checks
+
+The workflow checks shell syntax, confirms OpenCode runs as both users, verifies alex can use sudo without prompting, and tests that both runner and alex can write to the shared workspace after tape restoration. A Chrome desktop shortcut is created explicitly.
+
 ## Security
 
 The browser URL is a bearer credential: anyone who obtains it can control the desktop. Keep it private and shut down when finished. Never include API keys, provider credentials, SSH keys or browser sessions in the tape.
