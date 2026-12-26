@@ -5,11 +5,6 @@ on:
   push:
     branches:
       - matrixflow-two-runner-fabric-v2
-    paths:
-      - .github/workflows/plain-tcp-fp4-baseline.yml
-      - experiments/distributed_tcp_fabric/plain_tcp_fp4_coordinator.py
-      - experiments/distributed_tcp_fabric/plain_tcp_fp4_worker.py
-      - experiments/distributed_tcp_fabric/test_plain_tcp_fp4.py
 
 permissions:
   actions: read
