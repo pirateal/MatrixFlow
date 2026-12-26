@@ -190,6 +190,7 @@ jobs:
             --url "$URL" --user-id bob --peer-id alice \
             --local-ip 10.240.0.2 --peer-ip 10.240.0.1 \
             --role echo --transport tcp --reorder-first-two-tcp-data \
+            --tcp-delay-ms 1 --tcp-jitter-ms 2 \
             --ready-file /tmp/mvtcp-bob-ready \
             2>&1 | tee /tmp/mvtcp-bob.log &
           PID=$!
@@ -212,6 +213,7 @@ jobs:
           cat /tmp/mvtcp-bob.log
           test "$STATUS" -eq 0
           grep -q "MVTCP_TCP_REORDER_PASS.*same_flow=true" /tmp/mvtcp-bob.log
+          grep -q "MVTCP_TCP_DELAY_PROFILE packets=" /tmp/mvtcp-bob.log
           grep -q "MVTCP_CROSS_RUNNER_TCP=PASS" /tmp/mvtcp-bob.log
 
   alice:
@@ -253,8 +255,9 @@ jobs:
           sudo env MFC_TOKEN="$token" python -u mvtcp_tun_worker.py \
             --url "$MVTCP_URL" --user-id alice --peer-id bob \
             --local-ip 10.240.0.1 --peer-ip 10.240.0.2 --role client --transport tcp \
-            --reorder-first-two-tcp-data | tee /tmp/mvtcp-alice.log
+            --reorder-first-two-tcp-data --tcp-delay-ms 1 --tcp-jitter-ms 2 | tee /tmp/mvtcp-alice.log
           grep -q "MVTCP_TCP_REORDER_PASS.*same_flow=true" /tmp/mvtcp-alice.log
+          grep -q "MVTCP_TCP_DELAY_PROFILE packets=" /tmp/mvtcp-alice.log
           grep -q "MVTCP_CROSS_RUNNER_TCP=PASS" /tmp/mvtcp-alice.log
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
             -f body="MVTCP_${GITHUB_RUN_ID}_DONE" >/dev/null
