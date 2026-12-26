@@ -111,6 +111,7 @@ def main():
     parser.add_argument("--local-ip", required=True)
     parser.add_argument("--peer-ip", required=True)
     parser.add_argument("--role", choices=("echo", "client"), required=True)
+    parser.add_argument("--transport", choices=("udp", "tcp"), default="udp")
     parser.add_argument("--ready-file")
     args = parser.parse_args()
     token = os.environ.get("MFC_TOKEN", "")
@@ -139,15 +140,28 @@ def main():
         endpoint.start()
 
         if args.role == "echo":
-            echo_code = (
-                "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
-                f"s.bind(('{args.local_ip}',{PORT_B})); "
-                "print('MVTCP_ECHO_READY',flush=True); "
-                "d,a=s.recvfrom(2048); "
-                "assert d==b'matrixflow-cross-runner-ping',(d,a); "
-                f"s.sendto(b'matrixflow-cross-runner-pong',('{args.peer_ip}',{PORT_A})); "
-                "print('MVTCP_ECHO_PASS',flush=True)"
-            )
+            if args.transport == "tcp":
+                echo_code = (
+                    "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_STREAM); "
+                    "s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); "
+                    f"s.bind(('{args.local_ip}',{PORT_B})); s.listen(1); "
+                    "print('MVTCP_TCP_ECHO_READY',flush=True); "
+                    "c,a=s.accept(); c.settimeout(30); "
+                    "d=c.recv(4096); "
+                    "assert d==b'matrixflow-cross-runner-tcp-ping',(d,a); "
+                    "c.sendall(b'matrixflow-cross-runner-tcp-pong'); "
+                    "c.close(); s.close(); print('MVTCP_TCP_ECHO_PASS',flush=True)"
+                )
+            else:
+                echo_code = (
+                    "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
+                    f"s.bind(('{args.local_ip}',{PORT_B})); "
+                    "print('MVTCP_ECHO_READY',flush=True); "
+                    "d,a=s.recvfrom(2048); "
+                    "assert d==b'matrixflow-cross-runner-ping',(d,a); "
+                    f"s.sendto(b'matrixflow-cross-runner-pong',('{args.peer_ip}',{PORT_A})); "
+                    "print('MVTCP_ECHO_PASS',flush=True)"
+                )
             echo = subprocess.Popen(
                 ["ip", "netns", "exec", namespace, "python3", "-u", "-c", echo_code],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -156,37 +170,55 @@ def main():
             ready = False
             while time.monotonic() < ready_deadline:
                 line = echo.stdout.readline()
-                if "MVTCP_ECHO_READY" in line:
+                expected = "MVTCP_TCP_ECHO_READY" if args.transport == "tcp" else "MVTCP_ECHO_READY"
+                if expected in line:
                     ready = True
                     break
                 if echo.poll() is not None:
                     break
             if not ready:
-                raise RuntimeError("UDP echo server failed to become ready")
+                raise RuntimeError(args.transport.upper() + " echo server failed to become ready")
             if args.ready_file:
                 open(args.ready_file, "w", encoding="utf-8").write("ready")
             out, err = echo.communicate(timeout=90)
-            if echo.returncode != 0 or "MVTCP_ECHO_PASS" not in out:
-                raise RuntimeError("UDP echo server failed: " + err + out)
+            passed = "MVTCP_TCP_ECHO_PASS" if args.transport == "tcp" else "MVTCP_ECHO_PASS"
+            if echo.returncode != 0 or passed not in out:
+                raise RuntimeError(args.transport.upper() + " echo server failed: " + err + out)
             deadline = time.monotonic() + 10
             while endpoint.acks < 1 and time.monotonic() < deadline:
                 time.sleep(0.05)
             if endpoint.acks < 1:
                 raise RuntimeError("echo endpoint did not acknowledge request")
         else:
-            client_code = (
-                "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
-                "s.settimeout(45); "
-                f"s.bind(('{args.local_ip}',{PORT_A})); "
-                f"s.sendto(b'matrixflow-cross-runner-ping',('{args.peer_ip}',{PORT_B})); "
-                "d,a=s.recvfrom(2048); "
-                "assert d==b'matrixflow-cross-runner-pong',(d,a); "
-                "print('MVTCP_CLIENT_PASS',flush=True)"
-            )
-            result = ns("python3", "-u", "-c", client_code,
-                        capture_output=True, text=True, timeout=55)
-            if result.returncode != 0 or "MVTCP_CLIENT_PASS" not in result.stdout:
-                raise RuntimeError("UDP client failed: " + result.stderr + result.stdout)
+            if args.transport == "tcp":
+                client_code = (
+                    "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_STREAM); "
+                    "s.settimeout(45); "
+                    f"s.bind(('{args.local_ip}',{PORT_A})); "
+                    f"s.connect(('{args.peer_ip}',{PORT_B})); "
+                    "s.sendall(b'matrixflow-cross-runner-tcp-ping'); "
+                    "d=s.recv(4096); "
+                    "assert d==b'matrixflow-cross-runner-tcp-pong',(d,); "
+                    "s.close(); print('MVTCP_TCP_CLIENT_PASS',flush=True)"
+                )
+                result = ns("python3", "-u", "-c", client_code,
+                            capture_output=True, text=True, timeout=55)
+                if result.returncode != 0 or "MVTCP_TCP_CLIENT_PASS" not in result.stdout:
+                    raise RuntimeError("TCP client failed: " + result.stderr + result.stdout)
+            else:
+                client_code = (
+                    "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
+                    "s.settimeout(45); "
+                    f"s.bind(('{args.local_ip}',{PORT_A})); "
+                    f"s.sendto(b'matrixflow-cross-runner-ping',('{args.peer_ip}',{PORT_B})); "
+                    "d,a=s.recvfrom(2048); "
+                    "assert d==b'matrixflow-cross-runner-pong',(d,a); "
+                    "print('MVTCP_CLIENT_PASS',flush=True)"
+                )
+                result = ns("python3", "-u", "-c", client_code,
+                            capture_output=True, text=True, timeout=55)
+                if result.returncode != 0 or "MVTCP_CLIENT_PASS" not in result.stdout:
+                    raise RuntimeError("UDP client failed: " + result.stderr + result.stdout)
             deadline = time.monotonic() + 10
             while endpoint.acks < 1 and time.monotonic() < deadline:
                 time.sleep(0.05)
