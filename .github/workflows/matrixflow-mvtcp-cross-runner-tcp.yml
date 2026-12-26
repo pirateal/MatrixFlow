@@ -166,6 +166,21 @@ jobs:
           test -n "$token" && test "$token" != null
           echo "::add-mask::$token"
           URL="${{ steps.discover.outputs.url }}"
+          RELAY_READY=0
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent --show-error --max-time 5 "$URL/health" -o /tmp/mvtcp-relay-health.json 2>/tmp/mvtcp-relay-health.err; then
+              if jq -e '.ok == true' /tmp/mvtcp-relay-health.json >/dev/null; then
+                RELAY_READY=1
+                break
+              fi
+            fi
+            sleep 1
+          done
+          if [ "$RELAY_READY" -ne 1 ]; then
+            echo "Public relay health check did not pass before agent startup" >&2
+            cat /tmp/mvtcp-relay-health.err 2>/dev/null || true
+            exit 1
+          fi
           cd experiments/network_controller
           sudo env MFC_TOKEN="$token" python -u mvtcp_tun_worker.py \
             --url "$URL" --user-id bob --peer-id alice \
