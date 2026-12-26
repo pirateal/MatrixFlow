@@ -256,3 +256,25 @@ The stress payload was increased to 1 MiB per TCP connection, with the worker re
 This confirms the batched HTTPS relay can complete a substantially longer concurrent workload without truncating streams. The Alice and Bob elapsed times are measured at different application boundaries and should not be interpreted as a direct one-way latency measurement. Rates remain prototype hosted-runner results.
 
 Next experiment: retain the 1 MiB-per-flow workload and add small deterministic receive-edge delay/jitter at both TUN endpoints. The aim is to verify stream integrity under a controlled latency perturbation, not to claim a realistic WAN emulator.
+
+
+## 16. Controlled TCP delay/jitter injection — 256 KiB PASS; 1 MiB attempt timed out
+
+A test-only receive-edge impairment was added to the Linux TUN worker:
+- --tcp-delay-ms adds a fixed delay to each inbound TCP data segment.
+- --tcp-jitter-ms adds deterministic sequence-number-derived variation from 0 through the configured maximum.
+- The TCP cross-runner workflow enables 1 ms base delay plus 0–2 ms deterministic jitter at both endpoints.
+- The worker emits MVTCP_TCP_DELAY_PROFILE with the number of delayed packets and cumulative injected delay. The workflow requires this marker at both ends.
+
+The first 1 MiB-per-flow attempt [#51899337994](https://github.com/pirateal/MatrixFlow/actions/runs/51899337994) did **not** pass: Alice's client timed out after 240 seconds while receiving the echoed streams, and Bob's server subsequently reached its 300-second subprocess timeout. The logs show 3,431 delayed data packets / 5,707 ms cumulative injected delay at Alice and 6,732 packets / 14,184 ms at Bob. This is a real failed stress result and must not be represented as successful 1 MiB delay tolerance.
+
+The workload was reduced to 256 KiB per connection (2 MiB each direction across eight flows). [Run #51899986441](https://github.com/pirateal/MatrixFlow/actions/runs/51899986441) passed:
+- Eight simultaneous TCP connections; 256 KiB per flow in each direction.
+- 2 MiB Alice → Bob and 2 MiB Bob → Alice; all eight hashes matched.
+- Same-flow out-of-order delivery passed at Alice and Bob.
+- Alice: 130.288 seconds, 0.015 MiB/s; delay profile 1,712 packets / 3,428 ms.
+- Bob: 106.766 seconds, 0.019 MiB/s; delay profile 1,693 packets / 2,842 ms.
+- Bob drained 2,127,104 TCP payload bytes and all eight FIN packets.
+- Alice, Bob, gateway and cleanup all passed.
+
+**Interpretation caveat:** the current injector sleeps synchronously inside the relay receive thread. It therefore creates head-of-line blocking in addition to adding per-segment delay. The throughput reduction is not a clean model of independent WAN latency/jitter. The test proves that this particular bounded receive-side delay pattern still allows 256 KiB × 8 TCP streams to complete; it does not yet prove general network jitter tolerance. A follow-up should move delayed packet release to a scheduled queue so the HTTPS poller can continue receiving while individual packets wait for their due time. Preserve the failed 1 MiB run as a known boundary.
