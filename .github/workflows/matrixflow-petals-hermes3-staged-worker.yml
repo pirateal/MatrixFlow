@@ -1,0 +1,180 @@
+name: MatrixFlow Staged Hermes 3 8B CPU Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      controller_run_id:
+        description: Parent coordinator workflow run ID
+        required: true
+        type: string
+      issue_number:
+        description: Parent run mailbox issue number
+        required: true
+        type: string
+      dht_prefix:
+        description: Private Petals DHT namespace
+        required: true
+        type: string
+      worker_id:
+        description: Worker index 0-3
+        required: true
+        type: string
+      block_range:
+        description: Exclusive block range (0:8, 8:16, 16:24, 24:32)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: matrixflow-hermes3-stage-${{ inputs.controller_run_id }}-${{ inputs.worker_id }}
+  cancel-in-progress: false
+
+env:
+  MODEL_NAME: NousResearch/Hermes-3-Llama-3.1-8B
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+  MF_WORKER_MAX_LENGTH: "256"
+  MF_WORKER_MAX_BATCH_TOKENS: "256"
+  MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY,/ip4/169.58.130.16/tcp/4001/p2p/12D3KooWGZjwcCwixACHtQJGs6bWbNJvy2TMKRu1p1xGk3yCgY9q"
+
+jobs:
+  serve:
+    name: Staged Hermes 3 8B worker ${{ inputs.worker_id }} (${{ inputs.block_range }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 160
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CONTROLLER_RUN_ID: ${{ inputs.controller_run_id }}
+      ISSUE_NUMBER: ${{ inputs.issue_number }}
+      DHT_PREFIX: ${{ inputs.dht_prefix }}
+      WORKER_ID: ${{ inputs.worker_id }}
+      BLOCK_RANGE: ${{ inputs.block_range }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install pinned Petals CPU runtime
+        timeout-minutes: 18
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools==79.0.1" wheel grpcio-tools
+          python -c "import pkg_resources; print('PKG_RESOURCES=AVAILABLE')"
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo "numpy==1.26.4" > /tmp/matrixflow-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt \
+            "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python -u - <<'PY'
+          import numpy, torch, petals, transformers, hivemind
+          torch.set_num_threads(1)
+          assert torch.tensor([1.0, 2.0]).numpy().tolist() == [1.0, 2.0]
+          print("PETALS_VERSION=" + str(petals.__version__))
+          print("TRANSFORMERS_VERSION=" + str(transformers.__version__))
+          print("HIVEMIND_VERSION=" + str(getattr(hivemind, "__version__", "installed")))
+          print("NUMPY_VERSION=" + numpy.__version__)
+          print("TORCH_NUMPY_BRIDGE=PASS")
+          PY
+
+      - name: Validate assigned shard and report CPU capacity
+        run: |
+          set -euo pipefail
+          case "$WORKER_ID:$BLOCK_RANGE" in
+            0:0:8|1:8:16|2:16:24|3:24:32) ;;
+            *) echo "INVALID_WORKER_BLOCK_ASSIGNMENT=$WORKER_ID:$BLOCK_RANGE"; exit 2 ;;
+          esac
+          echo "WORKER_ID=$WORKER_ID"
+          echo "CONTROLLER_RUN_ID=$CONTROLLER_RUN_ID"
+          echo "MODEL=$MODEL_NAME"
+          echo "DHT_PREFIX=$DHT_PREFIX"
+          echo "BLOCK_RANGE=$BLOCK_RANGE"
+          echo "CPU_THREADS=$(nproc)"
+          lscpu | grep -E 'Model name|CPU\(s\)|Thread|Socket' || true
+          free -h
+          df -h .
+
+      - name: Start server, announce readiness, and hold until coordinator cancels this run
+        timeout-minutes: 150
+        run: |
+          set -euo pipefail
+          log_file="petals-hermes3-staged-worker-$WORKER_ID.log"
+          timeout --signal=INT --kill-after=20 145m \
+            python -u experiments/petals-eight-worker/run_server_hermes_stream_probe.py "$MODEL_NAME" \
+              --initial_peers "$BOOTSTRAP_PEER" \
+              --dht_prefix "$DHT_PREFIX" \
+              --public_name "matrixflow-hermes3-stage-$CONTROLLER_RUN_ID-worker-$WORKER_ID" \
+              --daemon_startup_timeout 240 \
+              --throughput 1.0 \
+              --device cpu \
+              --torch_dtype float32 \
+              --block_indices "$BLOCK_RANGE" \
+              --num_handlers 1 \
+              --sender_threads 1 \
+              --max_batch_size "$MF_WORKER_MAX_BATCH_TOKENS" \
+              --inference_max_length "$MF_WORKER_MAX_LENGTH" \
+              --max_disk_space 8GB \
+              --update_period 30 \
+              --expiration 180 \
+              --balance_quality 0 2>&1 | tee "$log_file" &
+          server_pid=$!
+          ready=0
+          for attempt in $(seq 1 240); do
+            if grep -Eqi 'Announced that blocks range|Loaded .* block' "$log_file" 2>/dev/null; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              set +e
+              wait "$server_pid"
+              server_status=$?
+              set -e
+              echo "SERVER_EXITED_BEFORE_READY status=$server_status"
+              tail -n 160 "$log_file" || true
+              exit 1
+            fi
+            sleep 5
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "WORKER_READY_TIMEOUT=FAIL worker=$WORKER_ID block_range=$BLOCK_RANGE"
+            tail -n 200 "$log_file" || true
+            kill -TERM "$server_pid" 2>/dev/null || true
+            wait "$server_pid" || true
+            exit 1
+          fi
+
+          echo "STAGED_WORKER_READY=PASS worker=$WORKER_ID blocks=$BLOCK_RANGE"
+          host=$(hostname)
+          cpu=$(grep -m1 '^model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//')
+          boot_id=$(cat /proc/sys/kernel/random/boot_id)
+          body="MFSTAGED_READY_${CONTROLLER_RUN_ID}_worker_${WORKER_ID} child_run=${GITHUB_RUN_ID} blocks=${BLOCK_RANGE} host=${host} cpu=${cpu} boot=${boot_id}"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$body" >/dev/null
+          echo "COORDINATOR_READY_MARKER=PASS"
+          echo "SERVER_HOLD=START; controller cleanup will cancel this worker run"
+          set +e
+          wait "$server_pid"
+          server_status=$?
+          set -e
+          echo "SERVER_EXIT=$server_status"
+          if [ "$server_status" -eq 0 ]; then
+            echo "SERVER_STOPPED_CLEANLY=PASS"
+          fi
+
+      - name: Upload staged worker log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-hermes3-staged-worker-${{ inputs.worker_id }}-run-${{ github.run_id }}
+          path: petals-hermes3-staged-worker-${{ inputs.worker_id }}.log
+          if-no-files-found: ignore
+          retention-days: 14
