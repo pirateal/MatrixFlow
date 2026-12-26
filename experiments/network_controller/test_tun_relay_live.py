@@ -30,8 +30,16 @@ CONTENT_TYPE = "application/vnd.matrixflow.mvt1"
 
 
 def ip_fields(raw: bytes):
-    if len(raw) < 20 or raw[0] >> 4 != 4:
-        raise RuntimeError(f"expected IPv4 packet, got {raw[:12].hex()}")
+    if not raw:
+        raise RuntimeError("empty packet read from TUN")
+    version = raw[0] >> 4
+    # Linux may emit IPv6 neighbour-discovery/control packets when the
+    # interface is brought up. This integration gate deliberately tests IPv4
+    # UDP, so ignore IPv6 rather than treating it as a tunnel failure.
+    if version == 6:
+        return None
+    if len(raw) < 20 or version != 4:
+        raise RuntimeError(f"expected IPv4 or IPv6 packet, got {raw[:12].hex()}")
     ihl = (raw[0] & 0x0F) * 4
     if ihl < 20 or len(raw) < ihl:
         raise RuntimeError("invalid IPv4 header length")
@@ -41,7 +49,6 @@ def ip_fields(raw: bytes):
         raw[9],
         raw[8],
     )
-
 
 class TunRelayNode:
     def __init__(self, node_id, token, peer_id, peer_ip, local_ip, tun, agent_send, agent_recv):
@@ -70,7 +77,14 @@ class TunRelayNode:
                 if not ready:
                     continue
                 raw = self.tun.read_packet(65535)
-                src, dst, proto, ttl = ip_fields(raw)
+                fields = ip_fields(raw)
+                if fields is None:
+                    continue
+                src, dst, proto, ttl = fields
+                # This test is a point-to-point IPv4 UDP gate; ignore any
+                # unrelated IPv4 control packet that is not for our peer.
+                if src != self.local_ip or dst != self.peer_ip:
+                    continue
                 packet = Packet(src, dst, proto, ttl, int(uuid.uuid4().hex[:16], 16), raw)
                 frame = encode_packet(packet, max_packet_bytes=65535)
                 self.agent_send.send(
@@ -179,7 +193,7 @@ def main():
             raise RuntimeError(f"expected at least 2 acknowledged relay packets, got {state.total_acknowledged}")
         print("MVTCP_LIVE_TUN_RELAY=PASS")
         print(f"interfaces={tun_a.name},{tun_b.name} mtu=1300")
-        print("udp_a_to_b=PASS payload_bytes=25")
+        print("udp_a_to_b=PASS payload_bytes=24")
         print("udp_b_to_a=PASS payload_bytes=25")
         print(f"relay_acknowledged={state.total_acknowledged}")
     finally:
