@@ -27,7 +27,14 @@ tar -tzf "$TAPE" >/dev/null
 mkdir -p /home/alex
 tar -xzf "$TAPE" -C /
 chown -R alex:alex /home/alex
+if [ -d /home/alex/workspace ]; then
+  chown -R alex:matrixflow /home/alex/workspace
+  chmod -R g+rwX /home/alex/workspace
+  chmod 2775 /home/alex/workspace
+fi
 if [ -s "$WORK/unpacked/python-requirements.txt" ]; then
+  mkdir -p /home/alex/.venvs
+  chown alex:alex /home/alex/.venvs
   sudo -u alex -H python3 -m venv /home/alex/.venvs/matrixflow
   sudo -u alex -H /home/alex/.venvs/matrixflow/bin/pip install -r "$WORK/unpacked/python-requirements.txt"
 fi
