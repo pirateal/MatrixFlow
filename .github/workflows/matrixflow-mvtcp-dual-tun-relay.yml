@@ -1,0 +1,39 @@
+name: MatrixFlow MVTCP Live Dual-TUN Relay Test
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-mvtcp-dual-tun-relay.yml"
+      - "experiments/network_controller/agent.py"
+      - "experiments/network_controller/controller.py"
+      - "experiments/network_controller/ip_packet.py"
+      - "experiments/network_controller/protocol.py"
+      - "experiments/network_controller/tun_adapter.py"
+      - "experiments/network_controller/test_tun_relay_live.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mvtcp-dual-tun-relay-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live-dual-tun-relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Linux TUN support
+        run: |
+          set -euo pipefail
+          test -c /dev/net/tun
+          ip -Version
+          echo "MVTCP_DUAL_TUN_DEVICE=AVAILABLE"
+      - name: Exercise real UDP sockets across two TUNs and MFC1 relay
+        run: |
+          set -euo pipefail
+          sudo -n python3 experiments/network_controller/test_tun_relay_live.py
