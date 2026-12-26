@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MatrixFlow Browser Lite</title>
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; }
+    body { max-width: 760px; margin: 3rem auto; padding: 0 1rem; background:#101820; color:#e8f0f5; }
+    main { border:1px solid #344552; border-radius:14px; padding:1.4rem; background:#17232d; }
+    .metric { display:flex; justify-content:space-between; gap:1rem; padding:.7rem 0; border-bottom:1px solid #344552; }
+    output { font-variant-numeric:tabular-nums; color:#9ee6bd; }
+    button { margin-top:1rem; padding:.7rem 1rem; border:0; border-radius:8px; background:#9ee6bd; color:#102018; font-weight:700; cursor:pointer; }
+    small { color:#b4c2cc; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>MatrixFlow Browser Lite</h1>
+    <p>A deliberately small browser-side interface. Your computer renders this page; the Linux service only answers lightweight requests.</p>
+    <div class="metric"><span>Service status</span><output id="status">Checking…</output></div>
+    <div class="metric"><span>HTTP round-trip</span><output id="latency">—</output></div>
+    <div class="metric"><span>Browser frame interval</span><output id="frame">Measuring…</output></div>
+    <button id="test">Run 20 ping test</button>
+    <p><small id="detail">No desktop environment, remote Chromium, audio/video packages, or backup process is required.</small></p>
+  </main>
+<script>
+const statusEl = document.querySelector("#status");
+const latencyEl = document.querySelector("#latency");
+const frameEl = document.querySelector("#frame");
+const detailEl = document.querySelector("#detail");
+
+async function ping() {
+  const start = performance.now();
+  const response = await fetch("/api/ping", {cache:"no-store"});
+  if (!response.ok) throw new Error("HTTP " + response.status);
+  await response.json();
+  return performance.now() - start;
+}
+async function health() {
+  try {
+    const response = await fetch("/health", {cache:"no-store"});
+    const data = await response.json();
+    statusEl.textContent = data.status === "ok" ? "Online" : "Unexpected response";
+  } catch (error) {
+    statusEl.textContent = "Offline";
+    detailEl.textContent = error.message;
+  }
+}
+let lastFrame = performance.now();
+requestAnimationFrame(function frame(now) {
+  frameEl.textContent = (now - lastFrame).toFixed(1) + " ms";
+  lastFrame = now;
+  requestAnimationFrame(frame);
+});
+document.querySelector("#test").addEventListener("click", async () => {
+  const samples = [];
+  try {
+    for (let i = 0; i < 20; i++) samples.push(await ping());
+    samples.sort((a,b) => a-b);
+    const median = samples[Math.floor(samples.length / 2)];
+    const min = samples[0];
+    const max = samples[samples.length - 1];
+    latencyEl.textContent = median.toFixed(1) + " ms median";
+    detailEl.textContent = "20 requests · min " + min.toFixed(1) + " ms · max " + max.toFixed(1) + " ms";
+  } catch (error) {
+    detailEl.textContent = "Test failed: " + error.message;
+  }
+});
+health();
+ping().then(ms => latencyEl.textContent = ms.toFixed(1) + " ms").catch(() => {});
+</script>
+</body>
+</html>
