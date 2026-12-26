@@ -304,3 +304,22 @@ The first delay injector used time.sleep() in the relay receive thread. That cor
 This is a much cleaner result than the previous synchronous-delay run (#51899986441), which measured only 0.015/0.019 MiB/s and blocked the receive loop. The scheduled queue improved the measured rates to 0.051/0.056 MiB/s under the same 256 KiB workload and configured delay. Treat this as a successful implementation comparison, but still only a hosted-runner test sample—not a calibrated WAN emulator or production benchmark.
 
 The earlier 1 MiB synchronous-delay attempt (#51899337994) remains a failed run. The next test should repeat the 1 MiB-per-flow workload using the non-blocking scheduler. Only claim delay tolerance if all eight streams, hashes, reorder markers, scheduled/delivered counters, response drain and workflow cleanup pass.
+
+
+## 18. Eight-flow 1 MiB streams with scheduled delay/jitter — PASS
+
+The 1 MiB-per-flow test was repeated after replacing the blocking sleep with the bounded scheduled-delivery queue.
+
+[Cross-runner TCP run #51900822529](https://github.com/pirateal/MatrixFlow/actions/runs/51900822529) passed with 1 ms base delay plus 0–2 ms deterministic jitter at both endpoints:
+- Eight concurrent connections; 1 MiB per flow each direction.
+- 8 MiB Alice → Bob and 8 MiB Bob → Alice; 16 MiB total application data.
+- All eight per-flow SHA-256 checks passed.
+- Same-flow reordering passed at both endpoints.
+- Alice: 163.582 seconds, 0.049 MiB/s; 6,757 delayed packets scheduled and all 6,757 delivered; 12,348 ms cumulative configured delay.
+- Bob: 140.129 seconds, 0.057 MiB/s; 6,753 delayed packets scheduled and all 6,753 delivered; 12,618 ms cumulative configured delay.
+- Bob drained 8,424,800 TCP payload bytes and all eight FIN packets.
+- Alice, Bob, gateway and cleanup passed.
+
+This is the key confirmation that the scheduled queue fixed the previous 1 MiB delay-test timeout. The earlier synchronous-delay attempt (#51899337994) remains a failed test and is not overwritten by this success; it documents why the non-blocking scheduler was needed.
+
+The scheduler test is still deterministic receive-edge delay, not a complete WAN emulator. It adds per-packet release timing but does not yet model bandwidth caps, independent link queues, random loss distributions, or correlated congestion.
