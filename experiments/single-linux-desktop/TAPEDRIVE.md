@@ -53,7 +53,7 @@ The first run starts clean. Subsequent runs restore the most recent successful t
 
 ## Persistence limits
 
-GitHub Actions artifacts are temporary storage, not a permanent disk. The tape is retained for 30 days. Apt package names are replayed from the saved manifest, but exact apt package versions and general system-wide OS upgrades are not yet guaranteed. Python packages are restored from the MatrixFlow virtual-environment freeze; packages installed through other managers or directly into system Python are not guaranteed. A future external storage adapter can provide longer-lived backups. This is not a whole Linux disk image: the runner kernel, base image and hardware are recreated each run.
+GitHub Actions artifacts are temporary storage, not a permanent disk. The tape is retained for up to 90 days (subject to repository artifact-retention policy). Apt package names are replayed from the saved manifest, but exact apt package versions and general system-wide OS upgrades are not yet guaranteed. Python packages are restored from the MatrixFlow virtual-environment freeze; packages installed through other managers or directly into system Python are not guaranteed. A future external storage adapter can provide longer-lived backups. This is not a whole Linux disk image: the runner kernel, base image and hardware are recreated each run.
 
 ## Security
 
