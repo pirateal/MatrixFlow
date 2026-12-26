@@ -608,9 +608,23 @@ Five dedicated controller unit tests cover additive increase, multiplicative dec
 | Effective verified FP4 rate | 3.61 million nodes/s |
 | Combined two-way application payload rate | 3.616 MB/s |
 
-The run showed the intended feedback behavior: the window rose additively from 16 to 37 while result-return latency was stable; repeated latency spikes caused multiplicative reductions down to 8; when latency settled, the window began increasing again and finished at 14. Worker occupancy stayed low (maximum three slabs), so the decreases in this run were driven by RTT rather than memory pressure. The maximum in-flight count can remain temporarily above a newly reduced target because already-sent tasks cannot be recalled; the sender stops adding tasks until those outstanding tasks drain.
+The first run showed the intended feedback behaviour: the window rose additively from 16 to 37 while result-return latency was stable; repeated latency spikes caused multiplicative reductions down to 8; when latency settled, the window began increasing again and finished at 14. Worker occupancy stayed low (maximum three slabs), so the decreases in this run were driven by RTT rather than memory pressure. The maximum in-flight count can remain temporarily above a newly reduced target because already-sent tasks cannot be recalled; the sender stops adding tasks until those outstanding tasks drain.
 
-Both coordinator and worker reported their pass markers, and GitHub Actions reported success for both jobs. The result demonstrates adaptive operation and exact FP4 result verification on this temporary relay route; it does not establish a universal throughput guarantee, direct peer-to-peer TCP, zero-copy NIC transfer, RDMA, or access to remote physical memory.
+A repeat run (51970587707) completed the same 512 tasks and 16,777,216 FP4 nodes. It backed off from 17 to 11 after an early latency spike, then increased steadily as the relay stabilized, finishing at 71 credits. It observed a maximum 63 in-flight tasks and seven occupied worker slabs, with mean result RTT 123.884 ms, elapsed time 2.583582 s, 6.49 million verified FP4 nodes/s, and 6.497 MB/s combined two-way payload throughput. The two measured sessions are summarized below:
 
-Run: https://github.com/pirateal/MatrixFlow/actions/runs/51970363410  
-Protocol test run: https://github.com/pirateal/MatrixFlow/actions/runs/51970363497
+| Measurement | First run 51970363410 | Repeat run 51970587707 |
+|---|---:|---:|
+| Tasks / FP4 nodes | 512 / 16.78 million | 512 / 16.78 million |
+| Final target window | 14 | 71 |
+| Highest target reached | 37 | 71 |
+| Maximum in-flight tasks | 37 | 63 |
+| Maximum occupied worker slabs | 3 / 128 | 7 / 128 |
+| Mean task-result RTT | 158.021 ms | 123.884 ms |
+| Coordinator elapsed time | 4.642594 s | 2.583582 s |
+| Verified FP4 rate | 3.61 million nodes/s | 6.49 million nodes/s |
+| Bidirectional payload rate | 3.616 MB/s | 6.497 MB/s |
+| Controller adjustments | 58 | 62 |
+
+Both coordinator and worker reported their pass markers in both sessions, and both runs passed the 31-test suite. The repeat confirms the controller can move back into the previously measured 64–128 operating region on a steadier relay session, while the first run shows it can back off to a smaller window when result-return latency becomes unstable. The differing throughput is consistent with the variable temporary relay route; these two samples are not a universal throughput guarantee. They do not establish direct peer-to-peer TCP, zero-copy NIC transfer, RDMA, or access to remote physical memory.
+
+Runs: [adaptive session 1](https://github.com/pirateal/MatrixFlow/actions/runs/51970363410), [adaptive repeat](https://github.com/pirateal/MatrixFlow/actions/runs/51970587707), [protocol test 1](https://github.com/pirateal/MatrixFlow/actions/runs/51970363497), [protocol test 2](https://github.com/pirateal/MatrixFlow/actions/runs/51970587735)
