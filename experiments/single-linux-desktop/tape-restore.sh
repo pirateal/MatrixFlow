@@ -25,8 +25,12 @@ if [ ! -s "$TAPE" ] || [ ! -s "$SUM" ]; then echo "::warning::Tape/checksum miss
 (cd "$WORK/unpacked" && sha256sum -c "$(basename "$SUM")")
 tar -tzf "$TAPE" >/dev/null
 mkdir -p /home/alex
-tar -xzf "$TAPE" -C /home/alex
+tar -xzf "$TAPE" -C /
 chown -R alex:alex /home/alex
+if [ -s "$WORK/unpacked/python-requirements.txt" ]; then
+  sudo -u alex -H python3 -m venv /home/alex/.venvs/matrixflow
+  sudo -u alex -H /home/alex/.venvs/matrixflow/bin/pip install -r "$WORK/unpacked/python-requirements.txt"
+fi
 EXTRA="$WORK/unpacked/apt-extra-packages.txt"
 if [ -s "$EXTRA" ]; then
   mapfile -t pkgs < <(grep -E '^[a-z0-9][a-z0-9+.-]*$' "$EXTRA" | sort -u)
