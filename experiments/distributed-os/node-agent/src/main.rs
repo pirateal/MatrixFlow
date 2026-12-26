@@ -262,13 +262,13 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                         }
                     }
                     Message::Ack { accepted:true, message:format!("fetch queued for {total} shards"), task:None, shard:None, fetch:None, object_bytes:None, replica_shard:None }
-                } else { Message::Ack { accepted:false, message:"unknown object".into(), task:None, shard:None, fetch:None, object_bytes:None } }
+                } else { Message::Ack { accepted:false, message:"unknown object".into(), task:None, shard:None, fetch:None, object_bytes:None, replica_shard:None } }
             },
             Ok(Message::GetObject { object_id }) => {
                 let s=state.lock().unwrap();
                 match s.fetched.get(&object_id) {
                     Some(bytes)=>Message::Ack { accepted:true, message:"object reconstructed".into(), task:None, shard:None, fetch:None, object_bytes:Some(bytes.clone()), replica_shard:None },
-                    None=>Message::Ack { accepted:false, message:"object not yet reconstructed".into(), task:None, shard:None, fetch:None, object_bytes:None }
+                    None=>Message::Ack { accepted:false, message:"object not yet reconstructed".into(), task:None, shard:None, fetch:None, object_bytes:None, replica_shard:None }
                 }
             },
             Ok(Message::ShardFetched { node_id, shard }) => {
@@ -290,8 +290,8 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                             }
                         }
                     }
-                    Message::Ack { accepted:true, message:"fetched shard verified".into(), task:None, shard:None, fetch:None, object_bytes:None }
-                } else { Message::Ack { accepted:false, message:"fetched shard ownership or checksum validation failed".into(), task:None, shard:None, fetch:None, object_bytes:None } }
+                    Message::Ack { accepted:true, message:"fetched shard verified".into(), task:None, shard:None, fetch:None, object_bytes:None, replica_shard:None }
+                } else { Message::Ack { accepted:false, message:"fetched shard ownership or checksum validation failed".into(), task:None, shard:None, fetch:None, object_bytes:None, replica_shard:None } }
             },
             Ok(Message::ShardStored { node_id, shard, replica }) => {
                 let mut s = state.lock().unwrap();
