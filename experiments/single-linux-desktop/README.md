@@ -10,48 +10,41 @@ This experiment provisions one GitHub-hosted Ubuntu 24.04 runner as a browser-ac
 - Git, curl, wget, Python 3, build tools, htop, lshw, pciutils and common network diagnostics.
 - Access to the runner's assigned CPU, memory, temporary disk and outbound network.
 - HTTPS access through a temporary Cloudflare Quick Tunnel.
+- No login or password prompt.
+- A **Shut down runner** button in the desktop toolbar that requests termination of the GitHub Actions job.
 
 This is one machine, not Kubernetes and not a multi-runner cluster.
 
-## One-time setup
+## Launch
 
-1. Open Settings → Secrets and variables → Actions in this repository.
-2. Select New repository secret.
-3. Name it exactly REMOTE_DESKTOP_PASSWORD.
-4. Set a strong password of at least 14 characters. Keep it private; the workflow uses it for HTTP Basic Authentication.
-5. Open Actions → MatrixFlow Single Linux Desktop → Run workflow and choose branch matrixflow-single-linux-desktop-v1.
+1. Open [Actions → MatrixFlow Single Linux Desktop](../../actions/workflows/matrixflow-single-linux-desktop.yml).
+2. Click **Run workflow** and select the `main` branch.
+3. Wait for the job to reach Publish connection URL.
+4. Open the run summary and click the **Desktop address**, or download the `matrixflow-desktop-connection` artifact and open `desktop-url.txt`.
 
-The workflow refuses to start the desktop if the secret is missing or too short. It does not put the password in the connection artifact or job summary.
+No repository password secret is required.
 
-## Connect
+## Use and shutdown
 
-1. Wait for the job to reach Publish connection URL.
-2. Open the run's Artifacts section and download matrixflow-desktop-connection.
-3. Open desktop-url.txt and visit that HTTPS URL.
-4. At the browser authentication prompt, enter username matrixflow and the password you configured as REMOTE_DESKTOP_PASSWORD.
-5. The noVNC page opens. Click Connect if it does not connect automatically. The desktop supports mouse and keyboard input.
+- The browser opens a small toolbar and the Linux desktop. Click **Connect** in noVNC if it does not connect automatically.
+- Use the **Shut down runner** button in the toolbar and confirm. The workflow detects the request and ends the job, which stops the desktop and tunnel.
+- You can also cancel the workflow from its GitHub Actions run page if the browser is unavailable.
 
-The connection URL is temporary and valid only while the workflow runner and Cloudflare tunnel are alive. The artifact is retained for one day.
+## Important security and lifecycle notes
 
-## Network and hardware boundaries
-
+- There is deliberately **no login or password**. Anyone who obtains the temporary HTTPS address can access the desktop and its runner session. Keep the address private and do not post it publicly.
+- The connection URL is temporary and valid only while the workflow runner and Cloudflare tunnel are alive. The artifact is retained for one day.
 - The runner has outbound internet access subject to GitHub-hosted runner networking and service restrictions.
-- The desktop exposes the runner's own virtualized hardware, not the user's local PC hardware.
+- The desktop exposes the runner's virtualized hardware, not the user's local PC hardware.
 - No physical GPU is promised. The job reports the actual CPU, RAM, disk and network interfaces in its run summary.
-- VNC and websockify bind to loopback only. nginx is the only service exposed through the tunnel and enforces HTTP Basic Authentication, including on the websocket endpoint.
-- The password is stored as a GitHub Actions repository secret and is not written into the artifact.
+- VNC and websockify bind to loopback only. The temporary Cloudflare tunnel is the public entry point.
 - The GitHub-hosted VM is ephemeral. Files disappear when the job ends unless explicitly uploaded as workflow artifacts or committed to the repository.
-- GitHub-hosted job duration is finite; this workflow is configured for a maximum of 350 minutes. Cancelling the run immediately disconnects the desktop.
-
-## Stop
-
-Cancel the workflow run from the GitHub Actions run page. This stops the desktop and tunnel.
+- GitHub-hosted job duration is finite; this workflow is configured for a maximum of 350 minutes. It is not an always-on VPS.
 
 ## Troubleshooting
 
-- Workflow fails at the password check: create the repository secret REMOTE_DESKTOP_PASSWORD (14+ characters), then rerun.
 - Artifact not present: wait for the Publish connection URL step to complete.
 - Browser shows 502 or cannot connect: inspect the VNC gateway and Cloudflare tunnel step logs.
 - Desktop is black: inspect the Xvfb and XFCE startup logs in the job output; retry if XFCE failed to start.
+- Shutdown button does not work: cancel the workflow manually from the Actions run page.
 
-This is a remote desktop session on a temporary CI runner, not a supported always-on VPS or production remote-access host.
