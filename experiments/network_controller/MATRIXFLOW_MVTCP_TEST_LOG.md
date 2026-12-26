@@ -323,3 +323,18 @@ The 1 MiB-per-flow test was repeated after replacing the blocking sleep with the
 This is the key confirmation that the scheduled queue fixed the previous 1 MiB delay-test timeout. The earlier synchronous-delay attempt (#51899337994) remains a failed test and is not overwritten by this success; it documents why the non-blocking scheduler was needed.
 
 The scheduler test is still deterministic receive-edge delay, not a complete WAN emulator. It adds per-packet release timing but does not yet model bandwidth caps, independent link queues, random loss distributions, or correlated congestion.
+
+## 18. Point-to-point regression after restricted-egress worker changes — PASS
+
+Run [#51901812943](https://github.com/pirateal/MatrixFlow/actions/runs/51901812943) exercised the existing point-to-point TCP path using the worker revision that introduced the opt-in egress mode. The egress mode was not enabled; the normal --transport tcp path remained unchanged.
+
+- Eight concurrent TCP connections transferred 1 MiB per flow in each direction (8 MiB Alice → Bob and 8 MiB Bob → Alice).
+- All eight per-flow SHA-256 values matched.
+- Both endpoints emitted MVTCP_TCP_REORDER_PASS ... same_flow=true.
+- Alice and Bob each deliberately dropped one inbound TCP data segment and observed retransmission; both emitted MVTCP_TCP_LOSS_RECOVERY_PASS.
+- Bob completed the full response drain: 8,424,800 TCP payload bytes and eight FIN packets.
+- Alice and Bob both emitted MVTCP_CROSS_RUNNER_TCP=PASS.
+- Alice, Bob, and cleanup jobs all completed successfully.
+
+Measured rates for this sample were approximately 0.045 MiB/s at both endpoints. This is a regression/correctness run for the existing point-to-point transport, not a performance comparison against the earlier scheduled-delay test.
+
