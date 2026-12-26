@@ -39,10 +39,12 @@ jobs:
             experiments/network_controller/auth.py \
             experiments/network_controller/controller.py \
             experiments/network_controller/agent.py \
+            experiments/network_controller/ip_packet.py \
+            experiments/network_controller/test_ip_packet.py \
             experiments/network_controller/test_network_controller.py \
             experiments/network_controller/test_oidc_auth.py
       - name: Run local two-user binary relay tests
         run: |
           set -euo pipefail
           cd experiments/network_controller
-          python -m unittest -v test_network_controller.py test_oidc_auth.py
+          python -m unittest -v test_network_controller.py test_oidc_auth.py test_ip_packet.py
