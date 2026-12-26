@@ -78,9 +78,10 @@ fn receive(reader: &mut BufReader<TcpStream>) -> Result<Message, String> {
     if line.is_empty() { return Err("coordinator closed connection".into()); }
     serde_json::from_str(&line).map_err(|e| format!("invalid coordinator response: {e}"))
 }
-fn read_ack(reader: &mut BufReader<TcpStream>) -> Result<Option<TaskSpec>, String> {
+struct AckPayload { task: Option<TaskSpec>, shard: Option<memory::Shard> }
+fn read_ack(reader: &mut BufReader<TcpStream>) -> Result<AckPayload, String> {
     match receive(reader)? {
-        Message::Ack { accepted: true, message, task, shard: shard_to_send } => { println!("COORDINATOR_ACK {message}"); Ok(task) },
+        Message::Ack { accepted: true, message, task, shard } => { println!("COORDINATOR_ACK {message}"); Ok(AckPayload { task, shard }) },
         Message::Ack { accepted: false, message, .. } => Err(message),
         _ => Err("unexpected coordinator response".into()),
     }
@@ -164,7 +165,7 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                     let info = NodeInfo { node_id: node_id.clone(), hostname: hostname.clone(), os: os.clone(), arch: arch.clone(), logical_cpus, total_memory_mb, available_memory_mb: 0, agent_version, last_seen_unix: now(), online: true };
                     state.lock().unwrap().nodes.insert(node_id.clone(), info);
                     println!("NODE_REGISTERED id={node_id} host={hostname} os={os} arch={arch} cpus={logical_cpus} ram_mb={total_memory_mb} peer={peer}");
-                    Message::Ack { accepted: true, message: format!("registered {node_id}"), task: None }
+                    Message::Ack { accepted: true, message: format!("registered {node_id}"), task: None, shard: None }
                 }
             },
             Ok(Message::Heartbeat { node_id, available_memory_mb, unix_time: _ }) => {
@@ -181,7 +182,7 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                         s.leases.insert(t.task_id.clone(), Lease { task: t.clone(), node_id: node_id.clone(), deadline_unix: now() + 15 });
                     }
                     println!("NODE_HEARTBEAT id={node_id} available_ram_mb={available_memory_mb}");
-                    Message::Ack { accepted: true, message: "heartbeat accepted".into(), task }
+                    Message::Ack { accepted: true, message: "heartbeat accepted".into(), task, shard: shard_to_send }
                 } else { Message::Ack { accepted: false, message: "node must register before heartbeat".into(), task: None } }
             },
             Ok(Message::SubmitTask { task }) => {
@@ -245,6 +246,7 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
     println!("CLIENT_DISCONNECTED peer={peer}");
 }
 fn agent(addr: &str, node_id: &str) -> Result<(), String> {
+    let mut shard_cache = memory::ShardCache::new(64 * 1024 * 1024);
     loop {
         match TcpStream::connect(addr) {
             Ok(mut stream) => {
@@ -267,15 +269,25 @@ fn agent(addr: &str, node_id: &str) -> Result<(), String> {
                     let beat = Message::Heartbeat { node_id: node_id.into(), available_memory_mb: available, unix_time: now() };
                     if let Err(e) = send(&mut stream, &beat) { eprintln!("heartbeat send failed: {e}"); break; }
                     match read_ack(&mut reader) {
-                        Ok(Some(task)) => {
-                            let result = match compute(&task) { Ok(v) => v, Err(e) => { eprintln!("task {} rejected locally: {e}", task.task_id); continue; } };
-                            println!("TASK_EXECUTED id={} result={result}", task.task_id);
-                            let report = Message::TaskResult { node_id: node_id.into(), task_id: task.task_id, result };
-                            if let Err(e) = send(&mut stream, &report).and_then(|_| read_ack(&mut reader).map(|_| ())) {
-                                eprintln!("task result report failed: {e}"); break;
+                        Ok(payload) => {
+                            if let Some(shard) = payload.shard {
+                                let report_shard = shard.clone();
+                                match shard_cache.insert(shard) {
+                                    Ok(()) => {
+                                        println!("SHARD_CACHED object={} index={} bytes={}", report_shard.object_id, report_shard.index, report_shard.bytes.len());
+                                        let report = Message::ShardStored { node_id: node_id.into(), shard: report_shard };
+                                        if let Err(e) = send(&mut stream, &report).and_then(|_| read_ack(&mut reader).map(|_| ())) { eprintln!("shard store report failed: {e}"); break; }
+                                    },
+                                    Err(e) => eprintln!("SHARD_STORE_REJECTED {e}"),
+                                }
+                            }
+                            if let Some(task) = payload.task {
+                                let result = match compute(&task) { Ok(v) => v, Err(e) => { eprintln!("task {} rejected locally: {e}", task.task_id); continue; } };
+                                println!("TASK_EXECUTED id={} result={result}", task.task_id);
+                                let report = Message::TaskResult { node_id: node_id.into(), task_id: task.task_id, result };
+                                if let Err(e) = send(&mut stream, &report).and_then(|_| read_ack(&mut reader).map(|_| ())) { eprintln!("task result report failed: {e}"); break; }
                             }
                         },
-                        Ok(None) => {},
                         Err(e) => { eprintln!("connection lost: {e}"); break; }
                     }
                 }
@@ -295,6 +307,10 @@ fn submit(addr: &str, task_id: &str, operation: &str, a: u8, b: u8) -> Result<()
     send(&mut stream, &Message::SubmitTask { task })?;
     read_ack(&mut reader).map(|_| ())
 }
+fn store_object(addr: &str, object_id: &str, bytes: &[u8], shard_size: usize) -> Result<(), String> {
+    let mut stream=TcpStream::connect(addr).map_err(|e|e.to_string())?; let reader_stream=stream.try_clone().map_err(|e|e.to_string())?; let mut reader=BufReader::new(reader_stream);
+    send(&mut stream,&Message::SubmitObject { object_id:object_id.into(), bytes:bytes.to_vec(), shard_size })?; read_ack(&mut reader).map(|_|())
+}
 fn main() {
     let args: Vec<String> = env::args().collect();
     let result = match args.get(1).map(String::as_str) {
@@ -304,6 +320,13 @@ fn main() {
             let id = args.get(3).map(String::as_str).unwrap_or("node-unnamed");
             agent(addr, id)
         },
+        Some("store") => {
+            let addr=args.get(2).map(String::as_str).unwrap_or("127.0.0.1:47831");
+            let id=args.get(3).map(String::as_str).unwrap_or("object-1");
+            let data=args.get(4).map(String::as_bytes).unwrap_or(b"");
+            let shard_size=args.get(5).and_then(|v|v.parse().ok()).unwrap_or(1024);
+            store_object(addr,id,data,shard_size)
+        },
         Some("submit") => {
             let addr = args.get(2).map(String::as_str).unwrap_or("127.0.0.1:47831");
             let id = args.get(3).map(String::as_str).unwrap_or("task-1");
@@ -312,7 +335,7 @@ fn main() {
             let b = args.get(6).and_then(|v| v.parse().ok()).unwrap_or(0);
             submit(addr, id, op, a, b)
         },
-        _ => Err("usage: mf-node coordinator [bind-address] [status-bind-address] | agent [coordinator-address] [node-id] | submit [coordinator-address] [task-id] [fp4_add|fp4_xor] [a] [b]".into()),
+        _ => Err("usage: mf-node coordinator [bind-address] [status-bind-address] | agent [coordinator-address] [node-id] | submit [coordinator-address] [task-id] [fp4_add|fp4_xor] [a] [b] | store [coordinator-address] [object-id] [text] [shard-size]".into()),
     };
     if let Err(e) = result { eprintln!("FATAL: {e}"); std::process::exit(1); }
 }
