@@ -263,3 +263,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+# This baseline is intentionally independent of MatrixFlow protocol and native helpers.
