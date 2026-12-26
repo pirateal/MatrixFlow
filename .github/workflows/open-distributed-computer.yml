@@ -74,7 +74,8 @@ jobs:
           match = re.search(r"tcp://([A-Za-z0-9.-]+):(\d{2,5})", relay, re.I)
           if not match:
               sys.exit("No temporary TCP endpoint discovered")
-          token = pathlib.Path("/dev/null").read_text() if False else __import__("os").environ["ODC_AUTH_TOKEN"]
+          import os
+          token = os.environ["ODC_AUTH_TOKEN"]
           pathlib.Path("odc-endpoint.txt").write_text(
               match.group(1) + "\n" + match.group(2) + "\n" + token + "\n"
           )
