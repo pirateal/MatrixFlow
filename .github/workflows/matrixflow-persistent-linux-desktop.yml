@@ -1,0 +1,167 @@
+name: MatrixFlow Persistent Linux Desktop
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: matrixflow-persistent-linux-desktop
+  cancel-in-progress: false
+jobs:
+  desktop:
+    name: Persistent Ubuntu workstation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Check out MatrixFlow
+        uses: actions/checkout@v4
+      - name: Create alex sudo administrator
+        env:
+          ALEX_SUDO_PASSWORD: \${{ secrets.ALEX_SUDO_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if ! id alex >/dev/null 2>&1; then sudo useradd --create-home --shell /bin/bash alex; fi
+          sudo usermod -aG sudo alex
+          if [ -n "\${ALEX_SUDO_PASSWORD:-}" ]; then
+            if [ "\${#ALEX_SUDO_PASSWORD}" -lt 16 ]; then echo "::error::ALEX_SUDO_PASSWORD must be at least 16 characters."; exit 1; fi
+            printf '%s:%s\n' alex "$ALEX_SUDO_PASSWORD" | sudo chpasswd
+            echo 'alex ALL=(ALL:ALL) ALL' | sudo tee /etc/sudoers.d/90-matrixflow-alex >/dev/null
+            sudo chmod 0440 /etc/sudoers.d/90-matrixflow-alex
+            sudo visudo -cf /etc/sudoers.d/90-matrixflow-alex
+          else
+            echo "::notice::alex created; password sudo is not configured. Use the terminal's sudo -iu alex to enter the account."
+          fi
+      - name: Install desktop, Chrome and OpenCode
+        run: sudo bash experiments/single-linux-desktop/setup-workstation.sh
+      - name: Restore latest MatrixFlow tape
+        env:
+          GITHUB_TOKEN: \${{ github.token }}
+          GITHUB_REPOSITORY: \${{ github.repository }}
+          GITHUB_RUN_ID: \${{ github.run_id }}
+          WORKFLOW_FILE: matrixflow-persistent-linux-desktop.yml
+        run: sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,WORKFLOW_FILE bash experiments/single-linux-desktop/tape-restore.sh
+      - name: Start virtual display and XFCE
+        run: |
+          set -euo pipefail
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1600x900x24 -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &
+          for i in $(seq 1 30); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 1; done
+          xdpyinfo -display :99 >/dev/null 2>&1 || { cat /tmp/xvfb.log; exit 1; }
+          dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
+          sleep 8
+          pgrep -x xfce4-session >/dev/null || { cat /tmp/xfce.log; exit 1; }
+      - name: Interrogate GPU and graphics hardware
+        env:
+          DISPLAY: :99
+        run: |
+          set -euo pipefail
+          bash experiments/single-linux-desktop/gpu-diagnostics.sh /tmp/matrixflow-gpu-report.txt
+          {
+            echo "### GPU and graphics interrogation"
+            cat /tmp/matrixflow-gpu-report.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Start private VNC and noVNC services
+        run: |
+          set -euo pipefail
+          x11vnc -display :99 -localhost -forever -shared -nopw -rfbport 5900 >/tmp/x11vnc.log 2>&1 &
+          websockify --web=/usr/share/novnc/ 127.0.0.1:6080 127.0.0.1:5900 >/tmp/websockify.log 2>&1 &
+          sudo mkdir -p /opt/matrixflow-desktop
+          sudo tee /opt/matrixflow-desktop/index.html >/dev/null <<'HTML'
+          <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MatrixFlow Persistent Desktop</title>
+          <style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#17191d;color:white;font:14px system-ui}header{height:48px;display:flex;align-items:center;gap:14px;padding:0 14px;background:#252a32}header span{opacity:.75;flex:1}button{border:0;border-radius:6px;padding:9px 15px;background:#bd3838;color:white;font-weight:700;cursor:pointer}iframe{display:block;width:100%;height:calc(100% - 48px);border:0}</style></head>
+          <body><header><strong>MatrixFlow Persistent Linux</strong><span>TapeDrive · OpenCode · Chrome · GPU diagnostics</span><button id="shutdown">Save tape & shut down</button></header>
+          <iframe title="Linux desktop" src="/vnc.html?autoconnect=true&resize=scale"></iframe>
+          <script>document.getElementById('shutdown').onclick=async()=>{if(!confirm('Save the workstation tape and shut down this runner?'))return;const b=document.getElementById('shutdown');b.disabled=true;b.textContent='Saving and shutting down…';try{const r=await fetch('/shutdown',{method:'POST'});if(!r.ok)throw Error('HTTP '+r.status);document.body.innerHTML='<div style="padding:40px">Shutdown requested. The workstation tape will be uploaded.</div>'}catch(e){b.disabled=false;b.textContent='Retry shutdown';alert(e)}}</script></body></html>
+          HTML
+          sudo tee /tmp/matrixflow-shutdown-server.py >/dev/null <<'PY'
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          from pathlib import Path
+          class Handler(BaseHTTPRequestHandler):
+              def do_POST(self):
+                  if self.path != "/shutdown":
+                      self.send_error(404)
+                      return
+                  Path("/tmp/matrixflow-shutdown.requested").write_text("save-and-shutdown\n")
+                  self.send_response(200)
+                  self.end_headers()
+                  self.wfile.write(b"Shutdown requested")
+              def log_message(self, *args):
+                  pass
+          HTTPServer(("127.0.0.1", 8090), Handler).serve_forever()
+          PY
+          python3 /tmp/matrixflow-shutdown-server.py >/tmp/matrixflow-shutdown.log 2>&1 &
+          sudo tee /etc/nginx/sites-available/default >/dev/null <<'NGINX'
+          server {
+            listen 8080;
+            server_name _;
+            location = / { root /opt/matrixflow-desktop; try_files /index.html =404; }
+            location = /shutdown { proxy_pass http://127.0.0.1:8090/shutdown; }
+            location / {
+              proxy_pass http://127.0.0.1:6080;
+              proxy_http_version 1.1;
+              proxy_set_header Host $host;
+              proxy_set_header Upgrade $http_upgrade;
+              proxy_set_header Connection "upgrade";
+              proxy_read_timeout 3600s;
+            }
+          }
+          NGINX
+          sudo nginx -t
+          sudo systemctl restart nginx
+          curl -fsS http://127.0.0.1:8080/ | grep -q 'Save tape'
+      - name: Open temporary HTTPS remote connection
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 >/tmp/cloudflared.log 2>&1 &
+          for i in $(seq 1 90); do
+            URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n1 || true)
+            [ -z "$URL" ] || break
+            sleep 2
+          done
+          if [ -z "\${URL:-}" ]; then cat /tmp/cloudflared.log; echo "::error::Cloudflare tunnel URL not found."; exit 1; fi
+          echo "::add-mask::$URL"
+          mkdir -p remote-desktop-connection
+          printf '%s\n' "$URL" >remote-desktop-connection/desktop-url.txt
+          {
+            echo "### MatrixFlow Persistent Desktop"
+            echo "**Desktop address:** [$URL]($URL)"
+            echo "The browser URL is an unauthenticated bearer secret. Keep it private."
+            echo "Use **Save tape & shut down** to save the workstation before ending the run."
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Publish connection URL
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-desktop-connection
+          path: remote-desktop-connection/desktop-url.txt
+          retention-days: 1
+      - name: Keep desktop available until shutdown requested
+        run: |
+          echo "Desktop ready. Press Save tape & shut down when finished."
+          while [ ! -f /tmp/matrixflow-shutdown.requested ]; do sleep 2; done
+          echo "Shutdown requested; preparing TapeDrive snapshot."
+      - name: Create MatrixFlow TapeDrive snapshot
+        if: always()
+        env:
+          GITHUB_WORKSPACE: \${{ github.workspace }}
+          GITHUB_REPOSITORY: \${{ github.repository }}
+          GITHUB_RUN_ID: \${{ github.run_id }}
+          RUNNER_NAME: \${{ runner.name }}
+        run: sudo --preserve-env=GITHUB_WORKSPACE,GITHUB_REPOSITORY,GITHUB_RUN_ID,RUNNER_NAME bash experiments/single-linux-desktop/tape-save.sh
+      - name: Upload MatrixFlow TapeDrive
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-workstation-tape
+          path: tape-output/
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Stop desktop processes
+        if: always()
+        run: |
+          sudo pkill -f 'cloudflared tunnel' || true
+          sudo pkill -f matrixflow-shutdown-server.py || true
+          sudo pkill -f websockify || true
+          sudo pkill -f x11vnc || true
+          sudo pkill -f 'Xvfb :99' || true
