@@ -203,7 +203,7 @@ async function refresh(){
 const taskTargets={matrix:"matrixOutput",cpu:"cpuOutput",disk:"diskOutput",network:"networkOutput"};
 async function runTask(task,target){const el=$(target||"quickOutput");el.textContent="Running "+task+" on runner…";try{const d=await api("/api/task",{task});el.textContent=JSON.stringify(d.result,null,2)}catch(e){el.textContent="ERROR: "+e.message}}
 document.querySelectorAll("[data-task]").forEach(b=>b.addEventListener("click",()=>runTask(b.dataset.task,"quickOutput")));
-document.querySelectorAll(".nav").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll(".nav").forEach(x=>x.classList.toggle("active",x===b));document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id===b.dataset.view));if(b.dataset.view==="workspace")loadFiles()}));
+document.querySelectorAll(".nav").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll(".nav").forEach(x=>x.classList.toggle("active",x===b));document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id===b.dataset.view));if(b.dataset.view==="workspace")loadFiles();if(b.dataset.view==="models")loadCatalog();if(b.dataset.view==="apis")loadProviderStatus()}));
 $("runMatrix").addEventListener("click",()=>runTask("matrix","matrixOutput"));
 $("runCpu").addEventListener("click",()=>runTask("cpu","cpuOutput"));
 $("runDisk").addEventListener("click",()=>runTask("disk","diskOutput"));
@@ -300,6 +300,77 @@ $("openModelHub").addEventListener("click",()=>document.querySelector('[data-vie
 $("speedTest").addEventListener("click",()=>{const prompt="Benchmark prompt: Explain why matrix multiplication dominates transformer inference. Give exactly 8 concise numbered points, include the role of INT4 quantization, and finish with one practical CPU optimisation.";sendChat(prompt)});
 $("modelSelect").addEventListener("change",()=>{if(chatBusy)return;chatHistory=[];addBubble("assistant","Model changed. Conversation history cleared so the comparison starts clean.");checkLLM()});
 $("clearChat").addEventListener("click",()=>{if(chatBusy)return;chatHistory=[];$("chatLog").textContent="";addBubble("assistant","Conversation cleared. Ask a new question or run the standard speed test.");showMetric("ttft","—");showMetric("tokSpeed","—");showMetric("tokCount","—");showMetric("promptCount","—");showMetric("totalTime","—")});
+async function loadCatalog(){
+ try{
+  const d=await api("/api/models");
+  const s=await api("/api/status");
+  $("catalogRunner").textContent=s.cpu.logical_cores+" vCPU · "+s.cpu.model;
+  $("catalogRam").textContent=fmt(s.memory.total_bytes)+" total · "+fmt(s.memory.available_bytes)+" available";
+  $("installedCount").textContent=(d.installed||[]).length+" / "+Object.keys(d.catalog||{}).length;
+  const pull=d.pull||{};
+  $("pullState").textContent=pull.active?"DOWNLOADING":(pull.status||"Idle").toUpperCase();
+  $("pullModel").textContent=pull.active?pull.model:"None";
+  $("pullOutput").textContent=pull.active?(pull.last_line||"Starting download…"):(pull.error||pull.last_line||"Choose a model to download.");
+  const root=$("catalogList");root.textContent="";
+  Object.entries(d.catalog||{}).forEach(([id,meta])=>{
+   const state=(d.models||{})[id]||{};
+   const card=document.createElement("div");card.className="model-card";
+   const top=document.createElement("div");top.className="model-top";
+   const name=document.createElement("div");name.className="model-name";name.textContent=meta.label;
+   const size=document.createElement("div");size.className="model-size";size.textContent=meta.size;
+   top.append(name,size);card.append(top);
+   const info=document.createElement("div");info.className="model-meta";info.textContent=meta.kind+" · "+(meta.capabilities||[]).join(" / ")+" · "+meta.fit.replace("-"," ");card.append(info);
+   const tags=document.createElement("div");(meta.capabilities||[]).forEach(tag=>{const span=document.createElement("span");span.className="tag";span.textContent=tag.toUpperCase();tags.append(span)});card.append(tags);
+   const status=document.createElement("div");status.className="model-status";status.style.marginTop="8px";
+   status.textContent=state.available?"● DOWNLOADED":(meta.fit==="too-large"?"● EXCEEDS RUNNER MEMORY BUDGET":"○ NOT DOWNLOADED");status.style.color=state.available?"var(--green)":(meta.fit==="too-large"?"var(--red)":"var(--muted)");card.append(status);
+   const actions=document.createElement("div");actions.className="model-actions";
+   const button=document.createElement("button");button.className="btn "+(state.available?"":"primary");
+   if(state.available){button.textContent="Select for chat";button.addEventListener("click",()=>{$("chatBackend").value="local";$("chatBackend").dispatchEvent(new Event("change"));$("modelSelect").value=id;document.querySelector('[data-view="chat"]').click();checkLLM()})}
+   else if(meta.fit==="too-large"){button.textContent="Use external / larger host";button.disabled=true}
+   else{button.textContent=pull.active?"Download busy":"Download model";button.disabled=!!pull.active;button.addEventListener("click",()=>startModelPull(id))}
+   actions.append(button);card.append(actions);root.append(card);
+  });
+  if(pull.active)setTimeout(loadCatalog,3000);
+ }catch(e){$("catalogList").textContent="Model catalogue unavailable: "+e.message}
+}
+async function startModelPull(model){
+ $("pullOutput").textContent="Requesting download for "+model+"…";
+ try{await api("/api/models/pull",{model});await loadCatalog()}catch(e){$("pullOutput").textContent="ERROR: "+e.message}
+}
+async function loadProviderStatus(){
+ try{
+  const d=await api("/api/provider/status");
+  $("providerState").textContent=d.configured?"● CONFIGURED":"Not configured";
+  $("providerState").style.color=d.configured?"var(--green)":"var(--muted)";
+  if(d.configured){$("providerProtocol").value=d.protocol;$("providerURL").value=d.base_url;$("providerModel").value=d.model;$("providerKey").value="";$("providerOutput").textContent="Provider settings are active in runner memory. API key is not returned to the browser."}
+  else $("providerOutput").textContent="No external API connected.";
+ }catch(e){$("providerState").textContent="Session authentication required";$("providerOutput").textContent=e.message}
+}
+async function saveProvider(){
+ $("providerOutput").textContent="Validating endpoint and saving settings in runner memory…";
+ try{
+  const d=await api("/api/provider/config",{protocol:$("providerProtocol").value,base_url:$("providerURL").value.trim(),model:$("providerModel").value.trim(),api_key:$("providerKey").value});
+  $("providerKey").value="";
+  $("providerState").textContent="● CONFIGURED";$("providerState").style.color="var(--green)";
+  $("providerOutput").textContent="Saved for this runner session only. API key is held in server memory and will not be shown again. Testing connection…";
+  await testProvider();
+  $("externalInfo").textContent=d.protocol+" · "+d.model;
+ }catch(e){$("providerOutput").textContent="ERROR: "+e.message;$("providerState").textContent="Configuration failed"}
+}
+async function testProvider(){
+ $("providerOutput").textContent="Testing endpoint and requesting available model IDs…";
+ try{
+  const d=await api("/api/provider/test");
+  $("providerState").textContent="● CONNECTION OK";$("providerState").style.color="var(--green)";
+  $("providerOutput").textContent="Protocol: "+d.provider+"\nModels returned: "+d.model_count+"\n\n"+(d.models||[]).join("\n");
+  loadProviderStatus();
+ }catch(e){$("providerState").textContent="● TEST FAILED";$("providerState").style.color="var(--red)";$("providerOutput").textContent="ERROR: "+e.message}
+}
+async function clearProvider(){
+ $("providerOutput").textContent="Clearing provider credentials from runner memory…";
+ try{await api("/api/provider/config",{action:"clear"});$("providerKey").value="";$("providerModel").value="";$("providerState").textContent="Not configured";$("providerState").style.color="var(--muted)";$("providerOutput").textContent="External API settings cleared from runner memory.";$("externalInfo").textContent="Not configured"}
+ catch(e){$("providerOutput").textContent="ERROR: "+e.message}
+}
 try{$("scratchpad").value=localStorage.getItem("mf-workstation-notes")||""}catch(e){}
 $("saveNotes").addEventListener("click",()=>{try{localStorage.setItem("mf-workstation-notes",$("scratchpad").value);$("notesState").textContent="Saved in this browser"}catch(e){$("notesState").textContent="Browser storage unavailable"}});
 $("clearNotes").addEventListener("click",()=>{$("scratchpad").value="";try{localStorage.removeItem("mf-workstation-notes")}catch(e){}$("notesState").textContent="Cleared"});
