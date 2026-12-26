@@ -45,6 +45,12 @@ Observed markers:
 
 This proves recovery from one deliberately dropped TCP data segment in each direction under this test configuration. It does not yet prove arbitrary loss rates, random loss, reordering, congestion, or relay restart recovery.
 
+### Verified same-flow TCP packet reordering
+
+[Run #51896134017](https://github.com/pirateal/MatrixFlow/actions/runs/51896134017) deliberately reordered the first two data segments from one TCP connection at both TUN receive endpoints. The test holds the first segment, forwards a later segment from the same IPv4/TCP 4-tuple, then forwards the held segment. Unrelated concurrent TCP flows are forwarded normally. Both endpoints emitted `MVTCP_TCP_REORDER_PASS ... same_flow=true`, and all eight 16 KiB application streams completed with matching SHA-256 values.
+
+An earlier test run was not accepted as proof because the first version did not bind packets to the same connection; this was corrected by keying on IPv4 source/destination addresses and TCP source/destination ports, and by making the workflow require the same-flow marker.
+
 ### Current transport and failure boundaries
 
 The current data path uses MFC1 HTTPS request/response polling and in-memory recipient mailboxes. It is intentionally simple and has passed the real TCP tests, but it is not a high-throughput packet tunnel. Relay restarts discard queued/in-flight mailbox state; a TCP connection interrupted by a controller restart is not promised to resume. The current workflow uses a temporary public HTTPS tunnel and ephemeral runners. The next experiment deliberately drops one TCP data segment at Bob's TUN receive boundary and requires Alice's Linux TCP stack to retransmit it before the application stream can complete.
