@@ -1,4 +1,4 @@
-name: MatrixFlow NoMachine Linux Desktop
+name: MatrixFlow Browser Linux Desktop
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-nomachine-desktop
+  group: matrixflow-browser-desktop
   cancel-in-progress: true
 
 jobs:
@@ -19,60 +19,69 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - name: Check required secrets
-        env:
-          TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
-          DESKTOP_PASSWORD: ${{ secrets.DESKTOP_PASSWORD }}
-        run: |
-          test -n "$TS_AUTHKEY" || { echo "::error::Add repository Actions secret TS_AUTHKEY (Tailscale auth key)."; exit 1; }
-          test -n "$DESKTOP_PASSWORD" || { echo "::error::Add repository Actions secret DESKTOP_PASSWORD (Linux login password)."; exit 1; }
-
-      - name: Install lightweight XFCE and NoMachine
+      - name: Install lightweight desktop and browser access
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xfce4 xfce4-terminal dbus-x11 xauth x11-xserver-utils curl ca-certificates
-          curl -fL --retry 3 \
-            https://web9001.nomachine.com/download/10.3/Linux/nomachine-personal-edition_10.3.10_1_amd64.deb \
-            -o /tmp/nomachine.deb
-          echo "89830c9bafc04efe953f7908e26ddc66  /tmp/nomachine.deb" | md5sum -c -
-          sudo dpkg -i /tmp/nomachine.deb
-          sudo /usr/NX/bin/nxserver --startup
-          sudo /usr/NX/bin/nxserver --status
+          sudo apt-get install -y --no-install-recommends \
+            xfce4 xfce4-terminal dbus-x11 xvfb x11vnc novnc websockify curl ca-certificates
+          curl -fsSL --retry 3 \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
 
-      - name: Configure desktop login
-        env:
-          DESKTOP_PASSWORD: ${{ secrets.DESKTOP_PASSWORD }}
+      - name: Start desktop and protected VNC service
+        id: desktop
+        shell: bash
         run: |
+          set -euo pipefail
           sudo useradd --create-home --shell /bin/bash alex
-          printf 'alex:%s\\n' "$DESKTOP_PASSWORD" | sudo chpasswd
-          sudo usermod -aG sudo alex
           sudo install -d -o alex -g alex /home/alex/.config
-          printf '%s\\n' 'exec startxfce4' | sudo tee /home/alex/.xsession >/dev/null
-          sudo chown alex:alex /home/alex/.xsession
-          sudo chmod 600 /home/alex/.xsession
-
-      - name: Join private Tailscale network
-        env:
-          TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
-        run: |
-          curl -fsSL https://tailscale.com/install.sh | sh
-          sudo tailscale up --auth-key="$TS_AUTHKEY" --hostname=matrixflow-linux-desktop --accept-routes=false
-          echo "TAILSCALE_IP=$(tailscale ip -4 | head -n1)" >> "$GITHUB_ENV"
-          tailscale status
-
-      - name: Connection details
-        run: |
-          echo "NoMachine host: $TAILSCALE_IP"
-          echo "Protocol: NX"
-          echo "Port: 4000"
-          echo "Username: alex"
-          echo "Password: the DESKTOP_PASSWORD Actions secret"
-          echo "This runner shuts down automatically after 45 minutes."
-          echo "Do not share the Tailscale IP or desktop password outside your tailnet."
-
-      - name: Keep desktop available
-        run: |
-          echo "Desktop is available while this job remains running."
+          sudo -u alex bash -lc 'printf "%s\\n" "exec startxfce4" > ~/.xsession'
+          VNC_PASSWORD="$(tr -dc 'A-HJ-NP-Za-hj-np-z2-9' </dev/urandom | head -c 8)"
+          echo "::add-mask::$VNC_PASSWORD"
+          x11vnc -storepasswd "$VNC_PASSWORD" /tmp/vnc.pass >/dev/null
+          chmod 600 /tmp/vnc.pass
+          Xvfb :0 -screen 0 1440x900x24 -ac -nolisten tcp >/tmp/xvfb.log 2>&1 &
+          sleep 2
+          sudo -u alex env DISPLAY=:0 dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
+          x11vnc -display :0 -rfbauth /tmp/vnc.pass -forever -shared \
+            -rfbport 5900 -localhost >/tmp/x11vnc.log 2>&1 &
+          websockify --web=/usr/share/novnc 6080 localhost:5900 >/tmp/websockify.log 2>&1 &
+          sleep 5
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 \
+            >/tmp/cloudflared.log 2>&1 &
+          for i in $(seq 1 60); do
+            TUNNEL_URL="$(grep -Eo 'https://[a-z0-9-]+\\.trycloudflare\\.com' /tmp/cloudflared.log | head -n1 || true)"
+            if [ -n "$TUNNEL_URL" ]; then break; fi
+            sleep 2
+          done
+          if [ -z "${TUNNEL_URL:-}" ]; then
+            cat /tmp/cloudflared.log
+            echo "::error::The temporary browser tunnel did not start."
+            exit 1
+          fi
+          {
+            echo "## MatrixFlow Linux desktop"
+            echo
+            echo "**Open:** ${TUNNEL_URL}/vnc.html"
+            echo
+            echo "**VNC password:** ${VNC_PASSWORD}"
+            echo
+            echo "Choose Connect if prompted. The desktop is temporary and stops when this workflow ends (maximum 40 minutes)."
+            echo
+            echo "This is an internet-reachable temporary tunnel. Do not use it for private files or sensitive accounts."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Temporary browser desktop is ready."
+          echo "Tunnel URL: ${TUNNEL_URL}/vnc.html"
+          echo "VNC password is available in the workflow summary."
           sleep 2400
+
+      - name: Stop temporary desktop
+        if: always()
+        run: |
+          pkill -f 'cloudflared tunnel' || true
+          pkill -f 'websockify' || true
+          pkill -f 'x11vnc' || true
+          pkill -f 'Xvfb :0' || true
