@@ -5,7 +5,7 @@ import threading
 import unittest
 
 from mf_tcp_protocol import (
-    ACK, MAX_PAYLOAD, PEER_DATA, ProtocolError, Frame,
+    ACK, MAX_PAYLOAD, PEER_DATA, TASK_REQUEST, ProtocolError, Frame,
     _HEADER, encode_frame, recv_exact, recv_frame, send_frame,
     pack_fp4, unpack_fp4,
 )
@@ -34,6 +34,16 @@ class MatrixFlowProtocolTests(unittest.TestCase):
         left, right = socket.socketpair()
         try:
             frame = Frame(PEER_DATA, 7, 1234, bytes(range(256)), flags=3)
+            send_frame(left, frame)
+            self.assertEqual(recv_frame(right), frame)
+        finally:
+            left.close()
+            right.close()
+
+    def test_task_request_frame_round_trip(self):
+        left, right = socket.socketpair()
+        frame = Frame(TASK_REQUEST, 4, 17, b"request-work")
+        try:
             send_frame(left, frame)
             self.assertEqual(recv_frame(right), frame)
         finally:
