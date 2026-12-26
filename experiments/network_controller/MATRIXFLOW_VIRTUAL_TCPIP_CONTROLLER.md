@@ -185,3 +185,8 @@ M1 is complete for the prototype: packet-envelope/router tests plus two-agent MV
 The MVTCP receiver now acknowledges the previously delivered MFC1 batch in the same HTTPS request that polls for the next batch. NetworkAgent.receive() accepts an optional acknowledge_id; the controller validates and applies that acknowledgement before waiting for the next message. The TUN worker retains the pending message ID between polls and explicitly ACKs the final pending frame during shutdown.
 
 The MFC1 self-test passed 30 tests, including the combined ACK-and-next-poll integration test ([#51897992238](https://github.com/pirateal/MatrixFlow/actions/runs/51897992238)). A live eight-flow cross-runner TCP regression also passed, including same-flow out-of-order delivery and all byte/hash checks ([#51897992186](https://github.com/pirateal/MatrixFlow/actions/runs/51897992186)). This removes a separate HTTP request per received batch. It is a protocol-efficiency improvement; current measurements do not yet establish a throughput improvement over packet batching alone.
+
+
+## Eight-flow 256 KiB sustained TCP test
+
+The cross-runner TCP stress test now transfers 256 KiB per connection across eight concurrent sockets. [Run #51898321420](https://github.com/pirateal/MatrixFlow/actions/runs/51898321420) passed with 2 MiB application data in each direction (4 MiB total), all eight per-flow SHA-256 checks, same-flow out-of-order delivery at both endpoints, all response bytes drained, eight FIN packets, and successful gateway/cleanup jobs. Alice measured 0.050 MiB/s and Bob 0.057 MiB/s in this sample. This is a hosted-runner prototype measurement, not a production throughput claim.
