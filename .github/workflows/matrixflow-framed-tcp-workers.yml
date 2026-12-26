@@ -297,7 +297,7 @@ jobs:
   workers:
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 3
       matrix:
         worker_id: [1,2,3,4]
     runs-on: ubuntu-latest
