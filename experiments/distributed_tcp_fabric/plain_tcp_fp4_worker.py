@@ -153,3 +153,5 @@ if __name__ == "__main__":
 # Run this baseline independently of the MatrixFlow transport implementation.
 
 # Paired-run baseline session uses fixed 64 outstanding task credits.
+
+# Repeat 2: collect another independent relay sample for the plain TCP baseline.
