@@ -1,0 +1,166 @@
+name: MatrixFlow Petals Two-Peer Falcon-RW-1B Inference
+
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-petals-falcon-rw-1b-two-peer.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-petals-falcon-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MODEL_NAME: petals-team/falcon-rw-1b
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  MF_DHT_PREFIX: matrixflow-falcon-two-peer-${{ github.run_id }}
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+  MFC_REQUIRE_RELAY_CIRCUIT: "0"
+
+jobs:
+  petals-peer:
+    name: Falcon peer ${{ matrix.peer.name }} (layers ${{ matrix.peer.blocks }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 17
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        peer:
+          - { name: peer-0, blocks: "0:12" }
+          - { name: peer-1, blocks: "12:24" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals CPU runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import torch, petals, hivemind
+          torch.set_num_threads(1)
+          print("PETALS_VERSION=" + petals.__version__)
+          print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "installed"))
+          print("TORCH_VERSION=" + torch.__version__)
+          PY
+      - name: Report Falcon peer assignment
+        run: |
+          echo "MODEL=$MODEL_NAME"
+          echo "DHT_PREFIX=$MF_DHT_PREFIX"
+          echo "BLOCK_RANGE=${{ matrix.peer.blocks }}"
+          echo "CPU_THREADS=$(nproc)"
+          free -h
+      - name: Load assigned Falcon layers and serve inference
+        timeout-minutes: 14
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          MF_CLIENT_JOB_NAME: "Generate Falcon-RW-1B through two Petals CPU peers"
+        run: |
+          set +e
+          timeout --foreground --signal=TERM --kill-after=12s 780s \
+            python -u experiments/petals-eight-worker/run_worker_supervised.py \
+              --max-runtime 750 \
+              --client-job-name "$MF_CLIENT_JOB_NAME" \
+              -- \
+            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+              --initial_peers "$BOOTSTRAP_PEER" \
+              --dht_prefix "$MF_DHT_PREFIX" \
+              --public_name "falcon-${{ matrix.peer.name }}" \
+              --daemon_startup_timeout 240 \
+              --throughput 1.0 \
+              --device cpu \
+              --torch_dtype float32 \
+              --block_indices "${{ matrix.peer.blocks }}" \
+              --num_handlers 1 \
+              --sender_threads 1 \
+              --max_batch_size 1 \
+              --inference_max_length 64 \
+              --max_disk_space 3GB \
+              --update_period 15 \
+              --expiration 180 \
+              --balance_quality 0 2>&1 | tee petals-falcon-${{ matrix.peer.name }}.log
+          server_status=${PIPESTATUS[0]}
+          set -e
+          echo "PEER_SUPERVISOR_EXIT=$server_status"
+          grep -Ei "MFC_WORKER_SUPERVISOR_STOP|Announced that blocks range|Loaded .* block|Running a server|accessible via relays|peer|relay|DHT" petals-falcon-${{ matrix.peer.name }}.log || true
+          if ! grep -Eqi "Loaded .* block" petals-falcon-${{ matrix.peer.name }}.log; then
+            echo "FALCON_PEER_BLOCK_LOAD=FAIL"
+            exit 1
+          fi
+          if [ "$server_status" -ne 0 ] && [ "$server_status" -ne 124 ] && [ "$server_status" -ne 137 ]; then
+            exit "$server_status"
+          fi
+          echo "FALCON_PEER_BLOCK_LOAD=PASS"
+      - name: Upload Falcon peer log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-falcon-${{ matrix.peer.name }}-log
+          path: petals-falcon-${{ matrix.peer.name }}.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  distributed-generation:
+    name: Generate Falcon text through two Petals CPU peers
+    runs-on: ubuntu-latest
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals CPU client
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Discover both peers, run Falcon forward, and generate tokens
+        timeout-minutes: 13
+        env:
+          MODEL_NAME: petals-team/falcon-rw-1b
+          MF_DHT_PREFIX: matrixflow-falcon-two-peer-${{ github.run_id }}
+          MF_EXPECTED_BLOCKS: "24"
+          MF_EXPECTED_WORKERS: "2"
+          MF_ROUTE_TIMEOUT: "480"
+          MF_GENERATION_TOKENS: "8"
+        run: |
+          set -euo pipefail
+          python -u experiments/petals-eight-worker/run_client_ipfs.py 2>&1 | tee petals-falcon-two-peer-client.log
+          grep -q "DISTRIBUTED_PETALS_FORWARD=PASS" petals-falcon-two-peer-client.log
+          grep -q "TOKEN_GENERATION=PASS" petals-falcon-two-peer-client.log
+          grep -q "GENERATED_TEXT=" petals-falcon-two-peer-client.log
+          echo "PETALS_FALCON_TWO_PEER_INFERENCE=PASS"
+      - name: Upload Falcon inference metrics and client log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-falcon-two-peer-inference
+          path: |
+            petals_distributed_metrics.json
+            petals-falcon-two-peer-client.log
+          if-no-files-found: ignore
+          retention-days: 30
