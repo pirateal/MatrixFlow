@@ -40,13 +40,23 @@ jobs:
           echo "::add-mask::$TEMP_PASSWORD"
           printf 'alex:%s\n' "$TEMP_PASSWORD" | sudo chpasswd
           sudo usermod -aG ssl-cert alex
+          ALEX_UID="$(id -u alex)"
+          # Give alex a private runtime directory; the hosted runner's default
+          # XDG_RUNTIME_DIR belongs to the runner account and must not leak in.
+          sudo install -d -o alex -g alex -m 700 "/run/user/$ALEX_UID"
+          sudo install -d -o alex -g alex -m 700 \
+            /home/alex/.cache /home/alex/.config /home/alex/.local/share
 
-          # xrdp's Xsession launches this executable .xsession. Start a clean
-          # per-login D-Bus session and keep the PAM-provided runtime directory.
+          # xrdp executes this as alex. Pin every XDG path to alex's own home
+          # and start an isolated D-Bus session for XFCE.
           sudo tee /home/alex/.xsession >/dev/null <<'XSESSION'
           #!/bin/sh
           unset DBUS_SESSION_BUS_ADDRESS
           unset DBUS_SESSION_BUS_PID
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export XDG_CONFIG_HOME="$HOME/.config"
+          export XDG_CACHE_HOME="$HOME/.cache"
+          export XDG_DATA_HOME="$HOME/.local/share"
           export XDG_SESSION_TYPE=x11
           export XDG_CURRENT_DESKTOP=XFCE
           export XDG_SESSION_DESKTOP=xfce
@@ -55,18 +65,22 @@ jobs:
           XSESSION
           sudo chown alex:alex /home/alex/.xsession
           sudo chmod 755 /home/alex/.xsession
-          sudo install -d -o alex -g alex -m 700 /home/alex/.cache /home/alex/.config
 
           command -v startxfce4
           command -v dbus-run-session
           test -x /home/alex/.xsession
 
-          # Start the real session launcher on a virtual X display and verify
-          # that the session manager, window manager and panel all appear.
+          # Start the same xrdp login script on a virtual X display. Verify that
+          # the XFCE session manager, window manager and panel all start.
           set +e
           xvfb-run -a -s '-ac -screen 0 1440x900x24' bash -c '
             set -eu
+            ALEX_UID="$(id -u alex)"
             sudo -u alex -H env DISPLAY="$DISPLAY" HOME=/home/alex USER=alex LOGNAME=alex \
+              XDG_RUNTIME_DIR="/run/user/$ALEX_UID" \
+              XDG_CONFIG_HOME=/home/alex/.config \
+              XDG_CACHE_HOME=/home/alex/.cache \
+              XDG_DATA_HOME=/home/alex/.local/share \
               XDG_SESSION_TYPE=x11 /home/alex/.xsession >/tmp/xfce-runtime.log 2>&1 &
             SESSION_PID=$!
             cleanup() {
