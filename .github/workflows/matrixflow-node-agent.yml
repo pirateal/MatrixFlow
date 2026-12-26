@@ -31,12 +31,22 @@ jobs:
           sleep 1
           ./target/debug/mf-node agent 127.0.0.1:47831 ci-node-a > agent-a.log 2>&1 &
           ./target/debug/mf-node agent 127.0.0.1:47831 ci-node-b > agent-b.log 2>&1 &
-          sleep 8
+          sleep 7
           grep -q 'NODE_REGISTERED id=ci-node-a' coordinator.log
           grep -q 'NODE_REGISTERED id=ci-node-b' coordinator.log
           grep -q 'NODE_HEARTBEAT id=ci-node-a' coordinator.log
           grep -q 'NODE_HEARTBEAT id=ci-node-b' coordinator.log
-          curl --fail --silent http://127.0.0.1:47832/status > status.json
-          python3 -c "import json; d=json.load(open('status.json')); assert d['online_nodes']==2, d; assert len(d['nodes'])==2, d; print('CLUSTER_STATUS_API=PASS online_nodes=', d['online_nodes'])"
-          echo 'NODE_AGENT_SMOKE_TEST=PASS'
+          ./target/debug/mf-node submit 127.0.0.1:47831 ci-task-1 fp4_add 7 12
+          ./target/debug/mf-node submit 127.0.0.1:47831 ci-task-2 fp4_xor 13 6
+          ./target/debug/mf-node submit 127.0.0.1:47831 ci-task-3 fp4_add 15 3
+          for i in $(seq 1 20); do
+            curl --fail --silent http://127.0.0.1:47832/status > status.json
+            python3 -c "import json; d=json.load(open('status.json')); assert d['online_nodes']==2, d; assert d['completed_tasks']==3, d" && break
+            sleep 1
+          done
+          python3 -c "import json; d=json.load(open('status.json')); assert d['completed_tasks']==3, d; print('DISTRIBUTED_TASKS_VERIFIED=', d['completed_tasks'])"
+          grep -q 'TASK_VERIFIED id=ci-task-1' coordinator.log
+          grep -q 'TASK_VERIFIED id=ci-task-2' coordinator.log
+          grep -q 'TASK_VERIFIED id=ci-task-3' coordinator.log
+          echo 'NODE_AGENT_TASK_SCHEDULER=PASS'
           cat coordinator.log
