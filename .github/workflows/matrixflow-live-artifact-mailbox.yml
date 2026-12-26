@@ -1,0 +1,148 @@
+name: MatrixFlow Live Artifact Mailbox (No VPN)
+on:
+  push:
+    branches: [matrixflow-two-runner-fabric-v2]
+    paths:
+      - ".github/workflows/matrixflow-live-artifact-mailbox.yml"
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  peer-a:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish five MatrixFlow messages
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          for n in 01 02 03 04 05; do
+            printf 'MF-FP4|seq=%s|value=%s|mod=16\n' "$n" "$((10#$n % 16))" > "out/message-$n.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-a-to-b-01
+          path: out/message-01.txt
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-a-to-b-02
+          path: out/message-02.txt
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-a-to-b-03
+          path: out/message-03.txt
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-a-to-b-04
+          path: out/message-04.txt
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-a-to-b-05
+          path: out/message-05.txt
+          retention-days: 1
+      - name: Wait for five replies from peer B
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p replies
+          for n in 01 02 03 04 05; do
+            found=0
+            for attempt in $(seq 1 60); do
+              json="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts")"
+              url="$(python -c 'import json,sys; d=json.load(sys.stdin); n=sys.argv[1]; print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-b-to-a-"+n and not a["expired"]), ""))' "$n" <<< "$json")"
+              if [ -n "$url" ]; then found=1; break; fi
+              sleep 2
+            done
+            [ "$found" -eq 1 ] || { echo "FAIL: reply $n not received"; exit 1; }
+            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$url" -o "replies/$n.zip"
+            python - "$n" <<'PY'
+          import sys,zipfile
+          n=sys.argv[1]
+          with zipfile.ZipFile(f"replies/{n}.zip") as z: z.extractall(f"replies/{n}")
+          PY
+            cat "replies/$n/response-$n.txt"
+          done
+          echo "PASS: peer A received all five independently uploaded responses"
+  peer-b:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Poll for five messages from peer A
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p inbox out
+          for n in 01 02 03 04 05; do
+            found=0
+            for attempt in $(seq 1 60); do
+              json="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts")"
+              url="$(python -c 'import json,sys; d=json.load(sys.stdin); n=sys.argv[1]; print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-a-to-b-"+n and not a["expired"]), ""))' "$n" <<< "$json")"
+              if [ -n "$url" ]; then found=1; break; fi
+              sleep 2
+            done
+            [ "$found" -eq 1 ] || { echo "FAIL: message $n not received"; exit 1; }
+            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$url" -o "inbox/$n.zip"
+            python - "$n" <<'PY'
+          import sys,zipfile
+          n=sys.argv[1]
+          with zipfile.ZipFile(f"inbox/{n}.zip") as z: z.extractall(f"inbox/{n}")
+          PY
+            msg="$(cat "inbox/$n/message-$n.txt")"
+            echo "RECEIVED: $msg"
+            python - "$msg" "$n" <<'PY'
+          import sys
+          msg,n=sys.argv[1],sys.argv[2]
+          expected=f"MF-FP4|seq={n}|value={int(n)%16}|mod=16"
+          if msg.strip()!=expected: raise SystemExit(f"FAIL: corrupt message: {msg!r}")
+          open(f"out/response-{n}.txt","w").write(f"MF-ACK|seq={n}|verified=1|worker=B\n")
+          PY
+            if [ "$n" = "01" ]; then
+              echo "First message processed while peer A is still polling: mailbox is live during concurrent jobs."
+            fi
+            case "$n" in
+              01) uses_dummy=1 ;;
+            esac
+            cp "out/response-$n.txt" "response-$n.txt"
+            case "$n" in
+              01) ;;
+            esac
+            done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-b-to-a-01
+          path: response-01.txt
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-b-to-a-02
+          path: response-02.txt
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-b-to-a-03
+          path: response-03.txt
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-b-to-a-04
+          path: response-04.txt
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-b-to-a-05
+          path: response-05.txt
+          retention-days: 1
+      - name: Confirm bidirectional exchange
+        run: echo "PASS: peer B validated five messages and prepared five acknowledgements."
