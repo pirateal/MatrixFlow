@@ -78,7 +78,7 @@ jobs:
           python3 - <<'PY'
           import re, pathlib, sys
           log = pathlib.Path("/tmp/pinggy.log").read_text(errors="replace")
-          match = re.search(r'Allocated port (\\d+) for remote forward', log)
+          match = re.search(r'Allocated port (\d+) for remote forward', log)
           found = ("free.pinggy.io", match.group(1)) if match else None
           if not found:
               print("Could not extract the public TCP endpoint from Pinggy output.")
@@ -115,7 +115,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          for i in $(seq 1 30); do
+          for i in $(seq 1 120); do
             ARTIFACT_URL=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
               -H "Accept: application/vnd.github+json" \
               "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
