@@ -37,7 +37,7 @@ A worker is not marked ready just because its process exists or one weight tenso
 
 The controller checks the child workflow state while waiting for the worker's readiness marker. It starts no later worker after a failed or timed-out stage.
 
-The staged first inference run is deliberately conservative: eight output tokens, 16-token prefill chunks, one CPU thread per BLAS/OpenMP pool, and bounded route/request timeouts. Increase output length only after block discovery and the first distributed RPC are stable.
+The staged first inference run is deliberately conservative: eight output tokens, 16-token prefill chunks, one CPU thread per BLAS/OpenMP pool, and bounded route/request timeouts. Increase output length only after block discovery and the first distributed RPC are stable. Workers publish a failure marker on failed jobs so the coordinator can distinguish a startup failure from a slow startup.
 
 ## What this architecture does and does not prove
 
@@ -58,3 +58,12 @@ The coordinator uses the repository-scoped `GITHUB_TOKEN` with `actions: write` 
 ## Current run
 
 The first staged coordinator run is [#51917834838](https://github.com/pirateal/MatrixFlow/actions/runs/51917834838). Its preflight and worker stages must be read from that run before marking the staged deployment successful. Do not copy success claims from the earlier parallel-matrix experiment to this staged design.
+
+
+## Orchestration debugging history
+
+- [Coordinator run #51917834838](https://github.com/pirateal/MatrixFlow/actions/runs/51917834838) passed coordinator mailbox creation and model preflight. GitHub successfully created worker run [#51917978041](https://github.com/pirateal/MatrixFlow/actions/runs/51917978041), but the dispatch endpoint returned an empty response body. The first controller incorrectly treated the missing body as a failed dispatch and did not retain the child run ID.
+- The orphaned worker run #51917978041 was explicitly cancelled by [cleanup run #51918086730](https://github.com/pirateal/MatrixFlow/actions/runs/51918086730).
+- [Coordinator run #51918168720](https://github.com/pirateal/MatrixFlow/actions/runs/51918168720) added run-ID discovery by a unique worker `run-name`, but the Actions API installation rate limit was exhausted before dispatch/lookup completed.
+- [Coordinator v2 run #51918214249](https://github.com/pirateal/MatrixFlow/actions/runs/51918214249) is the next attempt with the run-name lookup and worker readiness gates. Do not mark it successful until its worker runs and cleanup finish.
+- [Cancellation helper](../../.github/workflows/matrixflow-cancel-workflow-run.yml) is now a manual `workflow_dispatch` utility that accepts a run ID.
