@@ -360,6 +360,7 @@ class TestOpenDistributedComputer(unittest.TestCase):
             thread = threading.Thread(target=provider_main, daemon=True)
             try:
                 thread.start()
+                ready = False
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
                     with server.lock:
