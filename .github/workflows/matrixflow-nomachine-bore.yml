@@ -101,12 +101,17 @@ jobs:
 
           HOST="${ENDPOINT%:*}"
           PORT="${ENDPOINT##*:}"
+          RELAY_IP="$(getent ahostsv4 "$HOST" | awk 'NR==1 {print $1}' || true)"
           {
             echo "## MatrixFlow NoMachine desktop"
             echo
             printf '**Connection host:** %s\n' "$HOST"
             echo
             printf '**Connection port:** %s\n' "$PORT"
+            if [ -n "$RELAY_IP" ]; then
+              echo
+              printf '**Relay IPv4 fallback:** %s\n' "$RELAY_IP"
+            fi
             echo
             printf '**Login:** %s\n' "alex"
             echo
@@ -115,7 +120,7 @@ jobs:
             echo "Temporary free Pinggy TCP relay; endpoint expires when the tunnel or GitHub runner stops. Do not use for sensitive data."
           } >> "$GITHUB_STEP_SUMMARY"
 
-          printf 'host=%s\nport=%s\nusername=alex\n' "$HOST" "$PORT" > /tmp/nomachine-connection.txt
+          printf 'host=%s\nport=%s\nip=%s\nusername=alex\n' "$HOST" "$PORT" "$RELAY_IP" > /tmp/nomachine-connection.txt
           echo "NOMACHINE_HOST=$HOST" >> "$GITHUB_ENV"
           echo "NOMACHINE_PORT=$PORT" >> "$GITHUB_ENV"
           echo "NoMachine TCP endpoint: $HOST:$PORT"
