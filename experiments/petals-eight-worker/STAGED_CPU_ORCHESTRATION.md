@@ -414,3 +414,26 @@ For [coordinator #51931342080](https://github.com/pirateal/MatrixFlow/actions/ru
 | 3 | 24:32 | Intel Xeon Platinum 8573C | 10:06:37 |
 
 Each marker has a distinct boot ID and child workflow run ID. All four READY refs are present, and the coordinator has completed its sequential worker-dispatch step. The client inference step is currently running; its final result has not yet been observed.
+
+## Full-prompt prefill transport diagnosis: run #51931342080
+
+The full-prompt follow-up [#51931342080](https://github.com/pirateal/MatrixFlow/actions/runs/51931342080) completed with failure. It confirmed all four workers and all 32 blocks, but the KV-cache path failed on the first prefill chunk.
+
+Confirmed log facts:
+
+- Full Hermes tool prompt: `PROMPT_TOKENS=206`; prompt truncation was OFF.
+- All 32 blocks were online across four distinct workers.
+- A one-token direct distributed forward succeeded: logits `(1, 1, 128256)`, 4.056352 seconds.
+- KV session requested a 16-token prefill chunk, 13 chunks total, and two output tokens.
+- The first prefill request was serialized to 262,722 bytes and sent to worker 0.
+- Worker 0 received only 98,295 of the expected 262,722 bytes before its incoming P2P stream reset (about 94 KiB received).
+- The other workers had not yet received that first sequential prefill operation.
+- The client then timed out waiting for the response after 120 seconds. No `KV_PREFILL_CHUNK` completed, no decode step ran, no token was generated, and no throughput metric was written.
+
+This narrows the immediate failure to transfer of the large first KV-prefill request to the first block server. It is not a missing-block or model-load failure. The client does explicitly chunk low-level writes into 16 KiB pieces and drains after each, but the 262,722-byte protobuf payload still suffered a mid-stream reset. The responsible network component is not yet proven: it could be the selected relay/circuit, peer-side stream handling, or a lower-level size/backpressure issue.
+
+### Four-token prefill experiment
+
+A new controller [#51933123282](https://github.com/pirateal/MatrixFlow/actions/runs/51933123282) is queued behind the current five-relay run. It keeps the full 206-token prompt and the two-token generation-only check, but reduces `MF_PREFILL_CHUNK_TOKENS` from 16 to 4. This should reduce each activation request to roughly one quarter of the previous payload size (the exact serialized byte count will be logged). The goal is to distinguish a large-message transport failure from a more general streaming failure. No success is claimed until every prompt chunk and both output tokens pass.
+
+The currently active clean five-relay run is [#51932212903](https://github.com/pirateal/MatrixFlow/actions/runs/51932212903); it was dispatched before the four-token change and still uses 16-token prefill. Its workers should be allowed to finish their single test before the queued four-token controller starts.
