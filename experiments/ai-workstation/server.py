@@ -2,7 +2,7 @@
 """MatrixFlow AI Workstation demo: telemetry plus bounded, allowlisted tools."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, urlsplit
-import ast, ipaddress, json, math, os, platform, shutil, socket, subprocess, time, urllib.request, urllib.error, threading, secrets
+import ast, ipaddress, json, math, os, platform, shutil, socket, ssl, subprocess, time, urllib.request, urllib.error, threading, secrets
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(ROOT, "..", ".."))
@@ -314,18 +314,54 @@ def run_task(task):
                 "temporary_file_removed": True}
     if task == "network":
         results = {}
-        for host in ("github.com", "api.ipify.org", "cloudflare.com"):
+        targets = ("github.com", "api.ipify.org", "cloudflare.com",
+                   "api.openai.com", "ollama.com")
+        tls_context = ssl.create_default_context()
+        for host in targets:
             t0 = time.perf_counter()
             try:
-                socket.getaddrinfo(host, 443)
-                with socket.create_connection((host, 443), timeout=2):
-                    pass
-                results[host] = {"tcp_443": "PASS",
-                                 "seconds": round(time.perf_counter() - t0, 3)}
+                addresses = sorted({item[4][0] for item in socket.getaddrinfo(
+                    host, 443, type=socket.SOCK_STREAM)})
+                with socket.create_connection((host, 443), timeout=4) as raw:
+                    with tls_context.wrap_socket(raw, server_hostname=host) as secured:
+                        results[host] = {
+                            "dns": "PASS", "addresses": addresses[:6],
+                            "tcp_443": "PASS", "tls": secured.version(),
+                            "seconds": round(time.perf_counter() - t0, 3)}
             except Exception as exc:
-                results[host] = {"tcp_443": "FAIL",
-                                 "error": str(exc)[:160]}
-        return {"task": "Outbound DNS/TCP connectivity", "targets": results}
+                results[host] = {"dns_tcp_tls": "FAIL", "error": str(exc)[:160]}
+        http_checks = {}
+        probes = {
+            "openai": ("https://api.openai.com/v1/models", 401),
+            "ollama": ("https://ollama.com/api/tags", 200)
+        }
+        for name, (url, expected) in probes.items():
+            t0 = time.perf_counter()
+            request = urllib.request.Request(url, headers={
+                "User-Agent": "MatrixFlow-External-API-Diagnostics/1.0"})
+            try:
+                with urllib.request.urlopen(request, timeout=10) as response:
+                    code = response.status
+                    raw = response.read(2 * 1024 * 1024)
+            except urllib.error.HTTPError as exc:
+                code = exc.code
+                raw = exc.read(2 * 1024 * 1024)
+            except Exception as exc:
+                http_checks[name] = {"reachable": False, "error": str(exc)[:180]}
+                continue
+            detail = {"http_status": code, "expected_without_key": expected,
+                      "seconds": round(time.perf_counter() - t0, 3)}
+            if name == "ollama" and code == 200:
+                try:
+                    detail["public_model_count"] = len(json.loads(raw).get("models", []))
+                except Exception:
+                    detail["public_model_count"] = None
+            detail["result"] = ("PASS" if code == expected else "UNEXPECTED STATUS")
+            if name == "openai" and code == 401:
+                detail["note"] = "Endpoint reached; authentication is required for model access."
+            http_checks[name] = detail
+        return {"task": "Outbound DNS, TCP, TLS and external API checks",
+                "targets": results, "http_api_checks": http_checks}
     if task == "refresh":
         return {"task": "Telemetry refreshed", "status": status()}
     raise ValueError("Unknown task. Use one of: cpu, matrix, disk, network, refresh.")
