@@ -495,9 +495,22 @@ The relay has only been compiled and tested in CI. It is **not running or public
 
 ### Current smaller-prefill experiment
 
-Run [#51933123282](https://github.com/pirateal/MatrixFlow/actions/runs/51933123282) is the four-token prefill comparison. It has passed coordinator preflight and is staging sequentially. At the latest check, workers 0 and 1 had published READY markers for `0:8` and `8:16`; worker 2 had not yet been dispatched. The client step has not started, so no result is available yet.
+Run [#51933123282](https://github.com/pirateal/MatrixFlow/actions/runs/51933123282) is the four-token prefill comparison. It has passed coordinator preflight and all four independent workers have now published READY markers for `0:8`, `8:16`, `16:24`, and `24:32`. The coordinator has started the route-discovery and cached-decode benchmark step. Its result is not yet available; no successful full-prompt generation or throughput result should be claimed until the logs or metrics artifact confirm it.
 
 
 ## Current staged Hermes v6 status at relay validation checkpoint (2026-12-26)
 
-Coordinator [#51933123282](https://github.com/pirateal/MatrixFlow/actions/runs/51933123282) remains in progress. Worker 0 READY confirms blocks `0:8`; worker 1 READY confirms `8:16`; worker 2 READY confirms `16:24`. Worker 3 [#51935053391](https://github.com/pirateal/MatrixFlow/actions/runs/51935053391) has been dispatched for blocks `24:32` and is installing the pinned Petals CPU runtime. Its readiness marker has not yet appeared. The coordinator has not reached inference, so this attempt has no 32/32 route result, no generated token, and no throughput result. It still uses the existing five-entry static relay list; the newly built high-capacity relay has not been deployed or inserted into the controller/worker configuration.
+Coordinator [#51933123282](https://github.com/pirateal/MatrixFlow/actions/runs/51933123282) remains in progress. All four READY refs are present for workers 0–3, covering the complete `0:32` transformer-block range. The coordinator has completed the sequential dispatch gate and is running `Discover all 32 blocks and benchmark cached decode`. The coordinator log is not yet available while the job is active, so remote route coverage, prefill completion, generated tokens, and tokens/second remain unverified. This run still uses the existing five-entry static relay list; the newly built high-capacity relay is not yet deployed or configured in the controller/workers.
+
+
+### Windows first-host deployment preparation
+
+The Windows launcher and firewall helpers are now included:
+- `install-relay-firewall.bat` adds inbound TCP 4001 and UDP 4001 rules (must be run as Administrator).
+- `remove-relay-firewall.bat` removes those two named rules.
+- `start-relay-windows.bat` prompts for the public IPv4 and explicit relay peer allow-list, then starts the relay. Keep the console and the `matrixflow-relay-key.bin` file persistent.
+- The relay README now describes router forwarding and a CGNAT check. A public IPv4 shown by an IP-check site is not enough by itself: compare it with the router's WAN IPv4. If the WAN address is in `100.64.0.0/10`, RFC1918 space, or differs from the public address, the home router is behind upstream NAT and a VPS is the better host.
+
+The packaging workflow is being updated to produce a single `matrixflow-relay-windows-deployment` artifact containing the executable, launcher, firewall scripts, and README. CI run [#51935279903](https://github.com/pirateal/MatrixFlow/actions/runs/51935279903) has passed its test job; its Linux/Windows build jobs are pending at this checkpoint.
+
+**Important peer-identity caveat:** the staged GitHub runners are ephemeral, so worker peer IDs can change between workflow runs. The relay's allow-list must contain the active coordinator/worker peer IDs for the run that will use it. Do not leave `*` enabled as a permanent workaround. The integration wiring must arrange safe allow-list distribution/refresh before the workers are switched to the home relay.
