@@ -441,3 +441,6 @@ Run: https://github.com/pirateal/MatrixFlow/actions/runs/51964248601
 Added `experiments/distributed_tcp_fabric/bench_mf_tcp_wan_coordinator.py` and `bench_mf_tcp_wan_worker.py`, orchestrated by `.github/workflows/matrixflow-native-wan-benchmark.yml`. The test uses one coordinator runner and one remote worker. Both stay on one persistent TCP connection through the temporary reverse relay. The benchmark alternates Python and native-C frame send/receive batches, reversing order between repeats to reduce ordering bias. It tests 0-, 64-, 256-, 1,024-, and 4,096-byte payloads, validates every echoed byte, and reports median/p95 round-trip latency and round-trips per second.
 
 This is still a measurement of the outbound TCP + relay route available in GitHub Actions, not direct peer sockets or an unrelayed public internet path. The benchmark run is linked at https://github.com/pirateal/MatrixFlow/actions/runs/51964705519.
+
+
+The production framed worker and coordinator now both enable TCP_NODELAY on their persistent TCP sockets. This is a low-latency socket setting for small request/response frames; it does not change TCP reliability, routing, or the relay topology.
