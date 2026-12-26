@@ -22,6 +22,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Test MatrixFlow TCP coordinator and FP4 tile exchange
+        run: python experiments/two-cpu-messaging-lab/coordinator.py --rounds 5
       - name: Start local NATS JetStream broker
         run: |
           docker run -d --name matrixflow-nats -p 4222:4222 nats:2.10-alpine -js
@@ -75,6 +77,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Test MatrixFlow TCP coordinator and FP4 tile exchange
+        run: python experiments/two-cpu-messaging-lab/coordinator.py --rounds 5
       - name: Start local NATS JetStream broker
         run: |
           docker run -d --name matrixflow-nats -p 4222:4222 nats:2.10-alpine -js
