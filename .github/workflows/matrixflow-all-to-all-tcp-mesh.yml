@@ -49,12 +49,12 @@ jobs:
                   while True:
                       magic=rx(c,4)
                       if magic==b"MF4M":
-                          b=rx(c,35); src,dst,seq=b[:3]
+                          b=rx(c,BODY); src,dst,seq=b[:3]
                           if src!=wid or not 1<=dst<=W or dst==src: raise ValueError("bad message route")
                           send(dst,b"MF4I"+b)
                           with lock: totals["messages"]+=1
                       elif magic==b"MF4K":
-                          b=rx(c,BODY); src,dst,seq=b[:3]
+                          b=rx(c,35); src,dst,seq=b[:3]
                           if src!=wid or not 1<=dst<=W or dst==src: raise ValueError("bad ack route")
                           send(dst,b"MF4A"+b)
                           with lock: totals["acks"]+=1
