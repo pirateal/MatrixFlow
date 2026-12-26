@@ -201,7 +201,7 @@ jobs:
           sudo kubectl get pods -o wide
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
           chmod +x /tmp/cloudflared
-          /tmp/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:30080 --output json >/tmp/site-tunnel.log 2>&1 &
+          /tmp/cloudflared tunnel --no-autoupdate --url http://10.240.0.2:30080 --output json >/tmp/site-tunnel.log 2>&1 &
           SITEPID=$!
           SITEURL=""
           for i in $(seq 1 75); do
