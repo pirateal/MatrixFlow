@@ -226,7 +226,9 @@ def main() -> int:
                     use_cache=True,
                     session=session,
                 )
-            if step_output.ndim != 2 or step_output.shape[0] != 1 or step_output.shape[1] != 1:
+            # The first generate() call returns prompt + first token;
+            # resumed calls return only the newly generated token.
+            if step_output.ndim != 2 or step_output.shape[0] != 1 or step_output.shape[1] < 1:
                 raise RuntimeError(
                     f"Decode step {step + 1} returned unexpected shape {tuple(step_output.shape)}"
                 )
