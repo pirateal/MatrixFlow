@@ -145,8 +145,8 @@ class Endpoint:
                                 packet.payload[ip_header_len + 4:ip_header_len + 8], "big"
                             )
                             tcp_flow = (
-                                packet.payload[ip_header_len:ip_header_len + 4],
-                                packet.payload[ip_header_len + 4:ip_header_len + 8],
+                                packet.payload[12:20],  # IPv4 source and destination addresses
+                                packet.payload[ip_header_len:ip_header_len + 4],  # TCP source/destination ports
                             )
                             # Keep packets from unrelated TCP connections flowing.
                             # Only reorder a later segment belonging to the exact same
