@@ -17,11 +17,93 @@ import torch
 from transformers import AutoTokenizer
 
 from ipfs_hivemind_patch import MatrixFlowIPFSDHT
+from hivemind.p2p import P2P
+from hivemind.proto import runtime_pb2
 
 # Keep Petals' original model and RPC implementation; replace only its
 # Hivemind DHT transport constructor with the MatrixFlow relay bridge.
 import petals.client.routing.sequence_manager as sequence_manager_module
 sequence_manager_module.DHT = MatrixFlowIPFSDHT
+
+# Trace the actual libp2p inference stream boundaries, not just Petals' input
+# queue. This distinguishes stream-open, request-write, and response-read
+# failures for each remote block group.
+_original_call_binary_stream_handler = P2P.call_binary_stream_handler
+
+async def _matrixflow_trace_call_binary_stream_handler(self, peer_id, handler_name):
+    if not str(handler_name).endswith(".rpc_inference"):
+        return await _original_call_binary_stream_handler(self, peer_id, handler_name)
+    print(
+        f"MFC_CLIENT_P2P_STREAM_OPEN=START handler={handler_name} peer={peer_id}",
+        flush=True,
+    )
+    try:
+        result = await _original_call_binary_stream_handler(self, peer_id, handler_name)
+    except Exception as exc:
+        print(
+            f"MFC_CLIENT_P2P_STREAM_OPEN=ERROR type={type(exc).__name__} message={exc}",
+            flush=True,
+        )
+        raise
+    print(
+        f"MFC_CLIENT_P2P_STREAM_OPEN=PASS handler={handler_name} stream={result[0]!r}",
+        flush=True,
+    )
+    return result
+
+P2P.call_binary_stream_handler = _matrixflow_trace_call_binary_stream_handler
+
+_original_send_protobuf = P2P.send_protobuf
+
+async def _matrixflow_trace_send_protobuf(protobuf, writer):
+    if not isinstance(protobuf, runtime_pb2.ExpertRequest):
+        return await _original_send_protobuf(protobuf, writer)
+    print(
+        f"MFC_CLIENT_P2P_STREAM_SEND=START uid={protobuf.uid!r} "
+        f"tensors={len(protobuf.tensors)} metadata_bytes={len(protobuf.metadata)}",
+        flush=True,
+    )
+    try:
+        result = await _original_send_protobuf(protobuf, writer)
+    except Exception as exc:
+        print(
+            f"MFC_CLIENT_P2P_STREAM_SEND=ERROR type={type(exc).__name__} message={exc}",
+            flush=True,
+        )
+        raise
+    print("MFC_CLIENT_P2P_STREAM_SEND=PASS", flush=True)
+    return result
+
+P2P.send_protobuf = staticmethod(_matrixflow_trace_send_protobuf)
+
+_original_receive_protobuf = P2P.receive_protobuf
+
+async def _matrixflow_trace_receive_protobuf(input_protobuf_type, reader):
+    if input_protobuf_type is not runtime_pb2.ExpertResponse:
+        return await _original_receive_protobuf(input_protobuf_type, reader)
+    print("MFC_CLIENT_P2P_STREAM_RECEIVE=WAIT", flush=True)
+    try:
+        response, error = await _original_receive_protobuf(input_protobuf_type, reader)
+    except Exception as exc:
+        print(
+            f"MFC_CLIENT_P2P_STREAM_RECEIVE=ERROR type={type(exc).__name__} message={exc}",
+            flush=True,
+        )
+        raise
+    if error is not None:
+        print(
+            f"MFC_CLIENT_P2P_STREAM_RECEIVE=RPC_ERROR message={error.message}",
+            flush=True,
+        )
+    else:
+        print(
+            f"MFC_CLIENT_P2P_STREAM_RECEIVE=PASS tensors={len(response.tensors)}",
+            flush=True,
+        )
+    return response, error
+
+P2P.receive_protobuf = staticmethod(_matrixflow_trace_receive_protobuf)
+print("MFC_CLIENT_P2P_STREAM_TRACE=INSTALLED", flush=True)
 
 from petals import AutoDistributedModelForCausalLM
 from petals.client.inference_session import _ServerInferenceSession
@@ -247,6 +329,31 @@ def main() -> int:
     print("TOOL_PROMPT_TOKENS=" + str(prompt_tokens), flush=True)
     print("TOOL_NAME_EXPECTED=get_cluster_status", flush=True)
     print("TOOL_ARGUMENT_CLUSTER_EXPECTED=alpha", flush=True)
+
+    # First exercise ordinary distributed Llama forward (unary remote RPC)
+    # with one real tokenizer token. If this passes but the following
+    # InferenceSession stream fails, model weights/routes are usable and the
+    # failure is isolated to the streaming KV-cache RPC path.
+    print("DIRECT_RPC_TEST=START input_tokens=1", flush=True)
+    direct_rpc_start = time.perf_counter()
+    with torch.inference_mode():
+        direct_rpc_output = model(input_ids[:, :1], return_dict=True)
+    direct_rpc_elapsed = time.perf_counter() - direct_rpc_start
+    direct_logits = getattr(direct_rpc_output, "logits", None)
+    if not isinstance(direct_logits, torch.Tensor):
+        raise RuntimeError(
+            "Direct distributed forward did not return a logits tensor: "
+            + repr(type(direct_logits))
+        )
+    if direct_logits.ndim != 3 or direct_logits.shape[0] != 1 or direct_logits.shape[1] != 1:
+        raise RuntimeError(f"Unexpected direct-forward logits shape: {tuple(direct_logits.shape)}")
+    if not torch.isfinite(direct_logits).all():
+        raise RuntimeError("Direct distributed forward returned NaN or Inf logits")
+    print(
+        f"DIRECT_RPC_TEST=PASS logits_shape={tuple(direct_logits.shape)} "
+        f"seconds={direct_rpc_elapsed:.6f}",
+        flush=True,
+    )
 
     max_new_tokens = int(os.environ.get("MF_GENERATION_TOKENS", "64"))
     if max_new_tokens < 1:
