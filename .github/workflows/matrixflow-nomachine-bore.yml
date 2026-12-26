@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       alex_password:
-        description: "Temporary password for the alex desktop account (use a one-off password)"
+        description: "Unique one-off password, at least 14 characters. Never reuse a personal password."
         required: true
         type: string
 
@@ -27,7 +27,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xfce4 xfce4-terminal dbus-x11 xvfb curl ca-certificates \
+            xfce4 xfce4-terminal dbus-x11 xvfb curl ca-certificates jq \
             build-essential pkg-config libssl-dev cargo
           curl -fL --retry 3 \
             https://web9001.nomachine.com/download/10.3/Linux/nomachine-personal-edition_10.3.10_1_amd64.deb \
@@ -38,19 +38,24 @@ jobs:
 
       - name: Start authenticated desktop and TCP relay
         shell: bash
-        env:
-          ALEX_PASSWORD: ${{ inputs.alex_password }}
         run: |
           set -euo pipefail
+
+          # Read dispatch input from the event file instead of an env mapping;
+          # GitHub prints step environment values in the Actions log header.
+          ALEX_PASSWORD="$(jq -r '.inputs.alex_password // empty' "$GITHUB_EVENT_PATH")"
+          if [ -z "$ALEX_PASSWORD" ]; then
+            echo "::error::No password supplied. Enter a one-off password in Run workflow."
+            exit 1
+          fi
           if [ "${#ALEX_PASSWORD}" -lt 14 ]; then
-            echo "::error::Use a one-off password at least 14 characters long."
+            echo "::error::Use a unique one-off password of at least 14 characters."
             exit 1
           fi
           echo "::add-mask::$ALEX_PASSWORD"
           sudo useradd --create-home --shell /bin/bash alex
-          printf 'alex:%s\n' "$ALEX_PASSWORD" | sudo chpasswd
+          printf 'alex:%s\\n' "$ALEX_PASSWORD" | sudo chpasswd
           unset ALEX_PASSWORD
-
           Xvfb :0 -screen 0 1440x900x24 -ac -nolisten tcp >/tmp/xvfb.log 2>&1 &
           sleep 2
           sudo -u alex env DISPLAY=:0 dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
