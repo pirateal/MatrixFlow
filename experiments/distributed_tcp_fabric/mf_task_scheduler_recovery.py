@@ -1,8 +1,9 @@
 """MatrixFlow framed task-queue recovery experiment.
 
-Four outbound TCP workers share a broker-managed FP4 task queue. Worker 2 is
-deliberately disconnected while holding task 0. The broker detects the lost
-lease, puts the task back on the queue, and another worker completes it.
+Four outbound TCP workers share a broker-managed FP4 task queue. Worker 2
+deliberately stops responding while holding task 0 but leaves its TCP socket
+open. The coordinator's lease watchdog expires the task, quarantines the worker,
+requeues the unfinished task, and another worker completes it.
 """
 from __future__ import annotations
 
@@ -25,6 +26,8 @@ TASK_COUNT = 32
 NODES = 2048
 FAULT_WORKER = 2
 FAULT_TASK = 0
+LEASE_SECONDS = 5.0
+FAULT_STALL_SECONDS = 8.0
 
 
 def task_values(task_id: int) -> list[int]:
@@ -45,12 +48,14 @@ class MatrixFlowTaskScheduler:
         self.lost: set[int] = set()
         self.queue = deque(range(1, TASK_COUNT))
         self.active: dict[int, int] = {}
+        self.lease_deadlines: dict[int, float] = {}
         self.pending: dict[int, int] = {}
         self.completed: set[int] = set()
         self.attempts: dict[int, int] = defaultdict(int)
         self.task_history: dict[int, list[int]] = defaultdict(list)
         self.fault_task_assigned = False
         self.reassigned = 0
+        self.lease_expiries = 0
         self.heartbeats = 0
         self.results = 0
         self.errors: list[str] = []
@@ -111,6 +116,7 @@ class MatrixFlowTaskScheduler:
                             if worker_id in self.active:
                                 raise ValueError("worker requested work while holding a lease")
                             self.active[worker_id] = task_id
+                            self.lease_deadlines[task_id] = time.monotonic() + LEASE_SECONDS
                             self.pending[task_id] = worker_id
                             self.attempts[task_id] += 1
                             self.task_history[task_id].append(worker_id)
@@ -154,6 +160,7 @@ class MatrixFlowTaskScheduler:
                         if task_id in self.completed:
                             raise ValueError("duplicate task result")
                         self.active.pop(worker_id, None)
+                        self.lease_deadlines.pop(task_id, None)
                         self.pending.pop(task_id, None)
                         self.completed.add(task_id)
                         self.results += 1
@@ -193,13 +200,16 @@ class MatrixFlowTaskScheduler:
             if worker_id is not None:
                 with self.lock:
                     leased = self.active.pop(worker_id, None)
-                    if (
+                    if worker_id in self.lost:
+                        # The watchdog already requeued this worker's task.
+                        expected_loss = True
+                    elif (
                         worker_id == FAULT_WORKER
                         and leased == FAULT_TASK
-                        and worker_id not in self.lost
                         and not clean_done
                     ):
                         self.pending.pop(leased, None)
+                        self.lease_deadlines.pop(leased, None)
                         self.queue.appendleft(leased)
                         self.lost.add(worker_id)
                         expected_loss = True
@@ -225,6 +235,39 @@ class MatrixFlowTaskScheduler:
             except OSError:
                 pass
 
+    def lease_watchdog(self) -> None:
+        """Expire workers that do not renew task leases before their deadline."""
+        while not self.finish_event.is_set():
+            expired = []
+            now = time.monotonic()
+            with self.lock:
+                for worker_id, task_id in list(self.active.items()):
+                    deadline = self.lease_deadlines.get(task_id)
+                    if deadline is not None and now >= deadline:
+                        self.active.pop(worker_id, None)
+                        self.lease_deadlines.pop(task_id, None)
+                        self.pending.pop(task_id, None)
+                        self.queue.appendleft(task_id)
+                        self.lost.add(worker_id)
+                        self.lease_expiries += 1
+                        conn = self.connections.get(worker_id)
+                        if conn is not None:
+                            expired.append((worker_id, task_id, conn))
+                        print(
+                            "MF_SCHEDULER_LEASE_EXPIRED",
+                            "WORKER", worker_id,
+                            "TASK", task_id,
+                            "LEASE_SECONDS", LEASE_SECONDS,
+                            "REQUEUED",
+                            flush=True,
+                        )
+            for worker_id, task_id, conn in expired:
+                try:
+                    conn.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            time.sleep(0.05)
+
     def run(self) -> None:
         server = socket.socket()
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -244,6 +287,9 @@ class MatrixFlowTaskScheduler:
             server.close()
             raise SystemExit("worker registration timeout")
 
+        watchdog_thread = threading.Thread(target=self.lease_watchdog, daemon=True)
+        watchdog_thread.start()
+
         for worker_id in range(1, WORKERS + 1):
             self.send_to(worker_id, Frame(ACK, 0, 0, b"READY"))
 
@@ -260,6 +306,7 @@ class MatrixFlowTaskScheduler:
             attempts = dict(self.attempts)
             history = {task: list(owners) for task, owners in self.task_history.items()}
             reassigned = self.reassigned
+            lease_expiries = self.lease_expiries
             heartbeats = self.heartbeats
             results = self.results
             errors = list(self.errors)
@@ -279,6 +326,7 @@ class MatrixFlowTaskScheduler:
             "RESULTS", results,
             "FP4_NODES", len(completed) * NODES,
             "REASSIGNED", reassigned,
+            "LEASE_EXPIRED", lease_expiries,
             "TASK0_ATTEMPTS", attempts.get(FAULT_TASK, 0),
             "TASK0_HISTORY", task0_history,
             "HEARTBEATS", heartbeats,
@@ -297,6 +345,7 @@ class MatrixFlowTaskScheduler:
             or completed != set(range(TASK_COUNT))
             or results != TASK_COUNT
             or reassigned != 1
+            or lease_expiries != 1
             or attempts.get(FAULT_TASK) != 2
             or len(task0_history) != 2
             or task0_history[0] != FAULT_WORKER
@@ -348,13 +397,17 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
         # Deliberate fault injection: worker 2 drops task 0 before computing or
         # returning a result. The broker must detect EOF and requeue its lease.
         if worker_id == FAULT_WORKER and task_id == FAULT_TASK:
-            sock.close()
+            # Leave TCP open but stop sending messages so the broker must
+            # expire the lease without relying on EOF detection.
             print(
-                "MF_SCHEDULER_INJECTED_WORKER_LOSS",
+                "MF_SCHEDULER_INJECTED_SILENT_WORKER",
                 "WORKER", worker_id,
                 "TASK", task_id,
+                "STALL_SECONDS", FAULT_STALL_SECONDS,
                 flush=True,
             )
+            time.sleep(FAULT_STALL_SECONDS)
+            sock.close()
             return
 
         values = unpack_fp4(response.payload[8:], count)
