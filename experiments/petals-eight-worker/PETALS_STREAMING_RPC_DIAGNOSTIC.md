@@ -162,3 +162,13 @@ The corrected run [#51903991638](https://github.com/pirateal/MatrixFlow/actions/
 ### Petals runner concurrency control
 
 The Hermes workflow previously used `matrixflow-petals-hermes3-${{ github.run_id }}` as its concurrency group. Because every run has a unique ID, that did not serialize anything and allowed multiple seven-worker model swarms to compete for hosted runners. Commit [4720689](https://github.com/pirateal/MatrixFlow/commit/472068905e9547378d5561c191ea431d483f0761) aligns it with the shared per-branch `matrixflow-petals-${{ github.ref }}` group used by the other Petals workflows, cancelling superseded runs instead of allowing duplicate model loads.
+
+### Follow-up: route wait window and worker shell invocation correction
+
+Two more workflow defects were found while checking why the seven-worker client timed out before all shards appeared:
+
+1. The client route wait was 600 seconds, while some worker jobs were still in their install/load steps. In separate runs the absent shard varied (blocks 16–19 in one run, 24–27 in another) and the corresponding worker job was still active or waiting for a hosted runner. This is a startup/availability timing symptom, not a fixed bad block range. Commit [217e24b](https://github.com/pirateal/MatrixFlow/commit/217e24b878e6ff55af12105304fc44ea53b7c203) extends route discovery to 1,020 seconds, while the server's own load command remains capped at 1,080 seconds. The client step/job bounds are now 21/23 minutes, preserving a hard timeout rather than polling forever. Default generation is bounded to 48 tokens after routes become available.
+
+2. The explanatory comments for `--max_batch_size` had been placed directly after a shell line ending in `\\`. Bash consumes the escaped newline before parsing comments; that interrupted the multi-line command and meant the worker-side CLI argument was not reliably part of the Python command. Commit [c86ed3a](https://github.com/pirateal/MatrixFlow/commit/c86ed3acf71dd3c72f29b3ef18b17fdd6a469148) moves the comments before the command and keeps `--max_batch_size "$MF_WORKER_MAX_BATCH_TOKENS"` inside the continued Petals invocation.
+
+The newest run [#51904961306](https://github.com/pirateal/MatrixFlow/actions/runs/51904961306) is queued on commit `c86ed3a` at the time of this note. It is the first run containing the worker-side shell correction and the longer bounded route wait. The 205-token preflight from #51903991638 validated the exact prompt but that run was cancelled before worker-side inference; it must not be counted as a distributed model pass.
