@@ -17,7 +17,7 @@ This branch keeps the browser responsiveness baseline lightweight and adds an **
 In the repository, open **Settings → Secrets and variables → Actions → New repository secret** and add:
 
 1. `TS_AUTHKEY`: a Tailscale auth key for your tailnet. Use a short-lived/ephemeral key if possible. Do not put the key in source code or workflow inputs.
-2. `DESKTOP_PASSWORD`: a strong, unique password for the temporary Linux `runner` account.
+2. `DESKTOP_PASSWORD`: a strong, unique password for the temporary Linux `alex` account. Do not use a password posted in a chat or reused elsewhere.
 
 The workflow uses the official NoMachine Personal Edition DEB package (version 10.3.10_1) and verifies its published MD5 checksum before installation. NoMachine download page: https://download.nomachine.com/download/?id=43&platform=linux
 
@@ -28,7 +28,7 @@ The workflow uses the official NoMachine Personal Edition DEB package (version 1
 3. Open the running job and find the **Connection details** step.
 4. On Windows or macOS, install NoMachine Player from https://www.nomachine.com/download.
 5. Create an NX connection to the Tailscale IP shown in the log, port `4000`.
-6. Sign in as user `runner` with the `DESKTOP_PASSWORD` secret.
+6. Sign in as user `alex` with the `DESKTOP_PASSWORD` secret.
 
 Both devices must be connected to the same Tailscale network. The runner will stop automatically after 45 minutes. Starting a replacement run cancels the previous run in this concurrency group.
 
