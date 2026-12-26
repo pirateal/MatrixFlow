@@ -348,3 +348,42 @@ The workflow uses four logical peer identities, with worker 1 running locally on
 Run 51961834768 passed all 10 protocol unit tests, including a round-trip test for the TASK_REQUEST frame used by the shared task queue.
 
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/51961834768
+
+
+## Rate-calibrated adaptive FP4 work allocation
+
+Run 51963478964 passed the full framed TCP, all-to-all peer compute, worker-loss recovery, and adaptive workload allocation sequence. After the fixed recovery queue completed, the three surviving workers each processed a 131,072-node calibration tile. The worker timed only its local FP4 transform; network transfer and coordinator overhead were excluded from the measured compute rate.
+
+The coordinator used the observed node rate to choose a bounded tile size targeting approximately one millisecond of local transform work, quantized in 4,096-node units. It then split the remaining 196,608-node adaptive workload in proportion to the three measured rates using largest-remainder allocation, preserving the exact total node count.
+
+Measured peer calibration and assignments in this run:
+
+| Peer | Measured rate | Tile size | Assigned work | Completed tasks |
+|---|---:|---:|---:|---:|
+| 1 (local worker) | 20.80M nodes/s | 20,480 nodes | 61,440 nodes | 3 |
+| 2 (remote runner) | 16.72M nodes/s | 16,384 nodes | 49,152 nodes | 3 |
+| 3 (remote runner) | 27.99M nodes/s | 28,672 nodes | 86,016 nodes | 3 |
+| **Total** | — | — | **196,608 nodes** | **9** |
+
+Coordinator verification:
+- Calibration reports: 3 of 3
+- Distinct tile sizes: 3
+- Adaptive tasks independently validated: 9
+- Adaptive FP4 nodes processed: 196,608 of 196,608
+- Per-worker node budgets exactly matched completed nodes
+- Queue remaining: 0
+- In-flight leases remaining: 0
+- Worker-4 disconnect and task-9000 reassignment: passed
+- Peer compute: 12 directed tasks and 12 acknowledgements passed
+- Coordinator errors: 0
+- Final marker: MF_FRAMED_TCP_ADAPTIVE_RECOVERY_PASS
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51963478964
+
+This is a functional scheduler test, not a distributed speedup benchmark. The calibration rate measures the local Python FP4 transform only and is affected by runtime noise and the runner's available CPU share. The allocation rule adapts tile size and total work share to those measured rates; end-to-end throughput still needs repeated trials with network overhead, task latency, and CPU utilisation measured separately.
+
+## Adaptive and transport unit tests
+
+Run 51963483380 passed all 19 unit tests: 10 framed TCP/FP4 transport tests and 9 adaptive scheduler tests covering deterministic transforms, tile bounds, tile-size scaling, rate-proportional budgets, and exact work conservation.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51963483380
