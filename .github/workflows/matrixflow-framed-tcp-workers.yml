@@ -71,14 +71,14 @@ jobs:
         shell: bash
         run: |
           for i in $(seq 1 240); do
-            grep -q MF_FRAMED_TCP_PEER_COMPUTE_RECOVERY_PASS /tmp/mf-framed.log && break
+            grep -q MF_FRAMED_TCP_ADAPTIVE_RECOVERY_PASS /tmp/mf-framed.log && break
             kill -0 "$(cat /tmp/mf-framed.pid)" 2>/dev/null || break
             sleep 2
           done
           cat /tmp/mf-framed.log
           kill "$(cat /tmp/mf-framed.pid)" 2>/dev/null || true
           kill "$(cat /tmp/mf-framed-pinggy.pid)" 2>/dev/null || true
-          grep -q MF_FRAMED_TCP_PEER_COMPUTE_RECOVERY_PASS /tmp/mf-framed.log
+          grep -q MF_FRAMED_TCP_ADAPTIVE_RECOVERY_PASS /tmp/mf-framed.log
 
   workers:
     strategy:
