@@ -22,9 +22,9 @@ fi
 cat >"$STAGE/metadata/manifest.txt" <<EOF
 MatrixFlow TapeDrive snapshot
 Created UTC: $(date -u +%Y-%m-%dT%H:%M:%SZ)
-Runner: \${RUNNER_NAME:-unknown}
-Repository: \${GITHUB_REPOSITORY:-unknown}
-Run: \${GITHUB_RUN_ID:-unknown}
+Runner: ${RUNNER_NAME:-unknown}
+Repository: ${GITHUB_REPOSITORY:-unknown}
+Run: ${GITHUB_RUN_ID:-unknown}
 Credentials: deliberately excluded
 EOF
 mkdir -p "$GITHUB_WORKSPACE/tape-output"
