@@ -38,22 +38,16 @@ The current trace does not prove that the protobuf request was successfully writ
 
 Do not label this as a Petals model-loading failure. Do not label it as a MatrixFlow TCP/TUN failure either.
 
-## P2P stream instrumentation staged for the next run
+## P2P stream instrumentation committed
 
-Two dedicated entry points have been added so the already-validated baseline scripts remain unchanged:
+Commit: [`1e77d01`](https://github.com/pirateal/MatrixFlow/commit/1e77d0145782fad67b201468c4346880c660515f)
 
-- `run_client_ipfs_stream_debug.py` traces `P2P.call_binary_stream_handler`, the actual `P2P.send_protobuf(ExpertRequest)` write, and the first `P2P.receive_protobuf(ExpertResponse)`.
-- `run_server_ipfs_stream_debug.py` confirms Hivemind registered `TransformerConnectionHandler.rpc_inference`, then wraps the P2P stream handler to log entry before Petals waits for its first request.
+Two dedicated entry points keep the previously tested Petals client/server scripts unchanged:
 
-The single-worker workflow invokes these wrappers and compiles them before startup. Interpret the next logs as follows:
+- `run_client_ipfs_stream_debug.py` traces libp2p stream open, the actual `ExpertRequest` protobuf write, and the first `ExpertResponse` read.
+- `run_server_ipfs_stream_debug.py` confirms Hivemind's inference-handler registration and traces entry into the incoming P2P stream handler before Petals waits for its first request.
 
-- Client stream open fails: inspect peer/handler negotiation.
-- Stream open passes but protobuf send does not: inspect client writer/backpressure.
-- Send passes but worker P2P stream handler never enters: inspect libp2p relay delivery or remote handler registration.
-- Worker P2P stream handler enters but the Petals method does not: inspect request parsing and dispatch.
-- Petals method enters but no response arrives: inspect server-side cache allocation and inference execution.
-
-Keep this test at one worker. Do not fan out to multiple model shards until one streamed request and response succeeds.
+The single-worker workflow now invokes these wrappers and compiles them before model startup. Run [#51896287976](https://github.com/pirateal/MatrixFlow/actions/runs/51896287976) is currently **in_progress**; its client has started, while the single CPU worker is still queued. No inference-stream result has been recorded yet.
 
 ## Concurrent Hermes 3 test
 
