@@ -47,6 +47,26 @@ class MockProvider(BaseHTTPRequestHandler):
         if self.path == "/v1/chat/completions":
             OBSERVED["openai"].append(payload)
             has_tool_result = any(m.get("role") == "tool" for m in payload.get("messages", []))
+            if not has_tool_result and "stream_options" in payload:
+                body=json.dumps({"error":{"message":"Unsupported parameter: stream_options"}}).encode()
+                self.send_response(400)
+                self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(body)))
+                self.send_header("Connection","close")
+                self.end_headers()
+                self.wfile.write(body)
+                self.close_connection=True
+                return
+            if not has_tool_result and "max_tokens" in payload:
+                body=json.dumps({"error":{"message":"Unsupported parameter: max_tokens. Use max_completion_tokens"}}).encode()
+                self.send_response(400)
+                self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(body)))
+                self.send_header("Connection","close")
+                self.end_headers()
+                self.wfile.write(body)
+                self.close_connection=True
+                return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
@@ -55,20 +75,6 @@ class MockProvider(BaseHTTPRequestHandler):
             if has_tool_result:
                 self._sse({"choices":[{"delta":{"content":"OpenAI mock received MatrixFlow's result."}}]})
                 self._sse({"choices":[],"usage":{"prompt_tokens":31,"completion_tokens":9}})
-            elif "stream_options" in payload:
-                body=json.dumps({"error":{"message":"Unsupported parameter: stream_options"}}).encode()
-                self.send_header("Content-Length",str(len(body)))
-                self.wfile.write(body)
-                self.wfile.flush()
-                self.close_connection=True
-                return
-            elif "max_tokens" in payload:
-                body=json.dumps({"error":{"message":"Unsupported parameter: max_tokens. Use max_completion_tokens"}}).encode()
-                self.send_header("Content-Length",str(len(body)))
-                self.wfile.write(body)
-                self.wfile.flush()
-                self.close_connection=True
-                return
             else:
                 assert "max_completion_tokens" in payload
                 advertised = payload.get("tools", [])
@@ -87,7 +93,6 @@ class MockProvider(BaseHTTPRequestHandler):
             self.wfile.flush()
             self.close_connection = True
             return
-
         if self.path == "/api/chat":
             OBSERVED["ollama"].append(payload)
             has_tool_result = any(m.get("role") == "tool" for m in payload.get("messages", []))
