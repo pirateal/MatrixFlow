@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/matrixflow-durable-eight-cpu-queue.yml"
       - "experiments/network_controller/compute_queue_worker.py"
+      - "experiments/network_controller/benchmark_int8_matvec.py"
       - "experiments/network_controller/compute_queue_demo.py"
       - "experiments/nat_traversal/int8_matvec.c"
   workflow_dispatch:
@@ -64,9 +65,12 @@ jobs:
             experiments/nat_traversal/int8_matvec.c \
             -o /tmp/matrixflow-int8/libmatrixflow_int8.so
           cd experiments/network_controller
-          python -m py_compile compute_queue_worker.py compute_queue_demo.py
+          python -m py_compile compute_queue_worker.py benchmark_int8_matvec.py compute_queue_demo.py
           MFRC_MATVEC_LIB=/tmp/matrixflow-int8/libmatrixflow_int8.so \
             python compute_queue_worker.py --self-test
+          python benchmark_int8_matvec.py \
+            --library /tmp/matrixflow-int8/libmatrixflow_int8.so \
+            --iterations 50 --repeats 5
           python compute_queue_demo.py self-test
 
       - name: Configure eight OIDC worker identities and durable SQLite queue
@@ -412,6 +416,9 @@ jobs:
           cd experiments/network_controller
           MFRC_MATVEC_LIB=/tmp/matrixflow-int8/libmatrixflow_int8.so \
             python compute_queue_worker.py --self-test
+          python benchmark_int8_matvec.py \
+            --library /tmp/matrixflow-int8/libmatrixflow_int8.so \
+            --iterations 50 --repeats 5
           echo "MFC_NATIVE_INT8_KERNEL=READY"
 
       - name: Claim and execute worker-specific first-wave task
