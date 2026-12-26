@@ -6,11 +6,12 @@ import argparse
 import hashlib
 import socket
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 PORT_B = 23102
 CONNECTIONS = 8
-PAYLOAD = bytes(range(256)) * 64
+PAYLOAD = bytes(range(256)) * 256
 TIMEOUT = 240
 
 
@@ -31,6 +32,7 @@ def server(local_ip: str) -> None:
     listener.settimeout(TIMEOUT)
     print("MVTCP_TCP_STRESS_SERVER_READY", flush=True)
     accepted = []
+    started = time.perf_counter()
     try:
         for _ in range(CONNECTIONS):
             conn, address = listener.accept()
@@ -56,7 +58,12 @@ def server(local_ip: str) -> None:
             print(f"MVTCP_TCP_STRESS_SERVER_FLOW index={index} bytes={size} sha256={digest}", flush=True)
         total = sum(size for _, size, _ in results)
         assert total == CONNECTIONS * len(PAYLOAD), total
-        print(f"MVTCP_TCP_STRESS_SERVER_PASS connections={len(results)} bytes={total}", flush=True)
+        elapsed = max(time.perf_counter() - started, 1e-9)
+        rate = (total / (1024 * 1024)) / elapsed
+        print(
+            f"MVTCP_TCP_STRESS_SERVER_PASS connections={len(results)} bytes={total} "
+            f"elapsed_seconds={elapsed:.3f} mib_per_second={rate:.3f}", flush=True
+        )
     finally:
         listener.close()
         for conn in accepted:
@@ -87,6 +94,7 @@ def client(local_ip: str, peer_ip: str) -> None:
             sock.close()
 
     results = []
+    started = time.perf_counter()
     with ThreadPoolExecutor(max_workers=CONNECTIONS) as pool:
         futures = [pool.submit(run_flow, index) for index in range(CONNECTIONS)]
         for future in as_completed(futures):
@@ -95,7 +103,12 @@ def client(local_ip: str, peer_ip: str) -> None:
         print(f"MVTCP_TCP_STRESS_CLIENT_FLOW index={index} bytes={size} sha256={digest}", flush=True)
     total = sum(size for _, size, _ in results)
     assert total == CONNECTIONS * len(PAYLOAD), total
-    print(f"MVTCP_TCP_STRESS_CLIENT_PASS connections={len(results)} bytes={total}", flush=True)
+    elapsed = max(time.perf_counter() - started, 1e-9)
+    rate = (total / (1024 * 1024)) / elapsed
+    print(
+        f"MVTCP_TCP_STRESS_CLIENT_PASS connections={len(results)} bytes={total} "
+        f"elapsed_seconds={elapsed:.3f} mib_per_second={rate:.3f}", flush=True
+    )
 
 
 def main() -> None:
