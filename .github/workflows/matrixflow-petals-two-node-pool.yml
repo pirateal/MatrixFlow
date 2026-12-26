@@ -60,7 +60,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "setuptools<81" wheel grpcio-tools
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
-          printf 'numpy==1.26.4\\n' > /tmp/petals-constraints.txt
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \\
             "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
