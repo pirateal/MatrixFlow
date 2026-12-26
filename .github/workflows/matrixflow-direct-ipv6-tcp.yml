@@ -1,0 +1,99 @@
+name: MatrixFlow Direct IPv6 TCP Probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-two-runner-fabric-v2
+    paths:
+      - .github/workflows/matrixflow-direct-ipv6-tcp.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  peer-a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Detect public IPv6 and start listener
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import socket,subprocess,pathlib,threading,time
+          try:
+              ip=subprocess.check_output(["curl","-6","-fsS","--max-time","10","https://api64.ipify.org"],text=True).strip()
+              socket.inet_pton(socket.AF_INET6,ip)
+          except Exception as e:
+              pathlib.Path("endpoint.txt").write_text("NO_IPV6\n")
+              print("MF_IPV6_UNAVAILABLE",repr(e),flush=True)
+              raise SystemExit(0)
+          pathlib.Path("endpoint.txt").write_text(ip+"\n")
+          print("MF_PEER_A_PUBLIC_IPV6",ip,flush=True)
+          srv=socket.socket(socket.AF_INET6,socket.SOCK_STREAM)
+          srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+          try:
+              srv.bind(("::",4765)); srv.listen(1); srv.settimeout(75)
+              print("MF_IPV6_LISTENER_READY",flush=True)
+              try:
+                  c,addr=srv.accept()
+                  with c:
+                      c.settimeout(10)
+                      data=c.recv(128)
+                      print("MF_IPV6_INBOUND_ACCEPTED",addr,"BYTES",len(data),flush=True)
+                      if data!=b"MF4_IPV6_DIRECT_PROBE": raise ValueError("wrong probe payload")
+                      c.sendall(b"MF4_IPV6_DIRECT_ACK")
+                      print("MF_IPV6_DIRECT_TCP_PASS",flush=True)
+              except socket.timeout:
+                  print("MF_IPV6_NO_INBOUND_CONNECTION",flush=True)
+          except OSError as e:
+              print("MF_IPV6_LISTEN_FAILED",repr(e),flush=True)
+          finally:
+              srv.close()
+          PY
+      - name: Publish IPv6 endpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-ipv6-endpoint
+          path: endpoint.txt
+          retention-days: 1
+
+  peer-b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    needs: peer-a
+    steps:
+      - name: Download peer A IPv6 endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for i in $(seq 1 60); do
+            URL=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-ipv6-endpoint"),""))')
+            if [ -n "$URL" ]; then curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$URL" -o /tmp/ip.zip; unzip -oq /tmp/ip.zip -d /tmp/ip; break; fi
+            sleep 2
+          done
+          test -f /tmp/ip/endpoint.txt
+      - name: Attempt direct IPv6 TCP connection
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib,socket,sys
+          ip=pathlib.Path("/tmp/ip/endpoint.txt").read_text().strip()
+          if ip=="NO_IPV6":
+              print("MF_DIRECT_IPV6_TCP_NOT_POSSIBLE_NO_PUBLIC_IPV6")
+              raise SystemExit(0)
+          try:
+              s=socket.socket(socket.AF_INET6,socket.SOCK_STREAM)
+              s.settimeout(12)
+              s.connect((ip,4765,0,0))
+              s.sendall(b"MF4_IPV6_DIRECT_PROBE")
+              reply=s.recv(128); s.close()
+              if reply!=b"MF4_IPV6_DIRECT_ACK": raise ValueError("bad IPv6 reply")
+              print("MF_DIRECT_IPV6_TCP_PASS",ip,flush=True)
+          except Exception as e:
+              print("MF_DIRECT_IPV6_TCP_BLOCKED",ip,repr(e),flush=True)
+          PY
