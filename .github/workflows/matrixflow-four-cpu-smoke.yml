@@ -56,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           host=$(hostname)
-          cpu=$(lscpu | awk -F: '/Model name/ {sub(/^[ \\t]+/, "", $2); print $2; exit}')
+          cpu=$(grep -m1 '^model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//')
           boot_id=$(cat /proc/sys/kernel/random/boot_id)
           echo "WORKER_ID=$WORKER_ID"
           echo "WORKER_HOST=$host"
@@ -83,16 +83,16 @@ jobs:
           test -n "$ISSUE_NUMBER"
           comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
           records=$(printf '%s' "$comments" | jq -r --arg prefix "MF4CPU_READY_$GITHUB_RUN_ID " '.[] | select(.body | startswith($prefix)) | .body')
-          printf '%s\\n' "$records"
+          printf '%s\n' "$records"
           for worker in 0 1 2 3; do
-            count=$(printf '%s\\n' "$records" | grep -c " worker=$worker " || true)
+            count=$(printf '%s\n' "$records" | grep -c " worker=$worker " || true)
             if [ "$count" -ne 1 ]; then
               echo "WORKER_$worker_REPORT_COUNT=$count"
               echo "FOUR_CPU_COMMUNICATION_SMOKE=FAIL"
               exit 1
             fi
           done
-          boot_count=$(printf '%s\\n' "$records" | sed -n 's/.* boot=//p' | sort -u | wc -l)
+          boot_count=$(printf '%s\n' "$records" | sed -n 's/.* boot=//p' | sort -u | wc -l)
           if [ "$boot_count" -ne 4 ]; then
             echo "DISTINCT_BOOT_IDS=$boot_count expected=4"
             echo "FOUR_CPU_COMMUNICATION_SMOKE=FAIL"
