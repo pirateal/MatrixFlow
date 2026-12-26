@@ -98,14 +98,14 @@ textarea{min-height:230px;resize:vertical}.filelist{display:grid;gap:7px}.fileit
   <div class="notice">This public demo does not execute arbitrary shell commands, accept uploads, or expose environment variables or credentials.</div>
 </section>
 <section class="view" id="chat">
-  <h2 class="section-title">Local model chat</h2>
-  <p class="section-sub">Chat runs on the GitHub-hosted runner through Ollama. Model is pinned for repeatable CPU-side measurements.</p>
-  <div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>Inference engine</h3><span id="llmState" class="chat-model">Checking Ollama…</span></div><div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><label for="chatBackend" class="tiny">CHAT BACKEND</label><select id="chatBackend" class="calcinput" style="width:auto;min-width:230px"><option value="local">Local Ollama model</option><option value="external">External API provider</option></select><label for="modelSelect" class="tiny" id="modelSelectLabel">LOCAL MODEL</label><select id="modelSelect" class="calcinput" style="width:auto;min-width:250px"><option value="qwen3:8b-q4_K_M">Qwen3 8B · Q4_K_M</option></select></div><div class="kv"><span>Local engine</span><span>Ollama on this runner</span><span>External API</span><span id="externalInfo">Not configured</span><span>Context cap</span><span>2,048 tokens (local)</span><span>Output cap</span><span>160 tokens per response</span><span>Compute</span><span>Hosted runner CPU for local models</span></div><div class="tiny" style="margin-top:9px"><label><input type="checkbox" id="enableTools" style="accent-color:#63d6e8"> Enable MatrixFlow safe tool calls (local models)</label> · model can request runner telemetry or the deterministic matrix probe.</div></div>
+  <h2 class="section-title">Model chat &amp; tool bridge</h2>
+  <p class="section-sub">Use a local Ollama model or a connected external API. External models can optionally call a small, audited set of MatrixFlow diagnostics and receive the results before replying.</p>
+  <div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>Inference engine</h3><span id="llmState" class="chat-model">Checking Ollama…</span></div><div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><label for="chatBackend" class="tiny">CHAT BACKEND</label><select id="chatBackend" class="calcinput" style="width:auto;min-width:230px"><option value="local">Local Ollama model</option><option value="external">External API provider</option></select><label for="modelSelect" class="tiny" id="modelSelectLabel">LOCAL MODEL</label><select id="modelSelect" class="calcinput" style="width:auto;min-width:250px"><option value="qwen3:8b-q4_K_M">Qwen3 8B · Q4_K_M</option></select></div><div class="kv"><span>Local engine</span><span>Ollama on this runner</span><span>External API</span><span id="externalInfo">Not configured</span><span>Context cap</span><span>2,048 tokens (local)</span><span>Output cap</span><span>160 tokens per response</span><span>Compute</span><span>Hosted runner CPU for local models</span></div><div class="tiny" style="margin-top:9px"><label><input type="checkbox" id="enableTools" style="accent-color:#63d6e8"> Enable MatrixFlow safe tool bridge (local or external)</label> · the model may request CPU/RAM telemetry or the deterministic matrix probe; arbitrary tools are blocked.</div></div>
   <div class="chat-layout">
     <div class="panel">
-      <div class="panel-head"><h3>Conversation</h3><span class="tiny">STREAMING TOKENS</span></div>
-      <div class="chatlog" id="chatLog" aria-live="polite"><div class="bubble assistant"><div class="bubble-label">MATRIXFLOW ASSISTANT</div>Ollama chat will appear here once the model is loaded. Ask about MatrixFlow, hardware, Linux or transformer inference.</div></div>
-      <form id="chatForm" class="chat-entry"><textarea id="chatInput" placeholder="Ask the local model something…" rows="2" maxlength="1800"></textarea><button class="btn primary" id="sendChat" type="submit">Send</button></form>
+      <div class="panel-head"><h3>Conversation</h3><span class="tiny">STREAMING TOKENS + TOOL ROUND TRIPS</span></div>
+      <div class="chatlog" id="chatLog" aria-live="polite"><div class="bubble assistant"><div class="bubble-label">MATRIXFLOW ASSISTANT</div>Connect a local model or an external provider, then ask a question. Enable the safe tool bridge to let the model inspect runner telemetry or run a deterministic MatrixFlow matrix probe.</div></div>
+      <form id="chatForm" class="chat-entry"><textarea id="chatInput" placeholder="Ask the connected model something…" rows="2" maxlength="1800"></textarea><button class="btn primary" id="sendChat" type="submit">Send</button></form>
       <div class="chat-actions"><button class="btn warn" id="speedTest">Run standard token-speed test</button><button class="btn" id="toolTest">Test MatrixFlow tool call</button><button class="btn" id="clearChat">Clear conversation</button><button class="btn" id="openModelHub">Manage models</button></div>
       <div class="tiny">One inference at a time · max 160 generated tokens · max 8 message turns in request · short cooldown between calls.</div>
     </div>
@@ -115,7 +115,7 @@ textarea{min-height:230px;resize:vertical}.filelist{display:grid;gap:7px}.fileit
       <div class="statbox"><small>GENERATED TOKENS</small><strong id="tokCount">—</strong></div>
       <div class="statbox"><small>PROMPT TOKENS</small><strong id="promptCount">—</strong></div>
       <div class="statbox"><small>TOTAL RESPONSE TIME</small><strong id="totalTime">—</strong></div>
-      <div class="notice">Speed is measured by Ollama's eval_count ÷ eval_duration. Results vary with prompt length, model warm-up, CPU load and queueing; compare repeated runs using the same test prompt.</div>
+      <div class="notice">Local speed uses Ollama eval_count ÷ eval_duration. External speed is provider-reported where available; otherwise it is approximate server wall time.</div>
     </div>
   </div>
 </section>
@@ -258,7 +258,7 @@ async function sendChat(text){
    if(!line.trim())return;
    const item=JSON.parse(line);
    if(item.error)throw new Error(item.error);
-   if(item.tool_results){const summary=item.tool_results.map(x=>x.tool+" executed").join(", ");assembled+="\\n[MatrixFlow tools: "+summary+"]\\n";assistant.textContent=assembled;return}
+   if(item.tool_results){const summary=item.tool_results.map(x=>x.tool+" → "+JSON.stringify(x.result)).join("\\n");assembled+="\\n[MatrixFlow tool results]\\n"+summary+"\\n";assistant.textContent=assembled;return}
    if(item.message&&item.message.content){
     if(firstToken===null)firstToken=performance.now();
     assembled+=item.message.content;assistant.textContent=assembled;$("chatLog").scrollTop=$("chatLog").scrollHeight;
@@ -288,13 +288,13 @@ $("chatBackend").addEventListener("change",()=>{
  const ext=$("chatBackend").value==="external";
  $("modelSelect").style.display=ext?"none":"";
  $("modelSelectLabel").style.display=ext?"none":"";
- if(ext){$("enableTools").checked=false; $("enableTools").disabled=true}
- else $("enableTools").disabled=false;
+ $("enableTools").disabled=false;
+ if(ext) $("modelSelectLabel").textContent="EXTERNAL MODEL";
+ else $("modelSelectLabel").textContent="LOCAL MODEL";
 });
 $("toolTest").addEventListener("click",()=>{
- if($("chatBackend").value!=="local"){$("chatBackend").value="local";$("chatBackend").dispatchEvent(new Event("change"))}
  $("enableTools").checked=true;
- sendChat("Use the available MatrixFlow tools now. Call get_runner_status and run_matrixflow_matrix_probe, then summarise the CPU, memory, matrix dimensions, checksum and elapsed time.");
+ sendChat("Use the available MatrixFlow tools now. Call get_runner_status and run_matrixflow_matrix_probe. After receiving their results, summarise CPU, memory, matrix dimensions, checksum and elapsed time. Do not guess the values.");
 });
 $("openModelHub").addEventListener("click",()=>document.querySelector('[data-view="models"]').click());
 $("speedTest").addEventListener("click",()=>{const prompt="Benchmark prompt: Explain why matrix multiplication dominates transformer inference. Give exactly 8 concise numbered points, include the role of INT4 quantization, and finish with one practical CPU optimisation.";sendChat(prompt)});
