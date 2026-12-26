@@ -7,6 +7,7 @@ import select
 import socket
 import struct
 import subprocess
+import time
 import sys
 from pathlib import Path
 
@@ -75,21 +76,35 @@ def main() -> int:
             request = b"matrixflow-kernel-tun-request"
             udp.sendto(request, (str(PEER_IP), PEER_PORT))
 
-            readable, _, _ = select.select([tun.fd], [], [], 5)
-            if not readable:
-                raise RuntimeError("kernel did not emit UDP packet to TUN")
-            packet = tun.read_packet()
-            if len(packet) < 28 or packet[0] >> 4 != 4 or packet[9] != 17:
-                raise RuntimeError("TUN emitted an unexpected non-IPv4/UDP packet")
-            src = str(ipaddress.IPv4Address(packet[12:16]))
-            dst = str(ipaddress.IPv4Address(packet[16:20]))
+            deadline = time.monotonic() + 5
+            packet = b""
+            while time.monotonic() < deadline:
+                readable, _, _ = select.select([tun.fd], [], [], max(0, deadline - time.monotonic()))
+                if not readable:
+                    break
+                candidate = tun.read_packet()
+                # Ignore unrelated host-generated control traffic; select the
+                # exact IPv4 UDP datagram emitted by this test socket.
+                if len(candidate) < 28 or candidate[0] >> 4 != 4 or candidate[9] != 17:
+                    continue
+                ihl_candidate = (candidate[0] & 0x0F) * 4
+                if ihl_candidate < 20 or len(candidate) < ihl_candidate + 8:
+                    continue
+                src_candidate = str(ipaddress.IPv4Address(candidate[12:16]))
+                dst_candidate = str(ipaddress.IPv4Address(candidate[16:20]))
+                src_port_candidate, dst_port_candidate, udp_len_candidate, _ = struct.unpack(
+                    "!HHHH", candidate[ihl_candidate:ihl_candidate + 8]
+                )
+                payload_candidate = candidate[ihl_candidate + 8:ihl_candidate + udp_len_candidate]
+                if (src_candidate, dst_candidate, dst_port_candidate, payload_candidate) == (
+                    str(LOCAL_IP), str(PEER_IP), PEER_PORT, request
+                ):
+                    packet = candidate
+                    break
+            if not packet:
+                raise RuntimeError("kernel did not emit the expected IPv4 UDP datagram to TUN")
             ihl = (packet[0] & 0x0F) * 4
             src_port, dst_port, udp_len, _ = struct.unpack("!HHHH", packet[ihl:ihl + 8])
-            actual_payload = packet[ihl + 8:ihl + udp_len]
-            if (src, dst, dst_port, actual_payload) != (
-                str(LOCAL_IP), str(PEER_IP), PEER_PORT, request
-            ):
-                raise RuntimeError("captured TUN packet did not match the UDP socket send")
 
             reply = b"matrixflow-kernel-tun-reply"
             tun.write_packet(make_udp_ipv4(
