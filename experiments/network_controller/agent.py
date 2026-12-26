@@ -18,6 +18,11 @@ from urllib.parse import urlencode, urlsplit
 
 from protocol import DEFAULT_MAX_PAYLOAD_BYTES, decode_frame, encode_frame
 
+RETRYABLE_HTTP_STATUSES = frozenset((502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530))
+HTTP_RETRY_ATTEMPTS = 8
+HTTP_RETRY_BASE_DELAY_SECONDS = 0.5
+HTTP_RETRY_MAX_DELAY_SECONDS = 4.0
+
 class IPv4HTTPSConnection(http.client.HTTPSConnection):
     """HTTPSConnection that explicitly selects IPv4 on dual-stack runners."""
 
@@ -98,7 +103,9 @@ class NetworkAgent:
         request_timeout = timeout if timeout is not None else self.timeout
         # MFC1 send IDs and ACKs are idempotent, so retrying after an edge
         # timeout/502 cannot enqueue or acknowledge the same message twice.
-        for attempt in range(4):
+        # Quick Tunnel edges can briefly return 530 while their origin route
+        # is being established; allow a bounded recovery window (~19.5s).
+        for attempt in range(HTTP_RETRY_ATTEMPTS):
             previous_timeout = self.connection.timeout
             self.connection.timeout = request_timeout
             if self.connection.sock is not None:
@@ -110,18 +117,38 @@ class NetworkAgent:
                 response = self.connection.getresponse()
                 raw = response.read(self.max_payload_bytes + 8192)
                 status = response.status
-                if status in (502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530) and attempt < 3:
+                if status in RETRYABLE_HTTP_STATUSES and attempt + 1 < HTTP_RETRY_ATTEMPTS:
+                    delay = min(
+                        HTTP_RETRY_BASE_DELAY_SECONDS * (2 ** attempt),
+                        HTTP_RETRY_MAX_DELAY_SECONDS,
+                    )
+                    print(
+                        f"MFC_HTTP_RETRY status={status} path={path} "
+                        f"attempt={attempt + 1}/{HTTP_RETRY_ATTEMPTS} "
+                        f"delay_seconds={delay:.2f}",
+                        flush=True,
+                    )
                     self.connection.close()
-                    time.sleep(0.25 * (2 ** attempt))
+                    time.sleep(delay)
                     continue
-                if response.will_close:
+                if response.will_close or status in RETRYABLE_HTTP_STATUSES:
                     self.connection.close()
                 return status, raw
-            except (OSError, http.client.HTTPException):
+            except (OSError, http.client.HTTPException) as exc:
                 self.connection.close()
-                if attempt == 3:
+                if attempt + 1 >= HTTP_RETRY_ATTEMPTS:
                     raise
-                time.sleep(0.25 * (2 ** attempt))
+                delay = min(
+                    HTTP_RETRY_BASE_DELAY_SECONDS * (2 ** attempt),
+                    HTTP_RETRY_MAX_DELAY_SECONDS,
+                )
+                print(
+                    f"MFC_HTTP_RETRY error={type(exc).__name__} path={path} "
+                    f"attempt={attempt + 1}/{HTTP_RETRY_ATTEMPTS} "
+                    f"delay_seconds={delay:.2f}",
+                    flush=True,
+                )
+                time.sleep(delay)
             finally:
                 self.connection.timeout = previous_timeout
                 if self.connection.sock is not None:
@@ -133,7 +160,11 @@ class NetworkAgent:
         try:
             value = json.loads(raw.decode("utf-8") or "{}")
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise RuntimeError(f"controller returned invalid JSON (HTTP {status})") from exc
+            preview = raw.decode("utf-8", errors="replace").replace("\\r", " ").replace("\\n", " ")
+            preview = preview[:240]
+            raise RuntimeError(
+                f"controller returned invalid JSON (HTTP {status}); body_preview={preview!r}"
+            ) from exc
         if not isinstance(value, dict):
             raise RuntimeError(f"controller returned a non-object JSON response (HTTP {status})")
         if status >= 400:

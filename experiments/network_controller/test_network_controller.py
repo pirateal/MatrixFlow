@@ -8,6 +8,7 @@ import json
 import threading
 import time
 import unittest
+from unittest import mock
 
 from agent import NetworkAgent
 from controller import ControllerState, NetworkControllerServer
@@ -118,6 +119,56 @@ class NetworkControllerIntegrationTest(unittest.TestCase):
         )
         self.assertEqual(status, 204)
         self.assertEqual(raw, b"")
+
+    def test_agent_retries_transient_cloudflare_530(self):
+        class FakeResponse:
+            def __init__(self, status, raw=b""):
+                self.status = status
+                self.raw = raw
+                self.will_close = False
+
+            def read(self, _limit=None):
+                return self.raw
+
+        class FakeConnection:
+            def __init__(self):
+                self.timeout = 30.0
+                self.sock = None
+                self.responses = [
+                    FakeResponse(530, b"<html>Cloudflare transient edge error</html>"),
+                    FakeResponse(503, b"temporary unavailable"),
+                    FakeResponse(200, b'{"ok":true}'),
+                ]
+                self.request_count = 0
+                self.close_count = 0
+
+            def request(self, *_args, **_kwargs):
+                self.request_count += 1
+
+            def getresponse(self):
+                return self.responses.pop(0)
+
+            def close(self):
+                self.close_count += 1
+                self.sock = None
+
+        agent = NetworkAgent(f"http://127.0.0.1:{self.port}", "alice", ALICE_TOKEN)
+        fake = FakeConnection()
+        agent.connection = fake
+        try:
+            with mock.patch("agent.time.sleep") as sleep:
+                status, raw = agent.request("POST", "/v1/connect", b"{}")
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(raw), {"ok": True})
+            self.assertEqual(fake.request_count, 3)
+            self.assertEqual(fake.close_count, 2)
+            self.assertEqual(sleep.call_count, 2)
+        finally:
+            agent.close()
+
+    def test_invalid_json_error_includes_bounded_response_preview(self):
+        with self.assertRaisesRegex(RuntimeError, "HTTP 530.*Cloudflare transient"):
+            NetworkAgent.parse_json(530, b"<html>Cloudflare transient edge error</html>")
 
     def test_real_agent_send_receive_and_ack(self):
         url = f"http://127.0.0.1:{self.port}"
