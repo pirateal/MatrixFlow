@@ -6,6 +6,7 @@ an external function or performs a real cluster-management action.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -23,6 +24,7 @@ import petals.client.routing.sequence_manager as sequence_manager_module
 sequence_manager_module.DHT = MatrixFlowIPFSDHT
 
 from petals import AutoDistributedModelForCausalLM
+from petals.client.inference_session import _ServerInferenceSession
 
 
 MODEL_NAME = os.environ.get("MODEL_NAME", "NousResearch/Hermes-3-Llama-3.2-3B")
@@ -34,6 +36,42 @@ BOOTSTRAP = (
 EXPECTED_BLOCKS = int(os.environ.get("MF_EXPECTED_BLOCKS", "28"))
 EXPECTED_WORKERS = int(os.environ.get("MF_EXPECTED_WORKERS", "7"))
 ROUTE_TIMEOUT = int(os.environ.get("MF_ROUTE_TIMEOUT", "600"))
+REQUEST_TIMEOUT = int(os.environ.get("MF_REQUEST_TIMEOUT", "120"))
+MAX_RETRIES = int(os.environ.get("MF_MAX_RETRIES", "1"))
+
+
+async def _matrixflow_trace_inference_inputs(queue, input_timeout=None):
+    """Trace queue messages as they enter Petals' persistent P2P inference stream."""
+    sequence = 0
+    while True:
+        print(f"MFC_CLIENT_STREAM_WAIT sequence={sequence + 1}", flush=True)
+        try:
+            request = await asyncio.wait_for(queue.get(), input_timeout)
+        except BaseException as exc:
+            print(
+                f"MFC_CLIENT_STREAM_WAIT=TERMINATED type={type(exc).__name__} "
+                f"message={exc}",
+                flush=True,
+            )
+            raise
+        sequence += 1
+        print(
+            f"MFC_CLIENT_STREAM_YIELD sequence={sequence} uid={request.uid!r} "
+            f"tensors={len(request.tensors)} metadata_bytes={len(request.metadata)}",
+            flush=True,
+        )
+        yield request
+        if not request.uid and not request.tensors:
+            print("MFC_CLIENT_STREAM_END=PASS", flush=True)
+            break
+
+
+# This only observes Petals' existing queue-to-stream adapter; it does not
+# replace InferenceSession or the underlying RPC implementation.
+_ServerInferenceSession._read_inputs_from_queue = staticmethod(
+    _matrixflow_trace_inference_inputs
+)
+print("MFC_CLIENT_STREAM_DIAGNOSTICS=INSTALLED", flush=True)
 
 
 def is_online(server_info) -> bool:
@@ -149,7 +187,15 @@ def main() -> int:
     print("DISTRIBUTED_MODEL_LOAD=PASS", flush=True)
 
     manager = model.transformer.h.sequence_manager
+    manager.config.request_timeout = REQUEST_TIMEOUT
+    manager.config.max_retries = MAX_RETRIES
+    manager.config.ping_timeout = 5
     print("ROUTE_MANAGER_CREATED=PASS", flush=True)
+    print(
+        f"PETALS_RPC_LIMITS request_timeout={REQUEST_TIMEOUT}s "
+        f"max_retries={MAX_RETRIES} ping_timeout=5s",
+        flush=True,
+    )
     effective_prefix = manager.config.dht_prefix
     print("CLIENT_EFFECTIVE_DHT_PREFIX=" + str(effective_prefix), flush=True)
     if effective_prefix != DHT_PREFIX:
@@ -202,19 +248,73 @@ def main() -> int:
     print("TOOL_NAME_EXPECTED=get_cluster_status", flush=True)
     print("TOOL_ARGUMENT_CLUSTER_EXPECTED=alpha", flush=True)
 
-    start = time.perf_counter()
-    with torch.inference_mode():
-        outputs = model.generate(
-            input_ids=input_ids,
-            max_new_tokens=160,
-            do_sample=False,
-            use_cache=True,
+    max_new_tokens = int(os.environ.get("MF_GENERATION_TOKENS", "64"))
+    if max_new_tokens < 1:
+        raise ValueError("MF_GENERATION_TOKENS must be at least 1")
+    worker_max_length = 256
+    if prompt_tokens + max_new_tokens > worker_max_length:
+        max_new_tokens = worker_max_length - prompt_tokens
+        print(
+            f"GENERATION_BUDGET=CLAMPED tokens={max_new_tokens} "
+            f"worker_max_length={worker_max_length}",
+            flush=True,
         )
+    if max_new_tokens < 1:
+        raise RuntimeError(
+            f"Tool prompt ({prompt_tokens} tokens) fills the {worker_max_length}-token worker limit"
+        )
+
+    session_max_length = prompt_tokens + max_new_tokens
+    generated_ids = input_ids.clone()
+    print(
+        f"KV_SESSION=START max_length={session_max_length} "
+        f"prompt_tokens={prompt_tokens} max_new_tokens={max_new_tokens}",
+        flush=True,
+    )
+    start = time.perf_counter()
+    with model.inference_session(max_length=session_max_length) as session:
+        for step in range(max_new_tokens):
+            step_input = input_ids if step == 0 else None
+            print(
+                f"KV_DECODE_STEP={step + 1} RPC=START "
+                f"input={'prompt' if step == 0 else 'cached-session'}",
+                flush=True,
+            )
+            with torch.inference_mode():
+                step_output = model.generate(
+                    step_input,
+                    max_new_tokens=1,
+                    do_sample=False,
+                    use_cache=True,
+                    session=session,
+                )
+            if (
+                not isinstance(step_output, torch.Tensor)
+                or step_output.ndim != 2
+                or step_output.shape[0] != 1
+                or step_output.shape[1] < 1
+            ):
+                raise RuntimeError(
+                    f"Decode step {step + 1} returned unexpected output "
+                    f"{type(step_output)!r} shape={getattr(step_output, 'shape', None)}"
+                )
+            next_token = step_output[:, -1:]
+            generated_ids = torch.cat((generated_ids, next_token), dim=1)
+            token_id = int(next_token.item())
+            print(
+                f"KV_DECODE_STEP={step + 1} RPC=PASS token_id={token_id} "
+                f"session_position={session.position}",
+                flush=True,
+            )
+            if tokenizer.eos_token_id is not None and token_id == tokenizer.eos_token_id:
+                print("KV_DECODE_STOP=EOS", flush=True)
+                break
     elapsed = time.perf_counter() - start
 
-    generated_tokens = int(outputs.shape[1] - prompt_tokens)
+    generated_token_ids = generated_ids[0, prompt_tokens:]
+    generated_tokens = int(generated_token_ids.numel())
     generated_text = tokenizer.decode(
-        outputs[0][prompt_tokens:],
+        generated_token_ids,
         skip_special_tokens=False,
         clean_up_tokenization_spaces=False,
     )
@@ -235,6 +335,9 @@ def main() -> int:
         "prompt_tokens": prompt_tokens,
         "generated_tokens": generated_tokens,
         "generation_seconds": elapsed,
+        "session_max_length": session_max_length,
+        "request_timeout_seconds": REQUEST_TIMEOUT,
+        "max_retries": MAX_RETRIES,
         "end_to_end_tokens_per_second": generated_tokens / elapsed if elapsed > 0 else None,
         "generated_text": generated_text,
         "parsed_tool_call": tool_call,
