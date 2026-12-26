@@ -192,24 +192,11 @@ jobs:
           cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
           PYTHONPATH=experiments/distributed_tcp_fabric python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('ODC_NATIVE_TRANSPORT', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
 
-      - name: Wait for coordinator endpoint artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          mkdir -p /tmp/odc-endpoint
-          for i in $(seq 1 120); do
-            if gh run download "$GITHUB_RUN_ID" --name odc-four-runner-endpoint --dir /tmp/odc-endpoint > /tmp/odc-artifact-download.log 2>&1; then
-              if [ -s /tmp/odc-endpoint/odc-endpoint.txt ]; then
-                echo "ODC_ENDPOINT_ARTIFACT_READY"
-                exit 0
-              fi
-            fi
-            sleep 3
-          done
-          cat /tmp/odc-artifact-download.log
-          echo "ODC_ENDPOINT_ARTIFACT_TIMEOUT"
-          exit 1
+      - name: Download coordinator endpoint artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: odc-four-runner-endpoint
+          path: /tmp/odc-endpoint
 
       - name: Validate endpoint and run ODC worker
         env:
