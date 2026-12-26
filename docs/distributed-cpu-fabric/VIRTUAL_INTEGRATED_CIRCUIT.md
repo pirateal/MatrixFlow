@@ -1,34 +1,39 @@
-# MatrixFlow VIC: remote circuit tile
+# MatrixFlow VIC: multi-tile remote circuit fabric
 
-The VIC reference model now has a first remote execution edge. A coordinator
-connects to a tile over a persistent TCP stream, sends an operation descriptor
-and packed FP4 input, and receives a result. The transport uses the existing
-MatrixFlow frame format, including SHA-256 payload verification.
+The VIC now has a coordinator capable of managing multiple persistent remote
+tiles. Each tile receives independent circuit-branch work over its own TCP
+connection. The coordinator dispatches branches concurrently and combines
+verified packed results locally.
 
-## Remote operation
+## Current parallel circuit
 
-The first remote opcode is `fp4_transform`. The tile executes it through the
-same `VirtualCircuit` graph and existing packed FP4 backend. The coordinator
-checks sequence, status, node count and output size.
+The first multi-tile circuit sends the same packed FP4 input to two remote
+tiles. Each tile executes the deterministic `fp4_transform` operation with
+its own worker ID and branch sequence. The coordinator checks the result
+frames and byte lengths, then combines the packed branch outputs using XOR.
 
-The protocol uses HELLO configuration followed by VIC_TASK/VIC_RESULT frames.
-VIC_STOP cleanly closes the application-level session. Each task has a sequence
-number; frames have integrity verification. The connection is persistent for
-multiple tasks.
+`RemoteTile` performs the HELLO handshake once and keeps its TCP connection
+open for subsequent tasks. `execute_parallel_xor` uses a bounded thread pool
+with one active task per supplied tile. The result includes basic placement
+and sequence metrics.
 
-## Test
+## Run tests
 
 ```bash
 cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
 PYTHONPATH=experiments/distributed_tcp_fabric python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_vic*.py' -v
 ```
 
-The remote test uses a real TCP socket pair and checks the returned packed FP4
-values against an independent nibble-by-nibble reference calculation.
+The multi-tile test starts two independent localhost TCP listeners and checks
+the parallel XOR result against an independent nibble-level reference. This
+validates real TCP framing and concurrent tile sessions, but does not yet
+measure WAN performance.
 
 ## Current boundary
 
-This is a remote execution tile, not yet peer-to-peer circuit routing or a
-multi-runner orchestration system. The coordinator still initiates each task.
-Next work is multiple persistent tile connections, circuit partition placement,
-per-edge bounded queues/credits, and remote-to-remote routing.
+This is a coordinator-managed two-or-more-tile execution prototype. It is not
+yet peer-to-peer routing, automatic graph partitioning, a distributed shared
+memory system, or fault-tolerant runner replacement. The coordinator still
+chooses which branches go to which tiles and initiates every task. Next work
+is task-window credits, backpressure, tile health monitoring, and recovery
+when an ephemeral runner disappears.
