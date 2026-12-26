@@ -498,80 +498,206 @@ class Handler(BaseHTTPRequestHandler):
                                       "content": content[:40000]}))
         else:
             self.send(404, '{"error":"not found"}')
+    def require_session(self):
+        if not SESSION_TOKEN:
+            return True
+        supplied=self.headers.get("Authorization","")
+        expected="Bearer "+SESSION_TOKEN
+        if not secrets.compare_digest(supplied,expected):
+            self.send(401,'{"ok":false,"error":"Session token required. Open the workstation link supplied for this session."}')
+            return False
+        return True
+
+    def _validated_messages(self, messages):
+        if not isinstance(messages,list) or not messages or len(messages)>8:
+            raise ValueError("Send between 1 and 8 chat messages.")
+        clean=[{"role":"system","content":"You are MatrixFlow Workstation Assistant. Help with computing, AI hardware, Linux and MatrixFlow engineering. Be clear and concise."}]
+        user_seen=False
+        for item in messages:
+            if not isinstance(item,dict) or item.get("role") not in ("user","assistant"):
+                raise ValueError("Chat messages must use user or assistant roles.")
+            content=item.get("content","")
+            if not isinstance(content,str) or not content.strip() or len(content)>1800:
+                raise ValueError("Each message must contain 1–1800 characters.")
+            if item["role"]=="user":
+                user_seen=True
+            clean.append({"role":item["role"],"content":content})
+        if not user_seen:
+            raise ValueError("At least one user message is required.")
+        return clean
+
     def handle_chat(self):
-        client_ip = self.client_address[0]
-        now = time.time()
-        if now - CHAT_LAST_BY_IP.get(client_ip, 0) < 2.0:
-            self.send(429, json.dumps({"ok": False, "error": "Please wait two seconds between chat requests."}))
+        client_ip=self.client_address[0]
+        now=time.time()
+        if now-CHAT_LAST_BY_IP.get(client_ip,0)<2.0:
+            self.send(429,json.dumps({"ok":False,"error":"Please wait two seconds between chat requests."}))
             return
         if not CHAT_LOCK.acquire(blocking=False):
-            self.send(429, json.dumps({"ok": False, "error": "The single-model CPU queue is busy. Try again shortly."}))
+            self.send(429,json.dumps({"ok":False,"error":"The local model queue is busy. Try again shortly."}))
             return
-        headers_sent = False
+        headers_sent=False
         try:
-            data = self.json_body()
-            messages = data.get("messages")
-            if not isinstance(messages, list) or not messages or len(messages) > 8:
-                raise ValueError("Send between 1 and 8 chat messages.")
-            clean = [{"role": "system", "content":
-                      "You are MatrixFlow Workstation Assistant. Help with computing, AI hardware, Linux and MatrixFlow engineering. Be clear and concise."}]
-            user_seen = False
-            for item in messages:
-                if not isinstance(item, dict) or item.get("role") not in ("user", "assistant"):
-                    raise ValueError("Chat messages must use user or assistant roles.")
-                content = item.get("content", "")
-                if not isinstance(content, str) or not content.strip() or len(content) > 1800:
-                    raise ValueError("Each message must contain 1–1800 characters.")
-                if item["role"] == "user":
-                    user_seen = True
-                clean.append({"role": item["role"], "content": content})
-            if not user_seen:
-                raise ValueError("At least one user message is required.")
-            selected_model = data.get("model", DEFAULT_LLM_MODEL)
-            if selected_model not in LLM_MODELS:
-                raise ValueError("Model selection is not in the workstation allowlist.")
-            model_state = ollama_status()
-            model_entry = model_state.get("models", {}).get(selected_model, {})
+            data=self.json_body()
+            clean=self._validated_messages(data.get("messages"))
+            selected_model=data.get("model",DEFAULT_LLM_MODEL)
+            if selected_model not in MODEL_CATALOG:
+                raise ValueError("Model selection is not in the curated catalogue.")
+            model_state=ollama_status()
+            model_entry=model_state.get("models",{}).get(selected_model,{})
             if not model_entry.get("available"):
-                raise RuntimeError("The selected Ollama model is not installed: " + selected_model)
-            payload = {
-                "model": selected_model, "messages": clean, "stream": True,
-                "keep_alive": "5m",
-                "options": {"temperature": 0.2, "top_p": 0.9,
-                            "num_ctx": 2048, "num_predict": 160}
-            }
-            request = urllib.request.Request(
-                OLLAMA_API + "/api/chat",
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST")
-            CHAT_LAST_BY_IP[client_ip] = now
-            with urllib.request.urlopen(request, timeout=240) as upstream:
-                self.send_response(200)
-                self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("X-Accel-Buffering", "no")
-                self.end_headers()
-                headers_sent = True
-                while True:
-                    line = upstream.readline()
-                    if not line:
-                        break
+                raise RuntimeError("This model has not been downloaded yet.")
+            use_tools=bool(data.get("tools",False))
+            if use_tools:
+                tools=[
+                    {"type":"function","function":{"name":"get_runner_status",
+                     "description":"Return CPU, memory, disk and uptime telemetry for this MatrixFlow runner.",
+                     "parameters":{"type":"object","properties":{},"required":[]}}},
+                    {"type":"function","function":{"name":"run_matrixflow_matrix_probe",
+                     "description":"Run the safe deterministic 32x32 INT4-range MatrixFlow reference matrix multiply.",
+                     "parameters":{"type":"object","properties":{},"required":[]}}}
+                ]
+                tool_payload={"model":selected_model,"messages":clean,"tools":tools,"stream":False,
+                              "options":{"temperature":0,"num_ctx":2048,"num_predict":120}}
+                req=urllib.request.Request(OLLAMA_API+"/api/chat",data=json.dumps(tool_payload).encode(),
+                                          headers={"Content-Type":"application/json"},method="POST")
+                with urllib.request.urlopen(req,timeout=180) as resp:
+                    first=json.loads(resp.read(2*1024*1024))
+                assistant_msg=first.get("message",{})
+                tool_calls=assistant_msg.get("tool_calls") or []
+                if tool_calls:
+                    clean.append(assistant_msg)
+                    executed=[]
+                    for call in tool_calls[:2]:
+                        function=call.get("function",{})
+                        name=function.get("name","")
+                        result=_matrixflow_tool_result(name)
+                        clean.append({"role":"tool","tool_name":name,"content":json.dumps(result)[:3000]})
+                        executed.append({"tool":name,"result":result})
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/x-ndjson; charset=utf-8")
+                    self.send_header("Cache-Control","no-store")
+                    self.send_header("X-Accel-Buffering","no")
+                    self.end_headers()
+                    headers_sent=True
+                    self.wfile.write((json.dumps({"tool_results":executed})+"\\n").encode())
+                    self.wfile.flush()
+                else:
+                    content=assistant_msg.get("content","The model did not request a MatrixFlow tool.")
+                    result={"message":{"content":content},"done":True,
+                            "eval_count":first.get("eval_count"),"eval_duration":first.get("eval_duration")}
+                    raw=(json.dumps(result)+"\\n").encode()
+                    self.send(200,raw,"application/x-ndjson; charset=utf-8")
+                    headers_sent=True
+                    return
+            payload={"model":selected_model,"messages":clean,"stream":True,"keep_alive":"5m",
+                     "options":{"temperature":0.2,"top_p":0.9,"num_ctx":2048,"num_predict":160}}
+            request=urllib.request.Request(OLLAMA_API+"/api/chat",data=json.dumps(payload).encode(),
+                                          headers={"Content-Type":"application/json"},method="POST")
+            CHAT_LAST_BY_IP[client_ip]=now
+            with urllib.request.urlopen(request,timeout=240) as upstream:
+                if not headers_sent:
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/x-ndjson; charset=utf-8")
+                    self.send_header("Cache-Control","no-store")
+                    self.send_header("X-Accel-Buffering","no")
+                    self.end_headers()
+                    headers_sent=True
+                for line in upstream:
                     self.wfile.write(line)
                     self.wfile.flush()
         except urllib.error.HTTPError as exc:
-            detail = exc.read(1000).decode("utf-8", "replace")
+            detail=exc.read(1000).decode("utf-8","replace")
             if not headers_sent:
-                self.send(502, json.dumps({"ok": False, "error": "Ollama request failed: " + detail[:220]}))
-            else:
-                self.wfile.write((json.dumps({"error": detail[:220]}) + "\n").encode())
-                self.wfile.flush()
-        except Exception as exc:
-            if not headers_sent:
-                self.send(400, json.dumps({"ok": False, "error": str(exc)[:260]}))
+                self.send(502,json.dumps({"ok":False,"error":"Ollama request failed: "+detail[:220]}))
             else:
                 try:
-                    self.wfile.write((json.dumps({"error": str(exc)[:220]}) + "\n").encode())
+                    self.wfile.write((json.dumps({"error":detail[:220]})+"\\n").encode()); self.wfile.flush()
+                except OSError:
+                    pass
+        except Exception as exc:
+            if not headers_sent:
+                self.send(400,json.dumps({"ok":False,"error":str(exc)[:260]}))
+            else:
+                try:
+                    self.wfile.write((json.dumps({"error":str(exc)[:220]})+"\\n").encode()); self.wfile.flush()
+                except OSError:
+                    pass
+        finally:
+            CHAT_LOCK.release()
+
+    def handle_provider_chat(self):
+        client_ip=self.client_address[0]
+        now=time.time()
+        if now-CHAT_LAST_BY_IP.get(client_ip,0)<2.0:
+            self.send(429,json.dumps({"ok":False,"error":"Please wait two seconds between chat requests."}))
+            return
+        if not CHAT_LOCK.acquire(blocking=False):
+            self.send(429,json.dumps({"ok":False,"error":"The inference queue is busy. Try again shortly."}))
+            return
+        headers_sent=False
+        try:
+            data=self.json_body()
+            messages=self._validated_messages(data.get("messages"))
+            cfg=dict(EXTERNAL_PROVIDER)
+            if not cfg.get("configured"):
+                raise ValueError("Configure and test an external API endpoint first.")
+            CHAT_LAST_BY_IP[client_ip]=now
+            started=time.perf_counter()
+            with _external_request(cfg["protocol"],cfg["base_url"],cfg["model"],cfg.get("api_key"),messages) as upstream:
+                self.send_response(200)
+                self.send_header("Content-Type","application/x-ndjson; charset=utf-8")
+                self.send_header("Cache-Control","no-store")
+                self.send_header("X-Accel-Buffering","no")
+                self.end_headers()
+                headers_sent=True
+                if cfg["protocol"]=="ollama":
+                    for line in upstream:
+                        self.wfile.write(line)
+                        self.wfile.flush()
+                else:
+                    output_tokens=None
+                    for raw_line in upstream:
+                        line=raw_line.decode("utf-8","replace").strip()
+                        if not line.startswith("data:"):
+                            continue
+                        payload=line[5:].strip()
+                        if payload=="[DONE]":
+                            break
+                        try:
+                            item=json.loads(payload)
+                        except json.JSONDecodeError:
+                            continue
+                        choices=item.get("choices") or []
+                        if choices:
+                            delta=choices[0].get("delta") or {}
+                            text=delta.get("content")
+                            if text:
+                                self.wfile.write((json.dumps({"message":{"content":text}})+"\\n").encode())
+                                self.wfile.flush()
+                        usage=item.get("usage") or {}
+                        if usage.get("completion_tokens") is not None:
+                            output_tokens=usage["completion_tokens"]
+                    elapsed=max(0.001,time.perf_counter()-started)
+                    done={"done":True,"eval_count":output_tokens,
+                          "eval_duration":int(elapsed*1e9),"provider_timing":"server wall time; approximate"}
+                    self.wfile.write((json.dumps(done)+"\\n").encode())
+                    self.wfile.flush()
+        except urllib.error.HTTPError as exc:
+            detail=exc.read(1200).decode("utf-8","replace")
+            if not headers_sent:
+                self.send(502,json.dumps({"ok":False,"error":"External API returned HTTP "+str(exc.code)+": "+detail[:220]}))
+            else:
+                try:
+                    self.wfile.write((json.dumps({"error":"External API HTTP "+str(exc.code)+": "+detail[:180]})+"\\n").encode())
+                    self.wfile.flush()
+                except OSError:
+                    pass
+        except Exception as exc:
+            if not headers_sent:
+                self.send(400,json.dumps({"ok":False,"error":str(exc)[:260]}))
+            else:
+                try:
+                    self.wfile.write((json.dumps({"error":str(exc)[:220]})+"\\n").encode())
                     self.wfile.flush()
                 except OSError:
                     pass
