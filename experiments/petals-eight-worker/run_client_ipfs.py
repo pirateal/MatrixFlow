@@ -149,7 +149,7 @@ def main() -> int:
     # sequence position here. Petals counts sequence positions toward task size;
     # a two-token input is rejected before the remote handler can execute.
     # This still traverses both 12-block spans without sampling or decoding.
-    manager.config.request_timeout = 30
+    manager.config.request_timeout = 120
     manager.config.max_retries = 1
     manager.config.ping_timeout = 5
     hidden_size = int(model.config.hidden_size)
@@ -192,6 +192,46 @@ def main() -> int:
     print(f"DIRECT_RPC_TEST=PASS output_shape={tuple(rpc_outputs.shape)}", flush=True)
     print(f"DIRECT_RPC_SECONDS={rpc_elapsed:.6f}", flush=True)
     print("DISTRIBUTED_PETALS_FORWARD=PASS", flush=True)
+
+    # Now exercise the complete causal-LM path. Keep the prompt to one token:
+    # workers are intentionally capped at max_batch_size=1. With KV caching,
+    # subsequent decode steps should send one position per forward call.
+    prompt = "The"
+    input_ids = tokenizer(prompt, return_tensors="pt").input_ids[:, :1]
+    print(
+        f"TOKEN_GENERATION=START prompt={prompt!r} "
+        f"input_shape={tuple(input_ids.shape)} max_new_tokens=8 use_cache=True",
+        flush=True,
+    )
+    generation_start = time.perf_counter()
+    with torch.inference_mode():
+        generated = model.generate(
+            input_ids,
+            max_new_tokens=8,
+            do_sample=False,
+            use_cache=True,
+        )
+    generation_elapsed = time.perf_counter() - generation_start
+    if generated.ndim != 2 or generated.shape[0] != 1:
+        raise RuntimeError(f"Unexpected generated token shape: {tuple(generated.shape)}")
+    new_tokens = generated[0, input_ids.shape[1]:]
+    if new_tokens.numel() == 0:
+        raise RuntimeError("Generation returned no new tokens")
+    generated_text = tokenizer.decode(generated[0], skip_special_tokens=True)
+    print(f"TOKEN_GENERATION=PASS new_tokens={new_tokens.numel()}", flush=True)
+    print(f"GENERATED_TEXT={generated_text!r}", flush=True)
+    print(f"GENERATION_SECONDS={generation_elapsed:.6f}", flush=True)
+
+    metrics.update({
+        "test": "distributed BLOOM causal-LM generation",
+        "prompt": prompt,
+        "generated_tokens": int(new_tokens.numel()),
+        "generated_text": generated_text,
+        "generation_seconds": generation_elapsed,
+    })
+    Path("petals_distributed_metrics.json").write_text(
+        json.dumps(metrics, indent=2) + "\\n", encoding="utf-8"
+    )
 
     try:
         manager.shutdown()
