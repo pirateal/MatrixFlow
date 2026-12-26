@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import os
+import queue
 import select
 import socket
 import subprocess
@@ -13,10 +14,14 @@ import time
 import uuid
 
 from agent import NetworkAgent
-from ip_packet import Packet, decode_packet, encode_packet
+from ip_packet import (Packet, decode_packet, encode_packet,
+                       decode_packet_batch, encode_packet_batch)
 from tun_adapter import LinuxTun
 
-CONTENT_TYPE = "application/vnd.matrixflow.mvt1"
+CONTENT_TYPE = "application/vnd.matrixflow.mvt1-batch"
+MAX_BATCH_PACKETS = 32
+MAX_BATCH_BYTES = 128 * 1024
+BATCH_FLUSH_SECONDS = 0.005
 PORT_A = 23101
 PORT_B = 23102
 
@@ -42,6 +47,7 @@ class Endpoint:
         self.errors = []
         self.acks = 0
         self.tx_packets = 0
+        self.tx_queue = queue.Queue(maxsize=2048)
         self.tcp_payload_tx = threading.Event()
         self.tcp_fin_tx = threading.Event()
         self.tcp_payload_bytes = 0
@@ -55,10 +61,12 @@ class Endpoint:
         self.held_tcp_flow = None
         self.reordered_tcp_packets = False
         self.tx = threading.Thread(target=self.read_tun, daemon=True)
+        self.batch_tx = threading.Thread(target=self.send_batches, daemon=True)
         self.rx = threading.Thread(target=self.read_relay, daemon=True)
 
     def start(self):
         self.tx.start()
+        self.batch_tx.start()
         self.rx.start()
 
     def read_tun(self):
@@ -80,23 +88,65 @@ class Endpoint:
                 tcp_header_len = ((raw[ihl + 12] >> 4) * 4) if proto == 6 and len(raw) >= ihl + 13 else 0
                 tcp_payload_len = max(0, len(raw) - ihl - tcp_header_len) if proto == 6 else 0
                 print("MVTCP_TRACE_TX role=" + self.args.role + " proto=" + str(proto) + " src=" + str(src) + " dst=" + str(dst) + " bytes=" + str(len(raw)) + " tcp_flags=" + hex(flags) + " tcp_payload=" + str(tcp_payload_len), flush=True)
-                result = self.sender.send(
-                    self.args.peer_id, encode_packet(packet, max_packet_bytes=65535),
-                    CONTENT_TYPE, message_id="mvtcp-" + uuid.uuid4().hex,
+                encoded = encode_packet(packet, max_packet_bytes=65535)
+                try:
+                    self.tx_queue.put((encoded, proto, tcp_payload_len, flags), timeout=1)
+                except queue.Full:
+                    raise RuntimeError("MVTCP transmit batch queue is full")
+                print(
+                    "MVTCP_TRACE_QUEUE role=" + self.args.role
+                    + " proto=" + str(proto) + " bytes=" + str(len(encoded)), flush=True
                 )
-                if result.get("ok") and proto == 6:
-                    if tcp_payload_len > 0:
-                        self.tcp_payload_tx.set()
-                        self.tcp_payload_bytes += tcp_payload_len
-                    if flags & 0x01:
-                        self.tcp_fin_tx.set()
-                        self.tcp_fin_packets += 1
-                self.tx_packets += 1
-                print("MVTCP_TRACE_QUEUED role=" + self.args.role + " result=" + str(result), flush=True)
             except Exception as exc:
                 if not self.stop.is_set():
                     self.errors.append("TUN transmit: " + str(exc))
                     self.stop.set()
+
+    def send_batches(self):
+        while not self.stop.is_set() or not self.tx_queue.empty():
+            try:
+                first = self.tx_queue.get(timeout=0.02)
+            except queue.Empty:
+                continue
+            batch = [first]
+            deadline = time.monotonic() + BATCH_FLUSH_SECONDS
+            while len(batch) < MAX_BATCH_PACKETS:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                try:
+                    batch.append(self.tx_queue.get(timeout=remaining))
+                except queue.Empty:
+                    break
+            try:
+                frames = [item[0] for item in batch]
+                payload = encode_packet_batch(frames, max_batch_bytes=MAX_BATCH_BYTES)
+                result = self.sender.send(
+                    self.args.peer_id, payload, CONTENT_TYPE,
+                    message_id="mvtcp-batch-" + uuid.uuid4().hex,
+                )
+                if not result.get("ok"):
+                    raise RuntimeError("relay rejected packet batch: " + str(result))
+                for _frame, proto, tcp_payload_len, flags in batch:
+                    if proto == 6:
+                        if tcp_payload_len > 0:
+                            self.tcp_payload_tx.set()
+                            self.tcp_payload_bytes += tcp_payload_len
+                        if flags & 0x01:
+                            self.tcp_fin_tx.set()
+                            self.tcp_fin_packets += 1
+                self.tx_packets += len(batch)
+                print(
+                    "MVTCP_BATCH_TX role=" + self.args.role
+                    + " packets=" + str(len(batch))
+                    + " bytes=" + str(len(payload))
+                    + " relay_sequence=" + str(result.get("sequence")), flush=True
+                )
+            except Exception as exc:
+                if not self.stop.is_set():
+                    self.errors.append("MVTCP batch transmit: " + str(exc))
+                    self.stop.set()
+                break
 
     def read_relay(self):
         while not self.stop.is_set():
@@ -110,71 +160,75 @@ class Endpoint:
                         raise RuntimeError("relay sender identity mismatch")
                     if metadata.get("content_type") != CONTENT_TYPE:
                         raise RuntimeError("unexpected relay content type")
-                    packet = decode_packet(frame, max_packet_bytes=65535)
-                    if packet.source != self.peer or packet.destination != self.local:
-                        raise RuntimeError("virtual IP source/destination ACL mismatch")
-                    flags = packet.payload[33] if packet.protocol == 6 and len(packet.payload) >= 34 else 0
-                    if self.drop_first_tcp_data and packet.protocol == 6:
-                        ip_header_len = (packet.payload[0] & 15) * 4
-                        tcp_header_len = ((packet.payload[ip_header_len + 12] >> 4) * 4)
-                        tcp_payload_len = len(packet.payload) - ip_header_len - tcp_header_len
-                        if tcp_payload_len > 0:
-                            tcp_sequence = int.from_bytes(
-                                packet.payload[ip_header_len + 4:ip_header_len + 8], "big"
-                            )
-                            if self.dropped_tcp_sequence is None:
-                                self.dropped_tcp_sequence = tcp_sequence
-                                print(
-                                    "MVTCP_TCP_FAULT_DROP_FIRST_DATA seq=" + str(tcp_sequence)
-                                    + " bytes=" + str(tcp_payload_len), flush=True
+                    packet_frames = decode_packet_batch(frame, max_batch_bytes=MAX_BATCH_BYTES)
+                    print(
+                        "MVTCP_BATCH_RX role=" + self.args.role
+                        + " packets=" + str(len(packet_frames))
+                        + " bytes=" + str(len(frame)), flush=True
+                    )
+                    for packet_frame in packet_frames:
+                        packet = decode_packet(packet_frame, max_packet_bytes=65535)
+                        if packet.source != self.peer or packet.destination != self.local:
+                            raise RuntimeError("virtual IP source/destination ACL mismatch")
+                        flags = packet.payload[33] if packet.protocol == 6 and len(packet.payload) >= 34 else 0
+                        if self.drop_first_tcp_data and packet.protocol == 6:
+                            ip_header_len = (packet.payload[0] & 15) * 4
+                            tcp_header_len = ((packet.payload[ip_header_len + 12] >> 4) * 4)
+                            tcp_payload_len = len(packet.payload) - ip_header_len - tcp_header_len
+                            if tcp_payload_len > 0:
+                                tcp_sequence = int.from_bytes(
+                                    packet.payload[ip_header_len + 4:ip_header_len + 8], "big"
                                 )
-                                continue
-                            if tcp_sequence == self.dropped_tcp_sequence:
-                                self.retransmitted_dropped_tcp_sequence = True
-                                print(
-                                    "MVTCP_TCP_RETRANSMISSION_OBSERVED seq=" + str(tcp_sequence)
-                                    + " bytes=" + str(tcp_payload_len), flush=True
+                                if self.dropped_tcp_sequence is None:
+                                    self.dropped_tcp_sequence = tcp_sequence
+                                    print(
+                                        "MVTCP_TCP_FAULT_DROP_FIRST_DATA seq=" + str(tcp_sequence)
+                                        + " bytes=" + str(tcp_payload_len), flush=True
+                                    )
+                                    continue
+                                if tcp_sequence == self.dropped_tcp_sequence:
+                                    self.retransmitted_dropped_tcp_sequence = True
+                                    print(
+                                        "MVTCP_TCP_RETRANSMISSION_OBSERVED seq=" + str(tcp_sequence)
+                                        + " bytes=" + str(tcp_payload_len), flush=True
+                                    )
+                        if (self.reorder_first_two_tcp_data and not self.reordered_tcp_packets
+                                and packet.protocol == 6):
+                            ip_header_len = (packet.payload[0] & 15) * 4
+                            tcp_header_len = ((packet.payload[ip_header_len + 12] >> 4) * 4)
+                            tcp_payload_len = len(packet.payload) - ip_header_len - tcp_header_len
+                            if tcp_payload_len > 0:
+                                tcp_sequence = int.from_bytes(
+                                    packet.payload[ip_header_len + 4:ip_header_len + 8], "big"
                                 )
-                    if (self.reorder_first_two_tcp_data and not self.reordered_tcp_packets
-                            and packet.protocol == 6):
-                        ip_header_len = (packet.payload[0] & 15) * 4
-                        tcp_header_len = ((packet.payload[ip_header_len + 12] >> 4) * 4)
-                        tcp_payload_len = len(packet.payload) - ip_header_len - tcp_header_len
-                        if tcp_payload_len > 0:
-                            tcp_sequence = int.from_bytes(
-                                packet.payload[ip_header_len + 4:ip_header_len + 8], "big"
-                            )
-                            tcp_flow = (
-                                packet.payload[12:20],  # IPv4 source and destination addresses
-                                packet.payload[ip_header_len:ip_header_len + 4],  # TCP source/destination ports
-                            )
-                            # Keep packets from unrelated TCP connections flowing.
-                            # Only reorder a later segment belonging to the exact same
-                            # IPv4/TCP 4-tuple as the held first segment.
-                            if self.held_tcp_packet is None:
-                                self.held_tcp_packet = packet.payload
-                                self.held_tcp_sequence = tcp_sequence
-                                self.held_tcp_flow = tcp_flow
-                                print(
-                                    "MVTCP_TCP_REORDER_HOLD_FIRST_DATA seq=" + str(tcp_sequence)
-                                    + " bytes=" + str(tcp_payload_len), flush=True
+                                tcp_flow = (
+                                    packet.payload[12:20],
+                                    packet.payload[ip_header_len:ip_header_len + 4],
                                 )
-                                continue
-                            if tcp_flow == self.held_tcp_flow and tcp_sequence != self.held_tcp_sequence:
-                                self.tun.write_packet(packet.payload)
-                                self.tun.write_packet(self.held_tcp_packet)
-                                self.reordered_tcp_packets = True
-                                print(
-                                    "MVTCP_TCP_REORDER_PASS first_seq=" + str(self.held_tcp_sequence)
-                                    + " second_seq=" + str(tcp_sequence)
-                                    + " same_flow=true", flush=True
-                                )
-                                self.held_tcp_packet = None
-                                self.held_tcp_sequence = None
-                                self.held_tcp_flow = None
-                                continue
-                    print("MVTCP_TRACE_RX role=" + self.args.role + " proto=" + str(packet.protocol) + " src=" + str(packet.source) + " dst=" + str(packet.destination) + " bytes=" + str(len(packet.payload)) + " tcp_flags=" + hex(flags), flush=True)
-                    self.tun.write_packet(packet.payload)
+                                if self.held_tcp_packet is None:
+                                    self.held_tcp_packet = packet.payload
+                                    self.held_tcp_sequence = tcp_sequence
+                                    self.held_tcp_flow = tcp_flow
+                                    print(
+                                        "MVTCP_TCP_REORDER_HOLD_FIRST_DATA seq=" + str(tcp_sequence)
+                                        + " bytes=" + str(tcp_payload_len), flush=True
+                                    )
+                                    continue
+                                if tcp_flow == self.held_tcp_flow and tcp_sequence != self.held_tcp_sequence:
+                                    self.tun.write_packet(packet.payload)
+                                    self.tun.write_packet(self.held_tcp_packet)
+                                    self.reordered_tcp_packets = True
+                                    print(
+                                        "MVTCP_TCP_REORDER_PASS first_seq=" + str(self.held_tcp_sequence)
+                                        + " second_seq=" + str(tcp_sequence)
+                                        + " same_flow=true", flush=True
+                                    )
+                                    self.held_tcp_packet = None
+                                    self.held_tcp_sequence = None
+                                    self.held_tcp_flow = None
+                                    continue
+                        print("MVTCP_TRACE_RX role=" + self.args.role + " proto=" + str(packet.protocol) + " src=" + str(packet.source) + " dst=" + str(packet.destination) + " bytes=" + str(len(packet.payload)) + " tcp_flags=" + hex(flags), flush=True)
+                        self.tun.write_packet(packet.payload)
                 finally:
                     self.receiver.acknowledge(metadata["message_id"])
                     self.acks += 1
@@ -186,6 +240,7 @@ class Endpoint:
     def close(self):
         self.stop.set()
         self.tx.join(timeout=2)
+        self.batch_tx.join(timeout=10)
         self.rx.join(timeout=2)
         self.sender.close()
         self.receiver.close()
