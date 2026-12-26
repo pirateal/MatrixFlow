@@ -52,6 +52,7 @@ class Endpoint:
         self.reorder_first_two_tcp_data = args.reorder_first_two_tcp_data
         self.held_tcp_packet = None
         self.held_tcp_sequence = None
+        self.held_tcp_flow = None
         self.reordered_tcp_packets = False
         self.tx = threading.Thread(target=self.read_tun, daemon=True)
         self.rx = threading.Thread(target=self.read_relay, daemon=True)
@@ -134,7 +135,8 @@ class Endpoint:
                                     "MVTCP_TCP_RETRANSMISSION_OBSERVED seq=" + str(tcp_sequence)
                                     + " bytes=" + str(tcp_payload_len), flush=True
                                 )
-                    if self.reorder_first_two_tcp_data and packet.protocol == 6:
+                    if (self.reorder_first_two_tcp_data and not self.reordered_tcp_packets
+                            and packet.protocol == 6):
                         ip_header_len = (packet.payload[0] & 15) * 4
                         tcp_header_len = ((packet.payload[ip_header_len + 12] >> 4) * 4)
                         tcp_payload_len = len(packet.payload) - ip_header_len - tcp_header_len
@@ -142,24 +144,34 @@ class Endpoint:
                             tcp_sequence = int.from_bytes(
                                 packet.payload[ip_header_len + 4:ip_header_len + 8], "big"
                             )
+                            tcp_flow = (
+                                packet.payload[ip_header_len:ip_header_len + 4],
+                                packet.payload[ip_header_len + 4:ip_header_len + 8],
+                            )
+                            # Keep packets from unrelated TCP connections flowing.
+                            # Only reorder a later segment belonging to the exact same
+                            # IPv4/TCP 4-tuple as the held first segment.
                             if self.held_tcp_packet is None:
                                 self.held_tcp_packet = packet.payload
                                 self.held_tcp_sequence = tcp_sequence
+                                self.held_tcp_flow = tcp_flow
                                 print(
                                     "MVTCP_TCP_REORDER_HOLD_FIRST_DATA seq=" + str(tcp_sequence)
                                     + " bytes=" + str(tcp_payload_len), flush=True
                                 )
                                 continue
-                            if not self.reordered_tcp_packets and tcp_sequence != self.held_tcp_sequence:
+                            if tcp_flow == self.held_tcp_flow and tcp_sequence != self.held_tcp_sequence:
                                 self.tun.write_packet(packet.payload)
                                 self.tun.write_packet(self.held_tcp_packet)
                                 self.reordered_tcp_packets = True
                                 print(
                                     "MVTCP_TCP_REORDER_PASS first_seq=" + str(self.held_tcp_sequence)
-                                    + " second_seq=" + str(tcp_sequence), flush=True
+                                    + " second_seq=" + str(tcp_sequence)
+                                    + " same_flow=true", flush=True
                                 )
                                 self.held_tcp_packet = None
                                 self.held_tcp_sequence = None
+                                self.held_tcp_flow = None
                                 continue
                     print("MVTCP_TRACE_RX role=" + self.args.role + " proto=" + str(packet.protocol) + " src=" + str(packet.source) + " dst=" + str(packet.destination) + " bytes=" + str(len(packet.payload)) + " tcp_flags=" + hex(flags), flush=True)
                     self.tun.write_packet(packet.payload)
