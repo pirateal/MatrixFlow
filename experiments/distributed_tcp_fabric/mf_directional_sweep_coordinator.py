@@ -45,7 +45,7 @@ def run_phase(conn: socket.socket, phase_id: int, window: int, rx_slab: bytearra
     sent_count = 0
     received_count = 0
     max_inflight = 0
-    errors: list[BaseException] = set()
+    errors: set[BaseException] = set()
     received_sequences: set[int] = set()
 
     def send_tasks() -> None:
@@ -53,7 +53,7 @@ def run_phase(conn: socket.socket, phase_id: int, window: int, rx_slab: bytearra
         try:
             for sequence in range(TASKS_PER_PHASE):
                 with condition:
-                    while credits == 0:
+                    while credits == 0 and not errors:
                         condition.wait()
                     if errors:
                         raise RuntimeError("directional sweep sender aborted") from next(iter(errors))
