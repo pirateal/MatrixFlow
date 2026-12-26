@@ -1,6 +1,7 @@
 name: Open Distributed Computer - Four Runner Test
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches:
