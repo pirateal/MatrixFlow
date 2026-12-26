@@ -230,7 +230,7 @@ def main() -> int:
         "generation_seconds": generation_elapsed,
     })
     Path("petals_distributed_metrics.json").write_text(
-        json.dumps(metrics, indent=2) + "\\n", encoding="utf-8"
+        json.dumps(metrics, indent=2) + "\n", encoding="utf-8"
     )
 
     try:
