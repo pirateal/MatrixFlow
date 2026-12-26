@@ -123,39 +123,24 @@ jobs:
           cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
           PYTHONPATH=experiments/distributed_tcp_fabric python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('ODC_NATIVE_TRANSPORT', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
 
-      - name: Download endpoint (attempt 1)
-        id: endpoint_1
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: odc-four-runner-endpoint
-          path: /tmp/odc-endpoint-1
-
-      - name: Wait before endpoint retry 2
-        if: steps.endpoint_1.outcome != 'success'
-        run: sleep 5
-
-      - name: Download endpoint (attempt 2)
-        id: endpoint_2
-        if: steps.endpoint_1.outcome != 'success'
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: odc-four-runner-endpoint
-          path: /tmp/odc-endpoint-2
-
-      - name: Wait before endpoint retry 3
-        if: steps.endpoint_1.outcome != 'success' && steps.endpoint_2.outcome != 'success'
-        run: sleep 8
-
-      - name: Download endpoint (attempt 3)
-        id: endpoint_3
-        if: steps.endpoint_1.outcome != 'success' && steps.endpoint_2.outcome != 'success'
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: odc-four-runner-endpoint
-          path: /tmp/odc-endpoint-3
+      - name: Wait for coordinator endpoint artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir -p /tmp/odc-endpoint
+          for i in $(seq 1 120); do
+            if gh run download "$GITHUB_RUN_ID" --name odc-four-runner-endpoint --dir /tmp/odc-endpoint > /tmp/odc-artifact-download.log 2>&1; then
+              if [ -s /tmp/odc-endpoint/odc-endpoint.txt ]; then
+                echo "ODC_ENDPOINT_ARTIFACT_READY"
+                exit 0
+              fi
+            fi
+            sleep 3
+          done
+          cat /tmp/odc-artifact-download.log
+          echo "ODC_ENDPOINT_ARTIFACT_TIMEOUT"
+          exit 1
 
       - name: Validate endpoint and run ODC worker
         env:
@@ -163,7 +148,7 @@ jobs:
         shell: bash
         run: |
           endpoint=""
-          for d in /tmp/odc-endpoint-1 /tmp/odc-endpoint-2 /tmp/odc-endpoint-3; do
+          for d in /tmp/odc-endpoint; do
             if [ -s "$d/odc-endpoint.txt" ]; then endpoint="$d/odc-endpoint.txt"; break; fi
           done
           test -n "$endpoint"
