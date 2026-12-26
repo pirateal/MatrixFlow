@@ -15,6 +15,7 @@ import json
 import os
 import socket
 import struct
+import subprocess
 import threading
 import time
 from collections import deque
@@ -697,6 +698,41 @@ def run_worker(
     return stats
 
 
+def worker_pool_main(args: argparse.Namespace) -> int:
+    """Launch several independent ODC worker sessions to use a node's CPU cores."""
+    if args.count < 1 or args.worker_id_base < 1 or args.worker_id_base + args.count - 1 > 65535:
+        raise ValueError("worker pool size or worker ID range is invalid")
+    environment = os.environ.copy()
+    environment["PYTHONPATH"] = str(HERE) + os.pathsep + environment.get("PYTHONPATH", "")
+    children: list[tuple[int, subprocess.Popen]] = []
+    script = str(Path(__file__).resolve())
+    for slot in range(args.count):
+        worker_id = args.worker_id_base + slot
+        command = [
+            sys.executable, script, "worker",
+            "--host", args.host,
+            "--port", str(args.port),
+            "--worker-id", str(worker_id),
+            "--heartbeat-interval", str(args.heartbeat_interval),
+            "--auth-token", args.auth_token,
+        ]
+        child = subprocess.Popen(command, cwd=str(HERE.parents[1]), env=environment)
+        children.append((worker_id, child))
+        print("ODC_WORKER_POOL_SLOT_START", worker_id, flush=True)
+
+    failed: list[tuple[int, int]] = []
+    for worker_id, child in children:
+        return_code = child.wait()
+        print("ODC_WORKER_POOL_SLOT_EXIT", worker_id, return_code, flush=True)
+        if return_code != 0:
+            failed.append((worker_id, return_code))
+    print("ODC_WORKER_POOL_SUMMARY", json.dumps({
+        "slots": len(children),
+        "failed": failed,
+    }, sort_keys=True), flush=True)
+    return 1 if failed else 0
+
+
 def coordinator_main(args: argparse.Namespace) -> int:
     logical_memory = ContentAddressedMemory(args.memory_capacity_mb * 1024 * 1024)
     tasks = (
@@ -767,6 +803,13 @@ def build_parser() -> argparse.ArgumentParser:
     worker.add_argument("--worker-id", type=int, required=True)
     worker.add_argument("--heartbeat-interval", type=float, default=1.0)
     worker.add_argument("--auth-token", default=os.environ.get("ODC_AUTH_TOKEN"))
+    pool = sub.add_parser("worker-pool")
+    pool.add_argument("--host", required=True)
+    pool.add_argument("--port", type=int, required=True)
+    pool.add_argument("--worker-id-base", type=int, required=True)
+    pool.add_argument("--count", type=int, default=4)
+    pool.add_argument("--heartbeat-interval", type=float, default=1.0)
+    pool.add_argument("--auth-token", default=os.environ.get("ODC_AUTH_TOKEN"))
     return parser
 
 
@@ -777,6 +820,8 @@ def main() -> int:
         return 2
     if args.mode == "coordinator":
         return coordinator_main(args)
+    if args.mode == "worker-pool":
+        return worker_pool_main(args)
     stats = run_worker(args.host, args.port, args.worker_id, args.heartbeat_interval, args.auth_token)
     print("ODC_WORKER_SUMMARY", json.dumps(stats, sort_keys=True), flush=True)
     return 0
