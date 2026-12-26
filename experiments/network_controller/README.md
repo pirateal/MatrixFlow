@@ -262,4 +262,6 @@ Next engineering steps:
 
 Recorded sequence number: `1279254351`. Markers: `MVTCP_TCP_FAULT_DROP_FIRST_DATA`, `MVTCP_TCP_RETRANSMISSION_OBSERVED`, and `MVTCP_TCP_LOSS_RECOVERY_PASS`.
 
-Scope: one controlled dropped data segment in Alice-to-Bob direction. Random loss, packet reordering, congestion and relay-restart recovery remain untested.
+Scope: one controlled dropped data segment in each direction. Random loss, packet reordering, congestion and relay-restart recovery remain untested.
+
+A stronger bidirectional fault-injection run also passed: [run #51894556270](https://github.com/pirateal/MatrixFlow/actions/runs/51894556270). Both Alice and Bob independently discarded their first inbound TCP data segment, observed retransmission of the same TCP sequence number, and completed all eight streams. All 16 application-side per-flow SHA-256 checks matched. This verifies single-segment loss recovery in both directions for this test configuration; it is not a random-loss or sustained-loss benchmark.
