@@ -6,6 +6,9 @@ on:
       - cache-aware-matrixflow-lab
     paths:
       - ".github/workflows/matrixflow-durable-eight-cpu-queue.yml"
+      - "experiments/network_controller/compute_queue_worker.py"
+      - "experiments/network_controller/compute_queue_demo.py"
+      - "experiments/nat_traversal/int8_matvec.c"
   workflow_dispatch:
 
 permissions:
@@ -56,9 +59,14 @@ jobs:
       - name: Self-test MatrixFlow INT8 kernel and task-frame handling
         run: |
           set -euo pipefail
+          mkdir -p /tmp/matrixflow-int8
+          cc -O3 -DNDEBUG -Wall -Wextra -Werror -fPIC -shared \
+            experiments/nat_traversal/int8_matvec.c \
+            -o /tmp/matrixflow-int8/libmatrixflow_int8.so
           cd experiments/network_controller
           python -m py_compile compute_queue_worker.py compute_queue_demo.py
-          python compute_queue_worker.py --self-test
+          MFRC_MATVEC_LIB=/tmp/matrixflow-int8/libmatrixflow_int8.so \
+            python compute_queue_worker.py --self-test
           python compute_queue_demo.py self-test
 
       - name: Configure eight OIDC worker identities and durable SQLite queue
@@ -390,10 +398,23 @@ jobs:
           done
           test "$READY" -eq 1
 
+      - name: Build and self-test native signed-INT8 CPU kernel
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/matrixflow-int8
+          cc -O3 -DNDEBUG -Wall -Wextra -Werror -fPIC -shared \
+            experiments/nat_traversal/int8_matvec.c \
+            -o /tmp/matrixflow-int8/libmatrixflow_int8.so
+          cd experiments/network_controller
+          MFRC_MATVEC_LIB=/tmp/matrixflow-int8/libmatrixflow_int8.so \
+            python compute_queue_worker.py --self-test
+          echo "MFC_NATIVE_INT8_KERNEL=READY"
+
       - name: Claim and execute worker-specific first-wave task
         env:
           MFC_URL: ${{ steps.discover.outputs.url }}
           MFC_TOKEN: ${{ steps.identity.outputs.token }}
+          MFRC_MATVEC_LIB: /tmp/matrixflow-int8/libmatrixflow_int8.so
         run: |
           set -euo pipefail
           cd experiments/network_controller
@@ -425,6 +446,7 @@ jobs:
         env:
           MFC_URL: ${{ steps.discover.outputs.url }}
           MFC_TOKEN: ${{ steps.identity.outputs.token }}
+          MFRC_MATVEC_LIB: /tmp/matrixflow-int8/libmatrixflow_int8.so
         run: |
           set -euo pipefail
           cd experiments/network_controller
