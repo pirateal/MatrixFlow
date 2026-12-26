@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import importlib.util, json, os, threading, urllib.request, urllib.error
+          import importlib.util, json, os, threading, time, urllib.request, urllib.error
           from http.server import ThreadingHTTPServer
 
           os.environ["MF_SESSION_TOKEN"] = "matrixflow-provider-smoke-test-only"
@@ -89,7 +89,9 @@ jobs:
                           raise AssertionError("Ollama /api/tags should return its model catalogue: " + repr((code, payload)))
                       print("PASS: Ollama /api/tags returned " + str(payload.get("model_count")) + " public catalogue entries")
 
-                  code, payload = request("POST", "/api/provider/chat", {
+                  # The workstation enforces a two-second chat cooldown; wait between provider checks.
+              time.sleep(2.2)
+              code, payload = request("POST", "/api/provider/chat", {
                       "messages": [{"role": "user", "content": "Reply with exactly: API CONNECTOR TEST"}]
                   })
                   error = str(payload.get("error", "")) if isinstance(payload, dict) else str(payload)
