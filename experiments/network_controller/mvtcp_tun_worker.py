@@ -151,19 +151,21 @@ class Endpoint:
                 break
 
     def write_to_tun(self, raw):
-        delay_ms = self.args.tcp_delay_ms
+        delay_ms = 0
         fields = parse_ip(raw)
-        if fields is not None and fields[2] == 6 and self.args.tcp_jitter_ms:
+        if fields is not None and fields[2] == 6:
             ip_header_len = (raw[0] & 15) * 4
             if len(raw) >= ip_header_len + 20:
                 tcp_header_len = ((raw[ip_header_len + 12] >> 4) * 4)
                 if tcp_header_len >= 20 and len(raw) >= ip_header_len + tcp_header_len:
                     payload_len = len(raw) - ip_header_len - tcp_header_len
                     if payload_len > 0:
-                        sequence = int.from_bytes(
-                            raw[ip_header_len + 4:ip_header_len + 8], "big"
-                        )
-                        delay_ms += sequence % (self.args.tcp_jitter_ms + 1)
+                        delay_ms = self.args.tcp_delay_ms
+                        if self.args.tcp_jitter_ms:
+                            sequence = int.from_bytes(
+                                raw[ip_header_len + 4:ip_header_len + 8], "big"
+                            )
+                            delay_ms += sequence % (self.args.tcp_jitter_ms + 1)
         if delay_ms > 0:
             time.sleep(delay_ms / 1000.0)
             self.tcp_delay_packets += 1
