@@ -202,3 +202,10 @@ The cross-runner TCP stress test now transfers 256 KiB per connection across eig
 The worker supports test-only fixed delay and deterministic sequence-derived jitter for inbound TCP data segments. With 1 ms base delay plus 0–2 ms jitter at both endpoints, the eight-flow 256 KiB-per-flow test passed ([#51899986441](https://github.com/pirateal/MatrixFlow/actions/runs/51899986441)): 2 MiB application data each way, all eight hashes, same-flow reordering, and complete FIN drain. Alice measured 0.015 MiB/s and Bob 0.019 MiB/s in this sample.
 
 The larger 1 MiB-per-flow delay attempt [#51899337994](https://github.com/pirateal/MatrixFlow/actions/runs/51899337994) timed out and is not a pass. The current injector sleeps inside the relay receive thread, so it adds head-of-line blocking as well as packet delay. A scheduled delayed-delivery queue is needed before treating this as a realistic WAN jitter test or comparing throughput.
+
+
+## Non-blocking delayed-packet scheduler
+
+The initial deterministic delay injector slept in the relay receive loop and caused head-of-line blocking. It has been replaced by a bounded due-time heap and a separate TUN delivery thread. The receiver schedules delayed TCP payload packets and continues polling MFC1; the delivery thread writes packets to TUN when their due times arrive. The queue is capped at 4,096 packets, and shutdown drains it after the relay receiver has stopped.
+
+With 1 ms base delay plus 0–2 ms deterministic jitter, [run #51900544871](https://github.com/pirateal/MatrixFlow/actions/runs/51900544871) passed eight concurrent 256 KiB TCP streams in both directions, all eight hashes, same-flow reordering at both endpoints, complete response drain, and matching scheduled/delivered counts. Alice measured 0.051 MiB/s and Bob 0.056 MiB/s. This improved on the earlier synchronous-delay test, but is still a hosted-runner test sample rather than a calibrated WAN model.
