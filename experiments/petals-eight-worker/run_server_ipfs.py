@@ -26,9 +26,13 @@ async def _matrixflow_traced_rpc_inference(
         async for response in _original_rpc_inference(self, requests, context):
             print("MFC_SERVER_RPC_INFERENCE=RESPONSE", flush=True)
             yield response
-    except Exception as exc:
+    except BaseException as exc:
+        # asyncio.CancelledError inherits BaseException, not Exception, on the
+        # Python versions used by the GitHub runner. Logging this distinction
+        # tells us whether the stream is cancelled by the transport/client
+        # before Petals can emit its first inference response.
         print(
-            f"MFC_SERVER_RPC_INFERENCE=ERROR type={type(exc).__name__} "
+            f"MFC_SERVER_RPC_INFERENCE=TERMINATED type={type(exc).__name__} "
             f"message={exc}",
             flush=True,
         )
