@@ -42,6 +42,20 @@ jobs:
           for n in 65536 1048576 16777216; do
             ./packed_int4_dot $n 9
           done | tee cpu-lattice-${{ matrix.suffix }}.txt
+      - name: Compile tiled INT4 GEMM
+        run: |
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/tiled_int4_gemm.cpp -o tiled_int4_gemm
+      - name: Run exact tiled GEMM checks and timings
+        run: |
+          for n in 64 128 256; do
+            ./tiled_int4_gemm $n 5
+          done | tee tiled-gemm-${{ matrix.suffix }}.txt
+      - name: Upload tiled GEMM output
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiled-gemm-${{ matrix.suffix }}
+          path: tiled-gemm-${{ matrix.suffix }}.txt
+          if-no-files-found: error
       - name: Upload benchmark output
         uses: actions/upload-artifact@v4
         with:
