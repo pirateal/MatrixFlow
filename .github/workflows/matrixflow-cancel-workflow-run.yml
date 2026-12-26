@@ -1,6 +1,11 @@
 name: MatrixFlow Cancel One Workflow Run
 
 on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-cancel-workflow-run.yml"
   workflow_dispatch:
     inputs:
       run_id:
@@ -18,7 +23,7 @@ jobs:
     timeout-minutes: 2
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      TARGET_RUN_ID: ${{ inputs.run_id }}
+      TARGET_RUN_ID: ${{ inputs.run_id || '51915303261' }}
     steps:
       - name: Cancel target run
         run: |
