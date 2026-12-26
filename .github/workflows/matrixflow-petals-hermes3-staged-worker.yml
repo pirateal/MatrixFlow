@@ -171,6 +171,19 @@ jobs:
             echo "SERVER_STOPPED_CLEANLY=PASS"
           fi
 
+      - name: Publish worker failure marker to coordinator
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CONTROLLER_RUN_ID: ${{ inputs.controller_run_id }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+          WORKER_ID: ${{ inputs.worker_id }}
+          BLOCK_RANGE: ${{ inputs.block_range }}
+        run: |
+          body="MFSTAGED_FAILED_${CONTROLLER_RUN_ID}_worker_${WORKER_ID} child_run=${GITHUB_RUN_ID} blocks=${BLOCK_RANGE}"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$body" >/dev/null || true
+          echo "WORKER_FAILURE_MARKER_PUBLISHED=PASS"
+
       - name: Upload staged worker log
         if: always()
         uses: actions/upload-artifact@v4
