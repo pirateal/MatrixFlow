@@ -58,6 +58,14 @@ jobs:
           cat /tmp/odc-coordinator.log
           grep -q ODC_COORDINATOR_READY /tmp/odc-coordinator.log
 
+      - name: Start four local compute slots on coordinator node
+        shell: bash
+        run: |
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py worker-pool \
+            --host 127.0.0.1 --port 8771 --worker-id-base 1 --count 4 \
+            --heartbeat-interval 1 --auth-token "$ODC_AUTH_TOKEN" > /tmp/odc-local-workers.log 2>&1 &
+          echo $! > /tmp/odc-local-workers.pid
+
       - name: Expose coordinator through temporary TCP relay
         shell: bash
         run: |
@@ -101,9 +109,12 @@ jobs:
             sleep 2
           done
           cat /tmp/odc-coordinator.log
+          grep -q ODC_RUN_PASS /tmp/odc-coordinator.log
+          wait "$(cat /tmp/odc-local-workers.pid)"
+          cat /tmp/odc-local-workers.log
+          grep -q ODC_WORKER_POOL_SUMMARY /tmp/odc-local-workers.log
           kill "$(cat /tmp/odc-coordinator.pid)" 2>/dev/null || true
           kill "$(cat /tmp/odc-relay.pid)" 2>/dev/null || true
-          grep -q ODC_RUN_PASS /tmp/odc-coordinator.log
 
   workers:
     runs-on: ubuntu-latest
@@ -115,7 +126,6 @@ jobs:
         worker:
         - {node_id: 2, worker_id_base: 20}
         - {node_id: 3, worker_id_base: 30}
-        - {node_id: 4, worker_id_base: 40}
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
