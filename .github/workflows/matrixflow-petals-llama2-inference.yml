@@ -1,22 +1,14 @@
 name: MatrixFlow Eight-Worker Petals Llama 2 7B Inference
 
 on:
-  push:
-    branches:
-      - cache-aware-matrixflow-lab
-    paths:
-      - ".github/workflows/matrixflow-petals-llama2-inference.yml"
-      - "experiments/petals-eight-worker/ipfs_hivemind_patch.py"
-      - "experiments/petals-eight-worker/run_server_ipfs.py"
-      - "experiments/petals-eight-worker/run_client_ipfs.py"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-petals-llama2-${{ github.run_id }}
-  cancel-in-progress: false
+  group: matrixflow-petals-llama2-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   MODEL_NAME: meta-llama/Llama-2-7b-hf
