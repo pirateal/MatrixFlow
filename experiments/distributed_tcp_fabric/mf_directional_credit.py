@@ -106,3 +106,5 @@ class AdaptiveCreditController:
             "worker_slots_in_use": worker_slots_in_use,
             "adjustment": reason,
         }
+
+# Adaptive-credit workflow verification is exercised by the branch push.
