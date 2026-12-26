@@ -12,7 +12,7 @@ LLM_MODELS = {
     "qwen2.5:1.5b": {"label": "Qwen2.5 1.5B · Q4_K_M", "download_gb": 0.986},
     "qwen3:8b-q4_K_M": {"label": "Qwen3 8B · Q4_K_M", "download_gb": 5.2},
 }
-DEFAULT_LLM_MODEL = "qwen3:8b-q4_K_M"
+DEFAULT_LLM_MODEL = "qwen2.5:1.5b"
 OLLAMA_API = "http://127.0.0.1:11434"
 CHAT_LOCK = threading.Lock()
 CHAT_LAST_BY_IP = {}
