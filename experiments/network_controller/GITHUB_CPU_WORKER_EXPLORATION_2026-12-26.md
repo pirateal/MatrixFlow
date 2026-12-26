@@ -364,3 +364,12 @@ The benchmark includes the Python/ctypes payload conversion and result packing u
 The controller then independently verified the distributed execution: 64/64 INT8 MatVec tasks, all eight worker identities participating, every result matching the Python-int64 oracle, and zero queued/leased/failed work. The complete successful run is [#51913320820](https://github.com/pirateal/MatrixFlow/actions/runs/51913320820).
 
 This speedup applies to this pure-Python reference versus the native C implementation for the 128×128 tile workload. It does not imply the distributed queue or an LLM inference pipeline is 88× faster. The worker task logs show roughly 32–34 seconds per worker to drain their allocated shared tasks, dominated by task polling, HTTPS claim/commit operations and controller scheduling rather than the ~20 microsecond MatVec kernel.
+
+
+## AVX2 runtime dispatch added to native INT8 MatVec
+
+A follow-on optimisation is now committed to experiments/nat_traversal/int8_matvec.c. The original scalar native-C implementation remains available as the portable fallback. The new mfrc_int8_matvec_auto entry point checks CPU features at runtime and selects an AVX2 implementation where supported; non-AVX2 and non-x86 builds use the original scalar path. The vector loop processes 16 signed INT8 matrix/vector values per iteration, widens products into INT64 accumulators, and has a scalar tail for odd/non-vector-width dimensions.
+
+The worker uses the auto-dispatched entry point when available and reports the selected backend as native-c-avx2 or native-c-portable. Its self-test now compares native output against the Python reference on non-aligned column counts as well as the regular 128×128 tile.
+
+GitHub compiled the new C source successfully in the NAT traversal unit-test workflow [#51914109140](https://github.com/pirateal/MatrixFlow/actions/runs/51914109140). The durable eight-CPU queue run and updated worker self-tests are still pending; AVX2 correctness/performance across the fleet is not yet claimed. The earlier 87.92× comparison is scalar native C versus Python, not AVX2.
