@@ -110,6 +110,7 @@ jobs:
           sudo systemctl restart nginx
           curl -fsS http://127.0.0.1:8080/ | grep -q 'Save tape'
       - name: Open temporary HTTPS remote connection
+        id: tunnel_ready
         run: |
           set -euo pipefail
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
@@ -142,7 +143,7 @@ jobs:
           while [ ! -f /tmp/matrixflow-shutdown.requested ]; do sleep 2; done
           echo "Shutdown requested; preparing TapeDrive snapshot."
       - name: Create MatrixFlow TapeDrive snapshot
-        if: always()
+        if: always() && steps.tunnel_ready.outcome == 'success'
         env:
           GITHUB_WORKSPACE: ${{ github.workspace }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -150,7 +151,7 @@ jobs:
           RUNNER_NAME: ${{ runner.name }}
         run: sudo --preserve-env=GITHUB_WORKSPACE,GITHUB_REPOSITORY,GITHUB_RUN_ID,RUNNER_NAME bash experiments/single-linux-desktop/tape-save.sh
       - name: Upload MatrixFlow TapeDrive
-        if: always()
+        if: always() && steps.tunnel_ready.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: matrixflow-workstation-tape
