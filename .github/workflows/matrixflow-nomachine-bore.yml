@@ -1,4 +1,4 @@
-name: MatrixFlow NoMachine via Bore (temporary)
+name: MatrixFlow NoMachine via Pinggy (temporary)
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-nomachine-bore
+  group: matrixflow-nomachine-pinggy
   cancel-in-progress: true
 
 jobs:
@@ -28,15 +28,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             xfce4 xfce4-terminal dbus-x11 xvfb curl ca-certificates jq \
-            build-essential pkg-config libssl-dev cargo
+            openssh-client sshpass
           curl -fL --retry 3 \
             https://web9001.nomachine.com/download/10.3/Linux/nomachine-personal-edition_10.3.10_1_amd64.deb \
             -o /tmp/nomachine.deb
           echo "89830c9bafc04efe953f7908e26ddc66  /tmp/nomachine.deb" | md5sum -c -
           sudo apt-get install -y /tmp/nomachine.deb
-          cargo install bore-cli --version 0.6.0 --locked
 
-      - name: Start authenticated desktop and TCP relay
+      - name: Start authenticated desktop and Pinggy TCP relay
         shell: bash
         run: |
           set -euo pipefail
@@ -68,23 +67,38 @@ jobs:
             exit 1
           fi
 
-          bore local 4000 --to bore.pub >/tmp/bore.log 2>&1 &
-          BORE_PID=$!
-          for i in $(seq 1 60); do
-            ENDPOINT="$(grep -Eo 'bore\.pub:[0-9]+' /tmp/bore.log | tail -n1 || true)"
+          # Pinggy provides a free temporary raw-TCP relay. The SSH reverse
+          # forward publishes NoMachine's local TCP/4000 port at a random host:port.
+          sshpass -p '' ssh -nNT -p 443 \
+            -o StrictHostKeyChecking=accept-new \
+            -o UserKnownHostsFile=/tmp/pinggy_known_hosts \
+            -o ServerAliveInterval=25 \
+            -o ServerAliveCountMax=3 \
+            -o ExitOnForwardFailure=yes \
+            -o PreferredAuthentications=keyboard-interactive,password \
+            -o PubkeyAuthentication=no \
+            -R 0:127.0.0.1:4000 \
+            tcp@free.pinggy.io >/tmp/pinggy.log 2>&1 &
+          PINGGY_PID=$!
+
+          ENDPOINT=""
+          for i in $(seq 1 45); do
+            ENDPOINT="$(grep -Eo 'tcp://[A-Za-z0-9.-]+:[0-9]+' /tmp/pinggy.log | tail -n1 | sed 's#^tcp://##' || true)"
             if [ -n "$ENDPOINT" ]; then break; fi
-            if ! kill -0 "$BORE_PID" 2>/dev/null; then
-              cat /tmp/bore.log
-              echo "::error::Bore relay exited before assigning a port."
+            if ! kill -0 "$PINGGY_PID" 2>/dev/null; then
+              cat /tmp/pinggy.log
+              echo "::error::Pinggy TCP relay exited before assigning an endpoint."
               exit 1
             fi
             sleep 2
           done
-          if [ -z "${ENDPOINT:-}" ]; then
-            cat /tmp/bore.log
-            echo "::error::No public Bore endpoint was assigned."
+
+          if [ -z "$ENDPOINT" ]; then
+            cat /tmp/pinggy.log
+            echo "::error::No public Pinggy TCP endpoint was assigned."
             exit 1
           fi
+
           HOST="${ENDPOINT%:*}"
           PORT="${ENDPOINT##*:}"
           {
@@ -96,17 +110,18 @@ jobs:
             echo
             printf '**Login:** %s\n' "alex"
             echo
-            echo "Use the one-off password you entered when starting this workflow. Do not reuse a personal password."
+            echo "Enter the one-off password supplied when launching this workflow."
             echo
-            echo "This is a temporary shared public TCP relay. Stop the workflow when finished; do not use it for sensitive data."
+            echo "Temporary free Pinggy TCP relay; endpoint expires when the tunnel or GitHub runner stops. Do not use for sensitive data."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "NoMachine TCP endpoint: $ENDPOINT"
-          echo "NoMachine is ready through the temporary Bore relay."
+
+          echo "NoMachine TCP endpoint: $HOST:$PORT"
+          echo "NoMachine is ready through the temporary Pinggy TCP relay."
           sleep 2400
 
-      - name: Stop remote desktop and relay
+      - name: Stop remote desktop and Pinggy relay
         if: always()
         run: |
           sudo /etc/NX/nxserver --shutdown || true
-          pkill -f 'bore local' || true
+          pkill -f 'tcp@free.pinggy.io' || true
           pkill -f 'Xvfb :0' || true
