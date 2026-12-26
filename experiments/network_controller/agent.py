@@ -174,9 +174,16 @@ class NetworkAgent:
             return self.parse_json(status, raw)
         raise RuntimeError("recipient queue remained full after backpressure retries")
 
-    def receive(self, wait_seconds: float = 20.0) -> tuple[dict, bytes] | None:
+    def receive(
+        self, wait_seconds: float = 20.0, acknowledge_id: str | None = None
+    ) -> tuple[dict, bytes] | None:
         wait_seconds = min(max(float(wait_seconds), 0.0), 20.0)
-        path = "/v1/poll-binary?" + urlencode({"wait": str(wait_seconds)})
+        query = {"wait": str(wait_seconds)}
+        if acknowledge_id is not None:
+            if not isinstance(acknowledge_id, str) or not acknowledge_id:
+                raise ValueError("acknowledge_id must be a non-empty string")
+            query["ack"] = acknowledge_id
+        path = "/v1/poll-binary?" + urlencode(query)
         status, raw = self.request(
             "GET", path, None,
             "application/vnd.matrixflow.frame",
