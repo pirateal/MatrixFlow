@@ -311,3 +311,24 @@ The diagnostic evidence is deliberately narrower than a successful assistant/too
 The next client/server diagnostic uses 16 KiB P2P send chunks with a drain after every chunk. It processes the full 206-token prompt as 3-token micro-prefill segments within one persistent Petals inference session, then attempts two greedy decode steps. The same run repeats the 64 KiB to 4 MiB raw echo size ladder using incremental writes. The goal is to distinguish flow-control pressure from a hard stream cap and to preserve the full prompt without sending a multi-megabyte activation in one remote RPC.
 
 This is not yet an inference success for the full Hermes prompt and it is not a tool-call success. Those require full 206-token prefill, valid generated text/tool-call structure, and result verification.
+
+
+## Native C INT8 MatVec across eight GitHub CPUs — verified
+
+Run [#51912811102](https://github.com/pirateal/MatrixFlow/actions/runs/51912811102) completed successfully, including controller, all eight independent worker jobs and rendezvous cleanup.
+
+The earlier eight-CPU MatVec run used the Python reference implementation in each worker. This run compiled the repository's native kernel on the controller and on every worker:
+
+- Source: experiments/nat_traversal/int8_matvec.c
+- Function: mfrc_int8_matvec
+- Compiler flags: -O3 -DNDEBUG -Wall -Wextra -Werror -fPIC -shared
+- Binding: ctypes, signed INT8 matrix/vector pointers, signed INT64 output pointer.
+- Each worker's known-vector and generated-tile self-tests compared native results byte-for-byte with the Python implementation and emitted MFC_INT8_MATVEC_NATIVE_C=PASS reference=python-int64.
+- Each worker then executed its assigned tasks using backend=native-c.
+- The controller remained independent: it computed the expected MatVec outputs with Python-int64 and checked every returned value/result digest.
+
+**Final controller checks:** 64/64 successful numerical tasks; first phase assigned and acknowledged one task from each of eight workers; shared queue drained all 56 additional tasks; queued=0, leased=0, failed=0; result integrity PASS. All eight worker jobs and the controller job completed successfully, followed by successful rendezvous cleanup.
+
+Shared-queue task counts were worker-0=4, worker-1=2, worker-2=10, worker-3=11, worker-4=6, worker-5=10, worker-6=2, worker-7=11. Each worker also completed its separate first-wave task. Worker jobs reported approximately 31.3–33.0 seconds of elapsed time for their queue-drain stage, including polling and HTTP result commits; this is not a kernel-only timing measurement.
+
+This demonstrates the same native C MatVec implementation compiling and producing reference-identical results on eight separate GitHub Linux CPUs under one authenticated task queue. It does **not** yet establish a speedup. A fair next benchmark must time the native function and Python function locally on each worker over repeated identical tiles, then separately account for task transport, claim/commit latency and end-to-end throughput.
