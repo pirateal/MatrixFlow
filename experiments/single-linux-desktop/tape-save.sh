@@ -10,6 +10,19 @@ for item in workspace .bashrc .profile .config/xfce4 .config/xfce4-terminal .con
   fi
 done
 rm -f "$STAGE/home/alex/.config/opencode/auth.json"
+# Also preserve the actual XFCE desktop account's settings. The visible desktop
+# runs as the GitHub Actions user (normally runner), not as alex.
+DESKTOP_USER="${SUDO_USER:-runner}"
+DESKTOP_HOME="$(getent passwd "$DESKTOP_USER" | cut -d: -f6)"
+mkdir -p "$STAGE/home/$DESKTOP_USER"
+for item in .bashrc .profile .config/xfce4 .config/xfce4-terminal .config/Thunar .config/opencode .local/share/applications; do
+  if [ -e "$DESKTOP_HOME/$item" ]; then
+    mkdir -p "$STAGE/home/$DESKTOP_USER/$(dirname "$item")"
+    cp -a "$DESKTOP_HOME/$item" "$STAGE/home/$DESKTOP_USER/$item"
+  fi
+done
+rm -f "$STAGE/home/$DESKTOP_USER/.config/opencode/auth.json"
+rm -rf "$STAGE/home/$DESKTOP_USER/.ssh" "$STAGE/home/$DESKTOP_USER/.cache"
 rm -rf "$STAGE/home/alex/.ssh" "$STAGE/home/alex/.cache" "$STAGE/home/alex/.local/share/opencode/storage"
 if [ -f /opt/matrixflow/base-manual-packages.txt ]; then
   comm -13 <(sort -u /opt/matrixflow/base-manual-packages.txt) <(apt-mark showmanual | sort -u) >"$STAGE/apt-extra-packages.txt"
