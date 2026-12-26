@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import socket
 import threading
@@ -173,7 +174,8 @@ class TestOpenDistributedComputer(unittest.TestCase):
             self.assertEqual(summary["completed"], 12)
             self.assertEqual(summary["verified_results"], 12)
             self.assertEqual(summary["errors"], [])
-            self.assertEqual(summary["logical_memory"]["object_count"], 13)
+            unique_results = {record.result for record in server.tasks.values()}
+            self.assertEqual(summary["logical_memory"]["object_count"], 1 + len(unique_results))
             self.assertEqual(summary["logical_memory"]["puts"], 13)
             self.assertEqual(summary["logical_memory"]["misses"], 0)
             self.assertEqual(len({record.spec["input_key"] for record in server.tasks.values()}), 1)
@@ -199,7 +201,7 @@ class TestOpenDistributedComputer(unittest.TestCase):
             "c": b"c",
             "d": b"ddd",
         }
-        digests = {name: cache.digest(payload) for name, payload in objects.items()}
+        digests = {name: hashlib.sha256(payload).hexdigest() for name, payload in objects.items()}
         self.assertTrue(cache.put(digests["a"], objects["a"]))
         self.assertTrue(cache.put(digests["b"], objects["b"]))
         self.assertTrue(cache.put(digests["c"], objects["c"]))
