@@ -385,7 +385,13 @@ async def _matrixflow_dhtnode_create(cls, p2p=None, initial_peers=None, **kwargs
                     f"MFC_OPERATIONAL_SHUTDOWN_ERROR={type(shutdown_exc).__name__}: {shutdown_exc}",
                     flush=True,
                 )
-        raise
+        # Hivemind forwards child-process exceptions over a multiprocessing
+        # queue. Some Multiaddr exception classes are not safely pickleable;
+        # wrap them in a plain RuntimeError so the original diagnostic message
+        # survives instead of becoming a secondary StringParseError TypeError.
+        raise RuntimeError(
+            f"MatrixFlow DHT setup failed: {type(exc).__name__}: {exc}"
+        ) from exc
 
 
 class MatrixFlowIPFSDHT(_HivemindDHT):
