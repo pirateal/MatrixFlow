@@ -12,8 +12,8 @@ if ! id alex >/dev/null 2>&1; then useradd --create-home --shell /bin/bash alex;
 usermod -aG sudo alex
 if ! getent group matrixflow >/dev/null; then groupadd matrixflow; fi
 usermod -aG matrixflow alex
-desktop_user="${SUDO_USER:-runner}"
-id "$desktop_user" >/dev/null 2>&1 || desktop_user=runner
+# The persistent GUI always runs as the dedicated workstation account.
+desktop_user=alex
 # Install one system-wide OpenCode binary so both the desktop account and alex
 # resolve the exact same executable without relying on per-user shell PATH setup.
 curl -fsSL https://opencode.ai/v2/install -o /tmp/matrixflow-opencode-install.sh
