@@ -1,0 +1,123 @@
+# MatrixFlow MVTCP — Engineering Test Log and Handoff
+
+**Repository:** `pirateal/MatrixFlow`  
+**Branch:** `cache-aware-matrixflow-lab`  
+**Last updated:** 2026-12-26  
+**Purpose:** durable record of implementation, verified achievements, exact CI runs, current limitations and next experiments. Read this file before repeating network experiments.
+
+## 1. Executive status
+
+MatrixFlow's MVTCP prototype now carries real IPv4 TCP and UDP traffic between two separate GitHub-hosted Linux runners. Each runner creates its own Linux network namespace and TUN interface. The endpoints initiate outbound HTTPS connections to the authenticated MFC1 relay; MFC1 forwards binary MVT1 packet envelopes between their mailboxes.
+
+This is a working relayed virtual-network demonstrator. It is **not** a production VPN, a direct peer-to-peer socket, a persistent service, or unrestricted internet gateway.
+
+## 2. Architecture and source files
+
+- `experiments/network_controller/controller.py` — MFC1 relay/controller, authenticated users, ACLs, bounded in-memory mailboxes.
+- `experiments/network_controller/agent.py` — outbound HTTPS client, IPv4 connection selection, polling, binary send/receive, ACK and retry handling.
+- `experiments/network_controller/protocol.py` — MFC1 binary message frame and integrity checks.
+- `experiments/network_controller/ip_packet.py` — MVT1 IPv4 packet envelope, encoding/decoding and packet validation.
+- `experiments/network_controller/tun_adapter.py` — Linux TUN adapter.
+- `experiments/network_controller/mvtcp_tun_worker.py` — endpoint process: network namespace, TUN setup, MFC1 agents, packet forwarding, TCP/UDP application tests and fault injection.
+- `experiments/network_controller/mvtcp_tcp_stress.py` — concurrent TCP echo server/client and byte/hash assertions.
+- `.github/workflows/matrixflow-mvtcp-cross-runner.yml` — UDP cross-runner TUN test.
+- `.github/workflows/matrixflow-mvtcp-cross-runner-tcp.yml` — TCP cross-runner stress and fault-injection test.
+- `MATRIXFLOW_VIRTUAL_TCPIP_CONTROLLER.md` — architecture, security boundaries and planned stages.
+- `README.md` — network-controller overview and key verified milestones.
+
+### Data path
+
+1. Alice and Bob run on separate hosted Linux VMs.
+2. Each worker creates an isolated network namespace and a Linux TUN interface.
+3. Each worker authenticates to the relay with a distinct GitHub OIDC audience.
+4. The local Linux TCP/IP stack emits normal IP packets to TUN.
+5. The worker validates virtual source/destination addresses and wraps the original IP packet in MVT1.
+6. MFC1 transports the binary packet through authenticated recipient mailboxes over outbound HTTPS.
+7. The receiving worker validates the sender and virtual IP pair, then writes the original packet into its TUN.
+8. Linux TCP/UDP stacks and ordinary applications run at the endpoints; MFC1 does not terminate TCP.
+
+Test overlay addresses: Alice `10.240.0.1`, Bob `10.240.0.2`. The example prefix is for isolated tests only; deployments must detect overlap with local routes.
+
+## 3. Verified achievements
+
+| Capability | Run | Result |
+|---|---|---|
+| Two independent runners exchanged real UDP request/reply through separate TUNs | [#51884987529](https://github.com/pirateal/MatrixFlow/actions/runs/51884987529) | PASS |
+| One real cross-runner TCP connection and bidirectional echo | [#51889899951](https://github.com/pirateal/MatrixFlow/actions/runs/51889899951) | PASS |
+| 16 KiB bidirectional TCP stream, multi-segment, byte/hash verified | [#51890074510](https://github.com/pirateal/MatrixFlow/actions/runs/51890074510) | PASS |
+| Four simultaneous TCP connections, 16 KiB per flow each direction | [#51893650759](https://github.com/pirateal/MatrixFlow/actions/runs/51893650759) | PASS |
+| Eight simultaneous TCP connections, 16 KiB per flow each direction | [#51893847116](https://github.com/pirateal/MatrixFlow/actions/runs/51893847116) | PASS |
+| One deliberately dropped TCP data segment; retransmission observed | [#51894304110](https://github.com/pirateal/MatrixFlow/actions/runs/51894304110) | PASS |
+| One deliberately dropped data segment in each direction; both retransmissions observed | [#51894556270](https://github.com/pirateal/MatrixFlow/actions/runs/51894556270) | PASS |
+
+### Eight-flow acceptance figures
+
+- Eight concurrent independent TCP sockets.
+- 16,384 application bytes per flow from Alice to Bob: 131,072 bytes.
+- 16,384 application bytes per flow from Bob to Alice: 131,072 bytes.
+- Total application traffic: 262,144 bytes (256 KiB).
+- Every flow matched this SHA-256 digest at both endpoints:
+
+`a1f259d4365ed4320c377ce26f5c8c56dcdc9a89e7b641bfd8eabfbbeac86654`
+
+- The TCP handshake, data transfer, half-close/FIN and teardown completed.
+- Gateway, Alice, Bob and rendezvous cleanup jobs passed.
+
+### Controlled TCP loss recovery
+
+The loss test drops the first inbound TCP data segment at the TUN receive boundary. The worker records its TCP sequence number, discards that packet, then requires a later packet with the same sequence number before declaring success.
+
+- Run #51894304110: Bob dropped Alice's first segment; Alice retransmitted the same sequence; all eight streams passed.
+- Run #51894556270: both Bob and Alice independently dropped the first inbound data segment in their respective directions; each observed retransmission; all eight streams passed with byte-exact and SHA-256 validation.
+
+This is deterministic single-segment loss injection in both directions, not a test of arbitrary loss rates or congestion.
+
+## 4. Current in-progress experiment
+
+**TCP out-of-order delivery test:** the worker now has a `--reorder-first-two-tcp-data` option. It temporarily holds the first inbound TCP data packet, forwards the next packet first, then forwards the held packet. Both endpoints are configured to do this in the current test workflow.
+
+The acceptance condition requires an explicit `MVTCP_TCP_REORDER_PASS` marker at both endpoints and all eight application streams to complete with matching hashes.
+
+Current run: [#51894842829](https://github.com/pirateal/MatrixFlow/actions/runs/51894842829). At the time of this log entry it had not started executing (GitHub Actions status was pending); do not treat it as a pass until job logs and cleanup are checked. A preceding run for the initial worker-only commit was superseded/cancelled by the workflow update.
+
+## 5. Important implementation and test details
+
+- Worker starts the privileged process with `sudo env MFC_TOKEN="$token" python -u ...` so the OIDC token survives `sudo`.
+- The relay's in-memory mailbox is at-least-once delivery with ACK/retry. Message IDs provide idempotency for MFC1 sends/ACKs.
+- The MFC1 relay uses temporary Cloudflare Quick Tunnels in hosted-runner tests. URLs are ephemeral and must not be treated as stable service endpoints.
+- TCP stress server waits for all response payload and FIN packets to leave the TUN relay before the worker exits; this avoids a shutdown race that previously truncated responses.
+- Relay queue depth for the TCP workflow is bounded at 128 messages.
+- The MVTCP workflow checks TCP-specific pass markers; UDP and TCP tests must not be conflated.
+- Documentation-only edits under this directory are excluded from the network workflows' push path filters so updating Markdown does not flood the Actions queue.
+
+## 6. Known limitations — do not overclaim
+
+1. **No durable relay mailbox.** Controller restart loses queued/in-flight messages. TCP connections are not promised to survive relay restart.
+2. **Polling transport.** The current data plane is HTTPS polling/mailbox delivery, not a persistent high-throughput channel. Latency and throughput have not been characterized rigorously.
+3. **No broad congestion/loss testing.** One controlled dropped segment per direction passed; random loss, burst loss, reordering, delay/jitter and congestion have not yet been validated.
+4. **No production security review.** The test uses GitHub OIDC and ACLs, but end-to-end encryption, key rotation, hardened enrollment, durable audit and operational controls need further work.
+5. **No general site routing or internet egress.** No LAN gateway, NAT, open proxy, DNS service, or unrestricted internet route is implemented.
+6. **IPv4 only in the live TUN demonstration.** IPv6, ICMP acceptance, MTU/PMTU discovery and fragmentation policy need validation.
+7. **Linux only.** Windows Wintun integration is not implemented.
+8. **Ephemeral test infrastructure.** Hosted runners and Quick Tunnels are temporary and do not provide an always-on network.
+
+## 7. Next engineering sequence
+
+1. Finish and verify the current out-of-order delivery run. Inspect Alice/Bob logs for both reorder markers, all eight stream hashes, gateway pass and cleanup.
+2. Add controlled per-packet delay/jitter and measure end-to-end latency. Keep delay bounded and deterministic.
+3. Run longer transfers (1 MiB, then 10 MiB) and report application throughput, relay bytes, CPU and memory; retain hashes.
+4. Test relay interruption explicitly. First document expected failure with in-memory queues; then prototype a durable mailbox or resumable session before claiming recovery.
+5. Add controlled burst/random loss and measure retransmissions and completion time.
+6. Add a third-node egress gateway only after routing and security policy are explicit: default-deny, destination/port allow-list, source-prefix validation, stateful return routing and NAT. Never create an open proxy.
+7. Replace per-packet HTTPS polling with a persistent outbound TLS framed stream; evaluate QUIC only as a later transport option.
+8. Add IPv6/ICMP/MTU and then Windows Wintun after the Linux data path is stable.
+
+## 8. Reproduction
+
+Open the GitHub Actions run links above and inspect the Alice, Bob and gateway logs. The dedicated TCP workflow can also be started manually from GitHub Actions:
+
+`.github/workflows/matrixflow-mvtcp-cross-runner-tcp.yml`
+
+The worker's TCP stress test runs four or eight concurrent flows according to `CONNECTIONS` in `mvtcp_tcp_stress.py`. Fault-injection flags are test-only and should be enabled only in isolated test namespaces.
+
+Before changing the worker or workflow, preserve the pass markers and acceptance assertions. Update this log and the architecture document whenever a new test milestone is actually verified.
