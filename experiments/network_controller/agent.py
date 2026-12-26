@@ -22,10 +22,26 @@ class IPv4HTTPSConnection(http.client.HTTPSConnection):
     """HTTPSConnection that explicitly selects IPv4 on dual-stack runners."""
 
     def connect(self) -> None:
-        addresses = socket.getaddrinfo(
-            self.host, self.port, socket.AF_INET, socket.SOCK_STREAM
-        )
+        addresses = []
         last_error = None
+        # Temporary public tunnel hostnames can become visible just before
+        # recursive DNS has propagated to every hosted runner resolver.
+        for attempt in range(8):
+            try:
+                addresses = socket.getaddrinfo(
+                    self.host, self.port, socket.AF_INET, socket.SOCK_STREAM
+                )
+                if addresses:
+                    break
+                last_error = OSError(f"No IPv4 address available for {self.host}")
+            except socket.gaierror as exc:
+                last_error = exc
+            if attempt < 7:
+                time.sleep(min(0.5 * (2 ** attempt), 4.0))
+        if not addresses:
+            if last_error is not None:
+                raise last_error
+            raise OSError(f"No IPv4 address available for {self.host}")
         for family, socktype, proto, _canonname, sockaddr in addresses:
             sock = socket.socket(family, socktype, proto)
             try:
