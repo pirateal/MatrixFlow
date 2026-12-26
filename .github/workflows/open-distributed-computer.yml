@@ -123,9 +123,11 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        worker:
-        - {node_id: 2, worker_id_base: 20}
-        - {node_id: 3, worker_id_base: 30}
+        include:
+        - node_id: 2
+          worker_id_base: 20
+        - node_id: 3
+          worker_id_base: 30
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
