@@ -42,8 +42,6 @@ DESKTOP
 cp /usr/share/applications/matrixflow-chrome.desktop "$DESKTOP_HOME/Desktop/Google-Chrome.desktop"
 chmod +x "$DESKTOP_HOME/Desktop/Google-Chrome.desktop"
 chown -R "$desktop_user":"$desktop_user" "$DESKTOP_HOME/Desktop"
-install_opencode_for "$desktop_user"
-install_opencode_for alex
 for u in "$desktop_user" alex; do
   h="$(getent passwd "$u" | cut -d: -f6)"
   touch "$h/.bashrc"
