@@ -214,3 +214,36 @@ Run: https://github.com/pirateal/MatrixFlow/actions/runs/51960563688
 The endpoint artifact is only rendezvous metadata. MatrixFlow frame messages, packed FP4 task data, heartbeat frames, results, and SHA-256 acknowledgements travel over the persistent TCP sessions through the temporary Pinggy reverse TCP tunnel. No Tailscale or VPN is used.
 
 This closes the four-worker framed TCP compute integration milestone. Combined with the earlier eight-peer all-to-all hub tests, we have separately verified (1) each peer can address every other peer through the hub and receive integrity-checked acknowledgements, and (2) the framed FP4 task/result protocol works across four independent runners. The two capabilities are not yet unified into a peer-originated FP4 task scheduler: the next step is to allow one worker to submit work addressed to another worker, have the hub route it, and return the computed result to the original sender. Direct peer sockets remain unproven; the verified path is hub-and-spoke TCP through an ephemeral public relay.
+
+## Eight-worker framed all-to-all FP4 compute mesh
+
+Run 51960807193 scales the framed peer-originated compute exchange from four to eight independent workers. Each worker maintained one persistent outbound TCP connection through the broker and sent four FP4 tasks to each of the other seven workers. Every recipient computed the result and returned it to the origin. The coordinator independently recomputed and validated every result before forwarding it.
+
+- Workers: 8
+- Directed peer relationships: 56 (each worker addressed 7 others)
+- Tasks per directed relationship: 4
+- Total FP4 tasks: 224
+- Tasks sent by each worker: 28
+- Tasks received and computed by each worker: 28
+- Results verified by each worker: 28
+- FP4 nodes per task: 4,096
+- Total FP4 nodes processed: 917,504
+- Coordinator pending tasks at completion: 0
+- Coordinator errors: 0
+- Worker jobs: 8 of 8 passed
+- Coordinator job: passed
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51960807193
+
+This is an eight-node logical all-to-all compute fabric using the versioned MatrixFlow frame protocol, framed peer-originated task messages, FP4 payloads, destination-side computation, result routing, SHA-256 frame integrity, and independent origin/coordinator correctness checks. As with the previous tests, the topology is relayed through a coordinator and temporary public TCP tunnel. It is not direct peer-to-peer sockets or a persistent public service.
+
+### Current verified capability
+
+The current experimental fabric demonstrates:
+1. Every connected worker can originate FP4 work for every other worker.
+2. Every worker can accept work from every other worker.
+3. The destination computes the task and returns its result over the same persistent session.
+4. The origin verifies the returned result; the coordinator independently verifies the result too.
+5. Completion is exact: the test checks the expected task count and zero pending results before passing.
+
+The next reliability milestone is a shared task scheduler with worker heartbeats, worker-loss detection, and automatic reassignment of tasks that have not yet been acknowledged.
