@@ -1,0 +1,459 @@
+name: MatrixFlow Durable Eight-CPU Task Queue Demo
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-durable-eight-cpu-queue.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  id-token: write
+
+concurrency:
+  group: matrixflow-durable-eight-cpu-queue-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  rendezvous:
+    name: Create temporary worker rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      issue_number: ${{ steps.issue.outputs.number }}
+    steps:
+      - id: issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          result=$(gh api --method POST "repos/$GITHUB_REPOSITORY/issues" \
+            -f title="MatrixFlow durable eight-CPU queue $GITHUB_RUN_ID" \
+            -f body="Temporary run-scoped rendezvous. Contains only a short-lived HTTPS endpoint and worker readiness markers; no credentials are posted.")
+          number=$(printf '%s' "$result" | jq -r .number)
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "MFC_DURABLE_QUEUE_RENDEZVOUS=READY"
+
+  gateway:
+    name: Controller, SQLite queue and result verifier
+    needs: rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install OIDC verifier
+        run: python -m pip install --disable-pip-version-check "PyJWT[crypto]==2.15.1"
+
+      - name: Self-test MatrixFlow INT8 kernel and task-frame handling
+        run: |
+          set -euo pipefail
+          cd experiments/network_controller
+          python -m py_compile compute_queue_worker.py compute_queue_demo.py
+          python compute_queue_worker.py --self-test
+          python compute_queue_demo.py self-test
+
+      - name: Configure eight OIDC worker identities and durable SQLite queue
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          workers = [f"worker-{index}" for index in range(8)]
+          users = {
+              "control": {
+                  "audience": "mfc-user-control",
+                  "admin": True,
+                  "allow": workers,
+              }
+          }
+          users.update({
+              worker: {
+                  "audience": "mfc-user-" + worker,
+                  "allow": ["control"],
+              }
+              for worker in workers
+          })
+          config = {
+              "oidc": {
+                  "repository": os.environ["GITHUB_REPOSITORY"],
+                  "repository_id": os.environ["GITHUB_REPOSITORY_ID"],
+                  "ref": os.environ["GITHUB_REF"],
+                  "workflow_ref": os.environ["GITHUB_WORKFLOW_REF"],
+                  "run_id": os.environ["GITHUB_RUN_ID"],
+              },
+              "users": users,
+              "limits": {
+                  "max_payload_bytes": 262144,
+                  "max_queue_depth": 64,
+                  "presence_ttl_seconds": 180,
+              },
+              "compute": {
+                  "enabled": True,
+                  "database_path": "/tmp/matrixflow-state/tasks.sqlite3",
+                  "max_payload_bytes": 65536,
+                  "workers": workers,
+              },
+          }
+          Path("/tmp/matrixflow-state").mkdir(parents=True, exist_ok=True)
+          Path("/tmp/matrixflow-controller.json").write_text(
+              json.dumps(config, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          print("MFC_OIDC_EIGHT_WORKER_POLICY=PASS")
+          print("MFC_SQLITE_QUEUE_FILE=/tmp/matrixflow-state/tasks.sqlite3")
+          PY
+          python experiments/network_controller/controller.py \
+            --config /tmp/matrixflow-controller.json \
+            --host 127.0.0.1 --port 8767 \
+            > /tmp/matrixflow-controller.log 2>&1 &
+          echo "$!" > /tmp/matrixflow-controller.pid
+          for attempt in $(seq 1 30); do
+            curl --fail --silent http://127.0.0.1:8767/health | jq -e '.ok == true' >/dev/null && break
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8767/health
+          echo "MFC_DURABLE_QUEUE_CONTROLLER=READY"
+
+      - name: Start public HTTPS tunnel
+        id: tunnel
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" \
+            --output /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared tunnel --no-autoupdate \
+            --url http://127.0.0.1:8767 --output json \
+            > /tmp/matrixflow-cloudflared.log 2>&1 &
+          echo "$!" > /tmp/matrixflow-cloudflared.pid
+          URL=""
+          for attempt in $(seq 1 45); do
+            URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' \
+              /tmp/matrixflow-cloudflared.log | tail -1 || true)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          test -n "$URL"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "MFC_DURABLE_QUEUE_PUBLIC_TUNNEL=READY"
+
+      - name: Publish temporary controller URL
+        env:
+          MFC_URL: ${{ steps.tunnel.outputs.url }}
+        run: |
+          set -euo pipefail
+          marker="MFC_${GITHUB_RUN_ID}_QUEUE_URL=$MFC_URL"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="$marker" >/dev/null
+          echo "MFC_DURABLE_QUEUE_ENDPOINT_PUBLISHED=PASS"
+
+      - name: Wait for all eight authenticated workers and release first-wave tasks
+        env:
+          MFC_URL: ${{ steps.tunnel.outputs.url }}
+        run: |
+          set -euo pipefail
+          READY=0
+          for attempt in $(seq 1 120); do
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
+            READY=0
+            for index in $(seq 0 7); do
+              marker="MFC_${GITHUB_RUN_ID}_WORKER_READY=worker-$index"
+              if printf '%s' "$comments" | jq -e --arg marker "$marker" \
+                'any(.[]; (.body | contains($marker)))' >/dev/null; then
+                READY=$((READY + 1))
+              fi
+            done
+            [ "$READY" -eq 8 ] && break
+            sleep 2
+          done
+          test "$READY" -eq 8
+          echo "MFC_EIGHT_AUTHENTICATED_WORKERS_READY=PASS"
+
+          oidc=$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-control" | jq -r .value)
+          test -n "$oidc" && test "$oidc" != "null"
+          echo "::add-mask::$oidc"
+          cd experiments/network_controller
+          MFC_TOKEN="$oidc" python -u compute_queue_demo.py phase1 --url "$MFC_URL"
+          marker="MFC_${GITHUB_RUN_ID}_PHASE1_RELEASE"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="$marker" >/dev/null
+          echo "MFC_PHASE1_RELEASED=PASS"
+
+      - name: Verify one task from every worker and release shared CPU queue
+        env:
+          MFC_URL: ${{ steps.tunnel.outputs.url }}
+        run: |
+          set -euo pipefail
+          COMPLETE=0
+          for attempt in $(seq 1 150); do
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
+            COMPLETE=0
+            for index in $(seq 0 7); do
+              marker="MFC_${GITHUB_RUN_ID}_PHASE1_DONE=worker-$index"
+              if printf '%s' "$comments" | jq -e --arg marker "$marker" \
+                'any(.[]; (.body | contains($marker)))' >/dev/null; then
+                COMPLETE=$((COMPLETE + 1))
+              fi
+            done
+            [ "$COMPLETE" -eq 8 ] && break
+            sleep 2
+          done
+          test "$COMPLETE" -eq 8
+          echo "MFC_PHASE1_ALL_EIGHT_WORKERS_ACKNOWLEDGED=PASS"
+
+          oidc=$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-control" | jq -r .value)
+          test -n "$oidc" && test "$oidc" != "null"
+          echo "::add-mask::$oidc"
+          cd experiments/network_controller
+          MFC_TOKEN="$oidc" python -u compute_queue_demo.py verify1 --url "$MFC_URL"
+          MFC_TOKEN="$oidc" python -u compute_queue_demo.py phase2 --url "$MFC_URL"
+          marker="MFC_${GITHUB_RUN_ID}_PHASE2_RELEASE"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="$marker" >/dev/null
+          echo "MFC_PHASE2_SHARED_QUEUE_RELEASED=PASS"
+
+      - name: Verify all 64 distributed results and wait for worker shutdown
+        env:
+          MFC_URL: ${{ steps.tunnel.outputs.url }}
+        run: |
+          set -euo pipefail
+          DONE=0
+          for attempt in $(seq 1 180); do
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
+            DONE=0
+            for index in $(seq 0 7); do
+              marker="MFC_${GITHUB_RUN_ID}_WORKER_DONE=worker-$index"
+              if printf '%s' "$comments" | jq -e --arg marker "$marker" \
+                'any(.[]; (.body | contains($marker)))' >/dev/null; then
+                DONE=$((DONE + 1))
+              fi
+            done
+            [ "$DONE" -eq 8 ] && break
+            sleep 2
+          done
+          test "$DONE" -eq 8
+          echo "MFC_EIGHT_WORKERS_DRAINED=PASS"
+
+          oidc=$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-control" | jq -r .value)
+          test -n "$oidc" && test "$oidc" != "null"
+          echo "::add-mask::$oidc"
+          cd experiments/network_controller
+          MFC_TOKEN="$oidc" python -u compute_queue_demo.py verifyall --url "$MFC_URL" --timeout 360
+          marker="MFC_${GITHUB_RUN_ID}_DURABLE_EIGHT_CPU_QUEUE=PASS"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="$marker" >/dev/null
+          echo "MFC_DURABLE_EIGHT_CPU_QUEUE=PASS"
+
+      - name: Stop controller and public tunnel
+        if: always()
+        run: |
+          set +e
+          for file in /tmp/matrixflow-cloudflared.pid /tmp/matrixflow-controller.pid; do
+            [ ! -f "$file" ] || kill "$(cat "$file")" 2>/dev/null || true
+          done
+          echo "MFC_DURABLE_QUEUE_PROCESSES_STOPPED=PASS"
+
+      - name: Upload controller and SQLite diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-durable-queue-${{ github.run_id }}
+          path: |
+            /tmp/matrixflow-controller.log
+            /tmp/matrixflow-cloudflared.log
+            /tmp/matrixflow-state/tasks.sqlite3
+            /tmp/matrixflow-state/tasks.sqlite3-wal
+            /tmp/matrixflow-state/tasks.sqlite3-shm
+          if-no-files-found: ignore
+          retention-days: 3
+
+  workers:
+    name: ${{ matrix.worker }} — claim, compute and commit
+    needs: rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [worker-0, worker-1, worker-2, worker-3, worker-4, worker-5, worker-6, worker-7]
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+      MFC_USER_ID: ${{ matrix.worker }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Discover temporary controller URL
+        id: discover
+        run: |
+          set -euo pipefail
+          marker="MFC_${GITHUB_RUN_ID}_QUEUE_URL="
+          URL=""
+          for attempt in $(seq 1 120); do
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
+            URL=$(printf '%s' "$comments" | jq -r --arg marker "$marker" \
+              '[.[] | .body | select(contains($marker))] | last // ""' \
+              | sed -n "s/.*$marker//p" | tail -1)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          test -n "$URL"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "MFC_QUEUE_ENDPOINT_DISCOVERY=PASS"
+
+      - name: Verify temporary controller health
+        env:
+          MFC_URL: ${{ steps.discover.outputs.url }}
+        run: |
+          set -euo pipefail
+          HEALTH=0
+          for attempt in $(seq 1 60); do
+            if curl --ipv4 --fail --silent --show-error --connect-timeout 3 --max-time 5 \
+              "$MFC_URL/health" -o /tmp/mfc-health.json \
+              && jq -e '.ok == true' /tmp/mfc-health.json >/dev/null; then
+              HEALTH=1
+              break
+            fi
+            sleep 2
+          done
+          test "$HEALTH" -eq 1
+          echo "MFC_QUEUE_CONTROLLER_HEALTH=PASS"
+
+      - name: Obtain worker-scoped GitHub OIDC identity
+        id: identity
+        run: |
+          set -euo pipefail
+          oidc=$(curl --fail --silent --show-error --max-time 10 \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-$MFC_USER_ID" | jq -r .value)
+          test -n "$oidc" && test "$oidc" != "null"
+          echo "::add-mask::$oidc"
+          echo "token=$oidc" >> "$GITHUB_OUTPUT"
+          echo "MFC_WORKER_OIDC=PASS"
+
+      - name: Authenticate worker and announce readiness
+        env:
+          MFC_URL: ${{ steps.discover.outputs.url }}
+          MFC_TOKEN: ${{ steps.identity.outputs.token }}
+        run: |
+          set -euo pipefail
+          cd experiments/network_controller
+          MFC_URL="$MFC_URL" MFC_TOKEN="$MFC_TOKEN" MFC_USER_ID="$MFC_USER_ID" python - <<'PY'
+          import os
+          from agent import NetworkAgent
+          client = NetworkAgent(os.environ["MFC_URL"], os.environ["MFC_USER_ID"], os.environ["MFC_TOKEN"])
+          try:
+              result = client.connect("matrixflow-eight-cpu-ready")
+              assert result.get("user_id") == os.environ["MFC_USER_ID"], result
+              print("MFC_WORKER_AUTHENTICATED=PASS user=" + result["user_id"])
+          finally:
+              client.close()
+          PY
+          marker="MFC_${GITHUB_RUN_ID}_WORKER_READY=$MFC_USER_ID"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="$marker" >/dev/null
+          echo "MFC_WORKER_READY=PASS"
+
+      - name: Wait for dedicated first-wave release
+        run: |
+          set -euo pipefail
+          marker="MFC_${GITHUB_RUN_ID}_PHASE1_RELEASE"
+          READY=0
+          for attempt in $(seq 1 180); do
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
+            if printf '%s' "$comments" | jq -e --arg marker "$marker" \
+              'any(.[]; (.body | contains($marker)))' >/dev/null; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          test "$READY" -eq 1
+
+      - name: Claim and execute worker-specific first-wave task
+        env:
+          MFC_URL: ${{ steps.discover.outputs.url }}
+          MFC_TOKEN: ${{ steps.identity.outputs.token }}
+        run: |
+          set -euo pipefail
+          cd experiments/network_controller
+          python -u compute_queue_worker.py \
+            --url "$MFC_URL" --user-id "$MFC_USER_ID" \
+            --queue-name "$MFC_USER_ID" --max-tasks 1 --idle-timeout 45
+          marker="MFC_${GITHUB_RUN_ID}_PHASE1_DONE=$MFC_USER_ID"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="$marker" >/dev/null
+          echo "MFC_PHASE1_WORKER_TASK=PASS"
+
+      - name: Wait for shared CPU queue release
+        run: |
+          set -euo pipefail
+          marker="MFC_${GITHUB_RUN_ID}_PHASE2_RELEASE"
+          READY=0
+          for attempt in $(seq 1 180); do
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
+            if printf '%s' "$comments" | jq -e --arg marker "$marker" \
+              'any(.[]; (.body | contains($marker)))' >/dev/null; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          test "$READY" -eq 1
+
+      - name: Drain shared CPU task queue
+        env:
+          MFC_URL: ${{ steps.discover.outputs.url }}
+          MFC_TOKEN: ${{ steps.identity.outputs.token }}
+        run: |
+          set -euo pipefail
+          cd experiments/network_controller
+          python -u compute_queue_worker.py \
+            --url "$MFC_URL" --user-id "$MFC_USER_ID" \
+            --queue-name cpu --idle-timeout 30
+          marker="MFC_${GITHUB_RUN_ID}_WORKER_DONE=$MFC_USER_ID"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="$marker" >/dev/null
+          echo "MFC_SHARED_CPU_QUEUE_DRAIN=PASS"
+
+  cleanup:
+    name: Close temporary rendezvous
+    if: always()
+    needs: [rendezvous, gateway, workers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Remove temporary comments and close issue
+        if: ${{ needs.rendezvous.outputs.issue_number != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
+          printf '%s' "$comments" | jq -r '.[].id' | while read -r comment_id; do
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$comment_id" || true
+          done
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" \
+            -f state=closed >/dev/null
+          echo "MFC_DURABLE_QUEUE_RENDEZVOUS_CLEANUP=PASS"
