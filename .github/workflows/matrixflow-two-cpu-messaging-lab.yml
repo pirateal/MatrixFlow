@@ -25,7 +25,6 @@ jobs:
         image: nats:2.10-alpine
         ports:
           - 4222:4222
-        options: --health-cmd "wget -q -O - http://127.0.0.1:8222/healthz || exit 1" --health-interval 5s --health-timeout 3s --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - name: Install native communication libraries
@@ -75,7 +74,6 @@ jobs:
         image: nats:2.10-alpine
         ports:
           - 4222:4222
-        options: --health-cmd "wget -q -O - http://127.0.0.1:8222/healthz || exit 1" --health-interval 5s --health-timeout 3s --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - name: Install native communication libraries
