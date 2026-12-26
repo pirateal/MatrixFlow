@@ -1,0 +1,258 @@
+name: MatrixFlow Eight GitHub CPUs — durable task queue
+
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - ".github/workflows/matrixflow-eight-worker-durable-queue.yml"
+      - "experiments/network_controller/controller.py"
+      - "experiments/network_controller/auth.py"
+      - "experiments/network_controller/protocol.py"
+      - "experiments/network_controller/durable_task_queue.py"
+      - "experiments/network_controller/compute_task_worker.py"
+      - "experiments/network_controller/compute_task_coordinator.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  id-token: write
+
+concurrency:
+  group: matrixflow-eight-worker-durable-queue
+  cancel-in-progress: true
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    outputs:
+      issue_number: ${{ steps.box.outputs.issue_number }}
+    steps:
+      - id: box
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          result=$(gh api --method POST "repos/$GITHUB_REPOSITORY/issues" \
+            -f title="MatrixFlow durable compute rendezvous $GITHUB_RUN_ID" \
+            -f body="Temporary coordination record for the eight-runner MatrixFlow durable task queue test.")
+          echo "issue_number=$(printf '%s' "$result" | jq -r .number)" >> "$GITHUB_OUTPUT"
+
+  controller:
+    name: Controller, durable disk queue and result verification
+    needs: bootstrap
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ needs.bootstrap.outputs.issue_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install controller dependency
+        run: python -m pip install --disable-pip-version-check "PyJWT[crypto]==2.15.1"
+      - name: Run eight-worker durable queue experiment
+        timeout-minutes: 13
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/matrixflow-durable-queue
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          worker_ids = [f"worker-{i}" for i in range(8)]
+          users = {
+              "admin": {"audience": "mfc-user-admin", "allow": [], "admin": True}
+          }
+          users.update({
+              worker: {"audience": f"mfc-user-{worker}", "allow": [], "admin": False}
+              for worker in worker_ids
+          })
+          config = {
+              "oidc": {
+                  "repository": os.environ["GITHUB_REPOSITORY"],
+                  "repository_id": os.environ["GITHUB_REPOSITORY_ID"],
+                  "ref": os.environ["GITHUB_REF"],
+                  "workflow_ref": os.environ["GITHUB_WORKFLOW_REF"],
+                  "allow_any_run": True
+              },
+              "users": users,
+              "limits": {
+                  "max_payload_bytes": 262144,
+                  "max_queue_depth": 32,
+                  "presence_ttl_seconds": 180
+              },
+              "compute": {
+                  "enabled": True,
+                  "database_path": "/tmp/matrixflow-durable-queue/tasks.sqlite3",
+                  "max_payload_bytes": 262144,
+                  "workers": worker_ids
+              }
+          }
+          target = "/tmp/matrixflow-durable-queue/controller.json"
+          Path(target).write_text(json.dumps(config), encoding="utf-8")
+          os.chmod(target, 0o600)
+          print("MFCQ_CONFIG=READY workers=8 persistent_oidc=explicit")
+          PY
+
+          python experiments/network_controller/controller.py \
+            --config /tmp/matrixflow-durable-queue/controller.json \
+            --host 127.0.0.1 --port 8767 \
+            > /tmp/matrixflow-durable-queue/controller.log 2>&1 &
+          echo "$!" > /tmp/matrixflow-durable-queue/controller.pid
+          HEALTH=""
+          for attempt in $(seq 1 30); do
+            HEALTH=$(curl --connect-timeout 3 --max-time 5 --fail --silent \
+              http://127.0.0.1:8767/health 2>/dev/null || true)
+            printf '%s' "$HEALTH" | jq -e '.ok == true' >/dev/null 2>&1 && break
+            sleep 1
+          done
+          printf '%s' "$HEALTH" | jq -e '.ok == true' >/dev/null
+          echo "MFCQ_CONTROLLER_LOCAL=PASS"
+
+          curl --fail --silent --show-error --location \
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" \
+            --output /tmp/matrixflow-durable-queue/cloudflared
+          chmod +x /tmp/matrixflow-durable-queue/cloudflared
+          /tmp/matrixflow-durable-queue/cloudflared tunnel --no-autoupdate \
+            --url http://127.0.0.1:8767 --output json \
+            > /tmp/matrixflow-durable-queue/cloudflared.log 2>&1 &
+          echo "$!" > /tmp/matrixflow-durable-queue/cloudflared.pid
+
+          URL=""
+          for attempt in $(seq 1 45); do
+            URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' \
+              /tmp/matrixflow-durable-queue/cloudflared.log | tail -n 1 || true)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          test -n "$URL"
+          TUNNEL_PID=$(cat /tmp/matrixflow-durable-queue/cloudflared.pid)
+          TUNNEL_READY=0
+          for attempt in $(seq 1 45); do
+            kill -0 "$TUNNEL_PID" 2>/dev/null || {
+              tail -n 80 /tmp/matrixflow-durable-queue/cloudflared.log || true
+              exit 1
+            }
+            HEALTH=$(curl --connect-timeout 5 --max-time 8 --fail --silent \
+              "$URL/health" 2>/dev/null || true)
+            if printf '%s' "$HEALTH" | jq -e '.ok == true' >/dev/null 2>&1; then
+              TUNNEL_READY=1
+              break
+            fi
+            sleep 2
+          done
+          test "$TUNNEL_READY" -eq 1
+          echo "MFCQ_PUBLIC_TUNNEL=PASS url=$URL"
+
+          oidc=$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-admin")
+          admin_token=$(printf '%s' "$oidc" | jq -r .value)
+          test -n "$admin_token" && test "$admin_token" != null
+          echo "::add-mask::$admin_token"
+          export MFC_ADMIN_TOKEN="$admin_token"
+
+          python -u experiments/network_controller/compute_task_coordinator.py \
+            --base-url "$URL" \
+            --repository "$GITHUB_REPOSITORY" \
+            --issue-number "$ISSUE_NUMBER" \
+            --run-id "$GITHUB_RUN_ID" \
+            --task-count 64 \
+            --payload-bytes 65536 \
+            --worker-count 8 \
+            --ready-timeout 300 \
+            --run-timeout 600 \
+            --output matrixflow-durable-queue-summary.json \
+            2>&1 | tee /tmp/matrixflow-durable-queue/coordinator.log
+          cp /tmp/matrixflow-durable-queue/controller.log matrixflow-durable-queue-controller.log
+      - name: Upload controller evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-durable-queue-controller-${{ github.run_id }}
+          path: |
+            matrixflow-durable-queue-summary.json
+            matrixflow-durable-queue-controller.log
+            /tmp/matrixflow-durable-queue/controller.log
+            /tmp/matrixflow-durable-queue/coordinator.log
+            /tmp/matrixflow-durable-queue/cloudflared.log
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Stop controller and tunnel
+        if: always()
+        run: |
+          set +e
+          for f in /tmp/matrixflow-durable-queue/cloudflared.pid /tmp/matrixflow-durable-queue/controller.pid; do
+            [ ! -f "$f" ] || kill "$(cat "$f")" 2>/dev/null || true
+          done
+
+  workers:
+    name: GitHub CPU worker ${{ matrix.worker_id }}
+    needs: [bootstrap]
+    if: always() && needs.bootstrap.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker_id: [0, 1, 2, 3, 4, 5, 6, 7]
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ needs.bootstrap.outputs.issue_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Obtain unique GitHub OIDC identity
+        run: |
+          set -euo pipefail
+          oidc=$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-worker-${{ matrix.worker_id }}")
+          token=$(printf '%s' "$oidc" | jq -r .value)
+          test -n "$token" && test "$token" != null
+          echo "::add-mask::$token"
+          echo "MFC_WORKER_TOKEN=$token" >> "$GITHUB_ENV"
+      - name: Join queue and process binary tasks
+        run: |
+          set -euo pipefail
+          cd experiments/network_controller
+          python -u compute_task_worker.py \
+            --repository "$GITHUB_REPOSITORY" \
+            --issue-number "$ISSUE_NUMBER" \
+            --run-id "$GITHUB_RUN_ID" \
+            --worker-id "worker-${{ matrix.worker_id }}" \
+            --queue-name cpu \
+            --connect-timeout 300 \
+            --start-timeout 300 \
+            --max-runtime 600 \
+            --lease-seconds 120 \
+            2>&1 | tee "$GITHUB_WORKSPACE/matrixflow-worker-${{ matrix.worker_id }}.log"
+      - name: Upload worker log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-durable-queue-worker-${{ matrix.worker_id }}-${{ github.run_id }}
+          path: matrixflow-worker-${{ matrix.worker_id }}.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+  cleanup:
+    if: always()
+    needs: [bootstrap, controller, workers]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Close rendezvous issue
+        if: ${{ needs.bootstrap.outputs.issue_number != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.bootstrap.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" \
+            -f state=closed >/dev/null
+          echo "MFCQ_RENDEZVOUS_CLOSED=PASS"
