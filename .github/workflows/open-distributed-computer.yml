@@ -48,6 +48,7 @@ jobs:
           PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py coordinator \
             --host 0.0.0.0 --port 8771 --operation fp4_transform --tasks 48 --fp4-nodes 65536 --share-fp4-input \
             --required-workers 12 --heartbeat-timeout 12 --lease-seconds 25 \
+            --memory-dir "$RUNNER_TEMP/odc-object-store" --memory-capacity-mb 128 \
             --timeout 900 --auth-token "$ODC_AUTH_TOKEN" > /tmp/odc-coordinator.log 2>&1 &
           echo $! > /tmp/odc-coordinator.pid
           for i in $(seq 1 30); do
