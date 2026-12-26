@@ -159,7 +159,7 @@ jobs:
 
       - name: Validate endpoint and run ODC worker
         env:
-          ODC_WORKER_ID: \${{ matrix.worker_id }}
+          ODC_WORKER_ID: ${{ matrix.worker_id }}
         shell: bash
         run: |
           endpoint=""
