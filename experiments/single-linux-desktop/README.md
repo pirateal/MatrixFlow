@@ -10,7 +10,7 @@ A separate workflow now adds Chrome, the OpenCode terminal CLI, GPU/graphics dia
 - Design and limitations: [TAPEDRIVE.md](TAPEDRIVE.md)
 - Setup and backup scripts: setup-workstation.sh, tape-save.sh, tape-restore.sh, gpu-diagnostics.sh
 
-The tape is currently stored as a GitHub Actions artifact for 30 days. It preserves the shared /home/alex/workspace, selected settings and additional apt package list; it is not a permanent disk image. Google Drive-backed long-term storage is a follow-on step. The original workflow below remains available as a fallback.
+The tape is currently stored as a GitHub Actions artifact for 30 days. The updated workflow installs OpenCode system-wide, adds a Chrome desktop shortcut, grants the disposable `alex` account passwordless sudo, and runs startup checks for CLI availability and shared-workspace permissions. It preserves the shared /home/alex/workspace, selected settings and additional apt package list; it is not a permanent disk image. Google Drive-backed long-term storage is a follow-on step. The original workflow below remains available as a fallback.
 
 ## What it provides
 
