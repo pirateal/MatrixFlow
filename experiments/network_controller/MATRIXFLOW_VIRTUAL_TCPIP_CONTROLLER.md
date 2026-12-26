@@ -31,7 +31,9 @@ The eight-flow run reported 131,072 application bytes in each direction. Bob's T
 
 ### Verified deterministic TCP loss recovery
 
-[Run #51894304110](https://github.com/pirateal/MatrixFlow/actions/runs/51894304110) passed with eight simultaneous TCP connections while the Bob endpoint intentionally discarded the first inbound TCP data segment. The test records the discarded segment's TCP sequence number, observes a later packet with the same sequence number, and refuses to pass unless the retransmission is observed and the application receives all eight complete streams.
+[Run #51894304110](https://github.com/pirateal/MatrixFlow/actions/runs/51894304110) passed with eight simultaneous TCP connections while Bob intentionally discarded the first inbound TCP data segment. The test records the discarded segment's TCP sequence number, observes a later packet with the same sequence number, and refuses to pass unless the retransmission is observed and the application receives all eight complete streams.
+
+The stronger bidirectional test, [run #51894556270](https://github.com/pirateal/MatrixFlow/actions/runs/51894556270), injects one data-segment drop independently at both endpoints: Bob drops an Alice-to-Bob segment and Alice drops a Bob-to-Alice segment. Each endpoint observes the original sequence number being retransmitted, and all eight streams complete with exact SHA-256 matches in both directions.
 
 Observed markers:
 - `MVTCP_TCP_FAULT_DROP_FIRST_DATA seq=1279254351 bytes=1024`
@@ -39,7 +41,7 @@ Observed markers:
 - `MVTCP_TCP_LOSS_RECOVERY_PASS seq=1279254351`
 - Eight per-flow SHA-256 checks passed on Alice and Bob; each endpoint transferred 131,072 application bytes.
 
-This proves recovery from one deliberately dropped TCP data segment in the Alice-to-Bob direction under this test configuration. It does not yet prove arbitrary loss rates, random loss, reordering, congestion, or relay restart recovery.
+This proves recovery from one deliberately dropped TCP data segment in each direction under this test configuration. It does not yet prove arbitrary loss rates, random loss, reordering, congestion, or relay restart recovery.
 
 ### Current transport and failure boundaries
 
