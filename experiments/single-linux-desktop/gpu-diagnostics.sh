@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-OUT="\${1:-/tmp/matrixflow-gpu-report.txt}"
+OUT="${1:-/tmp/matrixflow-gpu-report.txt}"
 {
   echo "MatrixFlow GPU / graphics interrogation"
   echo "UTC: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -17,7 +17,7 @@ OUT="\${1:-/tmp/matrixflow-gpu-report.txt}"
   if command -v nvcc >/dev/null 2>&1; then nvcc --version; else echo "nvcc: not installed"; fi
   ldconfig -p 2>/dev/null | grep -E 'libcuda\\.so|libcudart\\.so' || true
   echo "=== OpenGL renderer ==="
-  if command -v glxinfo >/dev/null 2>&1 && [ -n "\${DISPLAY:-}" ]; then glxinfo -B 2>&1 || true; else echo "glxinfo unavailable or DISPLAY unset"; fi
+  if command -v glxinfo >/dev/null 2>&1 && [ -n "${DISPLAY:-}" ]; then glxinfo -B 2>&1 || true; else echo "glxinfo unavailable or DISPLAY unset"; fi
   echo "=== Python GPU libraries ==="
   python3 - <<'PY'
 try:
