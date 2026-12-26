@@ -1,7 +1,7 @@
 """MatrixFlow experimental TCP framing and FP4 packing helpers.
 
 This is a standalone experiment module, not a package dependency.
-The transport is stream-safe: frames are length-prefixed and SHA-256 checked.
+The transport is stream-safe: frames are length-prefixed and SHA-256 checked.\nThe persistent worker integration workflow exercises this module across runners.
 """
 from __future__ import annotations
 
