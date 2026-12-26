@@ -54,7 +54,7 @@ jobs:
           fi
           echo "::add-mask::$ALEX_PASSWORD"
           sudo useradd --create-home --shell /bin/bash alex
-          printf 'alex:%s\\n' "$ALEX_PASSWORD" | sudo chpasswd
+          printf 'alex:%s\n' "$ALEX_PASSWORD" | sudo chpasswd
           unset ALEX_PASSWORD
           Xvfb :0 -screen 0 1440x900x24 -ac -nolisten tcp >/tmp/xvfb.log 2>&1 &
           sleep 2
