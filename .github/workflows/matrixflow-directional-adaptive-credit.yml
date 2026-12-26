@@ -1,7 +1,6 @@
 name: MatrixFlow Adaptive Directional Credit Fabric
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - matrixflow-two-runner-fabric-v2
