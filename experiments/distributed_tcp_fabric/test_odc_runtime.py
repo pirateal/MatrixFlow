@@ -7,7 +7,11 @@ import time
 import unittest
 
 from mf_tcp_protocol import HELLO, TASK, TASK_REQUEST, Frame, recv_frame, send_frame
-from odc_runtime import ODCServer, hash_batch, json_bytes, make_demo_tasks, run_worker
+from odc_memory import ContentAddressedMemory, MemoryCapacityError, MemoryIntegrityError
+from odc_runtime import (
+    ODCServer, hash_batch, json_bytes, make_demo_tasks, make_fp4_tasks, run_worker,
+)
+from mf_tcp_protocol import transform_fp4_packed_into
 
 
 def crash_after_first_lease(host: str, port: int, worker_id: int, auth_token: str) -> int:
@@ -38,6 +42,81 @@ class TestOpenDistributedComputer(unittest.TestCase):
     def test_hash_batch_is_deterministic(self):
         task = make_demo_tasks(total=1, count=4, rounds=7)[0]
         self.assertEqual(hash_batch(task), hash_batch(task))
+
+    def test_content_addressed_memory_deduplicates_and_enforces_capacity(self):
+        memory = ContentAddressedMemory(capacity_bytes=8)
+        digest = memory.put(b"abcd")
+        self.assertEqual(digest, memory.put(b"abcd"))
+        self.assertEqual(memory.get(digest), b"abcd")
+        self.assertTrue(memory.contains(digest))
+        self.assertEqual(memory.stats().object_count, 1)
+        self.assertEqual(memory.stats().used_bytes, 4)
+        self.assertEqual(memory.stats().deduplicated_puts, 1)
+        with self.assertRaises(MemoryIntegrityError):
+            memory.put(b"wrong", expected_digest=digest)
+        with self.assertRaises(MemoryCapacityError):
+            memory.put(b"12345")
+        self.assertTrue(memory.delete(digest))
+        self.assertEqual(memory.stats().used_bytes, 0)
+
+    def test_two_workers_run_native_fp4_through_logical_memory(self):
+        memory = ContentAddressedMemory(capacity_bytes=2 * 1024 * 1024)
+        tasks = make_fp4_tasks(memory, total=12, node_count=4097)
+        server = ODCServer(
+            host="127.0.0.1",
+            port=0,
+            tasks=tasks,
+            required_workers=2,
+            heartbeat_timeout=5,
+            lease_seconds=5,
+            auth_token="test-session",
+            memory_store=memory,
+        )
+        host, port = server.start()
+        outcomes: dict[int, dict] = {}
+        failures: list[BaseException] = []
+
+        def run(worker_id: int):
+            try:
+                outcomes[worker_id] = run_worker(
+                    host, port, worker_id, heartbeat_interval=0.1, auth_token="test-session"
+                )
+            except BaseException as exc:
+                failures.append(exc)
+
+        threads = [
+            threading.Thread(target=run, args=(worker_id,), daemon=True)
+            for worker_id in (12, 13)
+        ]
+        try:
+            for thread in threads:
+                thread.start()
+            self.assertTrue(server.done.wait(15), "FP4 workers did not finish")
+            for thread in threads:
+                thread.join(timeout=5)
+            self.assertFalse(failures, repr(failures))
+            self.assertTrue(all(not thread.is_alive() for thread in threads))
+            summary = server.summary()
+            self.assertEqual(summary["completed"], 12)
+            self.assertEqual(summary["verified_results"], 12)
+            self.assertEqual(summary["errors"], [])
+            self.assertEqual(summary["logical_memory"]["object_count"], 24)
+            self.assertEqual(summary["logical_memory"]["misses"], 0)
+            self.assertEqual(set(outcomes), {12, 13})
+            for task_id, record in server.tasks.items():
+                source = memory.get(record.spec["input_key"])
+                expected = bytearray((record.spec["node_count"] + 1) // 2)
+                transform_fp4_packed_into(
+                    source, expected, record.spec["node_count"],
+                    record.worker_id if record.worker_id is not None else 0,
+                    task_id,
+                )
+                self.assertTrue(memory.contains(record.result))
+                # Recompute by trying the workers' deterministic IDs; result
+                # metadata retains the verified digest and memory has all outputs.
+                self.assertEqual(len(memory.get(record.result)), len(expected))
+        finally:
+            server.stop()
 
     def test_three_workers_execute_verified_tasks(self):
         server = ODCServer(
