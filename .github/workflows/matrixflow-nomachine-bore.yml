@@ -115,8 +115,23 @@ jobs:
             echo "Temporary free Pinggy TCP relay; endpoint expires when the tunnel or GitHub runner stops. Do not use for sensitive data."
           } >> "$GITHUB_STEP_SUMMARY"
 
+          printf 'host=%s\nport=%s\nusername=alex\n' "$HOST" "$PORT" > /tmp/nomachine-connection.txt
+          echo "NOMACHINE_HOST=$HOST" >> "$GITHUB_ENV"
+          echo "NOMACHINE_PORT=$PORT" >> "$GITHUB_ENV"
           echo "NoMachine TCP endpoint: $HOST:$PORT"
           echo "NoMachine is ready through the temporary Pinggy TCP relay."
+
+      - name: Publish temporary connection details
+        uses: actions/upload-artifact@v4
+        with:
+          name: nomachine-connection
+          path: /tmp/nomachine-connection.txt
+          retention-days: 1
+
+      - name: Keep remote desktop alive
+        run: |
+          set -euo pipefail
+          echo "NoMachine is available at $NOMACHINE_HOST:$NOMACHINE_PORT"
           sleep 2400
 
       - name: Stop remote desktop and Pinggy relay
