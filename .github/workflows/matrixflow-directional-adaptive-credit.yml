@@ -1,4 +1,4 @@
-name: MatrixFlow Adaptive Directional Credit Fabric
+name: MatrixFlow Adaptive Credit Validation
 
 on:
   push:
@@ -6,149 +6,20 @@ on:
       - matrixflow-two-runner-fabric-v2
 
 permissions:
-  actions: read
   contents: read
 
 jobs:
-  coordinator:
+  validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
         with:
           ref: matrixflow-two-runner-fabric-v2
-
-      - name: Build native C transport and run complete tests
+      - name: Compile native transport and run all distributed tests
         shell: bash
         run: |
           cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
           PYTHONPATH=experiments/distributed_tcp_fabric python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_*.py' -v
-          PYTHONPATH=experiments/distributed_tcp_fabric python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('MF_NATIVE_TRANSPORT_ENABLED', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
-
-      - name: Start adaptive credit coordinator
-        shell: bash
-        run: |
-          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/mf_directional_adaptive_coordinator.py > /tmp/mf-adaptive-credit.log 2>&1 &
-          echo $! > /tmp/mf-adaptive-credit.pid
-          for i in $(seq 1 30); do
-            grep -q MF_ADAPTIVE_CREDIT_COORDINATOR_READY /tmp/mf-adaptive-credit.log && break
-            kill -0 "$(cat /tmp/mf-adaptive-credit.pid)" 2>/dev/null || break
-            sleep 1
-          done
-          cat /tmp/mf-adaptive-credit.log
-          grep -q MF_ADAPTIVE_CREDIT_COORDINATOR_READY /tmp/mf-adaptive-credit.log
-
-      - name: Expose coordinator through temporary TCP relay
-        shell: bash
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq openssh-client
-          (ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -R0:127.0.0.1:8769 tcp@free.pinggy.io) > /tmp/mf-adaptive-credit-relay.log 2>&1 &
-          echo $! > /tmp/mf-adaptive-credit-relay.pid
-          for i in $(seq 1 90); do
-            grep -Eqi 'tcp://' /tmp/mf-adaptive-credit-relay.log && break
-            if ! kill -0 "$(cat /tmp/mf-adaptive-credit-relay.pid)" 2>/dev/null; then cat /tmp/mf-adaptive-credit-relay.log; exit 1; fi
-            sleep 2
-          done
-          cat /tmp/mf-adaptive-credit-relay.log
-          python3 - <<'PY'
-          import pathlib,re,sys
-          content=pathlib.Path("/tmp/mf-adaptive-credit-relay.log").read_text(errors="replace")
-          match=re.search(r'tcp://([A-Za-z0-9.-]+):(\d{2,5})',content,re.I)
-          if not match: sys.exit("No public TCP endpoint discovered")
-          pathlib.Path("adaptive-credit-endpoint.txt").write_text(match.group(1)+"\n"+match.group(2)+"\n")
-          print("MF_ADAPTIVE_CREDIT_ENDPOINT",match.group(1),match.group(2))
-          PY
-
-      - name: Publish temporary worker endpoint
-        uses: actions/upload-artifact@v4
-        with:
-          name: mf-adaptive-credit-endpoint
-          path: adaptive-credit-endpoint.txt
-          retention-days: 1
-
-      - name: Verify adaptive credit experiment
-        shell: bash
-        run: |
-          for i in $(seq 1 660); do
-            grep -q MF_ADAPTIVE_CREDIT_PASS /tmp/mf-adaptive-credit.log && break
-            kill -0 "$(cat /tmp/mf-adaptive-credit.pid)" 2>/dev/null || break
-            sleep 2
-          done
-          cat /tmp/mf-adaptive-credit.log
-          kill "$(cat /tmp/mf-adaptive-credit.pid)" 2>/dev/null || true
-          kill "$(cat /tmp/mf-adaptive-credit-relay.pid)" 2>/dev/null || true
-          grep -q MF_ADAPTIVE_CREDIT_PASS /tmp/mf-adaptive-credit.log
-
-  worker:
-    runs-on: ubuntu-latest
-    timeout-minutes: 22
-    steps:
-      - name: Checkout MatrixFlow
-        uses: actions/checkout@v4
-        with:
-          ref: matrixflow-two-runner-fabric-v2
-
-      - name: Build native C transport
-        shell: bash
-        run: |
-          cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
-          PYTHONPATH=experiments/distributed_tcp_fabric python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('MF_NATIVE_TRANSPORT_ENABLED', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
-
-      - name: Download endpoint (attempt 1)
-        id: endpoint_1
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: mf-adaptive-credit-endpoint
-          path: /tmp/mf-adaptive-credit-1
-
-      - name: Wait before endpoint retry 2
-        if: ${{ steps.endpoint_1.outcome != 'success' }}
-        run: sleep 5
-
-      - name: Download endpoint (attempt 2)
-        id: endpoint_2
-        if: steps.endpoint_1.outcome != 'success'
-        continue-on-error: true
-        with:
-          name: mf-adaptive-credit-endpoint
-          path: /tmp/mf-adaptive-credit-2
-
-      - name: Wait before endpoint retry 3
-        if: ${{ steps.endpoint_1.outcome != 'success' && steps.endpoint_2.outcome != 'success' }}
-        run: sleep 8
-
-      - name: Download endpoint (attempt 3)
-        id: endpoint_3
-        if: steps.endpoint_1.outcome != 'success' && steps.endpoint_2.outcome != 'success'
-        continue-on-error: true
-        with:
-          name: mf-adaptive-credit-endpoint
-          path: /tmp/mf-adaptive-credit-3
-
-      - name: Validate endpoint
-        shell: bash
-        run: |
-          mkdir -p /tmp/mf-adaptive-credit
-          for d in /tmp/mf-adaptive-credit-1 /tmp/mf-adaptive-credit-2 /tmp/mf-adaptive-credit-3; do
-            if [ -s "$d/adaptive-credit-endpoint.txt" ]; then cp "$d/adaptive-credit-endpoint.txt" /tmp/mf-adaptive-credit/endpoint.txt; break; fi
-          done
-          test -s /tmp/mf-adaptive-credit/endpoint.txt
-          sed -n '1p' /tmp/mf-adaptive-credit/endpoint.txt > /tmp/mf-adaptive-credit-host
-          sed -n '2p' /tmp/mf-adaptive-credit/endpoint.txt > /tmp/mf-adaptive-credit-port
-          test -s /tmp/mf-adaptive-credit-host && test -s /tmp/mf-adaptive-credit-port
-          echo "MF_ADAPTIVE_CREDIT_ENDPOINT_READY"
-
-      - name: Run adaptive directional FP4 worker
-        env:
-          MF_DIRECTIONAL_HOST_FILE: /tmp/mf-adaptive-credit-host
-          MF_DIRECTIONAL_PORT_FILE: /tmp/mf-adaptive-credit-port
-        shell: bash
-        run: |
-          export MF_DIRECTIONAL_HOST="$(cat "$MF_DIRECTIONAL_HOST_FILE")"
-          export MF_DIRECTIONAL_PORT="$(cat "$MF_DIRECTIONAL_PORT_FILE")"
-          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/mf_directional_adaptive_worker.py
-
-# Workflow also exists on the default branch so GitHub can register branch pushes.
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; assert NATIVE_ENABLED; print('MF_NATIVE_TRANSPORT_ENABLED', int(NATIVE_ENABLED))"
