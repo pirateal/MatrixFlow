@@ -18,17 +18,17 @@ Linux:
     go build -o matrixflow-relay .
     ./matrixflow-relay -public-ip YOUR_PUBLIC_IPV4 -force-public -allow-peers PEER_ID_1,PEER_ID_2
 
-Windows:
-1. Install Go 1.21 or newer.
-2. Forward TCP 4001 and UDP 4001 from the router to the Windows machine.
-3. Allow both inbound ports through Windows Defender Firewall.
-4. Set MATRIXFLOW_RELAY_PUBLIC_IP to the machine's public IPv4 address.
-5. Set MATRIXFLOW_RELAY_ALLOW_PEERS to a comma-separated list of the coordinator and worker peer IDs.
-6. Run start-relay-windows.bat. For a public relay, the launch must also pass -force-public after port forwarding is verified.
+Windows deployment (recommended first host):
+1. Download `matrixflow-relay-windows-amd64.exe` from the Artifacts section of [successful relay CI run #51934799675](https://github.com/pirateal/MatrixFlow/actions/runs/51934799675), and place it in this `relay-server` directory as `matrixflow-relay.exe`.
+2. Copy `start-relay-windows.bat`, `install-relay-firewall.bat`, and `remove-relay-firewall.bat` alongside the executable (or clone this repository branch).
+3. Right-click `install-relay-firewall.bat` and run as Administrator. It opens inbound TCP 4001 and UDP 4001 in Windows Defender Firewall. Use `remove-relay-firewall.bat` as Administrator to undo those rules.
+4. Forward both TCP 4001 and UDP 4001 on the router to this PC. Reserve a fixed LAN address for the PC in the router so the forwarding target does not change.
+5. Set the peer allow-list to the coordinator and worker peer IDs. The launcher prompts for this if `MATRIXFLOW_RELAY_ALLOW_PEERS` is unset.
+6. Run `start-relay-windows.bat`. It prompts for the externally reachable public IPv4 address and starts the relay. Keep the console open while workers are connected. For a public relay, the launch must also pass -force-public after port forwarding is verified.
 
 The process creates matrixflow-relay-key.bin on first launch and reuses it on subsequent launches. Keep this key file private and backed up; deleting it changes the relay's peer ID.
 
-The relay uses 0.0.0.0 listen addresses and, when -public-ip is supplied, advertises the public TCP and QUIC addresses. -force-public is opt-in and should be enabled only after the router forwards the ports correctly. If the ISP uses carrier-grade NAT (CGNAT), inbound hosting from the home connection will not work without a public address or a separate VPS.
+The relay uses 0.0.0.0 listen addresses and, when -public-ip is supplied, advertises the public TCP and QUIC addresses. -force-public is opt-in and should be enabled only after the router forwards the ports correctly. If the ISP uses carrier-grade NAT (CGNAT), inbound hosting from the home connection will not work without a public address or a separate VPS. A router's WAN/Internet IPv4 address that differs from the public address reported by an external IP-check service, or falls in `100.64.0.0/10`, is a strong indication of upstream NAT. In that case do not advertise the home address; use a VPS with a public IPv4 address instead.
 
 ## MatrixFlow client configuration
 
