@@ -178,3 +178,10 @@ The network-controller GitHub Actions self-test compiles the packet and TUN adap
 ## First implementation target
 
 M1 is complete for the prototype: packet-envelope/router tests plus two-agent MVT1-over-MFC1 relay integration. M2 now has a minimal Linux TUN adapter and unprivileged unit tests. Next, validate actual kernel TUN creation and isolated TCP/UDP traffic before attempting multi-runner transparent routing. Keep interface creation and route changes explicit and tightly scoped.
+
+
+## ACK piggybacking in the MFC1 receive loop
+
+The MVTCP receiver now acknowledges the previously delivered MFC1 batch in the same HTTPS request that polls for the next batch. NetworkAgent.receive() accepts an optional acknowledge_id; the controller validates and applies that acknowledgement before waiting for the next message. The TUN worker retains the pending message ID between polls and explicitly ACKs the final pending frame during shutdown.
+
+The MFC1 self-test passed 30 tests, including the combined ACK-and-next-poll integration test ([#51897992238](https://github.com/pirateal/MatrixFlow/actions/runs/51897992238)). A live eight-flow cross-runner TCP regression also passed, including same-flow out-of-order delivery and all byte/hash checks ([#51897992186](https://github.com/pirateal/MatrixFlow/actions/runs/51897992186)). This removes a separate HTTP request per received batch. It is a protocol-efficiency improvement; current measurements do not yet establish a throughput improvement over packet batching alone.
