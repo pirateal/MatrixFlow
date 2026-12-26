@@ -60,12 +60,15 @@ For fp4_transform, the coordinator independently fetches the original input, com
 
 ## Logical memory
 
-The logical memory has two levels:
+The logical memory now has three possible layers:
 
-- The coordinator owns a bounded content-addressed object store. Objects are immutable and addressed by SHA-256. Repeated writes deduplicate; reads verify the address again; capacity overflow is rejected rather than silently deleting data.
-- Each worker process has a bounded local LRU object cache. A cache hit avoids a relay round trip; a miss retrieves the object through the worker's existing MatrixFlow-framed TCP session, verifies its SHA-256 address and stores it locally. Old cache entries are evicted when the configured byte budget is full.
+- **Coordinator RAM store:** the default bounded content-addressed object store. Objects are immutable and addressed by SHA-256. Repeated writes deduplicate; reads verify the address again; capacity overflow is rejected rather than silently deleting data.
+- **Coordinator disk store:** when started with `--memory-dir`, the coordinator uses a disk-backed content-addressed store. It writes objects to digest-named files using a temporary file plus atomic replacement, scans and verifies existing objects when reopened, and preserves them across coordinator process restarts. The configured capacity is checked at startup and on writes.
+- **Worker-local LRU cache:** each worker process has a bounded local cache. A hit avoids a relay round trip; a miss retrieves the object through the worker's existing MatrixFlow-framed TCP session, verifies its SHA-256 address and stores it locally. Old cache entries are evicted when the configured byte budget is full.
 
 The FP4 workload can share one immutable input matrix across many task leases. Each worker can fetch that input once and reuse it across later tasks. The current cache is process-local, so four worker slots on one host maintain four independent caches; host-shared cache memory is a future optimisation.
+
+The disk store is local to the coordinator host, not a replicated storage cluster. The GitHub Actions test uses a temporary runner directory, so it validates process-restart persistence within a host but does not preserve data after that ephemeral runner is destroyed.
 
 This is a **logical object space**, not a shared physical address space. It does not yet offer cache coherence, writable shared pages, eviction policies, persistence across coordinator restarts, or replica placement. The object store currently resides in coordinator RAM.
 
@@ -82,7 +85,7 @@ Start a coordinator with a session token and three expected worker slots:
 
 ~~~bash
 export ODC_AUTH_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py coordinator --host 0.0.0.0 --port 8771 --operation fp4_transform --tasks 48 --fp4-nodes 65536 --share-fp4-input --required-workers 3 --auth-token "$ODC_AUTH_TOKEN"
+PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py coordinator --host 0.0.0.0 --port 8771 --operation fp4_transform --tasks 48 --fp4-nodes 65536 --share-fp4-input --required-workers 3 --memory-dir /var/lib/odc/objects --memory-capacity-mb 4096 --auth-token "$ODC_AUTH_TOKEN"
 ~~~
 
 A single worker process is useful for testing. To contribute several independent CPU slots from one host, use the worker-pool mode:
