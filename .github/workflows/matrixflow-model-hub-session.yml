@@ -1,0 +1,188 @@
+name: MatrixFlow Model Hub — Ollama + External API
+on:
+  push:
+    branches: [matrixflow-model-hub-v1]
+    paths:
+      - '.github/workflows/matrixflow-model-hub-session.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-model-hub-v1-session
+  cancel-in-progress: true
+jobs:
+  model-hub:
+    name: Install models and start Model Hub
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Generate private session access token
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$TOKEN"
+          echo "MF_SESSION_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+          mkdir -p /tmp/mf-model-hub
+          printf '%s' "$TOKEN" > /tmp/mf-model-hub/session-token.txt
+          echo "Generated per-run API access token."
+
+      - name: Install Ollama and preload baseline models
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ollama >/dev/null 2>&1; then
+            curl -fsSL https://ollama.com/install.sh | sh
+          fi
+          sudo systemctl stop ollama 2>/dev/null || true
+          pkill -x ollama 2>/dev/null || true
+          mkdir -p "$RUNNER_TEMP/matrixflow-ollama-models"
+          echo "OLLAMA_HOST=127.0.0.1:11434" >> "$GITHUB_ENV"
+          echo "OLLAMA_MODELS=$RUNNER_TEMP/matrixflow-ollama-models" >> "$GITHUB_ENV"
+          echo "OLLAMA_NUM_PARALLEL=1" >> "$GITHUB_ENV"
+          echo "OLLAMA_MAX_LOADED_MODELS=1" >> "$GITHUB_ENV"
+          nohup env OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS="$RUNNER_TEMP/matrixflow-ollama-models" OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 ollama serve >/tmp/mf-model-hub-ollama.log 2>&1 &
+          echo $! >/tmp/mf-model-hub-ollama.pid
+          READY=0
+          for i in {1..60}; do
+            if curl -fsS http://127.0.0.1:11434/api/version >/tmp/mf-model-hub-ollama-version.json; then READY=1; break; fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "Ollama did not start"
+            cat /tmp/mf-model-hub-ollama.log
+            exit 1
+          fi
+          cat /tmp/mf-model-hub-ollama-version.json
+          echo "Preloading the small baseline..."
+          ollama pull qwen2.5:1.5b
+          echo "Preloading Qwen3 8B Q4_K_M..."
+          ollama pull qwen3:8b-q4_K_M
+          curl -fsS http://127.0.0.1:11434/api/tags >/tmp/mf-model-hub-tags.json
+          python3 - <<'PY'
+          import json
+          d=json.load(open("/tmp/mf-model-hub-tags.json"))
+          names=[m.get("name","").lower() for m in d.get("models",[])]
+          for model in ("qwen2.5:1.5b","qwen3:8b-q4_k_m"):
+              assert any(x == model or x.startswith(model+":") for x in names), (model,names)
+              print("Installed:",model)
+          PY
+          if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi || true; else echo "No runner GPU detected; local models will use CPU RAM."; fi
+
+      - name: Start authenticated workstation API and smoke-test
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MF_SESSION_TOKEN
+          python3 experiments/ai-workstation/server.py >/tmp/mf-model-hub-server.log 2>&1 &
+          echo $! >/tmp/mf-model-hub-server.pid
+          READY=0
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:8000/health >/dev/null; then READY=1; break; fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "Workstation API failed to start"
+            cat /tmp/mf-model-hub-server.log
+            exit 1
+          fi
+          AUTH=(-H "Authorization: Bearer $MF_SESSION_TOKEN")
+          curl -fsS "${AUTH[@]}" http://127.0.0.1:8000/api/models >/tmp/mf-model-hub-models.json
+          curl -fsS "${AUTH[@]}" http://127.0.0.1:8000/api/status >/tmp/mf-model-hub-status.json
+          curl -fsS -X POST "${AUTH[@]}" -H 'Content-Type: application/json' --data '{"model":"qwen3:8b-q4_K_M","messages":[{"role":"user","content":"Reply with exactly the word READY."}]}' http://127.0.0.1:8000/api/chat >/tmp/mf-model-hub-chat.ndjson
+          python3 - <<'PY'
+          import json
+          m=json.load(open("/tmp/mf-model-hub-models.json"))
+          s=json.load(open("/tmp/mf-model-hub-status.json"))
+          stream=[json.loads(x) for x in open("/tmp/mf-model-hub-chat.ndjson") if x.strip()]
+          final=next((x for x in reversed(stream) if x.get("done")), {})
+          print("Runner CPU:",s["cpu"]["model"])
+          print("Logical CPUs:",s["cpu"]["logical_cores"])
+          print("RAM:",round(s["memory"]["total_bytes"]/1024**3,2),"GiB")
+          print("Curated models:",len(m["catalog"]))
+          print("Installed local models:",", ".join(m["installed"]))
+          print("Qwen3 8B smoke output:","".join(x.get("message",{}).get("content","") for x in stream))
+          print("Generated tokens:",final.get("eval_count"))
+          assert "qwen3:8b-q4_K_M" in m["installed"]
+          assert final.get("done") is True and final.get("eval_count",0)>0
+          PY
+          # Confirm private API boundary rejects an anonymous caller.
+          CODE=$(curl -sS -o /tmp/mf-unauth.json -w '%{http_code}' http://127.0.0.1:8000/api/models)
+          test "$CODE" = "401"
+          echo "Anonymous API request rejected: PASS"
+
+      - name: Open temporary public tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared tunnel --url http://127.0.0.1:8000 --no-autoupdate --logfile /tmp/mf-model-hub-tunnel.log >/tmp/mf-model-hub-tunnel.out 2>&1 &
+          echo $! >/tmp/mf-model-hub-tunnel.pid
+          URL=""
+          for i in {1..60}; do
+            URL=$(grep -hEo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/mf-model-hub-tunnel.log /tmp/mf-model-hub-tunnel.out 2>/dev/null | head -n1 || true)
+            if [ -n "$URL" ]; then break; fi
+            sleep 2
+          done
+          if [ -z "$URL" ]; then
+            echo "Cloudflare tunnel URL not issued"
+            cat /tmp/mf-model-hub-tunnel.log /tmp/mf-model-hub-tunnel.out || true
+            exit 1
+          fi
+          echo "MF_PUBLIC_URL=$URL" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import json, os
+          with open("/tmp/mf-model-hub/session.json","w",encoding="utf-8") as f:
+              json.dump({"url":os.environ["MF_PUBLIC_URL"],
+                         "token":os.environ["MF_SESSION_TOKEN"]},f)
+          PY
+          echo "## MatrixFlow Model Hub" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Temporary workstation URL:** $URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Preloaded models: Qwen2.5 1.5B and Qwen3 8B Q4_K_M." >> "$GITHUB_STEP_SUMMARY"
+          echo "Additional models are available for on-demand download from Model Hub." >> "$GITHUB_STEP_SUMMARY"
+          echo "External OpenAI-compatible and Ollama-compatible API configuration is available in API Connections." >> "$GITHUB_STEP_SUMMARY"
+          echo "Public URL issued successfully."
+
+      - name: Upload private session link artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-model-hub-session-link
+          path: /tmp/mf-model-hub/session.json
+          retention-days: 1
+
+      - name: Keep Model Hub, Ollama and tunnel alive
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in {1..120}; do
+            if ! kill -0 "$(cat /tmp/mf-model-hub-server.pid)" 2>/dev/null; then
+              echo "Workstation API stopped"
+              cat /tmp/mf-model-hub-server.log
+              exit 1
+            fi
+            if ! kill -0 "$(cat /tmp/mf-model-hub-ollama.pid)" 2>/dev/null; then
+              echo "Ollama stopped"
+              cat /tmp/mf-model-hub-ollama.log
+              exit 1
+            fi
+            if [ $((i % 6)) -eq 0 ]; then
+              curl -fsS http://127.0.0.1:8000/health >/dev/null
+              curl -fsS http://127.0.0.1:11434/api/version >/dev/null
+              echo "Model Hub healthy: minute $((i / 6))"
+            fi
+            sleep 10
+          done
+
+      - name: Stop workstation services
+        if: always()
+        shell: bash
+        run: |
+          for file in /tmp/mf-model-hub-tunnel.pid /tmp/mf-model-hub-server.pid /tmp/mf-model-hub-ollama.pid; do
+            if [ -f "$file" ]; then kill "$(cat "$file")" 2>/dev/null || true; fi
+          done
