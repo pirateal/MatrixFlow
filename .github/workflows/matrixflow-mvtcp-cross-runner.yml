@@ -166,7 +166,7 @@ jobs:
           echo "::add-mask::$token"
           URL="${{ steps.discover.outputs.url }}"
           cd experiments/network_controller
-          MFC_TOKEN="$token" python -u mvtcp_tun_worker.py \
+          sudo env MFC_TOKEN="$token" python -u mvtcp_tun_worker.py \
             --url "$URL" --user-id bob --peer-id alice \
             --local-ip 10.240.0.2 --peer-ip 10.240.0.1 \
             --role echo --ready-file /tmp/mvtcp-bob-ready \
@@ -220,7 +220,7 @@ jobs:
           test -n "$token" && test "$token" != null
           echo "::add-mask::$token"
           cd experiments/network_controller
-          MFC_TOKEN="$token" python -u mvtcp_tun_worker.py \
+          sudo env MFC_TOKEN="$token" python -u mvtcp_tun_worker.py \
             --url "$MVTCP_URL" --user-id alice --peer-id bob \
             --local-ip 10.240.0.1 --peer-ip 10.240.0.2 --role client
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
