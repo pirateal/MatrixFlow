@@ -1,22 +1,14 @@
 name: MatrixFlow Four-Worker Petals IPFS Distributed Inference
 
 on:
-  push:
-    branches:
-      - cache-aware-matrixflow-lab
-    paths:
-      - ".github/workflows/matrixflow-petals-ipfs-inference.yml"
-      - "experiments/petals-eight-worker/ipfs_hivemind_patch.py"
-      - "experiments/petals-eight-worker/run_server_ipfs.py"
-      - "experiments/petals-eight-worker/run_client_ipfs.py"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-petals-ipfs-inference-${{ github.run_id }}
-  cancel-in-progress: false
+  group: matrixflow-matrixflow-petals-ipfs-inference-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   MODEL_NAME: bigscience/bloom-560m
