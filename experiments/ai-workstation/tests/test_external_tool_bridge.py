@@ -145,6 +145,7 @@ class BridgeIntegrationTests(unittest.TestCase):
         cls.provider_thread.start()
         host, port = cls.provider.server_address
         cls.base = "http://%s:%s" % (host, port)
+        cls.provider.base = cls.base
         app._validate_external_base = lambda protocol, base_url: base_url.rstrip("/")
         cls.workstation = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
         cls.workstation_thread = threading.Thread(target=cls.workstation.serve_forever, daemon=True)
