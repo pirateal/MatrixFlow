@@ -34,7 +34,7 @@ from mf_tcp_protocol import (  # noqa: E402
     Frame, generate_fp4_pattern_into, recv_frame, send_frame,
     transform_fp4_packed_into,
 )
-from odc_memory import ContentAddressedMemory, MemoryCapacityError
+from odc_memory import ContentAddressedMemory, MemoryCapacityError, WorkerObjectCache
 
 JSON = dict[str, Any]
 
@@ -81,15 +81,25 @@ def make_fp4_tasks(
     memory: ContentAddressedMemory,
     total: int = 48,
     node_count: int = 65536,
+    shared_input: bool = False,
 ) -> list[JSON]:
-    """Seed the logical memory store with immutable packed-FP4 input objects."""
+    """Seed immutable packed-FP4 inputs; optionally share one matrix across all tasks."""
     if total < 1 or not 1 <= node_count <= 8 * 1024 * 1024:
         raise ValueError("FP4 task count or node_count is outside supported limits")
+    shared_key: str | None = None
+    if shared_input:
+        packed = bytearray((node_count + 1) // 2)
+        generate_fp4_pattern_into(packed, node_count, seed=1)
+        shared_key = memory.put(packed)
+
     tasks: list[JSON] = []
     for task_id in range(1, total + 1):
-        packed = bytearray((node_count + 1) // 2)
-        generate_fp4_pattern_into(packed, node_count, seed=task_id)
-        input_key = memory.put(packed)
+        if shared_key is None:
+            packed = bytearray((node_count + 1) // 2)
+            generate_fp4_pattern_into(packed, node_count, seed=task_id)
+            input_key = memory.put(packed)
+        else:
+            input_key = shared_key
         tasks.append({
             "task_id": task_id,
             "operation": "fp4_transform",
@@ -591,6 +601,7 @@ def run_worker(
     heartbeat_interval: float = 1.0,
     auth_token: str | None = None,
     node_id: str | None = None,
+    worker_cache_capacity_bytes: int = 64 * 1024 * 1024,
 ) -> JSON:
     """Connect outbound, advertise local resources, execute leases and report results."""
     if not 1 <= worker_id <= 65535:
@@ -603,7 +614,13 @@ def run_worker(
     stop_heartbeat = threading.Event()
     current: dict[str, int] = {}
     heartbeat_sequence = 0
-    stats: JSON = {"worker_id": worker_id, "tasks": 0, "work_units": 0, "cpu_seconds": 0.0}
+    stats: JSON = {
+        "worker_id": worker_id,
+        "tasks": 0,
+        "work_units": 0,
+        "cpu_seconds": 0.0,
+    }
+    object_cache = WorkerObjectCache(worker_cache_capacity_bytes)
 
     metadata = {
         "worker_id": worker_id,
@@ -639,6 +656,10 @@ def run_worker(
     heartbeat_thread = threading.Thread(target=heartbeat_sender, daemon=True)
     heartbeat_thread.start()
     def memory_get(digest: str, sequence: int) -> bytes:
+        try:
+            return object_cache.get(digest)
+        except KeyError:
+            pass
         raw_digest = bytes.fromhex(digest)
         if len(raw_digest) != 32:
             raise ValueError("invalid logical-memory content address")
@@ -653,6 +674,7 @@ def run_worker(
             raise ValueError("unexpected logical-memory read response")
         if hashlib.sha256(response.payload).hexdigest() != digest:
             raise ValueError("logical-memory object failed client-side SHA-256 check")
+        object_cache.put(digest, response.payload)
         return response.payload
 
     def memory_put(payload: bytes, sequence: int) -> str:
@@ -736,6 +758,7 @@ def run_worker(
     finally:
         stop_heartbeat.set()
         heartbeat_thread.join(timeout=2)
+        stats["object_cache"] = object_cache.stats().__dict__
         try:
             conn.shutdown(socket.SHUT_RDWR)
         except OSError:
@@ -763,6 +786,7 @@ def worker_pool_main(args: argparse.Namespace) -> int:
             "--worker-id", str(worker_id),
             "--node-id", node_id,
             "--heartbeat-interval", str(args.heartbeat_interval),
+            "--cache-capacity-mb", str(args.cache_capacity_mb),
             "--auth-token", args.auth_token,
         ]
         child = subprocess.Popen(command, cwd=str(HERE.parents[1]), env=environment)
@@ -785,7 +809,12 @@ def worker_pool_main(args: argparse.Namespace) -> int:
 def coordinator_main(args: argparse.Namespace) -> int:
     logical_memory = ContentAddressedMemory(args.memory_capacity_mb * 1024 * 1024)
     tasks = (
-        make_fp4_tasks(logical_memory, args.tasks, args.fp4_nodes)
+        make_fp4_tasks(
+            logical_memory,
+            args.tasks,
+            args.fp4_nodes,
+            shared_input=args.share_fp4_input,
+        )
         if args.operation == "fp4_transform"
         else make_demo_tasks(args.tasks, args.count, args.rounds)
     )
@@ -840,6 +869,7 @@ def build_parser() -> argparse.ArgumentParser:
     coordinator.add_argument("--rounds", type=int, default=512)
     coordinator.add_argument("--operation", choices=("sha256_batch", "fp4_transform"), default="sha256_batch")
     coordinator.add_argument("--fp4-nodes", type=int, default=65536)
+    coordinator.add_argument("--share-fp4-input", action="store_true")
     coordinator.add_argument("--memory-capacity-mb", type=int, default=128)
     coordinator.add_argument("--required-workers", type=int, default=3)
     coordinator.add_argument("--heartbeat-timeout", type=float, default=12.0)
@@ -852,6 +882,7 @@ def build_parser() -> argparse.ArgumentParser:
     worker.add_argument("--worker-id", type=int, required=True)
     worker.add_argument("--node-id", default=os.environ.get("ODC_NODE_ID"))
     worker.add_argument("--heartbeat-interval", type=float, default=1.0)
+    worker.add_argument("--cache-capacity-mb", type=int, default=64)
     worker.add_argument("--auth-token", default=os.environ.get("ODC_AUTH_TOKEN"))
     pool = sub.add_parser("worker-pool")
     pool.add_argument("--host", required=True)
@@ -860,6 +891,7 @@ def build_parser() -> argparse.ArgumentParser:
     pool.add_argument("--node-id", default=os.environ.get("ODC_NODE_ID"))
     pool.add_argument("--count", type=int, default=4)
     pool.add_argument("--heartbeat-interval", type=float, default=1.0)
+    pool.add_argument("--cache-capacity-mb", type=int, default=64)
     pool.add_argument("--auth-token", default=os.environ.get("ODC_AUTH_TOKEN"))
     return parser
 
@@ -875,7 +907,7 @@ def main() -> int:
         return worker_pool_main(args)
     stats = run_worker(
         args.host, args.port, args.worker_id, args.heartbeat_interval,
-        args.auth_token, args.node_id,
+        args.auth_token, args.node_id, args.cache_capacity_mb * 1024 * 1024,
     )
     print("ODC_WORKER_SUMMARY", json.dumps(stats, sort_keys=True), flush=True)
     return 0
