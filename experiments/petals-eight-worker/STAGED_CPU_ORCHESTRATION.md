@@ -97,3 +97,43 @@ V3 passed client preflight, but its first child worker failed at the authenticat
 - Cleanup extracts child run IDs from READY/FAILED markers and cancels those runs.
 
 Current run: [#51919240630](https://github.com/pirateal/MatrixFlow/actions/runs/51919240630). The mailbox was created; the coordinator is currently installing its pinned Petals CPU client runtime. Its model preflight and staged worker startup still need to pass before inference can be claimed.
+
+
+## Verified first Hermes model shard on one staged runner
+
+The v4 experiment provides the first confirmed staged model-load result:
+
+- Coordinator: [run #51919240630](https://github.com/pirateal/MatrixFlow/actions/runs/51919240630)
+- Worker 0: [run #51919392657](https://github.com/pirateal/MatrixFlow/actions/runs/51919392657)
+- Runner: AMD EPYC 9V45 96-Core Processor
+- Assigned Petals range: `0:8`
+- Exact worker log: `Announced that blocks range(0, 8) are joining`
+- Exact load evidence: Hermes blocks 0, 1, 2, 3, 4, 5, 6, and 7 each logged as loaded.
+- Worker READY marker carried its child run ID and the `0:8` range.
+
+The worker was deliberately cancelled after the coordinator failed, so it did not serve a distributed inference request. This verifies one eight-layer model shard can load on one runner; it does not verify all 32 layers or token generation.
+
+The v4 coordinator failed because the public issue-comments REST read returned HTTP 403. Its authenticated cleanup read failed too. The worker itself had completed installation, model preflight, shard validation, server startup, range announcement, and all eight layer loads. The worker was stopped using the explicit cleanup workflow.
+
+## Coordinator v5: Git refs as the control plane
+
+V5 replaces issue/API mailbox reads with Git transport:
+
+- The coordinator creates an active lease branch named `mf-hermes-v5-<run>-active`.
+- It dispatches worker 0 and waits for a per-worker status ref using `git ls-remote`; it fetches the tiny JSON status file with `git fetch`.
+- The worker checks for the active lease before setup, after runtime installation, and periodically while serving.
+- A worker publishes READY or FAILED JSON on its own status branch. The JSON records controller ID, child run ID, worker index, block range, host, CPU, boot ID, and readiness time.
+- The coordinator advances only after it validates that worker's status and block range.
+- Cleanup deletes the active lease and all worker status refs. Workers stop when the lease disappears.
+
+This avoids issue comments and repeated Actions REST reads. Four workflow-dispatch POSTs are still required to launch the four workers.
+
+### Stricter readiness gate
+
+The first worker's log showed that Petals announces its block range before all the assigned weights are loaded. Therefore, the v2 worker workflow now waits for both:
+1. the explicit `Announced that blocks range` log line; and
+2. a `Loaded <model> block N` line for every block in its assigned exclusive range.
+
+For example, worker 0 is not READY until blocks 0 through 7 have each logged as loaded. This prevents the coordinator from launching worker 1 while worker 0 is still downloading/deserializing its shard.
+
+Current v5 coordinator: [run #51920099154](https://github.com/pirateal/MatrixFlow/actions/runs/51920099154). At the time of this update it had completed checkout and Python setup and was installing the pinned client runtime. No v5 worker run or Git readiness ref had yet been reported.
