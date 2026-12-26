@@ -179,7 +179,7 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
 
             if response.flags == 1:
                 # Calibration work: time only the FP4 transform, excluding network overhead.
-                if adaptive_mode or task_id != 12000 + worker_id or count != 32768:
+                if adaptive_mode or task_id != 12000 + worker_id or count != 131072:
                     raise RuntimeError("invalid adaptive calibration task")
                 values = unpack_fp4(response.payload[8:], count)
                 compute_start = time.perf_counter()
