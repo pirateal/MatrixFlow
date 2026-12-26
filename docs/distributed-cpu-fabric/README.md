@@ -292,3 +292,27 @@ Every peer logged three peer tasks sent, three peer tasks computed, and three pe
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/51961192488
 
 This is the first verified demonstration that every peer can submit FP4 work to every other peer and receive a verified computation result through the MatrixFlow TCP hub. The worker peers still do not open direct sockets to one another: the coordinator routes all requests and replies over the persistent worker connections using the temporary reverse TCP relay. The next engineering step is a dynamic task queue with heartbeats, worker-loss detection, task leases, and reassignment of unfinished work.
+
+## Silent-worker lease timeout and automatic task reassignment
+
+Run 51961463594 extends the previous worker-loss test. Worker 2 received task 0, kept its TCP connection open, and then stopped sending heartbeats or results. This simulates a stalled process rather than a clean disconnect.
+
+A coordinator watchdog applies a 5-second task lease. When the deadline expired, it fenced worker 2, removed the stale lease, requeued task 0, and allowed worker 4 to complete it on attempt 2. The coordinator independently validated the replacement result.
+
+- Workers registered: 4
+- Silent worker quarantined: worker 2
+- Lease duration: 5 seconds
+- Lease expiries: 1
+- Tasks completed: 32 of 32
+- Results independently verified: 32
+- FP4 nodes processed: 65,536
+- Reassignments: 1
+- Task 0 assignment history: worker 2, then worker 4
+- Heartbeat/work-poll frames: 96
+- Pending tasks at completion: 0
+- Queued tasks at completion: 0
+- Coordinator errors: 0
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51961463594
+
+This proves timeout-based detection of a stalled worker whose TCP connection remains open, in addition to the earlier EOF-triggered recovery. A production scheduler still needs lease renewal while long-running work is legitimately active, durable task state across coordinator restarts, and careful exactly-once commit/ack handling when a worker fails after its result has already been accepted.
