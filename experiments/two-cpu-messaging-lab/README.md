@@ -58,3 +58,12 @@ Two independent CPU jobs own alternating output-tile IDs. Each output tile accum
 Operands contain values 0–15, but are widened to int64 for exact accumulation; this is not an FP4 multiply implementation. The operation count is 343,000 multiply-accumulates (686,000 operations under the conventional two-FLOP count). Worker timings exclude runner startup and artifact transfer, so the workflow does not claim a speedup.
 
 This test proves distributed 2D output-tile execution and exact reassembly. It still replicates the full input matrices to each worker through GitHub artifacts; tile-aware operand distribution and local cache reuse are later optimization steps.
+
+
+## MatrixFlow Distributed Lattice Memory Engine (DLME)
+
+The workflow `.github/workflows/matrixflow-dlme.yml` validates a first worker-local lattice memory cache across two independent CPU runner jobs.
+
+The input job creates 96×96 source matrices with values 0–15 and serial int64 references for three operations: (A×B), ((A+I)×B), and (A×(B+I)). Each worker receives the initial input artifact once, then retains accessed 16×16 A/B tiles in a bounded LRU cache while executing its assigned output tiles for all three operations. The aggregator verifies tile checksums, ownership, exact one-time coverage, cache hit/miss/eviction statistics, and exact equality with all three serial references.
+
+This is intentionally a local-memory prototype, not unified physical RAM: each runner has its own memory and receives a copy of the input artifact. It tests persistence and reuse of tiles within a worker across multiple matrix operations. It does not yet provide remote memory access, live network transport, a global distributed object store, or a speedup claim. Source FP4-like nodes are widened to int64 for exact accumulation; the multiply is not yet native FP4 hardware arithmetic.
