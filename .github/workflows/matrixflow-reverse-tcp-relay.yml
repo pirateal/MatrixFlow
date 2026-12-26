@@ -32,7 +32,7 @@ jobs:
           with conn:
               print("MF_CLIENT_CONNECTED", addr, flush=True)
               data = b""
-              while len(data) < 4096:
+              while len(data) < 260:
                   chunk = conn.recv(4096 - len(data))
                   if not chunk:
                       break
@@ -147,7 +147,6 @@ jobs:
           with socket.create_connection((host, port), timeout=30) as s:
               s.settimeout(30)
               s.sendall(payload)
-              s.shutdown(socket.SHUT_WR)
               reply = b""
               while True:
                   part = s.recv(1024)
