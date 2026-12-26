@@ -514,3 +514,6 @@ The Windows launcher and firewall helpers are now included:
 The packaging workflow is being updated to produce a single `matrixflow-relay-windows-deployment` artifact containing the executable, launcher, firewall scripts, and README. CI run [#51935279903](https://github.com/pirateal/MatrixFlow/actions/runs/51935279903) has passed its test job; its Linux/Windows build jobs are pending at this checkpoint.
 
 **Important peer-identity caveat:** the staged GitHub runners are ephemeral, so worker peer IDs can change between workflow runs. The relay's allow-list must contain the active coordinator/worker peer IDs for the run that will use it. Do not leave `*` enabled as a permanent workaround. The integration wiring must arrange safe allow-list distribution/refresh before the workers are switched to the home relay.
+
+
+Windows deployment bundle CI run [#51935279903](https://github.com/pirateal/MatrixFlow/actions/runs/51935279903) has now passed the package tests, `go vet`, both cross-builds, and the Windows bundle assembly. Its artifacts are `matrixflow-relay-windows-deployment` (includes the executable and three Windows batch/README files), `matrixflow-relay-windows-amd64.exe`, and `matrixflow-relay-linux-amd64`. Artifact IDs: `17906104356`, `17907221145`, and `17906914075` respectively; they expire 2027-01-09.
