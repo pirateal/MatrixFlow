@@ -332,3 +332,16 @@ The earlier eight-CPU MatVec run used the Python reference implementation in eac
 Shared-queue task counts were worker-0=4, worker-1=2, worker-2=10, worker-3=11, worker-4=6, worker-5=10, worker-6=2, worker-7=11. Each worker also completed its separate first-wave task. Worker jobs reported approximately 31.3–33.0 seconds of elapsed time for their queue-drain stage, including polling and HTTP result commits; this is not a kernel-only timing measurement.
 
 This demonstrates the same native C MatVec implementation compiling and producing reference-identical results on eight separate GitHub Linux CPUs under one authenticated task queue. It does **not** yet establish a speedup. A fair next benchmark must time the native function and Python function locally on each worker over repeated identical tiles, then separately account for task transport, claim/commit latency and end-to-end throughput.
+
+
+## Same-runner native C versus Python benchmark
+
+Added experiments/network_controller/benchmark_int8_matvec.py. It warms both implementations, executes alternating sample order, uses five repeated samples, and reports the median time per 128×128 signed-INT8 MatVec. It checks native output against the exact Python reference before timing. The measurement includes Python-side payload parsing, input conversion, ctypes invocation and result packing, so it reflects the actual worker compute functions rather than only the inner C loop.
+
+The distributed INT8 workflow now compiles the native kernel and runs this benchmark on the controller and each of the eight GitHub CPU workers before draining tasks. The benchmark output is diagnostic and must not be confused with end-to-end queue throughput, which also includes HTTP claims, heartbeats, result upload and controller verification.
+
+The current native-C queue validation is run [#51912811102](https://github.com/pirateal/MatrixFlow/actions/runs/51912811102), which passed all ten jobs with 64/64 correct results. The next benchmark-enabled attempt is queued as [#51913320820](https://github.com/pirateal/MatrixFlow/actions/runs/51913320820). The workflow briefly tested a two-worker scheduling cap, but that deadlocked by design because the controller waits for all eight workers to announce READY before releasing the phase-one work. The cap has been restored to eight simultaneous workers.
+
+## Implementation reference
+
+The durable compute queue, OIDC role model, MFC1 task endpoints, lease semantics, configuration and operational caveats are described in [DURABLE_COMPUTE_TASK_API.md](DURABLE_COMPUTE_TASK_API.md).
