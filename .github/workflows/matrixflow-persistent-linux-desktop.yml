@@ -10,7 +10,7 @@ permissions:
   actions: read
 concurrency:
   group: matrixflow-persistent-linux-desktop
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   desktop:
     name: Persistent Ubuntu workstation
