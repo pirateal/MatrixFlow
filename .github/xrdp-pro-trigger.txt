@@ -1,1 +1,1 @@
-Diagnostic rerun: publish full xrdp/sesman, Xorg, FreeRDP and desktop process startup logs.
+Launch Ubuntu Yaru H.264 RDP with embedded desktop setup and full real-login diagnostics.
