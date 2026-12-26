@@ -195,3 +195,10 @@ The cross-runner TCP stress test now transfers 256 KiB per connection across eig
 ## Eight-flow 1 MiB-per-flow TCP stress test
 
 [Run #51898601363](https://github.com/pirateal/MatrixFlow/actions/runs/51898601363) passed with eight concurrent TCP sockets transferring 1 MiB per connection in each direction (8 MiB each way, 16 MiB total application payload). All eight SHA-256 checks matched at both endpoints, same-flow reordering passed at Alice and Bob, all response bytes drained, and all eight FIN packets were observed. Alice measured 0.062 MiB/s and Bob 0.076 MiB/s in this hosted-runner sample. This verifies a longer workload, not production throughput.
+
+
+## Controlled receive-side TCP delay/jitter test
+
+The worker supports test-only fixed delay and deterministic sequence-derived jitter for inbound TCP data segments. With 1 ms base delay plus 0–2 ms jitter at both endpoints, the eight-flow 256 KiB-per-flow test passed ([#51899986441](https://github.com/pirateal/MatrixFlow/actions/runs/51899986441)): 2 MiB application data each way, all eight hashes, same-flow reordering, and complete FIN drain. Alice measured 0.015 MiB/s and Bob 0.019 MiB/s in this sample.
+
+The larger 1 MiB-per-flow delay attempt [#51899337994](https://github.com/pirateal/MatrixFlow/actions/runs/51899337994) timed out and is not a pass. The current injector sleeps inside the relay receive thread, so it adds head-of-line blocking as well as packet delay. A scheduled delayed-delivery queue is needed before treating this as a realistic WAN jitter test or comparing throughput.
