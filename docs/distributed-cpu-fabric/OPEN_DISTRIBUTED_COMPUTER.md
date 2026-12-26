@@ -60,7 +60,12 @@ For fp4_transform, the coordinator independently fetches the original input, com
 
 ## Logical memory
 
-The current logical memory is a coordinator-owned, bounded content-addressed object store. Objects are immutable and addressed by SHA-256. Repeated writes deduplicate; reads verify the address again; capacity overflow is rejected rather than silently deleting data. Workers retrieve and publish objects through MatrixFlow-framed TCP messages on their existing session.
+The logical memory has two levels:
+
+- The coordinator owns a bounded content-addressed object store. Objects are immutable and addressed by SHA-256. Repeated writes deduplicate; reads verify the address again; capacity overflow is rejected rather than silently deleting data.
+- Each worker process has a bounded local LRU object cache. A cache hit avoids a relay round trip; a miss retrieves the object through the worker's existing MatrixFlow-framed TCP session, verifies its SHA-256 address and stores it locally. Old cache entries are evicted when the configured byte budget is full.
+
+The FP4 workload can share one immutable input matrix across many task leases. Each worker can fetch that input once and reuse it across later tasks. The current cache is process-local, so four worker slots on one host maintain four independent caches; host-shared cache memory is a future optimisation.
 
 This is a **logical object space**, not a shared physical address space. It does not yet offer cache coherence, writable shared pages, eviction policies, persistence across coordinator restarts, or replica placement. The object store currently resides in coordinator RAM.
 
@@ -77,13 +82,13 @@ Start a coordinator with a session token and three expected worker slots:
 
 ~~~bash
 export ODC_AUTH_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py coordinator --host 0.0.0.0 --port 8771 --operation fp4_transform --tasks 48 --fp4-nodes 65536 --required-workers 3 --auth-token "$ODC_AUTH_TOKEN"
+PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py coordinator --host 0.0.0.0 --port 8771 --operation fp4_transform --tasks 48 --fp4-nodes 65536 --share-fp4-input --required-workers 3 --auth-token "$ODC_AUTH_TOKEN"
 ~~~
 
 A single worker process is useful for testing. To contribute several independent CPU slots from one host, use the worker-pool mode:
 
 ~~~bash
-PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py worker-pool --host COORDINATOR_HOST --port 8771 --worker-id-base 20 --node-id node-2 --count 4 --auth-token "$ODC_AUTH_TOKEN"
+PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py worker-pool --host COORDINATOR_HOST --port 8771 --worker-id-base 20 --node-id node-2 --count 4 --cache-capacity-mb 64 --auth-token "$ODC_AUTH_TOKEN"
 ~~~
 
 The worker connection is outbound. The coordinator does not need an inbound connection to each worker. Each worker process advertises one logical CPU slot and the host CPU count separately.
@@ -113,6 +118,8 @@ The coordinator completed 48 native packed-FP4 tasks and verified all 48 results
 | **Total** | **12** | **48** |
 
 The coordinator-owned logical memory used 1,572,864 bytes of its 134,217,728-byte capacity; it recorded 144 object reads, 96 writes, zero misses and 48 deduplicated writes. The local node naturally received more follow-on tasks because its task requests do not cross the relay. This is a working placement baseline, not evidence that the remote network has equal latency or that every node contributes the same throughput.
+
+A follow-on workflow now uses one shared FP4 input matrix and tests per-worker LRU cache reuse. Its results are reported separately from the successful 12-slot baseline above.
 
 This proves a three-runner-job, 12-worker-slot **compute cluster** for the duration of the workflow. GitHub-hosted runners and the free relay are ephemeral; this workflow does not create a permanent server or persistent machine.
 
