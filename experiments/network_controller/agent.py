@@ -94,7 +94,7 @@ class NetworkAgent:
                 response = self.connection.getresponse()
                 raw = response.read(self.max_payload_bytes + 8192)
                 status = response.status
-                if status in (502, 503, 504) and attempt < 3:
+                if status in (502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530) and attempt < 3:
                     self.connection.close()
                     time.sleep(0.25 * (2 ** attempt))
                     continue
