@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import os
+import json
+
+os.environ["GOLOG_LOG_LEVEL"] = "debug"
 
 from multiaddr import Multiaddr, protocols
 from hivemind.p2p.p2p_daemon_bindings.datastructures import StreamInfo
@@ -188,6 +191,33 @@ P2P.add_binary_stream_handler = _matrixflow_trace_add_binary_stream_handler
 
 
 print("MFC_SERVER_P2P_STREAM_TRACE=INSTALLED", flush=True)
+
+# Surface the Go p2pd stream-handler diagnostics that Hivemind normally logs
+# only at DEBUG. In particular, go-libp2p-daemon/stream.go reports
+# "error dialing handler" when it cannot connect to the registered Unix socket.
+_original_p2pd_log = P2P._log_p2pd_message
+
+def _matrixflow_trace_p2pd_log(line):
+    try:
+        record = json.loads(line)
+        message = str(record.get("msg", ""))
+        error = str(record.get("error", ""))
+        combined = (message + " " + error).lower()
+        if any(term in combined for term in (
+            "stream", "handler", "dialing", "protocol", "reset"
+        )):
+            print(
+                "MFC_P2PD_STREAM_LOG "
+                f"caller={record.get('caller')} level={record.get('level')} "
+                f"message={message} error={error}",
+                flush=True,
+            )
+    except Exception:
+        pass
+    return _original_p2pd_log(line)
+
+P2P._log_p2pd_message = staticmethod(_matrixflow_trace_p2pd_log)
+
 
 if __name__ == "__main__":
     petals_server_runtime.main()
