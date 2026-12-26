@@ -38,44 +38,36 @@ The current trace does not prove that the protobuf request was successfully writ
 
 Do not label this as a Petals model-loading failure. Do not label it as a MatrixFlow TCP/TUN failure either.
 
-## P2P stream instrumentation — confirmed failure boundary
+## First successful Petals streaming inference
 
-The single-worker trace [#51896439044](https://github.com/pirateal/MatrixFlow/actions/runs/51896439044) established that:
+<badge>Verified PASS</badge> Run [#51898649797](https://github.com/pirateal/MatrixFlow/actions/runs/51898649797) completed successfully on both the client and worker jobs.
 
-- All 24 BLOOM-560M blocks loaded and the client discovered 24/24.
-- Ordinary remote forward passed (about 0.22 seconds).
-- The client successfully opened `TransformerConnectionHandler.rpc_inference` and wrote the first `ExpertRequest`.
-- The client then received immediate EOF; the worker's Petals inference callback was never entered.
+The fix is the percent-encoded absolute Unix multiaddress prefix:
 
-The raw-stream test [#51897465050](https://github.com/pirateal/MatrixFlow/actions/runs/51897465050) reproduced the same failure without Petals inference: the client opened `MatrixFlowStreamProbe.echo`, sent eight bytes, then received immediate EOF. The worker had registered both stream handlers and its P2P listener task was alive. The client stream's target peer ID matched the worker's exact P2P peer ID.
+`/unix/%2Ftmp/hivemind-`
 
-The local listener test in [#51897753943](https://github.com/pirateal/MatrixFlow/actions/runs/51897753943) then passed:
-- The worker opened its own `ControlClient` Unix socket.
-- It sent a synthetic `StreamInfo` for `MatrixFlowStreamProbe.echo` and an eight-byte payload.
-- The callback entered, read all eight bytes, returned the 17-byte echo, and logged `MFC_SERVER_LOCAL_LISTENER_SELFTEST=PASS`.
+It is applied on both client and server before P2P daemon/client sockets are created. A preflight assertion verifies both the encoded bytes and the Python-decoded value resolve to `/tmp/hivemind-...`.
 
-**Conclusion:** the Python callback listener and handler registration are functional. The failure is in the remote p2pd/libp2p delivery path before the worker's local `ControlClient._handler` callback. This is not a Petals model, KV-cache, tokenizer, client queue, or local Unix socket problem.
+### Evidence from the successful run
 
-### Next diagnostic
+- `MFC_P2PD_UNIX_MADDR_ABSOLUTE_PATH=PASS`
+- Worker local callback self-test passed.
+- Remote raw echo passed: eight request bytes in, 17 response bytes out.
+- Client discovered all 24 BLOOM-560M blocks on one CPU worker.
+- Normal remote forward passed in 0.591 seconds.
+- Server logged `MFC_SERVER_CONTROL_STREAM=ENTER`.
+- Server logged `MFC_SERVER_P2P_STREAM_HANDLER=ENTER` and `MFC_SERVER_RPC_INFERENCE=ENTER`.
+- Eight inference RPC responses returned, then the server inference stream exited cleanly.
+- Client logged `KV_DECODE_STEP=1..8 RPC=PASS`.
+- `TOKEN_GENERATION=PASS new_tokens=8`.
+- Generated text: `The first step is to determine the number of`.
+- Both GitHub Actions jobs completed successfully; worker supervisor shut Petals down after the client completed.
 
-Commit [`03b46d0`](https://github.com/pirateal/MatrixFlow/commit/03b46d060c5c6a40ed391c39f8a6356e9d26df97) enables p2pd Go debug logging and filters the messages relevant to stream handler registration, inbound protocol dispatch, and `error dialing handler`. The next run is [#51898091965](https://github.com/pirateal/MatrixFlow/actions/runs/51898091965).
+This confirms the earlier failure was the relative Unix socket path in the Hivemind/go-libp2p-daemon bridge, not the MatrixFlow relay or Petals KV-cache implementation.
 
-The p2pd debug trace in [run #51898091965](https://github.com/pirateal/MatrixFlow/actions/runs/51898091965) exposed the specific path mismatch:
+### Longer-session validation
 
-- Go p2pd logged `error dialing handler`.
-- The failing address was `unix tmp/hivemind-p2pclient-....sock` (relative path).
-- The Python listener's actual socket was `/tmp/hivemind-p2pclient-....sock` (absolute path).
-- The independent local Unix-socket self-test still passed, confirming the listener itself works.
-
-A literal `/unix//tmp/...` cannot be parsed by the Python multiaddr string parser (`empty protocol path`). The corrected fix uses `/unix/%2Ftmp/hivemind-`: the `fspath` codec trims literal separators first, then percent-decodes `%2F`, placing the leading slash in the binary multiaddr. Both wrappers assert that serialized bytes contain `/tmp/hivemind-matrixflow-probe.sock` and that Python resolves the same absolute path before creating any P2P sockets. The next workflow run validates socket creation, inbound raw echo, then Petals streaming inference.
-
-The key distinction in the next logs:
-- `set stream handler` confirms p2pd registered the worker's local Unix endpoint.
-- `error dialing handler` identifies a failed connection from p2pd to that local endpoint, including the precise error.
-- An incoming-stream callback marker with an error after it would move the fault into framing/dispatch.
-- No matching p2pd stream log despite the client opening a remote stream would indicate the remote protocol stream is not reaching this worker's p2pd host at all.
-
-Keep testing with one worker. Do not retry seven-worker Hermes generation until raw echo and the first inference response both work.
+The client now defaults to 32 greedy decode steps per shared `InferenceSession` (configurable with `MF_GENERATION_TOKENS`). The worker allows a maximum inference/session length of 64, so this keeps the next test comfortably inside its configured bound. The 32-token run must pass every per-step RPC and print `TOKEN_GENERATION=PASS new_tokens=32` before we treat longer-session inference as stable.
 
 ## Concurrent Hermes 3 test
 
