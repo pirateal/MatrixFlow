@@ -1,4 +1,4 @@
-name: MatrixFlow Two-Worker Petals IPFS Distributed Inference
+name: MatrixFlow Single-Worker Petals Inference Isolation
 
 on:
   workflow_dispatch:
@@ -41,8 +41,7 @@ jobs:
       max-parallel: 2
       matrix:
         worker:
-          - { name: worker-0, blocks: "0:12" }
-          - { name: worker-1, blocks: "12:24" }
+          - { name: worker-0, blocks: "0:24" }
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python 3.10
@@ -82,13 +81,13 @@ jobs:
             experiments/petals-eight-worker/run_worker_supervised.py \
             experiments/petals-eight-worker/test_worker_supervisor.py
           (cd experiments/petals-eight-worker && python -m unittest -v test_worker_supervisor.py)
-      - name: Serve twelve BLOOM-560M blocks through IPFS-bootstrapped Petals
+      - name: Serve all 24 BLOOM-560M blocks on one CPU worker
         timeout-minutes: 11
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
-          MF_CLIENT_JOB_NAME: "Generate tokens through two Petals CPU workers"
+          MF_CLIENT_JOB_NAME: "Generate tokens through one Petals CPU worker"
         run: |
           set +e
           timeout --foreground --signal=TERM --kill-after=12s 600s \
@@ -140,14 +139,14 @@ jobs:
           retention-days: 5
 
   distributed-generation:
-    name: Generate tokens through two Petals CPU workers
+    name: Generate tokens through one Petals CPU worker
     runs-on: ubuntu-latest
     timeout-minutes: 23
     # Must run alongside the servers; Petals model blocks are only available
     # while the eight worker processes are alive.
     env:
       MF_EXPECTED_BLOCKS: "24"
-      MF_EXPECTED_WORKERS: "2"
+      MF_EXPECTED_WORKERS: "1"
       MF_ROUTE_TIMEOUT: "420"
       MFC_REQUIRE_RELAY_CIRCUIT: "0"
     steps:
@@ -173,7 +172,7 @@ jobs:
           print("NUMPY_VERSION=" + numpy.__version__)
           print("TORCH_NUMPY_BRIDGE=PASS")
           PY
-      - name: Verify all four workers and run live model generation
+      - name: Verify one full-model worker and run live model generation
         timeout-minutes: 18
         run: |
           set -euo pipefail
