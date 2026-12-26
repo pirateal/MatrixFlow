@@ -1,0 +1,30 @@
+# MatrixFlow Distributed Operating Environment — Engineering Checklist
+
+## Milestones
+
+- [x] Stage 1: Rust coordinator and persistent outbound-connecting node agent.
+- [x] Stage 1: Node registration with hostname, OS, architecture, CPU count and RAM.
+- [x] Stage 1: Periodic heartbeat and reconnect loop.
+- [x] Stage 2 implementation: Shared live node registry and read-only HTTP JSON status endpoint.
+- [x] Stage 2 implementation: Mark nodes offline after 10 seconds without heartbeat; allow re-registration.
+- [ ] Stage 2 validation: GitHub Actions build, two-agent registration, heartbeat and status API smoke test.
+- [ ] Stage 3: Typed task protocol, task IDs, leases, bounded retries and result verification.
+- [ ] Stage 3: Coordinator dispatches only registered safe task types; no arbitrary shell execution.
+- [ ] Stage 4: Explicit sharded memory objects, checksums, ownership and local cache.
+- [ ] Stage 5: MatrixFlow FP4/lattice kernels integrated as registered task types.
+- [ ] Stage 6: Authenticated TLS transport, node credentials and access controls.
+- [ ] Stage 7: Benchmarks for scheduler overhead, task throughput, network transfer, cache hit rate and recovery.
+- [ ] Stage 8: Windows service/agent and user-machine onboarding.
+- [ ] Stage 9: Multi-host validation across genuinely separate computers.
+
+## Current architecture
+
+Each host runs a small agent. Agents initiate outbound connections to a coordinator. The coordinator tracks membership and exposes `GET /status` as JSON. Remote memory is planned as explicit objects and caches, not as pretend low-latency shared RAM.
+
+## Safety boundary
+
+The current prototype uses unauthenticated plaintext TCP and an unauthenticated read-only status endpoint. Keep it on localhost or a trusted isolated LAN only. Do not expose it to the public internet until TLS and node authentication are implemented.
+
+## Validation honesty
+
+Several agent processes on one runner validate the protocol but do not prove multi-host networking. Separate GitHub-hosted runners also cannot be treated as a single live cluster unless a real reachable relay/coordinator connection is established.
