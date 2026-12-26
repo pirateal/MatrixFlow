@@ -195,7 +195,7 @@ jobs:
           done
           if [ "$BOB" -ne 1 ]; then sudo journalctl -u k3s --no-pager -n 120; exit 1; fi
           sudo kubectl wait --for=condition=Ready node/bob --timeout=180s
-          sudo kubectl apply -f ../k8s-cube/deployment.yaml
+          sudo kubectl apply -f k8s-cube/deployment.yaml
           sudo kubectl rollout status deployment/matrixflow-cube --timeout=180s
           sudo kubectl get nodes -o wide
           sudo kubectl get pods -o wide
