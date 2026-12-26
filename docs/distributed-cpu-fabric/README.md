@@ -270,3 +270,25 @@ The test deliberately disconnected worker 2 while it held task 0, before the wor
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/51961188046
 
 This proves basic lease-loss detection and automatic reassignment for an uncompleted task. It does not yet cover worker failure after a result is committed but before its acknowledgement reaches the worker, durable scheduler state across coordinator restarts, or duplicate-result suppression across retries. Those are the next recovery cases to test.
+
+
+## Framed all-to-all peer FP4 compute
+
+Run 51961192488 is the first successful integration of peer-originated FP4 work with the reusable MatrixFlow framed TCP transport. Each of four logical peers submitted one task to each of the other three peers. The hub routed PEER_DATA frames to the destination peer and routed PEER_ACK result frames back to the original sender. Each source independently checked task identity, result size, SHA-256 digest, and the expected FP4 transform.
+
+Coordinator summary:
+- Logical peers connected: 4 of 4
+- Peer tasks routed: 12 of 12 (every ordered source/destination pair)
+- Peer FP4 nodes computed: 12,288 (1,024 per directed task)
+- Peer result acknowledgements routed: 12 of 12
+- Coordinator-to-worker tasks: 32, covering 262,144 FP4 nodes
+- Worker heartbeats: 32
+- Workers completed: 4 of 4
+- Coordinator errors: 0
+- Final marker: MF_FRAMED_TCP_PEER_COMPUTE_PASS
+
+Every peer logged three peer tasks sent, three peer tasks computed, and three peer results validated. The topology in this run used worker 1 as a local worker process on the coordinator runner plus workers 2, 3, and 4 on separate GitHub-hosted runners. This fits the hosted-runner concurrency limit while still testing four peer identities and the complete directed all-to-all compute route.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51961192488
+
+This is the first verified demonstration that every peer can submit FP4 work to every other peer and receive a verified computation result through the MatrixFlow TCP hub. The worker peers still do not open direct sockets to one another: the coordinator routes all requests and replies over the persistent worker connections using the temporary reverse TCP relay. The next engineering step is a dynamic task queue with heartbeats, worker-loss detection, task leases, and reassignment of unfinished work.
