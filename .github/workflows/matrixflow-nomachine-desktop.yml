@@ -41,11 +41,13 @@ jobs:
         env:
           DESKTOP_PASSWORD: ${{ secrets.DESKTOP_PASSWORD }}
         run: |
-          printf 'runner:%s\n' "$DESKTOP_PASSWORD" | sudo chpasswd
-          sudo usermod -s /bin/bash runner
-          mkdir -p "$HOME/.config"
-          printf '%s\n' 'exec startxfce4' > "$HOME/.xsession"
-          chmod 600 "$HOME/.xsession"
+          sudo useradd --create-home --shell /bin/bash alex
+          printf 'alex:%s\n' "$DESKTOP_PASSWORD" | sudo chpasswd
+          sudo usermod -aG sudo alex
+          sudo install -d -o alex -g alex /home/alex/.config
+          printf '%s\n' 'exec startxfce4' | sudo tee /home/alex/.xsession >/dev/null
+          sudo chown alex:alex /home/alex/.xsession
+          sudo chmod 600 /home/alex/.xsession
 
       - name: Join private Tailscale network
         env:
@@ -61,7 +63,7 @@ jobs:
           echo "NoMachine host: $TAILSCALE_IP"
           echo "Protocol: NX"
           echo "Port: 4000"
-          echo "Username: runner"
+          echo "Username: alex"
           echo "Password: the DESKTOP_PASSWORD Actions secret"
           echo "This runner shuts down automatically after 45 minutes."
           echo "Do not share the Tailscale IP or desktop password outside your tailnet."
