@@ -1,0 +1,134 @@
+name: MatrixFlow Framed Task Scheduler and Worker Recovery
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-two-runner-fabric-v2
+    paths:
+      - .github/workflows/matrixflow-framed-task-scheduler-recovery.yml
+      - experiments/distributed_tcp_fabric/mf_task_scheduler_recovery.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  coordinator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+        with:
+          ref: matrixflow-two-runner-fabric-v2
+
+      - name: Start shared framed task scheduler
+        shell: bash
+        run: |
+          python3 -u experiments/distributed_tcp_fabric/mf_task_scheduler_recovery.py coordinator > /tmp/mf-scheduler.log 2>&1 &
+          echo $! > /tmp/mf-scheduler.pid
+          for i in $(seq 1 20); do
+            grep -q MF_SCHEDULER_COORDINATOR_READY /tmp/mf-scheduler.log && break
+            if ! kill -0 "$(cat /tmp/mf-scheduler.pid)" 2>/dev/null; then cat /tmp/mf-scheduler.log; exit 1; fi
+            sleep 1
+          done
+          cat /tmp/mf-scheduler.log
+          grep -q MF_SCHEDULER_COORDINATOR_READY /tmp/mf-scheduler.log
+
+      - name: Expose scheduler through temporary reverse TCP relay
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-client
+          (ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -R0:127.0.0.1:8765 tcp@free.pinggy.io) > /tmp/mf-scheduler-pinggy.log 2>&1 &
+          echo $! > /tmp/mf-scheduler-pinggy.pid
+          for i in $(seq 1 90); do
+            grep -Eqi 'tcp://' /tmp/mf-scheduler-pinggy.log && break
+            if ! kill -0 "$(cat /tmp/mf-scheduler-pinggy.pid)" 2>/dev/null; then cat /tmp/mf-scheduler-pinggy.log; exit 1; fi
+            sleep 2
+          done
+          cat /tmp/mf-scheduler-pinggy.log
+          python3 - <<'PY'
+          import pathlib,re,sys
+          s=pathlib.Path("/tmp/mf-scheduler-pinggy.log").read_text(errors="replace")
+          m=re.search(r'tcp://([A-Za-z0-9.-]+):(\d{2,5})',s,re.I)
+          if not m: sys.exit("No public TCP endpoint discovered")
+          pathlib.Path("endpoint.txt").write_text(m.group(1)+"\n"+m.group(2)+"\n")
+          print("MF_SCHEDULER_ENDPOINT",m.group(1),m.group(2))
+          PY
+
+      - name: Publish temporary endpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-scheduler-endpoint
+          path: endpoint.txt
+          retention-days: 1
+
+      - name: Verify task completion and automatic reassignment
+        if: always()
+        shell: bash
+        run: |
+          for i in $(seq 1 300); do
+            grep -q MF_SCHEDULER_AUTOMATIC_REASSIGNMENT_PASS /tmp/mf-scheduler.log && break
+            if ! kill -0 "$(cat /tmp/mf-scheduler.pid)" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          cat /tmp/mf-scheduler.log
+          kill "$(cat /tmp/mf-scheduler.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/mf-scheduler-pinggy.pid)" 2>/dev/null || true
+          grep -q MF_SCHEDULER_AUTOMATIC_REASSIGNMENT_PASS /tmp/mf-scheduler.log
+
+  workers:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        worker_id: [1,2,3,4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout MatrixFlow task scheduler
+        uses: actions/checkout@v4
+        with:
+          ref: matrixflow-two-runner-fabric-v2
+
+      - name: Download temporary scheduler endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir -p /tmp/e
+          for i in $(seq 1 150); do
+            META=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" || true)
+            URL=$(printf '%s' "$META" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-scheduler-endpoint" and not a.get("expired")), ""))' 2>/dev/null || true)
+            if [ -n "$URL" ]; then
+              rm -f /tmp/e.zip
+              if curl -fsSL --retry 2 --retry-all-errors --retry-delay 1 -H "Authorization: Bearer $GH_TOKEN" "$URL" -o /tmp/e.zip; then
+                if unzip -tq /tmp/e.zip >/dev/null 2>&1; then
+                  unzip -oq /tmp/e.zip -d /tmp/e
+                  if [ -s /tmp/e/endpoint.txt ]; then
+                    echo "MF_SCHEDULER_ENDPOINT_ARTIFACT_READY attempt=$i"
+                    break
+                  fi
+                fi
+              fi
+            fi
+            sleep 2
+          done
+          test -s /tmp/e/endpoint.txt
+          sed -n '1p' /tmp/e/endpoint.txt > /tmp/host
+          sed -n '2p' /tmp/e/endpoint.txt > /tmp/port
+          test -s /tmp/host && test -s /tmp/port
+          echo "MF_SCHEDULER_ENDPOINT_DOWNLOADED"
+
+      - name: Request shared tasks and process FP4 work
+        env:
+          WORKER_ID: ${{ matrix.worker_id }}
+        shell: bash
+        run: |
+          python3 experiments/distributed_tcp_fabric/mf_task_scheduler_recovery.py worker \
+            --id "$WORKER_ID" \
+            --host "$(cat /tmp/host)" \
+            --port "$(cat /tmp/port)"
