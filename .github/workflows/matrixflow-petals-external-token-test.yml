@@ -2,6 +2,10 @@ name: MatrixFlow Petals External Token Test
 
 on:
   workflow_dispatch:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - '.github/workflows/matrixflow-petals-external-token-test.yml'
 
 permissions:
   contents: read
