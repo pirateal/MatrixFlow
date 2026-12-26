@@ -34,16 +34,20 @@ jobs:
           echo "89830c9bafc04efe953f7908e26ddc66  /tmp/nomachine.deb" | md5sum -c -
           sudo apt-get install -y /tmp/nomachine.deb
 
-      - name: Configure key-authenticated desktop and Pinggy TCP relay
+      - name: Configure password-authenticated desktop and Pinggy TCP relay
         shell: bash
+        env:
+          NOMACHINE_PASSWORD: ${{ secrets.NOMACHINE_PASSWORD }}
         run: |
           set -euo pipefail
 
           sudo useradd --create-home --shell /bin/bash alex
-          # Keep the Linux account active for NoMachine's account checks, but
-          # assign an unshared random password. NX password login remains
-          # disabled below; only the installed private key is accepted.
-          printf 'alex:%s\n' "$(openssl rand -base64 48)" | sudo chpasswd
+          # Configure the temporary account password from a repository secret.
+          if [ -z "${NOMACHINE_PASSWORD:-}" ]; then
+            echo "::error::Missing repository secret NOMACHINE_PASSWORD."
+            exit 1
+          fi
+          printf 'alex:%s\n' "$NOMACHINE_PASSWORD" | sudo chpasswd
 
           # Install the user's NoMachine NX public key for this temporary account.
           sudo install -d -o alex -g alex -m 700 /home/alex/.nx/config
@@ -53,13 +57,13 @@ jobs:
           sudo chown alex:alex /home/alex/.nx/config/authorized.crt
           sudo chmod 600 /home/alex/.nx/config/authorized.crt
 
-          # Require NX public-key authentication; no reusable Linux password.
+          # Use NX password authentication for the temporary desktop login.
           NXCFG=/usr/NX/etc/server.cfg
           if sudo grep -q '^Section "Server"' "$NXCFG"; then
             sudo sed -i '/^[[:space:]]*AcceptedAuthenticationMethods[[:space:]]/d' "$NXCFG"
-            sudo sed -i '/^Section "Server"/a AcceptedAuthenticationMethods NX-private-key' "$NXCFG"
+            sudo sed -i '/^Section "Server"/a AcceptedAuthenticationMethods NX-password' "$NXCFG"
           else
-            printf '\nSection "Server"\nAcceptedAuthenticationMethods NX-private-key\nEndSection\n' | sudo tee -a "$NXCFG" >/dev/null
+            printf '\nSection "Server"\nAcceptedAuthenticationMethods NX-password\nEndSection\n' | sudo tee -a "$NXCFG" >/dev/null
           fi
 
           Xvfb :0 -screen 0 1440x900x24 -ac -nolisten tcp >/tmp/xvfb.log 2>&1 &
