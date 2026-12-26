@@ -291,6 +291,10 @@ $("chatBackend").addEventListener("change",()=>{
  $("enableTools").disabled=false;
  if(ext) $("modelSelectLabel").textContent="EXTERNAL MODEL";
  else $("modelSelectLabel").textContent="LOCAL MODEL";
+ if(chatHistory.length){
+  chatHistory=[];
+  addBubble("assistant","Chat backend changed. Conversation context was cleared so earlier messages are not silently sent to a different provider.");
+ }
 });
 $("toolTest").addEventListener("click",()=>{
  $("enableTools").checked=true;
