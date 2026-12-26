@@ -19,6 +19,18 @@ jobs:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
 
+      - name: Install external networking diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends jq dnsutils netcat-openbsd
+          echo "Networking tools:"
+          curl --version | head -n 1
+          jq --version
+          dig -v | head -n 1
+          nc -h 2>&1 | head -n 1 || true
+
       - name: Generate private session access token
         shell: bash
         run: |
