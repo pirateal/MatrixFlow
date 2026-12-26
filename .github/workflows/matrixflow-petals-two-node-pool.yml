@@ -1,0 +1,127 @@
+name: MatrixFlow Petals Two-Node Pool
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-petals-two-node-pool.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-petals-two-node-pool
+  cancel-in-progress: true
+
+env:
+  MODEL_NAME: bigscience/bloom-560m
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+
+jobs:
+  petals-node:
+    name: "Petals node ${{ matrix.node }} blocks ${{ matrix.blocks }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node: node-a
+            blocks: "0:12"
+          - node: node-b
+            blocks: "12:24"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Reclaim runner disk space
+        run: |
+          set -euxo pipefail
+          sudo apt-get clean
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /usr/local/share/powershell
+          docker system prune -af || true
+          df -h /
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install pinned Petals CPU runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \\
+            "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import petals, hivemind, torch
+          torch.set_num_threads(1)
+          print("PETALS_VERSION=" + petals.__version__)
+          print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "installed"))
+          print("TORCH_VERSION=" + torch.__version__)
+          PY
+
+      - name: Launch Petals worker and join shared DHT
+        timeout-minutes: 17
+        env:
+          NODE_NAME: ${{ matrix.node }}
+          BLOCK_RANGE: ${{ matrix.blocks }}
+        run: |
+          set +e
+          echo "NODE_NAME=$NODE_NAME"
+          echo "MODEL_NAME=$MODEL_NAME"
+          echo "BLOCK_RANGE=$BLOCK_RANGE"
+          timeout --foreground --signal=TERM --kill-after=10s 960s \\
+            python -u -m petals.cli.run_server "$MODEL_NAME" \\
+              --initial_peers "$BOOTSTRAP_PEER" \\
+              --public_name "MatrixFlow-BLOOM560M-$NODE_NAME" \\
+              --daemon_startup_timeout 300 \\
+              --throughput 0.1 \\
+              --device cpu \\
+              --torch_dtype float32 \\
+              --block_indices "$BLOCK_RANGE" \\
+              --num_handlers 1 \\
+              --sender_threads 1 \\
+              --max_batch_size 1 \\
+              --inference_max_length 64 \\
+              --max_disk_space 4GB \\
+              --update_period 15 \\
+              --expiration 180 \\
+              --balance_quality 0 2>&1 | tee "petals-$NODE_NAME.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          echo "PETALS_SERVER_EXIT=$status"
+          grep -Ei "Loaded .* block|Announced that blocks range|Running a server|accessible via relays|DHT|peer|relay|error|exception" "petals-$NODE_NAME.log" || true
+          if grep -Eqi "Loaded .* block" "petals-$NODE_NAME.log"; then
+            echo "PETALS_MODEL_BLOCK_LOAD=PASS"
+          else
+            echo "PETALS_MODEL_BLOCK_LOAD=NOT_CONFIRMED"
+          fi
+          if grep -Eqi "Announced that blocks range|Running a server|accessible via relays" "petals-$NODE_NAME.log"; then
+            echo "PETALS_DHT_ANNOUNCEMENT=SEEN"
+          else
+            echo "PETALS_DHT_ANNOUNCEMENT=NOT_CONFIRMED"
+          fi
+          if [ "$status" -ne 124 ] && [ "$status" -ne 137 ] && [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+
+      - name: Upload node log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-petals-${{ matrix.node }}-log
+          path: petals-${{ matrix.node }}.log
+          if-no-files-found: ignore
+          retention-days: 7
