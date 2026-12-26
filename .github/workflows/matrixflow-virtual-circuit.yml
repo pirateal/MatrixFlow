@@ -44,8 +44,3 @@ jobs:
           python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_tcp_protocol.py' -v
           python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('VIC_NATIVE_FP4_BACKEND', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
 
-  odc-four-runner:
-    uses: ./.github/workflows/open-distributed-computer.yml
-    permissions:
-      actions: read
-      contents: read
