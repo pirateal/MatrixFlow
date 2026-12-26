@@ -3,3 +3,5 @@ start MatrixFlow key-authenticated NoMachine session; refresh 2026-12-26T13:47:1
 Authentication fix: 5d4a13b7ebc2088367f614ce8ba0acd2fc9e6a77
 
 Restart NoMachine with unlocked account and applied NX key-only policy
+
+Restart with password authentication
