@@ -108,3 +108,5 @@ class AdaptiveCreditController:
         }
 
 # Adaptive-credit workflow verification is exercised by the branch push.
+
+# Live full-duplex validation uses the coordinator's measured RTT and worker slab load.
