@@ -73,6 +73,12 @@ jobs:
           echo "CPU_THREADS=$(nproc)"
           free -h
           df -h .
+      - name: Validate client-aware worker supervisor
+        run: |
+          python -m py_compile \
+            experiments/petals-eight-worker/run_worker_supervised.py \
+            experiments/petals-eight-worker/test_worker_supervisor.py
+          (cd experiments/petals-eight-worker && python -m unittest -v test_worker_supervisor.py)
       - name: Serve three BLOOM-560M blocks through IPFS-bootstrapped Petals
         timeout-minutes: 11
         env:
