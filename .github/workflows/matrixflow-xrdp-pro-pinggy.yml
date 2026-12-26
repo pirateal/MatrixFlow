@@ -30,7 +30,9 @@ jobs:
             xrdp xorgxrdp xvfb xauth x11-xserver-utils \
             pipewire pipewire-audio pipewire-pulse wireplumber \
             pipewire-module-xrdp pulseaudio-utils alsa-utils pavucontrol \
-            fonts-liberation fonts-noto-core fonts-noto-color-emoji \
+            fonts-liberation fonts-noto-core fonts-noto-color-emoji fonts-ubuntu \
+            yaru-theme-gtk yaru-theme-icon yaru-theme-sound ubuntu-wallpapers-noble \
+            plank xfce4-whiskermenu-plugin \
             openssh-client sshpass curl jq openssl netcat-openbsd
 
           # Install Google's official 64-bit Debian package rather than the
@@ -116,6 +118,11 @@ jobs:
         run: |
           set -euo pipefail
 
+          curl -fL --retry 3 \
+            https://raw.githubusercontent.com/pirateal/MatrixFlow/main/.github/scripts/matrixflow-ubuntu-look.sh \
+            -o /usr/local/bin/matrixflow-ubuntu-look
+          sudo chmod 755 /usr/local/bin/matrixflow-ubuntu-look
+
           sudo useradd --create-home --shell /bin/bash alex
           TEMP_PASSWORD="$(openssl rand -hex 4)"
           echo "::add-mask::$TEMP_PASSWORD"
@@ -180,6 +187,10 @@ jobs:
           xfconf-query -c xfce4-session -p /general/SaveOnExit --create -t bool -s false
           xfconf-query -c xfwm4 -p /general/use_compositing --create -t bool -s false
           touch /tmp/matrixflow-xfconf-ok
+
+          # Apply Yaru theme, Ubuntu wallpaper, top panel and Plank dock while
+          # this user's D-Bus session and xfconfd are both live.
+          /usr/local/bin/matrixflow-ubuntu-look
 
           # Start the PipeWire stack in this RDP login. XDG_RUNTIME_DIR is
           # deliberately per-user, not inherited from the GitHub runner.
@@ -333,7 +344,9 @@ jobs:
             echo "- Browser: $CHROME_VERSION"
             echo "- Audio engine: PipeWire ($PIPEWIRE_VERSION)"
             echo "- xrdp PipeWire bridge: installed"
-            echo "- XFCE + PipeWire smoke test: passed"
+            echo "- XFCE + D-Bus + xfconfd + PipeWire smoke test: passed"
+            echo "- Appearance: Ubuntu Yaru theme, Ubuntu font and Ubuntu 24.04 wallpaper"
+            echo "- Interface: full-width top panel and left-side Plank dock"
             echo "- Chrome page-render smoke test: passed"
           } >> "$GITHUB_STEP_SUMMARY"
 
