@@ -1,7 +1,7 @@
 name: MatrixFlow AI Workstation — Ollama Chat
 on:
   push:
-    branches: [matrixflow-ai-workstation-demo]
+    branches: [matrixflow-voice-workstation-v1]
     paths:
       - '.github/workflows/matrixflow-ai-workstation-session.yml'
       - 'experiments/ai-workstation/**'
@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: matrixflow-ai-workstation-demo
+  group: matrixflow-voice-workstation-v1
   cancel-in-progress: true
 jobs:
   workstation:
@@ -69,10 +69,11 @@ jobs:
           else
             echo "No NVIDIA GPU utility/device exposed to this standard hosted runner; CPU inference path expected."
           fi
-      - name: Start workstation API and smoke-test model
+      - name: Start workstation API and verify both models return visible text
         shell: bash
         run: |
           set -euo pipefail
+          python3 -m py_compile experiments/ai-workstation/server.py
           python3 experiments/ai-workstation/server.py >/tmp/mf-ai-workstation.log 2>&1 &
           echo $! >/tmp/mf-ai-workstation.pid
           READY=0
@@ -90,27 +91,62 @@ jobs:
           curl -fsS -X POST -H 'Content-Type: application/json' --data '{"command":"help"}' http://127.0.0.1:8000/api/command >/tmp/mf-ai-command.json
           curl -fsS -X POST -H 'Content-Type: application/json' --data '{"task":"matrix"}' http://127.0.0.1:8000/api/task >/tmp/mf-ai-matrix.json
           curl -fsS -X POST -H 'Content-Type: application/json' --data '{"expression":"(32*32*32)/1.25"}' http://127.0.0.1:8000/api/calc >/tmp/mf-ai-calc.json
-          curl -fsS -X POST -H 'Content-Type: application/json' --data '{"model":"qwen3:8b-q4_K_M","messages":[{"role":"user","content":"Reply with exactly the word READY."}]}' http://127.0.0.1:8000/api/chat >/tmp/mf-ai-chat.ndjson
           python3 - <<'PY'
-          import json
-          s=json.load(open("/tmp/mf-ai-status.json"))
-          f=json.load(open("/tmp/mf-ai-files.json"))
-          m=json.load(open("/tmp/mf-ai-matrix.json"))
-          c=json.load(open("/tmp/mf-ai-calc.json"))
-          lines=[json.loads(x) for x in open("/tmp/mf-ai-chat.ndjson") if x.strip()]
-          final=next((x for x in reversed(lines) if x.get("done")), {})
-          print("CPU:", s["cpu"]["model"])
-          print("Logical CPUs:", s["cpu"]["logical_cores"])
-          print("RAM bytes:", s["memory"]["total_bytes"])
-          print("Workspace files:", len(f["files"]))
-          print("Matrix checksum:", m["result"]["checksum"])
-          print("Arithmetic pad:", c["result"])
-          print("Ollama model:", "Qwen2.5 1.5B")
-          print("LLM smoke output:", "".join(x.get("message",{}).get("content","") for x in lines))
-          print("Prompt tokens:", final.get("prompt_eval_count"), "Generated tokens:", final.get("eval_count"))
-          assert m["ok"] and c["ok"] and len(f["files"]) >= 2
-          assert final.get("done") is True and final.get("eval_count", 0) > 0
+          import json, time, urllib.request
+
+          def chat(model, prompt, output_path):
+              body=json.dumps({
+                  "model":model,
+                  "messages":[{"role":"user","content":prompt}]
+              }).encode()
+              request=urllib.request.Request(
+                  "http://127.0.0.1:8000/api/chat",
+                  data=body,
+                  headers={"Content-Type":"application/json"},
+                  method="POST")
+              chunks=[]
+              with urllib.request.urlopen(request, timeout=360) as response:
+                  for raw in response:
+                      line=raw.decode("utf-8","replace").strip()
+                      if line:
+                          chunks.append(json.loads(line))
+              with open(output_path,"w",encoding="utf-8") as f:
+                  for item in chunks:
+                      f.write(json.dumps(item)+"\n")
+              final=next((x for x in reversed(chunks) if x.get("done")), {})
+              answer="".join(x.get("message",{}).get("content","") for x in chunks)
+              print(model, "answer:", answer[:300])
+              print(model, "prompt tokens:", final.get("prompt_eval_count"),
+                    "generated tokens:", final.get("eval_count"))
+              assert final.get("done") is True, (model, chunks[-3:])
+              assert final.get("eval_count",0)>0, (model, final)
+              assert answer.strip(), (model, "Model used tokens but emitted no visible answer content", chunks[-3:])
+              print("PASS:", model, "returned visible answer text")
+
+          # Small, responsive baseline first.
+          chat("qwen2.5:1.5b", "Reply with one short sentence saying hello.", "/tmp/mf-ai-chat-small.ndjson")
+          # The server passes top-level think=false for Qwen3 to avoid consuming the
+          # output budget in its separate thinking field.
+          time.sleep(2.3)
+          chat("qwen3:8b-q4_K_M", "Reply with one short sentence saying hello.", "/tmp/mf-ai-chat-qwen3.ndjson")
+
+          status=json.load(open("/tmp/mf-ai-status.json"))
+          files=json.load(open("/tmp/mf-ai-files.json"))
+          matrix=json.load(open("/tmp/mf-ai-matrix.json"))
+          calc=json.load(open("/tmp/mf-ai-calc.json"))
+          print("CPU:",status["cpu"]["model"])
+          print("Logical CPUs:",status["cpu"]["logical_cores"])
+          print("RAM bytes:",status["memory"]["total_bytes"])
+          print("Workspace files:",len(files["files"]))
+          print("Matrix checksum:",matrix["result"]["checksum"])
+          print("Arithmetic pad:",calc["result"])
+          assert matrix["ok"] and calc["ok"] and len(files["files"])>=2
           PY
+          # Validate browser JavaScript syntax before the public session starts.
+          JS_FILE="$(mktemp --suffix=.js)"
+          trap 'rm -f "$JS_FILE"' EXIT
+          sed -n '/<script>/,/<\/script>/p' experiments/ai-workstation/index.html | sed '1d;$d' > "$JS_FILE"
+          node --check "$JS_FILE"
       - name: Open temporary public tunnel
         shell: bash
         run: |
