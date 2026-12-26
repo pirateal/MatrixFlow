@@ -4,13 +4,15 @@ import argparse
 import hashlib
 import json
 import socket
+import tempfile
 import threading
 import time
 import unittest
 
 from mf_tcp_protocol import HELLO, TASK, TASK_REQUEST, Frame, recv_frame, send_frame
 from odc_memory import (
-    ContentAddressedMemory, MemoryCapacityError, MemoryIntegrityError, WorkerObjectCache,
+    ContentAddressedMemory, MemoryCapacityError, MemoryIntegrityError,
+    PersistentContentAddressedStore, WorkerObjectCache,
 )
 from odc_runtime import (
     ODCServer, hash_batch, json_bytes, make_demo_tasks, make_fp4_tasks,
@@ -192,6 +194,24 @@ class TestOpenDistributedComputer(unittest.TestCase):
                 self.assertEqual(memory.digest(output), record.result)
         finally:
             server.stop()
+
+    def test_persistent_object_store_recovers_after_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = PersistentContentAddressedStore(directory, capacity_bytes=16)
+            digest = first.put(b"persistent-matrix")
+            self.assertEqual(first.put(b"persistent-matrix"), digest)
+            self.assertEqual(first.stats().object_count, 1)
+            self.assertEqual(first.stats().deduplicated_puts, 1)
+            with self.assertRaises(MemoryCapacityError):
+                first.put(b"x" * 32)
+
+            restarted = PersistentContentAddressedStore(directory, capacity_bytes=16)
+            self.assertEqual(restarted.get(digest), b"persistent-matrix")
+            self.assertTrue(restarted.contains(digest))
+            self.assertEqual(restarted.stats().object_count, 1)
+            self.assertTrue(restarted.delete(digest))
+            with self.assertRaises(KeyError):
+                restarted.get(digest)
 
     def test_worker_object_cache_is_bounded_lru_and_integrity_checked(self):
         cache = WorkerObjectCache(capacity_bytes=6)
