@@ -14,8 +14,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-petals-hermes3-${{ github.run_id }}
-  cancel-in-progress: false
+  # Serialize all Petals model runs on this branch. A run-id-specific group
+  # would give every seven-worker experiment its own slot and load the same
+  # large model concurrently on many hosted runners.
+  group: matrixflow-petals-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   MODEL_NAME: NousResearch/Hermes-3-Llama-3.2-3B
