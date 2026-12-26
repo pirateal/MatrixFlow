@@ -90,16 +90,17 @@ jobs:
           {
             echo "## MatrixFlow NoMachine desktop"
             echo
-            echo "**Connection host:** `$HOST`"
+            printf '**Connection host:** %s\n' "$HOST"
             echo
-            echo "**Connection port:** `$PORT`"
+            printf '**Connection port:** %s\n' "$PORT"
             echo
-            echo "**Login:** `alex`"
+            printf '**Login:** %s\n' "alex"
             echo
             echo "Use the one-off password you entered when starting this workflow. Do not reuse a personal password."
             echo
             echo "This is a temporary shared public TCP relay. Stop the workflow when finished; do not use it for sensitive data."
           } >> "$GITHUB_STEP_SUMMARY"
+          echo "NoMachine TCP endpoint: $ENDPOINT"
           echo "NoMachine is ready through the temporary Bore relay."
           sleep 2400
 
