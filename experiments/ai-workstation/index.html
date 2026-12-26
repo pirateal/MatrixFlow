@@ -237,7 +237,7 @@ async function checkLLM(){
 
 function addBubble(role,text){
  const b=document.createElement("div");b.className="bubble "+role;
- const label=document.createElement("div");label.className="bubble-label"; const selected=$("modelSelect")?.selectedOptions?.[0]?.textContent||"OLLAMA MODEL";label.textContent=role==="user"?"YOU":selected;
+ const label=document.createElement("div");label.className="bubble-label"; const selected=$("chatBackend")?.value==="external"?($("providerModel")?.value||"EXTERNAL API"):($("modelSelect")?.selectedOptions?.[0]?.textContent||"OLLAMA MODEL");label.textContent=role==="user"?"YOU":selected;
  const body=document.createElement("div");body.textContent=text;
  b.append(label,body);$("chatLog").append(b);$("chatLog").scrollTop=$("chatLog").scrollHeight;return body;
 }
@@ -258,7 +258,7 @@ async function sendChat(text){
    if(!line.trim())return;
    const item=JSON.parse(line);
    if(item.error)throw new Error(item.error);
-   if(item.tool_results){const summary=item.tool_results.map(x=>x.tool+" → "+JSON.stringify(x.result)).join("\\n");assembled+="\\n[MatrixFlow tool results]\\n"+summary+"\\n";assistant.textContent=assembled;return}
+   if(item.tool_results){const summary=item.tool_results.map(x=>x.tool+" → "+JSON.stringify(x.result)).join("\n");assembled+="\n[MatrixFlow tool results]\n"+summary+"\n";assistant.textContent=assembled;return}
    if(item.message&&item.message.content){
     if(firstToken===null)firstToken=performance.now();
     assembled+=item.message.content;assistant.textContent=assembled;$("chatLog").scrollTop=$("chatLog").scrollHeight;
@@ -381,8 +381,8 @@ $("providerProtocol").addEventListener("change",()=>{if($("providerProtocol").va
 $("saveProvider").addEventListener("click",saveProvider);
 $("testProvider").addEventListener("click",testProvider);
 $("clearProvider").addEventListener("click",clearProvider);
-$("chatBackend").addEventListener("change",()=>{const external=$("chatBackend").value==="external";$("modelSelect").style.display=external?"none":"";$("modelSelectLabel").style.display=external?"none":"";$("enableTools").disabled=external;if(external)$("enableTools").checked=false});
-$("toolTest").addEventListener("click",()=>{if($("chatBackend").value!=="local"){$("chatBackend").value="local";$("chatBackend").dispatchEvent(new Event("change"))}$("enableTools").checked=true;sendChat("Use both available MatrixFlow tools now: call get_runner_status and run_matrixflow_matrix_probe. Then report the CPU, available memory, matrix dimensions, checksum and duration.")});
+$("chatBackend").addEventListener("change",()=>{const external=$("chatBackend").value==="external";$("modelSelect").style.display=external?"none":"";$("modelSelectLabel").style.display=external?"none":"";$("enableTools").disabled=false;$("modelSelectLabel").textContent=external?"EXTERNAL MODEL":"LOCAL MODEL"});
+$("toolTest").addEventListener("click",()=>{$("enableTools").checked=true;sendChat("Use both available MatrixFlow tools now: call get_runner_status and run_matrixflow_matrix_probe. Then report the CPU, available memory, matrix dimensions, checksum and duration. Use only the returned results.")});
 $("openModelHub").addEventListener("click",()=>document.querySelector('[data-view="models"]').click());
 
 </script>
