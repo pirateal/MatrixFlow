@@ -278,3 +278,29 @@ The workload was reduced to 256 KiB per connection (2 MiB each direction across 
 - Alice, Bob, gateway and cleanup all passed.
 
 **Interpretation caveat:** the current injector sleeps synchronously inside the relay receive thread. It therefore creates head-of-line blocking in addition to adding per-segment delay. The throughput reduction is not a clean model of independent WAN latency/jitter. The test proves that this particular bounded receive-side delay pattern still allows 256 KiB × 8 TCP streams to complete; it does not yet prove general network jitter tolerance. A follow-up should move delayed packet release to a scheduled queue so the HTTPS poller can continue receiving while individual packets wait for their due time. Preserve the failed 1 MiB run as a known boundary.
+
+
+## 17. Non-blocking deterministic delay scheduler — PASS
+
+The first delay injector used time.sleep() in the relay receive thread. That correctly applied delay but blocked the receiver from polling/decoding further batches; the 1 MiB attempt timed out and the 256 KiB run slowed substantially. The implementation has now been changed to a bounded scheduled-delivery queue:
+
+- The relay receive thread computes each packet's deterministic due time and enqueues it in a heap ordered by due time and insertion sequence.
+- A separate TUN delivery thread releases packets when due; the HTTPS poller can continue receiving while packets wait.
+- The queue is bounded at 4,096 packets.
+- Explicit same-flow reorder pairs receive the same base delay and retain their deliberate second-then-first insertion order.
+- Shutdown first stops and joins the relay receiver, then signals the delay scheduler to drain all queued packets before closing the TUN/agents.
+- The worker reports scheduled count, delivered count and cumulative configured delay.
+
+[Cross-runner TCP run #51900544871](https://github.com/pirateal/MatrixFlow/actions/runs/51900544871) passed with 1 ms base delay plus 0–2 ms deterministic jitter at both endpoints:
+- Eight concurrent TCP connections, 256 KiB per flow each direction.
+- 2 MiB application data each way; all eight hashes matched.
+- Same-flow out-of-order delivery passed at both endpoints.
+- Alice: 39.597 seconds, 0.051 MiB/s; 1,697 delayed packets, all 1,697 delivered, 4,451 ms cumulative delay.
+- Bob: 35.514 seconds, 0.056 MiB/s; 1,708 delayed packets, all 1,708 delivered, 3,097 ms cumulative delay.
+- Bob drained 2,108,384 TCP payload bytes and all eight FIN packets.
+- Alice, Bob, gateway and cleanup passed.
+- The self-test workflow compiled the updated controller/agent/test modules and passed.
+
+This is a much cleaner result than the previous synchronous-delay run (#51899986441), which measured only 0.015/0.019 MiB/s and blocked the receive loop. The scheduled queue improved the measured rates to 0.051/0.056 MiB/s under the same 256 KiB workload and configured delay. Treat this as a successful implementation comparison, but still only a hosted-runner test sample—not a calibrated WAN emulator or production benchmark.
+
+The earlier 1 MiB synchronous-delay attempt (#51899337994) remains a failed run. The next test should repeat the 1 MiB-per-flow workload using the non-blocking scheduler. Only claim delay tolerance if all eight streams, hashes, reorder markers, scheduled/delivered counters, response drain and workflow cleanup pass.
