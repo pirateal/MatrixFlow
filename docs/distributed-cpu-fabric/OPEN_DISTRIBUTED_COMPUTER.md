@@ -107,7 +107,7 @@ The current workflow at .github/workflows/open-distributed-computer.yml uses thr
 | Remote node 3 | 30–33 | 4 |
 | **Total** | | **12** |
 
-The coordinator runner also starts four local worker processes. Two additional runner jobs each start four remote worker processes and connect outbound through the temporary reverse-TCP relay. The coordinator waits for all 12 sessions before starting the initial FP4 task wave.
+The coordinator runner also starts four local worker processes. Two additional runner jobs each start four remote worker processes and connect outbound through the temporary reverse-TCP relay. One of those remote jobs also starts a dedicated service-role process with a disk-backed object store and node-info service. Before the FP4 workload completes, the coordinator discovers this remote provider and performs a content-addressed put/get round trip through the service router. The coordinator waits for all 12 compute sessions before starting the initial FP4 task wave.
 
 Successful run: [GitHub Actions run 51979249679](https://github.com/pirateal/MatrixFlow/actions/runs/51979249679).
 
@@ -124,7 +124,7 @@ The coordinator-owned logical memory used 1,572,864 bytes of its 134,217,728-byt
 
 A follow-on workflow now uses one shared FP4 input matrix and tests per-worker LRU cache reuse. Its results are reported separately from the successful 12-slot baseline above.
 
-This proves a three-runner-job, 12-worker-slot **compute cluster** for the duration of the workflow. GitHub-hosted runners and the free relay are ephemeral; this workflow does not create a permanent server or persistent machine.
+This proves a three-runner-job, 12-worker-slot **compute cluster** plus a separately addressed remote storage service for the duration of the workflow. GitHub-hosted runners and the free relay are ephemeral; this workflow does not create a permanent server or persistent machine.
 
 ## Service directory
 
