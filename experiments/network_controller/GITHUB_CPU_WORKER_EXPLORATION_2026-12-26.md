@@ -255,3 +255,23 @@ GitHub run [#51911953373](https://github.com/pirateal/MatrixFlow/actions/runs/51
 The first genuine separate-host experiment is [#51912324230](https://github.com/pirateal/MatrixFlow/actions/runs/51912324230). Its bootstrap/controller started, the controller created a SQLite queue, and all eight GitHub-hosted worker jobs authenticated with unique identities and posted their READY markers. The coordinator released START for 64 binary tasks of 64 KiB each. At the time of this report update, task completion and per-worker result verification were still in progress; no eight-hosted-runner queue-drain pass is claimed yet.
 
 This workflow is a temporary hosted-runner proof, not a permanent controller service. The same controller process and SQLite database can be moved to an always-on Linux host with persistent storage, while GitHub-hosted CPUs remain replaceable remote workers.
+
+
+### First true eight-GitHub-hosted-runner queue-drain result
+
+Run [#51912324230](https://github.com/pirateal/MatrixFlow/actions/runs/51912324230) completed the controller verification successfully. One controller runner created the SQLite queue, and eight separate GitHub-hosted Ubuntu machines authenticated with different OIDC audiences. All eight reached READY before START.
+
+The controller then verified:
+
+- **64/64** tasks reached `succeeded`.
+- **4,194,304 input bytes** were transferred as 64 independent 64 KiB binary task payloads.
+- All 64 result frames matched the expected SHA-256 of their corresponding input.
+- Every result record included the actual authenticated `completed_by` worker identity.
+- All eight workers participated, with task counts: worker-0 **6**, worker-1 **14**, worker-2 **5**, worker-3 **14**, worker-4 **4**, worker-5 **7**, worker-6 **8**, worker-7 **6**.
+- Queue state at verification: queued=0, leased=0, succeeded=64, failed=0.
+
+The controller emitted `MFCQ_DISTRIBUTED_RUN=PASS` and posted the DONE marker only after verifying all task results. The overall Actions workflow nevertheless concluded failure because workers 0 and 6 made one more queue poll after the controller had closed its temporary Cloudflare tunnel and received HTTP 530. Their task results were already complete and verified; the failure was in the final worker exit path, not task execution.
+
+Commit [860b31a](https://github.com/pirateal/MatrixFlow/commit/860b31afef05e8a703f475c6442f72f02d2825f0) fixes that race: when a worker receives a transient server error or Cloudflare 530, it checks the GitHub rendezvous for DONE/ABORT and exits cleanly when DONE is already present. The fix is being re-tested in the next run.
+
+This is the first measured proof that **one controller can distribute binary work to eight separate GitHub-hosted CPUs and verify returned results through MatrixFlow**, rather than merely starting eight workers or exchanging peer heartbeats.
