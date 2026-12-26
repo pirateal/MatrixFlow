@@ -1,0 +1,189 @@
+name: MatrixFlow Reverse Peer Network Probe (No VPN)
+on:
+  push:
+    branches: [matrixflow-two-runner-fabric-v2]
+    paths:
+      - ".github/workflows/matrixflow-reverse-peer-probe.yml"
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  peer-a:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe outbound TCP, UDP STUN and public address
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, socket, struct, time, secrets
+          result = {"peer":"A","tcp_outbound":{},"stun":[]}
+          for host,port in [("github.com",443),("1.1.1.1",443)]:
+              s=socket.socket(); s.settimeout(5)
+              try:
+                  s.connect((host,port)); result["tcp_outbound"][host]="PASS"
+              except Exception as e: result["tcp_outbound"][host]=type(e).__name__+":"+str(e)
+              finally: s.close()
+          s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(3); s.bind(("0.0.0.0",0))
+          result["local_udp_port"]=s.getsockname()[1]
+          for host,port in [("stun.l.google.com",19302),("stun.cloudflare.com",3478)]:
+              try:
+                  tx=secrets.token_bytes(12)
+                  req=struct.pack("!HHI",0x0001,0,0x2112A442)+tx
+                  s.sendto(req,(host,port))
+                  data,_=s.recvfrom(2048)
+                  typ,length,magic=struct.unpack("!HHI",data[:8])
+                  if typ != 0x0101 or data[8:20] != tx: raise ValueError("invalid STUN response")
+                  pos=20; mapped=None
+                  while pos+4 <= 20+length:
+                      at,ln=struct.unpack("!HH",data[pos:pos+4]); val=data[pos+4:pos+4+ln]; pos+=4+ln
+                      if at in (0x0020,0x0001) and ln>=8:
+                          family=val[1]; port2=struct.unpack("!H",val[2:4])[0]
+                          if at==0x0020: port2 ^= 0x2112
+                          if family==1:
+                              ipb=val[4:8]
+                              if at==0x0020: ipb=bytes(a^b for a,b in zip(ipb,struct.pack("!I",0x2112A442)))
+                              mapped=(socket.inet_ntoa(ipb),port2); break
+                  result["stun"].append({"server":host,"mapped":mapped,"status":"PASS" if mapped else "NO_MAPPED_ADDRESS"})
+              except Exception as e: result["stun"].append({"server":host,"status":"FAILED","error":type(e).__name__+":"+str(e)})
+          s.close()
+          print(json.dumps(result,indent=2))
+          open("endpoint.json","w").write(json.dumps(result))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-peer-a-endpoint
+          path: endpoint.json
+          retention-days: 1
+      - name: Wait for peer B endpoint then attempt UDP hole punching
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          URL=""
+          for i in $(seq 1 60); do
+            J="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts")"
+            URL="$(python -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-peer-b-endpoint" and not a["expired"]), ""))' <<< "$J")"
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          [ -n "$URL" ] || { echo "PEER_B_ENDPOINT_TIMEOUT"; exit 1; }
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$URL" -o peer.zip
+          python -c 'import zipfile; zipfile.ZipFile("peer.zip").extractall("peer")'
+          python - <<'PY'
+          import json,socket,time
+          peer=json.load(open("peer/endpoint.json"))
+          candidates=[x.get("mapped") for x in peer.get("stun",[]) if x.get("mapped")]
+          if not candidates: raise SystemExit("PEER_B_HAS_NO_STUN_MAPPING")
+          ip,port=candidates[0]
+          print(f"Peer B mapped endpoint: {ip}:{port}")
+          s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(.5); s.bind(("0.0.0.0",0))
+          deadline=time.time()+20; received=0
+          while time.time()<deadline:
+              s.sendto(b"MF-UDP-HOLE-PUNCH|A|HELLO", (ip,port))
+              try:
+                  data,addr=s.recvfrom(2048); print("UDP_RX",addr,data.decode(errors="replace")); received+=1
+              except socket.timeout: pass
+          s.close()
+          print("UDP_HOLE_PUNCH_PASS" if received else "UDP_HOLE_PUNCH_NO_INBOUND_PACKET")
+          open("udp-result.txt","w").write("received="+str(received)+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mf-peer-a-result
+          path: udp-result.txt
+          if-no-files-found: ignore
+          retention-days: 1
+  peer-b:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe outbound TCP, UDP STUN and public address
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, socket, struct, time, secrets
+          result = {"peer":"B","tcp_outbound":{},"stun":[]}
+          for host,port in [("github.com",443),("1.1.1.1",443)]:
+              s=socket.socket(); s.settimeout(5)
+              try:
+                  s.connect((host,port)); result["tcp_outbound"][host]="PASS"
+              except Exception as e: result["tcp_outbound"][host]=type(e).__name__+":"+str(e)
+              finally: s.close()
+          s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(3); s.bind(("0.0.0.0",0))
+          result["local_udp_port"]=s.getsockname()[1]
+          for host,port in [("stun.l.google.com",19302),("stun.cloudflare.com",3478)]:
+              try:
+                  tx=secrets.token_bytes(12)
+                  req=struct.pack("!HHI",0x0001,0,0x2112A442)+tx
+                  s.sendto(req,(host,port))
+                  data,_=s.recvfrom(2048)
+                  typ,length,magic=struct.unpack("!HHI",data[:8])
+                  if typ != 0x0101 or data[8:20] != tx: raise ValueError("invalid STUN response")
+                  pos=20; mapped=None
+                  while pos+4 <= 20+length:
+                      at,ln=struct.unpack("!HH",data[pos:pos+4]); val=data[pos+4:pos+4+ln]; pos+=4+ln
+                      if at in (0x0020,0x0001) and ln>=8:
+                          family=val[1]; port2=struct.unpack("!H",val[2:4])[0]
+                          if at==0x0020: port2 ^= 0x2112
+                          if family==1:
+                              ipb=val[4:8]
+                              if at==0x0020: ipb=bytes(a^b for a,b in zip(ipb,struct.pack("!I",0x2112A442)))
+                              mapped=(socket.inet_ntoa(ipb),port2); break
+                  result["stun"].append({"server":host,"mapped":mapped,"status":"PASS" if mapped else "NO_MAPPED_ADDRESS"})
+              except Exception as e: result["stun"].append({"server":host,"status":"FAILED","error":type(e).__name__+":"+str(e)})
+          s.close()
+          print(json.dumps(result,indent=2))
+          open("endpoint.json","w").write(json.dumps(result))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-peer-b-endpoint
+          path: endpoint.json
+          retention-days: 1
+      - name: Wait for peer A endpoint then attempt UDP hole punching
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          URL=""
+          for i in $(seq 1 60); do
+            J="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts")"
+            URL="$(python -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-peer-a-endpoint" and not a["expired"]), ""))' <<< "$J")"
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          [ -n "$URL" ] || { echo "PEER_A_ENDPOINT_TIMEOUT"; exit 1; }
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$URL" -o peer.zip
+          python -c 'import zipfile; zipfile.ZipFile("peer.zip").extractall("peer")'
+          python - <<'PY'
+          import json,socket,time
+          peer=json.load(open("peer/endpoint.json"))
+          candidates=[x.get("mapped") for x in peer.get("stun",[]) if x.get("mapped")]
+          if not candidates: raise SystemExit("PEER_A_HAS_NO_STUN_MAPPING")
+          ip,port=candidates[0]
+          print(f"Peer A mapped endpoint: {ip}:{port}")
+          s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(.5); s.bind(("0.0.0.0",0))
+          deadline=time.time()+20; received=0
+          while time.time()<deadline:
+              s.sendto(b"MF-UDP-HOLE-PUNCH|B|HELLO", (ip,port))
+              try:
+                  data,addr=s.recvfrom(2048); print("UDP_RX",addr,data.decode(errors="replace")); received+=1
+              except socket.timeout: pass
+          s.close()
+          print("UDP_HOLE_PUNCH_PASS" if received else "UDP_HOLE_PUNCH_NO_INBOUND_PACKET")
+          open("udp-result.txt","w").write("received="+str(received)+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mf-peer-b-result
+          path: udp-result.txt
+          if-no-files-found: ignore
+          retention-days: 1
