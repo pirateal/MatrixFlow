@@ -13,6 +13,7 @@ from compute_queue_worker import (
     compute_int8_matvec_native,
     load_native_matvec,
     make_task_payload,
+    native_matvec_backend,
 )
 
 
@@ -86,6 +87,7 @@ def benchmark(
         "iterations_per_sample": iterations,
         "repeats": repeats,
         "python_reference_ns_per_matvec_median": round(python_median, 1),
+        "native_c_backend": native_matvec_backend(library),
         "native_c_ns_per_matvec_median": round(native_median, 1),
         "native_c_speedup_vs_python": round(python_median / native_median, 3),
         "native_result_matches_python": native == reference,
