@@ -68,3 +68,23 @@ The browser URL is an unauthenticated bearer secret: anyone who obtains it can c
 - Diagnostics: gpu-diagnostics.sh
 - Original fallback: .github/workflows/matrixflow-single-linux-desktop.yml
 - Accelerator direction: MATRIXFLOW_ACCELERATOR_PATH.md
+
+
+## Single-file LTO-style TapeDrive utility
+
+The new `matrixflow_tapedrive.py` is a standalone Python program for full-root backup, integrity verification and staged restore:
+
+- [matrixflow_tapedrive.py](matrixflow_tapedrive.py)
+- `backup`: creates one portable `.mftape` bundle with a compressed filesystem payload, JSON catalog and SHA-256 checksum.
+- `verify`: validates the payload checksum and checks catalog entries against the archive.
+- `restore`: extracts into a separate, empty staging directory; it refuses dangerous live-root targets.
+
+Example:
+
+```bash
+sudo python3 matrixflow_tapedrive.py backup --output /backup/matrixflow-server.mftape
+python3 matrixflow_tapedrive.py verify /backup/matrixflow-server.mftape
+sudo python3 matrixflow_tapedrive.py restore /backup/matrixflow-server.mftape --target /mnt/matrixflow-recovery
+```
+
+This is the first full-backup format, inspired by LTO tape catalogs and verification. It is not yet a streaming tape changer, incremental media set or bootable disk image. Keep the archive outside the repository (for example as a GitHub Actions artifact/release or object-storage object); committing large changing binary archives to Git history is unsuitable. The desktop workflow now runs a synthetic backup/verify/restore self-test before launching the desktop. A successful workflow run will validate the archive program, not prove a complete live-server disaster recovery.
