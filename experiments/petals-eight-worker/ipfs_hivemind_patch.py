@@ -17,7 +17,25 @@ import os
 
 from hivemind import DHT as _HivemindDHT, P2P
 from hivemind.dht.node import DHTNode
-from multiaddr import Multiaddr
+from multiaddr import Multiaddr, protocols
+
+# Hivemind's P2P daemon uses this prefix to register its local stream handler.
+# A plain "/unix/tmp/..." is decoded by go-libp2p-daemon as a relative path
+# ("tmp/..."), so its incoming streams never reach the absolute Python socket
+# in /tmp. Percent-encode the leading slash: py-multiaddr preserves it in the
+# binary form while keeping the textual UNIX address parseable.
+P2P._UNIX_SOCKET_PREFIX = "/unix/%2Ftmp/hivemind-"
+_unix_probe = Multiaddr(P2P._UNIX_SOCKET_PREFIX + "matrixflow-probe.sock")
+_unix_probe_path = _unix_probe.value_for_protocol(protocols.P_UNIX)
+if b"/tmp/hivemind-matrixflow-probe.sock" not in _unix_probe.to_bytes():
+    raise RuntimeError(
+        "MatrixFlow UNIX multiaddr did not encode an absolute /tmp path: "
+        + repr(_unix_probe.to_bytes())
+    )
+if _unix_probe_path != "/tmp/hivemind-matrixflow-probe.sock":
+    raise RuntimeError("Unexpected UNIX multiaddr path: " + repr(_unix_probe_path))
+print("MFC_P2PD_UNIX_MADDR_ABSOLUTE_PATH=PASS path=" + _unix_probe_path, flush=True)
+
 
 
 def _install_matrixflow_multiaddr_compat():

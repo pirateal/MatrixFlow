@@ -150,6 +150,26 @@ def main() -> int:
 
     manager = model.transformer.h.sequence_manager
     print("ROUTE_MANAGER_CREATED=PASS", flush=True)
+    effective_prefix = manager.config.dht_prefix
+    print("CLIENT_EFFECTIVE_DHT_PREFIX=" + str(effective_prefix), flush=True)
+    if effective_prefix != DHT_PREFIX:
+        raise RuntimeError(
+            f"Client DHT prefix mismatch: config={effective_prefix!r}, "
+            f"workflow={DHT_PREFIX!r}"
+        )
+    block_uids = manager.state.sequence_info.block_uids
+    if len(block_uids) != EXPECTED_BLOCKS or not all(
+        uid.startswith(DHT_PREFIX) for uid in block_uids
+    ):
+        raise RuntimeError(
+            f"Client block UIDs do not use expected DHT prefix {DHT_PREFIX!r}"
+        )
+    print("CLIENT_BLOCK_UID_PREFIX=PASS", flush=True)
+    if not manager._thread.is_alive():
+        manager._thread.start()
+    if not manager._thread.is_alive():
+        raise RuntimeError("Petals route-manager update thread failed to start")
+    print("ROUTE_MANAGER_THREAD_STARTED=PASS", flush=True)
     deadline = time.monotonic() + ROUTE_TIMEOUT
     last_snapshot = None
     while time.monotonic() < deadline:

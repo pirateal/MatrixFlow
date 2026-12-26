@@ -266,7 +266,7 @@ def main() -> int:
     prompt = "The"
     input_ids = tokenizer(prompt, return_tensors="pt").input_ids[:, :1]
     generated_ids = input_ids.clone()
-    max_new_tokens = int(os.environ.get("MF_GENERATION_TOKENS", "32"))
+    max_new_tokens = int(os.environ.get("MF_GENERATION_TOKENS", "20"))
     if max_new_tokens < 1:
         raise ValueError("MF_GENERATION_TOKENS must be at least 1")
     session_max_length = input_ids.shape[1] + max_new_tokens

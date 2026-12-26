@@ -76,3 +76,28 @@ Run [#51894792767](https://github.com/pirateal/MatrixFlow/actions/runs/518947927
 ## Runner scheduling
 
 Several later TCP/TUN workflow attempts were queued because hosted runners had not started. A queued job has not begun execution; do not confuse runner scheduling delay with a test failure. Avoid creating overlapping duplicate runs while a prior network test is waiting for runners.
+
+
+## Longer-session and Hermes follow-up
+
+### BLOOM-560M 32-token probe
+
+Run [#51898917942](https://github.com/pirateal/MatrixFlow/actions/runs/51898917942) confirmed the absolute Unix multiaddr correction remained active and the raw echo still passed. The first 23 cached decode RPCs returned successfully. The client then sent decode request 24, but received an immediate EOF before a response; the server-side inference stream exited at the same point. The client eventually raised an inference-session request timeout. The worker job itself completed its controlled shutdown successfully.
+
+This is **not** a 32-token pass. The exact failure boundary is after 23 successful responses, with the 24th request sent but not answered. The one-worker smoke test remains proven at eight tokens. The default longer-run smoke test has been set to 20 tokens while this 24th-request stream boundary is investigated; `MF_GENERATION_TOKENS` remains configurable for further tests.
+
+### Hermes 3 route-discovery correction
+
+The seven-worker Hermes run [#51894792767](https://github.com/pirateal/MatrixFlow/actions/runs/51894792767) loaded all seven four-block shards successfully (28/28 model blocks) and completed DHT bootstrap. The client then hung at `ROUTE_REFRESH=START` without printing a route status.
+
+Inspection of Petals 2.3's `RemoteSequenceManager` showed that `update(wait=True)` waits for its background `_thread`, but constructing a manager does not start that thread. The BLOOM client already carried the required explicit `manager._thread.start()`; the Hermes client did not. The Hermes client now starts and verifies that thread before its first route refresh, then asserts that the effective client DHT prefix and every block UID use the workflow's run-specific prefix.
+
+The absolute Unix socket correction is also now installed in the shared `ipfs_hivemind_patch.py` adapter. All workflows importing `MatrixFlowIPFSDHT` receive the fix before creating a Hivemind P2P daemon. This avoids a split where the BLOOM diagnostic used the corrected path while the Hermes client/server wrappers did not.
+
+The next Hermes run must show:
+- `MFC_P2PD_UNIX_MADDR_ABSOLUTE_PATH=PASS` on both client and workers.
+- `CLIENT_EFFECTIVE_DHT_PREFIX=matrixflow-hermes3-<run_id>`.
+- `ROUTE_MANAGER_THREAD_STARTED=PASS`.
+- `REMOTE_BLOCK_COVERAGE=28/28` and seven distinct workers.
+- A successful remote inference/tool-call format validation before the Hermes experiment is counted as complete.
+
