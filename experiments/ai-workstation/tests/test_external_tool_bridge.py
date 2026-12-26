@@ -55,13 +55,33 @@ class MockProvider(BaseHTTPRequestHandler):
             if has_tool_result:
                 self._sse({"choices":[{"delta":{"content":"OpenAI mock received MatrixFlow's result."}}]})
                 self._sse({"choices":[],"usage":{"prompt_tokens":31,"completion_tokens":9}})
+            elif "stream_options" in payload:
+                body=json.dumps({"error":{"message":"Unsupported parameter: stream_options"}}).encode()
+                self.send_header("Content-Length",str(len(body)))
+                self.wfile.write(body)
+                self.wfile.flush()
+                self.close_connection=True
+                return
+            elif "max_tokens" in payload:
+                body=json.dumps({"error":{"message":"Unsupported parameter: max_tokens. Use max_completion_tokens"}}).encode()
+                self.send_header("Content-Length",str(len(body)))
+                self.wfile.write(body)
+                self.wfile.flush()
+                self.close_connection=True
+                return
             else:
+                assert "max_completion_tokens" in payload
                 advertised = payload.get("tools", [])
                 names = [x.get("function",{}).get("name") for x in advertised]
                 assert names == ["get_runner_status", "run_matrixflow_matrix_probe"]
+                # Function names and JSON arguments are deliberately split across SSE
+                # frames to exercise fragmented streamed tool-call assembly.
                 self._sse({"choices":[{"delta":{"tool_calls":[{
                     "index":0,"id":"call-mf-matrix","type":"function",
-                    "function":{"name":"run_matrixflow_matrix_probe","arguments":"{}"}
+                    "function":{"name":"run_matrixflow_","arguments":"{"}
+                }]}}]})
+                self._sse({"choices":[{"delta":{"tool_calls":[{
+                    "index":0,"function":{"name":"matrix_probe","arguments":"}"}
                 }]}}]})
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
@@ -171,8 +191,11 @@ class BridgeIntegrationTests(unittest.TestCase):
         self.assertIn("checksum", tool_event["tool_results"][0]["result"]["result"])
         self.assertTrue(any("OpenAI mock received" in e.get("message",{}).get("content","") for e in events), events)
         self.assertTrue(any(e.get("done") for e in events), events)
-        self.assertEqual(len(OBSERVED["openai"]), 2)
-        followup = OBSERVED["openai"][1]["messages"]
+        self.assertEqual(len(OBSERVED["openai"]), 4)
+        self.assertIn("stream_options", OBSERVED["openai"][0])
+        self.assertNotIn("stream_options", OBSERVED["openai"][1])
+        self.assertIn("max_completion_tokens", OBSERVED["openai"][2])
+        followup = OBSERVED["openai"][3]["messages"]
         self.assertTrue(any(m.get("role") == "tool" for m in followup), followup)
 
     def test_ollama_ndjson_full_round_trip(self):
