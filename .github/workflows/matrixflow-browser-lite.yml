@@ -1,0 +1,30 @@
+name: MatrixFlow Browser Lite CPU Test
+
+on:
+  push:
+    branches: [browser-lite-v1]
+    paths:
+      - "experiments/browser-lite/**"
+      - ".github/workflows/matrixflow-browser-lite.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-browser-lite-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-lite-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Python version
+        run: python3 --version
+
+      - name: Unit and HTTP smoke tests
+        run: python3 -m unittest discover -s experiments/browser-lite/tests -v
