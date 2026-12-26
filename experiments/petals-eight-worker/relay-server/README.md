@@ -19,7 +19,7 @@ Linux:
     ./matrixflow-relay -public-ip YOUR_PUBLIC_IPV4 -force-public -allow-peers PEER_ID_1,PEER_ID_2
 
 Windows deployment (recommended first host):
-1. Download `matrixflow-relay-windows-amd64.exe` from the Artifacts section of [successful relay CI run #51934799675](https://github.com/pirateal/MatrixFlow/actions/runs/51934799675), and place it in this `relay-server` directory as `matrixflow-relay.exe`.
+1. Download the [Windows deployment bundle from relay CI run #51935279903](https://github.com/pirateal/MatrixFlow/actions/runs/51935279903/artifacts/17906104356). It already contains `matrixflow-relay.exe`, the launcher, firewall scripts, and this README.
 2. Copy `start-relay-windows.bat`, `install-relay-firewall.bat`, and `remove-relay-firewall.bat` alongside the executable (or clone this repository branch).
 3. Right-click `install-relay-firewall.bat` and run as Administrator. It opens inbound TCP 4001 and UDP 4001 in Windows Defender Firewall. Use `remove-relay-firewall.bat` as Administrator to undo those rules.
 4. Forward both TCP 4001 and UDP 4001 on the router to this PC. Reserve a fixed LAN address for the PC in the router so the forwarding target does not change.
@@ -47,3 +47,8 @@ A peer allow-list is required. Supply -allow-peers ID1,ID2,... or MATRIXFLOW_REL
 The explicit value -allow-peers "*" disables peer filtering and permits any peer to reserve/use the relay. Use this only for a short, controlled connectivity test; it turns the node into a public bandwidth relay. The safe default is to refuse startup when no allow-list is configured. Both ends of each relayed connection must be in the list. The relay also caps concurrent circuits per peer; tune -max-circuits, -max-data-mib, and -max-duration to the available bandwidth and risk.
 
 The 256 MiB setting is per circuit and per direction, not a global bandwidth quota. It is intentionally bounded, but a public relay can still consume significant upload bandwidth. Monitor the machine and router traffic while testing.
+
+
+## Automated integration test
+
+The relay CI runs a live in-process test with two client peers and one relay. It checks the advertised reservation limit, sends a 5,505,024-byte payload (256 KiB + 1 MiB + 4 MiB) over one relay circuit, echoes it back, and compares the SHA-256 digest. This proves the configured relay accepts and forwards more than 128 KiB on a single circuit in the pinned Go library version; it does not yet prove connectivity from an external GitHub runner to a deployed relay.
