@@ -477,11 +477,16 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as exc:
                 self.send(500, str(exc), "text/plain; charset=utf-8")
         elif path == "/health":
-            self.send(200, '{"ok":true,"service":"matrixflow-ai-workstation"}')
+            self.send(200, '{"ok":true,"service":"matrixflow-model-hub"}')
+        elif path.startswith("/api/") and not self.require_session():
+            return
         elif path == "/api/status":
             self.send(200, json.dumps(status()))
-        elif path == "/api/llm/status":
-            self.send(200, json.dumps(ollama_status()))
+        elif path == "/api/llm/status" or path == "/api/models":
+            state=ollama_status()
+            self.send(200, json.dumps({"catalog":MODEL_CATALOG,**state}))
+        elif path == "/api/provider/status":
+            self.send(200, json.dumps(external_provider_status()))
         elif path == "/api/files":
             self.send(200, json.dumps({"files": workspace_catalog()}))
         elif path == "/api/file":
@@ -706,12 +711,50 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if not self.require_session():
+            return
         if path == "/api/chat":
             self.handle_chat()
             return
+        if path == "/api/provider/chat":
+            self.handle_provider_chat()
+            return
         try:
             data = self.json_body()
-            if path == "/api/command":
+            if path == "/api/models/pull":
+                result=start_model_pull(data.get("model",""))
+            elif path == "/api/provider/config":
+                action=data.get("action","save")
+                if action=="clear":
+                    EXTERNAL_PROVIDER.update(protocol=None,base_url=None,model=None,api_key=None,configured=False)
+                    result={"configured":False}
+                else:
+                    protocol=data.get("protocol","")
+                    base_url=_validate_external_base(protocol,data.get("base_url",""))
+                    model=data.get("model","")
+                    api_key=data.get("api_key","")
+                    if not isinstance(model,str) or not model.strip() or len(model)>160:
+                        raise ValueError("Enter a model ID (maximum 160 characters).")
+                    if not isinstance(api_key,str) or len(api_key)>3000:
+                        raise ValueError("API key is too long.")
+                    EXTERNAL_PROVIDER.update(protocol=protocol,base_url=base_url,model=model.strip(),
+                                             api_key=api_key.strip(),configured=True)
+                    result={"configured":True,"protocol":protocol,"base_url":base_url,"model":model.strip(),
+                            "api_key_set":bool(api_key.strip()),"storage":"runner memory only"}
+            elif path == "/api/provider/test":
+                if not EXTERNAL_PROVIDER.get("configured"):
+                    raise ValueError("Save an external provider configuration first.")
+                cfg=dict(EXTERNAL_PROVIDER)
+                suffix="/models" if cfg["protocol"]=="openai" else "/tags"
+                request=urllib.request.Request(cfg["base_url"]+suffix,headers=_provider_headers(cfg["protocol"],cfg.get("api_key")))
+                with urllib.request.urlopen(request,timeout=20) as response:
+                    payload=json.loads(response.read(2*1024*1024))
+                if cfg["protocol"]=="openai":
+                    models=[x.get("id","") for x in payload.get("data",[]) if x.get("id")]
+                else:
+                    models=[x.get("name","") for x in payload.get("models",[]) if x.get("name")]
+                result={"ok":True,"provider":cfg["protocol"],"models":models[:50],"model_count":len(models)}
+            elif path == "/api/command":
                 result = terminal_command(data.get("command", ""))
             elif path == "/api/task":
                 result = {"result": run_task(data.get("task", ""))}
