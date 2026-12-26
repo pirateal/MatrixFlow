@@ -117,11 +117,13 @@ def _validate_external_base(protocol, base_url):
     return parts.scheme + "://" + parts.netloc + path
 
 def external_provider_status():
-    if not EXTERNAL_PROVIDER["configured"]:
+    with EXTERNAL_LOCK:
+        cfg=dict(EXTERNAL_PROVIDER)
+    if not cfg["configured"]:
         return {"configured":False}
-    return {"configured":True,"protocol":EXTERNAL_PROVIDER["protocol"],
-            "base_url":EXTERNAL_PROVIDER["base_url"],"model":EXTERNAL_PROVIDER["model"],
-            "api_key_set":bool(EXTERNAL_PROVIDER.get("api_key"))}
+    return {"configured":True,"protocol":cfg["protocol"],
+            "base_url":cfg["base_url"],"model":cfg["model"],
+            "api_key_set":bool(cfg.get("api_key"))}
 
 def _provider_headers(protocol, key):
     headers={"Content-Type":"application/json","User-Agent":"MatrixFlow-Model-Hub/1.0"}
@@ -129,20 +131,41 @@ def _provider_headers(protocol, key):
         headers["Authorization"]="Bearer "+key
     return headers
 
-def _external_request(protocol, base_url, model, key, messages):
+def _external_tool_definitions():
+    """The only tools an external model may request from this workstation."""
+    return [
+        {"type":"function","function":{
+            "name":"get_runner_status",
+            "description":"Read CPU, memory, disk and uptime telemetry from this MatrixFlow runner.",
+            "parameters":{"type":"object","properties":{},"additionalProperties":False}}},
+        {"type":"function","function":{
+            "name":"run_matrixflow_matrix_probe",
+            "description":"Run the deterministic 32x32 INT4-range matrix multiply reference probe.",
+            "parameters":{"type":"object","properties":{},"additionalProperties":False}}}
+    ]
+
+def _external_request(protocol, base_url, model, key, messages, tools_enabled=False):
     if protocol == "openai":
         url=base_url+"/chat/completions"
         payload={"model":model,"messages":messages,"stream":True,"max_tokens":160,
                  "temperature":0.2,"stream_options":{"include_usage":True}}
+        if tools_enabled:
+            payload["tools"]=_external_tool_definitions()
+            payload["tool_choice"]="auto"
     else:
         url=base_url+"/chat"
         payload={"model":model,"messages":messages,"stream":True,"keep_alive":"5m",
                  "options":{"num_ctx":2048,"num_predict":160,"temperature":0.2}}
+        if tools_enabled:
+            payload["tools"]=_external_tool_definitions()
     request=urllib.request.Request(url,data=json.dumps(payload).encode("utf-8"),
                                   headers=_provider_headers(protocol,key),method="POST")
     return urllib.request.urlopen(request,timeout=240)
-
-def _matrixflow_tool_result(name):
+def _matrixflow_tool_result(name, arguments=None):
+    """Execute one bounded, read-only diagnostic; never dispatch arbitrary commands."""
+    arguments = arguments or {}
+    if not isinstance(arguments, dict) or arguments:
+        raise ValueError("MatrixFlow tools do not accept arguments.")
     if name == "get_runner_status":
         d=status()
         return {"cpu":d["cpu"],"memory":d["memory"],"disk":d["disk"],"uptime_seconds":d["uptime_seconds"]}
@@ -640,60 +663,154 @@ class Handler(BaseHTTPRequestHandler):
             self.send(429,json.dumps({"ok":False,"error":"The inference queue is busy. Try again shortly."}))
             return
         headers_sent=False
+        started=time.perf_counter()
         try:
             data=self.json_body()
             messages=self._validated_messages(data.get("messages"))
-            cfg=dict(EXTERNAL_PROVIDER)
+            with EXTERNAL_LOCK:
+                cfg=dict(EXTERNAL_PROVIDER)
             if not cfg.get("configured"):
                 raise ValueError("Configure and test an external API endpoint first.")
+            use_tools=bool(data.get("tools",False))
             CHAT_LAST_BY_IP[client_ip]=now
-            started=time.perf_counter()
-            with _external_request(cfg["protocol"],cfg["base_url"],cfg["model"],cfg.get("api_key"),messages) as upstream:
-                self.send_response(200)
-                self.send_header("Content-Type","application/x-ndjson; charset=utf-8")
-                self.send_header("Cache-Control","no-store")
-                self.send_header("X-Accel-Buffering","no")
-                self.end_headers()
-                headers_sent=True
+
+            def begin_stream():
+                nonlocal headers_sent
+                if not headers_sent:
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/x-ndjson; charset=utf-8")
+                    self.send_header("Cache-Control","no-store")
+                    self.send_header("X-Accel-Buffering","no")
+                    self.end_headers()
+                    headers_sent=True
+
+            def emit(payload):
+                begin_stream()
+                self.wfile.write((json.dumps(payload,separators=(",",":"))+"\n").encode("utf-8"))
+                self.wfile.flush()
+
+            def consume_once(history, allow_tools):
+                tool_calls={}
+                output_tokens=None
+                prompt_tokens=None
+                provider_stats={}
+                with _external_request(cfg["protocol"],cfg["base_url"],cfg["model"],
+                                       cfg.get("api_key"),history,tools_enabled=allow_tools) as upstream:
+                    if cfg["protocol"]=="ollama":
+                        for raw in upstream:
+                            line=raw.decode("utf-8","replace").strip()
+                            if not line:
+                                continue
+                            try:
+                                item=json.loads(line)
+                            except json.JSONDecodeError:
+                                continue
+                            message=item.get("message") or {}
+                            content=message.get("content")
+                            if content:
+                                emit({"message":{"content":content}})
+                            for index,call in enumerate(message.get("tool_calls") or []):
+                                function=call.get("function") or {}
+                                tool_calls[index]={
+                                    "id":call.get("id") or ("mf-tool-"+str(index+1)),
+                                    "type":"function",
+                                    "function":{"name":function.get("name",""),
+                                                "arguments":function.get("arguments",{})}
+                                }
+                            for field in ("eval_count","prompt_eval_count","eval_duration","total_duration"):
+                                if item.get(field) is not None:
+                                    provider_stats[field]=item[field]
+                        output_tokens=provider_stats.get("eval_count")
+                        prompt_tokens=provider_stats.get("prompt_eval_count")
+                    else:
+                        for raw in upstream:
+                            line=raw.decode("utf-8","replace").strip()
+                            if not line.startswith("data:"):
+                                continue
+                            payload=line[5:].strip()
+                            if payload=="[DONE]":
+                                break
+                            try:
+                                item=json.loads(payload)
+                            except json.JSONDecodeError:
+                                continue
+                            choices=item.get("choices") or []
+                            if choices:
+                                delta=choices[0].get("delta") or {}
+                                content=delta.get("content")
+                                if content:
+                                    emit({"message":{"content":content}})
+                                for call in delta.get("tool_calls") or []:
+                                    index=call.get("index",0)
+                                    entry=tool_calls.setdefault(index,{
+                                        "id":"mf-tool-"+str(index+1),"type":"function",
+                                        "function":{"name":"","arguments":""}})
+                                    if call.get("id"):
+                                        entry["id"]=call["id"]
+                                    fn=call.get("function") or {}
+                                    if fn.get("name"):
+                                        entry["function"]["name"]+=fn["name"]
+                                    if fn.get("arguments"):
+                                        entry["function"]["arguments"]+=fn["arguments"]
+                            usage=item.get("usage") or {}
+                            if usage.get("completion_tokens") is not None:
+                                output_tokens=usage["completion_tokens"]
+                            if usage.get("prompt_tokens") is not None:
+                                prompt_tokens=usage["prompt_tokens"]
+                return list(tool_calls.values()),output_tokens,prompt_tokens,provider_stats
+
+            tool_calls,output_tokens,prompt_tokens,provider_stats=consume_once(messages,use_tools)
+            if tool_calls and use_tools:
+                executed=[]
+                assistant_calls=[]
+                tool_messages=[]
+                for index,call in enumerate(tool_calls):
+                    call_id=call.get("id") or ("mf-tool-"+str(index+1))
+                    function=call.get("function") or {}
+                    name=function.get("name","")
+                    raw_args=function.get("arguments",{})
+                    try:
+                        arguments=json.loads(raw_args) if isinstance(raw_args,str) else raw_args
+                        if index>=2:
+                            raise ValueError("At most two MatrixFlow tool calls are allowed per request.")
+                        result=_matrixflow_tool_result(name,arguments)
+                        tool_result={"ok":True,"result":result}
+                    except Exception as exc:
+                        tool_result={"ok":False,"error":str(exc)[:180]}
+                    executed.append({"tool":name or "unknown","result":tool_result})
+                    assistant_calls.append({
+                        "id":call_id,"type":"function",
+                        "function":{"name":name,"arguments":json.dumps(raw_args) if not isinstance(raw_args,str) else raw_args}
+                    })
+                    tool_messages.append({"role":"tool","tool_call_id":call_id,"content":json.dumps(tool_result)[:3000]})
                 if cfg["protocol"]=="ollama":
-                    for line in upstream:
-                        self.wfile.write(line)
-                        self.wfile.flush()
+                    # Ollama's native chat format accepts the assistant tool-call message,
+                    # followed by one tool-role result message for each call.
+                    assistant_message={"role":"assistant","content":"","tool_calls":assistant_calls}
+                    history=messages+[assistant_message]+[
+                        {"role":"tool","content":m["content"]} for m in tool_messages
+                    ]
                 else:
-                    output_tokens=None
-                    for raw_line in upstream:
-                        line=raw_line.decode("utf-8","replace").strip()
-                        if not line.startswith("data:"):
-                            continue
-                        payload=line[5:].strip()
-                        if payload=="[DONE]":
-                            break
-                        try:
-                            item=json.loads(payload)
-                        except json.JSONDecodeError:
-                            continue
-                        choices=item.get("choices") or []
-                        if choices:
-                            delta=choices[0].get("delta") or {}
-                            text=delta.get("content")
-                            if text:
-                                self.wfile.write((json.dumps({"message":{"content":text}})+"\\n").encode())
-                                self.wfile.flush()
-                        usage=item.get("usage") or {}
-                        if usage.get("completion_tokens") is not None:
-                            output_tokens=usage["completion_tokens"]
-                    elapsed=max(0.001,time.perf_counter()-started)
-                    done={"done":True,"eval_count":output_tokens,
-                          "eval_duration":int(elapsed*1e9),"provider_timing":"server wall time; approximate"}
-                    self.wfile.write((json.dumps(done)+"\\n").encode())
-                    self.wfile.flush()
+                    history=messages+[
+                        {"role":"assistant","content":None,"tool_calls":assistant_calls}
+                    ]+tool_messages
+                emit({"tool_results":executed})
+                # One tool round only: the follow-up is a normal streamed assistant response.
+                tool_calls,output_tokens,prompt_tokens,provider_stats=consume_once(history,False)
+
+            elapsed=max(0.001,time.perf_counter()-started)
+            done={"done":True,"eval_count":output_tokens,"prompt_eval_count":prompt_tokens,
+                  "eval_duration":provider_stats.get("eval_duration",int(elapsed*1e9)),
+                  "total_duration":provider_stats.get("total_duration",int(elapsed*1e9)),
+                  "provider_timing":"provider usage when available; otherwise server wall time"}
+            emit(done)
         except urllib.error.HTTPError as exc:
             detail=exc.read(1200).decode("utf-8","replace")
             if not headers_sent:
                 self.send(502,json.dumps({"ok":False,"error":"External API returned HTTP "+str(exc.code)+": "+detail[:220]}))
             else:
                 try:
-                    self.wfile.write((json.dumps({"error":"External API HTTP "+str(exc.code)+": "+detail[:180]})+"\\n").encode())
+                    self.wfile.write((json.dumps({"error":"External API HTTP "+str(exc.code)+": "+detail[:180]})+"\n").encode())
                     self.wfile.flush()
                 except OSError:
                     pass
@@ -702,13 +819,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(400,json.dumps({"ok":False,"error":str(exc)[:260]}))
             else:
                 try:
-                    self.wfile.write((json.dumps({"error":str(exc)[:220]})+"\\n").encode())
+                    self.wfile.write((json.dumps({"error":str(exc)[:220]})+"\n").encode())
                     self.wfile.flush()
                 except OSError:
                     pass
         finally:
             CHAT_LOCK.release()
-
     def do_POST(self):
         path = urlparse(self.path).path
         if not self.require_session():
@@ -726,7 +842,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/provider/config":
                 action=data.get("action","save")
                 if action=="clear":
-                    EXTERNAL_PROVIDER.update(protocol=None,base_url=None,model=None,api_key=None,configured=False)
+                    with EXTERNAL_LOCK:
+                        EXTERNAL_PROVIDER.update(protocol=None,base_url=None,model=None,api_key=None,configured=False)
                     result={"configured":False}
                 else:
                     protocol=data.get("protocol","")
@@ -737,8 +854,9 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("Enter a model ID (maximum 160 characters).")
                     if not isinstance(api_key,str) or len(api_key)>3000:
                         raise ValueError("API key is too long.")
-                    EXTERNAL_PROVIDER.update(protocol=protocol,base_url=base_url,model=model.strip(),
-                                             api_key=api_key.strip(),configured=True)
+                    with EXTERNAL_LOCK:
+                        EXTERNAL_PROVIDER.update(protocol=protocol,base_url=base_url,model=model.strip(),
+                                                 api_key=api_key.strip(),configured=True)
                     result={"configured":True,"protocol":protocol,"base_url":base_url,"model":model.strip(),
                             "api_key_set":bool(api_key.strip()),"storage":"runner memory only"}
             elif path == "/api/provider/test":
