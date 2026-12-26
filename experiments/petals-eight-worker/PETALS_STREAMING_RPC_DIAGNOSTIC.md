@@ -196,6 +196,8 @@ The new workflow `matrixflow-petals-hermes3-8b-eight-worker.yml` assigns four co
 | hermes3-8b-worker-6 | 24–27 |
 | hermes3-8b-worker-7 | 28–31 |
 
+Petals' pinned `free_disk_space_for()` implementation was inspected in `src/petals/utils/disk_cache.py`: before fetching a shard it accounts for the configured cache ceiling and removes the least-recently-used cached files until the incoming file fits. This is the mechanism intended to let workers 2, 5 and 7 fetch their two mapped shard files sequentially under an 8 GB cache ceiling; their already-loaded layer tensors remain resident in process memory.
+
 The workflow preflight installs the same Petals source revision used by the validated Hermes 3 setup (`22afba627a7eb4fcfe9418c49472c6a51334b8ac`), validates `model_type=llama`, `LlamaForCausalLM`, 32 layers, hidden size 4096, the tokenizer's native chat template, and the exact indexed checkpoint. It walks the weight map and prints the distinct shard files required for each four-layer worker range before eight model runners are scheduled.
 
 Workers use `--max_batch_size 256` and `--inference_max_length 256`, fixing the earlier one-token prefill limit. The client reuses the existing explicit Petals `InferenceSession`, performs one-token cached decode RPCs, records the actual owner of every remote layer, and validates the returned `get_cluster_status(cluster=alpha)` tool-call JSON. Tool calls are parsed only; they are not executed.
