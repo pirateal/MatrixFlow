@@ -53,6 +53,8 @@ jobs:
             sleep 2
           done
           test -n "${URL:-}" || { cat /tmp/cf.log; exit 1; }
+          echo "Cloudflare Quick Tunnel endpoint: $URL"
+          cat /tmp/cf.log
           export RELAY_URL="$URL"
           python3 - <<'PY'
           import base64,json,os,urllib.request
