@@ -30,3 +30,13 @@ This is an experimental proof-of-connectivity, not a persistent production Kuber
 - Fixed the worker to request `mvtun%d`, matching the existing Linux TUN adapter default and the Kubernetes workflow's interface name. Commit: `a7767fa0a0ee1c274a75510c7dfcb2975adbae53`.
 - Updated the workflow path filter so future edits to `mvtcp_tun_worker.py` automatically rerun this integration test. Commit: `6d666b19e7db282525e604fa76e59c3484e82d67`.
 - The follow-up integration run is [#51904698367](https://github.com/pirateal/MatrixFlow/actions/runs/51904698367). The interface-name fix is not considered validated until this run confirms both TUN devices exist and the two-node cluster reaches Ready.
+
+
+## Second integration diagnosis
+
+Run [#51904717704](https://github.com/pirateal/MatrixFlow/actions/runs/51904717704) confirmed that both MatrixFlow TUN agents passed their startup/ready-file checks and the workflow advanced into K3s installation. The next failure was orchestration:
+
+- Alice invoked `sudo kubectl` after exporting `KUBECONFIG` only in the unprivileged shell. The variable was not preserved by sudo, so kubectl fell back to `localhost:8080`. All Alice kubectl calls now pass `KUBECONFIG=/etc/rancher/k3s/k3s.yaml` explicitly through `sudo env`.
+- Bob polled the rendezvous issue comments with unauthenticated `curl`, which returned HTTP 403. It now uses the already-authenticated `gh api` client and the workflow's `GH_TOKEN`.
+
+Fix committed as `65992ed46552fd82b9d6545032f7c9d435484024`. This is a targeted workflow correction; the cluster and public page still require a successful new end-to-end run.
