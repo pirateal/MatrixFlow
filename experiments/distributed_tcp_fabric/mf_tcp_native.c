@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include <openssl/sha.h>
 
@@ -82,14 +83,18 @@ static int recv_all(int fd, uint8_t *buffer, size_t length, int timeout_ms, int 
     return 0;
 }
 
-static int send_all(int fd, const uint8_t *buffer, size_t length, int timeout_ms) {
-    size_t offset = 0;
-    while (offset < length) {
+static int send_iov_all(int fd, struct iovec *iov, int iov_count, int timeout_ms) {
+    int first = 0;
+    while (first < iov_count) {
         if (wait_fd(fd, POLLOUT, timeout_ms) < 0) {
             return -1;
         }
 
-        ssize_t count = send(fd, buffer + offset, length - offset, MSG_DONTWAIT | MSG_NOSIGNAL);
+        struct msghdr message;
+        memset(&message, 0, sizeof(message));
+        message.msg_iov = iov + first;
+        message.msg_iovlen = (size_t)(iov_count - first);
+        ssize_t count = sendmsg(fd, &message, MSG_DONTWAIT | MSG_NOSIGNAL);
         if (count < 0) {
             if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
                 continue;
@@ -100,7 +105,16 @@ static int send_all(int fd, const uint8_t *buffer, size_t length, int timeout_ms
             errno = EPIPE;
             return -1;
         }
-        offset += (size_t)count;
+
+        size_t consumed = (size_t)count;
+        while (first < iov_count && consumed >= iov[first].iov_len) {
+            consumed -= iov[first].iov_len;
+            ++first;
+        }
+        if (first < iov_count && consumed) {
+            iov[first].iov_base = (uint8_t *)iov[first].iov_base + consumed;
+            iov[first].iov_len -= consumed;
+        }
     }
     return 0;
 }
@@ -137,13 +151,16 @@ int mf_send_frame(
     SHA256(payload ? payload : (const uint8_t *)"", payload_length, digest);
     memcpy(header + 18, digest, sizeof(digest));
 
-    if (send_all(fd, header, sizeof(header), timeout_ms) < 0) {
-        return -1;
+    struct iovec vectors[2];
+    vectors[0].iov_base = header;
+    vectors[0].iov_len = sizeof(header);
+    int vector_count = 1;
+    if (payload_length) {
+        vectors[1].iov_base = (void *)payload;
+        vectors[1].iov_len = payload_length;
+        vector_count = 2;
     }
-    if (payload_length && send_all(fd, payload, payload_length, timeout_ms) < 0) {
-        return -1;
-    }
-    return 0;
+    return send_iov_all(fd, vectors, vector_count, timeout_ms);
 }
 
 /* Return values: 0 success, -1 OS error, -2 clean EOF, -3 truncated,
