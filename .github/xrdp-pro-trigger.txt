@@ -1,1 +1,1 @@
-Launch Ubuntu-style RDP desktop with preserved D-Bus session, xfconfd health check, Yaru theme, Ubuntu wallpaper and Plank dock.
+Launch fixed Ubuntu Yaru desktop: D-Bus session retained, xfconfd health check, Yaru theme and wallpaper, Ubuntu top panel and Plank dock.
