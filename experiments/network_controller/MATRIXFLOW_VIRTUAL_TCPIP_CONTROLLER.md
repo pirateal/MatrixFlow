@@ -1,6 +1,6 @@
 # MatrixFlow Virtual TCP/IP Controller (MVTCP) — Architecture Proposal
 
-**Status:** M1 packet envelope, route policy and two-agent relay integration pass CI. A minimal Linux TUN file-descriptor adapter and unit tests are implemented; privileged TUN creation and real OS TCP/UDP/ICMP forwarding remain unvalidated.
+**Status:** Linux MVTCP proof-of-concept validated on two independent GitHub-hosted Linux runners. Real TUN-backed IPv4 UDP and TCP pass across the authenticated MFC1 outbound HTTPS relay; eight simultaneous TCP streams (16 KiB each direction per flow) pass with byte-exact SHA-256 verification. Controlled TCP data-segment loss/retransmission is the current test target. This remains an experimental relay, not a production VPN.
 **Base:** MatrixFlow Network Reverse Controller, MFC1, branch `cache-aware-matrixflow-lab`.
 
 ## Goal
@@ -11,7 +11,27 @@ This is an overlay network, not a merger of physical subnets. It does not bypass
 
 ## Important boundary
 
-The current MFC1 prototype transports application messages using HTTPS request/response and recipient mailboxes. It has verified two-user binary relay, an eight-worker logical message mesh, and a synthetic MVT1 IP packet frame crossing the relay byte-for-byte. The TUN adapter now wraps the Linux `/dev/net/tun` interface, but no live TUN interface or transparent OS TCP/IP connectivity has yet been demonstrated.
+MFC1 remains the authenticated control and relay plane: agents initiate outbound HTTPS requests and the controller routes bounded binary frames through recipient mailboxes. On top of it, the MVTCP experiment now creates real Linux network namespaces and TUN interfaces on two separate GitHub-hosted runners. The endpoints exchange actual IPv4 UDP and TCP traffic through those TUNs. Eight simultaneous TCP connections each transferred 16,384 bytes in both directions, with exact payload and SHA-256 checks at both applications. The eight-flow test is [run #51893847116](https://github.com/pirateal/MatrixFlow/actions/runs/51893847116); the four-flow predecessor is [run #51893650759](https://github.com/pirateal/MatrixFlow/actions/runs/51893650759).
+
+This verifies a working relayed TCP/IP overlay for the tested Linux topology. It does not establish direct peer sockets, persistent connectivity beyond the temporary GitHub Actions tunnel, general internet egress, production throughput, IPv6, Windows support, relay-restart recovery, or controlled packet-loss recovery. The relay mailbox is in-memory, so messages queued but not delivered when the controller restarts are not durable.
+
+## Verified implementation (December 2026)
+
+The following items are implemented and tested, not merely design goals:
+
+- MFC1 authenticated node identities and recipient ACLs, using GitHub OIDC identities in the hosted-runner workflow.
+- MVT1 IPv4 packet envelope carried as binary MFC1 payload.
+- Linux `/dev/net/tun` adapter and isolated per-runner network namespaces.
+- Real UDP request/reply between virtual addresses `10.240.0.1` and `10.240.0.2`.
+- Real TCP handshake, application data, bidirectional response, FIN/half-close and teardown.
+- Four- and eight-connection concurrent TCP stress runs, with each flow moving 16 KiB in each direction and matching SHA-256 digests.
+- Cleanup of temporary gateway, rendezvous comments and runner network namespaces.
+
+The eight-flow run reported 131,072 application bytes in each direction. Bob's TUN transmit counter showed 136,064 TCP payload bytes in the return direction, including additional TCP retransmission traffic; the application still received and verified the exact 131,072-byte stream. This is not a calibrated loss test.
+
+### Current transport and failure boundaries
+
+The current data path uses MFC1 HTTPS request/response polling and in-memory recipient mailboxes. It is intentionally simple and has passed the real TCP tests, but it is not a high-throughput packet tunnel. Relay restarts discard queued/in-flight mailbox state; a TCP connection interrupted by a controller restart is not promised to resume. The current workflow uses a temporary public HTTPS tunnel and ephemeral runners. The next experiment deliberately drops one TCP data segment at Bob's TUN receive boundary and requires Alice's Linux TCP stack to retransmit it before the application stream can complete.
 
 ## Proposed layers
 
