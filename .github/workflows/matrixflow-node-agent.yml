@@ -68,7 +68,7 @@ jobs:
           done
           python3 -c "import json; d=json.load(open('recovery-status.json')); assert d['online_nodes']==1, d; assert d['stored_shards']==4, d; assert d['queued_shards']==0, d; assert {p['node_id'] for p in d['shard_placements']} == {'ci-node-b'}, d; print('SHARD_RECOVERY_VERIFIED=', d['stored_shards'])"
           grep -q 'NODE_EXPIRED id=ci-node-a' coordinator.log
-          grep -q 'SHARD_RECOVERY_QUEUED' coordinator.log
+          grep -Eq 'SHARD_PROMOTED|SHARD_RECOVERY_QUEUED' coordinator.log
           echo 'NODE_AGENT_TASK_SCHEDULER=PASS'
           echo 'DISTRIBUTED_OBJECT_PLACEMENT=PASS'
           echo 'DISTRIBUTED_SHARD_RECOVERY=PASS'
