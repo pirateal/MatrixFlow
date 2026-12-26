@@ -599,10 +599,12 @@ def make_handler(state: ControllerState):
                     body.get("lease_seconds", 60),
                 )
                 if status != 200:
-                    self._send_json(status, {
-                        "ok": False,
-                        "error": "compute_worker_required" if status == 403 else "invalid_claim",
-                    })
+                    error = {
+                        400: "invalid_claim",
+                        403: "compute_worker_required",
+                        503: "compute_queue_disabled",
+                    }.get(status, "claim_failed")
+                    self._send_json(status, {"ok": False, "error": error})
                     return
                 if task is None:
                     self.send_response(204)
