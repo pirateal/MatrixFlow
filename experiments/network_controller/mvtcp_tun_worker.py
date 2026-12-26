@@ -49,6 +49,10 @@ class Endpoint:
         self.drop_first_tcp_data = args.drop_first_tcp_data
         self.dropped_tcp_sequence = None
         self.retransmitted_dropped_tcp_sequence = False
+        self.reorder_first_two_tcp_data = args.reorder_first_two_tcp_data
+        self.held_tcp_packet = None
+        self.held_tcp_sequence = None
+        self.reordered_tcp_packets = False
         self.tx = threading.Thread(target=self.read_tun, daemon=True)
         self.rx = threading.Thread(target=self.read_relay, daemon=True)
 
@@ -130,6 +134,33 @@ class Endpoint:
                                     "MVTCP_TCP_RETRANSMISSION_OBSERVED seq=" + str(tcp_sequence)
                                     + " bytes=" + str(tcp_payload_len), flush=True
                                 )
+                    if self.reorder_first_two_tcp_data and packet.protocol == 6:
+                        ip_header_len = (packet.payload[0] & 15) * 4
+                        tcp_header_len = ((packet.payload[ip_header_len + 12] >> 4) * 4)
+                        tcp_payload_len = len(packet.payload) - ip_header_len - tcp_header_len
+                        if tcp_payload_len > 0:
+                            tcp_sequence = int.from_bytes(
+                                packet.payload[ip_header_len + 4:ip_header_len + 8], "big"
+                            )
+                            if self.held_tcp_packet is None:
+                                self.held_tcp_packet = packet.payload
+                                self.held_tcp_sequence = tcp_sequence
+                                print(
+                                    "MVTCP_TCP_REORDER_HOLD_FIRST_DATA seq=" + str(tcp_sequence)
+                                    + " bytes=" + str(tcp_payload_len), flush=True
+                                )
+                                continue
+                            if not self.reordered_tcp_packets and tcp_sequence != self.held_tcp_sequence:
+                                self.tun.write_packet(packet.payload)
+                                self.tun.write_packet(self.held_tcp_packet)
+                                self.reordered_tcp_packets = True
+                                print(
+                                    "MVTCP_TCP_REORDER_PASS first_seq=" + str(self.held_tcp_sequence)
+                                    + " second_seq=" + str(tcp_sequence), flush=True
+                                )
+                                self.held_tcp_packet = None
+                                self.held_tcp_sequence = None
+                                continue
                     print("MVTCP_TRACE_RX role=" + self.args.role + " proto=" + str(packet.protocol) + " src=" + str(packet.source) + " dst=" + str(packet.destination) + " bytes=" + str(len(packet.payload)) + " tcp_flags=" + hex(flags), flush=True)
                     self.tun.write_packet(packet.payload)
                 finally:
@@ -160,7 +191,11 @@ def main():
     parser.add_argument("--ready-file")
     parser.add_argument(
         "--drop-first-tcp-data", action="store_true",
-        help="test-only: discard the first inbound TCP data segment at the echo endpoint",
+        help="test-only: discard the first inbound TCP data segment",
+    )
+    parser.add_argument(
+        "--reorder-first-two-tcp-data", action="store_true",
+        help="test-only: deliver the second inbound TCP data segment before the first",
     )
     args = parser.parse_args()
     token = os.environ.get("MFC_TOKEN", "")
@@ -252,6 +287,8 @@ def main():
                     )
                 print("MVTCP_TCP_RESPONSE_DRAIN_PASS bytes=" + str(endpoint.tcp_payload_bytes)
                       + " fin_packets=" + str(endpoint.tcp_fin_packets), flush=True)
+                if args.reorder_first_two_tcp_data and not endpoint.reordered_tcp_packets:
+                    raise RuntimeError("echo endpoint did not reorder two TCP data segments")
                 if args.drop_first_tcp_data:
                     if endpoint.dropped_tcp_sequence is None:
                         raise RuntimeError("fault injection did not drop a TCP data segment")
@@ -283,6 +320,9 @@ def main():
                         "MVTCP_TCP_LOSS_RECOVERY_PASS role=" + args.role
                         + " seq=" + str(endpoint.dropped_tcp_sequence), flush=True
                     )
+                if args.reorder_first_two_tcp_data:
+                    if not endpoint.reordered_tcp_packets:
+                        raise RuntimeError("client endpoint did not reorder two TCP data segments")
             else:
                 client_code = (
                     "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
