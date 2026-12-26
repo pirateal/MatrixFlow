@@ -162,3 +162,27 @@ This establishes that the first inference stream was dispatched to all eight Pet
 - The isolated 8B workflow retry is [#51910076712](https://github.com/pirateal/MatrixFlow/actions/runs/51910076712). At this report update, its preflight is still running; no new forward or token-generation result has been recorded.
 
 Acceptance remains unchanged: successful direct remote forward, successful cached decode responses, generated output and parsed tool-call validation are all required. Eight workers loading layers and reaching the inference handler is meaningful transport progress, but it is not a distributed inference pass.
+
+
+
+## Worker auto-shutdown integration — 26 December 2026
+
+The Hermes eight-worker workflow previously left all eight Petals server jobs running until their individual timeouts after the inference client had already failed. MatrixFlow already had a reusable supervisor in `experiments/petals-eight-worker/run_worker_supervised.py`; it polls the GitHub Actions jobs API and stops its child process group when the named inference client reaches a completed state, whether success or failure. It also has a hard maximum runtime and graceful-to-forceful shutdown.
+
+Commit [19edc4e](https://github.com/pirateal/MatrixFlow/commit/19edc4e9f5a6248b25666a920e71a8ff224f2f60) integrates that supervisor into the eight-worker Hermes workflow:
+
+- Adds the minimal `actions: read` permission alongside `contents: read`.
+- Supplies the worker jobs with the workflow token and exact distributed-client job name.
+- Runs the existing supervisor around each Petals model-server process, polling every five seconds and enforcing a 21-minute maximum.
+- Retains per-worker logs as workflow artifacts.
+- Adds supervisor syntax compilation and its unit tests to preflight.
+
+This is a scheduling/resource-efficiency improvement, not an inference fix. It should release hosted CPU workers shortly after the client completes instead of consuming the remaining worker timeout. The new validation/inference attempt is [#51910076712](https://github.com/pirateal/MatrixFlow/actions/runs/51910076712); its preflight was installing the pinned Petals runtime when this note was written. The supervisor tests and the eight-worker diagnostic must pass before claiming this integration is validated.
+
+### Current evidence boundary
+
+- Confirmed: two-runner Petals/Hivemind DHT binary transfer with matching SHA-256 and reverse acknowledgement.
+- Confirmed: the Hermes 3 8B client can discover 32/32 remote blocks from eight different worker peers.
+- Confirmed: all eight workers loaded their assigned four-layer shard and entered the first server-side inference handler in run #51909239696.
+- Not confirmed: successful 8B prefill, any generated token, a valid tool-call parse, or a successful multi-worker inference session.
+- The next diagnostic uses a one-token ordinary Llama forward before the cached session and traces the real P2P stream open, request write and response read. This will distinguish ordinary remote-forward failure from the KV-cache stream failure.
