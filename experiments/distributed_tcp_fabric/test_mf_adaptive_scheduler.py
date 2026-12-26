@@ -22,6 +22,11 @@ class MatrixFlowAdaptiveSchedulerTests(unittest.TestCase):
         fast_tile = adaptive_tile_size(8_000_000.0)
         self.assertGreaterEqual(fast_tile, slow_tile)
 
+    def test_measured_runner_rate_difference_changes_tile_size(self):
+        coordinator_rate = adaptive_tile_size(17_000_000.0)
+        remote_rate = adaptive_tile_size(23_500_000.0)
+        self.assertGreater(remote_rate, coordinator_rate)
+
     def test_tile_size_is_multiple_of_tile_unit(self):
         for rate in (100_000.0, 1_000_000.0, 3_500_000.0, 9_000_000.0, 50_000_000.0):
             self.assertEqual(adaptive_tile_size(rate) % 4096, 0)
