@@ -215,40 +215,42 @@ A separate concurrent attempt, [run #51804430917](https://github.com/pirateal/Ma
 This is now proof of application-level user-to-user communication through a MatrixFlow relay controller, not direct peer-to-peer sockets. Both users initiated outbound connections; the controller routed the message between their mailboxes.
 
 
-## Verified cross-runner TCP streams over MVTCP
 
-The Linux TUN overlay now carries real TCP sockets between two independent GitHub-hosted Linux runners, not merely application messages or synthetic packet frames.
+## Verified concurrent cross-runner TCP streams over MVTCP
 
-The single-stream acceptance run was followed by a concurrent-flow stress test:
+The Linux TUN overlay carries real TCP sockets between separate GitHub-hosted Linux runners. This is a real TCP/IP data path, not merely application messages or synthetic packet frames.
 
-[Four-concurrent-TCP-stream run #51893650759](https://github.com/pirateal/MatrixFlow/actions/runs/51893650759)
+Two successive stress levels passed:
 
-The test starts four TCP client sockets together on Alice and accepts four independent connections on Bob. Each connection sends 16,384 bytes, performs a half-close, receives the complete echoed payload, and verifies exact byte equality and SHA-256.
+- [Four-concurrent-TCP-stream run #51893650759](https://github.com/pirateal/MatrixFlow/actions/runs/51893650759)
+- [Eight-concurrent-TCP-stream run #51893847116](https://github.com/pirateal/MatrixFlow/actions/runs/51893847116)
 
-| Acceptance check | Result |
-|---|---:|
-| Independent TCP connections | 4 concurrent |
-| Alice → Bob application payload | 65,536 bytes |
-| Bob → Alice application payload | 65,536 bytes |
-| Per-flow payload | 16,384 bytes each direction |
-| SHA-256 per flow | Identical at both endpoints |
-| TCP handshake and FIN/half-close | PASS |
-| Linux TUN packet forwarding | PASS |
-| Authenticated MFC1 relay delivery | PASS |
-| Alice, Bob, gateway and cleanup jobs | PASS |
+Each client opens independent TCP sockets concurrently. Every connection sends 16,384 bytes, half-closes its sending side, receives the complete echoed stream, and verifies exact byte equality and SHA-256.
 
-Payload digest for each flow:
+| Acceptance check | Four-flow run | Eight-flow run |
+|---|---:|---:|
+| Concurrent TCP connections | 4 | 8 |
+| Alice → Bob application payload | 65,536 bytes | 131,072 bytes |
+| Bob → Alice application payload | 65,536 bytes | 131,072 bytes |
+| Per-flow payload each direction | 16,384 bytes | 16,384 bytes |
+| SHA-256 per flow | Match | Match |
+| TCP handshake and FIN/half-close | PASS | PASS |
+| Linux TUN packet forwarding | PASS | PASS |
+| Authenticated MFC1 relay delivery | PASS | PASS |
+| Alice, Bob, gateway and cleanup | PASS | PASS |
+
+Payload digest for every flow:
 
 `a1f259d4365ed4320c377ce26f5c8c56dcdc9a89e7b641bfd8eabfbbeac86654`
 
-The relay-side TUN counter recorded 68,032 bytes of TCP payload transmission for 65,536 application bytes in the return direction. This includes TCP retransmission traffic; the receiving TCP stack reassembled the stream and the application verified the exact 65,536-byte result. This is useful evidence that TCP's own sequencing/retransmission behavior is operating over the MVTCP packet path, but it is not yet a controlled packet-loss benchmark.
+In the eight-flow run, Bob's TUN transmit counter recorded 136,064 bytes of TCP payload transmissions for 131,072 application bytes in the return direction. This includes additional TCP retransmission traffic; Alice's TCP stack reassembled the streams and the application verified all 131,072 bytes exactly. This demonstrates that TCP sequencing and retransmission behavior operate over the MVTCP packet path, but it is not yet a controlled packet-loss benchmark.
 
-**What this proves:** separate Linux network namespaces on separate GitHub-hosted VMs can establish multiple simultaneous IPv4 TCP connections over the authenticated outbound-only MatrixFlow relay. It is a real TCP/IP overlay data path.
+**What this proves:** separate Linux network namespaces on separate GitHub-hosted VMs can establish eight simultaneous IPv4 TCP connections over the authenticated outbound-only MatrixFlow relay, exchange 256 KiB of application payload in total, and verify every stream byte-for-byte.
 
 **What it does not yet prove:** production-grade performance, long-duration stability, recovery after relay restart, controlled packet-loss behavior, IPv6, Windows TUN integration, or unrestricted internet egress. The current transport is still the MFC1 HTTPS polling/mailbox relay, not a direct peer socket or a persistent high-throughput data channel.
 
 Next engineering steps:
-1. Repeat with increasing concurrent connection counts and longer streams.
+1. Repeat with longer streams and higher concurrent connection counts.
 2. Add controlled loss, delay, reordering and relay restart tests; record throughput, latency and retransmissions.
 3. Implement a restricted third-node egress gateway with explicit destination/port ACLs and NAT; keep default-deny and do not expose an open proxy.
 4. Evaluate a persistent TLS data channel (then QUIC where outbound UDP is available) to reduce per-packet HTTPS polling overhead.
