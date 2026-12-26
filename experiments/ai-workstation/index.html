@@ -96,13 +96,21 @@ textarea{min-height:230px;resize:vertical}.filelist{display:grid;gap:7px}.fileit
 <section class="view" id="chat">
   <h2 class="section-title">Local model chat</h2>
   <p class="section-sub">Chat runs on the GitHub-hosted runner through Ollama. Model is pinned for repeatable CPU-side measurements.</p>
-  <div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>Inference engine</h3><span id="llmState" class="chat-model">Checking Ollama…</span></div><div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><label for="modelSelect" class="tiny">ACTIVE MODEL</label><select id="modelSelect" class="calcinput" style="width:auto;min-width:250px"><option value="qwen3:8b-q4_K_M">Qwen3 8B · Q4_K_M · 5.2 GB</option><option value="qwen2.5:1.5b">Qwen2.5 1.5B · Q4_K_M · 986 MB</option></select></div><div class="kv"><span>Runtime</span><span>Ollama local API</span><span>Available models</span><span>Qwen2.5 1.5B and Qwen3 8B (Q4_K_M)</span><span>Context</span><span>2,048 tokens</span><span>Output cap</span><span>160 tokens per response</span><span>Compute</span><span>Hosted runner CPU (GPU not assumed)</span></div></div>
+  <div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>Inference engine</h3><span id="llmState" class="chat-model">Checking Ollama…</span></div><div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><label for="modelSelect" class="tiny">ACTIVE MODEL</label><select id="modelSelect" class="calcinput" style="width:auto;min-width:250px"><option value="qwen2.5:1.5b">Qwen2.5 1.5B · Q4_K_M · 986 MB</option><option value="qwen3:8b-q4_K_M">Qwen3 8B · Q4_K_M · 5.2 GB</option></select></div><div class="kv"><span>Runtime</span><span>Ollama local API</span><span>Available models</span><span>Qwen2.5 1.5B and Qwen3 8B (Q4_K_M)</span><span>Context</span><span>2,048 tokens</span><span>Output cap</span><span>160 tokens per response</span><span>Compute</span><span>Hosted runner CPU (GPU not assumed)</span></div></div>
   <div class="chat-layout">
     <div class="panel">
       <div class="panel-head"><h3>Conversation</h3><span class="tiny">STREAMING TOKENS</span></div>
       <div class="chatlog" id="chatLog" aria-live="polite"><div class="bubble assistant"><div class="bubble-label">MATRIXFLOW ASSISTANT</div>Ollama chat will appear here once the model is loaded. Ask about MatrixFlow, hardware, Linux or transformer inference.</div></div>
       <form id="chatForm" class="chat-entry"><textarea id="chatInput" placeholder="Ask the local model something…" rows="2" maxlength="1800"></textarea><button class="btn primary" id="sendChat" type="submit">Send</button></form>
       <div class="chat-actions"><button class="btn warn" id="speedTest">Run standard token-speed test</button><button class="btn" id="clearChat">Clear conversation</button></div>
+      <div class="chat-actions" id="voiceControls">
+        <button class="btn" id="micButton" type="button">🎙 Start microphone</button>
+        <button class="btn" id="speakLast" type="button">🔊 Speak last reply</button>
+        <button class="btn" id="stopSpeech" type="button">Stop speaking</button>
+        <label class="tiny" style="align-self:center"><input type="checkbox" id="autoSpeak" checked style="accent-color:#63d6e8"> Speak replies automatically</label>
+        <span class="tiny" id="voiceStatus" role="status" style="align-self:center">Voice features use your browser.</span>
+      </div>
+      <div class="notice">Speech input uses your browser's speech-recognition support and requires microphone permission. Spoken replies use the browser's built-in voice. Chrome and Edge generally provide the best support; a text-only fallback remains available.</div>
       <div class="tiny">One inference at a time · max 160 generated tokens · max 8 message turns in request · short cooldown between calls.</div>
     </div>
     <div class="chat-side">
@@ -172,6 +180,79 @@ async function loadFiles(){try{const d=await api("/api/files");$("fileCount").te
 async function openFile(id,path){$("fileTitle").textContent=path;$("filePreview").textContent="Loading…";try{const d=await api("/api/file?id="+encodeURIComponent(id));$("filePreview").textContent=d.content}catch(e){$("filePreview").textContent="ERROR: "+e.message}}
 let chatHistory=[];
 let chatBusy=false;
+let lastAssistantText="";
+let speechRecognition=null;
+let microphoneActive=false;
+
+function speakReply(text){
+ if(!("speechSynthesis" in window) || !text || !text.trim()) return;
+ window.speechSynthesis.cancel();
+ const utterance=new SpeechSynthesisUtterance(text);
+ utterance.lang="en-AU";
+ utterance.rate=1;
+ const voices=window.speechSynthesis.getVoices();
+ utterance.voice=voices.find(v=>v.lang==="en-AU")||voices.find(v=>v.lang.startsWith("en"))||null;
+ utterance.onerror=event=>{$("voiceStatus").textContent="Speech output error: "+(event.error||"unavailable")};
+ window.speechSynthesis.speak(utterance);
+ $("voiceStatus").textContent="Speaking reply…";
+ utterance.onend=()=>{$("voiceStatus").textContent="Ready"};
+}
+function setupSpeechInput(){
+ const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!Recognition){
+  $("micButton").disabled=true;
+  $("voiceStatus").textContent="Speech recognition is not available in this browser. Try Chrome or Edge.";
+  return;
+ }
+ speechRecognition=new Recognition();
+ speechRecognition.lang="en-AU";
+ speechRecognition.continuous=false;
+ speechRecognition.interimResults=false;
+ speechRecognition.maxAlternatives=1;
+ speechRecognition.onstart=()=>{
+  microphoneActive=true;
+  $("micButton").textContent="■ Stop microphone";
+  $("voiceStatus").textContent="Listening… speak now";
+ };
+ speechRecognition.onresult=event=>{
+  const transcript=event.results?.[0]?.[0]?.transcript||"";
+  if(transcript.trim()){
+   $("chatInput").value=transcript.trim();
+   $("chatInput").focus();
+   $("voiceStatus").textContent="Recognised. Review the text and press Send.";
+  } else {
+   $("voiceStatus").textContent="No speech was recognised. Try again.";
+  }
+ };
+ speechRecognition.onerror=event=>{
+  const reason=event.error==="not-allowed"?"Microphone permission was denied.":
+    event.error==="no-speech"?"No speech detected. Try again.":
+    event.error==="audio-capture"?"No microphone was found.":
+    "Speech recognition error: "+event.error;
+  $("voiceStatus").textContent=reason;
+ };
+ speechRecognition.onend=()=>{
+  microphoneActive=false;
+  $("micButton").textContent="🎙 Start microphone";
+ };
+}
+$("micButton").addEventListener("click",()=>{
+ if(!speechRecognition){$("voiceStatus").textContent="Use a browser with Web Speech recognition, such as Chrome or Edge.";return}
+ try{
+  if(microphoneActive) speechRecognition.stop();
+  else speechRecognition.start();
+ }catch(error){$("voiceStatus").textContent="Microphone could not start: "+error.message}
+});
+$("speakLast").addEventListener("click",()=>{
+ if(lastAssistantText) speakReply(lastAssistantText);
+ else $("voiceStatus").textContent="There is no assistant reply to speak yet.";
+});
+$("stopSpeech").addEventListener("click",()=>{
+ if("speechSynthesis" in window) window.speechSynthesis.cancel();
+ $("voiceStatus").textContent="Speech stopped.";
+});
+if("speechSynthesis" in window) window.speechSynthesis.onvoiceschanged=()=>{};
+setupSpeechInput();
 async function checkLLM(){
  try{
   const d=await api("/api/llm/status");
@@ -228,7 +309,16 @@ async function sendChat(text){
   showMetric("promptCount",stats?.prompt_eval_count??"—");
   showMetric("totalTime",(stats?.total_duration?stats.total_duration/1e9:elapsed).toFixed(2)+" s");
   const meta=document.createElement("div");meta.className="tiny";meta.style.marginTop="7px";meta.textContent=(generated??"—")+" generated tokens · "+(speed===null?"speed unavailable":speed.toFixed(2)+" tok/s")+" · "+(ttft===null?"TTFT n/a":(ttft/1000).toFixed(2)+" s to first token");assistant.appendChild(meta);
-  if(!assembled)assistant.textContent="The model returned an empty response.";
+  if(!assembled.trim()){
+   assistant.textContent=stats?.eval_count
+     ? "The model generated "+stats.eval_count+" tokens but returned no display text. Try Qwen2.5 1.5B or send the prompt again."
+     : "The model returned an empty response. Check that Ollama is running and the selected model is loaded.";
+   assistant.classList.add("chat-error");
+   chatHistory.pop();
+  } else {
+   lastAssistantText=assembled;
+   if($("autoSpeak").checked) speakReply(assembled);
+  }
  }catch(e){assistant.textContent="ERROR: "+e.message;assistant.classList.add("chat-error");chatHistory.pop()}
  finally{chatBusy=false;$("sendChat").disabled=false;$("speedTest").disabled=false;$("chatInput").focus();checkLLM()}
 }
