@@ -5,6 +5,7 @@ KV-cache diagnostics are emitted per prefill/decode RPC for fault isolation.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import statistics
@@ -22,6 +23,38 @@ import petals.client.routing.sequence_manager as sequence_manager_module
 sequence_manager_module.DHT = MatrixFlowIPFSDHT
 
 from petals import AutoDistributedModelForCausalLM
+
+from petals.client.inference_session import _ServerInferenceSession
+
+
+async def _matrixflow_trace_inference_inputs(queue, input_timeout=None):
+    """Log whether Petals actually yields each queued request into its P2P stream."""
+    sequence = 0
+    while True:
+        print(
+            f"MFC_CLIENT_STREAM_WAIT sequence={sequence + 1}",
+            flush=True,
+        )
+        request = await asyncio.wait_for(queue.get(), input_timeout)
+        sequence += 1
+        print(
+            f"MFC_CLIENT_STREAM_YIELD sequence={sequence} "
+            f"uid={request.uid!r} tensors={len(request.tensors)} "
+            f"metadata_bytes={len(request.metadata)}",
+            flush=True,
+        )
+        yield request
+        if not request.uid and not request.tensors:
+            print("MFC_CLIENT_STREAM_END=PASS", flush=True)
+            break
+
+
+# Keep Petals' session logic intact; instrument only its queue-to-stream adapter.
+_ServerInferenceSession._read_inputs_from_queue = staticmethod(
+    _matrixflow_trace_inference_inputs
+)
+print("MFC_CLIENT_STREAM_DIAGNOSTICS=INSTALLED", flush=True)
+
 
 
 MODEL_NAME = os.environ.get("MODEL_NAME", "bigscience/bloom-560m")
