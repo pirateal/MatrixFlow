@@ -176,6 +176,8 @@ jobs:
       - name: Load and announce assigned Hermes 3 transformer blocks
         timeout-minutes: 19
         run: |
+          # Petals max_batch_size is total tokens (batch size × sequence length).
+          # Keep the scheduler cap aligned with the 256-token worker context.
           set +e
           timeout --foreground --signal=TERM --kill-after=12s 1080s \
             python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
@@ -189,8 +191,6 @@ jobs:
               --block_indices "${{ matrix.worker.blocks }}" \
               --num_handlers 1 \
               --sender_threads 1 \
-              # max_batch_size counts total prefill/decode tokens, not sequences.
-              # The Hermes tool prompt is multi-token; 1 would reject its first prefill.
               --max_batch_size "$MF_WORKER_MAX_BATCH_TOKENS" \
               --inference_max_length "$MF_WORKER_MAX_LENGTH" \
               --max_disk_space 8GB \
