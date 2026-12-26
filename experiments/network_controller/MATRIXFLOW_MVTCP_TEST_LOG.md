@@ -53,6 +53,8 @@ Test overlay addresses: Alice `10.240.0.1`, Bob `10.240.0.2`. The example prefix
 
 | Live UDP request/reply through separate Alice/Bob TUN interfaces | [#51894803379](https://github.com/pirateal/MatrixFlow/actions/runs/51894803379) | PASS |
 | Eight-worker MFC1 logical mesh: 56 directed binary messages, 56 ACKs | [#51895482299](https://github.com/pirateal/MatrixFlow/actions/runs/51895482299) | PASS |
+| Eight-worker MFC1 mesh rerun: 56 directed binary messages, 56 ACKs | [#51896115560](https://github.com/pirateal/MatrixFlow/actions/runs/51896115560) | PASS |
+| Public HTTPS MFC1 two-user relay: 16 KiB binary payload hash-checked and recipient acknowledged | [#51896115535](https://github.com/pirateal/MatrixFlow/actions/runs/51896115535) | PASS |
 
 ### Eight-flow acceptance figures
 
