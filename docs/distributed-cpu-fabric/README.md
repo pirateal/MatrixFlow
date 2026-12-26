@@ -113,3 +113,20 @@ Run 51958187875 verified a complete directed message exchange among eight runner
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/51958187875
 
 This is a full logical all-to-all communication mesh implemented by a TCP hub. Every peer can address every other peer, while only needing an outbound connection. The hub forwards payloads and acknowledgements. The worker machines do not yet have direct peer-to-peer sockets; the hub remains the network relay.
+
+
+## Sustained all-to-all traffic test
+
+Run 51958375469 extended the eight-peer full mesh to 32 message rounds per destination. Each runner sent 32 distinct 256-byte messages to each of the other seven runners over one persistent TCP connection, received 224 messages, validated each payload, and returned 224 SHA-256 acknowledgements.
+
+- Peers: 8
+- Directed messages: 1,792
+- Verified acknowledgements: 1,792
+- Payload data forwarded: 458,752 bytes, excluding protocol headers and acknowledgements
+- Each peer: 224 sent, 224 received, 224 acknowledgements verified
+- Errors: 0
+- Individual peer session times in this run: approximately 4.7–6.3 seconds for most peers; one queued worker had a shorter measured active session.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51958375469
+
+The hub now passes both a one-shot all-to-all exchange and a sustained multi-frame exchange. This is a more meaningful communication test than simply opening sockets: it validates repeated routing, message framing, per-message integrity, acknowledgements, and persistent connections.
