@@ -330,6 +330,14 @@ fn agent(addr: &str, node_id: &str) -> Result<(), String> {
                                     Err(e) => eprintln!("SHARD_STORE_REJECTED {e}"),
                                 }
                             }
+                            if let Some((object_id,index)) = payload.fetch {
+                                if let Some(shard) = shard_cache.get(&object_id,index).cloned() {
+                                    let report=Message::ShardFetched { node_id:node_id.into(), shard };
+                                    if let Err(e)=send(&mut stream,&report).and_then(|_|read_ack(&mut reader).map(|_|())) {
+                                        eprintln!("fetch shard report failed: {e}"); break;
+                                    }
+                                } else { eprintln!("SHARD_FETCH_MISS object={object_id} index={index}"); }
+                            }
                             if let Some(task) = payload.task {
                                 let result = match compute(&task) { Ok(v) => v, Err(e) => { eprintln!("task {} rejected locally: {e}", task.task_id); continue; } };
                                 println!("TASK_EXECUTED id={} result={result}", task.task_id);
@@ -356,6 +364,23 @@ fn submit(addr: &str, task_id: &str, operation: &str, a: u8, b: u8) -> Result<()
     send(&mut stream, &Message::SubmitTask { task })?;
     read_ack(&mut reader).map(|_| ())
 }
+fn fetch_object(addr: &str, object_id: &str) -> Result<Vec<u8>, String> {
+    let mut stream=TcpStream::connect(addr).map_err(|e|e.to_string())?;
+    let reader_stream=stream.try_clone().map_err(|e|e.to_string())?;
+    let mut reader=BufReader::new(reader_stream);
+    send(&mut stream,&Message::FetchObject { object_id:object_id.into() })?;
+    read_ack(&mut reader)?;
+    for _ in 0..60 {
+        thread::sleep(Duration::from_secs(1));
+        send(&mut stream,&Message::GetObject { object_id:object_id.into() })?;
+        match read_ack(&mut reader) {
+            Ok(a)=>if let Some(bytes)=a.object_bytes { return Ok(bytes); },
+            Err(e) if e.contains("not yet reconstructed")=>{},
+            Err(e)=>return Err(e)
+        }
+    }
+    Err("timed out waiting for object reconstruction".into())
+}
 fn store_object(addr: &str, object_id: &str, bytes: &[u8], shard_size: usize) -> Result<(), String> {
     let mut stream=TcpStream::connect(addr).map_err(|e|e.to_string())?; let reader_stream=stream.try_clone().map_err(|e|e.to_string())?; let mut reader=BufReader::new(reader_stream);
     send(&mut stream,&Message::SubmitObject { object_id:object_id.into(), bytes:bytes.to_vec(), shard_size })?; read_ack(&mut reader).map(|_|())
@@ -368,6 +393,14 @@ fn main() {
             let addr = args.get(2).map(String::as_str).unwrap_or("127.0.0.1:47831");
             let id = args.get(3).map(String::as_str).unwrap_or("node-unnamed");
             agent(addr, id)
+        },
+        Some("fetch") => {
+            let addr=args.get(2).map(String::as_str).unwrap_or("127.0.0.1:47831");
+            let id=args.get(3).map(String::as_str).unwrap_or("object-1");
+            match fetch_object(addr,id) {
+                Ok(bytes)=>{ println!("OBJECT_FETCHED id={id} bytes={} hex={}",bytes.len(),bytes.iter().map(|b|format!("{b:02x}")).collect::<String>()); Ok(()) },
+                Err(e)=>Err(e)
+            }
         },
         Some("store") => {
             let addr=args.get(2).map(String::as_str).unwrap_or("127.0.0.1:47831");
@@ -384,7 +417,7 @@ fn main() {
             let b = args.get(6).and_then(|v| v.parse().ok()).unwrap_or(0);
             submit(addr, id, op, a, b)
         },
-        _ => Err("usage: mf-node coordinator [bind-address] [status-bind-address] | agent [coordinator-address] [node-id] | submit [coordinator-address] [task-id] [fp4_add|fp4_xor] [a] [b] | store [coordinator-address] [object-id] [text] [shard-size]".into()),
+        _ => Err("usage: mf-node coordinator [bind-address] [status-bind-address] | agent [coordinator-address] [node-id] | submit [coordinator-address] [task-id] [fp4_add|fp4_xor] [a] [b] | store [coordinator-address] [object-id] [text] [shard-size] | fetch [coordinator-address] [object-id]".into()),
     };
     if let Err(e) = result { eprintln!("FATAL: {e}"); std::process::exit(1); }
 }
