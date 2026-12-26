@@ -1,0 +1,37 @@
+name: MatrixFlow Petals Worker Supervisor Tests
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - "experiments/petals-eight-worker/run_worker_supervised.py"
+      - "experiments/petals-eight-worker/test_worker_supervisor.py"
+      - ".github/workflows/matrixflow-petals-supervisor-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-petals-supervisor-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  supervisor-unit-tests:
+    name: Petals supervisor unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Compile supervisor and tests
+        run: |
+          python -m py_compile \
+            experiments/petals-eight-worker/run_worker_supervised.py \
+            experiments/petals-eight-worker/test_worker_supervisor.py
+      - name: Run supervisor unit tests
+        working-directory: experiments/petals-eight-worker
+        run: python -m unittest -v test_worker_supervisor.py
