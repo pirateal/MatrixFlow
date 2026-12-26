@@ -19,7 +19,7 @@ spec = importlib.util.spec_from_file_location("matrixflow_workstation_test", SER
 app = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(app)
 
-OBSERVED = {"openai": [], "ollama": []}
+OBSERVED = {"openai": [], "ollama": [], "redirect_target_hit": False}
 
 
 class MockProvider(BaseHTTPRequestHandler):
@@ -27,6 +27,22 @@ class MockProvider(BaseHTTPRequestHandler):
 
     def log_message(self, *_args):
         pass
+
+    def do_GET(self):
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", self.server.base + "/redirect-target")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if self.path == "/redirect-target":
+            OBSERVED["redirect_target_hit"] = True
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"OK")
+            return
+        self.send_error(404)
 
     def _body(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -77,18 +93,22 @@ class MockProvider(BaseHTTPRequestHandler):
                 self._sse({"choices":[],"usage":{"prompt_tokens":31,"completion_tokens":9}})
             else:
                 assert "max_completion_tokens" in payload
-                advertised = payload.get("tools", [])
-                names = [x.get("function",{}).get("name") for x in advertised]
-                assert names == ["get_runner_status", "run_matrixflow_matrix_probe"]
-                # Function names and JSON arguments are deliberately split across SSE
-                # frames to exercise fragmented streamed tool-call assembly.
-                self._sse({"choices":[{"delta":{"tool_calls":[{
-                    "index":0,"id":"call-mf-matrix","type":"function",
-                    "function":{"name":"run_matrixflow_","arguments":"{"}
-                }]}}]})
-                self._sse({"choices":[{"delta":{"tool_calls":[{
-                    "index":0,"function":{"name":"matrix_probe","arguments":"}"}
-                }]}}]})
+                if not payload.get("tools"):
+                    self._sse({"choices":[{"delta":{"content":"OpenAI mock normal response without tool access."}}]})
+                    self._sse({"choices":[],"usage":{"prompt_tokens":21,"completion_tokens":8}})
+                else:
+                    advertised = payload.get("tools", [])
+                    names = [x.get("function",{}).get("name") for x in advertised]
+                    assert names == ["get_runner_status", "run_matrixflow_matrix_probe"]
+                    # Function names and JSON arguments are deliberately split across SSE
+                    # frames to exercise fragmented streamed tool-call assembly.
+                    self._sse({"choices":[{"delta":{"tool_calls":[{
+                        "index":0,"id":"call-mf-matrix","type":"function",
+                        "function":{"name":"run_matrixflow_","arguments":"{"}
+                    }]}}]})
+                    self._sse({"choices":[{"delta":{"tool_calls":[{
+                        "index":0,"function":{"name":"matrix_probe","arguments":"}"}
+                    }]}}]})
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
             self.close_connection = True
@@ -185,6 +205,28 @@ class BridgeIntegrationTests(unittest.TestCase):
             app._matrixflow_tool_result("run_matrixflow_matrix_probe", {"command":"id"})
         with self.assertRaises(ValueError):
             app._matrixflow_tool_result("run_matrixflow_matrix_probe", [])
+
+    def test_external_tool_bridge_is_opt_in(self):
+        OBSERVED["openai"].clear()
+        self.configure("openai", "mock-openai-model")
+        app.CHAT_LAST_BY_IP["127.0.0.1"] = 0
+        status, raw = self.request("POST", "/api/provider/chat", {
+            "messages":[{"role":"user","content":"Say hello without using tools."}],
+            "tools":False
+        })
+        self.assertEqual(status, 200, raw)
+        events = [json.loads(line) for line in raw.splitlines() if line.strip()]
+        self.assertFalse(any("tool_results" in e for e in events), events)
+        self.assertTrue(any("normal response without tool access" in e.get("message",{}).get("content","") for e in events), events)
+        self.assertFalse(any("tools" in item for item in OBSERVED["openai"]))
+
+    def test_external_redirects_are_blocked(self):
+        OBSERVED["redirect_target_hit"] = False
+        request = Request(self.base + "/redirect",
+                          headers={"Authorization":"Bearer mock-provider-key"})
+        with self.assertRaises(HTTPError):
+            app._external_urlopen(request, timeout=5)
+        self.assertFalse(OBSERVED["redirect_target_hit"], "redirect target must not receive the provider request")
 
     def test_openai_sse_full_round_trip(self):
         OBSERVED["openai"].clear()
