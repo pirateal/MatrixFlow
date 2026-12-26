@@ -147,3 +147,12 @@ Run 51958554735 deliberately dropped worker 2's TCP connection after it had comp
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/51958554735
 
 This validates application-level reconnect and exact task resumption. It is not transparent TCP session migration: the worker reconnects and resumes from a verified application checkpoint.
+
+
+## Direct IPv6 reachability probe
+
+Run 51958725916 checked whether a GitHub-hosted runner had a public IPv6 address suitable for a direct inbound TCP listener. Peer A could not establish IPv6 egress to the public address-discovery endpoint, so the direct IPv6 test was skipped. This environment currently offers no usable public IPv6 path through this probe.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51958725916
+
+This does not change the working reverse-TCP relay design. Direct peer TCP remains unproven; the verified option is outbound TCP from each peer to the public relay.
