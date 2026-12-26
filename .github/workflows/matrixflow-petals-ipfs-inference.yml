@@ -7,7 +7,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-matrixflow-petals-ipfs-inference-${{ github.ref }}
+  # One Petals experiment at a time across all Petals workflow files.
+  # Prevents duplicate models from occupying separate hosted-runner pools.
+  group: matrixflow-petals-${{ github.ref }}
   cancel-in-progress: true
 
 env:
