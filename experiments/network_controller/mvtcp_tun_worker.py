@@ -384,8 +384,8 @@ def main():
                 # The server can finish writing before the TUN pump has drained
                 # every flow's queued response. Do not tear down the relay after
                 # observing only the first flow's payload/FIN.
-                expected_bytes = 8 * 1048576
-                drain_deadline = time.monotonic() + 300
+                expected_bytes = 8 * 262144
+                drain_deadline = time.monotonic() + 180
                 while time.monotonic() < drain_deadline:
                     if endpoint.tcp_payload_bytes >= expected_bytes and endpoint.tcp_fin_packets >= 8:
                         break
