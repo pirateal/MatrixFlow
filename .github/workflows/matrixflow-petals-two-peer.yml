@@ -51,7 +51,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "setuptools<81" wheel grpcio-tools
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
-          printf 'numpy==1.26.4\\n' > /tmp/petals-constraints.txt
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
           python - <<'PY'
@@ -78,27 +78,27 @@ jobs:
           MF_CLIENT_JOB_NAME: "Generate through two Petals CPU peers"
         run: |
           set +e
-          timeout --foreground --signal=TERM --kill-after=12s 780s \\
-            python -u experiments/petals-eight-worker/run_worker_supervised.py \\
-              --max-runtime 750 \\
-              --client-job-name "$MF_CLIENT_JOB_NAME" \\
-              -- \\
-            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \\
-              --initial_peers "$BOOTSTRAP_PEER" \\
-              --dht_prefix "$MF_DHT_PREFIX" \\
-              --public_name "${{ matrix.peer.name }}" \\
-              --daemon_startup_timeout 240 \\
-              --throughput 1.0 \\
-              --device cpu \\
-              --torch_dtype float32 \\
-              --block_indices "${{ matrix.peer.blocks }}" \\
-              --num_handlers 1 \\
-              --sender_threads 1 \\
-              --max_batch_size 1 \\
-              --inference_max_length 64 \\
-              --max_disk_space 3GB \\
-              --update_period 15 \\
-              --expiration 180 \\
+          timeout --foreground --signal=TERM --kill-after=12s 780s \
+            python -u experiments/petals-eight-worker/run_worker_supervised.py \
+              --max-runtime 750 \
+              --client-job-name "$MF_CLIENT_JOB_NAME" \
+              -- \
+            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+              --initial_peers "$BOOTSTRAP_PEER" \
+              --dht_prefix "$MF_DHT_PREFIX" \
+              --public_name "${{ matrix.peer.name }}" \
+              --daemon_startup_timeout 240 \
+              --throughput 1.0 \
+              --device cpu \
+              --torch_dtype float32 \
+              --block_indices "${{ matrix.peer.blocks }}" \
+              --num_handlers 1 \
+              --sender_threads 1 \
+              --max_batch_size 1 \
+              --inference_max_length 64 \
+              --max_disk_space 3GB \
+              --update_period 15 \
+              --expiration 180 \
               --balance_quality 0 2>&1 | tee petals-${{ matrix.peer.name }}.log
           server_status=${PIPESTATUS[0]}
           set -e
@@ -136,7 +136,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "setuptools<81" wheel grpcio-tools
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
-          printf 'numpy==1.26.4\\n' > /tmp/petals-constraints.txt
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
       - name: Discover both peers, run cross-peer forward, and generate text
