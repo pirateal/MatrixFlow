@@ -16,18 +16,19 @@ Requirements: Go 1.21 or newer.
 
 Linux:
     go build -o matrixflow-relay .
-    ./matrixflow-relay -public-ip YOUR_PUBLIC_IPV4
+    ./matrixflow-relay -public-ip YOUR_PUBLIC_IPV4 -force-public -allow-peers PEER_ID_1,PEER_ID_2
 
 Windows:
 1. Install Go 1.21 or newer.
 2. Forward TCP 4001 and UDP 4001 from the router to the Windows machine.
 3. Allow both inbound ports through Windows Defender Firewall.
 4. Set MATRIXFLOW_RELAY_PUBLIC_IP to the machine's public IPv4 address.
-5. Run start-relay-windows.bat.
+5. Set MATRIXFLOW_RELAY_ALLOW_PEERS to a comma-separated list of the coordinator and worker peer IDs.
+6. Run start-relay-windows.bat. For a public relay, the launch must also pass -force-public after port forwarding is verified.
 
 The process creates matrixflow-relay-key.bin on first launch and reuses it on subsequent launches. Keep this key file private and backed up; deleting it changes the relay's peer ID.
 
-The relay uses 0.0.0.0 listen addresses and, when -public-ip is supplied, advertises the public TCP and QUIC addresses. -force-public defaults to true; use it only after the router forwards the ports correctly. If the ISP uses carrier-grade NAT (CGNAT), inbound hosting from the home connection will not work without a public address or a separate VPS.
+The relay uses 0.0.0.0 listen addresses and, when -public-ip is supplied, advertises the public TCP and QUIC addresses. -force-public is opt-in and should be enabled only after the router forwards the ports correctly. If the ISP uses carrier-grade NAT (CGNAT), inbound hosting from the home connection will not work without a public address or a separate VPS.
 
 ## MatrixFlow client configuration
 
@@ -41,8 +42,8 @@ Add one or both advertised addresses to MFC_STATIC_RELAY_ADDRESSES in both the s
 
 ## Access control and operational caution
 
-By default, -allow-peers "*" permits any peer to reserve and use the relay. This is convenient for initial connectivity tests but makes the node a public bandwidth relay. Do not leave it open indefinitely on a metered or low-capacity connection.
+A peer allow-list is required. Supply -allow-peers ID1,ID2,... or MATRIXFLOW_RELAY_ALLOW_PEERS with the exact peer IDs allowed to reserve/use the relay. Both the coordinator and every worker that can be a source or destination must be listed.
 
-For a restricted experiment, pass -allow-peers ID1,ID2,... with the exact peer IDs allowed to reserve/use the relay. Both ends of each relayed connection must be in the list. The relay also caps concurrent circuits per peer; tune -max-circuits, -max-data-mib, and -max-duration to the available bandwidth and risk.
+The explicit value -allow-peers "*" disables peer filtering and permits any peer to reserve/use the relay. Use this only for a short, controlled connectivity test; it turns the node into a public bandwidth relay. The safe default is to refuse startup when no allow-list is configured. Both ends of each relayed connection must be in the list. The relay also caps concurrent circuits per peer; tune -max-circuits, -max-data-mib, and -max-duration to the available bandwidth and risk.
 
 The 256 MiB setting is per circuit and per direction, not a global bandwidth quota. It is intentionally bounded, but a public relay can still consume significant upload bandwidth. Monitor the machine and router traffic while testing.
