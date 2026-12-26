@@ -190,3 +190,8 @@ The MFC1 self-test passed 30 tests, including the combined ACK-and-next-poll int
 ## Eight-flow 256 KiB sustained TCP test
 
 The cross-runner TCP stress test now transfers 256 KiB per connection across eight concurrent sockets. [Run #51898321420](https://github.com/pirateal/MatrixFlow/actions/runs/51898321420) passed with 2 MiB application data in each direction (4 MiB total), all eight per-flow SHA-256 checks, same-flow out-of-order delivery at both endpoints, all response bytes drained, eight FIN packets, and successful gateway/cleanup jobs. Alice measured 0.050 MiB/s and Bob 0.057 MiB/s in this sample. This is a hosted-runner prototype measurement, not a production throughput claim.
+
+
+## Eight-flow 1 MiB-per-flow TCP stress test
+
+[Run #51898601363](https://github.com/pirateal/MatrixFlow/actions/runs/51898601363) passed with eight concurrent TCP sockets transferring 1 MiB per connection in each direction (8 MiB each way, 16 MiB total application payload). All eight SHA-256 checks matched at both endpoints, same-flow reordering passed at Alice and Bob, all response bytes drained, and all eight FIN packets were observed. Alice measured 0.062 MiB/s and Bob 0.076 MiB/s in this hosted-runner sample. This verifies a longer workload, not production throughput.
