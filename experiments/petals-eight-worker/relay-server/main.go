@@ -79,7 +79,7 @@ func loadOrCreateIdentity(path string) (crypto.PrivKey, error) {
 		return nil, fmt.Errorf("read identity key %q: %w", path, err)
 	}
 
-	_, key, err := crypto.GenerateEd25519Key(rand.Reader)
+	key, _, err := crypto.GenerateEd25519Key(rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("generate relay identity: %w", err)
 	}
