@@ -425,6 +425,11 @@ class Handler(BaseHTTPRequestHandler):
                 "options": {"temperature": 0.2, "top_p": 0.9,
                             "num_ctx": 2048, "num_predict": 160}
             }
+            # Qwen3 can spend the generation budget in a separate thinking field.
+            # This UI intentionally displays final answer content only, so request
+            # non-thinking mode for Qwen3 to ensure the user sees a direct reply.
+            if selected_model.lower().startswith("qwen3"):
+                payload["think"] = False
             request = urllib.request.Request(
                 OLLAMA_API + "/api/chat",
                 data=json.dumps(payload).encode("utf-8"),
