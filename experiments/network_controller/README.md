@@ -268,6 +268,16 @@ Scope: one controlled dropped data segment in each direction. Random loss, packe
 
 A stronger bidirectional fault-injection run also passed: [run #51894556270](https://github.com/pirateal/MatrixFlow/actions/runs/51894556270). Both Alice and Bob independently discarded their first inbound TCP data segment, observed retransmission of the same TCP sequence number, and completed all eight streams. All 16 application-side per-flow SHA-256 checks matched. This verifies single-segment loss recovery in both directions for this test configuration; it is not a random-loss or sustained-loss benchmark.
 
+### Verified MVT1 packet batching
+
+The live MVTCP worker now batches up to 32 MVT1 IP packets into a bounded MVB1 frame (128 KiB maximum) and sends one authenticated MFC1 relay message for the batch. The receiver validates each packet and ACKs the batch.
+
+- [TCP batching run #51897383192](https://github.com/pirateal/MatrixFlow/actions/runs/51897383192): eight concurrent 64 KiB streams per direction, byte/hash checks and same-flow reordering all passed.
+- [UDP batching run #51897383168](https://github.com/pirateal/MatrixFlow/actions/runs/51897383168): real TUN UDP request/reply passed.
+- [Codec/unit tests #51897427300](https://github.com/pirateal/MatrixFlow/actions/runs/51897427300): 16 tests passed.
+
+For the same 8 × 64 KiB TCP workload, application throughput increased from approximately 0.004 MiB/s before batching to 0.049 MiB/s at Alice and 0.045 MiB/s at Bob after batching—roughly an 11–12× improvement in this hosted-runner test. This is an observed prototype result, not a production benchmark.
+
 ### Verified larger concurrent TCP transfer and throughput baseline
 
 [Run #51896747092](https://github.com/pirateal/MatrixFlow/actions/runs/51896747092) passed with eight simultaneous connections carrying 64 KiB per connection in both directions: 512 KiB Alice-to-Bob and 512 KiB Bob-to-Alice. All eight SHA-256 comparisons passed, and the same-flow reordering test passed at both endpoints.
