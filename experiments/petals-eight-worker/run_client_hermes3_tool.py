@@ -251,7 +251,7 @@ def main() -> int:
     max_new_tokens = int(os.environ.get("MF_GENERATION_TOKENS", "64"))
     if max_new_tokens < 1:
         raise ValueError("MF_GENERATION_TOKENS must be at least 1")
-    worker_max_length = 256
+    worker_max_length = int(os.environ.get("MF_WORKER_MAX_LENGTH", "256"))
     if prompt_tokens + max_new_tokens > worker_max_length:
         max_new_tokens = worker_max_length - prompt_tokens
         print(

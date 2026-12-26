@@ -31,6 +31,8 @@ env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   PIP_NO_CACHE_DIR: "1"
   MF_DHT_PREFIX: matrixflow-hermes3-${{ github.run_id }}
+  MF_WORKER_MAX_LENGTH: "256"
+  MF_WORKER_MAX_BATCH_TOKENS: "256"
   MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY,/ip4/169.58.130.16/tcp/4001/p2p/12D3KooWGZjwcCwixACHtQJGs6bWbNJvy2TMKRu1p1xGk3yCgY9q"
 
 jobs:
@@ -58,7 +60,8 @@ jobs:
         run: |
           set -euo pipefail
           python -u - <<'PY'
-          import json
+          import os
+          import sys
           import torch
           import petals
           import transformers
@@ -66,6 +69,9 @@ jobs:
           from petals.utils import AutoDistributedConfig
           from petals.models.llama.model import DistributedLlamaForCausalLM
           from petals.models.mixtral.model import DistributedMixtralForCausalLM
+
+          sys.path.insert(0, "experiments/petals-eight-worker")
+          from run_client_hermes3_tool import make_tool_prompt
 
           torch.set_num_threads(1)
           model_name = "NousResearch/Hermes-3-Llama-3.2-3B"
@@ -85,29 +91,20 @@ jobs:
           assert DistributedLlamaForCausalLM is not None
           assert DistributedMixtralForCausalLM is not None
 
-          tool_spec = {
-              "type": "function",
-              "function": {
-                  "name": "get_cluster_status",
-                  "description": "Return the current status of a distributed compute cluster.",
-                  "parameters": {
-                      "type": "object",
-                      "properties": {"cluster": {"type": "string"}},
-                      "required": ["cluster"],
-                  },
-              },
-          }
-          system = (
-              "You are a function calling AI model. Tools are listed in <tools></tools> tags: "
-              "<tools> " + json.dumps(tool_spec) + " </tools> "
-              "Return function calls as JSON with name and arguments inside <tool_call></tool_call> tags."
-          )
-          messages = [
-              {"role": "system", "content": system},
-              {"role": "user", "content": "Check the MatrixFlow cluster status for cluster alpha."},
-          ]
-          prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-          assert "<tools>" in prompt and "get_cluster_status" in prompt and "<tool_call>" in prompt
+          messages, input_ids = make_tool_prompt(tokenizer)
+          tool_system = messages[0]["content"]
+          assert "<tools>" in tool_system
+          assert "get_cluster_status" in tool_system
+          assert "<tool_call>" in tool_system
+          prompt_tokens = int(input_ids.shape[1])
+          worker_max_length = int(os.environ["MF_WORKER_MAX_LENGTH"])
+          worker_max_batch_tokens = int(os.environ["MF_WORKER_MAX_BATCH_TOKENS"])
+          assert 0 < prompt_tokens <= worker_max_length, (prompt_tokens, worker_max_length)
+          assert prompt_tokens <= worker_max_batch_tokens, (prompt_tokens, worker_max_batch_tokens)
+          print("HERMES_TOOL_PROMPT_TOKENS=" + str(prompt_tokens))
+          print("HERMES_WORKER_MAX_LENGTH=" + str(worker_max_length))
+          print("HERMES_WORKER_MAX_BATCH_TOKENS=" + str(worker_max_batch_tokens))
+          print("HERMES_WORKER_PREFILL_CAPACITY=PASS")
           print("HERMES_TOOL_CALL_TEMPLATE=PASS")
           print("PETALS_MIXTRAL_ADAPTER=AVAILABLE")
           print("HERMES3_PETALS_PREFLIGHT=PASS")
@@ -194,8 +191,8 @@ jobs:
               --sender_threads 1 \
               # max_batch_size counts total prefill/decode tokens, not sequences.
               # The Hermes tool prompt is multi-token; 1 would reject its first prefill.
-              --max_batch_size 256 \
-              --inference_max_length 256 \
+              --max_batch_size "$MF_WORKER_MAX_BATCH_TOKENS" \
+              --inference_max_length "$MF_WORKER_MAX_LENGTH" \
               --max_disk_space 8GB \
               --update_period 15 \
               --expiration 180 \
