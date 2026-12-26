@@ -571,6 +571,46 @@ At 256, one phase in each run suffered a large slowdown, and the mean did not re
 
 ### Engineering conclusion
 
-The useful operating region is currently around **64–128 in-flight tasks**. A fixed 64-slot window is the conservative starting point because it reserves about 2.1 MB per worker for the paired 16.4 KB input/output slabs, while the 128-slot window reserves about 4.2 MB. A 256-slot window reserves about 8.4 MB and did not show a dependable throughput benefit. Because route conditions change, the next scheduler improvement should use additive-increase/multiplicative-decrease credit control, guided by result-return latency and worker slab occupancy, rather than hard-code 128 or 256.
+The useful static operating region measured in these sweeps was around **64–128 in-flight tasks**. A fixed 64-slot window is the conservative starting point because it reserves about 2.1 MB per worker for the paired 16.4 KB input/output slabs, while the 128-slot window reserves about 4.2 MB. A 256-slot window reserves about 8.4 MB and did not show a dependable throughput benefit. The adaptive controller described below now adjusts its task credits using result-return latency and worker slab occupancy instead of hard-coding a single window.
 
 All sweep workflows passed their 26-test native transport and memory-slab suite. Runs: [small-window](https://github.com/pirateal/MatrixFlow/actions/runs/51967911068), [medium-window forward/reverse](https://github.com/pirateal/MatrixFlow/actions/runs/51968049106), [medium-window repeat](https://github.com/pirateal/MatrixFlow/actions/runs/51968054048), [large-window forward/reverse](https://github.com/pirateal/MatrixFlow/actions/runs/51968214731), and [large-window repeat](https://github.com/pirateal/MatrixFlow/actions/runs/51968219820).
+
+
+## Adaptive AIMD directional credit controller
+
+Run 51970363410 successfully tested an adaptive credit controller on two separate GitHub-hosted CPU runners. This experiment retains one persistent full-duplex TCP session through the temporary Pinggy reverse relay, the existing authenticated MatrixFlow frame format, native C receive/send helpers, packed FP4 inputs/results, and bounded reusable worker memory slabs.
+
+The coordinator starts with 16 task credits and keeps the permitted outstanding-task count between 8 and 128. It records the send time for each task and reads worker slab occupancy from the RESULT frame flags. The controller smooths task-result round-trip time (EWMA) against the lowest observed baseline and applies a conservative AIMD policy:
+
+- Add one credit after eight consecutive healthy samples, when smoothed result RTT remains close to its minimum and worker occupancy is low.
+- After four repeated congestion samples, reduce the current target window by 30%. Congestion can be indicated by elevated result RTT or worker slab pressure.
+- Clamp the target between 8 and 128 credits. Existing outstanding tasks are not cancelled when the target drops; the coordinator simply throttles new task sends while the older tasks drain.
+
+Five dedicated controller unit tests cover additive increase, multiplicative decrease on slab pressure, RTT-based decrease, min/max clamping and invalid telemetry. The live coordinator run compiled the native C transport and passed all **31 distributed test-suite tests** before starting the network experiment. The separate TCP protocol test workflow also passed.
+
+### Verified two-runner adaptive result
+
+| Measurement | Result |
+|---|---:|
+| Tasks received and verified | 512 |
+| FP4 nodes | 16,777,216 |
+| Packed task data downlink | 8,392,704 bytes |
+| Packed result data uplink | 8,392,704 bytes |
+| Initial / final target window | 16 / 14 |
+| Configured minimum / maximum | 8 / 128 |
+| Highest target reached | 37 |
+| Maximum outstanding tasks observed | 37 |
+| Maximum worker slabs occupied | 3 of 128 |
+| Mean task-result RTT | 158.021 ms |
+| Final smoothed task-result RTT | 135.939 ms |
+| Controller adjustments | 58 |
+| Coordinator elapsed time | 4.642594 s |
+| Effective verified FP4 rate | 3.61 million nodes/s |
+| Combined two-way application payload rate | 3.616 MB/s |
+
+The run showed the intended feedback behavior: the window rose additively from 16 to 37 while result-return latency was stable; repeated latency spikes caused multiplicative reductions down to 8; when latency settled, the window began increasing again and finished at 14. Worker occupancy stayed low (maximum three slabs), so the decreases in this run were driven by RTT rather than memory pressure. The maximum in-flight count can remain temporarily above a newly reduced target because already-sent tasks cannot be recalled; the sender stops adding tasks until those outstanding tasks drain.
+
+Both coordinator and worker reported their pass markers, and GitHub Actions reported success for both jobs. The result demonstrates adaptive operation and exact FP4 result verification on this temporary relay route; it does not establish a universal throughput guarantee, direct peer-to-peer TCP, zero-copy NIC transfer, RDMA, or access to remote physical memory.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51970363410  
+Protocol test run: https://github.com/pirateal/MatrixFlow/actions/runs/51970363497
