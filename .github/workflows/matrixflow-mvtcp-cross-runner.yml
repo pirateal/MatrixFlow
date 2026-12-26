@@ -103,6 +103,28 @@ jobs:
             sleep 2
           done
           test -n "$URL"
+          TUNNEL_PID=$(cat /tmp/mvtcp-cloudflared.pid)
+          READY=0
+          for attempt in $(seq 1 45); do
+            if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+              echo "MVTCP_TUNNEL_PROCESS=EXITED"
+              tail -n 80 /tmp/mvtcp-cloudflared.log || true
+              exit 1
+            fi
+            HEALTH=$(curl --connect-timeout 5 --max-time 8 --fail --silent \
+              "$URL/health" 2>/dev/null || true)
+            if printf '%s' "$HEALTH" | jq -e '.ok == true' >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "MVTCP_TUNNEL_HEALTH=FAIL url=$URL"
+            tail -n 80 /tmp/mvtcp-cloudflared.log || true
+            exit 1
+          fi
+          echo "MVTCP_TUNNEL_HEALTH=PASS url=$URL"
           echo "url=$URL" >> "$GITHUB_OUTPUT"
       - name: Publish temporary relay endpoint
         env:
