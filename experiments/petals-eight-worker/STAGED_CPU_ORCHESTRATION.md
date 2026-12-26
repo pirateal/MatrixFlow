@@ -326,3 +326,45 @@ The retry is currently in progress; no cached decode success or tokens/second re
 | Large relayed stream | Fails at a byte boundary consistent with the 128 KiB relay budget |
 | Cached KV prefill/decode | First large request is truncated; retry #51924853446 tests a short prompt under the relay budget |
 | Tokens/second | Not yet measured successfully |
+
+## v6 four-worker inference milestone (run #51924853446)
+
+The later v6 run [#51924853446](https://github.com/pirateal/MatrixFlow/actions/runs/51924853446) reached the first complete four-runner serving topology:
+
+- Worker 0 [#51924961403](https://github.com/pirateal/MatrixFlow/actions/runs/51924961403): blocks 0–7, completed successfully.
+- Worker 1 [#51925167047](https://github.com/pirateal/MatrixFlow/actions/runs/51925167047): blocks 8–15, completed successfully.
+- Worker 2 [#51925466191](https://github.com/pirateal/MatrixFlow/actions/runs/51925466191): blocks 16–23, completed successfully.
+- Worker 3 [#51925743327](https://github.com/pirateal/MatrixFlow/actions/runs/51925743327): blocks 24–31, completed successfully.
+
+The coordinator's inference log confirms:
+- `ALL_STAGED_WORKERS_READY=4/4`
+- `REMOTE_BLOCK_COVERAGE=32/32`, with no missing blocks and four distinct worker names.
+- `DIRECT_RPC_TEST=PASS`, returning logits of shape `(1, 1, 128256)`.
+- A real `InferenceSession` completed a one-token prefill.
+- Two decode tokens were returned successfully: `KV_DECODE_STEP=1` token ID 14924 and `KV_DECODE_STEP=2` token ID 512.
+
+This is the first confirmed execution of the Hermes 3 model over all 32 transformer blocks hosted on four separate GitHub runner jobs, including actual distributed inference RPC and two successful cached decode outputs. It is not yet a completed chat/tool-call generation or throughput benchmark: the diagnostic prompt was truncated to one token, and the next decode request hit an incomplete P2P stream, followed by a broken pipe. The 35-minute client step eventually timed out; no final generated text or reliable tokens/second metric was written.
+
+### Stream-reset correlation
+
+The client opened the four persistent `rpc_inference` streams through these relay routes:
+
+- Blocks 0–7: `194.163.146.3:4001`
+- Blocks 8–15: `172.245.224.22:4001`
+- Blocks 16–23: `75.119.150.71:4001`
+- Blocks 24–31: `194.163.146.3:4001`
+
+At the failing third decode exchange, worker 0 and worker 3 (the two streams routed through `194.163.146.3`) logged stream resets at essentially the same instant (09:08:11.459Z and 09:08:11.451Z). Worker 1 and worker 2 received the client's orderly empty-UID end-of-stream marker and closed their handlers normally. Worker 3's server did not log receipt of the third decode request before its stream reset.
+
+This timing and shared relay route make `194.163.146.3` a strong suspect for the simultaneous stream termination, but it is not proven to be the root cause. The relay may have reset the circuits, or a correlated transport/session timeout may have caused it. Keep this as a hypothesis until a rerun with a different relay selection confirms it.
+
+### Bounded full-prompt follow-up
+
+A new v6 run [#51931342080](https://github.com/pirateal/MatrixFlow/actions/runs/51931342080) was triggered by commit `24198bdb54d8267e057ea77d180b5ff2395435ca`. It changes only the inference diagnostic budget:
+
+- Preserve the full 206-token Hermes tool prompt (`MF_DIAGNOSTIC_PROMPT_TOKENS=0`).
+- Use 16-token prefill chunks.
+- Request two output tokens, so the session can finish without needing the later stream exchange that failed in the five-token probe.
+- Keep raw echo probes disabled to avoid consuming relay connections before inference.
+
+This follow-up is intended to prove a complete short full-prompt generation. It has not yet been verified. Its result must be read from the run logs, not inferred from the previous run.
