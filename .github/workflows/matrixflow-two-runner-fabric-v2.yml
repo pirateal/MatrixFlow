@@ -1,0 +1,147 @@
+name: MatrixFlow Two-Runner CPU Fabric v2
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/matrixflow-two-runner-fabric-v2.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-two-runner-fabric-v2
+  cancel-in-progress: false
+
+jobs:
+  runner-a-produce:
+    name: Runner A - generate FP4 lattice tile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate deterministic 128x128 FP4 lattice
+        run: |
+          python - <<'PY'
+          import hashlib, json, platform, time
+          n = 128
+          start = time.perf_counter()
+          values = [((r * 7 + c * 11 + (r ^ c)) & 15)
+                    for r in range(n) for c in range(n)]
+          payload = {
+              "protocol": "MF-CPU-FABRIC-v2",
+              "shape": [n, n],
+              "encoding": "FP4-node-values-0-to-15",
+              "values": values,
+              "producer": platform.platform(),
+              "generated_unix": time.time(),
+          }
+          raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+          envelope = {"payload": payload, "sha256": hashlib.sha256(raw).hexdigest()}
+          with open("tile-a.json", "w") as f:
+              json.dump(envelope, f, separators=(",", ":"))
+          print("A_GENERATED", len(values), "nodes")
+          print("A_SHA256", envelope["sha256"])
+          print("A_GENERATION_SECONDS", round(time.perf_counter() - start, 6))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-fabric-input
+          path: tile-a.json
+          retention-days: 2
+
+  runner-b-compute:
+    name: Runner B - receive and compute nonlinear lattice
+    needs: runner-a-produce
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mf-fabric-input
+      - name: Verify input and apply neighbourhood transform
+        run: |
+          python - <<'PY'
+          import hashlib, json, platform, time
+          envelope = json.load(open("tile-a.json"))
+          p = envelope["payload"]
+          raw = json.dumps(p, sort_keys=True, separators=(",", ":")).encode()
+          assert hashlib.sha256(raw).hexdigest() == envelope["sha256"], "input checksum mismatch"
+          n, m = p["shape"]
+          x = p["values"]
+          assert n == m == 128 and len(x) == n*m
+          assert all(0 <= v <= 15 for v in x)
+          start = time.perf_counter()
+          y = []
+          for r in range(n):
+              for c in range(n):
+                  here = x[r*n+c]
+                  right = x[r*n+((c+1) % n)]
+                  down = x[((r+1) % n)*n+c]
+                  # Deterministic nonlinear local interaction in Z16.
+                  y.append((here*7 + right*3 + down*5 + ((r*c) & 15)) & 15)
+          elapsed = time.perf_counter() - start
+          result = {
+              "protocol": "MF-CPU-FABRIC-v2",
+              "input_sha256": envelope["sha256"],
+              "shape": [n, m],
+              "values": y,
+              "worker": platform.platform(),
+              "compute_seconds": elapsed,
+              "nodes_per_second": len(y) / max(elapsed, 1e-12),
+          }
+          result_raw = json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+          out = {"payload": result, "sha256": hashlib.sha256(result_raw).hexdigest()}
+          json.dump(out, open("tile-b.json", "w"), separators=(",", ":"))
+          print("B_INPUT_VERIFIED", len(x), "nodes")
+          print("B_OUTPUT_SHA256", out["sha256"])
+          print("B_COMPUTE_SECONDS", round(elapsed, 6))
+          print("B_NODES_PER_SECOND", round(result["nodes_per_second"], 2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-fabric-output
+          path: tile-b.json
+          retention-days: 2
+
+  runner-a-verify:
+    name: Runner A2 - verify returned result independently
+    needs: runner-b-compute
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mf-fabric-output
+      - name: Independently recompute and verify every FP4 node
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          e = json.load(open("tile-b.json"))
+          p = e["payload"]
+          raw = json.dumps(p, sort_keys=True, separators=(",", ":")).encode()
+          assert hashlib.sha256(raw).hexdigest() == e["sha256"], "output checksum mismatch"
+          assert p["protocol"] == "MF-CPU-FABRIC-v2"
+          assert p["shape"] == [128, 128]
+          n = 128
+          x = [((r * 7 + c * 11 + (r ^ c)) & 15)
+               for r in range(n) for c in range(n)]
+          expected = []
+          for r in range(n):
+              for c in range(n):
+                  here = x[r*n+c]
+                  right = x[r*n+((c+1) % n)]
+                  down = x[((r+1) % n)*n+c]
+                  expected.append((here*7 + right*3 + down*5 + ((r*c) & 15)) & 15)
+          assert p["values"] == expected, "independent numerical verification failed"
+          assert all(0 <= v <= 15 for v in p["values"])
+          print("MATRIXFLOW_FABRIC_V2_PASS")
+          print("verified_nodes:", len(expected))
+          print("input_sha256:", p["input_sha256"])
+          print("output_sha256:", e["sha256"])
+          print("worker_compute_seconds:", round(p["compute_seconds"], 6))
+          print("worker_nodes_per_second:", round(p["nodes_per_second"], 2))
+          print("transport: GitHub Actions artifact handoff (not direct TCP)")
+          PY
