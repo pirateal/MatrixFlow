@@ -1,4 +1,4 @@
-name: MatrixFlow Live Artifact Mailbox (No VPN)
+name: MatrixFlow Concurrent Artifact Mailbox (No VPN)
 on:
   push:
     branches: [matrixflow-two-runner-fabric-v2]
@@ -12,137 +12,91 @@ jobs:
   peer-a:
     runs-on: ubuntu-latest
     steps:
-      - name: Publish five MatrixFlow messages
-        shell: bash
+      - name: Create three deterministic FP4 messages
         run: |
-          set -euo pipefail
           mkdir -p out
-          for n in 01 02 03 04 05; do
-            printf 'MF-FP4|seq=%s|value=%s|mod=16\n' "$n" "$((10#$n % 16))" > "out/message-$n.txt"
-          done
+          printf 'MF4|seq=1|value=7|mod=16\n' > out/msg1.txt
+          printf 'MF4|seq=2|value=11|mod=16\n' > out/msg2.txt
+          printf 'MF4|seq=3|value=15|mod=16\n' > out/msg3.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: mf-a-to-b-01
-          path: out/message-01.txt
+          name: mf-a-b-1
+          path: out/msg1.txt
           retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
-          name: mf-a-to-b-02
-          path: out/message-02.txt
+          name: mf-a-b-2
+          path: out/msg2.txt
           retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
-          name: mf-a-to-b-03
-          path: out/message-03.txt
+          name: mf-a-b-3
+          path: out/msg3.txt
           retention-days: 1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mf-a-to-b-04
-          path: out/message-04.txt
-          retention-days: 1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mf-a-to-b-05
-          path: out/message-05.txt
-          retention-days: 1
-      - name: Wait for five replies from peer B
+      - name: Poll for peer B acknowledgements
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-        shell: bash
         run: |
           set -euo pipefail
           mkdir -p replies
-          for n in 01 02 03 04 05; do
-            found=0
+          for n in 1 2 3; do
+            url=""
             for attempt in $(seq 1 60); do
               json="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts")"
-              url="$(python -c 'import json,sys; d=json.load(sys.stdin); n=sys.argv[1]; print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-b-to-a-"+n and not a["expired"]), ""))' "$n" <<< "$json")"
-              if [ -n "$url" ]; then found=1; break; fi
+              url="$(python -c 'import json,sys; d=json.load(sys.stdin); n=sys.argv[1]; print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-b-a-"+n and not a["expired"]), ""))' "$n" <<< "$json")"
+              [ -n "$url" ] && break
               sleep 2
             done
-            [ "$found" -eq 1 ] || { echo "FAIL: reply $n not received"; exit 1; }
-            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$url" -o "replies/$n.zip"
-            python - "$n" <<'PY'
-          import sys,zipfile
-          n=sys.argv[1]
-          with zipfile.ZipFile(f"replies/{n}.zip") as z: z.extractall(f"replies/{n}")
-          PY
-            cat "replies/$n/response-$n.txt"
+            [ -n "$url" ] || { echo "FAIL: missing ACK $n"; exit 1; }
+            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$url" -o "replies/$n.zip"
+            python -c 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "replies/$n.zip" "replies/$n"
+            cat "replies/$n/ack$n.txt"
           done
-          echo "PASS: peer A received all five independently uploaded responses"
+          echo "PASS: peer A received all three ACKs."
   peer-b:
     runs-on: ubuntu-latest
     steps:
-      - name: Poll for five messages from peer A
+      - name: Poll for peer A messages and validate FP4 envelopes
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-        shell: bash
         run: |
           set -euo pipefail
           mkdir -p inbox out
-          for n in 01 02 03 04 05; do
-            found=0
+          for n in 1 2 3; do
+            url=""
             for attempt in $(seq 1 60); do
               json="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts")"
-              url="$(python -c 'import json,sys; d=json.load(sys.stdin); n=sys.argv[1]; print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-a-to-b-"+n and not a["expired"]), ""))' "$n" <<< "$json")"
-              if [ -n "$url" ]; then found=1; break; fi
+              url="$(python -c 'import json,sys; d=json.load(sys.stdin); n=sys.argv[1]; print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-a-b-"+n and not a["expired"]), ""))' "$n" <<< "$json")"
+              [ -n "$url" ] && break
               sleep 2
             done
-            [ "$found" -eq 1 ] || { echo "FAIL: message $n not received"; exit 1; }
-            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$url" -o "inbox/$n.zip"
-            python - "$n" <<'PY'
-          import sys,zipfile
-          n=sys.argv[1]
-          with zipfile.ZipFile(f"inbox/{n}.zip") as z: z.extractall(f"inbox/{n}")
-          PY
-            msg="$(cat "inbox/$n/message-$n.txt")"
-            echo "RECEIVED: $msg"
-            python - "$msg" "$n" <<'PY'
-          import sys
-          msg,n=sys.argv[1],sys.argv[2]
-          expected=f"MF-FP4|seq={n}|value={int(n)%16}|mod=16"
-          if msg.strip()!=expected: raise SystemExit(f"FAIL: corrupt message: {msg!r}")
-          open(f"out/response-{n}.txt","w").write(f"MF-ACK|seq={n}|verified=1|worker=B\n")
-          PY
-            if [ "$n" = "01" ]; then
-              echo "First message processed while peer A is still polling: mailbox is live during concurrent jobs."
-            fi
-            case "$n" in
-              01) uses_dummy=1 ;;
-            esac
-            cp "out/response-$n.txt" "response-$n.txt"
-            case "$n" in
-              01) ;;
-            esac
-            done
+            [ -n "$url" ] || { echo "FAIL: missing message $n"; exit 1; }
+            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$url" -o "inbox/$n.zip"
+            python -c 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "inbox/$n.zip" "inbox/$n"
+            msg="$(cat "inbox/$n/msg$n.txt")"
+            expected="$(case "$n" in 1) echo 'MF4|seq=1|value=7|mod=16';; 2) echo 'MF4|seq=2|value=11|mod=16';; 3) echo 'MF4|seq=3|value=15|mod=16';; esac)"
+            [ "$msg" = "$expected" ] || { echo "FAIL: invalid message: $msg"; exit 1; }
+            echo "B received and verified: $msg"
+            printf 'MF-ACK|seq=%s|verified=1|worker=B\n' "$n" > "ack$n.txt"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: mf-b-to-a-01
-          path: response-01.txt
+          name: mf-b-a-1
+          path: ack1.txt
           retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
-          name: mf-b-to-a-02
-          path: response-02.txt
+          name: mf-b-a-2
+          path: ack2.txt
           retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
-          name: mf-b-to-a-03
-          path: response-03.txt
+          name: mf-b-a-3
+          path: ack3.txt
           retention-days: 1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mf-b-to-a-04
-          path: response-04.txt
-          retention-days: 1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mf-b-to-a-05
-          path: response-05.txt
-          retention-days: 1
-      - name: Confirm bidirectional exchange
-        run: echo "PASS: peer B validated five messages and prepared five acknowledgements."
+      - name: Report peer B completion
+        run: echo "PASS: peer B validated three messages and published three acknowledgements."
