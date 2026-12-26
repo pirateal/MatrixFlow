@@ -122,6 +122,28 @@ class DurableTaskQueue:
                 ON tasks(status, updated_at)
                 """
             )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS compute_gates (
+                    gate_name TEXT PRIMARY KEY,
+                    state TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS compute_gate_acks (
+                    gate_name TEXT NOT NULL,
+                    worker_id TEXT NOT NULL,
+                    value TEXT NOT NULL,
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY (gate_name, worker_id),
+                    FOREIGN KEY (gate_name) REFERENCES compute_gates(gate_name)
+                        ON DELETE CASCADE
+                )
+                """
+            )
         finally:
             connection.close()
 
@@ -546,5 +568,120 @@ class DurableTaskQueue:
             counts = {name: 0 for name in ("queued", "leased", "succeeded", "failed")}
             counts.update({row["status"]: row["count"] for row in rows})
             return {"total": total, **counts}
+        finally:
+            connection.close()
+
+
+    def set_gate(
+        self, gate_name: str, state: str, *, now: float | None = None
+    ) -> dict[str, Any]:
+        """Persist a coordinator-controlled phase gate."""
+        self._validate_id(gate_name, "gate_name")
+        self._validate_id(state, "gate_state")
+        timestamp = self._now(now)
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """
+                INSERT INTO compute_gates(gate_name, state, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(gate_name) DO UPDATE SET
+                    state = excluded.state,
+                    updated_at = excluded.updated_at
+                """,
+                (gate_name, state, timestamp),
+            )
+            connection.commit()
+            return {"gate_name": gate_name, "state": state, "updated_at": timestamp}
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def get_gate(self, gate_name: str) -> dict[str, Any]:
+        """Read a phase gate and the workers that acknowledged it."""
+        self._validate_id(gate_name, "gate_name")
+        connection = self._connect()
+        try:
+            gate = connection.execute(
+                "SELECT gate_name, state, updated_at FROM compute_gates WHERE gate_name = ?",
+                (gate_name,),
+            ).fetchone()
+            acknowledgements = connection.execute(
+                """
+                SELECT worker_id, value, updated_at
+                FROM compute_gate_acks WHERE gate_name = ?
+                ORDER BY worker_id
+                """,
+                (gate_name,),
+            ).fetchall()
+            if gate is None:
+                return {
+                    "gate_name": gate_name,
+                    "state": "pending",
+                    "updated_at": None,
+                    "acknowledgements": {},
+                }
+            return {
+                "gate_name": gate["gate_name"],
+                "state": gate["state"],
+                "updated_at": gate["updated_at"],
+                "acknowledgements": {
+                    row["worker_id"]: {
+                        "value": row["value"],
+                        "updated_at": row["updated_at"],
+                    }
+                    for row in acknowledgements
+                },
+            }
+        finally:
+            connection.close()
+
+    def acknowledge_gate(
+        self,
+        gate_name: str,
+        worker_id: str,
+        value: str,
+        *,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        """Record one worker's latest acknowledgement for a durable phase gate."""
+        self._validate_id(gate_name, "gate_name")
+        self._validate_id(worker_id, "worker_id")
+        self._validate_id(value, "ack_value")
+        timestamp = self._now(now)
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """
+                INSERT INTO compute_gates(gate_name, state, updated_at)
+                VALUES (?, 'pending', ?)
+                ON CONFLICT(gate_name) DO NOTHING
+                """,
+                (gate_name, timestamp),
+            )
+            connection.execute(
+                """
+                INSERT INTO compute_gate_acks(gate_name, worker_id, value, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(gate_name, worker_id) DO UPDATE SET
+                    value = excluded.value,
+                    updated_at = excluded.updated_at
+                """,
+                (gate_name, worker_id, value, timestamp),
+            )
+            connection.commit()
+            return {
+                "gate_name": gate_name,
+                "worker_id": worker_id,
+                "value": value,
+                "updated_at": timestamp,
+            }
+        except Exception:
+            connection.rollback()
+            raise
         finally:
             connection.close()
