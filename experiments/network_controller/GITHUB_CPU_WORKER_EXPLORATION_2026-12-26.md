@@ -219,3 +219,39 @@ The queue is not a persistent GitHub-hosted runner. It provides the durable task
 The first framed-echo run [#51910982273](https://github.com/pirateal/MatrixFlow/actions/runs/51910982273) failed before worker model loading. All eight worker log artifacts showed the same debug-wrapper regression: the shared compatibility adapter selected `/unix//tmp/hivemind-...` for the runner's older codec, then the copied debug wrapper forced `/unix/%2Ftmp/hivemind-...` and rejected its own decoded path. No raw stream payload or KV-cache request was tested in that run.
 
 The new wrapper preserves the adapter's selected path and validates both single-slash and double-slash absolute `/tmp` forms. Its import and path assertion are now part of the Hermes workflow preflight, so another eight-worker launch cannot proceed with this mismatch.
+
+
+## Hermes 3 8B: first successful eight-worker KV-cache token generation — 26 December 2026
+
+Run [#51911768682](https://github.com/pirateal/MatrixFlow/actions/runs/51911768682) passed all ten jobs: model preflight, the client and all eight CPU workers.
+
+The client reached complete **32/32 remote block coverage across eight distinct workers**. It then performed:
+
+- One-token distributed forward: logits shape `(1, 1, 128256)`, 5.77 seconds.
+- KV-cache decode step 1: PASS, token ID 14924.
+- KV-cache decode step 2: PASS, token ID 512.
+- Generated-token count: 2.
+- Measured end-to-end generation rate in this diagnostic: approximately **0.20 tokens/second**.
+- The diagnostic output began `Question:`; tool-call parsing was intentionally skipped, so this is not yet a successful Hermes tool-use/conversation-quality test.
+
+This is the first verified run in this experiment that completes actual cached token generation through the eight-worker Petals/Hivemind route. The previous connection reset was traced to an invalidly annotated stream-handler wrapper introduced by diagnostics. Preserving the exact `AsyncIterator[ExpertRequest] -> AsyncIterator[ExpertResponse]` annotations restored handler registration and the full request/response exchange. The successful run also confirms the worker auto-shutdown supervisor stopped all eight worker jobs after the client completed.
+
+### Raw stream size probe
+
+The same run sent raw echo payloads to worker 0. A **64 KiB** payload returned with an exact SHA-256 match in about 2.24 seconds. Larger probes at **256 KiB, 1 MiB and 4 MiB** reset with `ConnectionResetError`. Therefore, the transport's large-message limit remains a separate issue. It did not prevent the smaller approximately 16.8 KiB ExpertRequest protobufs and 16.4 KiB ExpertResponse protobufs required by this minimal two-token inference from passing.
+
+Next inference work: increase generated tokens gradually, restore a real Hermes prompt, validate decoded text and tool-call formatting, and measure repeatable throughput. The current two-token diagnostic proves the distributed decode path, not useful model quality or acceptable speed.
+
+## MVTCP cross-runner tunnel health validation — 26 December 2026
+
+Run [#51911510871](https://github.com/pirateal/MatrixFlow/actions/runs/51911510871) passed the gateway, Bob, Alice and cleanup jobs. The gateway checked that the Cloudflare Quick Tunnel process remained alive and verified the public `/health` response before publishing its URL. Both remote agents then connected and the cross-runner TUN/UDP exchange passed. This distinguishes a dead Cloudflare Error 1033/530 endpoint from a MatrixFlow packet-path failure.
+
+## Authenticated durable compute queue and eight-runner experiment
+
+The optional SQLite task queue is now connected to the MFC1 controller. Admin-only operations submit work and retrieve results; workers are authenticated by individual GitHub OIDC audiences and are allowed only the claim, heartbeat, complete and fail operations. Binary task/result frames carry SHA-256 metadata and use fencing-token leases. Queue storage remains disabled unless explicitly configured.
+
+GitHub run [#51911953373](https://github.com/pirateal/MatrixFlow/actions/runs/51911953373) passed **52 tests**, including the eight-thread queue-drain test, queue restart/reclaim cases, HTTP task API integration and explicit multi-run OIDC authorization. The queue tracks `completed_by` so a coordinator can verify that all intended worker identities contributed.
+
+The first genuine separate-host experiment is [#51912324230](https://github.com/pirateal/MatrixFlow/actions/runs/51912324230). Its bootstrap/controller started, the controller created a SQLite queue, and all eight GitHub-hosted worker jobs authenticated with unique identities and posted their READY markers. The coordinator released START for 64 binary tasks of 64 KiB each. At the time of this report update, task completion and per-worker result verification were still in progress; no eight-hosted-runner queue-drain pass is claimed yet.
+
+This workflow is a temporary hosted-runner proof, not a permanent controller service. The same controller process and SQLite database can be moved to an always-on Linux host with persistent storage, while GitHub-hosted CPUs remain replaceable remote workers.
