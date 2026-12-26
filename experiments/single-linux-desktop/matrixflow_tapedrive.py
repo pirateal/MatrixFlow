@@ -165,7 +165,7 @@ def make_backup(args):
 
 
 def unpack_bundle(archive, work):
-    with tarfile.open(archive, "r:gz") as bundle:
+    with tarfile.open(archive, "r:") as bundle:
         names = set(bundle.getnames())
         required = {"payload.tar.gz", "catalog.json", "SHA256SUMS"}
         if not required.issubset(names):
