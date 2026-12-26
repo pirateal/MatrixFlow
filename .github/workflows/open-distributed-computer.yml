@@ -117,6 +117,7 @@ jobs:
           done
           cat /tmp/odc-service-discovery.log
           grep -q ODC_SERVICE_DISCOVERY /tmp/odc-service-discovery.log
+          grep -q '"available": true' /tmp/odc-service-discovery.log
           PYTHONPATH=experiments/distributed_tcp_fabric python3 - <<'PY'
           import hashlib
           import json
