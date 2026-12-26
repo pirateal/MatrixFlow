@@ -78,20 +78,8 @@ jobs:
           python3 - <<'PY'
           import re, pathlib, sys
           log = pathlib.Path("/tmp/pinggy.log").read_text(errors="replace")
-          patterns = [
-              r'tcp://([A-Za-z0-9.-]+):(\d{2,5})',
-              r'(?:TCP|tcp)[^\n]{0,100}?([A-Za-z0-9.-]+):(\d{2,5})',
-              r'([A-Za-z0-9.-]+\.pinggy\.io):(\d{2,5})',
-          ]
-          found = None
-          for pattern in patterns:
-              matches = re.findall(pattern, log, re.I)
-              for host, port in matches:
-                  if host.lower() not in ("free.pinggy.io", "pinggy.io") and int(port) != 443:
-                      found = (host, port)
-                      break
-              if found:
-                  break
+          match = re.search(r'Allocated port (\\d+) for remote forward', log)
+          found = ("free.pinggy.io", match.group(1)) if match else None
           if not found:
               print("Could not extract the public TCP endpoint from Pinggy output.")
               sys.exit(1)
