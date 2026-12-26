@@ -99,6 +99,13 @@ async def _matrixflow_trace_receive_protobuf(input_protobuf_type, reader):
 
 P2P.receive_protobuf = staticmethod(_matrixflow_trace_receive_protobuf)
 
+# The UNIX multiaddr value must encode an absolute socket path. With the
+# previous "/unix/tmp/..." spelling, go-libp2p-daemon decoded the address as
+# the relative filesystem path "tmp/...", while Python listened on "/tmp/...".
+# The extra slash makes the serialized UNIX path absolute on both endpoints.
+P2P._UNIX_SOCKET_PREFIX = "/unix//tmp/hivemind-"
+print("MFC_P2PD_UNIX_SOCKET_PREFIX=" + P2P._UNIX_SOCKET_PREFIX, flush=True)
+
 print("MFC_CLIENT_P2P_STREAM_TRACE=INSTALLED", flush=True)
 
 # Import after installing the probes. The base client keeps its route checks,

@@ -19,6 +19,13 @@ from petals.server.handler import TransformerConnectionHandler
 # annotation-preserving rpc_inference method wrapper; this does not start it.
 import run_server_ipfs as petals_server_runtime
 
+# The UNIX multiaddr value must encode an absolute socket path. With the
+# previous "/unix/tmp/..." spelling, go-libp2p-daemon decoded the address as
+# the relative filesystem path "tmp/...", while Python listened on "/tmp/...".
+# The extra slash makes the serialized UNIX path absolute on both endpoints.
+P2P._UNIX_SOCKET_PREFIX = "/unix//tmp/hivemind-"
+print("MFC_P2PD_UNIX_SOCKET_PREFIX=" + P2P._UNIX_SOCKET_PREFIX, flush=True)
+
 TransformerConnectionHandler._collect_rpc_handlers()
 _handler_names = [
     item.method_name for item in TransformerConnectionHandler._rpc_handlers or []

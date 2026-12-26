@@ -60,6 +60,15 @@ The local listener test in [#51897753943](https://github.com/pirateal/MatrixFlow
 
 Commit [`03b46d0`](https://github.com/pirateal/MatrixFlow/commit/03b46d060c5c6a40ed391c39f8a6356e9d26df97) enables p2pd Go debug logging and filters the messages relevant to stream handler registration, inbound protocol dispatch, and `error dialing handler`. The next run is [#51898091965](https://github.com/pirateal/MatrixFlow/actions/runs/51898091965).
 
+The p2pd debug trace in [run #51898091965](https://github.com/pirateal/MatrixFlow/actions/runs/51898091965) exposed the specific path mismatch:
+
+- Go p2pd logged `error dialing handler`.
+- The failing address was `unix tmp/hivemind-p2pclient-....sock` (relative path).
+- The Python listener's actual socket was `/tmp/hivemind-p2pclient-....sock` (absolute path).
+- The independent local Unix-socket self-test still passed, confirming the listener itself works.
+
+The fix changes Hivemind's UNIX multiaddr prefix from `/unix/tmp/hivemind-` to `/unix//tmp/hivemind-`, encoding the absolute path for Go's multiaddr-to-Unix-dial conversion. Both client and server wrappers apply the same prefix before creating any P2P daemon/client sockets. The next workflow run will validate socket creation, inbound raw echo, and then Petals streaming inference.
+
 The key distinction in the next logs:
 - `set stream handler` confirms p2pd registered the worker's local Unix endpoint.
 - `error dialing handler` identifies a failed connection from p2pd to that local endpoint, including the precise error.
