@@ -34,3 +34,16 @@ The workflow is `.github/workflows/matrixflow-two-cpu-messaging-lab.yml`. It run
 ## Security
 
 No inbound public ports are opened. The coordinator binds only to loopback. No long-lived credentials or public unauthenticated broker are used. The NATS service is job-local and ephemeral.
+
+
+## Distributed CPU matrix multiplication
+
+The separate workflow `.github/workflows/matrixflow-distributed-matmul.yml` runs a deterministic 64×64 integer GEMM across two independent GitHub-hosted CPU worker jobs.
+
+- A preparation job generates two matrices whose operand values are 0–15 (FP4-like node values), stores them in a SHA-256-protected artifact, and produces a serial int64 reference.
+- Two matrix worker jobs receive identical operands and calculate disjoint output row ranges in parallel. Each partial result is independently checksummed.
+- An aggregation job downloads both partials, checks worker identity, row ownership, complete non-overlapping row coverage, input/result checksums, and exact equality with the serial reference.
+
+For a 64×64 multiplication this validates 262,144 multiply-accumulate terms (524,288 operations using the conventional two-FLOP count). Accumulation is exact int64; this is **not** claiming that the multiplication itself uses 4-bit arithmetic. Worker compute timings exclude runner startup and artifact transfer, so this first test makes no speedup claim.
+
+Run manually from GitHub Actions or push changes to the workflow/script paths. The resulting JSON report is uploaded as `matrixflow-distributed-matmul-report`.
