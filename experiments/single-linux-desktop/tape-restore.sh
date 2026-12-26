@@ -27,7 +27,9 @@ tar -tzf "$TAPE" >/dev/null
 mkdir -p /home/alex
 tar -xzf "$TAPE" -C /
 chown -R alex:alex /home/alex
-if [ -d /home/runner ]; then chown -R runner:runner /home/runner; fi
+for item in .bashrc .profile .config/xfce4 .config/xfce4-terminal .config/Thunar .config/opencode .local/share/applications; do
+  [ ! -e "/home/runner/$item" ] || chown -R runner:runner "/home/runner/$item"
+done
 if [ -d /home/alex/workspace ]; then
   chown -R alex:matrixflow /home/alex/workspace
   chmod -R g+rwX /home/alex/workspace
