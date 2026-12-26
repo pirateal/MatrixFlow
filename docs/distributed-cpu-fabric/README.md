@@ -400,6 +400,7 @@ The native implementation is in:
 
 The C library now handles:
 - TCP frame send and receive using native socket syscalls, poll() timeout handling, and partial-read/write loops.
+- Header and payload transmission through one sendmsg() scatter/gather operation, reducing separate write calls.
 - SHA-256 frame integrity checks using OpenSSL.
 - FP4 nibble packing and unpacking, including odd-length padding validation.
 - Native allocation and release of received payload buffers.
@@ -428,8 +429,15 @@ The benchmark used a local UNIX socketpair to isolate framing and socket-call ov
 | 95th percentile | 0.045076 ms | 0.041821 ms | 7.2% lower |
 | Round trips / second | 23,173.5 | 27,271.8 | 17.7% higher |
 
-This is a local transport microbenchmark, not a measurement of inter-runner WAN latency. The successful distributed run confirms that the native path works over the existing outbound TCP sessions and temporary reverse relay, but a controlled Python-versus-C WAN comparison is still required to quantify latency savings across machines.
+This is a local transport microbenchmark, not a measurement of inter-runner WAN latency. The first sample showed a 17.4% lower native median, but a subsequent run after coalescing writes showed the native path slightly slower on that sample. The local measurements vary with runner load and are not sufficient to claim a consistent speedup. A separate same-connection WAN comparison has been added: it alternates Python and native-C batches on one persistent runner-to-runner TCP session, with the same payload sizes and per-frame correctness checks.
 
 The implementation is a user-space native C transport using the operating system's TCP socket interface. It is not a Linux kernel module and does not replace the operating system TCP/IP stack. Moving framing and FP4 packing out of Python reduces interpreter overhead without requiring a custom kernel driver.
 
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/51964248601
+
+
+## Same-connection Python versus native-C WAN benchmark
+
+Added `experiments/distributed_tcp_fabric/bench_mf_tcp_wan_coordinator.py` and `bench_mf_tcp_wan_worker.py`, orchestrated by `.github/workflows/matrixflow-native-wan-benchmark.yml`. The test uses one coordinator runner and one remote worker. Both stay on one persistent TCP connection through the temporary reverse relay. The benchmark alternates Python and native-C frame send/receive batches, reversing order between repeats to reduce ordering bias. It tests 0-, 64-, 256-, 1,024-, and 4,096-byte payloads, validates every echoed byte, and reports median/p95 round-trip latency and round-trips per second.
+
+This is still a measurement of the outbound TCP + relay route available in GitHub Actions, not direct peer sockets or an unrelayed public internet path. The benchmark run is linked at https://github.com/pirateal/MatrixFlow/actions/runs/51964705519.
