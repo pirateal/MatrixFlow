@@ -254,8 +254,7 @@ class TestOpenDistributedComputer(unittest.TestCase):
             self.assertEqual(summary["requeued"], 0)
             self.assertEqual(set(outcomes), {2, 3, 4})
             self.assertEqual(sum(item["tasks"] for item in outcomes.values()), 24)
-            # Task correctness and all-session participation are required;
-            # exact task balance is deliberately not a scheduler guarantee.
+            self.assertTrue(all(item["tasks"] > 0 for item in outcomes.values()))
             self.assertEqual(summary["errors"], [])
         finally:
             server.stop()
