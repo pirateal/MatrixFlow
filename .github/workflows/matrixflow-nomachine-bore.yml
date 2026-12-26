@@ -28,7 +28,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             xfce4 xfce4-terminal dbus-x11 xvfb curl ca-certificates jq \
-            openssh-client
+            openssh-client sshpass
           curl -fL --retry 3 \
             https://web9001.nomachine.com/download/10.3/Linux/nomachine-personal-edition_10.3.10_1_amd64.deb \
             -o /tmp/nomachine.deb
@@ -71,7 +71,7 @@ jobs:
           # forward publishes NoMachine's local TCP/4000 port at a random host:port.
           # Keep Pinggy's interactive terminal enabled: that is where its
           # free TCP hostname and public port are printed. Keep stdin open.
-          (tail -f /dev/null | ssh -tt -p 443 \
+          (tail -f /dev/null | sshpass -p '' ssh -tt -p 443 \
             -o StrictHostKeyChecking=accept-new \
             -o UserKnownHostsFile=/tmp/pinggy_known_hosts \
             -o ServerAliveInterval=25 \
