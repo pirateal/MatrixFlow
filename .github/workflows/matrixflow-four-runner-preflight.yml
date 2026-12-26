@@ -1,6 +1,9 @@
 name: MatrixFlow Four-Runner K3s Preflight
 
 on:
+  push:
+    branches:
+      - distributed-runners/k3s-rotation
   workflow_dispatch:
     inputs:
       runtime_minutes:
@@ -39,7 +42,7 @@ jobs:
         run: |
           python3 scripts/runner_fabric/probe.py \
             --node "${{ matrix.node }}" \
-            --minutes "${{ inputs.runtime_minutes }}" \
+            --minutes "${{ inputs.runtime_minutes || 2 }}" \
             --output "reports/node-${{ matrix.node }}.json"
 
       - name: Install K3s single-node smoke-test cluster
