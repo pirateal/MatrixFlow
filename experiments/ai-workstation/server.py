@@ -1,39 +1,154 @@
 #!/usr/bin/env python3
 """MatrixFlow AI Workstation demo: telemetry plus bounded, allowlisted tools."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
-import ast, json, math, os, platform, shutil, socket, subprocess, time, urllib.request, urllib.error, threading
+from urllib.parse import urlparse, parse_qs, urlsplit
+import ast, ipaddress, json, math, os, platform, shutil, socket, subprocess, time, urllib.request, urllib.error, threading, secrets
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(ROOT, "..", ".."))
 START = time.time()
 PUBLIC_IP = {"value": "not checked", "at": 0}
-LLM_MODELS = {
-    "qwen2.5:1.5b": {"label": "Qwen2.5 1.5B · Q4_K_M", "download_gb": 0.986},
-    "qwen3:8b-q4_K_M": {"label": "Qwen3 8B · Q4_K_M", "download_gb": 5.2},
+MODEL_CATALOG = {
+    "qwen2.5:1.5b": {"label":"Qwen2.5 1.5B","size":"0.99 GB","gb":0.99,"kind":"Dense","capabilities":["baseline","chat"],"fit":"easy"},
+    "qwen3:4b": {"label":"Qwen3 4B","size":"2.5 GB","gb":2.5,"kind":"Dense","capabilities":["tools","thinking"],"fit":"easy"},
+    "qwen3:8b-q4_K_M": {"label":"Qwen3 8B Q4_K_M","size":"5.2 GB","gb":5.2,"kind":"Dense","capabilities":["tools","thinking"],"fit":"good"},
+    "qwen3.5:2b": {"label":"Qwen3.5 2B","size":"2.7–3.1 GB","gb":3.1,"kind":"Dense · Vision","capabilities":["tools","thinking","vision"],"fit":"easy"},
+    "qwen3.5:4b": {"label":"Qwen3.5 4B","size":"3.3–4.0 GB","gb":4.0,"kind":"Dense · Vision","capabilities":["tools","thinking","vision"],"fit":"good"},
+    "qwen3.5:9b-q4_K_M": {"label":"Qwen3.5 9B Q4_K_M","size":"6.6 GB","gb":6.6,"kind":"Dense · Vision","capabilities":["tools","thinking","vision"],"fit":"tight"},
+    "deepseek-r1:7b": {"label":"DeepSeek-R1 7B","size":"4.7 GB","gb":4.7,"kind":"Dense · Reasoning","capabilities":["reasoning"],"fit":"good"},
+    "llama3.1:8b": {"label":"Llama 3.1 8B","size":"4.9 GB","gb":4.9,"kind":"Dense","capabilities":["tools"],"fit":"good"},
+    "granite4:tiny-h": {"label":"IBM Granite 4 Tiny-H","size":"4.2 GB","gb":4.2,"kind":"Hybrid Mamba-2","capabilities":["tools","enterprise"],"fit":"good"},
+    "aga/OLMoE:7b": {"label":"OLMoE 7B · 1B active","size":"4.2 GB","gb":4.2,"kind":"Mixture of Experts","capabilities":["moe","research"],"fit":"good"},
+    "qwen3:30b-a3b": {"label":"Qwen3 30B-A3B","size":"19 GB","gb":19.0,"kind":"Mixture of Experts","capabilities":["moe","tools","thinking"],"fit":"too-large"},
 }
 DEFAULT_LLM_MODEL = "qwen3:8b-q4_K_M"
 OLLAMA_API = "http://127.0.0.1:11434"
+SESSION_TOKEN = os.environ.get("MF_SESSION_TOKEN", "")
 CHAT_LOCK = threading.Lock()
 CHAT_LAST_BY_IP = {}
+PULL_STATE = {"active":False,"model":None,"status":"idle","last_line":"","error":None,"started_at":None,"finished_at":None}
+PULL_THREAD = None
+PULL_LOCK = threading.Lock()
+EXTERNAL_PROVIDER = {"protocol":None,"base_url":None,"model":None,"api_key":None,"configured":False}
+EXTERNAL_LOCK = threading.Lock()
 
 def ollama_status():
     try:
         req = urllib.request.Request(OLLAMA_API + "/api/tags")
-        with urllib.request.urlopen(req, timeout=2) as response:
+        with urllib.request.urlopen(req, timeout=3) as response:
             payload = json.loads(response.read(262144))
-        names = [item.get("name", "") for item in payload.get("models", [])]
-        available = {}
-        for model, meta in LLM_MODELS.items():
-            present = any(name == model or name.startswith(model + ":") for name in names)
-            available[model] = {"available": present, **meta}
-        all_ready = all(item["available"] for item in available.values())
-        return {"engine": "Ollama", "model": DEFAULT_LLM_MODEL,
-                "available": available.get(DEFAULT_LLM_MODEL, {}).get("available", False),
-                "models": available, "state": "ready" if all_ready else "some models missing"}
+        names = [item.get("name", "").lower() for item in payload.get("models", [])]
+        models = {}
+        for model, meta in MODEL_CATALOG.items():
+            present = any(name == model.lower() or name.startswith(model.lower() + ":") for name in names)
+            models[model] = {"available":present, **meta}
+        return {"engine":"Ollama","model":DEFAULT_LLM_MODEL,
+                "available":models.get(DEFAULT_LLM_MODEL,{}).get("available",False),
+                "models":models,"installed":[x for x,v in models.items() if v["available"]],
+                "pull":dict(PULL_STATE),"state":"ready"}
     except Exception as exc:
-        return {"engine": "Ollama", "model": DEFAULT_LLM_MODEL, "available": False,
-                "models": {}, "state": "offline", "error": str(exc)[:160]}
+        return {"engine":"Ollama","model":DEFAULT_LLM_MODEL,"available":False,
+                "models":{k:{"available":False,**v} for k,v in MODEL_CATALOG.items()},
+                "installed":[],"pull":dict(PULL_STATE),"state":"offline","error":str(exc)[:160]}
+
+def _pull_model_worker(model):
+    global PULL_STATE
+    with PULL_LOCK:
+        PULL_STATE.update(active=True,model=model,status="starting",last_line="",error=None,started_at=time.time(),finished_at=None)
+    try:
+        proc = subprocess.Popen(["ollama","pull",model],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                                text=True,bufsize=1,env=os.environ.copy())
+        for line in proc.stdout:
+            clean = line.strip()
+            if clean:
+                PULL_STATE["last_line"] = clean[-220:]
+                PULL_STATE["status"] = "downloading"
+        code = proc.wait()
+        if code == 0:
+            PULL_STATE.update(active=False,status="complete",last_line="Model downloaded and registered.",finished_at=time.time())
+        else:
+            PULL_STATE.update(active=False,status="failed",error="ollama pull exited with code "+str(code),finished_at=time.time())
+    except Exception as exc:
+        PULL_STATE.update(active=False,status="failed",error=str(exc)[:220],finished_at=time.time())
+
+def start_model_pull(model):
+    global PULL_THREAD
+    if model not in MODEL_CATALOG:
+        raise ValueError("Model is not in the curated catalogue.")
+    if MODEL_CATALOG[model]["fit"] == "too-large":
+        raise ValueError("This model exceeds this runner's practical RAM budget. Use an external API or a larger machine.")
+    with PULL_LOCK:
+        if PULL_STATE.get("active"):
+            raise ValueError("Another model download is already running.")
+        PULL_STATE.update(active=True,model=model,status="queued",last_line="",error=None,started_at=time.time(),finished_at=None)
+        PULL_THREAD = threading.Thread(target=_pull_model_worker,args=(model,),daemon=True)
+        PULL_THREAD.start()
+    return {"started":True,"model":model}
+
+def _validate_external_base(protocol, base_url):
+    if protocol not in ("openai","ollama"):
+        raise ValueError("Select OpenAI-compatible or Ollama-compatible protocol.")
+    if not isinstance(base_url,str) or len(base_url)>300:
+        raise ValueError("Base URL must be a valid HTTPS URL under 300 characters.")
+    parts = urlsplit(base_url.strip())
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
+        raise ValueError("External API must use HTTPS and must not include credentials, query strings or fragments.")
+    if parts.port not in (None,443):
+        raise ValueError("Only standard HTTPS port 443 is supported.")
+    host = parts.hostname.lower()
+    if host == "localhost" or host.endswith((".local",".localhost",".internal")):
+        raise ValueError("Local and private network hostnames are not accepted.")
+    try:
+        resolved = socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)
+        addresses = {x[4][0] for x in resolved}
+        if not addresses:
+            raise ValueError("The API hostname did not resolve.")
+        for address in addresses:
+            ip = ipaddress.ip_address(address.split("%")[0])
+            if not ip.is_global:
+                raise ValueError("The API hostname resolves to a private or reserved address.")
+    except socket.gaierror:
+        raise ValueError("The API hostname could not be resolved from the runner.")
+    path = parts.path.rstrip("/")
+    if protocol == "openai" and not path.endswith("/v1"):
+        raise ValueError("For OpenAI-compatible APIs, Base URL should normally end in /v1.")
+    if protocol == "ollama" and not path.endswith("/api"):
+        raise ValueError("For Ollama-compatible APIs, Base URL should normally end in /api.")
+    return parts.scheme + "://" + parts.netloc + path
+
+def external_provider_status():
+    if not EXTERNAL_PROVIDER["configured"]:
+        return {"configured":False}
+    return {"configured":True,"protocol":EXTERNAL_PROVIDER["protocol"],
+            "base_url":EXTERNAL_PROVIDER["base_url"],"model":EXTERNAL_PROVIDER["model"],
+            "api_key_set":bool(EXTERNAL_PROVIDER.get("api_key"))}
+
+def _provider_headers(protocol, key):
+    headers={"Content-Type":"application/json","User-Agent":"MatrixFlow-Model-Hub/1.0"}
+    if key:
+        headers["Authorization"]="Bearer "+key
+    return headers
+
+def _external_request(protocol, base_url, model, key, messages):
+    if protocol == "openai":
+        url=base_url+"/chat/completions"
+        payload={"model":model,"messages":messages,"stream":True,"max_tokens":160,
+                 "temperature":0.2,"stream_options":{"include_usage":True}}
+    else:
+        url=base_url+"/chat"
+        payload={"model":model,"messages":messages,"stream":True,"keep_alive":"5m",
+                 "options":{"num_ctx":2048,"num_predict":160,"temperature":0.2}}
+    request=urllib.request.Request(url,data=json.dumps(payload).encode("utf-8"),
+                                  headers=_provider_headers(protocol,key),method="POST")
+    return urllib.request.urlopen(request,timeout=240)
+
+def _matrixflow_tool_result(name):
+    if name == "get_runner_status":
+        d=status()
+        return {"cpu":d["cpu"],"memory":d["memory"],"disk":d["disk"],"uptime_seconds":d["uptime_seconds"]}
+    if name == "run_matrixflow_matrix_probe":
+        return matrix_probe()
+    raise ValueError("Tool is not in the MatrixFlow safe-tool allowlist.")
 
 def read_text(path, default=""):
     try:
