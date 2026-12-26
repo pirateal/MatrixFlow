@@ -15,7 +15,8 @@
 - [x] Stage 4 integration (initial): Upload objects through coordinator, split into checksummed shards, dispatch to worker-local LRU caches, and record verified node ownership in `/status`.
 - [x] Stage 4 integration validation: CI stored a 10-byte object as four shards across both worker agents; coordinator verified all four checksums/ownership records.
 - [ ] Stage 4 follow-up: Fetch/reassemble from worker nodes, replication, and disconnect recovery.
-- [ ] Stage 5: MatrixFlow FP4/lattice kernels integrated as registered task types.
+- [x] Stage 5 foundation: Register FP4 modulo-16 add, XOR and multiply as typed worker operations with coordinator-side independent verification.
+- [ ] Stage 5 follow-up: Packed multi-lane FP4 and multidimensional MatrixFlow lattice kernels with reference-vector tests.
 - [ ] Stage 6: Authenticated TLS transport, node credentials and access controls.
 - [ ] Stage 7: Benchmarks for scheduler overhead, task throughput, network transfer, cache hit rate and recovery.
 - [ ] Stage 8: Windows service/agent and user-machine onboarding.
