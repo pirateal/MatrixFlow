@@ -786,15 +786,34 @@ def load_config(path: str) -> tuple[dict[str, dict[str, Any]], dict[str, int], G
     if oidc_config is not None:
         if not isinstance(oidc_config, dict):
             raise ValueError("oidc config must be an object")
-        required = ("repository", "repository_id", "ref", "workflow_ref", "run_id")
-        if any(not isinstance(oidc_config.get(key), str) or not oidc_config[key] for key in required):
+        required = ("repository", "repository_id", "ref", "workflow_ref")
+        if any(
+            not isinstance(oidc_config.get(key), str) or not oidc_config[key]
+            for key in required
+        ):
             raise ValueError("oidc config is missing a required string claim")
+        run_id = oidc_config.get("run_id")
+        allow_any_run = oidc_config.get("allow_any_run", False)
+        if not isinstance(allow_any_run, bool):
+            raise ValueError("oidc.allow_any_run must be boolean")
+        if run_id is None and not allow_any_run:
+            raise ValueError(
+                "oidc.run_id is required unless oidc.allow_any_run=true"
+            )
+        if run_id is not None and (
+            not isinstance(run_id, str) or not run_id.isdigit()
+        ):
+            raise ValueError("oidc.run_id must be a numeric string")
+        if run_id is not None and allow_any_run:
+            raise ValueError(
+                "set either oidc.run_id or oidc.allow_any_run=true, not both"
+            )
         verifier = GitHubOIDCVerifier(
             oidc_config["repository"],
             oidc_config["repository_id"],
             oidc_config["ref"],
             oidc_config["workflow_ref"],
-            oidc_config["run_id"],
+            run_id,
         )
     return config["users"], {
         "max_payload_bytes": int(limits.get("max_payload_bytes", DEFAULT_MAX_PAYLOAD_BYTES)),
