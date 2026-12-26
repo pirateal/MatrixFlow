@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 2
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      TARGET_RUN_ID: ${{ inputs.run_id || '51915303261' }}
+      TARGET_RUN_ID: ${{ inputs.run_id || '51918309684' }}
     steps:
       - name: Cancel target run
         run: |
