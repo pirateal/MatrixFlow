@@ -165,6 +165,7 @@ class ODCServer:
         self.pending = deque(ids)
         self.workers: dict[int, WorkerState] = {}
         self.minimum_workers_ready = False
+        self.initial_wave_pending: set[int] = set()
         self.lock = threading.RLock()
         self.done = threading.Event()
         self.stopping = threading.Event()
@@ -225,8 +226,11 @@ class ODCServer:
                 if worker_id in self.workers:
                     raise ValueError("worker ID is already connected")
                 self.workers[worker_id] = WorkerState(worker_id, conn, metadata)
-                if len(self.workers) >= self.required_workers:
+                if not self.minimum_workers_ready and len(self.workers) >= self.required_workers:
                     self.minimum_workers_ready = True
+                    # Give each node already present one first-wave task before
+                    # any fast local worker can drain the queue by itself.
+                    self.initial_wave_pending = set(self.workers)
                 print(
                     "ODC_WORKER_JOIN",
                     worker_id,
@@ -416,6 +420,8 @@ class ODCServer:
                 raise ValueError("worker requested another task while holding a lease")
             if not self.minimum_workers_ready:
                 return HEARTBEAT, {"state": "wait", "reason": "waiting-for-workers"}
+            if self.initial_wave_pending and worker_id not in self.initial_wave_pending:
+                return HEARTBEAT, {"state": "wait", "reason": "waiting-for-first-task-wave"}
             if self.pending:
                 task_id = self.pending[0]
                 record = self.tasks[task_id]
@@ -434,6 +440,7 @@ class ODCServer:
                         "required": "logical-memory",
                     }
                 task_id = self.pending.popleft()
+                self.initial_wave_pending.discard(worker_id)
                 if record.status != "queued":
                     raise RuntimeError("pending queue contains a non-queued task")
                 record.status = "running"
@@ -457,6 +464,10 @@ class ODCServer:
             if all(item.status == "complete" for item in self.tasks.values()):
                 self.done.set()
                 return DONE, {"state": "complete"}
+            # There may be fewer tasks than worker slots. Once the queue is
+            # empty, allow outstanding work to drain instead of waiting for
+            # first-wave assignments that can no longer be made.
+            self.initial_wave_pending.clear()
             return HEARTBEAT, {"state": "wait", "reason": "tasks-in-flight"}
 
     def _drop_worker(self, worker_id: int, conn: socket.socket) -> None:
@@ -464,6 +475,7 @@ class ODCServer:
             worker = self.workers.get(worker_id)
             if worker is not None and worker.conn is conn:
                 self.workers.pop(worker_id, None)
+                self.initial_wave_pending.discard(worker_id)
                 task_id = worker.busy_task
                 if task_id is not None:
                     record = self.tasks[task_id]
