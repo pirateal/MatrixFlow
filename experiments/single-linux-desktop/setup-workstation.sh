@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y --no-install-recommends xfce4 xfce4-goodies xfce4-terminal thunar mousepad dbus-x11 xvfb x11-utils x11vnc novnc websockify nginx xterm git curl wget jq unzip zip zstd build-essential cmake pkg-config python3 python3-venv python3-pip python3-dev htop procps pciutils lshw mesa-utils vainfo iproute2 iputils-ping net-tools ca-certificates file rsync tree tmux
+apt-get install -y --no-install-recommends xdg-utils xfce4 xfce4-goodies xfce4-terminal thunar mousepad dbus-x11 xvfb x11-utils x11vnc novnc websockify nginx xterm git curl wget jq unzip zip zstd build-essential cmake pkg-config python3 python3-venv python3-pip python3-dev htop procps pciutils lshw mesa-utils vainfo iproute2 iputils-ping net-tools ca-certificates file rsync tree tmux
 if ! command -v google-chrome >/dev/null 2>&1; then
   curl -fsSL https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o /tmp/chrome.deb
   apt-get install -y /tmp/chrome.deb
@@ -26,6 +26,22 @@ mkdir -p /home/alex/workspace
 chown -R alex:matrixflow /home/alex/workspace
 chmod 2775 /home/alex/workspace
 ln -sfn /home/alex/workspace "$(getent passwd "$desktop_user" | cut -d: -f6)/workspace"
+DESKTOP_HOME="$(getent passwd "$desktop_user" | cut -d: -f6)"
+mkdir -p "$DESKTOP_HOME/Desktop"
+cat >/usr/share/applications/matrixflow-chrome.desktop <<'DESKTOP'
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Google Chrome (MatrixFlow)
+Comment=Open the MatrixFlow workstation browser
+Exec=/usr/bin/google-chrome-stable --no-first-run --disable-dev-shm-usage %U
+Icon=google-chrome
+Terminal=false
+Categories=Network;WebBrowser;
+DESKTOP
+cp /usr/share/applications/matrixflow-chrome.desktop "$DESKTOP_HOME/Desktop/Google-Chrome.desktop"
+chmod +x "$DESKTOP_HOME/Desktop/Google-Chrome.desktop"
+chown -R "$desktop_user":"$desktop_user" "$DESKTOP_HOME/Desktop"
 install_opencode_for "$desktop_user"
 install_opencode_for alex
 for u in "$desktop_user" alex; do
