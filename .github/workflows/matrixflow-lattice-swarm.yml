@@ -1,0 +1,67 @@
+name: MatrixFlow Nonlinear Lattice Swarm
+
+on:
+  push:
+    paths:
+      - ".github/workflows/matrixflow-lattice-swarm.yml"
+      - "experiments/matrixflow-swarm-lab/lattice_swarm.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-lattice-swarm
+  cancel-in-progress: false
+
+jobs:
+  workers:
+    name: Lattice search worker ${{ matrix.worker }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run independent nonlinear rule search shard
+        run: |
+          python experiments/matrixflow-swarm-lab/lattice_swarm.py worker \
+            --worker-index ${{ matrix.worker }} --workers 4 \
+            --output shard-${{ matrix.worker }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lattice-swarm-worker-${{ matrix.worker }}
+          path: shard-${{ matrix.worker }}.json
+          retention-days: 7
+
+  aggregate:
+    name: Combine swarm and verify complete search
+    needs: workers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download all worker shards
+        uses: actions/download-artifact@v4
+        with:
+          pattern: lattice-swarm-worker-*
+          path: shards
+          merge-multiple: true
+      - name: Verify coverage and rank discovered rules
+        run: |
+          python experiments/matrixflow-swarm-lab/lattice_swarm.py aggregate \
+            --results-glob "shards/shard-*.json" --workers 4 \
+            --output lattice-swarm-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-lattice-swarm-report
+          path: lattice-swarm-report.json
+          retention-days: 14
