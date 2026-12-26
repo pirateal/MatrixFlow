@@ -78,7 +78,9 @@ This is deterministic single-segment loss injection in both directions, not a te
 
 The acceptance condition requires an explicit `MVTCP_TCP_REORDER_PASS` marker at both endpoints and all eight application streams to complete with matching hashes.
 
-Current run: [#51894842829](https://github.com/pirateal/MatrixFlow/actions/runs/51894842829). At the time of this log entry it had not started executing (GitHub Actions status was pending); do not treat it as a pass until job logs and cleanup are checked. A preceding run for the initial worker-only commit was superseded/cancelled by the workflow update.
+Current run: [#51895482276](https://github.com/pirateal/MatrixFlow/actions/runs/51895482276), which includes longer wait windows for runner scheduling. Do not treat it as a pass until job logs and cleanup are checked.
+
+The first execution attempt, [#51894842829](https://github.com/pirateal/MatrixFlow/actions/runs/51894842829), did not reach the reordering assertion: Bob's server timed out waiting for eight client connections because Alice's hosted runner remained queued. This was a runner-capacity/scheduling timeout, not evidence of a TCP reordering failure. The stress server accept timeout was raised from 60 to 240 seconds, worker echo wait from 120 to 300 seconds, and workflow timeouts to 10 minutes for each endpoint and 12 minutes for the gateway. The workflow remains serialized by its concurrency group to avoid overlapping temporary relays.
 
 ## 5. Important implementation and test details
 
