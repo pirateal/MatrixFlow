@@ -1,0 +1,37 @@
+name: MatrixFlow TapeDrive Self-Test
+on:
+  push:
+    paths:
+      - 'experiments/single-linux-desktop/matrixflow_tapedrive.py'
+      - '.github/workflows/matrixflow-tapedrive-selftest.yml'
+  pull_request:
+    paths:
+      - 'experiments/single-linux-desktop/matrixflow_tapedrive.py'
+      - '.github/workflows/matrixflow-tapedrive-selftest.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tapedrive:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and exercise backup, verification and restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          SCRIPT=experiments/single-linux-desktop/matrixflow_tapedrive.py
+          python3 -m py_compile "$SCRIPT"
+          ROOT="$(mktemp -d)"
+          RESTORE="$(mktemp -d)"
+          mkdir -p "$ROOT/etc/matrixflow" "$ROOT/home/alex/Desktop" "$ROOT/var/lib/example"
+          printf 'configuration\n' > "$ROOT/etc/matrixflow/example.conf"
+          printf 'desktop file survives\n' > "$ROOT/home/alex/Desktop/keep.txt"
+          printf 'application state\n' > "$ROOT/var/lib/example/state.db"
+          python3 "$SCRIPT" backup --root "$ROOT" --output "$RUNNER_TEMP/test.mftape"
+          python3 "$SCRIPT" verify "$RUNNER_TEMP/test.mftape"
+          python3 "$SCRIPT" restore "$RUNNER_TEMP/test.mftape" --target "$RESTORE"
+          cmp "$ROOT/etc/matrixflow/example.conf" "$RESTORE/etc/matrixflow/example.conf"
+          cmp "$ROOT/home/alex/Desktop/keep.txt" "$RESTORE/home/alex/Desktop/keep.txt"
+          cmp "$ROOT/var/lib/example/state.db" "$RESTORE/var/lib/example/state.db"
+          echo "PASS: archive, catalog, checksums and restore payload."
