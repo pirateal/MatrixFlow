@@ -67,7 +67,7 @@ The p2pd debug trace in [run #51898091965](https://github.com/pirateal/MatrixFlo
 - The Python listener's actual socket was `/tmp/hivemind-p2pclient-....sock` (absolute path).
 - The independent local Unix-socket self-test still passed, confirming the listener itself works.
 
-The fix changes Hivemind's UNIX multiaddr prefix from `/unix/tmp/hivemind-` to `/unix//tmp/hivemind-`, encoding the absolute path for Go's multiaddr-to-Unix-dial conversion. Both client and server wrappers apply the same prefix before creating any P2P daemon/client sockets. The next workflow run will validate socket creation, inbound raw echo, and then Petals streaming inference.
+A literal `/unix//tmp/...` cannot be parsed by the Python multiaddr string parser (`empty protocol path`). The corrected fix uses `/unix/%2Ftmp/hivemind-`: the `fspath` codec trims literal separators first, then percent-decodes `%2F`, placing the leading slash in the binary multiaddr. Both wrappers assert that serialized bytes contain `/tmp/hivemind-matrixflow-probe.sock` and that Python resolves the same absolute path before creating any P2P sockets. The next workflow run validates socket creation, inbound raw echo, then Petals streaming inference.
 
 The key distinction in the next logs:
 - `set stream handler` confirms p2pd registered the worker's local Unix endpoint.

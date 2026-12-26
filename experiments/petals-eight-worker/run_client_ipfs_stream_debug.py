@@ -7,6 +7,7 @@ import os
 os.environ['MFC_RUN_RAW_STREAM_PROBE'] = '1'
 
 from hivemind.p2p import P2P
+from multiaddr import Multiaddr, protocols
 from hivemind.proto import runtime_pb2
 
 # Trace the real libp2p stream open. This separates stream negotiation from
@@ -103,7 +104,18 @@ P2P.receive_protobuf = staticmethod(_matrixflow_trace_receive_protobuf)
 # previous "/unix/tmp/..." spelling, go-libp2p-daemon decoded the address as
 # the relative filesystem path "tmp/...", while Python listened on "/tmp/...".
 # The extra slash makes the serialized UNIX path absolute on both endpoints.
-P2P._UNIX_SOCKET_PREFIX = "/unix//tmp/hivemind-"
+P2P._UNIX_SOCKET_PREFIX = "/unix/%2Ftmp/hivemind-"
+_probe_unix_maddr = Multiaddr(P2P._UNIX_SOCKET_PREFIX + "matrixflow-probe.sock")
+_probe_unix_path = _probe_unix_maddr.value_for_protocol(protocols.P_UNIX)
+if b"/tmp/hivemind-matrixflow-probe.sock" not in _probe_unix_maddr.to_bytes():
+    raise RuntimeError(
+        "Hivemind UNIX multiaddr did not serialize an absolute /tmp path: "
+        + repr(_probe_unix_maddr.to_bytes())
+    )
+if _probe_unix_path != "/tmp/hivemind-matrixflow-probe.sock":
+    raise RuntimeError("Unexpected Python UNIX socket path: " + repr(_probe_unix_path))
+print("MFC_P2PD_UNIX_MADDR_ABSOLUTE_PATH=PASS path=" + _probe_unix_path, flush=True)
+
 print("MFC_P2PD_UNIX_SOCKET_PREFIX=" + P2P._UNIX_SOCKET_PREFIX, flush=True)
 
 print("MFC_CLIENT_P2P_STREAM_TRACE=INSTALLED", flush=True)
