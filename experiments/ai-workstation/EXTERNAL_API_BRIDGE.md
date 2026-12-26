@@ -23,7 +23,7 @@ This means the network path is genuinely bidirectional: provider request → pro
 | OpenAI-compatible | GET /v1/models | POST /v1/chat/completions, SSE |
 | Ollama-compatible | GET /api/tags | POST /api/chat, NDJSON |
 
-The API base URL must use HTTPS on port 443 and the expected suffix (/v1 or /api). Local and private destinations are rejected. Provider credentials are retained in process memory only; the status route returns only whether a key is set.
+The API base URL must use HTTPS on port 443 and the expected suffix (/v1 or /api). Local and private destinations are rejected. External redirects are blocked so bearer credentials are not forwarded to an unapproved redirect target. Provider credentials are retained in process memory only; the status route returns only whether a key is set. Switching the chat backend clears the conversation context so prior prompts are not silently sent to a different provider.
 
 ## MatrixFlow tool allowlist
 
@@ -40,6 +40,7 @@ Tool calling is opt-in in the browser. It can be used with either a local Ollama
 
 - OpenAI-compatible SSE delta.content is forwarded to the browser as MatrixFlow NDJSON message events.
 - OpenAI-compatible streamed tool_calls fragments are reassembled before validation.
+- A narrow OpenAI compatibility retry removes optional parameters only after an upstream 400/422 explicitly identifies one as unsupported; authentication and model errors are not retried.
 - Ollama NDJSON message content and complete tool-call records are normalised into the same browser event stream.
 - Ollama usage timing is retained when supplied.
 - OpenAI-compatible token usage is retained when supplied; otherwise generation throughput is labelled approximate server wall time.
@@ -63,20 +64,23 @@ The Python service and deterministic integration tests use the Python standard l
 
 ## Verification record
 
-GitHub Actions run: https://github.com/pirateal/MatrixFlow/actions/runs/51916900305
+Latest GitHub Actions verification: https://github.com/pirateal/MatrixFlow/actions/runs/51917396924
 
 Verified in that run:
 
 - Python syntax check — PASS.
 - Live OpenAI /v1/models probe — PASS, HTTP 401 without credentials as expected.
 - Live Ollama /api/tags probe — PASS, 30 public catalogue entries returned.
-- OpenAI-compatible SSE tool round trip against a deterministic local mock provider — PASS.
+- OpenAI-compatible SSE tool round trip against a deterministic local mock provider — PASS, including fragmented tool-call deltas.
 - Ollama-compatible NDJSON tool round trip against a deterministic local mock provider — PASS.
+- OpenAI-compatible unsupported-parameter fallback — PASS.
+- External tools remain opt-in — PASS.
+- External redirects are blocked — PASS.
 - Session-token enforcement and API-key non-disclosure check — PASS.
 - Tool allowlist and invalid argument checks — PASS.
 - Browser JavaScript syntax check — PASS.
 
-The mock-provider suite tests the full MatrixFlow request/response adapter and local tool execution without a private key. The live endpoint probes test connectivity and authentication boundaries only. **A successful authenticated generation using a real user-supplied API key has not yet been verified.** To do that, enter the key in the workstation's API Connections panel and run a small test prompt; do not put keys in chat, source files or workflow logs.
+The current deterministic suite runs five integration tests, including opt-in behavior, redirect blocking, full local tool execution, split SSE tool-call fragments and unsupported-field retries. The mock-provider suite tests the full MatrixFlow request/response adapter and local tool execution without a private key. The live endpoint probes test connectivity and authentication boundaries only. **A successful authenticated generation using a real user-supplied API key has not yet been verified.** To do that, enter the key in the workstation's API Connections panel and run a small test prompt; do not put keys in chat, source files or workflow logs.
 
 ## Relevant files
 
