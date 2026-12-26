@@ -331,3 +331,49 @@ The delay test now uses a bounded due-time queue and a separate TUN delivery thr
 ## 1 MiB TCP streams pass with scheduled delay/jitter
 
 [Run #51900822529](https://github.com/pirateal/MatrixFlow/actions/runs/51900822529) passed eight concurrent 1 MiB TCP streams in both directions with 1 ms base delay plus 0–2 ms deterministic jitter at both endpoints. All hashes, reorder assertions, delayed-packet delivery counts, response drain and cleanup passed. Alice measured 0.049 MiB/s and Bob 0.057 MiB/s. The earlier blocking-delay timeout remains documented in the engineering test log.
+
+
+## Durable compute task queue (separate from MFC1 message mailboxes)
+
+The controller also has an optional **SQLite-backed compute queue**. This is distinct from the MFC1 peer-message mailboxes described above: MFC1 user messages are currently held in the controller's process memory, while compute tasks can be stored in a file-backed SQLite database.
+
+When enabled in the private controller config, the compute queue provides:
+
+- Binary task payloads with SHA-256 recorded at enqueue time.
+- Atomic FIFO task claims across independent worker processes.
+- Lease tokens that fence stale workers from heartbeating or completing reclaimed work.
+- Worker heartbeats, lease-expiry recovery, bounded retries and terminal failure state.
+- Binary results with SHA-256, idempotent duplicate completion and task-status counters.
+- SQLite WAL journaling and `synchronous=FULL`; the database is file-backed, not `:memory:`.
+
+The HTTP task API is:
+
+| Operation | Endpoint | Access |
+|---|---|---|
+| Submit binary task | `POST /v1/tasks` | Controller admin |
+| Claim task | `POST /v1/tasks/claim` | Configured worker |
+| Extend a lease | `POST /v1/tasks/heartbeat` | Current lease owner |
+| Commit binary result | `POST /v1/tasks/complete` | Current lease owner |
+| Return task for retry / fail | `POST /v1/tasks/fail` | Current lease owner |
+| Inspect task / queue stats | `GET /v1/tasks/{id}`, `GET /v1/tasks/stats` | Controller admin |
+| Retrieve completed result | `GET /v1/tasks/result/{id}` | Controller admin |
+
+A minimal optional config block looks like this (use actual configured worker identities and keep the enclosing user/OIDC config private):
+
+```json
+{
+  "compute": {
+    "enabled": true,
+    "database_path": "state/tasks.sqlite3",
+    "max_payload_bytes": 4194304,
+    "workers": ["worker-0", "worker-1", "worker-2", "worker-3",
+                "worker-4", "worker-5", "worker-6", "worker-7"]
+  }
+}
+```
+
+The database survives a controller process restart **only when the same database file and storage volume are retained**. A SQLite file on a GitHub-hosted runner survives a controller process restart during that job, but it is lost when GitHub destroys the runner VM. For a persistent MatrixFlow service, place the controller and database on a persistent Linux host or attach a durable volume; GitHub-hosted CPUs can still connect as short-lived workers and claim the next available tasks.
+
+Delivery is at-least-once, not exactly-once. Compute handlers must be idempotent by `task_id`; lease fencing prevents an old worker from committing after another worker has reclaimed the task. The existing HTTP integration tests cover task submission, binary payload integrity, worker authorization, heartbeat, result commit, stale lease rejection and disabled-queue compatibility.
+
+The eight-worker stress regression added to `test_durable_task_queue.py` enqueues 64 independent 2 KiB tasks, starts eight concurrent SQLite-backed workers, makes all eight acquire a lease before draining the remaining queue, then reopens the database and validates every result digest. It exercises the queue's concurrency and restart guarantees without requiring an external server.

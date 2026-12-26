@@ -174,5 +174,128 @@ class DurableTaskQueueTests(unittest.TestCase):
         self.assertEqual(self.queue.stats(queue_name="cpu")["total"], 0)
 
 
+    def test_eight_workers_drain_shared_queue_and_results_survive_reopen(self) -> None:
+        """Exercise concurrent leases and verify every result after reopening SQLite."""
+        worker_count = 8
+        task_count = 64
+        payload_size = 2048
+        expected: dict[str, tuple[bytes, bytes]] = {}
+
+        for index in range(task_count):
+            task_id = f"tile-{index:03d}"
+            payload = bytes(
+                ((index * 29) + (offset * 17) + (offset >> 3)) & 0xFF
+                for offset in range(payload_size)
+            )
+            expected[task_id] = (payload, hashlib.sha256(payload).digest())
+            self.queue.enqueue(
+                task_id,
+                payload,
+                queue_name="cpu",
+                task_type="matrixflow.test.sha256",
+                max_attempts=3,
+            )
+
+        first_claim_barrier = threading.Barrier(worker_count)
+        assigned: dict[str, list[str]] = {
+            f"worker-{index}": [] for index in range(worker_count)
+        }
+        failures: list[str] = []
+        lock = threading.Lock()
+
+        def worker_loop(worker_id: str) -> None:
+            queue = DurableTaskQueue(self.database)
+            first_claimed = False
+            try:
+                task = queue.claim(worker_id, queue_name="cpu", lease_seconds=120)
+                if task is None:
+                    raise AssertionError(f"{worker_id} could not obtain its first task")
+                first_claimed = True
+                first_claim_barrier.wait(timeout=15)
+
+                while task is not None:
+                    task_id = task["task_id"]
+                    payload = task["payload"]
+                    result = hashlib.sha256(payload).digest()
+                    queue.complete(
+                        task_id,
+                        worker_id,
+                        task["lease_token"],
+                        result,
+                    )
+                    with lock:
+                        assigned[worker_id].append(task_id)
+                    task = queue.claim(
+                        worker_id,
+                        queue_name="cpu",
+                        lease_seconds=120,
+                    )
+            except BaseException as exc:
+                with lock:
+                    failures.append(
+                        f"{worker_id}: {type(exc).__name__}: {exc}"
+                    )
+                if not first_claimed:
+                    try:
+                        first_claim_barrier.abort()
+                    except Exception:
+                        pass
+
+        threads = [
+            threading.Thread(
+                target=worker_loop,
+                args=(f"worker-{index}",),
+                name=f"matrixflow-queue-worker-{index}",
+            )
+            for index in range(worker_count)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=45)
+
+        self.assertFalse(
+            any(thread.is_alive() for thread in threads),
+            "one or more queue workers failed to drain their work",
+        )
+        self.assertEqual(failures, [])
+        assigned_ids = [
+            task_id
+            for worker_tasks in assigned.values()
+            for task_id in worker_tasks
+        ]
+        self.assertEqual(len(assigned_ids), task_count)
+        self.assertEqual(len(set(assigned_ids)), task_count)
+        self.assertTrue(
+            all(assigned[worker_id] for worker_id in assigned),
+            f"all workers should obtain at least one lease: {assigned}",
+        )
+
+        self.assertEqual(
+            self.queue.stats(queue_name="cpu"),
+            {
+                "total": task_count,
+                "queued": 0,
+                "leased": 0,
+                "succeeded": task_count,
+                "failed": 0,
+            },
+        )
+
+        # A fresh queue object models a controller restart against the same disk.
+        reopened = DurableTaskQueue(self.database)
+        for task_id, (payload, expected_result) in expected.items():
+            task = reopened.get(task_id)
+            self.assertIsNotNone(task, task_id)
+            assert task is not None
+            self.assertEqual(task["status"], "succeeded", task_id)
+            self.assertEqual(task["payload"], payload, task_id)
+            self.assertEqual(task["result"], expected_result, task_id)
+            self.assertEqual(
+                task["result_sha256"],
+                hashlib.sha256(expected_result).hexdigest(),
+                task_id,
+            )
+
 if __name__ == "__main__":
     unittest.main()
