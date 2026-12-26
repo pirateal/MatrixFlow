@@ -1,6 +1,6 @@
 # MatrixFlow Virtual TCP/IP Controller (MVTCP) — Architecture Proposal
 
-**Status:** Linux MVTCP proof-of-concept validated on two independent GitHub-hosted Linux runners. Real TUN-backed IPv4 UDP and TCP pass across the authenticated MFC1 outbound HTTPS relay; eight simultaneous TCP streams (16 KiB each direction per flow) pass with byte-exact SHA-256 verification. Controlled TCP data-segment loss/retransmission is the current test target. This remains an experimental relay, not a production VPN.
+**Status:** Linux MVTCP proof-of-concept validated on two independent GitHub-hosted Linux runners. Real TUN-backed IPv4 UDP and TCP pass across the authenticated MFC1 outbound HTTPS relay; eight simultaneous TCP streams (16 KiB each direction per flow) pass with byte-exact SHA-256 verification. A deterministic one-segment TCP loss test also passed: Bob deliberately discarded Alice's first 1,024-byte data segment, observed Linux TCP retransmit the same sequence number, then completed all eight streams with exact SHA-256 verification ([run #51894304110](https://github.com/pirateal/MatrixFlow/actions/runs/51894304110)). This remains an experimental relay, not a production VPN.
 **Base:** MatrixFlow Network Reverse Controller, MFC1, branch `cache-aware-matrixflow-lab`.
 
 ## Goal
@@ -28,6 +28,18 @@ The following items are implemented and tested, not merely design goals:
 - Cleanup of temporary gateway, rendezvous comments and runner network namespaces.
 
 The eight-flow run reported 131,072 application bytes in each direction. Bob's TUN transmit counter showed 136,064 TCP payload bytes in the return direction, including additional TCP retransmission traffic; the application still received and verified the exact 131,072-byte stream. This is not a calibrated loss test.
+
+### Verified deterministic TCP loss recovery
+
+[Run #51894304110](https://github.com/pirateal/MatrixFlow/actions/runs/51894304110) passed with eight simultaneous TCP connections while the Bob endpoint intentionally discarded the first inbound TCP data segment. The test records the discarded segment's TCP sequence number, observes a later packet with the same sequence number, and refuses to pass unless the retransmission is observed and the application receives all eight complete streams.
+
+Observed markers:
+- `MVTCP_TCP_FAULT_DROP_FIRST_DATA seq=1279254351 bytes=1024`
+- `MVTCP_TCP_RETRANSMISSION_OBSERVED seq=1279254351 bytes=1024`
+- `MVTCP_TCP_LOSS_RECOVERY_PASS seq=1279254351`
+- Eight per-flow SHA-256 checks passed on Alice and Bob; each endpoint transferred 131,072 application bytes.
+
+This proves recovery from one deliberately dropped TCP data segment in the Alice-to-Bob direction under this test configuration. It does not yet prove arbitrary loss rates, random loss, reordering, congestion, or relay restart recovery.
 
 ### Current transport and failure boundaries
 
