@@ -158,7 +158,7 @@ jobs:
           server_pid=$!
           ready=0
           IFS=: read -r first_block last_block <<< "$BLOCK_RANGE"
-          for attempt in $(seq 1 240); do
+          for attempt in $(seq 1 360); do
             if grep -Eqi 'Announced that blocks range' "$log_file" 2>/dev/null; then
               all_blocks_loaded=1
               for block in $(seq "$first_block" "$((last_block - 1))"); do
@@ -193,7 +193,7 @@ jobs:
             sleep 5
           done
           if [ "$ready" -ne 1 ]; then
-            echo "WORKER_READY_TIMEOUT=FAIL worker=$WORKER_ID block_range=$BLOCK_RANGE"
+            echo "WORKER_READY_TIMEOUT=FAIL worker=$WORKER_ID block_range=$BLOCK_RANGE wait_minutes=30"
             tail -n 200 "$log_file" || true
             kill -TERM "$server_pid" 2>/dev/null || true
             wait "$server_pid" || true
