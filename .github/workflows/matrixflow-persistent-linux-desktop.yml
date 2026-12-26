@@ -27,17 +27,19 @@ jobs:
           set -euo pipefail
           if ! id alex >/dev/null 2>&1; then sudo useradd --create-home --shell /bin/bash alex; fi
           sudo usermod -aG sudo alex
-          if [ -n "${ALEX_SUDO_PASSWORD:-}" ]; then
-            if [ "${#ALEX_SUDO_PASSWORD}" -lt 16 ]; then echo "::error::ALEX_SUDO_PASSWORD must be at least 16 characters."; exit 1; fi
-            printf '%s:%s\n' alex "$ALEX_SUDO_PASSWORD" | sudo chpasswd
-            echo 'alex ALL=(ALL:ALL) ALL' | sudo tee /etc/sudoers.d/90-matrixflow-alex >/dev/null
-            sudo chmod 0440 /etc/sudoers.d/90-matrixflow-alex
-            sudo visudo -cf /etc/sudoers.d/90-matrixflow-alex
-          else
-            echo "::notice::alex created; password sudo is not configured. Use the terminal's sudo -iu alex to enter the account."
-          fi
+          # This runner is disposable. Give alex explicit passwordless sudo so
+          # package installs and admin tasks work without embedding a password
+          # in the repository, workflow, terminal history or backup tape.
+          echo 'alex ALL=(ALL:ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/90-matrixflow-alex >/dev/null
+          sudo chmod 0440 /etc/sudoers.d/90-matrixflow-alex
+          sudo visudo -cf /etc/sudoers.d/90-matrixflow-alex
+          sudo -iu alex sudo -n true
       - name: Install desktop, Chrome and OpenCode
-        run: sudo bash experiments/single-linux-desktop/setup-workstation.sh
+        run: |
+          sudo bash experiments/single-linux-desktop/setup-workstation.sh
+          sudo -iu alex bash -lc 'command -v opencode && opencode --version && sudo -n true'
+          command -v opencode
+          opencode --version
       - name: Restore latest MatrixFlow tape
         env:
           GITHUB_TOKEN: ${{ github.token }}
