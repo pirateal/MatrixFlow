@@ -52,7 +52,7 @@ The single-worker trace [#51896439044](https://github.com/pirateal/MatrixFlow/ac
 
 This moves the problem below the model and below client-side queue handling: the request is written into a libp2p stream, but the worker-side Python callback does not receive it.
 
-The next diagnostic adds a trace at `ControlClient._handler`, the worker's local incoming-stream callback, plus a raw `MatrixFlowStreamProbe.echo` protocol registered on the same worker P2P daemon. A matching client sends an eight-byte echo probe after ordinary remote forward. This separates generic stream delivery from Petals-specific inference dispatch.
+Commit [`397e733`](https://github.com/pirateal/MatrixFlow/commit/397e7332d82892d23b71d14e1525b6656ce0c6ec) adds a trace at `ControlClient._handler`, the worker's local incoming-stream callback, plus a raw `MatrixFlowStreamProbe.echo` protocol registered on the same worker P2P daemon. A matching client sends an eight-byte echo probe after ordinary remote forward. This separates generic stream delivery from Petals-specific inference dispatch. Retest [#51897465050](https://github.com/pirateal/MatrixFlow/actions/runs/51897465050) is active; its worker and client were both installing the original Petals/Hivemind runtime at the last status check.
 
 Keep the next run at one worker. Do not restart the seven-worker Hermes layout until the single-worker raw echo and inference stream are working.
 

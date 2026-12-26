@@ -50,11 +50,13 @@ Test overlay addresses: Alice `10.240.0.1`, Bob `10.240.0.2`. The example prefix
 | One deliberately dropped TCP data segment; retransmission observed | [#51894304110](https://github.com/pirateal/MatrixFlow/actions/runs/51894304110) | PASS |
 | Eight simultaneous TCP flows (16 KiB each way per flow), plus a deliberately dropped data segment in both directions; byte hashes and retransmissions verified | [#51894556270](https://github.com/pirateal/MatrixFlow/actions/runs/51894556270) | PASS |
 | Same-flow TCP out-of-order delivery at both endpoints; eight hash-verified streams completed | [#51896134017](https://github.com/pirateal/MatrixFlow/actions/runs/51896134017) | PASS |
+| Same-flow TCP reordering with eight concurrent 64-KiB flows; hashes matched at both ends | [#51897383192](https://github.com/pirateal/MatrixFlow/actions/runs/51897383192) | Endpoint/gateway jobs PASS; overall run cancelled |
 
 | Live UDP request/reply through separate Alice/Bob TUN interfaces | [#51894803379](https://github.com/pirateal/MatrixFlow/actions/runs/51894803379) | PASS |
 | Eight-worker MFC1 logical mesh: 56 directed binary messages, 56 ACKs | [#51895482299](https://github.com/pirateal/MatrixFlow/actions/runs/51895482299) | PASS |
 | Eight-worker MFC1 mesh rerun: 56 directed binary messages, 56 ACKs | [#51896115560](https://github.com/pirateal/MatrixFlow/actions/runs/51896115560) | PASS |
 | Public HTTPS MFC1 two-user relay: 16 KiB binary payload hash-checked and recipient acknowledged | [#51896115535](https://github.com/pirateal/MatrixFlow/actions/runs/51896115535) | PASS |
+| Public two-user HTTPS relay: 16-KiB binary transfer, SHA-256 verified, recipient ACK | [#51897427317](https://github.com/pirateal/MatrixFlow/actions/runs/51897427317) | Alice/Bob/gateway PASS; cleanup completed |
 
 ### Eight-flow acceptance figures
 
