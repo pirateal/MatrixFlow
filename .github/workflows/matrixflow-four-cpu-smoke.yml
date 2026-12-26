@@ -1,0 +1,124 @@
+name: MatrixFlow Four-CPU Communication Smoke Test
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-four-cpu-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: matrixflow-four-cpu-smoke
+  cancel-in-progress: false
+
+jobs:
+  rendezvous:
+    name: Create run-specific mailbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      issue_number: ${{ steps.mailbox.outputs.issue_number }}
+    steps:
+      - name: Create temporary mailbox issue
+        id: mailbox
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          response=$(gh api "repos/$GITHUB_REPOSITORY/issues" -f title="MF4CPU mailbox $GITHUB_RUN_ID" -f body="Temporary four-runner communication test mailbox.")
+          issue_number=$(printf '%s' "$response" | jq -r '.number')
+          test -n "$issue_number" && test "$issue_number" != null
+          echo "issue_number=$issue_number" >> "$GITHUB_OUTPUT"
+          echo "MAILBOX_ISSUE=$issue_number"
+
+  workers:
+    name: Four-runner worker ${{ matrix.worker }}
+    needs: rendezvous
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        worker: [0, 1, 2, 3]
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+      WORKER_ID: ${{ matrix.worker }}
+    steps:
+      - name: Publish identity, rendezvous and measure relay round trip
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments"
+          host=$(hostname)
+          cpu=$(lscpu | awk -F: '/Model name/ {sub(/^[ \\t]+/, "", $2); print $2; exit}')
+          boot_id=$(cat /proc/sys/kernel/random/boot_id)
+          echo "WORKER_ID=$WORKER_ID"
+          echo "WORKER_HOST=$host"
+          echo "WORKER_CPU=$cpu"
+          echo "WORKER_BOOT_ID=$boot_id"
+          echo "WORKER_STARTED_UTC=$(date -u +%FT%TZ)"
+          body="MF4CPU_READY_$GITHUB_RUN_ID worker=$WORKER_ID host=$host cpu=$cpu boot=$boot_id"
+          payload=$(jq -n --arg body "$body" '{body:$body}')
+          curl --fail --silent --show-error -X POST "$api" \\
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \\
+            -H "X-GitHub-Api-Version: 2022-11-28" -H "Content-Type: application/json" -d "$payload" >/dev/null
+          echo "READY_PUBLISHED=PASS"
+          start=$(date +%s)
+          ready=0
+          for attempt in $(seq 1 60); do
+            comments=$(curl --fail --silent --show-error "$api?per_page=100" \\
+              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
+            ready=$(printf '%s' "$comments" | jq --arg prefix "MF4CPU_READY_$GITHUB_RUN_ID" '[.[] | select(.body | startswith($prefix))] | length')
+            echo "RENDEZVOUS_READY=$ready/4 attempt=$attempt"
+            if [ "$ready" -eq 4 ]; then break; fi
+            sleep 2
+          done
+          if [ "$ready" -ne 4 ]; then echo "FOUR_WORKER_RENDEZVOUS=FAIL"; exit 1; fi
+          elapsed=$(($(date +%s)-start))
+          echo "FOUR_WORKER_RENDEZVOUS=PASS"
+          echo "RENDEZVOUS_SECONDS=$elapsed"
+          # Each worker publishes a completion marker; every worker verifies all four.
+          body="MF4CPU_DONE_$GITHUB_RUN_ID worker=$WORKER_ID host=$host"
+          payload=$(jq -n --arg body "$body" '{body:$body}')
+          curl --fail --silent --show-error -X POST "$api" \\
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \\
+            -H "X-GitHub-Api-Version: 2022-11-28" -H "Content-Type: application/json" -d "$payload" >/dev/null
+          for attempt in $(seq 1 30); do
+            comments=$(curl --fail --silent --show-error "$api?per_page=100" \\
+              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
+            done_count=$(printf '%s' "$comments" | jq --arg prefix "MF4CPU_DONE_$GITHUB_RUN_ID" '[.[] | select(.body | startswith($prefix))] | length')
+            echo "COMPLETION_ACKS=$done_count/4"
+            if [ "$done_count" -eq 4 ]; then
+              echo "FOUR_CPU_COMMUNICATION_SMOKE=PASS"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "FOUR_CPU_COMMUNICATION_SMOKE=FAIL"
+          exit 1
+
+  cleanup:
+    name: Close temporary mailbox
+    if: always()
+    needs: [rendezvous, workers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Close mailbox
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
+        run: |
+          if [ -n "${ISSUE_NUMBER:-}" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" -f state=closed >/dev/null
+            echo "MAILBOX_CLEANUP=PASS"
+          else
+            echo "MAILBOX_CLEANUP=SKIPPED"
+          fi
