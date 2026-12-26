@@ -316,3 +316,35 @@ A coordinator watchdog applies a 5-second task lease. When the deadline expired,
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/51961463594
 
 This proves timeout-based detection of a stalled worker whose TCP connection remains open, in addition to the earlier EOF-triggered recovery. A production scheduler still needs lease renewal while long-running work is legitimately active, durable task state across coordinator restarts, and careful exactly-once commit/ack handling when a worker fails after its result has already been accepted.
+
+
+## Shared task queue and lease recovery
+
+Run 51961853965 passed the complete framed TCP workflow with a shared task queue, per-worker task leases, worker disconnect detection, and automatic reassignment. This stage ran after the coordinator FP4 task round and all-to-all peer-compute stage.
+
+The coordinator queued eight ordinary 1,024-node FP4 tasks (IDs 1000–1007) and a deliberate recovery task (ID 9000). Worker 4 received task 9000 and intentionally closed its TCP connection before returning a heartbeat or result. The coordinator detected EOF while that task was leased, marked worker 4 as lost, returned task 9000 to the shared queue, and assigned it to worker 1. Worker 1 recomputed the task and returned a result that passed the coordinator's numerical and SHA-256 checks.
+
+Verified scheduler totals:
+- Scheduler tasks completed: 9 of 9
+- FP4 nodes computed by scheduler: 9,216
+- Lease attempts: 10 (the recovery task was attempted twice)
+- Lost worker connections: 1 (worker ID 4)
+- Task reassignments: 1 (task 9000, worker 4 to worker 1)
+- Active workers completing the queue: 3 (IDs 1, 2, and 3)
+- Remaining queued tasks: 0
+- Remaining in-flight leases: 0
+- Coordinator errors: 0
+
+The same run also revalidated the earlier stages: four logical peers connected; 32 coordinator FP4 tasks completed across 262,144 nodes; 32 heartbeats were checked; all 12 directed peer tasks (12,288 FP4 nodes) were routed and acknowledged; and all four logical peers completed the peer stage. The final coordinator summary was:
+
+`CONNECTED 4 CORE_WORKERS_DONE 4 WORKERS_DONE 4 TASKS 32 NODES 262144 HEARTBEATS 32 PEER_TASKS 12 PEER_NODES 12288 PEER_ACKS 12 SCHED_TASKS 9 SCHED_NODES 9216 SCHED_ATTEMPTS 10 SCHED_REASSIGNMENTS 1 LOST_WORKERS 1 LOST_WORKER_IDS [4] SCHED_WORKERS_DONE 3 QUEUE_REMAINING 0 INFLIGHT_REMAINING 0 ERRORS 0 LOCAL_WORKER_RC 0`
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51961853965
+
+The workflow uses four logical peer identities, with worker 1 running locally on the coordinator runner and workers 2, 3, and 4 on separate GitHub-hosted runners. The TCP hub and temporary reverse tunnel remain in the data path; direct peer sockets are still not proven. The forced disconnect is an application-level failure/requeue test on a live TCP connection, not a general fault-tolerance proof for every network failure mode.
+
+## TCP protocol unit test update
+
+Run 51961834768 passed all 10 protocol unit tests, including a round-trip test for the TASK_REQUEST frame used by the shared task queue.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51961834768
