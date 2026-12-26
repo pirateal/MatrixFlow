@@ -21,6 +21,11 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from auth import GitHubOIDCVerifier
+from durable_task_queue import (
+    DurableTaskQueue,
+    TaskConflictError,
+    TaskLeaseError,
+)
 from protocol import (
     DEFAULT_MAX_PAYLOAD_BYTES,
     FrameError,
@@ -34,6 +39,8 @@ MAX_JSON_BYTES = 16 * 1024
 MAX_POLL_WAIT_SECONDS = 20
 DEFAULT_QUEUE_DEPTH = 32
 DEFAULT_PRESENCE_TTL_SECONDS = 60
+DEFAULT_TASK_PAYLOAD_BYTES = 4 * 1024 * 1024
+MAX_CONFIGURED_TASK_PAYLOAD_BYTES = 16 * 1024 * 1024
 
 
 class ControllerState:
@@ -47,6 +54,8 @@ class ControllerState:
         max_queue_depth: int = DEFAULT_QUEUE_DEPTH,
         presence_ttl_seconds: int = DEFAULT_PRESENCE_TTL_SECONDS,
         oidc_verifier: GitHubOIDCVerifier | None = None,
+        task_queue: DurableTaskQueue | None = None,
+        task_workers: set[str] | None = None,
     ) -> None:
         if not 1 <= max_payload_bytes <= DEFAULT_MAX_PAYLOAD_BYTES:
             raise ValueError("max_payload_bytes must be between 1 and 262144")
@@ -61,6 +70,11 @@ class ControllerState:
         self.max_queue_depth = max_queue_depth
         self.presence_ttl_seconds = presence_ttl_seconds
         self.oidc_verifier = oidc_verifier
+        self.task_queue = task_queue
+        self.task_workers = set(task_workers or ())
+        self.task_max_payload_bytes = (
+            task_queue.max_payload_bytes if task_queue is not None else 0
+        )
         self.lock = threading.RLock()
         self.condition = threading.Condition(self.lock)
         self.users: dict[str, dict[str, Any]] = {}
@@ -117,6 +131,11 @@ class ControllerState:
             unknown = entry["allowed"] - self.users.keys()
             if unknown:
                 raise ValueError(f"user {user_id} allows unknown users: {sorted(unknown)}")
+        unknown_workers = self.task_workers - self.users.keys()
+        if unknown_workers:
+            raise ValueError(f"unknown compute workers: {sorted(unknown_workers)}")
+        if self.task_queue is None and self.task_workers:
+            raise ValueError("compute workers cannot be configured while the task queue is disabled")
 
     def authenticate(self, authorization: str | None) -> str | None:
         if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
@@ -287,6 +306,162 @@ class ControllerState:
             return bool(self.users[user_id]["admin"])
 
 
+    def submit_task(
+        self, submitter: str, metadata: dict[str, Any], payload: bytes
+    ) -> tuple[int, dict[str, Any]]:
+        """Submit a durable task. Only controller admin identities may enqueue work."""
+        if self.task_queue is None:
+            return 503, {"ok": False, "error": "compute_queue_disabled"}
+        if not self.is_admin(submitter):
+            return 403, {"ok": False, "error": "compute_submitter_required"}
+        if not isinstance(metadata, dict):
+            return 400, {"ok": False, "error": "task_metadata_object_required"}
+        task_id = metadata.get("task_id")
+        queue_name = metadata.get("queue_name", "default")
+        task_type = metadata.get("task_type", "matrixflow.compute")
+        max_attempts = metadata.get("max_attempts", 3)
+        try:
+            result = self.task_queue.enqueue(
+                task_id,
+                payload,
+                queue_name=queue_name,
+                task_type=task_type,
+                max_attempts=max_attempts,
+            )
+        except TaskConflictError as exc:
+            return 409, {"ok": False, "error": "task_id_conflict", "detail": str(exc)}
+        except (TypeError, ValueError) as exc:
+            return 400, {"ok": False, "error": "invalid_task", "detail": str(exc)}
+        return (202 if result["created"] else 200), {
+            "ok": True,
+            "queued": True,
+            **result,
+        }
+
+    def claim_task(
+        self, worker_id: str, queue_name: str, lease_seconds: float
+    ) -> tuple[int, dict[str, Any] | None]:
+        """Claim work using the authenticated worker identity, never a client-supplied ID."""
+        if self.task_queue is None:
+            return 503, None
+        if worker_id not in self.task_workers:
+            return 403, None
+        try:
+            task = self.task_queue.claim(
+                worker_id, queue_name=queue_name, lease_seconds=lease_seconds
+            )
+        except (TypeError, ValueError) as exc:
+            return 400, {"error": str(exc)}
+        return 200, task
+
+    def heartbeat_task(
+        self, worker_id: str, body: dict[str, Any]
+    ) -> tuple[int, dict[str, Any]]:
+        if self.task_queue is None:
+            return 503, {"ok": False, "error": "compute_queue_disabled"}
+        if worker_id not in self.task_workers:
+            return 403, {"ok": False, "error": "compute_worker_required"}
+        try:
+            expires = self.task_queue.heartbeat(
+                body.get("task_id"),
+                worker_id,
+                body.get("lease_token"),
+                lease_seconds=body.get("lease_seconds", 60),
+            )
+        except TaskLeaseError as exc:
+            return 409, {"ok": False, "error": "task_lease_lost", "detail": str(exc)}
+        except (TypeError, ValueError) as exc:
+            return 400, {"ok": False, "error": "invalid_heartbeat", "detail": str(exc)}
+        return 200, {"ok": True, "lease_expires_at": expires}
+
+    def complete_task(
+        self, worker_id: str, metadata: dict[str, Any], result_payload: bytes
+    ) -> tuple[int, dict[str, Any]]:
+        if self.task_queue is None:
+            return 503, {"ok": False, "error": "compute_queue_disabled"}
+        if worker_id not in self.task_workers:
+            return 403, {"ok": False, "error": "compute_worker_required"}
+        try:
+            result = self.task_queue.complete(
+                metadata.get("task_id"),
+                worker_id,
+                metadata.get("lease_token"),
+                result_payload,
+            )
+        except KeyError:
+            return 404, {"ok": False, "error": "task_not_found"}
+        except TaskLeaseError as exc:
+            return 409, {"ok": False, "error": "task_lease_lost", "detail": str(exc)}
+        except TaskConflictError as exc:
+            return 409, {"ok": False, "error": "task_result_conflict", "detail": str(exc)}
+        except (TypeError, ValueError, AttributeError) as exc:
+            return 400, {"ok": False, "error": "invalid_task_result", "detail": str(exc)}
+        return 200, {"ok": True, **result}
+
+    def fail_task(
+        self, worker_id: str, body: dict[str, Any]
+    ) -> tuple[int, dict[str, Any]]:
+        if self.task_queue is None:
+            return 503, {"ok": False, "error": "compute_queue_disabled"}
+        if worker_id not in self.task_workers:
+            return 403, {"ok": False, "error": "compute_worker_required"}
+        try:
+            state = self.task_queue.fail(
+                body.get("task_id"),
+                worker_id,
+                body.get("lease_token"),
+                body.get("error"),
+                retry_delay_seconds=body.get("retry_delay_seconds", 0),
+            )
+        except KeyError:
+            return 404, {"ok": False, "error": "task_not_found"}
+        except TaskLeaseError as exc:
+            return 409, {"ok": False, "error": "task_lease_lost", "detail": str(exc)}
+        except (TypeError, ValueError, AttributeError) as exc:
+            return 400, {"ok": False, "error": "invalid_task_failure", "detail": str(exc)}
+        return 200, {"ok": True, "status": state}
+
+    def get_task(self, requester: str, task_id: str) -> tuple[int, dict[str, Any]]:
+        if self.task_queue is None:
+            return 503, {"ok": False, "error": "compute_queue_disabled"}
+        if not self.is_admin(requester):
+            return 403, {"ok": False, "error": "compute_admin_required"}
+        try:
+            task = self.task_queue.get(task_id)
+        except (TypeError, ValueError) as exc:
+            return 400, {"ok": False, "error": "invalid_task_id", "detail": str(exc)}
+        if task is None:
+            return 404, {"ok": False, "error": "task_not_found"}
+        # Never expose payload bytes or lease fencing tokens in status JSON.
+        for field in ("payload", "result", "lease_token"):
+            task.pop(field, None)
+        return 200, {"ok": True, "task": task}
+
+    def get_task_result(
+        self, requester: str, task_id: str
+    ) -> tuple[int, dict[str, Any] | None]:
+        if self.task_queue is None:
+            return 503, None
+        if not self.is_admin(requester):
+            return 403, None
+        try:
+            task = self.task_queue.get(task_id)
+        except (TypeError, ValueError):
+            return 400, None
+        if task is None:
+            return 404, None
+        if task["status"] != "succeeded" or task["result"] is None:
+            return 409, None
+        return 200, task
+
+    def task_stats(self, requester: str) -> tuple[int, dict[str, Any]]:
+        if self.task_queue is None:
+            return 503, {"ok": False, "error": "compute_queue_disabled"}
+        if not self.is_admin(requester):
+            return 403, {"ok": False, "error": "compute_admin_required"}
+        return 200, {"ok": True, **self.task_queue.stats()}
+
+
 def make_handler(state: ControllerState):
     class Handler(BaseHTTPRequestHandler):
         # All responses set an explicit Content-Length, so HTTP/1.1 keep-alive
@@ -389,6 +564,117 @@ def make_handler(state: ControllerState):
                 self._send_json(status, result)
                 return
 
+
+            if path == "/v1/tasks":
+                if state.task_queue is None:
+                    self._send_json(503, {"ok": False, "error": "compute_queue_disabled"})
+                    return
+                raw = self._read_body(state.task_max_payload_bytes + 8 + 4096)
+                if raw is None:
+                    return
+                try:
+                    metadata, payload = decode_frame(raw, state.task_max_payload_bytes)
+                except FrameError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                    return
+                status, result = state.submit_task(user_id, metadata, payload)
+                self._send_json(status, result)
+                return
+
+            if path == "/v1/tasks/claim":
+                raw = self._read_body(MAX_JSON_BYTES)
+                if raw is None:
+                    return
+                try:
+                    body = json.loads(raw.decode("utf-8") or "{}")
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_json(400, {"ok": False, "error": "invalid_json"})
+                    return
+                if not isinstance(body, dict):
+                    self._send_json(400, {"ok": False, "error": "json_object_required"})
+                    return
+                status, task = state.claim_task(
+                    user_id,
+                    body.get("queue_name", "default"),
+                    body.get("lease_seconds", 60),
+                )
+                if status != 200:
+                    self._send_json(status, {
+                        "ok": False,
+                        "error": "compute_worker_required" if status == 403 else "invalid_claim",
+                    })
+                    return
+                if task is None:
+                    self.send_response(204)
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                frame = encode_frame(
+                    {
+                        "task_id": task["task_id"],
+                        "queue_name": task["queue_name"],
+                        "task_type": task["task_type"],
+                        "lease_token": task["lease_token"],
+                        "lease_expires_at": task["lease_expires_at"],
+                        "attempts": task["attempts"],
+                        "max_attempts": task["max_attempts"],
+                        "payload_sha256": task["payload_sha256"],
+                    },
+                    task["payload"],
+                    state.task_max_payload_bytes,
+                )
+                self._send_binary(200, frame)
+                return
+
+            if path == "/v1/tasks/heartbeat":
+                raw = self._read_body(MAX_JSON_BYTES)
+                if raw is None:
+                    return
+                try:
+                    body = json.loads(raw.decode("utf-8") or "{}")
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_json(400, {"ok": False, "error": "invalid_json"})
+                    return
+                if not isinstance(body, dict):
+                    self._send_json(400, {"ok": False, "error": "json_object_required"})
+                    return
+                status, result = state.heartbeat_task(user_id, body)
+                self._send_json(status, result)
+                return
+
+            if path == "/v1/tasks/complete":
+                if state.task_queue is None:
+                    self._send_json(503, {"ok": False, "error": "compute_queue_disabled"})
+                    return
+                raw = self._read_body(state.task_max_payload_bytes + 8 + 4096)
+                if raw is None:
+                    return
+                try:
+                    metadata, payload = decode_frame(raw, state.task_max_payload_bytes)
+                except FrameError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                    return
+                status, result = state.complete_task(user_id, metadata, payload)
+                self._send_json(status, result)
+                return
+
+            if path == "/v1/tasks/fail":
+                raw = self._read_body(MAX_JSON_BYTES)
+                if raw is None:
+                    return
+                try:
+                    body = json.loads(raw.decode("utf-8") or "{}")
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_json(400, {"ok": False, "error": "invalid_json"})
+                    return
+                if not isinstance(body, dict):
+                    self._send_json(400, {"ok": False, "error": "json_object_required"})
+                    return
+                status, result = state.fail_task(user_id, body)
+                self._send_json(status, result)
+                return
+
             self._send_json(404, {"ok": False, "error": "not_found"})
 
         def do_GET(self) -> None:
@@ -401,6 +687,42 @@ def make_handler(state: ControllerState):
                 return
             if parsed.path == "/v1/status":
                 self._send_json(200, state.status(user_id))
+                return
+
+            if parsed.path == "/v1/tasks/stats":
+                status, result = state.task_stats(user_id)
+                self._send_json(status, result)
+                return
+            if parsed.path.startswith("/v1/tasks/result/"):
+                task_id = parsed.path.rsplit("/", 1)[-1]
+                status, task = state.get_task_result(user_id, task_id)
+                if status != 200 or task is None:
+                    self._send_json(status, {
+                        "ok": False,
+                        "error": {
+                            400: "invalid_task_id",
+                            403: "compute_admin_required",
+                            404: "task_not_found",
+                            409: "task_not_completed",
+                            503: "compute_queue_disabled",
+                        }.get(status, "task_result_unavailable"),
+                    })
+                    return
+                frame = encode_frame(
+                    {
+                        "task_id": task_id,
+                        "result_sha256": task["result_sha256"],
+                        "completed_at": task["completed_at"],
+                    },
+                    task["result"],
+                    state.task_max_payload_bytes,
+                )
+                self._send_binary(200, frame)
+                return
+            if parsed.path.startswith("/v1/tasks/"):
+                task_id = parsed.path.rsplit("/", 1)[-1]
+                status, result = state.get_task(user_id, task_id)
+                self._send_json(status, result)
                 return
             if parsed.path == "/v1/cluster-report":
                 if not state.is_admin(user_id):
@@ -479,6 +801,62 @@ def load_config(path: str) -> tuple[dict[str, dict[str, Any]], dict[str, int], G
     }, verifier
 
 
+
+def load_compute_config(
+    path: str, users: dict[str, dict[str, Any]]
+) -> tuple[DurableTaskQueue | None, set[str]]:
+    """Load optional durable compute queue settings; disabled by default."""
+    try:
+        config = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"could not read controller config: {exc}") from exc
+    if not isinstance(config, dict):
+        raise ValueError("controller config must be an object")
+    compute = config.get("compute", {})
+    if not isinstance(compute, dict):
+        raise ValueError("compute config must be an object")
+    enabled = compute.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("compute.enabled must be boolean")
+    workers = compute.get("workers", [])
+    if not isinstance(workers, list) or any(
+        not isinstance(worker, str) or not USER_ID_PATTERN.fullmatch(worker)
+        for worker in workers
+    ):
+        raise ValueError("compute.workers must be a list of configured user IDs")
+    worker_set = set(workers)
+    if len(worker_set) != len(workers):
+        raise ValueError("compute.workers contains duplicate identities")
+    unknown = worker_set - users.keys()
+    if unknown:
+        raise ValueError(f"compute.workers contains unknown users: {sorted(unknown)}")
+    if not enabled:
+        if worker_set:
+            raise ValueError("compute.workers requires compute.enabled=true")
+        return None, set()
+
+    database_path = compute.get("database_path")
+    if not isinstance(database_path, str) or not database_path.strip():
+        raise ValueError("compute.database_path is required when compute is enabled")
+    max_payload_bytes = int(
+        compute.get("max_payload_bytes", DEFAULT_TASK_PAYLOAD_BYTES)
+    )
+    if not 1 <= max_payload_bytes <= MAX_CONFIGURED_TASK_PAYLOAD_BYTES:
+        raise ValueError(
+            "compute.max_payload_bytes must be between 1 and 16777216"
+        )
+    if not worker_set:
+        raise ValueError("at least one compute worker identity is required")
+    resolved_path = Path(database_path).expanduser()
+    if not resolved_path.is_absolute():
+        resolved_path = Path(path).expanduser().resolve().parent / resolved_path
+    queue = DurableTaskQueue(
+        resolved_path,
+        max_payload_bytes=max_payload_bytes,
+    )
+    return queue, worker_set
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="MatrixFlow user-to-user binary relay controller")
     parser.add_argument("--config", required=True, help="local JSON user/ACL config; keep it private")
@@ -489,13 +867,22 @@ def main() -> int:
         parser.error("the prototype binds to loopback only; expose it through a TLS tunnel or TLS proxy")
     try:
         users, limits, verifier = load_config(args.config)
-        state = ControllerState(users, oidc_verifier=verifier, **limits)
+        task_queue, task_workers = load_compute_config(args.config, users)
+        state = ControllerState(
+            users,
+            oidc_verifier=verifier,
+            task_queue=task_queue,
+            task_workers=task_workers,
+            **limits,
+        )
     except (ValueError, TypeError) as exc:
         parser.error(str(exc))
     server = NetworkControllerServer((args.host, args.port), state)
     print(
         f"MFC_CONTROLLER_READY host={args.host} port={server.server_address[1]} "
-        f"users={len(users)} protocol=MFC1",
+        f"users={len(users)} protocol=MFC1 "
+        f"compute={'enabled' if task_queue is not None else 'disabled'} "
+        f"compute_workers={len(task_workers)}",
         flush=True,
     )
     try:
