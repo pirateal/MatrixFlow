@@ -40,7 +40,10 @@ jobs:
           set -euo pipefail
 
           sudo useradd --create-home --shell /bin/bash alex
-          sudo passwd -l alex
+          # Keep the Linux account active for NoMachine's account checks, but
+          # assign an unshared random password. NX password login remains
+          # disabled below; only the installed private key is accepted.
+          printf 'alex:%s\n' "$(openssl rand -base64 48)" | sudo chpasswd
 
           # Install the user's NoMachine NX public key for this temporary account.
           sudo install -d -o alex -g alex -m 700 /home/alex/.nx/config
@@ -63,6 +66,8 @@ jobs:
           sleep 2
           sudo -u alex env DISPLAY=:0 dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
           sudo /etc/NX/nxserver --startup
+          # Apply AcceptedAuthenticationMethods after the package's initial start.
+          sudo /etc/NX/nxserver --restart
           sudo /etc/NX/nxserver --status || true
           sleep 5
           if ! sudo ss -lnt | grep -q ':4000 '; then
