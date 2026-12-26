@@ -234,3 +234,25 @@ The TCP stress payload was increased from 64 KiB to 256 KiB per connection. The 
 This is a larger-workload correctness and throughput sample under the hosted-runner/HTTPS-relay topology. It does not establish production throughput or a controlled comparison against the earlier 64 KiB run; hosted-runner scheduling and network variance remain factors.
 
 Next scale gate: raise the payload to 1 MiB per flow only after preserving the 256 KiB run as a reproducible known-good checkpoint. Continue to require eight flow hashes, both reorder markers, full response-drain byte count and all workflow jobs passing.
+
+
+## 15. Eight-flow 1 MiB-per-flow sustained transfer — PASS
+
+The stress payload was increased to 1 MiB per TCP connection, with the worker requiring the complete 8 MiB response total and all eight FIN packets before shutdown.
+
+[Cross-runner TCP run #51898601363](https://github.com/pirateal/MatrixFlow/actions/runs/51898601363) passed:
+- Eight concurrent TCP connections.
+- 1,048,576 bytes per connection in each direction.
+- 8,388,608 application bytes (8 MiB) Alice → Bob.
+- 8,388,608 application bytes (8 MiB) Bob → Alice.
+- 16 MiB total application payload, excluding TCP/IP and relay overhead.
+- All eight per-flow SHA-256 checks passed at both endpoints.
+- Same-flow out-of-order delivery passed at Alice and Bob.
+- Bob drained 8,428,544 TCP payload bytes and all eight FIN packets; additional TCP transmissions are retransmission overhead, while application byte counts remained exact.
+- Alice measured 128.215 seconds and 0.062 MiB/s.
+- Bob measured 104.801 seconds and 0.076 MiB/s.
+- Alice, Bob, gateway and cleanup jobs all completed successfully.
+
+This confirms the batched HTTPS relay can complete a substantially longer concurrent workload without truncating streams. The Alice and Bob elapsed times are measured at different application boundaries and should not be interpreted as a direct one-way latency measurement. Rates remain prototype hosted-runner results.
+
+Next experiment: retain the 1 MiB-per-flow workload and add small deterministic receive-edge delay/jitter at both TUN endpoints. The aim is to verify stream integrity under a controlled latency perturbation, not to claim a realistic WAN emulator.
