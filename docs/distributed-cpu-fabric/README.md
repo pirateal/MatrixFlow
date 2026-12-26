@@ -247,3 +247,26 @@ The current experimental fabric demonstrates:
 5. Completion is exact: the test checks the expected task count and zero pending results before passing.
 
 The next reliability milestone is a shared task scheduler with worker heartbeats, worker-loss detection, and automatic reassignment of tasks that have not yet been acknowledged.
+
+## Shared task scheduler with worker-loss recovery
+
+Run 51961188046 verified a broker-managed task queue using persistent framed TCP worker sessions. Four workers requested work with heartbeat frames. The coordinator issued FP4 tasks, independently validated every returned result, and acknowledged results with SHA-256 digests.
+
+The test deliberately disconnected worker 2 while it held task 0, before the worker returned any result. The coordinator detected EOF, cleared the worker's lease, and requeued task 0. Worker 3 then received it as attempt 2 and returned the correct result.
+
+- Workers connected: 4
+- Workers completing normally: 3
+- Deliberately disconnected workers: 1
+- FP4 tasks completed: 32 of 32
+- Results independently verified: 32
+- FP4 nodes processed: 65,536 (2,048 per task)
+- Task 0 attempts: 2 (worker 2, then worker 3)
+- Automatic reassignments: 1
+- Heartbeat / work-poll frames: 37
+- Pending tasks at completion: 0
+- Queued tasks at completion: 0
+- Coordinator errors: 0
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51961188046
+
+This proves basic lease-loss detection and automatic reassignment for an uncompleted task. It does not yet cover worker failure after a result is committed but before its acknowledgement reaches the worker, durable scheduler state across coordinator restarts, or duplicate-result suppression across retries. Those are the next recovery cases to test.
