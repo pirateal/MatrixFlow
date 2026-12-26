@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MatrixFlow — Live 3D Cube</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at 50% 35%,#17375c,#07111f 65%);color:#eaf5ff;font:16px system-ui,sans-serif}
+main{text-align:center;padding:24px}h1{font-weight:650;letter-spacing:.04em}p{color:#a9c4dd}.scene{width:260px;height:260px;margin:35px auto;perspective:700px}.cube{width:150px;height:150px;position:relative;margin:55px;transform-style:preserve-3d;animation:spin 9s linear infinite}.face{position:absolute;width:150px;height:150px;border:2px solid #75ddff;background:linear-gradient(135deg,#27a9e755,#6655ee66);box-shadow:inset 0 0 35px #49caff55,0 0 22px #35baff44;display:grid;place-items:center;font-size:25px;font-weight:700;backdrop-filter:blur(3px)}
+.front{transform:translateZ(75px)}.back{transform:rotateY(180deg) translateZ(75px)}.right{transform:rotateY(90deg) translateZ(75px)}.left{transform:rotateY(-90deg) translateZ(75px)}.top{transform:rotateX(90deg) translateZ(75px)}.bottom{transform:rotateX(-90deg) translateZ(75px)}
+@keyframes spin{0%{transform:rotateX(-22deg) rotateY(0)}100%{transform:rotateX(338deg) rotateY(360deg)}}
+button{background:#1d91c9;color:white;border:0;border-radius:8px;padding:11px 18px;font-size:15px;cursor:pointer}button:hover{background:#35afe8}.status{font:13px ui-monospace,monospace;color:#79e0c0;margin-top:18px}
+</style></head><body><main><h1>MatrixFlow · Live Runner Test</h1><p>A single GitHub-hosted Linux CPU serving this page over a public tunnel.</p>
+<div class="scene"><div class="cube" id="cube"><div class="face front">MF · 01</div><div class="face back">MF · 02</div><div class="face right">MF · 03</div><div class="face left">MF · 04</div><div class="face top">MF · 05</div><div class="face bottom">MF · 06</div></div></div>
+<button id="toggle">Pause rotation</button><div class="status" id="status">HTTP SERVER · ONLINE IF THIS PAGE IS VISIBLE</div></main>
+<script>let paused=false;const c=document.querySelector('#cube'),b=document.querySelector('#toggle');b.onclick=()=>{paused=!paused;c.style.animationPlayState=paused?'paused':'running';b.textContent=paused?'Resume rotation':'Pause rotation'};document.querySelector('#status').textContent='CLIENT CONNECTED · '+new Date().toISOString();</script></body></html>
