@@ -196,55 +196,51 @@ def main() -> int:
     print(f"DIRECT_RPC_SECONDS={rpc_elapsed:.6f}", flush=True)
     print("DISTRIBUTED_PETALS_FORWARD=PASS", flush=True)
 
-    # Diagnose the causal-LM cache path explicitly instead of hiding all
-    # prefill/decode calls inside GenerationMixin. Each decode RPC sends one
-    # token, matching the worker's max_batch_size=1 limit.
+    # Use Petals' explicit InferenceSession. It keeps KV caches on each
+    # remote worker between calls. Request one token per call so a failure
+    # identifies the exact decode step instead of timing out inside generate().
     prompt = "The"
     input_ids = tokenizer(prompt, return_tensors="pt").input_ids[:, :1]
     generated_ids = input_ids.clone()
+    max_new_tokens = 8
+    session_max_length = input_ids.shape[1] + max_new_tokens
     print(
-        f"KV_PREFILL=START prompt={prompt!r} input_shape={tuple(input_ids.shape)}",
+        f"KV_SESSION=START max_length={session_max_length} "
+        f"prompt_shape={tuple(input_ids.shape)}",
         flush=True,
     )
     generation_start = time.perf_counter()
-    with torch.inference_mode():
-        outputs = model(input_ids=input_ids, use_cache=True, return_dict=True)
-    if outputs.logits.ndim != 3 or outputs.logits.shape[:2] != input_ids.shape:
-        raise RuntimeError(f"Unexpected prefill logits shape: {tuple(outputs.logits.shape)}")
-    past_key_values = outputs.past_key_values
-    if past_key_values is None:
-        raise RuntimeError("Causal-LM prefill returned no past_key_values")
-    print(
-        f"KV_PREFILL=PASS logits_shape={tuple(outputs.logits.shape)} "
-        f"cache_layers={len(past_key_values)}",
-        flush=True,
-    )
-
-    eos_token_id = tokenizer.eos_token_id
-    for step in range(8):
-        next_token = outputs.logits[:, -1, :].argmax(dim=-1, keepdim=True)
-        generated_ids = torch.cat((generated_ids, next_token), dim=1)
-        token_id = int(next_token.item())
-        print(f"KV_DECODE_STEP={step + 1} token_id={token_id} RPC=START", flush=True)
-        if eos_token_id is not None and token_id == eos_token_id:
-            print("KV_DECODE_STOP=EOS", flush=True)
-            break
-        with torch.inference_mode():
-            outputs = model(
-                input_ids=next_token,
-                past_key_values=past_key_values,
-                use_cache=True,
-                return_dict=True,
+    with model.inference_session(max_length=session_max_length) as session:
+        for step in range(max_new_tokens):
+            step_input = input_ids if step == 0 else None
+            print(
+                f"KV_DECODE_STEP={step + 1} RPC=START "
+                f"input={'prompt' if step == 0 else 'cached-session'}",
+                flush=True,
             )
-        if outputs.past_key_values is None:
-            raise RuntimeError(f"Decode step {step + 1} returned no past_key_values")
-        past_key_values = outputs.past_key_values
-        print(
-            f"KV_DECODE_STEP={step + 1} RPC=PASS "
-            f"logits_shape={tuple(outputs.logits.shape)} "
-            f"cache_layers={len(past_key_values)}",
-            flush=True,
-        )
+            with torch.inference_mode():
+                step_output = model.generate(
+                    step_input,
+                    max_new_tokens=1,
+                    do_sample=False,
+                    use_cache=True,
+                    session=session,
+                )
+            if step_output.ndim != 2 or step_output.shape[0] != 1 or step_output.shape[1] != 1:
+                raise RuntimeError(
+                    f"Decode step {step + 1} returned unexpected shape {tuple(step_output.shape)}"
+                )
+            next_token = step_output[:, -1:]
+            generated_ids = torch.cat((generated_ids, next_token), dim=1)
+            token_id = int(next_token.item())
+            print(
+                f"KV_DECODE_STEP={step + 1} RPC=PASS token_id={token_id} "
+                f"session_position={session.position}",
+                flush=True,
+            )
+            if tokenizer.eos_token_id is not None and token_id == tokenizer.eos_token_id:
+                print("KV_DECODE_STOP=EOS", flush=True)
+                break
 
     generation_elapsed = time.perf_counter() - generation_start
     new_tokens = generated_ids[0, input_ids.shape[1]:]
