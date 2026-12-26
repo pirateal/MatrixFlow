@@ -139,12 +139,46 @@ fn expire_and_requeue(state: Shared) {
                 .filter(|(_,place)| place.node_id==node_id)
                 .map(|(key,_)|key.clone()).collect();
             for key in lost_placements {
-                s.placements.remove(&key);
-                if let Some(shard)=s.shard_archive.get(&key).cloned() {
-                    if !s.shard_queue.iter().any(|v| (v.object_id.clone(),v.index)==key)
-                        && !s.shard_leases.contains_key(&key) {
-                        println!("SHARD_RECOVERY_QUEUED object={} index={} lost_node={}",key.0,key.1,node_id);
-                        s.shard_queue.push_back(shard);
+                let surviving_replica=s.replicas.get(&key).cloned()
+                    .filter(|owner| s.nodes.get(owner).map(|n|n.online).unwrap_or(false));
+                if let Some(owner)=surviving_replica {
+                    if let Some(place)=s.placements.get_mut(&key) { place.node_id=owner.clone(); }
+                    s.replicas.remove(&key);
+                    println!("SHARD_PROMOTED object={} index={} replica_node={}",key.0,key.1,owner);
+                } else {
+                    s.placements.remove(&key);
+                    if let Some(shard)=s.shard_archive.get(&key).cloned() {
+                        if !s.shard_queue.iter().any(|v| (v.object_id.clone(),v.index)==key)
+                            && !s.shard_leases.contains_key(&key) {
+                            println!("SHARD_RECOVERY_QUEUED object={} index={} lost_node={}",key.0,key.1,node_id);
+                            s.shard_queue.push_back(shard);
+                        }
+                    }
+                }
+            }
+            let lost_replicas: Vec<(String,usize)> = s.replicas.iter()
+                .filter(|(_,owner)| *owner==&node_id)
+                .map(|(key,_)|key.clone()).collect();
+            for key in lost_replicas {
+                s.replicas.remove(&key);
+                if let Some(primary)=s.placements.get(&key).map(|p|p.node_id.clone()) {
+                    if let Some(shard)=s.shard_archive.get(&key).cloned() {
+                        if !s.replica_queue.iter().any(|(v,_)| (v.object_id.clone(),v.index)==key)
+                            && !s.replica_leases.contains_key(&key) {
+                            println!("SHARD_REPLICA_RECOVERY_QUEUED object={} index={} primary={}",key.0,key.1,primary);
+                            s.replica_queue.push_back((shard,primary));
+                        }
+                    }
+                }
+            }
+            let lost_replica_leases: Vec<(String,usize)> = s.replica_leases.iter()
+                .filter(|(_,owner)| *owner==&node_id)
+                .map(|(key,_)|key.clone()).collect();
+            for key in lost_replica_leases {
+                s.replica_leases.remove(&key);
+                if let Some(primary)=s.placements.get(&key).map(|p|p.node_id.clone()) {
+                    if let Some(shard)=s.shard_archive.get(&key).cloned() {
+                        s.replica_queue.push_back((shard,primary));
                     }
                 }
             }
