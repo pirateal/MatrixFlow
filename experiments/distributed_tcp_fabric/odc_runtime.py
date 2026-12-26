@@ -1413,6 +1413,25 @@ def build_parser() -> argparse.ArgumentParser:
     discover.add_argument("--client-id", type=int, required=True)
     discover.add_argument("--service-name", required=True)
     discover.add_argument("--auth-token", default=os.environ.get("ODC_AUTH_TOKEN"))
+    call = sub.add_parser("call")
+    call.add_argument("--host", required=True)
+    call.add_argument("--port", type=int, required=True)
+    call.add_argument("--client-id", type=int, required=True)
+    call.add_argument("--service-name", required=True)
+    call.add_argument("--operation", required=True)
+    call.add_argument("--arguments-json", default="{}")
+    call.add_argument("--timeout", type=float, default=20.0)
+    call.add_argument("--auth-token", default=os.environ.get("ODC_AUTH_TOKEN"))
+    service_worker = sub.add_parser("service-worker")
+    service_worker.add_argument("--host", required=True)
+    service_worker.add_argument("--port", type=int, required=True)
+    service_worker.add_argument("--worker-id", type=int, required=True)
+    service_worker.add_argument("--node-id", default=os.environ.get("ODC_NODE_ID", "odc-service-node"))
+    service_worker.add_argument("--service", action="append", required=True)
+    service_worker.add_argument("--store-dir", default=os.environ.get("ODC_SERVICE_STORE_DIR"))
+    service_worker.add_argument("--capacity-mb", type=int, default=512)
+    service_worker.add_argument("--heartbeat-interval", type=float, default=1.0)
+    service_worker.add_argument("--auth-token", default=os.environ.get("ODC_AUTH_TOKEN"))
     worker = sub.add_parser("worker")
     worker.add_argument("--host", required=True)
     worker.add_argument("--port", type=int, required=True)
@@ -1448,6 +1467,27 @@ def main() -> int:
         )
         print("ODC_SERVICE_DISCOVERY", json.dumps(result, sort_keys=True), flush=True)
         return 0 if result["available"] else 1
+    if args.mode == "call":
+        try:
+            arguments = json.loads(args.arguments_json)
+        except json.JSONDecodeError as exc:
+            raise ValueError("--arguments-json must contain valid JSON") from exc
+        if not isinstance(arguments, dict):
+            raise ValueError("--arguments-json must decode to a JSON object")
+        result = call_service(
+            args.host, args.port, args.client_id, args.service_name,
+            args.operation, arguments, args.auth_token, args.timeout,
+        )
+        print("ODC_SERVICE_RESULT", json.dumps(result, sort_keys=True), flush=True)
+        return 0
+    if args.mode == "service-worker":
+        result = run_service_provider(
+            args.host, args.port, args.worker_id, args.node_id,
+            args.service, args.auth_token, args.store_dir, args.capacity_mb,
+            args.heartbeat_interval,
+        )
+        print("ODC_SERVICE_WORKER_SUMMARY", json.dumps(result, sort_keys=True), flush=True)
+        return 0
     if args.mode == "worker-pool":
         return worker_pool_main(args)
     stats = run_worker(
