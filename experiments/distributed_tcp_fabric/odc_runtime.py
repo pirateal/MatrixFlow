@@ -371,7 +371,7 @@ class ODCServer:
             source = self.memory.get(str(task["input_key"]))
             count = int(task["node_count"])
             expected_output = bytearray((count + 1) // 2)
-            transform_fp4_packed_into(source, expected_output, count, worker_id, task_id)
+            transform_fp4_packed_into(bytearray(source), expected_output, count, worker_id, task_id)
             expected_digest = self.memory.digest(expected_output)
             if supplied_digest != expected_digest:
                 return False
@@ -644,7 +644,7 @@ def run_worker(
                 if len(source) != required:
                     raise ValueError("logical-memory FP4 input has incorrect packed size")
                 output = bytearray(required)
-                transform_fp4_packed_into(source, output, node_count, worker_id, task_id)
+                transform_fp4_packed_into(bytearray(source), output, node_count, worker_id, task_id)
                 digest = memory_put(bytes(output), task_id)
                 work_units = node_count
             else:
