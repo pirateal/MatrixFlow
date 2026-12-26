@@ -416,8 +416,23 @@ class ODCServer:
             if not self.minimum_workers_ready:
                 return HEARTBEAT, {"state": "wait", "reason": "waiting-for-workers"}
             if self.pending:
-                task_id = self.pending.popleft()
+                task_id = self.pending[0]
                 record = self.tasks[task_id]
+                required_capability = str(record.spec.get("operation", ""))
+                worker_capabilities = set(worker.metadata.get("capabilities", []))
+                if required_capability not in worker_capabilities:
+                    return HEARTBEAT, {
+                        "state": "wait",
+                        "reason": "worker-missing-capability",
+                        "required": required_capability,
+                    }
+                if required_capability == "fp4_transform" and "logical-memory" not in worker_capabilities:
+                    return HEARTBEAT, {
+                        "state": "wait",
+                        "reason": "worker-missing-capability",
+                        "required": "logical-memory",
+                    }
+                task_id = self.pending.popleft()
                 if record.status != "queued":
                     raise RuntimeError("pending queue contains a non-queued task")
                 record.status = "running"
