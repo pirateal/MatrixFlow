@@ -12,7 +12,8 @@
 - [x] Stage 3 implementation: Coordinator dispatches only registered safe task types; no arbitrary shell execution.
 - [x] Stage 4 foundation: Checksummed object shards, order-independent reconstruction, corruption checks and bounded per-node LRU cache.
 - [x] Stage 4 unit tests: 5 memory-sharding/cache tests pass; total Rust test suite 9/9.
-- [ ] Stage 4 integration: Network shard placement/fetch, ownership metadata, replication and disconnect recovery.
+- [x] Stage 4 integration (initial): Upload objects through coordinator, split into checksummed shards, dispatch to worker-local LRU caches, and record verified node ownership in `/status`.
+- [ ] Stage 4 follow-up: Fetch/reassemble from worker nodes, replication, and disconnect recovery.
 - [ ] Stage 5: MatrixFlow FP4/lattice kernels integrated as registered task types.
 - [ ] Stage 6: Authenticated TLS transport, node credentials and access controls.
 - [ ] Stage 7: Benchmarks for scheduler overhead, task throughput, network transfer, cache hit rate and recovery.
