@@ -120,6 +120,10 @@ The physical topology remains hub-and-spoke relay; the logical topology is IP-ro
 - Keep control-plane and data-plane privileges separate; TUN setup requires elevated privileges and should be narrowly scoped.
 - Do not commit tokens, private keys or live tunnel URLs.
 
+## Measured HTTPS-polling baseline
+
+[Run #51896747092](https://github.com/pirateal/MatrixFlow/actions/runs/51896747092) transferred 512 KiB of application data in each direction across eight concurrent TCP connections. Alice measured 139.394 seconds (0.004 MiB/s); Bob measured 140.740 seconds (0.004 MiB/s). All byte and SHA-256 checks passed. This is a baseline for the current per-packet HTTPS polling/mailbox implementation, not a target or production benchmark. The next performance step is to batch multiple MVT1 packets into each authenticated relay message, then evaluate a persistent outbound TLS data channel.
+
 ## Performance and design caveats
 
 - Relaying every packet through one controller adds latency and consumes controller bandwidth; it is not equivalent to a physical LAN or shared RAM.
