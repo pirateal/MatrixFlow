@@ -1,7 +1,7 @@
 name: MatrixFlow CPU lattice lab
 on:
   push:
-    branches: [mf-cpu-lattice-lab]
+    branches: [mf-cpu-lattice-lab, mf-int4-tiled-gemm]
   pull_request:
     branches: [main]
     paths:
