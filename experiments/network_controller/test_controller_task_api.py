@@ -348,6 +348,80 @@ class DurableTaskControllerApiTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=2)
 
+
+    def test_admin_releases_phase_gate_and_workers_acknowledge(self) -> None:
+        status, raw = self.request(
+            ADMIN_TOKEN, "POST", "/v1/compute/gates/phase-one",
+            json.dumps({"state": "released"}).encode(),
+        )
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(json.loads(raw)["state"], "released")
+
+        status, raw = self.request(WORKER_TOKEN, "GET", "/v1/compute/gates/phase-one")
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(json.loads(raw)["state"], "released")
+
+        status, raw = self.request(
+            WORKER_TOKEN, "POST", "/v1/compute/gates/phase-one/ack",
+            json.dumps({"value": "ready"}).encode(),
+        )
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(json.loads(raw)["worker_id"], "worker-a")
+
+        status, raw = self.request(
+            ADMIN_TOKEN, "GET", "/v1/compute/gates/phase-one"
+        )
+        self.assertEqual(status, 200, raw)
+        gate = json.loads(raw)
+        self.assertEqual(gate["acknowledgements"]["worker-a"]["value"], "ready")
+
+    def test_workers_cannot_release_gates_or_ack_as_another_identity(self) -> None:
+        status, raw = self.request(
+            WORKER_TOKEN, "POST", "/v1/compute/gates/phase-two",
+            json.dumps({"state": "released"}).encode(),
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(raw)["error"], "compute_admin_required")
+
+        status, raw = self.request(
+            OTHER_TOKEN, "POST", "/v1/compute/gates/phase-two/ack",
+            json.dumps({"value": "ready"}).encode(),
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(raw)["error"], "compute_worker_required")
+
+    def test_gates_are_disabled_when_compute_queue_is_disabled(self) -> None:
+        users = {"admin": {"token": ADMIN_TOKEN, "admin": True, "allow": []}}
+        state = ControllerState(users)
+        server = NetworkControllerServer(("127.0.0.1", 0), state)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        )
+        thread.start()
+        port = server.server_address[1]
+        try:
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            body = json.dumps({"state": "released"}).encode()
+            connection.request(
+                "POST",
+                "/v1/compute/gates/phase-one",
+                body=body,
+                headers={
+                    "Authorization": f"Bearer {ADMIN_TOKEN}",
+                    "Content-Length": str(len(body)),
+                    "Content-Type": "application/json",
+                },
+            )
+            response = connection.getresponse()
+            raw = response.read()
+            connection.close()
+            self.assertEqual(response.status, 503)
+            self.assertEqual(json.loads(raw)["error"], "compute_queue_disabled")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
     def test_compute_config_uses_database_relative_to_config_file(self) -> None:
         config_path = Path(self.temp_dir.name) / "controller.json"
         config_path.write_text(
