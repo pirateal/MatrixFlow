@@ -162,6 +162,15 @@ class RestrictedEgressGateway:
     def setup(self) -> "RestrictedEgressGateway":
         if self.active:
             return self
+        try:
+            return self._setup_impl()
+        except Exception:
+            # Roll back any host sysctl, veth, route, or firewall rules already
+            # installed before propagating the original setup error.
+            self.close()
+            raise
+
+    def _setup_impl(self) -> "RestrictedEgressGateway":
         self.wan_if = self._find_wan_interface()
         self.old_ip_forward = Path("/proc/sys/net/ipv4/ip_forward").read_text(encoding="ascii").strip()
 
@@ -202,20 +211,27 @@ class RestrictedEgressGateway:
             "-j", "ACCEPT",
         ]
         drop_out = [
-            "-i", self.host_if, "-o", self.wan_if,
+            "-i", self.host_if,
             "-m", "comment", "--comment", "MVTCP-EGRESS-DROP-OTHER-OUT",
             "-j", "DROP",
         ]
         drop_return = [
-            "-i", self.wan_if, "-o", self.host_if,
+            "-o", self.host_if,
             "-m", "comment", "--comment", "MVTCP-EGRESS-DROP-OTHER-IN",
             "-j", "DROP",
         ]
-        # Insert in explicit order ahead of any host FORWARD policy.
+        drop_host_input = [
+            "-i", self.host_if,
+            "-m", "comment", "--comment", "MVTCP-EGRESS-DROP-HOST-INPUT",
+            "-j", "DROP",
+        ]
+        # The two explicit allows precede broad veth ingress/egress drops.
+        # Traffic from this namespace to host-local services is also denied.
         self._install_iptables_rule("filter", "FORWARD", allow_out, 1)
         self._install_iptables_rule("filter", "FORWARD", allow_return, 2)
         self._install_iptables_rule("filter", "FORWARD", drop_out, 3)
         self._install_iptables_rule("filter", "FORWARD", drop_return, 4)
+        self._install_iptables_rule("filter", "INPUT", drop_host_input, 1)
         snat = [
             "-o", self.wan_if, "-s", self.peer_ip + "/32", "-d", self.egress_ip + "/32",
             "-p", "tcp", "--dport", str(self.egress_port),
