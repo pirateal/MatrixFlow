@@ -44,6 +44,8 @@ class Endpoint:
         self.tx_packets = 0
         self.tcp_payload_tx = threading.Event()
         self.tcp_fin_tx = threading.Event()
+        self.tcp_payload_bytes = 0
+        self.tcp_fin_packets = 0
         self.tx = threading.Thread(target=self.read_tun, daemon=True)
         self.rx = threading.Thread(target=self.read_relay, daemon=True)
 
@@ -77,8 +79,10 @@ class Endpoint:
                 if result.get("ok") and proto == 6:
                     if tcp_payload_len > 0:
                         self.tcp_payload_tx.set()
+                        self.tcp_payload_bytes += tcp_payload_len
                     if flags & 0x01:
                         self.tcp_fin_tx.set()
+                        self.tcp_fin_packets += 1
                 self.tx_packets += 1
                 print("MVTCP_TRACE_QUEUED role=" + self.args.role + " result=" + str(result), flush=True)
             except Exception as exc:
@@ -203,10 +207,23 @@ def main():
                 raise RuntimeError(args.transport.upper() + " echo server failed: " + err + out)
             if args.transport == "tcp":
                 print(out, end="", flush=True)
-                if not endpoint.tcp_payload_tx.wait(10):
-                    raise RuntimeError("TCP echo application replied, but no TCP response payload was transmitted through TUN")
-                if not endpoint.tcp_fin_tx.wait(10):
-                    raise RuntimeError("TCP echo application closed, but its FIN was not transmitted through TUN")
+                # The server can finish writing before the TUN pump has drained
+                # every flow's queued response. Do not tear down the relay after
+                # observing only the first flow's payload/FIN.
+                expected_bytes = 4 * 16384
+                drain_deadline = time.monotonic() + 30
+                while time.monotonic() < drain_deadline:
+                    if endpoint.tcp_payload_bytes >= expected_bytes and endpoint.tcp_fin_packets >= 4:
+                        break
+                    time.sleep(0.05)
+                if endpoint.tcp_payload_bytes < expected_bytes or endpoint.tcp_fin_packets < 4:
+                    raise RuntimeError(
+                        "TCP response drain incomplete: payload_bytes="
+                        + str(endpoint.tcp_payload_bytes) + " fin_packets="
+                        + str(endpoint.tcp_fin_packets)
+                    )
+                print("MVTCP_TCP_RESPONSE_DRAIN_PASS bytes=" + str(endpoint.tcp_payload_bytes)
+                      + " fin_packets=" + str(endpoint.tcp_fin_packets), flush=True)
             deadline = time.monotonic() + 10
             while endpoint.acks < 1 and time.monotonic() < deadline:
                 time.sleep(0.05)
