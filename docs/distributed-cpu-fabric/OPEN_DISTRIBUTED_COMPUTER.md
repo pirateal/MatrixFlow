@@ -126,12 +126,32 @@ A follow-on workflow now uses one shared FP4 input matrix and tests per-worker L
 
 This proves a three-runner-job, 12-worker-slot **compute cluster** for the duration of the workflow. GitHub-hosted runners and the free relay are ephemeral; this workflow does not create a permanent server or persistent machine.
 
+## Service directory
+
+Workers can advertise named services in their HELLO registration. A service record contains a name, version and capability list. The coordinator maintains a live registry keyed by service name and worker ID. When a provider disconnects, its service registrations are removed automatically.
+
+Service names are limited to short identifiers containing letters, digits, dots, underscores and hyphens. For example, start a four-slot node that advertises an object-store service:
+
+~~~bash
+PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py worker-pool --host COORDINATOR_HOST --port 8771 --worker-id-base 60 --node-id storage-node-1 --count 4 --service matrixflow-object-store --auth-token "$ODC_AUTH_TOKEN"
+~~~
+
+A client can ask the coordinator for current providers:
+
+~~~bash
+PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py discover --host COORDINATOR_HOST --port 8771 --client-id 900 --service-name matrixflow-object-store --auth-token "$ODC_AUTH_TOKEN"
+~~~
+
+The discovery response contains provider worker IDs, node IDs, hostnames, service versions and capabilities. It returns an unavailable result when no provider is registered. Client-only sessions can discover services but cannot request compute tasks.
+
+This is service **registration and discovery**, not yet service invocation or data-plane routing. The next layer must define bounded request/response operations, provider health checks, load-aware provider selection, and retry semantics. Do not treat an advertised service name as an arbitrary remote command endpoint.
+
 ## What is deliberately not implemented yet
 
 - Shared virtual memory or remote pointer dereferencing. Each node still owns its physical RAM.
 - Persistent distributed block storage, replication and recovery. The current logical memory is RAM-only and coordinator-owned.
 - Cache coherence, automatic eviction, ownership leases and object pinning for long-lived datasets.
-- Long-running services, service discovery and routing.
+- Service invocation, request routing, load balancing and retries. Service registration and discovery are now implemented, but provider calls are not yet routed.
 - CPU/GPU resource-aware placement beyond advertising basic worker information.
 - Coordinator replication or recovery if the coordinator itself disappears.
 - Mutual TLS, encryption at rest, or production-grade identity management.
