@@ -123,10 +123,39 @@ fn expire_and_requeue(state: Shared) {
         thread::sleep(Duration::from_secs(2));
         let cutoff = now().saturating_sub(10);
         let mut s = state.lock().unwrap();
+        let mut expired_nodes=Vec::new();
         for node in s.nodes.values_mut() {
             if node.online && node.last_seen_unix < cutoff {
                 node.online = false;
                 println!("NODE_EXPIRED id={} last_seen={}", node.node_id, node.last_seen_unix);
+                expired_nodes.push(node.node_id.clone());
+            }
+        }
+        for node_id in expired_nodes {
+            let lost_placements: Vec<(String,usize)> = s.placements.iter()
+                .filter(|(_,place)| place.node_id==node_id)
+                .map(|(key,_)|key.clone()).collect();
+            for key in lost_placements {
+                s.placements.remove(&key);
+                if let Some(shard)=s.shard_archive.get(&key).cloned() {
+                    if !s.shard_queue.iter().any(|v| (v.object_id.clone(),v.index)==key)
+                        && !s.shard_leases.contains_key(&key) {
+                        println!("SHARD_RECOVERY_QUEUED object={} index={} lost_node={}",key.0,key.1,node_id);
+                        s.shard_queue.push_back(shard);
+                    }
+                }
+            }
+            let pending: Vec<(String,usize)> = s.shard_leases.iter()
+                .filter(|(_,owner)| *owner==&node_id)
+                .map(|(key,_)|key.clone()).collect();
+            for key in pending {
+                s.shard_leases.remove(&key);
+                if let Some(shard)=s.shard_archive.get(&key).cloned() {
+                    if !s.shard_queue.iter().any(|v| (v.object_id.clone(),v.index)==key) {
+                        println!("SHARD_RECOVERY_QUEUED object={} index={} lost_lease_node={}",key.0,key.1,node_id);
+                        s.shard_queue.push_back(shard);
+                    }
+                }
             }
         }
         let expired: Vec<String> = s.leases.iter().filter(|(_, lease)| lease.deadline_unix <= now()).map(|(id,_)| id.clone()).collect();
