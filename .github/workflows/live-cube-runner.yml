@@ -1,0 +1,61 @@
+name: Live 3D Cube — Single Runner
+on:
+  push:
+    branches: [live-cube-runner-test]
+    paths:
+      - '.github/workflows/live-cube-runner.yml'
+      - 'experiments/live-cube/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-live-cube
+  cancel-in-progress: true
+jobs:
+  serve-cube:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out test page
+        uses: actions/checkout@v4
+      - name: Start HTTP server and public tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8000 --directory experiments/live-cube > /tmp/mf-http.log 2>&1 &
+          echo $! > /tmp/mf-http.pid
+          for i in {1..20}; do
+            if curl -fsS http://127.0.0.1:8000/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/ >/dev/null
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared tunnel --url http://127.0.0.1:8000 --no-autoupdate --logfile /tmp/cloudflared.log >/tmp/cloudflared.out 2>&1 &
+          echo $! > /tmp/mf-tunnel.pid
+          URL=""
+          for i in {1..60}; do
+            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log /tmp/cloudflared.out 2>/dev/null | head -n1 | cut -d: -f2- || true)
+            if [ -n "$URL" ]; then break; fi
+            sleep 2
+          done
+          if [ -z "$URL" ]; then
+            echo "Tunnel URL was not issued."
+            cat /tmp/cloudflared.log || true
+            cat /tmp/cloudflared.out || true
+            exit 1
+          fi
+          echo "## MatrixFlow live 3D cube" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Public test URL:** $URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Runner: $(uname -a)" >> "$GITHUB_STEP_SUMMARY"
+          echo "HTTP probe: $(curl -s -o /dev/null -w '%{http_code}' "$URL/")" >> "$GITHUB_STEP_SUMMARY"
+          echo "PUBLIC_CUBE_URL=$URL" >> "$GITHUB_ENV"
+          echo "Public cube URL: $URL"
+          echo "Keeping the single runner alive for 25 minutes for external testing."
+          sleep 1500
+      - name: Stop test services
+        if: always()
+        run: |
+          kill "$(cat /tmp/mf-tunnel.pid)" "$(cat /tmp/mf-http.pid)" 2>/dev/null || true
