@@ -1,1 +1,1 @@
-Retry XFCE smoke test using sudo and an isolated Xvfb display with explicit DISPLAY forwarding.
+Launch the XFCE xrdp variant using dbus-run-session and assert the XFCE session, window manager and panel are running before publishing.
