@@ -4,6 +4,7 @@ import unittest
 from mf_tcp_protocol import (
     DONE,
     NATIVE_ENABLED,
+    ProtocolError,
     TASK,
     Frame,
     generate_fp4_pattern_into,
@@ -61,7 +62,7 @@ class DirectionalMemorySlabTests(unittest.TestCase):
         left, right = socket.socketpair()
         try:
             send_frame_buffer(left, DONE, 1, 9, bytearray(b"payload-too-large"))
-            with self.assertRaises(Exception):
+            with self.assertRaises(ProtocolError):
                 recv_frame_into(right, bytearray(2))
         finally:
             left.close()
