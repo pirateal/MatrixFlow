@@ -47,6 +47,7 @@ jobs:
             sleep 2
           done
           test -n "${URL:-}" || { cat /tmp/cf.log; exit 1; }
+          export RELAY_URL="$URL"
           python3 - <<'PY'
           import base64,json,os,urllib.request
           repo=os.environ["GH_REPOSITORY"]; path="experiments/distributed_runners/relay-endpoint.json"
@@ -63,8 +64,6 @@ jobs:
           req=urllib.request.Request(api,data=json.dumps(body).encode(),headers={**headers,"Content-Type":"application/json"},method="PUT")
           with urllib.request.urlopen(req) as r: print("Published relay endpoint:",r.status)
           PY
-        env:
-          RELAY_URL: ${{ steps.relay.outputs.url }}
 
       - name: Wait for relay endpoint and exchange messages
         env:
