@@ -52,6 +52,8 @@ def run_session(conn: socket.socket) -> None:
     received_ids: set[int] = set()
     rx_slab = bytearray(SLAB_BYTES)
     tx_slab = bytearray(SLAB_BYTES)
+    expected_input = bytearray(PACKED_BYTES)
+    expected_output = bytearray(PACKED_BYTES)
 
     def send_tasks() -> None:
         nonlocal credits, sent_count, max_inflight
@@ -116,12 +118,12 @@ def run_session(conn: socket.socket) -> None:
                 raise RuntimeError(f"FP4 result mismatch for task {task_id}")
 
             received_ids.add(task_id)
-            received_count += 1
             total_nodes += count
             result_bytes += len(frame.payload)
 
             # A verified result returns one unit of downlink credit.
             with condition:
+                received_count += 1
                 credits += 1
                 condition.notify()
 
