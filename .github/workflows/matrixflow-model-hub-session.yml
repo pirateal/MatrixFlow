@@ -1,7 +1,7 @@
 name: MatrixFlow Model Hub — Ollama + External API
 on:
   push:
-    branches: [matrixflow-model-hub-v1]
+    branches: [matrixflow-model-hub-v1, matrixflow-external-tool-bridge-v1]
     paths:
       - '.github/workflows/matrixflow-model-hub-session.yml'
   workflow_dispatch:
