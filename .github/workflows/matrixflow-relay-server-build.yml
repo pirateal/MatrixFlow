@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: matrixflow-relay-server-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Test relay server package
