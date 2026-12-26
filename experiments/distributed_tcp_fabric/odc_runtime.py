@@ -324,7 +324,30 @@ class ODCServer:
                 if frame.peer_id != worker_id:
                     raise ValueError("frame peer ID changed within a worker session")
 
-                if frame.frame_type == SERVICE_DISCOVER:
+                if frame.frame_type == SERVICE_CALL:
+                    if "client" not in self.workers[worker_id].metadata.get("roles", []):
+                        raise PermissionError("only client sessions may invoke registered services")
+                    response_type, response_payload = self._route_service_call(
+                        worker_id, conn, frame
+                    )
+                    self._send_worker_frame(
+                        worker_id, conn,
+                        Frame(response_type, worker_id, frame.sequence, response_payload),
+                    )
+
+                elif frame.frame_type == SERVICE_RESULT:
+                    response = parse_json(frame.payload)
+                    request_id = int(response.get("request_id", -1))
+                    with self.lock:
+                        pending = self.pending_service_calls.get(request_id)
+                        if pending is not None and pending.provider_worker_id == worker_id:
+                            pending.result = response.get("result")
+                            pending.error = str(response["error"]) if response.get("error") else None
+                            pending.event.set()
+                    # Late results after timeout are ignored; they cannot satisfy
+                    # a subsequent call because each call has a unique request ID.
+
+                elif frame.frame_type == SERVICE_DISCOVER:
                     request = parse_json(frame.payload)
                     service_name = str(request.get("service", ""))
                     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", service_name):
@@ -484,6 +507,95 @@ class ODCServer:
             return received == bytes(expected_output)
         except (KeyError, ValueError, TypeError):
             return False
+
+    def _route_service_call(
+        self,
+        client_id: int,
+        client_conn: socket.socket,
+        frame: Frame,
+    ) -> tuple[int, bytes]:
+        request = parse_json(frame.payload)
+        service_name = str(request.get("service", ""))
+        operation = str(request.get("operation", ""))
+        arguments = request.get("arguments", {})
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", service_name):
+            raise ValueError("invalid service name")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", operation):
+            raise ValueError("invalid service operation")
+        if not isinstance(arguments, dict):
+            raise ValueError("service arguments must be a JSON object")
+
+        with self.lock:
+            providers = [
+                provider_id
+                for provider_id in self.services.get(service_name, {})
+                if provider_id in self.workers
+                and "service" in self.workers[provider_id].metadata.get("roles", [])
+            ]
+            if not providers:
+                return SERVICE_MISS, json_bytes({
+                    "service": service_name,
+                    "operation": operation,
+                    "error": "no service provider is currently connected",
+                })
+            # Prefer the provider with the fewest outstanding calls; worker ID
+            # gives a deterministic tie-break while preserving multi-provider use.
+            provider_id = min(
+                providers,
+                key=lambda candidate: (
+                    sum(
+                        1 for pending in self.pending_service_calls.values()
+                        if pending.provider_worker_id == candidate and not pending.event.is_set()
+                    ),
+                    candidate,
+                ),
+            )
+            request_id = self.next_service_call_id
+            self.next_service_call_id += 1
+            pending = PendingServiceCall(request_id, provider_id)
+            self.pending_service_calls[request_id] = pending
+            provider = self.workers[provider_id]
+
+        routed = self._send_worker_frame(
+            provider_id,
+            provider.conn,
+            Frame(
+                SERVICE_REQUEST,
+                provider_id,
+                request_id & 0xFFFFFFFF,
+                json_bytes({
+                    "request_id": request_id,
+                    "service": service_name,
+                    "operation": operation,
+                    "arguments": arguments,
+                    "client_id": client_id,
+                }),
+            ),
+        )
+        if not routed:
+            pending.error = "selected service provider disconnected"
+            pending.event.set()
+        elif not pending.event.wait(self.service_call_timeout):
+            pending.error = "service call timed out"
+
+        with self.lock:
+            self.pending_service_calls.pop(request_id, None)
+
+        if pending.error:
+            return SERVICE_ERROR, json_bytes({
+                "request_id": request_id,
+                "service": service_name,
+                "operation": operation,
+                "error": pending.error,
+                "provider_worker_id": provider_id,
+            })
+        return SERVICE_RESULT, json_bytes({
+            "request_id": request_id,
+            "service": service_name,
+            "operation": operation,
+            "provider_worker_id": provider_id,
+            "result": pending.result,
+        })
 
     def _send_worker_frame(self, worker_id: int, conn: socket.socket, frame: Frame) -> bool:
         with self.lock:
