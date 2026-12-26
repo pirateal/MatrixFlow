@@ -2,12 +2,6 @@ name: MatrixFlow Nine-Node Control Plane
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - cache-aware-matrixflow-lab
-    paths:
-      - ".github/workflows/matrixflow-nine-node-control-plane.yml"
-      - "experiments/network_controller/**"
 
 permissions:
   contents: read
@@ -15,8 +9,8 @@ permissions:
   id-token: write
 
 concurrency:
-  group: matrixflow-nine-node-control-plane-${{ github.run_id }}
-  cancel-in-progress: false
+  group: matrixflow-nine-node-control-plane-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   rendezvous:
