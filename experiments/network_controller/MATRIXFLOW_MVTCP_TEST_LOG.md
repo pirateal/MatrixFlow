@@ -94,7 +94,9 @@ The earlier run #51895487480 remains explicitly excluded as proof because its fi
 
 ## 5. Current larger-transfer experiment
 
-The eight-flow payload was increased from 16 KiB to 64 KiB per connection and the test now reports elapsed time and application MiB/s. The first attempt, [run #51896396281](https://github.com/pirateal/MatrixFlow/actions/runs/51896396281), did not complete: Alice's subprocess hit the worker's 110-second client deadline while the relay was still moving TCP segments. It is not an accepted throughput result. The client deadline has been raised to 240 seconds; the socket and server accept deadlines are 240 seconds, and the worker server wait is 300 seconds. The next run must complete on both sides and expose the new elapsed/throughput markers before any performance figure is recorded.
+The eight-flow payload was increased from 16 KiB to 64 KiB per connection and the test now reports elapsed time and application MiB/s. The first attempt, [run #51896396281](https://github.com/pirateal/MatrixFlow/actions/runs/51896396281), did not complete: Alice's subprocess hit the worker's 110-second client deadline while the relay was still moving TCP segments. It is not an accepted throughput result. The client deadline was raised to 240 seconds; the socket and server accept deadlines are 240 seconds, and the worker server wait is 300 seconds.
+
+The larger-transfer test then passed: [run #51896747092](https://github.com/pirateal/MatrixFlow/actions/runs/51896747092). Eight concurrent connections each transferred 65,536 bytes in both directions (524,288 application bytes per direction). The Alice-side client measured 139.394 seconds and 0.004 MiB/s; Bob's server measured 140.740 seconds and 0.004 MiB/s. Both endpoints also passed the same-flow packet-reordering assertion and all eight SHA-256 checks. This is a measured baseline for the current HTTPS polling/mailbox transport, not a target performance figure. It demonstrates that the path is correct under a larger workload but that per-packet HTTP relay overhead is now the dominant optimization target.
 
 ## 6. Important implementation and test details
 
