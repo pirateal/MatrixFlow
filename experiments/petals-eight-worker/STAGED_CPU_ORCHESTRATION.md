@@ -368,3 +368,16 @@ A new v6 run [#51931342080](https://github.com/pirateal/MatrixFlow/actions/runs/
 - Keep raw echo probes disabled to avoid consuming relay connections before inference.
 
 This follow-up is intended to prove a complete short full-prompt generation. It has not yet been verified. Its result must be read from the run logs, not inferred from the previous run.
+
+### Follow-up run #51931342080: worker 0 ready; worker 1 starting
+
+The full-prompt, two-token trial is now active:
+
+- Coordinator [#51931342080](https://github.com/pirateal/MatrixFlow/actions/runs/51931342080) passed package install, model preflight, six-relay preflight, and lease creation.
+- Worker 0 [#51931463970](https://github.com/pirateal/MatrixFlow/actions/runs/51931463970) published a READY marker for blocks `0:8`. Its marker records CPU `INTEL(R) XEON(R) PLATINUM 8573C`.
+- Worker 1 [#51931689339](https://github.com/pirateal/MatrixFlow/actions/runs/51931689339) has started and passed its lease checks; it is installing the pinned runtime at this check.
+- Workers 2 and 3 have not yet been dispatched in this run.
+
+The controller run is pinned to its earlier six-relay workflow revision; worker 0 also started with that earlier revision. The worker workflow was then updated to five relays and the worker preflight now checks for exactly five. The worker 1 run picked up that five-relay workflow revision. This current experiment therefore has a mixed relay configuration and should be treated as a transition test, not the clean five-relay comparison.
+
+A consistent five-relay v6 controller [#51931570125](https://github.com/pirateal/MatrixFlow/actions/runs/51931570125) is queued behind this active controller by the workflow concurrency group. It uses the five-relay list and validates five entries itself; its worker dispatches should use the matching five-relay worker workflow.
