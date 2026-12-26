@@ -41,6 +41,20 @@ def main():
     args = ap.parse_args()
     token = os.environ["GH_TOKEN"]
     base = endpoint(args.repo, token, args.run_id)
+    # Quick Tunnel DNS can take a short time to propagate to a fresh runner.
+    ready = False
+    last_error = None
+    for attempt in range(60):
+        try:
+            status, _ = call(base + "/health")
+            if status == 200:
+                ready = True
+                break
+        except Exception as exc:
+            last_error = str(exc)
+        time.sleep(2)
+    if not ready:
+        raise RuntimeError(f"Relay endpoint did not become reachable: {base}; last error: {last_error}")
     peers = [n for n in range(1,5) if n != args.node]
     start = time.perf_counter()
     for peer in peers:
