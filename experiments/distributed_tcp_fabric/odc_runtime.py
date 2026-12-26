@@ -253,7 +253,7 @@ class ODCServer:
             if not 1 <= worker_id <= 65535 or hello.peer_id != worker_id:
                 raise ValueError("worker ID must match the frame peer ID")
             roles = metadata.get("roles", [])
-            if not isinstance(roles, list) or not any(role in ("compute", "client") for role in roles):
+            if not isinstance(roles, list) or not any(role in ("compute", "client", "service") for role in roles):
                 raise ValueError("peer must advertise the compute or client role")
             raw_services = metadata.get("services", [])
             if not isinstance(raw_services, list):
