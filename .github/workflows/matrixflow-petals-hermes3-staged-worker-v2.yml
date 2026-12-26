@@ -204,10 +204,7 @@ jobs:
           cpu=$(grep -m1 '^model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//')
           boot_id=$(cat /proc/sys/kernel/random/boot_id)
           ready_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          git config user.name "MatrixFlow staged worker"
-          git config user.email "matrixflow-actions@users.noreply.github.com"
-          git switch -c "mf-stage-status-$CONTROLLER_RUN_ID-$WORKER_ID"
-          mkdir -p ".matrixflow/staged/$CONTROLLER_RUN_ID"
+          status_file=$(mktemp)
           jq -n \
             --arg state "ready" \
             --arg controller_run_id "$CONTROLLER_RUN_ID" \
@@ -218,11 +215,22 @@ jobs:
             --arg cpu "$cpu" \
             --arg boot_id "$boot_id" \
             --arg ready_at "$ready_at" \
-            '{state:$state,controller_run_id:$controller_run_id,child_run_id:$child_run_id,worker_id:$worker_id,blocks:$blocks,host:$host,cpu:$cpu,boot_id:$boot_id,ready_at:$ready_at}' \
-            > ".matrixflow/staged/$CONTROLLER_RUN_ID/worker-$WORKER_ID.json"
-          git add ".matrixflow/staged/$CONTROLLER_RUN_ID/worker-$WORKER_ID.json"
-          git commit -m "MatrixFlow staged worker $WORKER_ID ready for $CONTROLLER_RUN_ID"
-          git push origin "HEAD:refs/heads/$READY_BRANCH"
+            '{state:$state,controller_run_id:$controller_run_id,child_run_id:$child_run_id,worker_id:$worker_id,blocks:$blocks,host:$host,cpu:$cpu,boot_id:$boot_id,ready_at:$ready_at}' > "$status_file"
+
+          # Build the status commit on top of main so the new ref only adds a
+          # JSON marker; it does not contain a feature-branch workflow diff.
+          git fetch --no-tags origin main >/dev/null
+          base_commit=$(git rev-parse FETCH_HEAD)
+          index_file=$(mktemp)
+          GIT_INDEX_FILE="$index_file" git read-tree "$base_commit"
+          blob=$(git hash-object -w --stdin < "$status_file")
+          status_path=".matrixflow/staged/$CONTROLLER_RUN_ID/worker-$WORKER_ID.json"
+          GIT_INDEX_FILE="$index_file" git update-index --add --cacheinfo 100644 "$blob" "$status_path"
+          tree=$(GIT_INDEX_FILE="$index_file" git write-tree)
+          commit=$(git -c user.name="MatrixFlow staged worker" -c user.email="matrixflow-actions@users.noreply.github.com" \
+            commit-tree "$tree" -p "$base_commit" -m "MatrixFlow staged worker $WORKER_ID ready for $CONTROLLER_RUN_ID")
+          rm -f "$index_file" "$status_file"
+          git push origin "$commit:refs/heads/$READY_BRANCH"
           echo "STAGED_WORKER_GIT_READY=PASS worker=$WORKER_ID blocks=$BLOCK_RANGE"
           echo "WORKER_RUN_ID=$GITHUB_RUN_ID"
           echo "WORKER_CPU=$cpu"
@@ -259,21 +267,26 @@ jobs:
             echo "FAILURE_STATUS_SKIP=coordinator_lease_removed"
             exit 0
           fi
-          git config user.name "MatrixFlow staged worker"
-          git config user.email "matrixflow-actions@users.noreply.github.com"
-          git switch -c "mf-stage-failure-$CONTROLLER_RUN_ID-$WORKER_ID"
-          mkdir -p ".matrixflow/staged/$CONTROLLER_RUN_ID"
+          status_file=$(mktemp)
           jq -n \
             --arg state "failed" \
             --arg controller_run_id "$CONTROLLER_RUN_ID" \
             --arg child_run_id "$GITHUB_RUN_ID" \
             --arg worker_id "$WORKER_ID" \
             --arg blocks "$BLOCK_RANGE" \
-            '{state:$state,controller_run_id:$controller_run_id,child_run_id:$child_run_id,worker_id:$worker_id,blocks:$blocks,failure:"worker_job_failed"}' \
-            > ".matrixflow/staged/$CONTROLLER_RUN_ID/worker-$WORKER_ID.json"
-          git add ".matrixflow/staged/$CONTROLLER_RUN_ID/worker-$WORKER_ID.json"
-          git commit -m "MatrixFlow staged worker $WORKER_ID failed for $CONTROLLER_RUN_ID"
-          git push --force origin "HEAD:refs/heads/$READY_BRANCH"
+            '{state:$state,controller_run_id:$controller_run_id,child_run_id:$child_run_id,worker_id:$worker_id,blocks:$blocks,failure:"worker_job_failed"}' > "$status_file"
+          git fetch --no-tags origin main >/dev/null
+          base_commit=$(git rev-parse FETCH_HEAD)
+          index_file=$(mktemp)
+          GIT_INDEX_FILE="$index_file" git read-tree "$base_commit"
+          blob=$(git hash-object -w --stdin < "$status_file")
+          status_path=".matrixflow/staged/$CONTROLLER_RUN_ID/worker-$WORKER_ID.json"
+          GIT_INDEX_FILE="$index_file" git update-index --add --cacheinfo 100644 "$blob" "$status_path"
+          tree=$(GIT_INDEX_FILE="$index_file" git write-tree)
+          commit=$(git -c user.name="MatrixFlow staged worker" -c user.email="matrixflow-actions@users.noreply.github.com" \
+            commit-tree "$tree" -p "$base_commit" -m "MatrixFlow staged worker $WORKER_ID failed for $CONTROLLER_RUN_ID")
+          rm -f "$index_file" "$status_file"
+          git push --force origin "$commit:refs/heads/$READY_BRANCH"
 
       - name: Upload staged worker log
         if: always()
