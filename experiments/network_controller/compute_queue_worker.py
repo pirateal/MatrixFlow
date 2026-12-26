@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 import json
 import os
@@ -57,6 +58,49 @@ def compute_int8_matvec(payload: bytes) -> bytes:
     return struct.pack("!H", rows) + struct.pack(f"!{rows}q", *output)
 
 
+def load_native_matvec(path: str | None):
+    """Load the compiled MatrixFlow INT8 kernel; retain its shared library."""
+    if not path:
+        return None, None
+    library = ctypes.CDLL(path)
+    kernel = library.mfrc_int8_matvec
+    int8_pointer = ctypes.POINTER(ctypes.c_int8)
+    int64_pointer = ctypes.POINTER(ctypes.c_int64)
+    kernel.argtypes = [
+        int8_pointer,
+        int8_pointer,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        int64_pointer,
+    ]
+    kernel.restype = ctypes.c_int
+    return kernel, library
+
+
+def compute_int8_matvec_native(payload: bytes, kernel) -> bytes:
+    """Execute the native C kernel using signed INT8 inputs and INT64 outputs."""
+    if kernel is None:
+        raise ValueError("native INT8 kernel is not loaded")
+    if len(payload) < 4:
+        raise ValueError("INT8 MatVec payload is shorter than its dimensions")
+    rows, columns = struct.unpack("!HH", payload[:4])
+    expected_size = 4 + rows * columns + columns
+    if rows < 1 or columns < 1 or len(payload) != expected_size:
+        raise ValueError(
+            f"invalid INT8 MatVec payload size: rows={rows} columns={columns} "
+            f"expected={expected_size} actual={len(payload)}"
+        )
+    matrix_raw = payload[4:4 + rows * columns]
+    vector_raw = payload[4 + rows * columns:]
+    matrix = (ctypes.c_int8 * len(matrix_raw)).from_buffer_copy(matrix_raw)
+    vector = (ctypes.c_int8 * len(vector_raw)).from_buffer_copy(vector_raw)
+    output = (ctypes.c_int64 * rows)()
+    status = kernel(matrix, vector, rows, columns, output)
+    if status != 0:
+        raise RuntimeError(f"native INT8 MatVec kernel returned status {status}")
+    return struct.pack("!H", rows) + struct.pack(f"!{rows}q", *output)
+
+
 def self_test() -> None:
     known = (
         struct.pack("!HH", 2, 3)
@@ -65,12 +109,29 @@ def self_test() -> None:
     )
     expected = struct.pack("!H", 2) + struct.pack("!2q", 50, 122)
     if compute_int8_matvec(known) != expected:
-        raise AssertionError("known INT8 MatVec result mismatch")
+        raise AssertionError("known Python INT8 MatVec result mismatch")
+
+    kernel, library = load_native_matvec(os.environ.get("MFRC_MATVEC_LIB"))
+    if kernel is not None:
+        native_known = compute_int8_matvec_native(known, kernel)
+        if native_known != expected:
+            raise AssertionError("known native INT8 MatVec result mismatch")
+
     for seed in (0, 7, 63):
         payload = make_task_payload(seed)
-        result = compute_int8_matvec(payload)
-        if result != compute_int8_matvec(payload) or len(result) != 2 + 128 * 8:
-            raise AssertionError(f"deterministic tile test failed for seed {seed}")
+        reference = compute_int8_matvec(payload)
+        if len(reference) != 2 + 128 * 8:
+            raise AssertionError(f"unexpected INT8 MatVec output size for seed {seed}")
+        if kernel is not None:
+            native_result = compute_int8_matvec_native(payload, kernel)
+            if native_result != reference:
+                raise AssertionError(
+                    f"native/Python INT8 MatVec mismatch for seed {seed}"
+                )
+    if kernel is not None:
+        # Keep an explicit local reference until the self-test has completed.
+        assert library is not None
+        print("MFC_INT8_MATVEC_NATIVE_C=PASS reference=python-int64", flush=True)
     print("MFC_INT8_MATVEC_SELF_TEST=PASS", flush=True)
 
 
@@ -149,6 +210,12 @@ def run_worker(
 ) -> int:
     if not token or len(token) < 24:
         raise ValueError("OIDC token is missing or too short")
+    native_kernel, native_library = load_native_matvec(
+        os.environ.get("MFRC_MATVEC_LIB")
+    )
+    backend = "native-c" if native_kernel is not None else "python-reference"
+    if native_kernel is not None:
+        assert native_library is not None
     client = NetworkAgent(url, worker_id, token, timeout=45)
     started = time.monotonic()
     last_work = started
@@ -172,7 +239,10 @@ def run_worker(
             task, payload = claimed
             task_started = time.monotonic()
             try:
-                result = compute_int8_matvec(payload)
+                if native_kernel is None:
+                    result = compute_int8_matvec(payload)
+                else:
+                    result = compute_int8_matvec_native(payload, native_kernel)
                 _complete(client, task, worker_id, result)
             except BaseException as exc:
                 try:
@@ -191,6 +261,7 @@ def run_worker(
                 f"MFC_TASK_COMPLETE=PASS worker={worker_id} task={task['task_id']} "
                 f"input_bytes={len(payload)} result_bytes={len(result)} "
                 f"result_sha256={hashlib.sha256(result).hexdigest()} "
+                f"backend={backend} "
                 f"seconds={time.monotonic() - task_started:.6f}",
                 flush=True,
             )
@@ -204,7 +275,8 @@ def run_worker(
             )
         print(
             f"MFC_COMPUTE_WORKER_SUMMARY=PASS worker={worker_id} queue={queue_name} "
-            f"tasks={completed} elapsed_seconds={time.monotonic() - started:.3f}",
+            f"tasks={completed} backend={backend} "
+            f"elapsed_seconds={time.monotonic() - started:.3f}",
             flush=True,
         )
         return completed
