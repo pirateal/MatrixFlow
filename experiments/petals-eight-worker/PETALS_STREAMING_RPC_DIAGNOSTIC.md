@@ -47,7 +47,7 @@ Two dedicated entry points keep the previously tested Petals client/server scrip
 - `run_client_ipfs_stream_debug.py` traces libp2p stream open, the actual `ExpertRequest` protobuf write, and the first `ExpertResponse` read.
 - `run_server_ipfs_stream_debug.py` confirms Hivemind's inference-handler registration and traces entry into the incoming P2P stream handler before Petals waits for its first request.
 
-The single-worker workflow now invokes these wrappers and compiles them before model startup. Run [#51896287976](https://github.com/pirateal/MatrixFlow/actions/runs/51896287976) is currently **in_progress**; its client has started, while the single CPU worker is still queued. No inference-stream result has been recorded yet.
+The single-worker workflow now invokes these wrappers and compiles them before model startup. Its first attempt, [#51896287976](https://github.com/pirateal/MatrixFlow/actions/runs/51896287976), failed before the model server launched because the added multi-line `py_compile` shell command had doubled continuation characters; the client was waiting for a worker that never started. This was a workflow syntax issue, not an inference or transport result. The continuation fix is in [commit `fea1c5a`](https://github.com/pirateal/MatrixFlow/commit/fea1c5ac88cac5bd78257c7a82f0727c04337e1b). Retest [#51896439044](https://github.com/pirateal/MatrixFlow/actions/runs/51896439044) was **queued** at the last check. No P2P stream outcome has been recorded yet.
 
 ## Concurrent Hermes 3 test
 
