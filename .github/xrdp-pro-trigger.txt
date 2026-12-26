@@ -1,1 +1,1 @@
-Launch the MatrixFlow XFCE Pro runner with Chrome, PipeWire RDP audio, desktop launchers, and browser/audio smoke tests.
+Retry XFCE Pro browser and audio runner after explicit desktop shortcut file permissions fix.
