@@ -183,7 +183,7 @@ jobs:
             -f body="MVTCP_${GITHUB_RUN_ID}_BOB_READY" >/dev/null
           wait "$PID"
           cat /tmp/mvtcp-bob.log
-          grep -q "MVTCP_CROSS_RUNNER_TUN=PASS" /tmp/mvtcp-bob.log
+          grep -q "MVTCP_CROSS_RUNNER_TCP=PASS" /tmp/mvtcp-bob.log
 
   alice:
     needs: bootstrap
@@ -211,7 +211,7 @@ jobs:
           done
           test -n "$URL" && test "$READY" -eq 1
           echo "url=$URL" >> "$GITHUB_OUTPUT"
-      - name: Obtain Alice OIDC identity and send real UDP through remote TUN
+      - name: Obtain Alice OIDC identity and run real TCP stream through remote TUN
         env:
           MVTCP_URL: ${{ steps.discover.outputs.url }}
         run: |
@@ -223,7 +223,9 @@ jobs:
           cd experiments/network_controller
           sudo env MFC_TOKEN="$token" python -u mvtcp_tun_worker.py \
             --url "$MVTCP_URL" --user-id alice --peer-id bob \
-            --local-ip 10.240.0.1 --peer-ip 10.240.0.2 --role client --transport tcp
+            --local-ip 10.240.0.1 --peer-ip 10.240.0.2 --role client --transport tcp \
+            | tee /tmp/mvtcp-alice.log
+          grep -q "MVTCP_CROSS_RUNNER_TCP=PASS" /tmp/mvtcp-alice.log
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
             -f body="MVTCP_${GITHUB_RUN_ID}_DONE" >/dev/null
 
