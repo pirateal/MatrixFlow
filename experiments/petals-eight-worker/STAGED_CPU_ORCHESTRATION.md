@@ -457,3 +457,42 @@ The first CI build caught an incorrect assignment of the two return values from 
 1. Capture the relay's peer ID and TCP/QUIC multiaddresses, then verify that the four model workers and the coordinator can reserve/connect through it under the allow-list.
 2. Run sustained binary echo tests above the old threshold (256 KiB, 1 MiB, and 4 MiB) in both directions over the same circuit, checking full byte counts and SHA-256.
 3. Only after transport passes, put the relay address into both controller and worker `MFC_STATIC_RELAY_ADDRESSES` lists and retry the full-prompt Hermes path. Require all 32 blocks, a complete full-prompt prefill, multiple decode steps, generated text, and a recorded tokens/second measurement before calling distributed generation successful.
+
+## Relay data-limit diagnosis and custom MatrixFlow relay
+
+The v0.32.1 libp2p source used by the pinned Hivemind p2pd runtime sets Circuit Relay v2 defaults to:
+- `RelayLimit.Data = 1 << 17` = 131,072 bytes (128 KiB) per direction, per relayed connection.
+- `RelayLimit.Duration = 2 minutes`.
+
+The forwarding path enforces this with `io.LimitReader`; once the byte count reaches the limit, it calls `CloseRead` on that side of the circuit. This is a cumulative circuit budget, not a per-message maximum. References:
+- [v0.32.1 relay resource defaults](https://github.com/libp2p/go-libp2p/blob/v0.32.1/p2p/protocol/circuitv2/relay/resources.go)
+- [v0.32.1 relay forwarding implementation](https://github.com/libp2p/go-libp2p/blob/v0.32.1/p2p/protocol/circuitv2/relay/relay.go)
+- [pinned Hivemind go-libp2p-daemon dependency](https://github.com/learning-at-home/go-libp2p-daemon/blob/v0.5.0.hivemind1/go.mod)
+
+The experiment produced the following evidence:
+- Run [#51931342080](https://github.com/pirateal/MatrixFlow/actions/runs/51931342080): the first 16-token KV-prefill protobuf was 262,722 bytes. Worker 0 read 98,295 bytes before the P2P stream reset, then the client timed out. There was no completed prefill chunk or generated token.
+- Run [#51932212903](https://github.com/pirateal/MatrixFlow/actions/runs/51932212903): the same 16-token, 262,722-byte first request failed again even after the public relay list was reduced to five and the suspected relay was removed. This confirms that removing that one relay alone was not enough.
+- The 128 KiB default is therefore a strong root-cause candidate for the partial reads. It is not yet proven that every configured public relay uses this default; the custom relay test will provide a controlled comparison.
+- Splitting into smaller prefill chunks may change the observed point of failure, but it cannot raise a cumulative per-circuit limit if all chunks reuse the same relay circuit.
+
+### MatrixFlow high-capacity Relay v2 server
+
+Added under `experiments/petals-eight-worker/relay-server/`:
+- Go/libp2p v0.32.1 Circuit Relay v2 server.
+- Bounded 256 MiB allowance per direction per circuit and 45-minute circuit lifetime.
+- Persistent Ed25519 peer identity stored locally in `matrixflow-relay-key.bin`.
+- Explicit peer allow-list required by default; wildcard access must be requested deliberately.
+- TCP and QUIC/UDP listeners (default port 4001), public-address advertising, hole-punching support, and a Windows batch launcher.
+- README covers port forwarding, CGNAT, ACL, relay bandwidth and identity-key precautions.
+
+Build/test verification:
+- Relay CI run [#51934523872](https://github.com/pirateal/MatrixFlow/actions/runs/51934523872): Go tests/vet passed; Linux amd64 and Windows amd64 builds passed.
+- Repeat run [#51934559614](https://github.com/pirateal/MatrixFlow/actions/runs/51934559614): Go tests/vet and both builds also passed.
+- Windows binary artifact: [matrixflow-relay-windows-amd64.exe](https://github.com/pirateal/MatrixFlow/actions/runs/51934559614/artifacts/17906338389).
+- Linux binary artifact: [matrixflow-relay-linux-amd64](https://github.com/pirateal/MatrixFlow/actions/runs/51934559614/artifacts/17906966101).
+
+The relay has only been compiled and tested in CI. It is **not running or publicly reachable yet**. Hosting it requires a machine with a public IPv4 address (or a VPS), TCP 4001 and UDP 4001 forwarded/allowed, and a peer allow-list containing the coordinator and every worker peer identity. If running behind CGNAT, ordinary home-router port forwarding will not provide inbound reachability. The current worker identities are ephemeral, so the clean long-term integration still needs a method to distribute the permitted peer IDs to the relay before workers reserve circuits. Do not solve that by leaving an open public relay enabled permanently.
+
+### Current smaller-prefill experiment
+
+Run [#51933123282](https://github.com/pirateal/MatrixFlow/actions/runs/51933123282) is the four-token prefill comparison. It has passed coordinator preflight and is staging sequentially. At the latest check, workers 0 and 1 had published READY markers for `0:8` and `8:16`; worker 2 had not yet been dispatched. The client step has not started, so no result is available yet.
