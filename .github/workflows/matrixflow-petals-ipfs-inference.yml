@@ -82,8 +82,8 @@ jobs:
         run: |
           python -m py_compile \
             experiments/petals-eight-worker/run_worker_supervised.py \
-            experiments/petals-eight-worker/test_worker_supervisor.py \\
-            experiments/petals-eight-worker/run_client_ipfs_stream_debug.py \\
+            experiments/petals-eight-worker/test_worker_supervisor.py \
+            experiments/petals-eight-worker/run_client_ipfs_stream_debug.py \
             experiments/petals-eight-worker/run_server_ipfs_stream_debug.py
           (cd experiments/petals-eight-worker && python -m unittest -v test_worker_supervisor.py)
       - name: Serve all 24 BLOOM-560M blocks on one CPU worker
