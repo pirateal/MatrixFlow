@@ -222,8 +222,8 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                 if let Some(total)=s.object_totals.get(&object_id).copied() {
                     s.fetching.insert(object_id.clone(), Vec::new());
                     for index in 0..total {
-                        if let Some(place)=s.placements.get(&(object_id.clone(),index)) {
-                            s.fetch_queue.push_back((object_id.clone(),index,place.node_id.clone()));
+                        if let Some(owner)=s.placements.get(&(object_id.clone(),index)).map(|place| place.node_id.clone()) {
+                            s.fetch_queue.push_back((object_id.clone(),index,owner));
                         }
                     }
                     Message::Ack { accepted:true, message:format!("fetch queued for {total} shards"), task:None, shard:None, fetch:None, object_bytes:None }
