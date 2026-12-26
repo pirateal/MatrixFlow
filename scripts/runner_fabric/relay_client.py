@@ -50,6 +50,8 @@ def main():
     while len(received) < 3 and time.time() < deadline:
         try:
             status, raw = call(base + f"/recv/{args.node}")
+            if status == 204:
+                continue
             if status == 200:
                 msg = json.loads(raw)
                 received.add(msg["from"])
