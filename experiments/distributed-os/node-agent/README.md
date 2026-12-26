@@ -22,10 +22,15 @@ Submit a safe built-in task:
 
 Allowed operations are `fp4_add` (addition modulo 16) and `fp4_xor` (bitwise XOR); operands must be 0..15. Workers receive work on heartbeat, compute it locally, and return the result. The coordinator independently recomputes and verifies every result. Leases expire after 15 seconds and are retried up to three total attempts.
 
-Inspect cluster and scheduler:
+Upload a small object and split it across connected worker agents:
+```sh
+./target/release/mf-node store COORDINATOR_HOST:47831 weights.layer0 "example tensor bytes" 4
+```
+The coordinator divides the payload into fixed-size shards, dispatches them on worker heartbeats, and records each worker's acknowledgement only after checksum verification. Inspect node membership, queue depth and shard ownership:
 ```sh
 curl http://127.0.0.1:47832/status
 ```
+The status response includes `queued_shards`, `stored_shards`, `objects` and `shard_placements`.
 
 The JSON response includes online/total nodes and queued, leased and completed task counts. Nodes are marked offline after 10 seconds without a heartbeat.
 
