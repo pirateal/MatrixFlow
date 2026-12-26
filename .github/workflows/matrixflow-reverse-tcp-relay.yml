@@ -1,0 +1,179 @@
+name: MatrixFlow Reverse TCP Relay Probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-two-runner-fabric-v2
+    paths:
+      - .github/workflows/matrixflow-reverse-tcp-relay.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  peer-a-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Start MatrixFlow TCP server
+        shell: bash
+        run: |
+          cat > /tmp/mf_tcp_server.py <<'PY'
+          import socket, hashlib, time
+          HOST, PORT = "0.0.0.0", 8765
+          s = socket.socket()
+          s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+          s.bind((HOST, PORT))
+          s.listen(5)
+          print("MF_SERVER_LISTENING", flush=True)
+          conn, addr = s.accept()
+          with conn:
+              print("MF_CLIENT_CONNECTED", addr, flush=True)
+              data = b""
+              while len(data) < 4096:
+                  chunk = conn.recv(4096 - len(data))
+                  if not chunk:
+                      break
+                  data += chunk
+              print("MF_RECEIVED_BYTES", len(data), flush=True)
+              print("MF_RECEIVED_SHA256", hashlib.sha256(data).hexdigest(), flush=True)
+              reply = b"MF4|ACK|" + hashlib.sha256(data).hexdigest().encode()
+              conn.sendall(reply)
+              print("MF_REPLY_SENT", len(reply), flush=True)
+          s.close()
+          PY
+          python3 -u /tmp/mf_tcp_server.py > /tmp/mf-server.log 2>&1 &
+          echo $! > /tmp/mf-server.pid
+          for i in $(seq 1 20); do
+            grep -q MF_SERVER_LISTENING /tmp/mf-server.log && break
+            sleep 1
+          done
+          cat /tmp/mf-server.log
+      - name: Open free Pinggy TCP reverse tunnel
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-client
+          (ssh -vv -p 443 -N -T \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o ExitOnForwardFailure=yes \
+            -o ServerAliveInterval=30 \
+            -R 0:127.0.0.1:8765 tcp@free.pinggy.io) > /tmp/pinggy.log 2>&1 &
+          echo $! > /tmp/pinggy.pid
+          for i in $(seq 1 90); do
+            if grep -Eqi 'tcp://|Forwarding TCP|TCP forwarding|allocated.*port' /tmp/pinggy.log; then
+              break
+            fi
+            if ! kill -0 "$(cat /tmp/pinggy.pid)" 2>/dev/null; then
+              echo "Pinggy SSH process exited"
+              cat /tmp/pinggy.log
+              exit 1
+            fi
+            sleep 2
+          done
+          cat /tmp/pinggy.log
+          python3 - <<'PY'
+          import re, pathlib, sys
+          log = pathlib.Path("/tmp/pinggy.log").read_text(errors="replace")
+          patterns = [
+              r'tcp://([A-Za-z0-9.-]+):(\d{2,5})',
+              r'(?:TCP|tcp)[^\n]{0,100}?([A-Za-z0-9.-]+):(\d{2,5})',
+              r'([A-Za-z0-9.-]+\.pinggy\.io):(\d{2,5})',
+          ]
+          found = None
+          for pattern in patterns:
+              matches = re.findall(pattern, log, re.I)
+              for host, port in matches:
+                  if host.lower() not in ("free.pinggy.io", "pinggy.io") and int(port) != 443:
+                      found = (host, port)
+                      break
+              if found:
+                  break
+          if not found:
+              print("Could not extract the public TCP endpoint from Pinggy output.")
+              sys.exit(1)
+          pathlib.Path("endpoint.txt").write_text(found[0] + "\n" + found[1] + "\n")
+          print("MF_PUBLIC_TCP_ENDPOINT", found[0], found[1])
+          PY
+      - name: Publish temporary endpoint for peer B
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-reverse-tcp-endpoint
+          path: endpoint.txt
+          retention-days: 1
+      - name: Keep server and tunnel alive for peer B
+        shell: bash
+        run: |
+          for i in $(seq 1 180); do
+            if ! kill -0 "$(cat /tmp/mf_tcp_server.py >/dev/null 2>&1; echo $(pgrep -f 'python3 -u /tmp/mf_tcp_server.py' | head -n1))" 2>/dev/null; then
+              :
+            fi
+            if grep -q MF_REPLY_SENT /tmp/mf-server.log; then
+              break
+            fi
+            sleep 2
+          done
+          cat /tmp/mf-server.log
+          kill "$(cat /tmp/mf-server.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/pinggy.pid)" 2>/dev/null || true
+          grep -q MF_REPLY_SENT /tmp/mf-server.log
+
+  peer-b-connect:
+    runs-on: ubuntu-latest
+    needs: peer-a-host
+    timeout-minutes: 5
+    steps:
+      - name: Download endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for i in $(seq 1 30); do
+            ARTIFACT_URL=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-reverse-tcp-endpoint"), ""))')
+            if [ -n "$ARTIFACT_URL" ]; then
+              curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$ARTIFACT_URL" -o /tmp/endpoint.zip
+              unzip -oq /tmp/endpoint.zip -d /tmp/mf-endpoint
+              break
+            fi
+            sleep 2
+          done
+          test -f /tmp/mf-endpoint/endpoint.txt
+          HOST=$(sed -n '1p' /tmp/mf-endpoint/endpoint.txt)
+          PORT=$(sed -n '2p' /tmp/mf-endpoint/endpoint.txt)
+          echo "MF_CONNECTING_TO $HOST:$PORT"
+          echo "$HOST" > /tmp/mf-host
+          echo "$PORT" > /tmp/mf-port
+      - name: Send and receive MatrixFlow packet over real TCP
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import socket, hashlib, pathlib, sys
+          host = pathlib.Path("/tmp/mf-host").read_text().strip()
+          port = int(pathlib.Path("/tmp/mf-port").read_text().strip())
+          payload = bytes([0x4d,0x46,0x34,0x01]) + bytes((i * 7 + 3) & 0xff for i in range(256))
+          digest = hashlib.sha256(payload).hexdigest()
+          print("MF_PACKET_BYTES", len(payload))
+          print("MF_PACKET_SHA256", digest)
+          with socket.create_connection((host, port), timeout=30) as s:
+              s.settimeout(30)
+              s.sendall(payload)
+              s.shutdown(socket.SHUT_WR)
+              reply = b""
+              while True:
+                  part = s.recv(1024)
+                  if not part:
+                      break
+                  reply += part
+          expected = b"MF4|ACK|" + digest.encode()
+          print("MF_TCP_REPLY", reply.decode(errors="replace"))
+          if reply != expected:
+              print("MF_TCP_ROUNDTRIP_FAIL")
+              sys.exit(1)
+          print("MF_TCP_ROUNDTRIP_PASS")
+          PY
