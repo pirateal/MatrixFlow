@@ -137,3 +137,21 @@ The first worker's log showed that Petals announces its block range before all t
 For example, worker 0 is not READY until blocks 0 through 7 have each logged as loaded. This prevents the coordinator from launching worker 1 while worker 0 is still downloading/deserializing its shard.
 
 Current v5 coordinator: [run #51920099154](https://github.com/pirateal/MatrixFlow/actions/runs/51920099154). At the time of this update it had completed checkout and Python setup and was installing the pinned client runtime. No v5 worker run or Git readiness ref had yet been reported.
+
+
+## v5 live run and v6 safety fallback
+
+The latest v5 trial is [coordinator run #51920397358](https://github.com/pirateal/MatrixFlow/actions/runs/51920397358):
+
+- CPU client runtime installation: passed.
+- Model/tokenizer/shard-map/MatrixFlow adapter preflight: passed.
+- Coordinator lease branch creation: passed.
+- Worker 0 dispatch: passed; child run [#51920514655](https://github.com/pirateal/MatrixFlow/actions/runs/51920514655).
+- Worker 0 completed its own lease checks, pinned CPU runtime installation, and shard-assignment validation.
+- Worker 0's Petals server step is still in progress. At the last check, only the active lease ref existed; no worker READY ref had yet been observed. The controller has not dispatched worker 1.
+
+An earlier v5 attempt [#51920248420](https://github.com/pirateal/MatrixFlow/actions/runs/51920248420) passed preflight but its coordinator-lease push was rejected because the proposed branch included a GitHub workflow-file change without the required workflow permission. The later v5 attempt did create the active lease, but its worker status ref still needs to be confirmed.
+
+The v6 fallback is [queued as run #51920606265](https://github.com/pirateal/MatrixFlow/actions/runs/51920606265). It keeps the same staged Petals plan and relay configuration, but creates lease/status commits as children of main using a temporary Git index. That way each pushed ref adds only the .matrixflow/staged marker file and does not carry feature-branch workflow diffs. V6 uses the worker v2 workflow with main-based status commits and the strict per-layer load gate.
+
+Do not claim v5 or v6 distributed generation until a run shows all four validated status refs, REMOTE_BLOCK_COVERAGE=32/32, a successful distributed RPC, and cached decode metrics.
