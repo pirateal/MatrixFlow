@@ -1,0 +1,54 @@
+name: MatrixFlow External Tool Bridge CI
+on:
+  push:
+    branches: [matrixflow-external-tool-bridge-v1]
+    paths:
+      - 'experiments/ai-workstation/server.py'
+      - 'experiments/ai-workstation/index.html'
+      - 'experiments/ai-workstation/tests/**'
+      - '.github/workflows/external-tool-bridge-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  external-tool-round-trip:
+    name: Test OpenAI SSE and Ollama NDJSON round trips
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+      - name: Check Python syntax
+        run: python3 -m py_compile experiments/ai-workstation/server.py experiments/ai-workstation/tests/test_external_tool_bridge.py
+      - name: Probe real external endpoints without credentials
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error
+          # OpenAI /models should be reachable but require a bearer key.
+          req=urllib.request.Request("https://api.openai.com/v1/models",
+              headers={"User-Agent":"MatrixFlow-External-API-CI/1.0"})
+          try:
+              with urllib.request.urlopen(req, timeout=12) as response:
+                  code=response.status
+          except urllib.error.HTTPError as exc:
+              code=exc.code
+          assert code == 401, "Expected unauthenticated OpenAI /models to return 401, got %s" % code
+          print("PASS: OpenAI /v1/models reached; 401 auth challenge as expected.")
+          # Ollama exposes its model catalogue without an inference request.
+          req=urllib.request.Request("https://ollama.com/api/tags",
+              headers={"User-Agent":"MatrixFlow-External-API-CI/1.0"})
+          with urllib.request.urlopen(req, timeout=20) as response:
+              catalogue=json.loads(response.read(4*1024*1024))
+          count=len(catalogue.get("models", []))
+          assert count > 0, "Ollama /api/tags returned an empty model catalogue"
+          print("PASS: Ollama /api/tags returned %s public catalogue entries." % count)
+          print("PASS: No API key was sent and no inference was requested.")
+          PY
+      - name: Run deterministic two-way connector integration tests
+        run: python3 -m unittest discover -s experiments/ai-workstation/tests -p 'test_*.py' -v
+      - name: Validate browser JavaScript syntax
+        run: |
+          js_file="$(mktemp --suffix=.js)"
+          trap 'rm -f "$js_file"' EXIT
+          sed -n '/<script>/,/<\/script>/p' experiments/ai-workstation/index.html | sed '1d;$d' > "$js_file"
+          node --check "$js_file"
