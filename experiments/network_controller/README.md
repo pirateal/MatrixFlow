@@ -1,6 +1,6 @@
 # MatrixFlow Network Controller — User Relay Prototype
 
-**Status:** eight-worker bidirectional MFC1 message mesh validated in GitHub Actions  
+**Status:** eight-worker MFC1 mesh and real two-runner MVTCP UDP/TCP overlay validated; eight concurrent TCP streams SHA-256 verified. Controlled loss recovery is under test.  
 **Protocol:** MFC1  
 **Branch:** cache-aware-matrixflow-lab
 
