@@ -64,7 +64,8 @@ fn compute(task: &TaskSpec) -> Result<u8, String> {
     match task.operation.as_str() {
         "fp4_add" => Ok((task.a + task.b) & 15),
         "fp4_xor" => Ok(task.a ^ task.b),
-        _ => Err("unsupported operation; allowed: fp4_add, fp4_xor".into()),
+        "fp4_mul" => Ok((task.a * task.b) & 15),
+        _ => Err("unsupported operation; allowed: fp4_add, fp4_xor, fp4_mul".into()),
     }
 }
 fn send(stream: &mut TcpStream, msg: &Message) -> Result<(), String> {
@@ -354,6 +355,12 @@ mod tests {
     fn fp4_xor_matches_bitwise_result() {
         let t = TaskSpec { task_id: "t".into(), operation: "fp4_xor".into(), a: 13, b: 6, attempts: 0 };
         assert_eq!(compute(&t).unwrap(), 11);
+    }
+
+    #[test]
+    fn fp4_mul_wraps_modulo_sixteen() {
+        let t = TaskSpec { task_id: "t".into(), operation: "fp4_mul".into(), a: 7, b: 9, attempts: 0 };
+        assert_eq!(compute(&t).unwrap(), 15);
     }
 
     #[test]
