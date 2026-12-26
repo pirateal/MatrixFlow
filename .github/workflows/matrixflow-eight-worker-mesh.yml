@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/matrixflow-eight-worker-mesh.yml"
       - "experiments/network_controller/**"
+      - "!experiments/network_controller/*.md"
   workflow_dispatch:
 
 permissions:
