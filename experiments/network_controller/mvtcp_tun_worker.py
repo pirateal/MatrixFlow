@@ -57,6 +57,7 @@ class Endpoint:
         self.tcp_delay_delivered = 0
         self.tcp_delay_total_ms = 0
         self.delay_condition = threading.Condition()
+        self.delay_stop = threading.Event()
         self.delay_heap = []
         self.delay_order = 0
         self.delay_tx = (
@@ -197,7 +198,7 @@ class Endpoint:
         while True:
             with self.delay_condition:
                 while not self.delay_heap:
-                    if self.stop.is_set():
+                    if self.delay_stop.is_set():
                         return
                     self.delay_condition.wait(timeout=0.1)
                 due, _order, raw = self.delay_heap[0]
@@ -316,11 +317,12 @@ class Endpoint:
 
     def close(self):
         self.stop.set()
-        with self.delay_condition:
-            self.delay_condition.notify_all()
         self.tx.join(timeout=2)
         self.batch_tx.join(timeout=10)
         self.rx.join(timeout=2)
+        self.delay_stop.set()
+        with self.delay_condition:
+            self.delay_condition.notify_all()
         if self.delay_tx is not None:
             self.delay_tx.join(timeout=5)
         if self.tcp_delay_packets:
