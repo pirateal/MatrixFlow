@@ -19,7 +19,7 @@ jobs:
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
-      - name: Install Ollama and download Qwen2.5 1.5B
+      - name: Install Ollama and download two comparison models
         shell: bash
         run: |
           set -euo pipefail
@@ -50,14 +50,19 @@ jobs:
           fi
           echo "Ollama server:"
           cat /tmp/mf-ollama-version.json
+          echo "Pulling baseline model: Qwen2.5 1.5B (~986 MB)"
           ollama pull qwen2.5:1.5b
+          echo "Pulling comparison model: Qwen3 8B Q4_K_M (~5.2 GB)"
+          ollama pull qwen3:8b-q4_K_M
           curl -fsS http://127.0.0.1:11434/api/tags >/tmp/mf-ollama-tags.json
           python3 - <<'PY'
           import json
           d=json.load(open("/tmp/mf-ollama-tags.json"))
           names=[x.get("name","") for x in d.get("models",[])]
-          assert any(x == "qwen2.5:1.5b" or x.startswith("qwen2.5:1.5b:") for x in names), names
-          print("Installed model:", next(x for x in names if x.startswith("qwen2.5:1.5b")))
+          required=("qwen2.5:1.5b","qwen3:8b-q4_K_M")
+          for model in required:
+              assert any(x == model or x.startswith(model + ":") for x in names), (model,names)
+              print("Installed model:", model)
           PY
           if command -v nvidia-smi >/dev/null 2>&1; then
             nvidia-smi || true
@@ -85,7 +90,7 @@ jobs:
           curl -fsS -X POST -H 'Content-Type: application/json' --data '{"command":"help"}' http://127.0.0.1:8000/api/command >/tmp/mf-ai-command.json
           curl -fsS -X POST -H 'Content-Type: application/json' --data '{"task":"matrix"}' http://127.0.0.1:8000/api/task >/tmp/mf-ai-matrix.json
           curl -fsS -X POST -H 'Content-Type: application/json' --data '{"expression":"(32*32*32)/1.25"}' http://127.0.0.1:8000/api/calc >/tmp/mf-ai-calc.json
-          curl -fsS -X POST -H 'Content-Type: application/json' --data '{"messages":[{"role":"user","content":"Reply with exactly the word READY."}]}' http://127.0.0.1:8000/api/chat >/tmp/mf-ai-chat.ndjson
+          curl -fsS -X POST -H 'Content-Type: application/json' --data '{"model":"qwen3:8b-q4_K_M","messages":[{"role":"user","content":"Reply with exactly the word READY."}]}' http://127.0.0.1:8000/api/chat >/tmp/mf-ai-chat.ndjson
           python3 - <<'PY'
           import json
           s=json.load(open("/tmp/mf-ai-status.json"))
@@ -131,8 +136,9 @@ jobs:
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "**Open workstation:** $URL" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Model: Qwen2.5 1.5B Q4_K_M via local Ollama API." >> "$GITHUB_STEP_SUMMARY"
-          echo "Chat requests are streamed; model output is capped at 160 tokens." >> "$GITHUB_STEP_SUMMARY"
+          echo "Models: Qwen2.5 1.5B Q4_K_M and Qwen3 8B Q4_K_M via local Ollama API." >> "$GITHUB_STEP_SUMMARY"
+          echo "Default selection: Qwen3 8B Q4_K_M (approximately 5.2 GB)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Chat requests are streamed; output is capped at 160 tokens; only one model request runs at a time." >> "$GITHUB_STEP_SUMMARY"
           echo "Health: $URL/health" >> "$GITHUB_STEP_SUMMARY"
           echo "Live telemetry: $URL/api/status" >> "$GITHUB_STEP_SUMMARY"
           echo "LLM status: $URL/api/llm/status" >> "$GITHUB_STEP_SUMMARY"
