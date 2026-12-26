@@ -37,13 +37,11 @@ jobs:
     timeout-minutes: 13
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         worker:
-          - { name: worker-0, blocks: "0:6" }
-          - { name: worker-1, blocks: "6:12" }
-          - { name: worker-2, blocks: "12:18" }
-          - { name: worker-3, blocks: "18:24" }
+          - { name: worker-0, blocks: "0:12" }
+          - { name: worker-1, blocks: "12:24" }
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python 3.10
@@ -148,7 +146,7 @@ jobs:
     # while the eight worker processes are alive.
     env:
       MF_EXPECTED_BLOCKS: "24"
-      MF_EXPECTED_WORKERS: "4"
+      MF_EXPECTED_WORKERS: "2"
       MF_ROUTE_TIMEOUT: "420"
       MFC_REQUIRE_RELAY_CIRCUIT: "0"
     steps:
