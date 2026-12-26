@@ -189,6 +189,28 @@ Run 51960082580 is the first complete multi-runner integration using the reusabl
 
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/51960082580
 
-The endpoint handoff uses a short-lived Actions artifact. Workers refresh the artifact metadata while polling, download the latest archive URL, validate the ZIP, and verify the endpoint file before connecting. This removes the earlier intermittent artifact URL failure.
+The initial endpoint handoff implementation queried artifact metadata and downloaded the archive URL directly. A subsequent integration exposed intermittent HTTP 404 responses even after the upload step had completed. The follow-up reliability test below replaces that custom download path with GitHub's official actions/download-artifact@v4 action and staged retries.
 
 This test proves a complete framed TCP compute round trip across four separate runners. The topology remains worker-to-coordinator through a temporary public TCP relay. It does not claim direct peer sockets. The separate eight-peer all-to-all tests prove application-level peer addressing through a hub; the next step is to combine peer-originated FP4 work/result routing with the reusable framed protocol.
+
+
+## Framed TCP four-worker integration: endpoint retry verified
+
+Run 51960563688 is the successful re-test after replacing the custom artifact ZIP download with GitHub's official actions/download-artifact@v4. Workers make up to four download attempts with increasing delays. This accommodates the short interval between worker startup and the coordinator finalizing the endpoint artifact.
+
+Coordinator log summary:
+- Workers connected: 4 of 4
+- Workers completed: 4 of 4
+- Tasks completed: 32
+- FP4 nodes processed: 262,144
+- Heartbeats validated: 32
+- Coordinator errors: 0
+- Coordinator result: MF_FRAMED_TCP_INTEGRATION_PASS
+
+Each worker independently logged MF_FRAMED_WORKER_PASS after eight tasks and 65,536 FP4 nodes. Measured worker session times were approximately 1.08–1.22 seconds; these are task-session measurements, not an end-to-end throughput benchmark.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51960563688
+
+The endpoint artifact is only rendezvous metadata. MatrixFlow frame messages, packed FP4 task data, heartbeat frames, results, and SHA-256 acknowledgements travel over the persistent TCP sessions through the temporary Pinggy reverse TCP tunnel. No Tailscale or VPN is used.
+
+This closes the four-worker framed TCP compute integration milestone. Combined with the earlier eight-peer all-to-all hub tests, we have separately verified (1) each peer can address every other peer through the hub and receive integrity-checked acknowledgements, and (2) the framed FP4 task/result protocol works across four independent runners. The two capabilities are not yet unified into a peer-originated FP4 task scheduler: the next step is to allow one worker to submit work addressed to another worker, have the hub route it, and return the computed result to the original sender. Direct peer sockets remain unproven; the verified path is hub-and-spoke TCP through an ephemeral public relay.
