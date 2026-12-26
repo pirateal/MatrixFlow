@@ -275,3 +275,22 @@ The controller emitted `MFCQ_DISTRIBUTED_RUN=PASS` and posted the DONE marker on
 Commit [860b31a](https://github.com/pirateal/MatrixFlow/commit/860b31afef05e8a703f475c6442f72f02d2825f0) fixes that race: when a worker receives a transient server error or Cloudflare 530, it checks the GitHub rendezvous for DONE/ABORT and exits cleanly when DONE is already present. The fix is being re-tested in the next run.
 
 This is the first measured proof that **one controller can distribute binary work to eight separate GitHub-hosted CPUs and verify returned results through MatrixFlow**, rather than merely starting eight workers or exchanging peer heartbeats.
+
+
+## Distributed signed-INT8 MatrixFlow MatVec across eight GitHub CPUs
+
+A second, more computation-specific run passed end-to-end: [#51912369405](https://github.com/pirateal/MatrixFlow/actions/runs/51912369405).
+
+This was not simply a SHA-256 task. Each worker executed a deterministic signed-INT8 matrix-vector product:
+
+- Matrix shape: **128 × 128**, row-major signed INT8.
+- Vector shape: **128**, signed INT8.
+- Accumulator: signed 64-bit integer.
+- Input frame: **16,516 bytes** (4-byte dimensions + 16,384 matrix bytes + 128 vector bytes).
+- Result frame: **1,026 bytes** (2-byte row count + 128 × 8-byte accumulators).
+
+The workflow used two phases. First, eight dedicated queues each delivered one task to its corresponding worker, and all eight outputs were checked. Second, a shared `cpu` queue distributed 56 more MatVec tasks across the same eight authenticated workers. The coordinator verified every output against an independent Python-int64 reference.
+
+**Verified totals:** 64/64 tasks succeeded, 0 queued, 0 leased, 0 failed; all 64 result hashes and numeric outputs matched. Every worker completed its dedicated first-wave task and joined the shared queue. Shared-queue task distribution was worker-0=7, worker-1=4, worker-2=7, worker-3=5, worker-4=12, worker-5=8, worker-6=6, worker-7=7. Including the dedicated task, all eight nodes contributed.
+
+This is a stronger demonstration than the earlier hash-only task: the MatrixFlow controller distributed independent numerical workloads to eight separate Linux CPUs, and the result values were checked against a reference implementation. It is still a CPU task-scheduling demonstration, not yet a speedup claim; no single-node baseline comparison was made in this run.
