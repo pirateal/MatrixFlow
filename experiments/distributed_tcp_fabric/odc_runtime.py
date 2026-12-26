@@ -556,22 +556,25 @@ class ODCServer:
             self.pending_service_calls[request_id] = pending
             provider = self.workers[provider_id]
 
-        routed = self._send_worker_frame(
-            provider_id,
-            provider.conn,
-            Frame(
-                SERVICE_REQUEST,
+        try:
+            routed = self._send_worker_frame(
                 provider_id,
-                request_id & 0xFFFFFFFF,
-                json_bytes({
-                    "request_id": request_id,
-                    "service": service_name,
-                    "operation": operation,
-                    "arguments": arguments,
-                    "client_id": client_id,
-                }),
-            ),
-        )
+                provider.conn,
+                Frame(
+                    SERVICE_REQUEST,
+                    provider_id,
+                    request_id & 0xFFFFFFFF,
+                    json_bytes({
+                        "request_id": request_id,
+                        "service": service_name,
+                        "operation": operation,
+                        "arguments": arguments,
+                        "client_id": client_id,
+                    }),
+                ),
+            )
+        except OSError:
+            routed = False
         if not routed:
             pending.error = "selected service provider disconnected"
             pending.event.set()
