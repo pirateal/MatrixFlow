@@ -1,50 +1,75 @@
-# MatrixFlow AI Workstation — Ollama Chat Demo
+# MatrixFlow Model Hub — GitHub Runner Demo
 
-A temporary browser-accessible Linux workstation hosted by a single GitHub Actions runner.
+A temporary, browser-accessible model workstation hosted by one GitHub Actions runner.
 
-## Features
+## Workstation capabilities
 
-- Live CPU, memory, disk, process, network and runtime telemetry.
-- Restricted terminal-style console with an explicit command allowlist.
-- Bounded CPU, disk, network and 32×32 INT4-range matrix reference tests.
-- Arithmetic-only expression calculator (no Python statement execution).
-- Read-only preview of selected project files.
-- Streaming chat with a local Ollama model.
-- First-token latency, generated token count, prompt token count, total response time and generated tokens/second.
+- Live CPU, RAM, disk, network and runtime telemetry.
+- Restricted command console and deterministic CPU/matrix/disk/network diagnostics.
+- Curated local Ollama model catalogue with on-demand downloads and progress display.
+- Streaming local model chat with first-token, token-count and throughput measurements.
+- Safe MatrixFlow tool-call demonstration: runner telemetry and the deterministic 32x32 INT4-range matrix probe.
+- External OpenAI-compatible and Ollama-compatible provider configuration and streaming chat.
+- Model IDs and connection tests fetched from configured external providers.
 
-## Language model
+## Curated local model catalogue
 
-The session workflow installs Ollama on the ephemeral runner and downloads:
+The UI offers these allowlisted model tags (downloads happen only when requested):
 
-- Model: `qwen2.5:1.5b`
-- Quantization: Ollama library's `Q4_K_M` variant
-- Published download size: approximately 986 MB
-- Context configured by this demo: 2,048 tokens
-- Maximum output configured by this demo: 160 tokens per response
+| Model | Approximate Ollama download | Notes |
+|---|---:|---|
+| `qwen2.5:1.5b` | 0.99 GB | Small baseline |
+| `qwen3:4b` | 2.5 GB | Tool-capable Qwen3 |
+| `qwen3:8b-q4_K_M` | 5.2 GB | Larger Qwen3 baseline |
+| `qwen3.5:2b` | 2.7–3.1 GB | Multimodal family |
+| `qwen3.5:4b` | 3.3–4.0 GB | Multimodal family |
+| `qwen3.5:9b-q4_K_M` | 6.6 GB | Larger multimodal model |
+| `deepseek-r1:7b` | 4.7 GB | Reasoning-oriented |
+| `llama3.1:8b` | 4.9 GB | Tool-capable |
+| `granite4:tiny-h` | 4.2 GB | 7B-A1B hybrid Mamba-2, tool-calling tuned |
+| `aga/OLMoE:7b` | 4.2 GB | MoE: 7B total, approximately 1B active |
+| `qwen3:30b-a3b` | 19 GB | MoE; intentionally blocked on this 15.3 GiB runner |
 
-The browser calls the workstation's Python API. The Python service talks to Ollama on `127.0.0.1:11434`; Ollama's port is not exposed through the public tunnel.
+Model sizes are catalogue estimates from the Ollama library and can vary by quantization or tag revision. The full model weights still need to fit in system RAM; a low active-expert count does not make the complete model file small. The 30B-A3B model is shown for reference but is blocked from installation on this runner.
 
-## Benchmark interpretation
+Only one model pull and one inference request run at a time. The catalogue does not download every model at startup. Model downloads stay in the runner's job-local directory and disappear when the job ends.
 
-The UI calculates generation throughput from Ollama's returned `eval_count / eval_duration`. Time to first token is measured by the browser from the start of the request until the first non-empty streamed text fragment arrives.
+## Tool calling
 
-Repeat the standard test several times. The first request may include model loading; subsequent requests normally use the loaded model. CPU allocation, shared-host contention, prompt length, output length, context size and thermal/runtime behaviour can all affect the result. These are measurements of this GitHub-hosted runner and this specific quantized model—not a comparison with local GPU inference.
+The local chat API can expose two restricted functions to models:
 
-## Public-interface safety limits
+- `get_runner_status`: CPU, memory, disk and uptime only.
+- `run_matrixflow_matrix_probe`: a deterministic 32x32 INT4-range reference matrix multiply.
 
-- No arbitrary shell or Python execution.
-- One model is pinned server-side; the browser cannot select another model.
-- One model request at a time.
-- Per-client cooldown between chat requests.
-- Message history limited to eight messages; each message is limited to 1,800 characters.
-- Context and generated output are capped.
-- No model tools, file upload, secret access or server-side file editing.
-- Workspace file previews are read-only and allowlisted.
+The model can request these tools; the server executes only the two fixed functions. No arbitrary shell, Python execution, network search, file access or secret access is offered to model tools.
 
-The public tunnel is temporary and should be used only as a demonstration. Do not add unrestricted shell execution or expose Ollama's raw API publicly. A persistent interactive workstation needs authenticated access, isolation, resource quotas and managed storage.
+## External API connectors
 
-## Launch
+The **API Connections** view accepts two protocols:
 
-The `MatrixFlow AI Workstation — Ollama Chat` workflow starts from a push to this branch or a manual dispatch. The run summary contains the temporary Cloudflare URL. A small workflow artifact also stores the URL while the runner remains online.
+- **OpenAI-compatible**: base URL normally ends in `/v1`; the server calls `/models` and `/chat/completions`.
+- **Ollama-compatible**: base URL normally ends in `/api`; the server calls `/tags` and `/chat`.
 
-The job is ephemeral. When it ends, its model files, process state and local workspace disappear unless separately saved to an external persistent store.
+Example bases:
+- OpenAI: `https://api.openai.com/v1`
+- Ollama Cloud: `https://ollama.com/api`
+
+A model ID and optional bearer API key are configured in the UI. The key is stored only in the Python server's process memory for the lifetime of the runner job. It is not written to the repository, a local file, workflow logs or browser storage. Clearing the provider removes the in-memory value; ending the runner session removes it as well.
+
+External providers must be reachable over HTTPS on port 443. Local/private IP destinations are rejected. This avoids allowing the public page to become a proxy into private network services. The runner sends prompts to whichever external provider is configured, so provider terms, data handling and usage charges still apply.
+
+## Session security
+
+The workflow generates a random per-run bearer token. All `/api/*` routes require that token in an Authorization header. The token is delivered in a short-lived workflow artifact and passed to the browser in the URL fragment; browser JavaScript moves it into tab session storage and removes it from the address bar. The token is not included in ordinary HTTP requests as a URL query parameter.
+
+This remains a temporary demonstration link. Anyone who receives the complete link can use the session until it expires. Do not share it publicly or enter credentials for accounts you do not control.
+
+## Launch and lifetime
+
+The workflow installs Ollama, downloads only the small baseline and Qwen3 8B models, runs smoke tests, starts the web service and exposes it through a Cloudflare Quick Tunnel. The remaining catalogue is on-demand.
+
+GitHub-hosted runners are ephemeral. The runner, local models, in-memory provider credentials and session are removed at the end of the workflow job. This is not permanent hosting.
+
+## Further engineering
+
+For reproducible benchmarking, standardise the prompt, output cap, warm-up run, context length and repeat count; record the runner image, CPU, memory, Ollama version and model digest alongside every result. Treat OpenAI-compatible provider throughput as approximate wall-clock throughput unless the provider returns authoritative token and timing usage fields.
