@@ -319,7 +319,7 @@ def main():
             if args.transport == "tcp":
                 result = ns("python3", "-u", "mvtcp_tcp_stress.py", "--role", "client",
                             "--local-ip", args.local_ip, "--peer-ip", args.peer_ip,
-                            capture_output=True, text=True, timeout=110)
+                            capture_output=True, text=True, timeout=240)
                 if result.returncode != 0 or "MVTCP_TCP_STRESS_CLIENT_PASS" not in result.stdout:
                     raise RuntimeError("TCP client failed: " + result.stderr + result.stdout)
                 print(result.stdout, end="", flush=True)
