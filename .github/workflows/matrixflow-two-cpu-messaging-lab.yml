@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   runner-a:
-    name: CPU runner A - package probes and handoff
+    name: CPU runner A - package probes and send
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -46,21 +46,22 @@ jobs:
           RUNNER_NAME: cpu-runner-a
           REPORT_PATH: runner-a-report.json
         run: python experiments/two-cpu-messaging-lab/probe.py
-      - name: Create cross-runner data envelope
+      - name: Create outbound MatrixFlow tile envelope
         run: |
           python - <<'PY'
           import hashlib, json, platform, time
           payload = {
-              "experiment": "matrixflow-two-cpu-messaging-lab",
+              "protocol": "MF-TILE-ROUNDTRIP-v1",
               "source_runner": "cpu-runner-a",
               "created_unix": time.time(),
-              "message": "cross-runner-artifact-handoff",
-              "matrix_block": list(range(256)),
+              "shape": [16, 16],
+              "fp4_nodes": [i % 16 for i in range(256)],
               "platform": platform.platform(),
           }
-          raw = json.dumps(payload, sort_keys=True).encode()
+          raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
           envelope = {"payload": payload, "sha256": hashlib.sha256(raw).hexdigest()}
-          open("runner-a-envelope.json", "w").write(json.dumps(envelope, indent=2))
+          with open("runner-a-envelope.json", "w") as f:
+              json.dump(envelope, f, indent=2)
           PY
       - uses: actions/upload-artifact@v4
         with:
@@ -71,7 +72,7 @@ jobs:
           retention-days: 2
 
   runner-b:
-    name: CPU runner B - independent probes and receive
+    name: CPU runner B - receive, verify and reply
     needs: runner-a
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -100,21 +101,32 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: matrixflow-runner-a-handoff
-      - name: Verify cross-runner message and matrix block
+      - name: Verify A tile and create B response tile
         run: |
           python - <<'PY'
-          import hashlib, json
+          import hashlib, json, time
           envelope = json.load(open("runner-a-envelope.json"))
           payload = envelope["payload"]
-          raw = json.dumps(payload, sort_keys=True).encode()
-          actual = hashlib.sha256(raw).hexdigest()
-          assert actual == envelope["sha256"], "SHA-256 mismatch"
+          raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+          assert hashlib.sha256(raw).hexdigest() == envelope["sha256"], "A checksum mismatch"
           assert payload["source_runner"] == "cpu-runner-a"
-          assert payload["matrix_block"] == list(range(256))
-          print("CROSS_RUNNER_HANDOFF_OK")
-          print("source:", payload["source_runner"])
-          print("elements:", len(payload["matrix_block"]))
-          print("sha256:", actual)
+          assert payload["shape"] == [16, 16] and len(payload["fp4_nodes"]) == 256
+          assert all(0 <= n <= 15 for n in payload["fp4_nodes"])
+          response = {
+              "protocol": "MF-TILE-ROUNDTRIP-v1",
+              "source_runner": "cpu-runner-b",
+              "reply_to_sha256": envelope["sha256"],
+              "received_nodes": len(payload["fp4_nodes"]),
+              "created_unix": time.time(),
+              "shape": [16, 16],
+              "fp4_nodes": [n ^ 15 for n in reversed(payload["fp4_nodes"])],
+          }
+          response_raw = json.dumps(response, sort_keys=True, separators=(",", ":")).encode()
+          out = {"payload": response, "sha256": hashlib.sha256(response_raw).hexdigest()}
+          json.dump(out, open("runner-b-response.json", "w"), indent=2)
+          print("RUNNER_A_TILE_VERIFIED")
+          print("nodes:", len(payload["fp4_nodes"]))
+          print("reply_to_sha256:", envelope["sha256"])
           PY
       - name: Run package probes
         env:
@@ -122,9 +134,41 @@ jobs:
           REPORT_PATH: runner-b-report.json
         run: python experiments/two-cpu-messaging-lab/probe.py
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: matrixflow-runner-b-report
-          path: runner-b-report.json
-          if-no-files-found: warn
+          name: matrixflow-runner-b-response
+          path: |
+            runner-b-response.json
+            runner-b-report.json
           retention-days: 2
+
+  runner-a-return:
+    name: CPU runner A2 - verify B response
+    needs: runner-b
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download runner B response
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-runner-b-response
+      - name: Verify bidirectional MatrixFlow tile round trip
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          envelope = json.load(open("runner-b-response.json"))
+          payload = envelope["payload"]
+          raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+          assert hashlib.sha256(raw).hexdigest() == envelope["sha256"], "B checksum mismatch"
+          assert payload["protocol"] == "MF-TILE-ROUNDTRIP-v1"
+          assert payload["source_runner"] == "cpu-runner-b"
+          assert payload["received_nodes"] == 256
+          assert payload["shape"] == [16, 16]
+          assert len(payload["fp4_nodes"]) == 256
+          assert all(0 <= n <= 15 for n in payload["fp4_nodes"])
+          expected = [n ^ 15 for n in reversed([i % 16 for i in range(256)])]
+          assert payload["fp4_nodes"] == expected, "B transform mismatch"
+          print("BIDIRECTIONAL_ROUNDTRIP_OK")
+          print("response_nodes:", len(payload["fp4_nodes"]))
+          print("response_sha256:", envelope["sha256"])
+          PY
