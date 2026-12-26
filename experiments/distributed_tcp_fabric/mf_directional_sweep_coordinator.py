@@ -18,9 +18,9 @@ HOST = "0.0.0.0"
 PORT = 8768
 WORKER_ID = 2
 TASK_BASE = 630000
-TASKS_PER_PHASE = 48
+TASKS_PER_PHASE = 128
 NODE_COUNT = 32768
-WINDOW_SEQUENCE = (1, 4, 8, 16, 32, 32, 16, 8, 4, 1)
+WINDOW_SEQUENCE = (16, 32, 64, 128, 128, 64, 32, 16)
 MAX_WINDOW = max(WINDOW_SEQUENCE)
 PACKED_BYTES = (NODE_COUNT + 1) // 2
 SLAB_BYTES = 8 + PACKED_BYTES
@@ -198,7 +198,7 @@ def run_session(conn: socket.socket) -> None:
     total_elapsed = time.perf_counter() - started
 
     print("MF_DIRECTIONAL_SWEEP_SUMMARY_BEGIN", flush=True)
-    for window in (1, 4, 8, 16, 32):
+    for window in (16, 32, 64, 128):
         rates = grouped[window]
         mean_rate = sum(rates) / len(rates)
         print(
