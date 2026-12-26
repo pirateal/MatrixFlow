@@ -126,8 +126,8 @@ jobs:
               for item in os.environ["MFC_STATIC_RELAY_ADDRESSES"].split(",")
               if item.strip()
           ]
-          if len(addresses) != 6:
-              raise RuntimeError(f"Expected six configured relays, found {len(addresses)}")
+          if len(addresses) != 5:
+              raise RuntimeError(f"Expected five configured relays, found {len(addresses)}")
           for index, address in enumerate(addresses, 1):
               parsed = Multiaddr(address)
               peer_id = parsed["p2p"]
