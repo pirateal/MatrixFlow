@@ -19,10 +19,10 @@ The first implementation deliberately starts as a **distributed compute runtime*
           persistent outbound worker TCP sessions
              +------------+------------+
              |            |            |
-         +---v---+    +---v---+    +---v---+
-         | CPU 2 |    | CPU 3 |    | CPU 4 |
-         |compute|    |compute|    |compute|
-         +-------+    +-------+    +-------+
+         +----------------+  +----------------+  +----------------+
+         | Compute node 1 |  | Compute node 2 |  | Compute node 3 |
+         | 4 worker slots |  | 4 worker slots |  | 4 worker slots |
+         +----------------+  +----------------+  +----------------+
 ~~~
 
 Workers initiate TCP connections to the coordinator. This is suitable for the current temporary runner experiments because each worker can make an outbound connection through the existing reverse-TCP relay. It does not require Tailscale or a paid cluster manager.
@@ -43,7 +43,9 @@ The current message flow is:
 8. ACK: coordinator independently recomputes and verifies the result.
 9. DONE: coordinator tells a worker the task set has completed on its next task request.
 
-If a worker connection disappears while it holds a task, the coordinator returns that task to the head of the pending queue. A retry receives a higher attempt number. The coordinator only accepts a result from the current worker and current attempt, so an old result cannot complete a task that has already been reassigned.
+At the minimum-worker quorum, the coordinator creates an initial task wave containing every registered worker slot. Each compatible slot receives one task before any slot can take a second task. This avoids a fast local process draining a small queue before higher-latency remote workers have received work. After that first wave, the scheduler is opportunistic: workers that finish sooner can request more work. Thus the initial distribution is fair, while later task counts naturally reflect compute and communication time.
+
+If a worker connection disappears while it holds a task, the coordinator returns that task to the head of the pending queue. A retry receives a higher attempt number. The coordinator only accepts a result from the current worker and current attempt, so an old result cannot complete a task that has already been reassigned. The coordinator also records per-worker task counts and aggregates them by logical compute-node ID.
 
 A shared session token is required by the network CLI. The token prevents accidental or unauthorised worker registration by parties that do not possess it; it does **not** encrypt the TCP stream. The MatrixFlow frame digest detects payload corruption but is not cryptographic peer authentication. Do not expose this prototype to an untrusted network with sensitive data. Use TLS or a protected tunnel for production deployment.
 
@@ -71,26 +73,48 @@ cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_nat
 PYTHONPATH=experiments/distributed_tcp_fabric python3 -m unittest experiments/distributed_tcp_fabric/test_odc_runtime.py -v
 ~~~
 
-Start a coordinator with a session token:
+Start a coordinator with a session token and three expected worker slots:
 
 ~~~bash
 export ODC_AUTH_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py coordinator --host 0.0.0.0 --port 8771 --required-workers 3 --auth-token "$ODC_AUTH_TOKEN"
+PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py coordinator --host 0.0.0.0 --port 8771 --operation fp4_transform --tasks 48 --fp4-nodes 65536 --required-workers 3 --auth-token "$ODC_AUTH_TOKEN"
 ~~~
 
-On each compute node, use the coordinator's reachable host and port and the same token:
+A single worker process is useful for testing. To contribute several independent CPU slots from one host, use the worker-pool mode:
 
 ~~~bash
-PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py worker --host COORDINATOR_HOST --port 8771 --worker-id 2 --auth-token "$ODC_AUTH_TOKEN"
+PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py worker-pool --host COORDINATOR_HOST --port 8771 --worker-id-base 20 --node-id node-2 --count 4 --auth-token "$ODC_AUTH_TOKEN"
 ~~~
 
-The worker connection is outbound. The coordinator does not need an inbound connection to each worker.
+The worker connection is outbound. The coordinator does not need an inbound connection to each worker. Each worker process advertises one logical CPU slot and the host CPU count separately.
 
-## Four-runner validation
+## Three-node / 12-slot validation
 
-The workflow at .github/workflows/open-distributed-computer.yml starts one coordinator runner and three worker runners. The coordinator publishes a short-lived endpoint and session token as a workflow artifact. Workers download those connection details, connect through the temporary reverse-TCP relay and process one common task queue. The workflow now runs the native FP4 task operation: one coordinator runner and three worker runners process 48 FP4 tiles through the shared logical-memory object store. It checks that every task was verified and that workers disconnect cleanly.
+The current workflow at .github/workflows/open-distributed-computer.yml uses three runner jobs as logical compute nodes:
 
-This proves a four-runner **compute** cluster for the duration of the workflow. GitHub-hosted runners are ephemeral and this workflow does not make a permanent server or a persistent machine.
+| Logical node | Worker IDs | Slots |
+|---|---|---:|
+| Coordinator node | 1–4 | 4 |
+| Remote node 2 | 20–23 | 4 |
+| Remote node 3 | 30–33 | 4 |
+| **Total** | | **12** |
+
+The coordinator runner also starts four local worker processes. Two additional runner jobs each start four remote worker processes and connect outbound through the temporary reverse-TCP relay. The coordinator waits for all 12 sessions before starting the initial FP4 task wave.
+
+Successful run: [GitHub Actions run 51979249679](https://github.com/pirateal/MatrixFlow/actions/runs/51979249679).
+
+The coordinator completed 48 native packed-FP4 tasks and verified all 48 results. There were zero queued tasks, zero in-flight tasks, zero errors and zero reassignments. All 12 worker slots received an initial task. The subsequent opportunistic allocation was:
+
+| Logical node | Worker slots | Completed tasks |
+|---|---:|---:|
+| Coordinator node | 4 | 40 |
+| Remote node 2 | 4 | 4 |
+| Remote node 3 | 4 | 4 |
+| **Total** | **12** | **48** |
+
+The coordinator-owned logical memory used 1,572,864 bytes of its 134,217,728-byte capacity; it recorded 144 object reads, 96 writes, zero misses and 48 deduplicated writes. The local node naturally received more follow-on tasks because its task requests do not cross the relay. This is a working placement baseline, not evidence that the remote network has equal latency or that every node contributes the same throughput.
+
+This proves a three-runner-job, 12-worker-slot **compute cluster** for the duration of the workflow. GitHub-hosted runners and the free relay are ephemeral; this workflow does not create a permanent server or persistent machine.
 
 ## What is deliberately not implemented yet
 
