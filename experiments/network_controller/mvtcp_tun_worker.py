@@ -210,13 +210,13 @@ def main():
                 # The server can finish writing before the TUN pump has drained
                 # every flow's queued response. Do not tear down the relay after
                 # observing only the first flow's payload/FIN.
-                expected_bytes = 4 * 16384
+                expected_bytes = 8 * 16384
                 drain_deadline = time.monotonic() + 30
                 while time.monotonic() < drain_deadline:
-                    if endpoint.tcp_payload_bytes >= expected_bytes and endpoint.tcp_fin_packets >= 4:
+                    if endpoint.tcp_payload_bytes >= expected_bytes and endpoint.tcp_fin_packets >= 8:
                         break
                     time.sleep(0.05)
-                if endpoint.tcp_payload_bytes < expected_bytes or endpoint.tcp_fin_packets < 4:
+                if endpoint.tcp_payload_bytes < expected_bytes or endpoint.tcp_fin_packets < 8:
                     raise RuntimeError(
                         "TCP response drain incomplete: payload_bytes="
                         + str(endpoint.tcp_payload_bytes) + " fin_packets="
