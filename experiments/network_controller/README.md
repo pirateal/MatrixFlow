@@ -319,3 +319,10 @@ This reduces request/round-trip overhead per batch. It is not yet claimed as a t
 The TCP workflow now injects 1 ms base delay plus deterministic 0–2 ms jitter on inbound TCP data segments at both TUN endpoints. The 256 KiB-per-flow, eight-connection test passed ([#51899986441](https://github.com/pirateal/MatrixFlow/actions/runs/51899986441)): 2 MiB transferred each way, all eight hashes and reorder assertions passed, and all response FIN packets drained. Alice measured 0.015 MiB/s; Bob measured 0.019 MiB/s.
 
 The 1 MiB-per-flow attempt with the same impairment timed out ([#51899337994](https://github.com/pirateal/MatrixFlow/actions/runs/51899337994)); it is explicitly not accepted as a pass. The current delay injector sleeps inside the relay receive thread and therefore creates head-of-line blocking. This test demonstrates bounded-delay correctness for the smaller workload, not a realistic WAN jitter model.
+
+
+## Non-blocking packet-delay scheduler verified
+
+The delay test now uses a bounded due-time queue and a separate TUN delivery thread, so the relay receive loop can continue polling while delayed packets wait. Shutdown drains the queue after the receiver exits. The queue limit is 4,096 packets.
+
+[Run #51900544871](https://github.com/pirateal/MatrixFlow/actions/runs/51900544871) passed eight concurrent 256 KiB TCP streams with 1 ms base delay plus 0–2 ms deterministic jitter at both ends. All eight hashes and same-flow reorder assertions passed; all scheduled packets were delivered; response drain and cleanup passed. Measured rates were 0.051 MiB/s at Alice and 0.056 MiB/s at Bob. This is a prototype test result, not a production/WAN performance claim.
