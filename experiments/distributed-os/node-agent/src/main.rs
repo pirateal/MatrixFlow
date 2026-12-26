@@ -172,7 +172,7 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                     let info = NodeInfo { node_id: node_id.clone(), hostname: hostname.clone(), os: os.clone(), arch: arch.clone(), logical_cpus, total_memory_mb, available_memory_mb: 0, agent_version, last_seen_unix: now(), online: true };
                     state.lock().unwrap().nodes.insert(node_id.clone(), info);
                     println!("NODE_REGISTERED id={node_id} host={hostname} os={os} arch={arch} cpus={logical_cpus} ram_mb={total_memory_mb} peer={peer}");
-                    Message::Ack { accepted: true, message: format!("registered {node_id}"), task: None, shard: None }
+                    Message::Ack { accepted: true, message: format!("registered {node_id}"), task: None, shard: None, fetch: None, object_bytes: None }
                 }
             },
             Ok(Message::Heartbeat { node_id, available_memory_mb, unix_time: _ }) => {
@@ -191,29 +191,29 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                     }
                     println!("NODE_HEARTBEAT id={node_id} available_ram_mb={available_memory_mb}");
                     Message::Ack { accepted: true, message: "heartbeat accepted".into(), task, shard: shard_to_send, fetch: fetch_to_send, object_bytes: None }
-                } else { Message::Ack { accepted: false, message: "node must register before heartbeat".into(), task: None, shard: None } }
+                } else { Message::Ack { accepted: false, message: "node must register before heartbeat".into(), task: None, shard: None, fetch: None, object_bytes: None } }
             },
             Ok(Message::SubmitTask { task }) => {
                 let mut s = state.lock().unwrap();
                 if task.task_id.trim().is_empty() || task.task_id.len() > 128 {
-                    Message::Ack { accepted: false, message: "task_id must contain 1-128 characters".into(), task: None, shard: None }
+                    Message::Ack { accepted: false, message: "task_id must contain 1-128 characters".into(), task: None, shard: None, fetch: None, object_bytes: None }
                 } else if compute(&task).is_err() {
-                    Message::Ack { accepted: false, message: compute(&task).unwrap_err(), task: None, shard: None }
+                    Message::Ack { accepted: false, message: compute(&task).unwrap_err(), task: None, shard: None, fetch: None, object_bytes: None }
                 } else if s.completed.contains_key(&task.task_id) || s.leases.contains_key(&task.task_id) || s.queue.iter().any(|t| t.task_id == task.task_id) {
-                    Message::Ack { accepted: false, message: "duplicate task_id".into(), task: None, shard: None }
+                    Message::Ack { accepted: false, message: "duplicate task_id".into(), task: None, shard: None, fetch: None, object_bytes: None }
                 } else {
                     println!("TASK_QUEUED id={} op={} a={} b={}", task.task_id, task.operation, task.a, task.b);
                     s.queue.push_back(task);
-                    Message::Ack { accepted: true, message: "task queued".into(), task: None, shard: None }
+                    Message::Ack { accepted: true, message: "task queued".into(), task: None, shard: None, fetch: None, object_bytes: None }
                 }
             },
             Ok(Message::SubmitObject { object_id, bytes, shard_size }) => {
                 if object_id.trim().is_empty() || object_id.len() > 128 || shard_size == 0 || shard_size > 1024 * 1024 || bytes.len() > 16 * 1024 * 1024 {
-                    Message::Ack { accepted: false, message: "object_id, shard_size or object size outside allowed limits".into(), task: None, shard: None }
+                    Message::Ack { accepted: false, message: "object_id, shard_size or object size outside allowed limits".into(), task: None, shard: None, fetch: None, object_bytes: None }
                 } else {
                     match memory::shard_object(&object_id, &bytes, shard_size) {
-                        Ok(shards) => { let mut s = state.lock().unwrap(); if s.object_totals.contains_key(&object_id) { Message::Ack { accepted: false, message: "object_id already exists".into(), task: None, shard: None } } else { let count=shards.len(); s.object_totals.insert(object_id.clone(), count); for shard in shards { s.shard_queue.push_back(shard); } println!("OBJECT_QUEUED id={object_id} bytes={} shards={count}", bytes.len()); Message::Ack { accepted: true, message: format!("object queued with {count} shards"), task: None, shard: None } } },
-                        Err(e) => Message::Ack { accepted: false, message: e, task: None, shard: None }
+                        Ok(shards) => { let mut s = state.lock().unwrap(); if s.object_totals.contains_key(&object_id) { Message::Ack { accepted: false, message: "object_id already exists".into(), task: None, shard: None, fetch: None, object_bytes: None } } else { let count=shards.len(); s.object_totals.insert(object_id.clone(), count); for shard in shards { s.shard_queue.push_back(shard); } println!("OBJECT_QUEUED id={object_id} bytes={} shards={count}", bytes.len()); Message::Ack { accepted: true, message: format!("object queued with {count} shards"), task: None, shard: None, fetch: None, object_bytes: None } } },
+                        Err(e) => Message::Ack { accepted: false, message: e, task: None, shard: None, fetch: None, object_bytes: None }
                     }
                 }
             },
@@ -261,7 +261,7 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
             Ok(Message::ShardStored { node_id, shard }) => {
                 let mut s = state.lock().unwrap(); let key=(shard.object_id.clone(), shard.index);
                 let valid = s.shard_leases.get(&key).map(|owner| owner == &node_id).unwrap_or(false) && memory::checksum(&shard.bytes) == shard.checksum;
-                if valid { s.shard_leases.remove(&key); let entry=ShardPlacement { object_id: shard.object_id.clone(), shard_index: shard.index, node_id: node_id.clone(), bytes: shard.bytes.len(), checksum: shard.checksum }; s.placements.insert(key, entry); println!("SHARD_STORED object={} index={} node={} bytes={}", shard.object_id, shard.index, node_id, shard.bytes.len()); Message::Ack { accepted: true, message: "shard placement verified".into(), task: None, shard: None } } else { Message::Ack { accepted: false, message: "shard lease or checksum validation failed".into(), task: None, shard: None } }
+                if valid { s.shard_leases.remove(&key); let entry=ShardPlacement { object_id: shard.object_id.clone(), shard_index: shard.index, node_id: node_id.clone(), bytes: shard.bytes.len(), checksum: shard.checksum }; s.placements.insert(key, entry); println!("SHARD_STORED object={} index={} node={} bytes={}", shard.object_id, shard.index, node_id, shard.bytes.len()); Message::Ack { accepted: true, message: "shard placement verified".into(), task: None, shard: None, fetch: None, object_bytes: None } } else { Message::Ack { accepted: false, message: "shard lease or checksum validation failed".into(), task: None, shard: None, fetch: None, object_bytes: None } }
             },
             Ok(Message::TaskResult { node_id, task_id, result }) => {
                 let mut s = state.lock().unwrap();
@@ -271,24 +271,24 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                             Ok(expected) if expected == result => {
                                 s.completed.insert(task_id.clone(), result);
                                 println!("TASK_VERIFIED id={task_id} node={node_id} result={result}");
-                                Message::Ack { accepted: true, message: "result independently verified".into(), task: None, shard: None }
+                                Message::Ack { accepted: true, message: "result independently verified".into(), task: None, shard: None, fetch: None, object_bytes: None }
                             },
                             Ok(expected) => {
                                 println!("TASK_REJECTED id={task_id} expected={expected} got={result}");
-                                Message::Ack { accepted: false, message: "result verification failed".into(), task: None, shard: None }
+                                Message::Ack { accepted: false, message: "result verification failed".into(), task: None, shard: None, fetch: None, object_bytes: None }
                             },
-                            Err(e) => Message::Ack { accepted: false, message: e, task: None, shard: None },
+                            Err(e) => Message::Ack { accepted: false, message: e, task: None, shard: None, fetch: None, object_bytes: None },
                         }
                     },
                     Some(lease) => {
                         s.leases.insert(task_id, lease);
-                        Message::Ack { accepted: false, message: "task lease belongs to another node".into(), task: None, shard: None }
+                        Message::Ack { accepted: false, message: "task lease belongs to another node".into(), task: None, shard: None, fetch: None, object_bytes: None }
                     },
-                    None => Message::Ack { accepted: false, message: "unknown or expired task lease".into(), task: None, shard: None },
+                    None => Message::Ack { accepted: false, message: "unknown or expired task lease".into(), task: None, shard: None, fetch: None, object_bytes: None },
                 }
             },
-            Ok(_) => Message::Ack { accepted: false, message: "unsupported message for this endpoint".into(), task: None, shard: None },
-            Err(e) => Message::Ack { accepted: false, message: format!("invalid message: {e}"), task: None, shard: None },
+            Ok(_) => Message::Ack { accepted: false, message: "unsupported message for this endpoint".into(), task: None, shard: None, fetch: None, object_bytes: None },
+            Err(e) => Message::Ack { accepted: false, message: format!("invalid message: {e}"), task: None, shard: None, fetch: None, object_bytes: None },
         };
         if send(&mut stream, &response).is_err() { break; }
     }
