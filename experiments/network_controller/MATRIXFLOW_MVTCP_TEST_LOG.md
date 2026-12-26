@@ -338,3 +338,15 @@ Run [#51901812943](https://github.com/pirateal/MatrixFlow/actions/runs/519018129
 
 Measured rates for this sample were approximately 0.045 MiB/s at both endpoints. This is a regression/correctness run for the existing point-to-point transport, not a performance comparison against the earlier scheduled-delay test.
 
+## 19. Restricted single-destination outbound HTTPS through Bob — PASS
+
+The first live gateway attempt exposed a missing `pathlib.Path` import in the egress worker's readiness-file path. The gateway itself had been created successfully, reported the default-deny policy, and cleaned up, but Bob exited before publishing readiness. The import was fixed in commit [b24edb3](https://github.com/pirateal/MatrixFlow/commit/b24edb3bd72f3e43ab3b61ebfc37bc248d6eabc8).
+
+The corrected integration run [#51902865751](https://github.com/pirateal/MatrixFlow/actions/runs/51902865751) passed end to end:
+- Python compile and all 14 packet-policy unit tests passed.
+- Bob created the dedicated veth/NAT gateway for the single approved IPv4 destination `1.1.1.1:443` and logged `MVTCP_EGRESS_POLICY=DEFAULT_DENY`.
+- Alice connected through the MVTCP relay/TUN path and completed the HTTPS request to `https://one.one.one.one/cdn-cgi/trace`; the client logged `MVTCP_EGRESS_HTTP_PASS status=200` with a 220-byte response.
+- Alice logged 17 outbound packets and 11 return packets; Bob observed 17 forwarded and 18 returned packets. The endpoint packet profile logs showed traffic traversed the overlay in both directions.
+- Bob logged `MVTCP_EGRESS_GATEWAY_PASS` and `MVTCP_EGRESS_GATEWAY_CLEANUP=PASS`. The relay, Bob, Alice, and cleanup jobs all completed successfully.
+
+This validates one allowlisted HTTPS destination/port through the restricted test gateway on separate GitHub-hosted runners. It does not imply unrestricted Internet egress, arbitrary destinations, production VPN behavior, or a durable gateway service. Keep the default-deny policy and target allowlist as the active design.
