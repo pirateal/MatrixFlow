@@ -437,3 +437,23 @@ This narrows the immediate failure to transfer of the large first KV-prefill req
 A new controller [#51933123282](https://github.com/pirateal/MatrixFlow/actions/runs/51933123282) is queued behind the current five-relay run. It keeps the full 206-token prompt and the two-token generation-only check, but reduces `MF_PREFILL_CHUNK_TOKENS` from 16 to 4. This should reduce each activation request to roughly one quarter of the previous payload size (the exact serialized byte count will be logged). The goal is to distinguish a large-message transport failure from a more general streaming failure. No success is claimed until every prompt chunk and both output tokens pass.
 
 The currently active clean five-relay run is [#51932212903](https://github.com/pirateal/MatrixFlow/actions/runs/51932212903); it was dispatched before the four-token change and still uses 16-token prefill. Its workers should be allowed to finish their single test before the queued four-token controller starts.
+
+
+## Dedicated high-capacity Circuit Relay v2 implementation (2026-12-26)
+
+A standalone relay server has been added at [relay-server](./relay-server/README.md). It uses the same pinned go-libp2p v0.32.1 family as the Hivemind p2pd dependency used by the workers, but raises the Circuit Relay v2 per-direction, per-circuit byte allowance from the library default to a configurable 256 MiB. Defaults are 45 minutes per circuit, 16 concurrent circuits per peer, and a 32 KiB relay copy buffer.
+
+Operational safeguards:
+- The relay loads an Ed25519 private identity from `matrixflow-relay-key.bin`, creating it on first launch. The peer ID remains stable only while this file is retained on persistent storage.
+- An explicit peer allow-list is required through `-allow-peers` or `MATRIXFLOW_RELAY_ALLOW_PEERS`. The coordinator and each worker that can be a source or destination must be listed. `*` is an explicit allow-all opt-in and should only be used for a controlled test.
+- Public reachability is opt-in with `-force-public`. TCP 4001 and UDP/QUIC 4001 must be forwarded to the server, and the advertised public IPv4 address must be correct.
+- The Windows launcher prompts for the public IP and peer allow-list and starts the relay with public reachability explicitly enabled. Keep the identity key private and backed up.
+
+The first CI build caught an incorrect assignment of the two return values from `crypto.GenerateEd25519Key`; this was corrected to retain the private key. The unit tests now cover explicit ACL policy, source-and-destination access checks, relay identity persistence/file permissions, public TCP/QUIC address construction, and rejection of a private advertised IP. The latest relay CI run is [#51934559614](https://github.com/pirateal/MatrixFlow/actions/runs/51934559614): the package test and `go vet` job passed. Linux and Windows cross-builds were queued after the test job passed; their final result must be checked before claiming binaries are available. Earlier cross-build attempts failed because each fresh matrix job lacked the `go.sum` generated in the separate test job; the build jobs now run `go mod tidy` independently. Relay CI now cancels older runs on the same ref to avoid a queue of redundant builds.
+
+**Deployment boundary:** a successful CI build only proves that the relay program compiles and its unit tests pass. GitHub-hosted Actions runners are ephemeral and do not provide the persistent, inbound-reachable server required for this relay. The binary still needs to run on a persistent host with the identity file retained. The current Hermes v6 controller still uses the configured static external relays; it has not yet been switched to this new relay.
+
+**Next validation sequence after deployment:**
+1. Capture the relay's peer ID and TCP/QUIC multiaddresses, then verify that the four model workers and the coordinator can reserve/connect through it under the allow-list.
+2. Run sustained binary echo tests above the old threshold (256 KiB, 1 MiB, and 4 MiB) in both directions over the same circuit, checking full byte counts and SHA-256.
+3. Only after transport passes, put the relay address into both controller and worker `MFC_STATIC_RELAY_ADDRESSES` lists and retry the full-prompt Hermes path. Require all 32 blocks, a complete full-prompt prefill, multiple decode steps, generated text, and a recorded tokens/second measurement before calling distributed generation successful.
