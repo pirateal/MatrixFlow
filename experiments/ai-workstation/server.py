@@ -158,9 +158,31 @@ def _external_request(protocol, base_url, model, key, messages, tools_enabled=Fa
                  "options":{"num_ctx":2048,"num_predict":160,"temperature":0.2}}
         if tools_enabled:
             payload["tools"]=_external_tool_definitions()
-    request=urllib.request.Request(url,data=json.dumps(payload).encode("utf-8"),
-                                  headers=_provider_headers(protocol,key),method="POST")
-    return urllib.request.urlopen(request,timeout=240)
+    # OpenAI-compatible services differ on optional fields. Retry only when a 400/422
+    # explicitly identifies one of these fields as unsupported; never retry auth or
+    # model errors, and never print request headers or credentials.
+    while True:
+        request=urllib.request.Request(url,data=json.dumps(payload).encode("utf-8"),
+                                      headers=_provider_headers(protocol,key),method="POST")
+        try:
+            return urllib.request.urlopen(request,timeout=240)
+        except urllib.error.HTTPError as exc:
+            detail=exc.read(2000).decode("utf-8","replace")
+            lowered=detail.lower()
+            unsupported=("unsupported parameter" in lowered or "unknown parameter" in lowered
+                         or "unrecognized parameter" in lowered or "not supported" in lowered)
+            if protocol!="openai" or exc.code not in (400,422) or not unsupported:
+                raise
+            if "stream_options" in lowered and "stream_options" in payload:
+                payload.pop("stream_options",None)
+                continue
+            if "max_tokens" in lowered and "max_tokens" in payload:
+                payload["max_completion_tokens"]=payload.pop("max_tokens")
+                continue
+            if "temperature" in lowered and "temperature" in payload:
+                payload.pop("temperature",None)
+                continue
+            raise
 def _matrixflow_tool_result(name, arguments=None):
     """Execute one bounded, read-only diagnostic; never dispatch arbitrary commands."""
     if arguments is None:
