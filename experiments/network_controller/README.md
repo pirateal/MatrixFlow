@@ -307,3 +307,8 @@ This reduces request/round-trip overhead per batch. It is not yet claimed as a t
 ## Larger eight-flow TCP transfer verified
 
 [Run #51898321420](https://github.com/pirateal/MatrixFlow/actions/runs/51898321420) passed with eight simultaneous TCP connections carrying 256 KiB per connection in each direction: 2 MiB Alice-to-Bob and 2 MiB Bob-to-Alice. All eight SHA-256 checks matched, same-flow packet reordering passed at both endpoints, all response bytes drained, and gateway/cleanup succeeded. Measured rates were 0.050 MiB/s at Alice and 0.057 MiB/s at Bob. These are prototype hosted-runner measurements, not production performance guarantees.
+
+
+## 1 MiB-per-flow cross-runner TCP test verified
+
+[Run #51898601363](https://github.com/pirateal/MatrixFlow/actions/runs/51898601363) passed with eight concurrent connections, each carrying 1 MiB in both directions: 8 MiB Alice-to-Bob and 8 MiB Bob-to-Alice. All per-flow SHA-256 checks and same-flow reordering assertions passed; all eight FIN packets drained; gateway and cleanup passed. Measured rates were 0.062 MiB/s at Alice and 0.076 MiB/s at Bob. These are prototype hosted-runner measurements, not production guarantees.
