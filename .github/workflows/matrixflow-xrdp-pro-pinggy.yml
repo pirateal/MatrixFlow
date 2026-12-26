@@ -63,9 +63,17 @@ jobs:
           make -j2
           sudo make install
 
+          # The distro .pc file advertises xrdp 0.9.24. Prefer the fresh
+          # source install in /usr/lib/pkgconfig for xorgxrdp's version check.
+          export PKG_CONFIG_PATH="/usr/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          XRDP_PC_VERSION="$(pkg-config --modversion xrdp)"
+          echo "xrdp pkg-config version selected: $XRDP_PC_VERSION"
+          test "$XRDP_PC_VERSION" = "0.10.8"
+
           cd /tmp/matrixflow-xrdp-build
-          git clone --depth 1 --branch v0.10.5 https://github.com/neutrinolabs/xorgxrdp.git
+          git clone --branch v0.10.5 https://github.com/neutrinolabs/xorgxrdp.git
           cd xorgxrdp
+          git describe --tags --exact-match
           ./bootstrap
           ./configure --prefix=/usr --sysconfdir=/etc
           make -j2
