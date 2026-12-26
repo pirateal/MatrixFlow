@@ -36,18 +36,11 @@ jobs:
 
       - name: Configure password-authenticated desktop and Pinggy TCP relay
         shell: bash
-        env:
-          NOMACHINE_PASSWORD: ${{ secrets.NOMACHINE_PASSWORD }}
         run: |
           set -euo pipefail
 
           sudo useradd --create-home --shell /bin/bash alex
-          # Configure the temporary account password from a repository secret.
-          if [ -z "${NOMACHINE_PASSWORD:-}" ]; then
-            echo "::error::Missing repository secret NOMACHINE_PASSWORD."
-            exit 1
-          fi
-          printf 'alex:%s\n' "$NOMACHINE_PASSWORD" | sudo chpasswd
+          # No repository secret is required; authenticate with the installed NX public key.
 
           # Install the user's NoMachine NX public key for this temporary account.
           sudo install -d -o alex -g alex -m 700 /home/alex/.nx/config
@@ -61,9 +54,9 @@ jobs:
           NXCFG=/usr/NX/etc/server.cfg
           if sudo grep -q '^Section "Server"' "$NXCFG"; then
             sudo sed -i '/^[[:space:]]*AcceptedAuthenticationMethods[[:space:]]/d' "$NXCFG"
-            sudo sed -i '/^Section "Server"/a AcceptedAuthenticationMethods NX-password' "$NXCFG"
+            sudo sed -i '/^Section "Server"/a AcceptedAuthenticationMethods NX-private-key' "$NXCFG"
           else
-            printf '\nSection "Server"\nAcceptedAuthenticationMethods NX-password\nEndSection\n' | sudo tee -a "$NXCFG" >/dev/null
+            printf '\nSection "Server"\nAcceptedAuthenticationMethods NX-private-key\nEndSection\n' | sudo tee -a "$NXCFG" >/dev/null
           fi
 
           Xvfb :0 -screen 0 1440x900x24 -ac -nolisten tcp >/tmp/xvfb.log 2>&1 &
@@ -133,7 +126,7 @@ jobs:
             echo "Temporary free Pinggy TCP relay; endpoint expires when the tunnel or GitHub runner stops. Do not use for sensitive data."
           } >> "$GITHUB_STEP_SUMMARY"
 
-          printf 'host=%s\nport=%s\nip=%s\nusername=alex\n' "$HOST" "$PORT" "$RELAY_IP" > /tmp/nomachine-connection.txt
+          printf 'host=%s\nport=%s\nip=%s\nusername=alex\nauthentication=private-key\n' "$HOST" "$PORT" "$RELAY_IP" > /tmp/nomachine-connection.txt
           echo "NOMACHINE_HOST=$HOST" >> "$GITHUB_ENV"
           echo "NOMACHINE_PORT=$PORT" >> "$GITHUB_ENV"
           echo "NoMachine TCP endpoint: $HOST:$PORT"
