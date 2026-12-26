@@ -81,10 +81,12 @@ For reproducible benchmarking, standardise the prompt, output cap, warm-up run, 
 The test suite starts two local mock provider endpoints and runs the real workstation HTTP handler against them. It verifies:
 
 - Session-token enforcement and that the configured API key is not returned by the status endpoint.
-- OpenAI-compatible SSE tool-call parsing and tool-result follow-up messages.
+- OpenAI-compatible SSE tool-call parsing and tool-result follow-up messages, including fragmented tool-call deltas.
 - Ollama-compatible NDJSON tool-call parsing and tool-result follow-up messages.
+- OpenAI unsupported-parameter fallbacks, opt-in tool access and external redirect blocking.
 - The provider receives only the two advertised MatrixFlow tools.
 - Arbitrary tool names and non-empty tool arguments are rejected.
+- Switching providers clears the conversation context so previous prompts are not silently sent to a different provider.
 
 Run the tests from the repository root:
 
