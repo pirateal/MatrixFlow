@@ -1,1 +1,1 @@
-Launch the XFCE xrdp variant using dbus-run-session and assert the XFCE session, window manager and panel are running before publishing.
+Retry XFCE with XDG runtime/config/cache/data directories assigned to alex and a dedicated private D-Bus session.
