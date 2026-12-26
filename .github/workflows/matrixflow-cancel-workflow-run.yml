@@ -12,16 +12,16 @@ permissions:
 
 jobs:
   cancel:
-    name: Cancel superseded v6 controller using direct Actions POST
+    name: Cancel stale v6 worker launched before relay fix
     runs-on: ubuntu-latest
     timeout-minutes: 2
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      TARGET_RUN_ID: "51922789916"
+      TARGET_RUN_ID: "51922920387"
     steps:
-      - name: Cancel superseded controller without a status lookup
+      - name: Cancel stale worker without a status lookup
         run: |
           set -euo pipefail
           echo "TARGET_RUN_ID=$TARGET_RUN_ID"
           gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN_ID/cancel" >/dev/null
-          echo "SUPERSEDED_CONTROLLER_CANCEL_REQUESTED=PASS"
+          echo "STALE_WORKER_CANCEL_REQUESTED=PASS"
