@@ -193,31 +193,61 @@ def main() -> int:
     print(f"DIRECT_RPC_SECONDS={rpc_elapsed:.6f}", flush=True)
     print("DISTRIBUTED_PETALS_FORWARD=PASS", flush=True)
 
-    # Now exercise the complete causal-LM path. Keep the prompt to one token:
-    # workers are intentionally capped at max_batch_size=1. With KV caching,
-    # subsequent decode steps should send one position per forward call.
+    # Diagnose the causal-LM cache path explicitly instead of hiding all
+    # prefill/decode calls inside GenerationMixin. Each decode RPC sends one
+    # token, matching the worker's max_batch_size=1 limit.
     prompt = "The"
     input_ids = tokenizer(prompt, return_tensors="pt").input_ids[:, :1]
+    generated_ids = input_ids.clone()
     print(
-        f"TOKEN_GENERATION=START prompt={prompt!r} "
-        f"input_shape={tuple(input_ids.shape)} max_new_tokens=8 use_cache=True",
+        f"KV_PREFILL=START prompt={prompt!r} input_shape={tuple(input_ids.shape)}",
         flush=True,
     )
     generation_start = time.perf_counter()
     with torch.inference_mode():
-        generated = model.generate(
-            input_ids,
-            max_new_tokens=8,
-            do_sample=False,
-            use_cache=True,
+        outputs = model(input_ids=input_ids, use_cache=True, return_dict=True)
+    if outputs.logits.ndim != 3 or outputs.logits.shape[:2] != input_ids.shape:
+        raise RuntimeError(f"Unexpected prefill logits shape: {tuple(outputs.logits.shape)}")
+    past_key_values = outputs.past_key_values
+    if past_key_values is None:
+        raise RuntimeError("Causal-LM prefill returned no past_key_values")
+    print(
+        f"KV_PREFILL=PASS logits_shape={tuple(outputs.logits.shape)} "
+        f"cache_layers={len(past_key_values)}",
+        flush=True,
+    )
+
+    eos_token_id = tokenizer.eos_token_id
+    for step in range(8):
+        next_token = outputs.logits[:, -1, :].argmax(dim=-1, keepdim=True)
+        generated_ids = torch.cat((generated_ids, next_token), dim=1)
+        token_id = int(next_token.item())
+        print(f"KV_DECODE_STEP={step + 1} token_id={token_id} RPC=START", flush=True)
+        if eos_token_id is not None and token_id == eos_token_id:
+            print("KV_DECODE_STOP=EOS", flush=True)
+            break
+        with torch.inference_mode():
+            outputs = model(
+                input_ids=next_token,
+                past_key_values=past_key_values,
+                use_cache=True,
+                return_dict=True,
+            )
+        if outputs.past_key_values is None:
+            raise RuntimeError(f"Decode step {step + 1} returned no past_key_values")
+        past_key_values = outputs.past_key_values
+        print(
+            f"KV_DECODE_STEP={step + 1} RPC=PASS "
+            f"logits_shape={tuple(outputs.logits.shape)} "
+            f"cache_layers={len(past_key_values)}",
+            flush=True,
         )
+
     generation_elapsed = time.perf_counter() - generation_start
-    if generated.ndim != 2 or generated.shape[0] != 1:
-        raise RuntimeError(f"Unexpected generated token shape: {tuple(generated.shape)}")
-    new_tokens = generated[0, input_ids.shape[1]:]
+    new_tokens = generated_ids[0, input_ids.shape[1]:]
     if new_tokens.numel() == 0:
-        raise RuntimeError("Generation returned no new tokens")
-    generated_text = tokenizer.decode(generated[0], skip_special_tokens=True)
+        raise RuntimeError("Greedy decode returned no new tokens")
+    generated_text = tokenizer.decode(generated_ids[0], skip_special_tokens=True)
     print(f"TOKEN_GENERATION=PASS new_tokens={new_tokens.numel()}", flush=True)
     print(f"GENERATED_TEXT={generated_text!r}", flush=True)
     print(f"GENERATION_SECONDS={generation_elapsed:.6f}", flush=True)
