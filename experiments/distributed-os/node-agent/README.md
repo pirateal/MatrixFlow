@@ -1,41 +1,38 @@
 # MatrixFlow Distributed Operating Environment — Node Agent v0.1
 
-The coordinator accepts outbound TCP connections from persistent node agents. Agents register machine capabilities and send heartbeats every three seconds. The coordinator maintains live membership and exposes a read-only HTTP JSON status endpoint.
+The Rust coordinator accepts outbound TCP connections from persistent node agents. Agents register machine capabilities, send heartbeats every three seconds, and pull typed work. The coordinator maintains live membership, task leases and a read-only HTTP JSON status endpoint.
 
-## Build
+## Build and run
 
 ```sh
 cargo build --release
-```
-
-## Run locally
-
-Terminal 1:
-```sh
 ./target/release/mf-node coordinator 0.0.0.0:47831 0.0.0.0:47832
 ```
 
-Terminal 2 (repeat with a different node ID):
+On each worker host:
 ```sh
-./target/release/mf-node agent 127.0.0.1:47831 cpu-a
+./target/release/mf-node agent COORDINATOR_HOST:47831 node-a
 ```
 
-Inspect membership:
+Submit a safe built-in task:
+```sh
+./target/release/mf-node submit COORDINATOR_HOST:47831 task-001 fp4_add 7 12
+./target/release/mf-node submit COORDINATOR_HOST:47831 task-002 fp4_xor 13 6
+```
+
+Allowed operations are `fp4_add` (addition modulo 16) and `fp4_xor` (bitwise XOR); operands must be 0..15. Workers receive work on heartbeat, compute it locally, and return the result. The coordinator independently recomputes and verifies every result. Leases expire after 15 seconds and are retried up to three total attempts.
+
+Inspect cluster and scheduler:
 ```sh
 curl http://127.0.0.1:47832/status
 ```
 
-The JSON response contains online/total counts and each node's CPU, RAM, OS, architecture, agent version and last heartbeat timestamp. Nodes are marked offline after 10 seconds without a heartbeat. A reconnecting node re-registers and becomes online again.
+The JSON response includes online/total nodes and queued, leased and completed task counts. Nodes are marked offline after 10 seconds without a heartbeat.
 
-## Protocol and safety
+## Safety and limitations
 
-Newline-delimited JSON over TCP:
-- `register`: node identity and machine capabilities.
-- `heartbeat`: available RAM and timestamp.
-- `ack`: coordinator acknowledgement.
-
-The agent initiates the connection, so workers need no inbound port. No arbitrary command execution is implemented.
-
-**Development prototype only:** control-plane TCP is currently unencrypted and unauthenticated; the HTTP status endpoint is read-only but also unauthenticated. Use only on localhost or a trusted isolated LAN. Do not expose either port to the public internet. TLS, node credentials, task leases and persistent storage are later stages.
-
-RAM reporting currently reads Linux `/proc/meminfo`; unsupported platforms report zero.
+- No arbitrary shell or command execution exists; only the built-in typed operations are accepted.
+- Current task queue, leases and results are in-memory and are lost when the coordinator restarts.
+- A task is assigned to one worker; independent verification detects incorrect results but is not redundant multi-worker execution.
+- **Development prototype only:** control-plane TCP and the read-only status endpoint are unauthenticated and unencrypted. Use only on localhost or a trusted isolated LAN. Do not expose either port to the public internet. TLS, node credentials, durable queue storage and richer task types are future work.
+- RAM reporting currently reads Linux `/proc/meminfo`; unsupported platforms report zero.
