@@ -155,3 +155,5 @@ if __name__ == "__main__":
 # Paired-run baseline session uses fixed 64 outstanding task credits.
 
 # Repeat 2: collect another independent relay sample for the plain TCP baseline.
+
+# Baseline workflow now runs under its dedicated workflow entry.
