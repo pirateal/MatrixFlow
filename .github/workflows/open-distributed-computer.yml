@@ -63,7 +63,7 @@ jobs:
         run: |
           PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py worker-pool \
             --host 127.0.0.1 --port 8771 --worker-id-base 1 --count 4 \
-            --heartbeat-interval 1 --auth-token "$ODC_AUTH_TOKEN" > /tmp/odc-local-workers.log 2>&1 &
+            --heartbeat-interval 1 --cache-capacity-mb 64 --auth-token "$ODC_AUTH_TOKEN" > /tmp/odc-local-workers.log 2>&1 &
           echo $! > /tmp/odc-local-workers.pid
 
       - name: Expose coordinator through temporary TCP relay
@@ -184,4 +184,4 @@ jobs:
           echo "ODC_COMPUTE_NODE_CONNECTING" "$ODC_NODE_ID" "$ODC_HOST" "$ODC_PORT" "CPU_SLOTS=4"
           PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py worker-pool \
             --host "$ODC_HOST" --port "$ODC_PORT" --worker-id-base "$ODC_WORKER_ID_BASE" \
-            --count 4 --heartbeat-interval 1 --auth-token "$ODC_TOKEN"
+            --count 4 --heartbeat-interval 1 --cache-capacity-mb 64 --auth-token "$ODC_TOKEN"
