@@ -158,6 +158,8 @@ class BridgeIntegrationTests(unittest.TestCase):
             app._matrixflow_tool_result("run_shell", {})
         with self.assertRaises(ValueError):
             app._matrixflow_tool_result("run_matrixflow_matrix_probe", {"command":"id"})
+        with self.assertRaises(ValueError):
+            app._matrixflow_tool_result("run_matrixflow_matrix_probe", [])
 
     def test_openai_sse_full_round_trip(self):
         OBSERVED["openai"].clear()
