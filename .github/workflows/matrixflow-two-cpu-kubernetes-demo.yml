@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/matrixflow-two-cpu-kubernetes-demo.yml"
       - "experiments/network_controller/k8s-cube/**"
+      - "experiments/network_controller/mvtcp_tun_worker.py"
 
 permissions:
   contents: read
