@@ -35,6 +35,9 @@ hash -r
 test -x /usr/local/bin/opencode
 /usr/local/bin/opencode --version
 usermod -aG matrixflow "$desktop_user"
+mkdir -p /home/alex/.venvs
+chown -R alex:alex /home/alex/.venvs
+if [ ! -x /home/alex/.venvs/matrixflow/bin/python ]; then sudo -u alex -H python3 -m venv /home/alex/.venvs/matrixflow; fi
 mkdir -p /home/alex/workspace
 chown -R alex:matrixflow /home/alex/workspace
 chmod 2775 /home/alex/workspace
