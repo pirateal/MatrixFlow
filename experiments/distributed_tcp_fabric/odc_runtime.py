@@ -163,6 +163,7 @@ class ODCServer:
         self.tasks = {int(item["task_id"]): TaskState(dict(item)) for item in task_list}
         self.pending = deque(ids)
         self.workers: dict[int, WorkerState] = {}
+        self.minimum_workers_ready = False
         self.lock = threading.RLock()
         self.done = threading.Event()
         self.stopping = threading.Event()
@@ -223,6 +224,8 @@ class ODCServer:
                 if worker_id in self.workers:
                     raise ValueError("worker ID is already connected")
                 self.workers[worker_id] = WorkerState(worker_id, conn, metadata)
+                if len(self.workers) >= self.required_workers:
+                    self.minimum_workers_ready = True
                 print(
                     "ODC_WORKER_JOIN",
                     worker_id,
@@ -409,7 +412,7 @@ class ODCServer:
             worker.last_seen = time.monotonic()
             if worker.busy_task is not None:
                 raise ValueError("worker requested another task while holding a lease")
-            if len(self.workers) < self.required_workers:
+            if not self.minimum_workers_ready:
                 return HEARTBEAT, {"state": "wait", "reason": "waiting-for-workers"}
             if self.pending:
                 task_id = self.pending.popleft()
