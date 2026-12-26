@@ -66,15 +66,12 @@ jobs:
           echo "WORKER_STARTED_UTC=$(date -u +%FT%TZ)"
           body="MF4CPU_READY_$GITHUB_RUN_ID worker=$WORKER_ID host=$host cpu=$cpu boot=$boot_id"
           payload=$(jq -n --arg body "$body" '{body:$body}')
-          curl --fail --silent --show-error -X POST "$api" \\
-            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \\
-            -H "X-GitHub-Api-Version: 2022-11-28" -H "Content-Type: application/json" -d "$payload" >/dev/null
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$body" >/dev/null
           echo "READY_PUBLISHED=PASS"
           start=$(date +%s)
           ready=0
           for attempt in $(seq 1 60); do
-            comments=$(curl --fail --silent --show-error "$api?per_page=100" \\
-              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
             ready=$(printf '%s' "$comments" | jq --arg prefix "MF4CPU_READY_$GITHUB_RUN_ID" '[.[] | select(.body | startswith($prefix))] | length')
             echo "RENDEZVOUS_READY=$ready/4 attempt=$attempt"
             if [ "$ready" -eq 4 ]; then break; fi
@@ -87,12 +84,9 @@ jobs:
           # Each worker publishes a completion marker; every worker verifies all four.
           body="MF4CPU_DONE_$GITHUB_RUN_ID worker=$WORKER_ID host=$host"
           payload=$(jq -n --arg body "$body" '{body:$body}')
-          curl --fail --silent --show-error -X POST "$api" \\
-            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \\
-            -H "X-GitHub-Api-Version: 2022-11-28" -H "Content-Type: application/json" -d "$payload" >/dev/null
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="$body" >/dev/null
           for attempt in $(seq 1 30); do
-            comments=$(curl --fail --silent --show-error "$api?per_page=100" \\
-              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
             done_count=$(printf '%s' "$comments" | jq --arg prefix "MF4CPU_DONE_$GITHUB_RUN_ID" '[.[] | select(.body | startswith($prefix))] | length')
             echo "COMPLETION_ACKS=$done_count/4"
             if [ "$done_count" -eq 4 ]; then
