@@ -186,7 +186,8 @@ jobs:
           sudo env MFC_TOKEN="$token" python -u mvtcp_tun_worker.py \
             --url "$URL" --user-id bob --peer-id alice \
             --local-ip 10.240.0.2 --peer-ip 10.240.0.1 \
-            --role echo --transport tcp --ready-file /tmp/mvtcp-bob-ready \
+            --role echo --transport tcp --drop-first-tcp-data \
+            --ready-file /tmp/mvtcp-bob-ready \
             2>&1 | tee /tmp/mvtcp-bob.log &
           PID=$!
           for attempt in $(seq 1 90); do
@@ -207,6 +208,7 @@ jobs:
           set -e
           cat /tmp/mvtcp-bob.log
           test "$STATUS" -eq 0
+          grep -q "MVTCP_TCP_LOSS_RECOVERY_PASS" /tmp/mvtcp-bob.log
           grep -q "MVTCP_CROSS_RUNNER_TCP=PASS" /tmp/mvtcp-bob.log
 
   alice:
