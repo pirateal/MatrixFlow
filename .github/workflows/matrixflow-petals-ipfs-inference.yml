@@ -29,7 +29,7 @@ jobs:
   petals-cpu-workers:
     name: Petals BLOOM-560M CPU worker (${{ matrix.worker.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 23
+    timeout-minutes: 13
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -73,10 +73,10 @@ jobs:
           free -h
           df -h .
       - name: Serve three BLOOM-560M blocks through IPFS-bootstrapped Petals
-        timeout-minutes: 19
+        timeout-minutes: 11
         run: |
           set +e
-          timeout --foreground --signal=TERM --kill-after=12s 1080s \
+          timeout --foreground --signal=TERM --kill-after=12s 600s \
             python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
               --initial_peers "$BOOTSTRAP_PEER" \
               --dht_prefix "$MF_DHT_PREFIX" \
