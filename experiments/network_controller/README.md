@@ -291,3 +291,14 @@ Measured application throughput was approximately 0.004 MiB/s per direction over
 ### Verified same-flow TCP packet reordering
 
 [Run #51896134017](https://github.com/pirateal/MatrixFlow/actions/runs/51896134017) deliberately delivered the second TCP data segment before the first at both TUN receive endpoints. The corrected test binds both packets to the same IPv4/TCP 4-tuple and requires the `same_flow=true` marker. Both endpoints passed, all eight 16 KiB streams completed, and every SHA-256 digest matched. An earlier run (#51895487480) was excluded because its first implementation could compare packets from different TCP connections; the corrected test avoids that false positive.
+
+
+## Latest MFC1 receive-path optimisation
+
+The MVTCP receiver now sends the previous message acknowledgement as part of its next long-poll request. The controller applies the ACK before waiting for another message, eliminating a separate HTTPS request per received batch. The worker still explicitly acknowledges its final pending message on shutdown.
+
+Verification:
+- [MFC1 self-test #51897992238](https://github.com/pirateal/MatrixFlow/actions/runs/51897992238): 30 tests passed, including combined ACK/next-poll, real agent exchange and two-user binary delivery.
+- [Cross-runner TCP #51897992186](https://github.com/pirateal/MatrixFlow/actions/runs/51897992186): eight concurrent 64 KiB streams passed in both directions; SHA-256 checks and same-flow reordering passed at Alice and Bob; gateway and cleanup passed.
+
+This reduces request/round-trip overhead per batch. It is not yet claimed as a throughput gain: this run measured 0.035 MiB/s at Alice and 0.031 MiB/s at Bob, and repeatable benchmarking is still needed.
