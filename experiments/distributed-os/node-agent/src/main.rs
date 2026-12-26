@@ -205,7 +205,7 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                     let info = NodeInfo { node_id: node_id.clone(), hostname: hostname.clone(), os: os.clone(), arch: arch.clone(), logical_cpus, total_memory_mb, available_memory_mb: 0, agent_version, last_seen_unix: now(), online: true };
                     state.lock().unwrap().nodes.insert(node_id.clone(), info);
                     println!("NODE_REGISTERED id={node_id} host={hostname} os={os} arch={arch} cpus={logical_cpus} ram_mb={total_memory_mb} peer={peer}");
-                    Message::Ack { accepted: true, message: format!("registered {node_id}"), task: None, shard: None, fetch: None, object_bytes: None }
+                    Message::Ack { accepted: true, message: format!("registered {node_id}"), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None }
                 }
             },
             Ok(Message::Heartbeat { node_id, available_memory_mb, unix_time: _ }) => {
@@ -226,29 +226,29 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                     }
                     println!("NODE_HEARTBEAT id={node_id} available_ram_mb={available_memory_mb}");
                     Message::Ack { accepted: true, message: "heartbeat accepted".into(), task, shard: shard_to_send, fetch: fetch_to_send, object_bytes: None, replica_shard: replica_to_send }
-                } else { Message::Ack { accepted: false, message: "node must register before heartbeat".into(), task: None, shard: None, fetch: None, object_bytes: None } }
+                } else { Message::Ack { accepted: false, message: "node must register before heartbeat".into(), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None } }
             },
             Ok(Message::SubmitTask { task }) => {
                 let mut s = state.lock().unwrap();
                 if task.task_id.trim().is_empty() || task.task_id.len() > 128 {
-                    Message::Ack { accepted: false, message: "task_id must contain 1-128 characters".into(), task: None, shard: None, fetch: None, object_bytes: None }
+                    Message::Ack { accepted: false, message: "task_id must contain 1-128 characters".into(), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None }
                 } else if compute(&task).is_err() {
-                    Message::Ack { accepted: false, message: compute(&task).unwrap_err(), task: None, shard: None, fetch: None, object_bytes: None }
+                    Message::Ack { accepted: false, message: compute(&task).unwrap_err(), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None }
                 } else if s.completed.contains_key(&task.task_id) || s.leases.contains_key(&task.task_id) || s.queue.iter().any(|t| t.task_id == task.task_id) {
-                    Message::Ack { accepted: false, message: "duplicate task_id".into(), task: None, shard: None, fetch: None, object_bytes: None }
+                    Message::Ack { accepted: false, message: "duplicate task_id".into(), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None }
                 } else {
                     println!("TASK_QUEUED id={} op={} a={} b={}", task.task_id, task.operation, task.a, task.b);
                     s.queue.push_back(task);
-                    Message::Ack { accepted: true, message: "task queued".into(), task: None, shard: None, fetch: None, object_bytes: None }
+                    Message::Ack { accepted: true, message: "task queued".into(), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None }
                 }
             },
             Ok(Message::SubmitObject { object_id, bytes, shard_size }) => {
                 if object_id.trim().is_empty() || object_id.len() > 128 || shard_size == 0 || shard_size > 1024 * 1024 || bytes.len() > 16 * 1024 * 1024 {
-                    Message::Ack { accepted: false, message: "object_id, shard_size or object size outside allowed limits".into(), task: None, shard: None, fetch: None, object_bytes: None }
+                    Message::Ack { accepted: false, message: "object_id, shard_size or object size outside allowed limits".into(), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None }
                 } else {
                     match memory::shard_object(&object_id, &bytes, shard_size) {
-                        Ok(shards) => { let mut s = state.lock().unwrap(); if s.object_totals.contains_key(&object_id) { Message::Ack { accepted: false, message: "object_id already exists".into(), task: None, shard: None, fetch: None, object_bytes: None } } else { let count=shards.len(); s.object_totals.insert(object_id.clone(), count); for shard in shards { s.shard_archive.insert((shard.object_id.clone(),shard.index),shard.clone()); s.shard_queue.push_back(shard); } println!("OBJECT_QUEUED id={object_id} bytes={} shards={count}", bytes.len()); Message::Ack { accepted: true, message: format!("object queued with {count} shards"), task: None, shard: None, fetch: None, object_bytes: None } } },
-                        Err(e) => Message::Ack { accepted: false, message: e, task: None, shard: None, fetch: None, object_bytes: None }
+                        Ok(shards) => { let mut s = state.lock().unwrap(); if s.object_totals.contains_key(&object_id) { Message::Ack { accepted: false, message: "object_id already exists".into(), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None } } else { let count=shards.len(); s.object_totals.insert(object_id.clone(), count); for shard in shards { s.shard_archive.insert((shard.object_id.clone(),shard.index),shard.clone()); s.shard_queue.push_back(shard); } println!("OBJECT_QUEUED id={object_id} bytes={} shards={count}", bytes.len()); Message::Ack { accepted: true, message: format!("object queued with {count} shards"), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None } } },
+                        Err(e) => Message::Ack { accepted: false, message: e, task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None }
                     }
                 }
             },
@@ -293,10 +293,33 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                     Message::Ack { accepted:true, message:"fetched shard verified".into(), task:None, shard:None, fetch:None, object_bytes:None }
                 } else { Message::Ack { accepted:false, message:"fetched shard ownership or checksum validation failed".into(), task:None, shard:None, fetch:None, object_bytes:None } }
             },
-            Ok(Message::ShardStored { node_id, shard }) => {
-                let mut s = state.lock().unwrap(); let key=(shard.object_id.clone(), shard.index);
-                let valid = s.shard_leases.get(&key).map(|owner| owner == &node_id).unwrap_or(false) && memory::checksum(&shard.bytes) == shard.checksum;
-                if valid { s.shard_leases.remove(&key); let entry=ShardPlacement { object_id: shard.object_id.clone(), shard_index: shard.index, node_id: node_id.clone(), bytes: shard.bytes.len(), checksum: shard.checksum }; s.placements.insert(key, entry); println!("SHARD_STORED object={} index={} node={} bytes={}", shard.object_id, shard.index, node_id, shard.bytes.len()); Message::Ack { accepted: true, message: "shard placement verified".into(), task: None, shard: None, fetch: None, object_bytes: None } } else { Message::Ack { accepted: false, message: "shard lease or checksum validation failed".into(), task: None, shard: None, fetch: None, object_bytes: None } }
+            Ok(Message::ShardStored { node_id, shard, replica }) => {
+                let mut s = state.lock().unwrap();
+                let key=(shard.object_id.clone(),shard.index);
+                let checksum_ok=memory::checksum(&shard.bytes)==shard.checksum;
+                if replica {
+                    let valid=s.replica_leases.get(&key).map(|owner|owner==&node_id).unwrap_or(false) && checksum_ok
+                        && s.placements.get(&key).map(|p|p.node_id!=node_id).unwrap_or(false);
+                    if valid {
+                        s.replica_leases.remove(&key);
+                        s.replicas.insert(key,node_id.clone());
+                        println!("SHARD_REPLICATED object={} index={} node={}",shard.object_id,shard.index,node_id);
+                        Message::Ack { accepted:true, message:"replica placement verified".into(), task:None, shard:None, fetch:None, object_bytes:None, replica_shard:None }
+                    } else { Message::Ack { accepted:false, message:"replica lease or checksum validation failed".into(), task:None, shard:None, fetch:None, object_bytes:None, replica_shard:None } }
+                } else {
+                    let valid=s.shard_leases.get(&key).map(|owner|owner==&node_id).unwrap_or(false) && checksum_ok;
+                    if valid {
+                        s.shard_leases.remove(&key);
+                        let entry=ShardPlacement { object_id:shard.object_id.clone(), shard_index:shard.index, node_id:node_id.clone(), bytes:shard.bytes.len(), checksum:shard.checksum };
+                        s.placements.insert(key.clone(),entry);
+                        let online=s.nodes.values().filter(|n|n.online).count();
+                        if online>1 && !s.replicas.contains_key(&key) && !s.replica_leases.contains_key(&key) {
+                            s.replica_queue.push_back((shard.clone(),node_id.clone()));
+                        }
+                        println!("SHARD_STORED object={} index={} node={} bytes={}",shard.object_id,shard.index,node_id,shard.bytes.len());
+                        Message::Ack { accepted:true, message:"shard placement verified".into(), task:None, shard:None, fetch:None, object_bytes:None, replica_shard:None }
+                    } else { Message::Ack { accepted:false, message:"shard lease or checksum validation failed".into(), task:None, shard:None, fetch:None, object_bytes:None, replica_shard:None } }
+                }
             },
             Ok(Message::TaskResult { node_id, task_id, result }) => {
                 let mut s = state.lock().unwrap();
@@ -306,24 +329,24 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                             Ok(expected) if expected == result => {
                                 s.completed.insert(task_id.clone(), result);
                                 println!("TASK_VERIFIED id={task_id} node={node_id} result={result}");
-                                Message::Ack { accepted: true, message: "result independently verified".into(), task: None, shard: None, fetch: None, object_bytes: None }
+                                Message::Ack { accepted: true, message: "result independently verified".into(), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None }
                             },
                             Ok(expected) => {
                                 println!("TASK_REJECTED id={task_id} expected={expected} got={result}");
-                                Message::Ack { accepted: false, message: "result verification failed".into(), task: None, shard: None, fetch: None, object_bytes: None }
+                                Message::Ack { accepted: false, message: "result verification failed".into(), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None }
                             },
-                            Err(e) => Message::Ack { accepted: false, message: e, task: None, shard: None, fetch: None, object_bytes: None },
+                            Err(e) => Message::Ack { accepted: false, message: e, task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None },
                         }
                     },
                     Some(lease) => {
                         s.leases.insert(task_id, lease);
-                        Message::Ack { accepted: false, message: "task lease belongs to another node".into(), task: None, shard: None, fetch: None, object_bytes: None }
+                        Message::Ack { accepted: false, message: "task lease belongs to another node".into(), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None }
                     },
-                    None => Message::Ack { accepted: false, message: "unknown or expired task lease".into(), task: None, shard: None, fetch: None, object_bytes: None },
+                    None => Message::Ack { accepted: false, message: "unknown or expired task lease".into(), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None },
                 }
             },
-            Ok(_) => Message::Ack { accepted: false, message: "unsupported message for this endpoint".into(), task: None, shard: None, fetch: None, object_bytes: None },
-            Err(e) => Message::Ack { accepted: false, message: format!("invalid message: {e}"), task: None, shard: None, fetch: None, object_bytes: None },
+            Ok(_) => Message::Ack { accepted: false, message: "unsupported message for this endpoint".into(), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None },
+            Err(e) => Message::Ack { accepted: false, message: format!("invalid message: {e}"), task: None, shard: None, fetch: None, object_bytes: None, replica_shard: None },
         };
         if send(&mut stream, &response).is_err() { break; }
     }
@@ -359,10 +382,22 @@ fn agent(addr: &str, node_id: &str) -> Result<(), String> {
                                 match shard_cache.insert(shard) {
                                     Ok(()) => {
                                         println!("SHARD_CACHED object={} index={} bytes={}", report_shard.object_id, report_shard.index, report_shard.bytes.len());
-                                        let report = Message::ShardStored { node_id: node_id.into(), shard: report_shard };
+                                        let report = Message::ShardStored { node_id: node_id.into(), shard: report_shard, replica: false };
                                         if let Err(e) = send(&mut stream, &report).and_then(|_| read_ack(&mut reader).map(|_| ())) { eprintln!("shard store report failed: {e}"); break; }
                                     },
                                     Err(e) => eprintln!("SHARD_STORE_REJECTED {e}"),
+                                }
+                            }
+                            if let Some(shard) = payload.replica_shard {
+                                let report_shard=shard.clone();
+                                match shard_cache.insert(shard) {
+                                    Ok(()) => {
+                                        let report=Message::ShardStored { node_id:node_id.into(), shard:report_shard, replica:true };
+                                        if let Err(e)=send(&mut stream,&report).and_then(|_|read_ack(&mut reader).map(|_|())) {
+                                            eprintln!("replica store report failed: {e}"); break;
+                                        }
+                                    },
+                                    Err(e)=>eprintln!("SHARD_REPLICA_REJECTED {e}"),
                                 }
                             }
                             if let Some((object_id,index)) = payload.fetch {
