@@ -112,6 +112,7 @@ from petals.client.inference_session import _ServerInferenceSession
 
 
 MODEL_NAME = os.environ.get("MODEL_NAME", "NousResearch/Hermes-3-Llama-3.2-3B")
+_ACTIVE_MANAGER = None
 DHT_PREFIX = os.environ["MF_DHT_PREFIX"]
 BOOTSTRAP = (
     "/dns/bootstrap1.petals.dev/tcp/31337/p2p/"
@@ -249,6 +250,7 @@ def parse_tool_call(generated_text: str):
 
 
 def main() -> int:
+    global _ACTIVE_MANAGER
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
 
@@ -272,6 +274,7 @@ def main() -> int:
     print("DISTRIBUTED_MODEL_LOAD=PASS", flush=True)
 
     manager = model.transformer.h.sequence_manager
+    _ACTIVE_MANAGER = manager
     manager.config.request_timeout = REQUEST_TIMEOUT
     manager.config.max_retries = MAX_RETRIES
     manager.config.ping_timeout = 5
@@ -679,16 +682,6 @@ def main() -> int:
     if diagnostic_mode:
         print("HERMES_TOOL_CALL_FORMAT=SKIPPED_DIAGNOSTIC_MODE", flush=True)
 
-    try:
-        manager.shutdown()
-    except Exception:
-        pass
-    try:
-        manager.dht.shutdown()
-        manager.dht.join()
-    except Exception:
-        pass
-
     if not valid:
         print("HERMES_TOOL_CALL_FORMAT=FAIL", flush=True)
         raise RuntimeError("Hermes did not emit the expected get_cluster_status tool call")
@@ -700,5 +693,36 @@ def main() -> int:
     return 0
 
 
+def _shutdown_active_manager() -> None:
+    """Always release the Petals route manager and DHT, including on RPC errors."""
+    manager = _ACTIVE_MANAGER
+    if manager is None:
+        return
+
+    print("MFC_CLIENT_SHUTDOWN=START", flush=True)
+    try:
+        manager.shutdown()
+        print("MFC_ROUTE_MANAGER_SHUTDOWN=PASS", flush=True)
+    except Exception as exc:
+        print(
+            f"MFC_ROUTE_MANAGER_SHUTDOWN=ERROR type={type(exc).__name__} message={exc}",
+            flush=True,
+        )
+
+    try:
+        manager.dht.shutdown()
+        manager.dht.join()
+        print("MFC_DHT_SHUTDOWN=PASS", flush=True)
+    except Exception as exc:
+        print(
+            f"MFC_DHT_SHUTDOWN=ERROR type={type(exc).__name__} message={exc}",
+            flush=True,
+        )
+    print("MFC_CLIENT_SHUTDOWN=END", flush=True)
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    finally:
+        _shutdown_active_manager()
