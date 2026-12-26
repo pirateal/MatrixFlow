@@ -289,3 +289,32 @@ fn main() {
     };
     if let Err(e) = result { eprintln!("FATAL: {e}"); std::process::exit(1); }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fp4_add_wraps_modulo_sixteen() {
+        let t = TaskSpec { task_id: "t".into(), operation: "fp4_add".into(), a: 15, b: 3, attempts: 0 };
+        assert_eq!(compute(&t).unwrap(), 2);
+    }
+
+    #[test]
+    fn fp4_xor_matches_bitwise_result() {
+        let t = TaskSpec { task_id: "t".into(), operation: "fp4_xor".into(), a: 13, b: 6, attempts: 0 };
+        assert_eq!(compute(&t).unwrap(), 11);
+    }
+
+    #[test]
+    fn fp4_rejects_out_of_range_operands() {
+        let t = TaskSpec { task_id: "t".into(), operation: "fp4_add".into(), a: 16, b: 0, attempts: 0 };
+        assert!(compute(&t).is_err());
+    }
+
+    #[test]
+    fn unknown_operations_are_rejected() {
+        let t = TaskSpec { task_id: "t".into(), operation: "shell".into(), a: 1, b: 2, attempts: 0 };
+        assert!(compute(&t).is_err());
+    }
+}
