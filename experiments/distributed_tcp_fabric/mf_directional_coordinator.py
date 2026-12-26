@@ -108,8 +108,6 @@ def run_session(conn: socket.socket) -> None:
             ):
                 raise RuntimeError("directional result identity/count mismatch")
 
-            expected_input = bytearray(PACKED_BYTES)
-            expected_output = bytearray(PACKED_BYTES)
             generate_fp4_pattern_into(expected_input, NODE_COUNT, task_id)
             transform_fp4_packed_into(
                 expected_input, expected_output, NODE_COUNT, WORKER_ID, frame.sequence
