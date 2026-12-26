@@ -144,15 +144,42 @@ jobs:
           export XDG_CURRENT_DESKTOP=XFCE
           export XDG_SESSION_DESKTOP=xfce
           export DESKTOP_SESSION=xfce
-          unset DBUS_SESSION_BUS_ADDRESS DBUS_SESSION_BUS_PID
-
-          # Disable XFCE desktop compositing to reduce CPU and frame-copy work.
-          if command -v xfconf-query >/dev/null 2>&1; then
-            xfconf-query -c xfwm4 -p /general/use_compositing --create -t bool -s false >/dev/null 2>&1 || true
-          fi
+          export XDG_CONFIG_DIRS=/etc/xdg
+          unset SESSION_MANAGER
 
           mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
           chmod 700 "$XDG_RUNTIME_DIR"
+          rm -rf "$XDG_CACHE_HOME/sessions"
+
+          # dbus-run-session creates this address. Never clear it: xfconfd
+          # requires the same live D-Bus session to serve XFCE settings.
+          if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+            echo "D-Bus session bus is missing." >&2
+            exit 1
+          fi
+          XFCONFD_BIN="$(command -v xfconfd || find /usr/lib -name xfconfd -print -quit)"
+          if [ -z "$XFCONFD_BIN" ] || [ ! -x "$XFCONFD_BIN" ]; then
+            echo "xfconfd executable was not found." >&2
+            exit 1
+          fi
+          "$XFCONFD_BIN" --daemon >/tmp/matrixflow-xfconfd.log 2>&1 || true
+
+          XFCONF_READY=0
+          for n in $(seq 1 15); do
+            if xfconf-query -c xfce4-session --list >/dev/null 2>&1; then
+              XFCONF_READY=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$XFCONF_READY" -ne 1 ] || ! pgrep -u "$UID_NOW" -x xfconfd >/dev/null; then
+            cat /tmp/matrixflow-xfconfd.log || true
+            echo "xfconfd did not connect to the D-Bus session." >&2
+            exit 1
+          fi
+          xfconf-query -c xfce4-session -p /general/SaveOnExit --create -t bool -s false
+          xfconf-query -c xfwm4 -p /general/use_compositing --create -t bool -s false
+          touch /tmp/matrixflow-xfconf-ok
 
           # Start the PipeWire stack in this RDP login. XDG_RUNTIME_DIR is
           # deliberately per-user, not inherited from the GitHub runner.
@@ -261,6 +288,7 @@ jobs:
               sudo pkill -TERM -u alex -x xfwm4 2>/dev/null || true
               sudo pkill -TERM -u alex -x xfce4-panel 2>/dev/null || true
               sudo pkill -TERM -u alex -x xfdesktop 2>/dev/null || true
+              sudo pkill -TERM -u alex -x xfconfd 2>/dev/null || true
               sudo pkill -TERM -u alex -x wireplumber 2>/dev/null || true
               sudo pkill -TERM -u alex -x pipewire-pulse 2>/dev/null || true
               sudo pkill -TERM -u alex -x pipewire 2>/dev/null || true
@@ -271,6 +299,8 @@ jobs:
               if pgrep -u alex -x xfce4-session >/dev/null &&
                  pgrep -u alex -x xfwm4 >/dev/null &&
                  pgrep -u alex -x xfce4-panel >/dev/null &&
+                 pgrep -u alex -x xfconfd >/dev/null &&
+                 test -s /tmp/matrixflow-xfconf-ok &&
                  sudo -u alex env XDG_RUNTIME_DIR="/run/user/$ALEX_UID" pw-cli info 0 >/dev/null 2>&1 &&
                  sudo -u alex env XDG_RUNTIME_DIR="/run/user/$ALEX_UID" pactl info >/dev/null 2>&1; then
                 echo "XFCE desktop and PipeWire audio services are running."
