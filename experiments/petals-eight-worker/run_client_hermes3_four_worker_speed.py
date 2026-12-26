@@ -630,14 +630,21 @@ def main() -> int:
         clean_up_tokenization_spaces=False,
     )
     tool_call = parse_tool_call(generated_text)
-    valid = (
+    tool_call_valid = (
         isinstance(tool_call, dict)
         and tool_call.get("name") == "get_cluster_status"
         and isinstance(tool_call.get("arguments"), dict)
         and tool_call["arguments"].get("cluster") == "alpha"
     )
-    if diagnostic_mode:
-        valid = generated_tokens >= 1
+    generation_only_mode = (
+        os.environ.get("MF_SKIP_TOOL_VALIDATION", "0").strip().lower()
+        in {"1", "true", "yes"}
+    )
+    generation_succeeded = (
+        generated_tokens >= 1
+        if diagnostic_mode or generation_only_mode
+        else tool_call_valid
+    )
 
     metrics = {
         "model": MODEL_NAME,
@@ -664,7 +671,8 @@ def main() -> int:
         "end_to_end_tokens_per_second": generated_tokens / elapsed if elapsed > 0 else None,
         "generated_text": generated_text,
         "parsed_tool_call": tool_call,
-        "tool_call_valid": valid,
+        "tool_call_valid": tool_call_valid,
+        "generation_only_mode": generation_only_mode,
         "tool_executed": False,
     }
     Path("petals_hermes3_tool_metrics.json").write_text(
@@ -672,6 +680,7 @@ def main() -> int:
     )
     print("GENERATED_TEXT=" + generated_text, flush=True)
     print("PARSED_TOOL_CALL=" + json.dumps(tool_call, sort_keys=True), flush=True)
+    print("TOOL_CALL_VALID=" + str(tool_call_valid), flush=True)
     print("GENERATED_TOKENS=" + str(generated_tokens), flush=True)
     print(f"PREFILL_SECONDS={prefill_seconds:.6f}", flush=True)
     print(f"DECODE_SECONDS={decode_seconds:.6f}", flush=True)
@@ -681,12 +690,16 @@ def main() -> int:
     print("TOOL_CALL_EXECUTED=False", flush=True)
     if diagnostic_mode:
         print("HERMES_TOOL_CALL_FORMAT=SKIPPED_DIAGNOSTIC_MODE", flush=True)
+    elif generation_only_mode:
+        print("HERMES_TOOL_CALL_FORMAT=SKIPPED_GENERATION_ONLY", flush=True)
 
-    if not valid:
+    if not generation_succeeded:
         print("HERMES_TOOL_CALL_FORMAT=FAIL", flush=True)
         raise RuntimeError("Hermes did not emit the expected get_cluster_status tool call")
     if diagnostic_mode:
         print("DISTRIBUTED_PETALS_STREAM_PROBE=PASS", flush=True)
+    elif generation_only_mode:
+        print("DISTRIBUTED_PETALS_GENERATION_ONLY=PASS", flush=True)
     else:
         print("HERMES_TOOL_CALL_FORMAT=PASS", flush=True)
         print("DISTRIBUTED_PETALS_INFERENCE=PASS", flush=True)
