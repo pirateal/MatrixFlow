@@ -21,29 +21,40 @@ mkdir "$WORK/unpacked"
 unzip -q "$WORK/tape.zip" -d "$WORK/unpacked"
 TAPE="$WORK/unpacked/matrixflow-workstation-tape.tar.gz"
 SUM="$TAPE.sha256"
-if [ ! -s "$TAPE" ] || [ ! -s "$SUM" ]; then echo "::warning::Tape/checksum missing; skipping."; exit 0; fi
+if [ ! -s "$TAPE" ] || [ ! -s "$SUM" ]; then echo "::error::Tape/checksum missing; refusing to silently start without restoration."; exit 1; fi
 (cd "$WORK/unpacked" && sha256sum -c "$(basename "$SUM")")
 tar -tzf "$TAPE" >/dev/null
 mkdir -p /home/alex
 tar -xzf "$TAPE" -C /
 chown -R alex:alex /home/alex
-for item in .bashrc .profile .config/xfce4 .config/xfce4-terminal .config/Thunar .config/opencode .local/share/applications; do
-  [ ! -e "/home/runner/$item" ] || chown -R runner:runner "/home/runner/$item"
+# The GUI is always alex. Ensure restored files and desktop shortcuts are writable.
+for item in Desktop Documents Downloads Pictures Videos Public Templates workspace .bashrc .profile .config/xfce4 .config/xfce4-terminal .config/Thunar .config/opencode .local/share/applications .local/bin .venvs; do
+  [ ! -e "/home/alex/$item" ] || chown -R alex:alex "/home/alex/$item"
 done
 if [ -d /home/alex/workspace ]; then
   chown -R alex:matrixflow /home/alex/workspace
   chmod -R g+rwX /home/alex/workspace
   chmod 2775 /home/alex/workspace
 fi
+
+# Recreate the persistent Python environment from the saved lock-style freeze.
 if [ -s "$WORK/unpacked/python-requirements.txt" ]; then
   mkdir -p /home/alex/.venvs
   chown alex:alex /home/alex/.venvs
   sudo -u alex -H python3 -m venv /home/alex/.venvs/matrixflow
-  sudo -u alex -H /home/alex/.venvs/matrixflow/bin/pip install -r "$WORK/unpacked/python-requirements.txt"
+  sudo -u alex -H /home/alex/.venvs/matrixflow/bin/pip install --disable-pip-version-check -r "$WORK/unpacked/python-requirements.txt"
 fi
+if [ -s "$WORK/unpacked/python-user-requirements.txt" ]; then
+  sudo -u alex -H python3 -m pip install --user --disable-pip-version-check -r "$WORK/unpacked/python-user-requirements.txt" || echo "::warning::Some saved user Python packages could not be restored."
+fi
+
+# Reinstall extra apt packages added by the user after the base image was provisioned.
 EXTRA="$WORK/unpacked/apt-extra-packages.txt"
 if [ -s "$EXTRA" ]; then
   mapfile -t pkgs < <(grep -E '^[a-z0-9][a-z0-9+.-]*$' "$EXTRA" | sort -u)
-  if [ "${#pkgs[@]}" -gt 0 ]; then apt-get update; apt-get install -y --no-install-recommends "${pkgs[@]}" || echo "::warning::Some saved packages unavailable."; fi
+  if [ "${#pkgs[@]}" -gt 0 ]; then
+    apt-get update
+    apt-get install -y --no-install-recommends "${pkgs[@]}" || echo "::warning::Some saved apt packages unavailable; see restore log."
+  fi
 fi
-echo "Tape restore completed."
+echo "Tape restore completed: desktop folders, workspace and saved package manifests processed."
