@@ -1,1 +1,1 @@
-Retry Ubuntu Yaru H.264 desktop with PipeWire readiness checked inside its private D-Bus session.
+Retry Ubuntu Yaru RDP desktop with final smoke-test fix for XFCE session process lifetime.
