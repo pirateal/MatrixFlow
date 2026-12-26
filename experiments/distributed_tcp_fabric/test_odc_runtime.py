@@ -13,6 +13,21 @@ from odc_runtime import (
 )
 
 
+def register_idle_worker(host: str, port: int, worker_id: int, auth_token: str):
+    conn = socket.create_connection((host, port), timeout=5)
+    metadata = {
+        "worker_id": worker_id,
+        "hostname": "quorum-test-worker",
+        "cpu_count": 2,
+        "memory_bytes": 0,
+        "roles": ["compute"],
+        "capabilities": ["sha256_batch", "fp4_transform", "logical-memory"],
+        "auth_token": auth_token,
+    }
+    send_frame(conn, Frame(HELLO, worker_id, 0, json_bytes(metadata)))
+    return conn
+
+
 def crash_after_first_lease(host: str, port: int, worker_id: int, auth_token: str) -> int:
     """Connect as a normal worker, accept one lease, then disappear."""
     conn = socket.create_connection((host, port), timeout=5)
@@ -41,6 +56,61 @@ class TestOpenDistributedComputer(unittest.TestCase):
     def test_hash_batch_is_deterministic(self):
         task = make_demo_tasks(total=1, count=4, rounds=7)[0]
         self.assertEqual(hash_batch(task), hash_batch(task))
+
+    def test_cluster_keeps_running_after_minimum_quorum_then_node_loss(self):
+        server = ODCServer(
+            host="127.0.0.1",
+            port=0,
+            tasks=make_demo_tasks(total=8, count=4, rounds=8),
+            required_workers=3,
+            heartbeat_timeout=5,
+            lease_seconds=5,
+            auth_token="test-session",
+        )
+        host, port = server.start()
+        idle_connections = []
+        try:
+            idle_connections.append(register_idle_worker(host, port, 2, "test-session"))
+            idle_connections.append(register_idle_worker(host, port, 3, "test-session"))
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with server.lock:
+                    if len(server.workers) == 2:
+                        break
+                time.sleep(0.02)
+            self.assertEqual(server.summary()["workers_connected"], 2)
+
+            lost_task_id = crash_after_first_lease(host, port, 4, "test-session")
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and server.summary()["requeued"] == 0:
+                time.sleep(0.02)
+            self.assertEqual(server.summary()["requeued"], 1)
+
+            for conn in idle_connections:
+                conn.close()
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with server.lock:
+                    if not server.workers:
+                        break
+                time.sleep(0.02)
+
+            # Only one worker returns after quorum was reached. It must be
+            # allowed to finish the requeued job and all remaining work.
+            outcome = run_worker(
+                host, port, 2, heartbeat_interval=0.1, auth_token="test-session"
+            )
+            self.assertTrue(server.done.wait(5))
+            summary = server.summary()
+            self.assertEqual(summary["completed"], 8)
+            self.assertEqual(summary["verified_results"], 8)
+            self.assertEqual(summary["requeued"], 1)
+            self.assertEqual(summary["attempts"], 9)
+            self.assertEqual(outcome["tasks"], 8)
+            self.assertEqual(server.tasks[lost_task_id].attempts, 2)
+            self.assertEqual(summary["errors"], [])
+        finally:
+            server.stop()
 
     def test_content_addressed_memory_deduplicates_and_enforces_capacity(self):
         memory = ContentAddressedMemory(capacity_bytes=8)
