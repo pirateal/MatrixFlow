@@ -1,0 +1,131 @@
+name: MatrixFlow DLME Transfer-Aware Scheduler
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "experiments/two-cpu-messaging-lab/dlme_sharded.py"
+      - ".github/workflows/matrixflow-dlme-sharded.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-dlme-sharded
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Schedule output tiles and package exact dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install NumPy
+        run: python -m pip install --upgrade pip numpy
+      - name: Build global reference and worker-specific tile bundles
+        run: python experiments/two-cpu-messaging-lab/dlme_sharded.py prepare --size 96 --tile-size 16 --workers 2 --seed 20261226 --global-output global-input.json --worker-template worker-{worker}-shard.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-dlme-sharded-global-reference
+          path: global-input.json
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-dlme-shard-cpu-a
+          path: worker-0-shard.json
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-dlme-shard-cpu-b
+          path: worker-1-shard.json
+          retention-days: 2
+
+  worker-a:
+    name: Compute with CPU A assigned tile set
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install NumPy
+        run: python -m pip install --upgrade pip numpy
+      - name: Download only CPU A tile dependencies
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-dlme-shard-cpu-a
+          path: input
+      - name: Compute assigned output tiles
+        run: python experiments/two-cpu-messaging-lab/dlme_sharded.py worker --shard input/worker-0-shard.json --cache-tiles 64 --output dlme-sharded-worker-a.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-dlme-sharded-worker-a
+          path: dlme-sharded-worker-a.json
+          retention-days: 2
+
+  worker-b:
+    name: Compute with CPU B assigned tile set
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install NumPy
+        run: python -m pip install --upgrade pip numpy
+      - name: Download only CPU B tile dependencies
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-dlme-shard-cpu-b
+          path: input
+      - name: Compute assigned output tiles
+        run: python experiments/two-cpu-messaging-lab/dlme_sharded.py worker --shard input/worker-1-shard.json --cache-tiles 64 --output dlme-sharded-worker-b.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-dlme-sharded-worker-b
+          path: dlme-sharded-worker-b.json
+          retention-days: 2
+
+  aggregate:
+    name: Verify scheduled data placement and exact matrix outputs
+    needs: [prepare, worker-a, worker-b]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install NumPy
+        run: python -m pip install --upgrade pip numpy
+      - name: Download global reference data
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-dlme-sharded-global-reference
+          path: reference
+      - name: Download CPU A result
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-dlme-sharded-worker-a
+          path: worker-a
+      - name: Download CPU B result
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-dlme-sharded-worker-b
+          path: worker-b
+      - name: Reassemble and verify
+        run: python experiments/two-cpu-messaging-lab/dlme_sharded.py aggregate --global-input reference/global-input.json --results-glob "worker-*/*.json" --workers 2 --output dlme-sharded-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-dlme-sharded-report
+          path: dlme-sharded-report.json
+          retention-days: 7
