@@ -311,13 +311,16 @@ jobs:
           set -euo pipefail
           marker="MFC_${GITHUB_RUN_ID}_QUEUE_URL="
           URL=""
-          for attempt in $(seq 1 120); do
-            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
-            URL=$(printf '%s' "$comments" | jq -r --arg marker "$marker" \
-              '[.[] | .body | select(contains($marker))] | last // ""' \
-              | sed -n "s/.*$marker//p" | tail -1)
-            [ -n "$URL" ] && break
-            sleep 2
+          for attempt in $(seq 1 36); do
+            if comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100" 2>/dev/null); then
+              URL=$(printf '%s' "$comments" | jq -r --arg marker "$marker" \
+                '[.[] | .body | select(contains($marker))] | last // ""' \
+                | sed -n "s/.*$marker//p" | tail -1)
+              [ -n "$URL" ] && break
+            else
+              echo "MFC_RENDEZVOUS_READ=RETRY attempt=$attempt" >&2
+            fi
+            sleep 10
           done
           test -n "$URL"
           echo "url=$URL" >> "$GITHUB_OUTPUT"
@@ -371,26 +374,31 @@ jobs:
           finally:
               client.close()
           PY
-          marker="MFC_${GITHUB_RUN_ID}_WORKER_READY=$MFC_USER_ID"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
-            -f body="$marker" >/dev/null
-          echo "MFC_WORKER_READY=PASS"
+          curl --ipv4 --fail --silent --show-error --max-time 10 \
+            -X POST -H "Authorization: Bearer $MFC_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{"value":"ready"}' \
+            "$MFC_URL/v1/compute/gates/workers-ready/ack" >/dev/null
+          echo "MFC_WORKER_READY=PASS identity=$MFC_USER_ID"
 
       - name: Wait for dedicated first-wave release
+        env:
+          MFC_URL: ${{ steps.discover.outputs.url }}
+          MFC_TOKEN: ${{ steps.identity.outputs.token }}
         run: |
           set -euo pipefail
-          marker="MFC_${GITHUB_RUN_ID}_PHASE1_RELEASE"
           READY=0
-          for attempt in $(seq 1 180); do
-            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
-            if printf '%s' "$comments" | jq -e --arg marker "$marker" \
-              'any(.[]; (.body | contains($marker)))' >/dev/null; then
-              READY=1
-              break
-            fi
-            sleep 2
+          for attempt in $(seq 1 120); do
+            gate=$(curl --ipv4 --fail --silent --max-time 8 \
+              -H "Authorization: Bearer $MFC_TOKEN" \
+              "$MFC_URL/v1/compute/gates/phase1" || true)
+            state=$(printf '%s' "$gate" | jq -r '.state // "pending"' 2>/dev/null || echo pending)
+            [ "$state" = "aborted" ] && exit 1
+            [ "$state" = "released" ] && { READY=1; break; }
+            sleep 5
           done
           test "$READY" -eq 1
+          echo "MFC_PHASE1_GATE=RELEASED"
 
       - name: Build and self-test native signed-INT8 CPU kernel
         run: |
@@ -418,26 +426,31 @@ jobs:
           python -u compute_queue_worker.py \
             --url "$MFC_URL" --user-id "$MFC_USER_ID" \
             --queue-name "$MFC_USER_ID" --max-tasks 1 --idle-timeout 45
-          marker="MFC_${GITHUB_RUN_ID}_PHASE1_DONE=$MFC_USER_ID"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
-            -f body="$marker" >/dev/null
+          curl --ipv4 --fail --silent --show-error --max-time 10 \
+            -X POST -H "Authorization: Bearer $MFC_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{"value":"done"}' \
+            "$MFC_URL/v1/compute/gates/phase1-done/ack" >/dev/null
           echo "MFC_PHASE1_WORKER_TASK=PASS"
 
       - name: Wait for shared CPU queue release
+        env:
+          MFC_URL: ${{ steps.discover.outputs.url }}
+          MFC_TOKEN: ${{ steps.identity.outputs.token }}
         run: |
           set -euo pipefail
-          marker="MFC_${GITHUB_RUN_ID}_PHASE2_RELEASE"
           READY=0
-          for attempt in $(seq 1 180); do
-            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
-            if printf '%s' "$comments" | jq -e --arg marker "$marker" \
-              'any(.[]; (.body | contains($marker)))' >/dev/null; then
-              READY=1
-              break
-            fi
-            sleep 2
+          for attempt in $(seq 1 120); do
+            gate=$(curl --ipv4 --fail --silent --max-time 8 \
+              -H "Authorization: Bearer $MFC_TOKEN" \
+              "$MFC_URL/v1/compute/gates/phase2" || true)
+            state=$(printf '%s' "$gate" | jq -r '.state // "pending"' 2>/dev/null || echo pending)
+            [ "$state" = "aborted" ] && exit 1
+            [ "$state" = "released" ] && { READY=1; break; }
+            sleep 5
           done
           test "$READY" -eq 1
+          echo "MFC_PHASE2_GATE=RELEASED"
 
       - name: Drain shared CPU task queue
         env:
@@ -450,9 +463,11 @@ jobs:
           python -u compute_queue_worker.py \
             --url "$MFC_URL" --user-id "$MFC_USER_ID" \
             --queue-name cpu --idle-timeout 30
-          marker="MFC_${GITHUB_RUN_ID}_WORKER_DONE=$MFC_USER_ID"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
-            -f body="$marker" >/dev/null
+          curl --ipv4 --fail --silent --show-error --max-time 10 \
+            -X POST -H "Authorization: Bearer $MFC_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{"value":"done"}' \
+            "$MFC_URL/v1/compute/gates/workers-done/ack" >/dev/null
           echo "MFC_SHARED_CPU_QUEUE_DRAIN=PASS"
 
   cleanup:
