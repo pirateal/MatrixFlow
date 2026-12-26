@@ -240,10 +240,6 @@ def aggregate(args):
     results = {op: np.zeros((n, n), dtype=np.int64) for op in OPERATIONS}
     coverage = {op: np.zeros((grid, grid), dtype=np.int8) for op in OPERATIONS}
     seen_workers, worker_stats = set(), []
-    expected_per_worker = sum(
-        1 for _op in OPERATIONS for tile_index in range(grid * grid)
-        if tile_index % args.workers == 0
-    )
     for path in paths:
         result, result_sha = read_envelope(path)
         if result.get("protocol") != PROTOCOL or result.get("input_sha256") != input_sha:
@@ -298,8 +294,11 @@ def aggregate(args):
             macs += (r1 - r0) * (c1 - c0) * n
         if actual_indices != expected_indices:
             raise ValueError(f"{path}: missing or unexpected operation/tile assignments")
-        if len(actual_indices) != expected_per_worker:
-            raise ValueError(f"{path}: output tile count mismatch")
+        if len(actual_indices) != len(expected_indices):
+            raise ValueError(
+                f"{path}: output tile count mismatch "
+                f"(expected {len(expected_indices)}, got {len(actual_indices)})"
+            )
         if int(result.get("multiply_accumulate_count", -1)) != macs:
             raise ValueError(f"{path}: operation count mismatch")
         stats = result.get("cache_stats", {})
