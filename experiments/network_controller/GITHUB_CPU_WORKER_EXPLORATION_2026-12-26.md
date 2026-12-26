@@ -58,6 +58,26 @@ The following workflows were queued by this commit and must complete before trea
 - [Petals CLI smoke test](https://github.com/pirateal/MatrixFlow/actions/runs/51909239672)
 - [Hermes 3 8B eight-worker test](https://github.com/pirateal/MatrixFlow/actions/runs/51909239696)
 
+## Compatibility patch validation
+
+The follow-up two-runner bridge test completed successfully: [run 51909239635](https://github.com/pirateal/MatrixFlow/actions/runs/51909239635).
+
+- Both independent runners installed the pinned Petals/Hivemind stack and started the MatrixFlow DHT adapter.
+- Both parsed the modern multiaddr set and announced relay circuits (7 on worker A, 5 on worker B).
+- Worker A published a 65,536-byte binary payload through the Hivemind DHT.
+- Worker B retrieved the complete payload and verified SHA-256:
+  `0bca3b5b2577c1341e7c61a10d9b664333ab04ed8976c8b594a75353dc2fb0ef`.
+- Worker B published an acknowledgement and Worker A received it.
+- Both jobs completed successfully.
+
+This is stronger than a DHT peer-count check: it verifies cross-runner binary data transfer and an acknowledgement through the Petals/Hivemind DHT path after the multiaddr compatibility fix.
+
+The Petals CLI smoke test also completed successfully: [run 51909239672](https://github.com/pirateal/MatrixFlow/actions/runs/51909239672). Hermes 3 8B model preflight and adapter imports passed in [run 51909239696](https://github.com/pirateal/MatrixFlow/actions/runs/51909239696); the distributed generation and eight worker jobs were then launched and remain to be verified.
+
+## Kubernetes tunnel retry improvement
+
+Commit [8c3f73](https://github.com/pirateal/MatrixFlow/commit/8c3f738e80a912e0ad56a71321782b110bddcae3) changes the cube demo's public URL verification to retry transient DNS, connection, and HTTP failures after Cloudflare Quick Tunnel announces its hostname. The new verification also checks that the tunnel process is still alive. Validation is running in [run 51909290498](https://github.com/pirateal/MatrixFlow/actions/runs/51909290498).
+
 ## Worker-pool architecture findings
 
 A practical GitHub-only compute pool can be continuously replenished, but it is a succession of temporary jobs, not persistent machines:
