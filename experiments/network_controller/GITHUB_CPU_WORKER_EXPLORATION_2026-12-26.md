@@ -294,3 +294,20 @@ The workflow used two phases. First, eight dedicated queues each delivered one t
 **Verified totals:** 64/64 tasks succeeded, 0 queued, 0 leased, 0 failed; all 64 result hashes and numeric outputs matched. Every worker completed its dedicated first-wave task and joined the shared queue. Shared-queue task distribution was worker-0=7, worker-1=4, worker-2=7, worker-3=5, worker-4=12, worker-5=8, worker-6=6, worker-7=7. Including the dedicated task, all eight nodes contributed.
 
 This is a stronger demonstration than the earlier hash-only task: the MatrixFlow controller distributed independent numerical workloads to eight separate Linux CPUs, and the result values were checked against a reference implementation. It is still a CPU task-scheduling demonstration, not yet a speedup claim; no single-node baseline comparison was made in this run.
+
+
+## Hermes 3 8B: first generated output, then full-prompt transport experiment
+
+Run [#51911768682](https://github.com/pirateal/MatrixFlow/actions/runs/51911768682) completed with all eight CPU workers and the distributed client job successful.
+
+The diagnostic evidence is deliberately narrower than a successful assistant/tool response:
+
+- The complete 32-block route across eight workers passed.
+- An ordinary remote forward returned a finite `(1, 1, 128256)` logits tensor in 4.2669 seconds.
+- A one-token cached prefill followed by two cached decode calls generated two tokens in 9.9799 seconds. The text was `Question:`; it did **not** parse as the expected `get_cluster_status` tool call.
+- A 64 KiB raw binary echo returned exactly with matching SHA-256. Raw echoes at 256 KiB, 1 MiB and 4 MiB were reset by the peer.
+- The actual Hermes tool prompt is 206 tokens, but this diagnostic run intentionally truncated it to one token. Full-prompt inference remains outstanding.
+
+The next client/server diagnostic uses 16 KiB P2P send chunks with a drain after every chunk. It processes the full 206-token prompt as 3-token micro-prefill segments within one persistent Petals inference session, then attempts two greedy decode steps. The same run repeats the 64 KiB to 4 MiB raw echo size ladder using incremental writes. The goal is to distinguish flow-control pressure from a hard stream cap and to preserve the full prompt without sending a multi-megabyte activation in one remote RPC.
+
+This is not yet an inference success for the full Hermes prompt and it is not a tool-call success. Those require full 206-token prefill, valid generated text/tool-call structure, and result verification.

@@ -42,6 +42,25 @@ print("MFC_P2PD_UNIX_MADDR_ABSOLUTE_PATH=PASS path=" + _probe_unix_path, flush=T
 
 print("MFC_P2PD_UNIX_SOCKET_PREFIX=" + P2P._UNIX_SOCKET_PREFIX, flush=True)
 
+SERVER_STREAM_CHUNK_BYTES = int(os.environ.get("MFC_P2P_SEND_CHUNK_BYTES", "16384"))
+
+
+async def _matrixflow_chunked_send_raw_data(data, writer, *, chunk_size=SERVER_STREAM_CHUNK_BYTES):
+    writer.write(len(data).to_bytes(P2P.HEADER_LEN, P2P.BYTEORDER))
+    await asyncio.wait_for(writer.drain(), timeout=60)
+    view = memoryview(data)
+    for offset in range(0, len(view), chunk_size):
+        writer.write(view[offset:offset + chunk_size])
+        await asyncio.wait_for(writer.drain(), timeout=60)
+
+
+P2P.send_raw_data = staticmethod(_matrixflow_chunked_send_raw_data)
+print(
+    f"MFC_P2P_CHUNKED_SEND=ENABLED chunk_bytes={SERVER_STREAM_CHUNK_BYTES} "
+    "drain_after_each_chunk=True",
+    flush=True,
+)
+
 TransformerConnectionHandler._collect_rpc_handlers()
 _handler_names = [
     item.method_name for item in TransformerConnectionHandler._rpc_handlers or []
@@ -170,9 +189,10 @@ async def _matrixflow_trace_add_binary_stream_handler(self, name, handler, balan
                     flush=True,
                 )
                 writer.write(size.to_bytes(8, "big"))
-                for offset in range(0, len(payload), 64 * 1024):
-                    writer.write(payload[offset:offset + 64 * 1024])
-                await writer.drain()
+                await asyncio.wait_for(writer.drain(), timeout=60)
+                for offset in range(0, len(payload), SERVER_STREAM_CHUNK_BYTES):
+                    writer.write(payload[offset:offset + SERVER_STREAM_CHUNK_BYTES])
+                    await asyncio.wait_for(writer.drain(), timeout=60)
                 print(
                     f"MFC_SERVER_RAW_ECHO=RESPONSE_SENT bytes={size} sha256={digest}",
                     flush=True,

@@ -323,3 +323,28 @@ RuntimeError: Hivemind UNIX multiaddr did not serialize an absolute /tmp path
 ```
 
 This was a diagnostic-wrapper defect, not an inference or networking result. The wrapper now preserves the version-adaptive selection made by `ipfs_hivemind_patch.py` and checks that the decoded path is absolute and resolves under `/tmp`. The workflow preflight imports the debug wrapper and verifies this path before starting the eight workers.
+
+
+## Verified cached decoding and measured stream-size failure — 26 December 2026
+
+The corrected worker wrapper and UNIX socket assertion completed successfully in run [#51911768682](https://github.com/pirateal/MatrixFlow/actions/runs/51911768682).
+
+Run artifact **petals-hermes3-8b-eight-worker-inference** reports:
+
+- Complete route: 32/32 remote transformer blocks across eight workers.
+- Ordinary unary remote forward: `DIRECT_RPC_TEST=PASS`, logits shape `(1, 1, 128256)`, approximately 4.267 seconds.
+- Raw stream echo on worker 0: 65,536 bytes round-tripped with exact SHA-256 in 2.24 seconds.
+- Raw echo at 262,144, 1,048,576 and 4,194,304 bytes each failed with `ConnectionResetError`.
+- Full Hermes tool prompt size: **206 tokens**. In this run it was deliberately truncated to one token for isolation.
+- Cached inference session: two decode RPCs returned tokens; the diagnostic generation took approximately 9.98 seconds and emitted `Question:`.
+- The generated string did not contain a valid `get_cluster_status` tool call; no tool was executed.
+
+This is the first confirmed generated output from the distributed 8B model, but it proves only the one-token diagnostic prompt path. The raw echo size ladder also establishes a size-dependent bidirectional stream failure; the exact boundary and root cause remain open.
+
+### Flow-controlled stream and full-prompt micro-prefill experiment
+
+The next run changes both ends of the P2P byte path to use 16 KiB writes with an `await writer.drain()` after each chunk. Hivemind's pinned default writes 64 KiB fragments but drains only after enqueueing the complete serialized message; the raw echo test had written its entire request in one operation.
+
+The client will then process the **original 206-token prompt** in ordered 3-token micro-prefill calls inside one Petals `InferenceSession`. Each call retains the same remote KV cache, so the prompt is not truncated or reordered. Greedy decode then requests two output tokens.
+
+Acceptance is explicit: all 206 prompt tokens must be processed (`KV_PREFILL_CHUNK=...` through the final chunk), decode RPCs must return real token IDs, and every successful raw echo must match its original length and SHA-256. This remains a diagnostic (not a full tool-call pass); if 3-token prefill is still too large, the next test will reduce the chunk width.

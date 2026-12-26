@@ -174,7 +174,7 @@ jobs:
     timeout-minutes: 26
     env:
       GITHUB_TOKEN: ${{ github.token }}
-      MF_CLIENT_JOB_NAME: "Probe Hermes raw-stream sizes and cached decode across eight workers"
+      MF_CLIENT_JOB_NAME: "Flow-controlled raw streams and full-prompt chunked Hermes decode across eight workers"
     strategy:
       fail-fast: false
       max-parallel: 8
@@ -287,7 +287,9 @@ jobs:
       MF_MAX_RETRIES: "1"
       MF_WORKER_MAX_LENGTH: "256"
       MF_GENERATION_TOKENS: "2"
-      MF_DIAGNOSTIC_PROMPT_TOKENS: "1"
+      MF_DIAGNOSTIC_PROMPT_TOKENS: "0"
+      MF_PREFILL_CHUNK_TOKENS: "3"
+      MF_STREAM_CHUNK_BYTES: "16384"
       MFC_REQUIRE_RELAY_CIRCUIT: "0"
     steps:
       - uses: actions/checkout@v4
@@ -304,7 +306,7 @@ jobs:
           python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt \
             "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
-      - name: Discover all 32 remote blocks, probe raw stream payload sizes, and test one-token cached decode
+      - name: Discover all 32 remote blocks, test flow-controlled large streams, and prefill the full 206-token prompt in 3-token chunks
         timeout-minutes: 24
         run: |
           set -euo pipefail

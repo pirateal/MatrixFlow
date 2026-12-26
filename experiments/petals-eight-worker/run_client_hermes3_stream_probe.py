@@ -330,7 +330,10 @@ def main() -> int:
     messages, input_ids = make_tool_prompt(tokenizer)
     full_tool_prompt_tokens = int(input_ids.shape[1])
     diagnostic_prompt_limit = int(os.environ.get("MF_DIAGNOSTIC_PROMPT_TOKENS", "0"))
-    diagnostic_mode = diagnostic_prompt_limit > 0
+    prefill_chunk_tokens = int(os.environ.get("MF_PREFILL_CHUNK_TOKENS", "0"))
+    diagnostic_mode = diagnostic_prompt_limit > 0 or prefill_chunk_tokens > 0
+    if prefill_chunk_tokens < 0:
+        raise ValueError("MF_PREFILL_CHUNK_TOKENS cannot be negative")
     if diagnostic_mode:
         if diagnostic_prompt_limit > full_tool_prompt_tokens:
             raise ValueError(
@@ -377,6 +380,26 @@ def main() -> int:
     # A raw echo larger than the model activation separates transport backpressure
     # from Petals ExpertRequest protobuf / KV-cache handling.
     from hivemind.moe.client.remote_expert_worker import RemoteExpertWorker
+    from hivemind.p2p import P2P
+
+    stream_chunk_bytes = int(os.environ.get("MF_STREAM_CHUNK_BYTES", "16384"))
+    if stream_chunk_bytes < 1024:
+        raise ValueError("MF_STREAM_CHUNK_BYTES must be at least 1024")
+
+    async def _matrixflow_chunked_send_raw_data(data, writer, *, chunk_size=stream_chunk_bytes):
+        writer.write(len(data).to_bytes(P2P.HEADER_LEN, P2P.BYTEORDER))
+        await asyncio.wait_for(writer.drain(), timeout=60)
+        view = memoryview(data)
+        for offset in range(0, len(view), chunk_size):
+            writer.write(view[offset:offset + chunk_size])
+            await asyncio.wait_for(writer.drain(), timeout=60)
+
+    P2P.send_raw_data = staticmethod(_matrixflow_chunked_send_raw_data)
+    print(
+        f"MFC_P2P_CHUNKED_SEND=ENABLED chunk_bytes={stream_chunk_bytes} "
+        "drain_after_each_chunk=True",
+        flush=True,
+    )
 
     raw_echo_results = []
 
@@ -405,8 +428,10 @@ def main() -> int:
                 payload = (pattern * ((payload_size + 255) // 256))[:payload_size]
                 expected_sha = hashlib.sha256(payload).hexdigest()
                 writer.write(payload_size.to_bytes(8, "big"))
-                writer.write(payload)
                 await asyncio.wait_for(writer.drain(), timeout=60)
+                for offset in range(0, len(payload), stream_chunk_bytes):
+                    writer.write(payload[offset:offset + stream_chunk_bytes])
+                    await asyncio.wait_for(writer.drain(), timeout=60)
                 response_length = int.from_bytes(
                     await asyncio.wait_for(reader.readexactly(8), timeout=60),
                     "big",
@@ -458,7 +483,11 @@ def main() -> int:
                     except Exception:
                         pass
 
-    print("MFC_RAW_ECHO_SIZE_PROBE=START sizes=65536,262144,1048576,4194304", flush=True)
+    print(
+        "MFC_RAW_ECHO_SIZE_PROBE=START sizes=65536,262144,1048576,4194304 "
+        f"chunk_bytes={stream_chunk_bytes}",
+        flush=True,
+    )
     RemoteExpertWorker.run_coroutine(_run_raw_echo_size_probes())
     print(
         "MFC_RAW_ECHO_SIZE_PROBE=SUMMARY "
@@ -483,42 +512,62 @@ def main() -> int:
             f"Tool prompt ({prompt_tokens} tokens) fills the {worker_max_length}-token worker limit"
         )
 
+    if prefill_chunk_tokens == 0:
+        prefill_chunk_tokens = prompt_tokens
+    if prefill_chunk_tokens > prompt_tokens:
+        raise ValueError(
+            f"MF_PREFILL_CHUNK_TOKENS={prefill_chunk_tokens} exceeds prompt length {prompt_tokens}"
+        )
+    prefill_chunk_count = (prompt_tokens + prefill_chunk_tokens - 1) // prefill_chunk_tokens
     session_max_length = prompt_tokens + max_new_tokens
-    generated_ids = input_ids.clone()
+    generated_token_parts = []
     print(
         f"KV_SESSION=START max_length={session_max_length} "
-        f"prompt_tokens={prompt_tokens} max_new_tokens={max_new_tokens}",
+        f"prompt_tokens={prompt_tokens} max_new_tokens={max_new_tokens} "
+        f"prefill_chunk_tokens={prefill_chunk_tokens} "
+        f"prefill_chunks={prefill_chunk_count}",
         flush=True,
     )
     start = time.perf_counter()
     with model.inference_session(max_length=session_max_length) as session:
-        for step in range(max_new_tokens):
-            step_input = input_ids if step == 0 else None
-            print(
-                f"KV_DECODE_STEP={step + 1} RPC=START "
-                f"input={'prompt' if step == 0 else 'cached-session'}",
-                flush=True,
-            )
-            with torch.inference_mode():
-                step_output = model.generate(
-                    step_input,
-                    max_new_tokens=1,
-                    do_sample=False,
-                    use_cache=True,
-                    session=session,
-                )
-            if (
-                not isinstance(step_output, torch.Tensor)
-                or step_output.ndim != 2
-                or step_output.shape[0] != 1
-                or step_output.shape[1] < 1
+        logits = None
+        with torch.inference_mode():
+            # Preserve the prompt in order, but keep each activation tensor small.
+            # The InferenceSession retains per-worker KV state between these forwards.
+            for chunk_index, offset in enumerate(
+                range(0, prompt_tokens, prefill_chunk_tokens),
+                start=1,
             ):
-                raise RuntimeError(
-                    f"Decode step {step + 1} returned unexpected output "
-                    f"{type(step_output)!r} shape={getattr(step_output, 'shape', None)}"
+                prompt_chunk = input_ids[:, offset:offset + prefill_chunk_tokens]
+                chunk_output = model(
+                    input_ids=prompt_chunk,
+                    use_cache=True,
+                    return_dict=True,
                 )
-            next_token = step_output[:, -1:]
-            generated_ids = torch.cat((generated_ids, next_token), dim=1)
+                logits = chunk_output.logits
+                if (
+                    not isinstance(logits, torch.Tensor)
+                    or logits.ndim != 3
+                    or logits.shape[0] != 1
+                    or logits.shape[1] != prompt_chunk.shape[1]
+                    or not torch.isfinite(logits[:, -1, :]).all().item()
+                ):
+                    raise RuntimeError(
+                        f"Prefill chunk {chunk_index} returned invalid logits: "
+                        f"{getattr(logits, 'shape', None)}"
+                    )
+                print(
+                    f"KV_PREFILL_CHUNK={chunk_index}/{prefill_chunk_count} PASS "
+                    f"tokens={offset + 1}-{offset + prompt_chunk.shape[1]} "
+                    f"session_position={session.position}",
+                    flush=True,
+                )
+        if logits is None:
+            raise RuntimeError("No prompt prefill chunks were processed")
+
+        for step in range(max_new_tokens):
+            next_token = logits[:, -1, :].argmax(dim=-1, keepdim=True)
+            generated_token_parts.append(next_token)
             token_id = int(next_token.item())
             print(
                 f"KV_DECODE_STEP={step + 1} RPC=PASS token_id={token_id} "
@@ -528,9 +577,28 @@ def main() -> int:
             if tokenizer.eos_token_id is not None and token_id == tokenizer.eos_token_id:
                 print("KV_DECODE_STOP=EOS", flush=True)
                 break
+            if step + 1 < max_new_tokens:
+                with torch.inference_mode():
+                    decode_output = model(
+                        input_ids=next_token,
+                        use_cache=True,
+                        return_dict=True,
+                    )
+                logits = decode_output.logits
+                if (
+                    not isinstance(logits, torch.Tensor)
+                    or logits.ndim != 3
+                    or logits.shape[0] != 1
+                    or logits.shape[1] != 1
+                    or not torch.isfinite(logits[:, -1, :]).all().item()
+                ):
+                    raise RuntimeError(
+                        f"Cached decode {step + 2} returned invalid logits: "
+                        f"{getattr(logits, 'shape', None)}"
+                    )
     elapsed = time.perf_counter() - start
 
-    generated_token_ids = generated_ids[0, prompt_tokens:]
+    generated_token_ids = torch.cat(generated_token_parts, dim=1)[0]
     generated_tokens = int(generated_token_ids.numel())
     generated_text = tokenizer.decode(
         generated_token_ids,
@@ -556,6 +624,9 @@ def main() -> int:
         "prompt_tokens": prompt_tokens,
         "full_tool_prompt_tokens": full_tool_prompt_tokens,
         "diagnostic_mode": diagnostic_mode,
+        "prefill_chunk_tokens": prefill_chunk_tokens,
+        "prefill_chunk_count": prefill_chunk_count,
+        "p2p_send_chunk_bytes": stream_chunk_bytes,
         "raw_echo_results": raw_echo_results,
         "generated_tokens": generated_tokens,
         "generation_seconds": elapsed,
