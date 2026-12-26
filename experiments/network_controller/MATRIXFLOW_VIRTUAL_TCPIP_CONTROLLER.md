@@ -3,6 +3,8 @@
 **Status:** Linux MVTCP proof-of-concept validated on two independent GitHub-hosted Linux runners. Real TUN-backed IPv4 UDP and TCP pass across the authenticated MFC1 outbound HTTPS relay; eight simultaneous TCP streams (16 KiB each direction per flow) pass with byte-exact SHA-256 verification. A deterministic one-segment TCP loss test also passed: Bob deliberately discarded Alice's first 1,024-byte data segment, observed Linux TCP retransmit the same sequence number, then completed all eight streams with exact SHA-256 verification ([run #51894304110](https://github.com/pirateal/MatrixFlow/actions/runs/51894304110)). This remains an experimental relay, not a production VPN.
 **Base:** MatrixFlow Network Reverse Controller, MFC1, branch `cache-aware-matrixflow-lab`.
 
+**Test history and handoff:** [MATRIXFLOW_MVTCP_TEST_LOG.md](MATRIXFLOW_MVTCP_TEST_LOG.md).
+
 ## Goal
 
 Extend the proven outbound-only identity-routed MFC1 relay into a private, routed virtual IP network. Authorized devices and networks can communicate across NAT, separate subnets and inbound-firewall boundaries without exposing inbound listener ports on every endpoint.
