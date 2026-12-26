@@ -95,14 +95,16 @@ def _gpu_info() -> list[dict]:
 
 def collect_hardware(role: str = "runner") -> dict:
     logical = os.cpu_count() or 1
+    physical = None
     try:
-        import multiprocessing
-        physical = multiprocessing.cpu_count()
+        import psutil
+        physical = psutil.cpu_count(logical=False)
     except Exception:
-        physical = logical
+        pass
     host = socket.gethostname()
     identity = f"{host}|{platform.system()}|{platform.machine()}"
     node_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, identity))
+    gpus = _gpu_info()
     return {
         "node_id": node_id,
         "hostname": host,
@@ -114,8 +116,8 @@ def collect_hardware(role: str = "runner") -> dict:
         "logical_cores": logical,
         "physical_cores": physical,
         "ram_bytes": _ram_bytes(),
-        "gpus": _gpu_info(),
-        "capabilities": ["matrixflow-discovery-v1"] + (["cuda-visible"] if _gpu_info() else []),
+        "gpus": gpus,
+        "capabilities": ["matrixflow-discovery-v1"] + (["cuda-visible"] if any(gpu.get("backend") == "CUDA/PyTorch" for gpu in gpus) else []),
         "reported_at": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
 
