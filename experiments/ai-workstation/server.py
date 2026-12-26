@@ -144,6 +144,17 @@ def _external_tool_definitions():
             "parameters":{"type":"object","properties":{},"additionalProperties":False}}}
     ]
 
+class _RejectExternalRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Do not forward bearer credentials to an unexpected redirect target.
+        return None
+
+_EXTERNAL_OPENER = urllib.request.build_opener(_RejectExternalRedirect)
+
+def _external_urlopen(request, timeout):
+    """Open only the configured endpoint; external redirects are deliberately blocked."""
+    return _EXTERNAL_OPENER.open(request, timeout=timeout)
+
 def _external_request(protocol, base_url, model, key, messages, tools_enabled=False):
     if protocol == "openai":
         url=base_url+"/chat/completions"
@@ -165,9 +176,10 @@ def _external_request(protocol, base_url, model, key, messages, tools_enabled=Fa
         request=urllib.request.Request(url,data=json.dumps(payload).encode("utf-8"),
                                       headers=_provider_headers(protocol,key),method="POST")
         try:
-            return urllib.request.urlopen(request,timeout=240)
+            return _external_urlopen(request,timeout=240)
         except urllib.error.HTTPError as exc:
             detail=exc.read(2000).decode("utf-8","replace")
+            exc.mf_detail=detail
             lowered=detail.lower()
             unsupported=("unsupported parameter" in lowered or "unknown parameter" in lowered
                          or "unrecognized parameter" in lowered or "not supported" in lowered)
@@ -866,7 +878,7 @@ class Handler(BaseHTTPRequestHandler):
                   "provider_timing":"provider usage when available; otherwise server wall time"}
             emit(done)
         except urllib.error.HTTPError as exc:
-            detail=exc.read(1200).decode("utf-8","replace")
+            detail=getattr(exc,"mf_detail","") or exc.read(1200).decode("utf-8","replace")
             if not headers_sent:
                 self.send(502,json.dumps({"ok":False,"error":"External API returned HTTP "+str(exc.code)+": "+detail[:220]}))
             else:
@@ -926,7 +938,7 @@ class Handler(BaseHTTPRequestHandler):
                 cfg=dict(EXTERNAL_PROVIDER)
                 suffix="/models" if cfg["protocol"]=="openai" else "/tags"
                 request=urllib.request.Request(cfg["base_url"]+suffix,headers=_provider_headers(cfg["protocol"],cfg.get("api_key")))
-                with urllib.request.urlopen(request,timeout=20) as response:
+                with _external_urlopen(request,timeout=20) as response:
                     payload=json.loads(response.read(2*1024*1024))
                 if cfg["protocol"]=="openai":
                     models=[x.get("id","") for x in payload.get("data",[]) if x.get("id")]
