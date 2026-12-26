@@ -1,0 +1,40 @@
+name: MatrixFlow Node Agent v0.1
+on:
+  push:
+    branches: [matrixflow-distributed-os-stage1-20261227]
+    paths:
+      - 'experiments/distributed-os/node-agent/**'
+      - '.github/workflows/matrixflow-node-agent.yml'
+  pull_request:
+    paths:
+      - 'experiments/distributed-os/node-agent/**'
+      - '.github/workflows/matrixflow-node-agent.yml'
+  workflow_dispatch:
+jobs:
+  build-and-smoke-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and test
+        run: cargo test --manifest-path experiments/distributed-os/node-agent/Cargo.toml --all-targets
+      - name: Start coordinator and two agents
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/distributed-os/node-agent
+          cargo build
+          ./target/debug/mf-node coordinator 127.0.0.1:47831 > coordinator.log 2>&1 &
+          coordinator_pid=$!
+          trap 'kill "$coordinator_pid" 2>/dev/null || true; kill $(jobs -pr) 2>/dev/null || true' EXIT
+          sleep 1
+          ./target/debug/mf-node agent 127.0.0.1:47831 ci-node-a > agent-a.log 2>&1 &
+          ./target/debug/mf-node agent 127.0.0.1:47831 ci-node-b > agent-b.log 2>&1 &
+          sleep 8
+          grep -q 'NODE_REGISTERED id=ci-node-a' coordinator.log
+          grep -q 'NODE_REGISTERED id=ci-node-b' coordinator.log
+          grep -q 'NODE_HEARTBEAT id=ci-node-a' coordinator.log
+          grep -q 'NODE_HEARTBEAT id=ci-node-b' coordinator.log
+          echo 'NODE_AGENT_SMOKE_TEST=PASS'
+          cat coordinator.log
