@@ -268,6 +268,12 @@ Scope: one controlled dropped data segment in each direction. Random loss, packe
 
 A stronger bidirectional fault-injection run also passed: [run #51894556270](https://github.com/pirateal/MatrixFlow/actions/runs/51894556270). Both Alice and Bob independently discarded their first inbound TCP data segment, observed retransmission of the same TCP sequence number, and completed all eight streams. All 16 application-side per-flow SHA-256 checks matched. This verifies single-segment loss recovery in both directions for this test configuration; it is not a random-loss or sustained-loss benchmark.
 
+### Verified larger concurrent TCP transfer and throughput baseline
+
+[Run #51896747092](https://github.com/pirateal/MatrixFlow/actions/runs/51896747092) passed with eight simultaneous connections carrying 64 KiB per connection in both directions: 512 KiB Alice-to-Bob and 512 KiB Bob-to-Alice. All eight SHA-256 comparisons passed, and the same-flow reordering test passed at both endpoints.
+
+Measured application throughput was approximately 0.004 MiB/s per direction over the current HTTPS polling/mailbox relay (Alice: 139.394 seconds; Bob: 140.740 seconds). This is a deliberately recorded baseline, not a performance claim. It identifies per-packet HTTPS relay overhead as the next major optimization target.
+
 ### Verified same-flow TCP packet reordering
 
 [Run #51896134017](https://github.com/pirateal/MatrixFlow/actions/runs/51896134017) deliberately delivered the second TCP data segment before the first at both TUN receive endpoints. The corrected test binds both packets to the same IPv4/TCP 4-tuple and requires the `same_flow=true` marker. Both endpoints passed, all eight 16 KiB streams completed, and every SHA-256 digest matched. An earlier run (#51895487480) was excluded because its first implementation could compare packets from different TCP connections; the corrected test avoids that false positive.
