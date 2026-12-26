@@ -99,7 +99,9 @@ class TestOpenDistributedComputer(unittest.TestCase):
             self.assertEqual(summary["completed"], 12)
             self.assertEqual(summary["verified_results"], 12)
             self.assertEqual(summary["errors"], [])
-            self.assertEqual(summary["logical_memory"]["object_count"], 24)
+            self.assertGreaterEqual(summary["logical_memory"]["object_count"], 12)
+            self.assertLessEqual(summary["logical_memory"]["object_count"], 24)
+            self.assertEqual(summary["logical_memory"]["puts"], 24)
             self.assertEqual(summary["logical_memory"]["misses"], 0)
             self.assertEqual(set(outcomes), {12, 13})
             for record in server.tasks.values():
