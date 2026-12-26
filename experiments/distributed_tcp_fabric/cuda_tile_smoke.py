@@ -20,8 +20,9 @@ def main() -> int:
     if not args.token:
         parser.error("set MF_CUDA_TOKEN or pass --token")
     n = args.size
-    if not 1 <= n <= 2048:
-        parser.error("--size must be between 1 and 2048")
+    # Two square FP32 inputs must fit in one 16 MiB MF frame.
+    if not 1 <= n <= 1448:
+        parser.error("--size must be between 1 and 1448")
 
     # Deterministic, non-random inputs make the smoke test reproducible.
     a_values = [((i * 7 + 3) % 31 - 15) / 16.0 for i in range(n * n)]
