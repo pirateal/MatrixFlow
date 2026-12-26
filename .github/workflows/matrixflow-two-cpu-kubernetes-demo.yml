@@ -218,7 +218,10 @@ jobs:
             sleep 2
           done
           test -n "$SITEURL"
-          curl -fsS --retry 20 --retry-delay 2 --retry-connrefused "$SITEURL/" -o /tmp/live.html
+          kill -0 "$SITEPID" || { cat /tmp/site-tunnel.log; exit 1; }
+          # Quick Tunnel DNS can lag behind the URL announcement. Retry DNS,
+          # connection, and HTTP failures instead of failing on the first lookup.
+          curl -fsS --connect-timeout 5 --max-time 15 --retry 30 --retry-delay 2 --retry-max-time 180 --retry-all-errors "$SITEURL/" -o /tmp/live.html
           grep -q "Two CPUs. One Kubernetes cluster." /tmp/live.html
           echo "MATRIXFLOW_K8S_PUBLIC_URL=$SITEURL"
           echo "MATRIXFLOW_K8S_TWO_NODE_CLUSTER=PASS"
