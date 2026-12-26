@@ -1,9 +1,6 @@
 name: MatrixFlow Single Linux Desktop
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - ".github/workflows/matrixflow-single-linux-desktop.yml"
 permissions:
   contents: read
   actions: read
@@ -24,6 +21,38 @@ jobs:
             xvfb x11-utils x11vnc novnc websockify nginx xterm \
             git curl wget jq unzip zip build-essential python3 python3-venv python3-pip \
             htop procps pciutils lshw iproute2 iputils-ping net-tools ca-certificates
+      - name: Create alex sudo administrator
+        env:
+          ALEX_SUDO_PASSWORD: ${{ secrets.ALEX_SUDO_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ALEX_SUDO_PASSWORD:-}" ]; then
+            echo "::warning::ALEX_SUDO_PASSWORD secret is not configured; the alex administrator account was not created."
+            {
+              echo "### Optional administrator account"
+              echo "The alex sudo account was skipped because the repository secret ALEX_SUDO_PASSWORD is not configured."
+              echo "Add a new unique password as that secret, then start a new desktop run to enable the account."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "${#ALEX_SUDO_PASSWORD}" -lt 16 ]; then
+            echo "::error::ALEX_SUDO_PASSWORD must be at least 16 characters."
+            exit 1
+          fi
+          if ! id alex >/dev/null 2>&1; then
+            sudo useradd --create-home --shell /bin/bash alex
+          fi
+          printf '%s:%s\n' alex "$ALEX_SUDO_PASSWORD" | sudo chpasswd
+          sudo usermod -aG sudo alex
+          echo 'alex ALL=(ALL:ALL) ALL' | sudo tee /etc/sudoers.d/90-matrixflow-alex >/dev/null
+          sudo chmod 0440 /etc/sudoers.d/90-matrixflow-alex
+          sudo visudo -cf /etc/sudoers.d/90-matrixflow-alex
+          {
+            echo "### Linux administrator account"
+            echo "Created local user **alex** with membership in the **sudo** group."
+            echo "Use `su - alex` to switch to the account, then `sudo` for administrative commands."
+            echo "The password is supplied through GitHub Actions Secrets and is not printed in logs."
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Start virtual display and XFCE desktop
         run: |
           set -euo pipefail
