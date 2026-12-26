@@ -156,3 +156,18 @@ Run 51958725916 checked whether a GitHub-hosted runner had a public IPv6 address
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/51958725916
 
 This does not change the working reverse-TCP relay design. Direct peer TCP remains unproven; the verified option is outbound TCP from each peer to the public relay.
+
+
+## Reusable framed transport prototype
+
+Added `experiments/distributed_tcp_fabric/mf_tcp_protocol.py` as a standalone experimental helper (not a package dependency). It provides:
+- Versioned, length-prefixed MatrixFlow frames.
+- Peer ID, sequence number, flags, and frame type.
+- SHA-256 payload integrity checking.
+- Exact-read handling for fragmented TCP streams.
+- Maximum payload enforcement.
+- FP4 high-nibble/low-nibble packing with odd-length padding validation.
+
+Nine unit tests pass, including fragmented stream delivery, checksum corruption, truncated frames, oversized frames, and FP4 packing.
+
+CI run: https://github.com/pirateal/MatrixFlow/actions/runs/51958865808
