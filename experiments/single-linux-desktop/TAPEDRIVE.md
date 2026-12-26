@@ -10,13 +10,13 @@ Keep the working browser-accessible XFCE desktop, but restore useful state on a 
 
 The compressed matrixflow-workstation-tape.tar.gz contains a whitelist of useful state under /home/alex:
 - workspace/ projects and working files
-- selected XFCE, terminal and Thunar preferences
+- selected XFCE, terminal and Thunar preferences for both alex and the active desktop account (normally runner)
 - selected OpenCode configuration, excluding authentication
 - shell startup configuration
 - a list of extra manually installed apt packages
 - optional Python requirements from /home/alex/.venvs/matrixflow
 
-Credentials, SSH keys, browser profiles/cookies and caches are excluded. A SHA-256 checksum is verified before extraction.
+Credentials, SSH keys, browser profiles/cookies and caches are excluded. The active desktop account's settings are stored under its own home directory in the archive, while the shared project workspace is stored under /home/alex. A SHA-256 checksum is verified before extraction.
 
 ## Lifecycle
 
