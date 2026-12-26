@@ -99,8 +99,8 @@ def scan_tree(root, extra):
             elif item["type"] == "symlink":
                 item["target"] = os.readlink(p)
             elif item["type"] == "special":
-                # Device nodes, sockets and FIFOs are recorded but not recreated.
-                item["device"] = st.st_rdev
+                # Runtime devices, sockets and FIFOs are not portable system state.
+                continue
             entries.append(item)
     return entries
 
