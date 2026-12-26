@@ -91,12 +91,19 @@ class DurableTaskQueue:
                     attempts INTEGER NOT NULL DEFAULT 0,
                     max_attempts INTEGER NOT NULL,
                     last_error TEXT,
+                    completed_by TEXT,
                     result BLOB,
                     result_sha256 TEXT,
                     completed_at REAL
                 )
                 """
             )
+            # Migrate databases created before worker attribution was added.
+            task_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(tasks)")
+            }
+            if "completed_by" not in task_columns:
+                connection.execute("ALTER TABLE tasks ADD COLUMN completed_by TEXT")
             connection.execute(
                 """
                 CREATE INDEX IF NOT EXISTS idx_tasks_claim
@@ -407,6 +414,7 @@ class DurableTaskQueue:
                 SET status = 'succeeded',
                     result = ?,
                     result_sha256 = ?,
+                    completed_by = ?,
                     completed_at = ?,
                     updated_at = ?,
                     lease_owner = NULL,
@@ -420,7 +428,7 @@ class DurableTaskQueue:
                   AND lease_expires_at > ?
                 """,
                 (
-                    sqlite3.Binary(result), digest, timestamp, timestamp,
+                    sqlite3.Binary(result), digest, worker_id, timestamp, timestamp,
                     task_id, worker_id, lease_token, timestamp,
                 ),
             ).rowcount
