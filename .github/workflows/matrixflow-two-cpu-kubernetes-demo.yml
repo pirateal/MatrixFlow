@@ -72,13 +72,13 @@ jobs:
           done
           test -n "${URL:-}"
           echo "url=$URL" >> "$GITHUB_OUTPUT"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="MFK8S_$GITHUB_RUN_ID_RELAY url=$URL" >/dev/null
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="MFK8S_${GITHUB_RUN_ID}_RELAY url=$URL" >/dev/null
       - name: Keep relay alive until cluster test finishes
         run: |
           set -euo pipefail
           for i in $(seq 1 330); do
             comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
-            printf '%s' "$comments" | jq -e --arg m "MFK8S_$GITHUB_RUN_ID_DONE" 'any(.[]; (.body|contains($m)))' >/dev/null && exit 0
+            printf '%s' "$comments" | jq -e --arg m "MFK8S_${GITHUB_RUN_ID}_DONE" 'any(.[]; (.body|contains($m)))' >/dev/null && exit 0
             sleep 2
           done
           echo "Timed out waiting for cluster completion" >&2
@@ -103,7 +103,7 @@ jobs:
         id: connect
         run: |
           set -euo pipefail
-          MARK="MFK8S_$GITHUB_RUN_ID_RELAY"
+          MARK="MFK8S_${GITHUB_RUN_ID}_RELAY"
           URL=""
           for i in $(seq 1 90); do
             C=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
@@ -128,8 +128,8 @@ jobs:
           sudo ip addr add 10.240.0.2/24 dev mvtun0 || true
           sudo ip link set mvtun0 mtu 1300 up
           sudo ip route replace 10.240.0.1/32 dev mvtun0
-          echo "MFK8S_$GITHUB_RUN_ID_BOB_TUN_READY" >/tmp/bob-ready
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="MFK8S_$GITHUB_RUN_ID_BOB_TUN_READY" >/dev/null
+          echo "MFK8S_${GITHUB_RUN_ID}_BOB_TUN_READY" >/tmp/bob-ready
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="MFK8S_${GITHUB_RUN_ID}_BOB_TUN_READY" >/dev/null
           CLUSTER_TOKEN="mf-k8s-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           for i in $(seq 1 120); do
             if curl -ksS --connect-timeout 2 https://10.240.0.1:6443/readyz >/dev/null; then break; fi
@@ -139,11 +139,11 @@ jobs:
           curl -fsSL https://get.k3s.io | sudo env K3S_URL=https://10.240.0.1:6443 K3S_TOKEN="$CLUSTER_TOKEN" INSTALL_K3S_VERSION="v1.31.6+k3s1" sh -s - agent --node-name bob --node-ip 10.240.0.2 --flannel-iface mvtun0
           for i in $(seq 1 150); do
             curl -fsS "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" >/tmp/comments.json
-            grep -q "MFK8S_$GITHUB_RUN_ID_DONE" /tmp/comments.json && break
+            grep -q "MFK8S_${GITHUB_RUN_ID}_DONE" /tmp/comments.json && break
             sleep 2
           done
           sudo journalctl -u k3s-agent --no-pager -n 80 || true
-          grep -q "MFK8S_$GITHUB_RUN_ID_DONE" /tmp/comments.json
+          grep -q "MFK8S_${GITHUB_RUN_ID}_DONE" /tmp/comments.json
           sudo systemctl stop k3s-agent || true
           kill "$TUNPID" 2>/dev/null || true
 
@@ -160,7 +160,7 @@ jobs:
         id: connect
         run: |
           set -euo pipefail
-          MARK="MFK8S_$GITHUB_RUN_ID_RELAY"; URL=""
+          MARK="MFK8S_${GITHUB_RUN_ID}_RELAY"; URL=""
           for i in $(seq 1 90); do
             C=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
             URL=$(printf '%s' "$C" | jq -r --arg m "$MARK" '[.[]|select(.body|contains($m))|.body]|last//""' | grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com'|tail -1 || true)
@@ -214,8 +214,8 @@ jobs:
           grep -q "Two CPUs. One Kubernetes cluster." /tmp/live.html
           echo "MATRIXFLOW_K8S_PUBLIC_URL=$SITEURL"
           echo "MATRIXFLOW_K8S_TWO_NODE_CLUSTER=PASS"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="MFK8S_$GITHUB_RUN_ID_LIVE URL=$SITEURL" >/dev/null
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="MFK8S_$GITHUB_RUN_ID_DONE" >/dev/null
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="MFK8S_${GITHUB_RUN_ID}_LIVE URL=$SITEURL" >/dev/null
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" -f body="MFK8S_${GITHUB_RUN_ID}_DONE" >/dev/null
           sleep 240
           kill "$SITEPID" 2>/dev/null || true
           sudo systemctl stop k3s || true
