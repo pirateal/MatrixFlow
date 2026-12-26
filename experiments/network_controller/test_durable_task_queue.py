@@ -174,6 +174,22 @@ class DurableTaskQueueTests(unittest.TestCase):
         self.assertEqual(self.queue.stats(queue_name="gpu")["queued"], 1)
         self.assertEqual(self.queue.stats(queue_name="cpu")["total"], 0)
 
+    def test_phase_gates_and_worker_acknowledgements_survive_queue_reopen(self) -> None:
+        self.queue.set_gate("phase-one", "released", now=10.0)
+        self.queue.acknowledge_gate("phase-one", "worker-0", "ready", now=11.0)
+        self.queue.acknowledge_gate("phase-one", "worker-1", "ready", now=12.0)
+
+        restarted = DurableTaskQueue(self.database)
+        gate = restarted.get_gate("phase-one")
+        self.assertEqual(gate["state"], "released")
+        self.assertEqual(
+            {worker: entry["value"] for worker, entry in gate["acknowledgements"].items()},
+            {"worker-0": "ready", "worker-1": "ready"},
+        )
+
+        restarted.set_gate("phase-one", "done", now=13.0)
+        self.assertEqual(restarted.get_gate("phase-one")["state"], "done")
+
 
     def test_eight_workers_drain_shared_queue_and_results_survive_reopen(self) -> None:
         """Exercise concurrent leases and verify every result after reopening SQLite."""
