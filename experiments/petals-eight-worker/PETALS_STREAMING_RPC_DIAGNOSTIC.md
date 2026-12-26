@@ -172,3 +172,43 @@ Two more workflow defects were found while checking why the seven-worker client 
 2. The explanatory comments for `--max_batch_size` had been placed directly after a shell line ending in `\\`. Bash consumes the escaped newline before parsing comments; that interrupted the multi-line command and meant the worker-side CLI argument was not reliably part of the Python command. Commit [c86ed3a](https://github.com/pirateal/MatrixFlow/commit/c86ed3acf71dd3c72f29b3ef18b17fdd6a469148) moves the comments before the command and keeps `--max_batch_size "$MF_WORKER_MAX_BATCH_TOKENS"` inside the continued Petals invocation.
 
 The newest run [#51904961306](https://github.com/pirateal/MatrixFlow/actions/runs/51904961306) is queued on commit `c86ed3a` at the time of this note. It is the first run containing the worker-side shell correction and the longer bounded route wait. The 205-token preflight from #51903991638 validated the exact prompt but that run was cancelled before worker-side inference; it must not be counted as a distributed model pass.
+
+## Larger-model scale-up: Hermes 3 Llama 3.1 8B across eight CPU runners
+
+### Model choice
+
+The initial 7B candidate `NousResearch/Nous-Hermes-llama-2-7b` was not a good fit for the current ephemeral-runner loader. Petals' pinned server loader checks for a safetensors index; if none exists it downloads the complete non-sharded weight file. This checkpoint exposes a single 13.5 GB `model.safetensors` file, larger than the worker's configured 8 GB model cache. The attempted 7B run also exposed a separate workflow-generation defect: literal backslashes were written before GitHub matrix expressions, so Petals received ranges such as `\\12:16` and rejected them before any model block was loaded. That 7B workflow and its client script were removed rather than retained as a misleading test target.
+
+The replacement is [NousResearch/Hermes-3-Llama-3.1-8B](https://huggingface.co/NousResearch/Hermes-3-Llama-3.1-8B). It keeps the standard Llama architecture Petals already imports, has 32 transformer layers and hidden size 4096, provides a native Hermes ChatML tool-call template, and its repository includes `model.safetensors.index.json` with four indexed safetensors shards rather than one monolithic weight file. Petals' indexed server loader selects only files containing the assigned layer prefix, which is why this layout is preferable for ephemeral CPU workers. The model uses Meta's Llama 3.1 license, not an MIT license.
+
+### Eight-runner layout
+
+The new workflow `matrixflow-petals-hermes3-8b-eight-worker.yml` assigns four consecutive transformer layers to each distinct GitHub-hosted Linux runner:
+
+| Worker | Layer range |
+|---|---:|
+| hermes3-8b-worker-0 | 0–3 |
+| hermes3-8b-worker-1 | 4–7 |
+| hermes3-8b-worker-2 | 8–11 |
+| hermes3-8b-worker-3 | 12–15 |
+| hermes3-8b-worker-4 | 16–19 |
+| hermes3-8b-worker-5 | 20–23 |
+| hermes3-8b-worker-6 | 24–27 |
+| hermes3-8b-worker-7 | 28–31 |
+
+The workflow preflight installs the same Petals source revision used by the validated Hermes 3 setup (`22afba627a7eb4fcfe9418c49472c6a51334b8ac`), validates `model_type=llama`, `LlamaForCausalLM`, 32 layers, hidden size 4096, the tokenizer's native chat template, and the exact indexed checkpoint. It walks the weight map and prints the distinct shard files required for each four-layer worker range before eight model runners are scheduled.
+
+Workers use `--max_batch_size 256` and `--inference_max_length 256`, fixing the earlier one-token prefill limit. The client reuses the existing explicit Petals `InferenceSession`, performs one-token cached decode RPCs, records the actual owner of every remote layer, and validates the returned `get_cluster_status(cluster=alpha)` tool-call JSON. Tool calls are parsed only; they are not executed.
+
+### Acceptance criteria
+
+Do not count the experiment as passed until the same run proves all of the following:
+
+- Preflight logs `SAFETENSORS_INDEX=PASS`, four unique shard files, all 32 layer prefixes, and `HERMES3_8B_PREFLIGHT=PASS`.
+- Eight distinct worker names announce their exact assigned ranges, with every one of the 32 remote blocks online.
+- Client logs `REMOTE_BLOCK_COVERAGE=32/32` and `REMOTE_WORKER_COUNT=8`, followed by `DIRECT_RPC_TEST=PASS`.
+- The client logs successful cached decode RPCs and a generated token response.
+- The parser emits `HERMES_TOOL_CALL_FORMAT=PASS` with the expected tool name and `cluster=alpha`.
+- All eight worker jobs and the distributed client job finish successfully.
+
+The first run is [#51906554786](https://github.com/pirateal/MatrixFlow/actions/runs/51906554786), created from commit [0a58833](https://github.com/pirateal/MatrixFlow/commit/0a588332e6b2c487304b76ef12c533ea762a959e). Its preflight was still installing Petals at the time of this note; no 8B block load or inference result is claimed yet.
