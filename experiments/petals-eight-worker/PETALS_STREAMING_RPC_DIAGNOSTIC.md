@@ -148,10 +148,17 @@ Inspection of the pinned Petals source at commit `22afba627a7eb4fcfe9418c49472c6
 
 Corrected the Hermes worker command to `--max_batch_size 256`, matching `--inference_max_length 256`. This still limits requests to one sequence (batch size 1), but allows a prefill up to the worker's configured sequence length. The change is in commit [127777d](https://github.com/pirateal/MatrixFlow/commit/127777d50a23170522d96c777e657895cbbd9cf1).
 
-This is a source-confirmed configuration defect and a necessary fix. The corrected seven-worker run [#51903722306](https://github.com/pirateal/MatrixFlow/actions/runs/51903722306) was queued at the time of this note. Do not count Hermes as passing until the run demonstrates 28/28 remote blocks, successful prefill and cached decode RPCs, a parsed `get_cluster_status` call for cluster `alpha`, and successful client/worker job conclusions.
+This is a source-confirmed configuration defect and a necessary fix. The workflow now shares `MF_WORKER_MAX_LENGTH=256` and `MF_WORKER_MAX_BATCH_TOKENS=256` between the server command and client generation budget. Its preflight imports the exact `make_tool_prompt()` function used by the client, tokenizes that prompt, and verifies that the real prefill fits both configured caps before the model workers start.
+
+The corrected seven-worker run [#51903991638](https://github.com/pirateal/MatrixFlow/actions/runs/51903991638) was queued at the time of this note. Earlier queued run [#51903722306](https://github.com/pirateal/MatrixFlow/actions/runs/51903722306) contains the 256-token worker-cap fix, but predates the shared-capacity preflight and workflow-serialization refinements. Do not count Hermes as passing until a corrected run demonstrates 28/28 remote blocks, successful prefill and cached decode RPCs, a parsed `get_cluster_status` call for cluster `alpha`, and successful client/worker job conclusions.
 
 ### Hermes diagnostic improvements
 
 - Commit [c447c95](https://github.com/pirateal/MatrixFlow/commit/c447c95dda68a70b3f11e8f8d2e394389a7f1b90) changed the server-side inference trace to log `BaseException` terminations, including `asyncio.CancelledError`, not only ordinary exceptions.
 - Commit [7db0840](https://github.com/pirateal/MatrixFlow/commit/7db0840cd839c24a61a13fc00ad75502527185cb) changed Hermes generation to use one explicit Petals `InferenceSession`, one token per decode RPC, and bounded request retries/timeouts. It also traces requests entering the client's queue-to-stream adapter.
 - Earlier Hermes run [#51900591406](https://github.com/pirateal/MatrixFlow/actions/runs/51900591406) discovered all 28 blocks across seven workers, but did not complete inference. That remains a failed inference attempt, not a success.
+
+
+### Petals runner concurrency control
+
+The Hermes workflow previously used `matrixflow-petals-hermes3-${{ github.run_id }}` as its concurrency group. Because every run has a unique ID, that did not serialize anything and allowed multiple seven-worker model swarms to compete for hosted runners. Commit [4720689](https://github.com/pirateal/MatrixFlow/commit/472068905e9547378d5561c191ea431d483f0761) aligns it with the shared per-branch `matrixflow-petals-${{ github.ref }}` group used by the other Petals workflows, cancelling superseded runs instead of allowing duplicate model loads.
