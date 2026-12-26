@@ -109,12 +109,12 @@ jobs:
         run: |
           set -euo pipefail
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
-            -f body="MVTCP_$GITHUB_RUN_ID_GATEWAY url=$MVTCP_URL" >/dev/null
+            -f body="MVTCP_${GITHUB_RUN_ID}_GATEWAY url=$MVTCP_URL" >/dev/null
           echo "MVTCP_PUBLIC_RELAY=READY"
       - name: Wait for cross-runner packet exchange
         run: |
           set -euo pipefail
-          marker="MVTCP_$GITHUB_RUN_ID_DONE"
+          marker="MVTCP_${GITHUB_RUN_ID}_DONE"
           DONE=0
           for attempt in $(seq 1 150); do
             comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
@@ -147,7 +147,7 @@ jobs:
         id: discover
         run: |
           set -euo pipefail
-          marker="MVTCP_$GITHUB_RUN_ID_GATEWAY"
+          marker="MVTCP_${GITHUB_RUN_ID}_GATEWAY"
           URL=""
           for attempt in $(seq 1 90); do
             comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
@@ -179,7 +179,7 @@ jobs:
           done
           test -f /tmp/mvtcp-bob-ready
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
-            -f body="MVTCP_$GITHUB_RUN_ID_BOB_READY" >/dev/null
+            -f body="MVTCP_${GITHUB_RUN_ID}_BOB_READY" >/dev/null
           wait "$PID"
           cat /tmp/mvtcp-bob.log
           grep -q "MVTCP_CROSS_RUNNER_TUN=PASS" /tmp/mvtcp-bob.log
@@ -197,8 +197,8 @@ jobs:
         id: discover
         run: |
           set -euo pipefail
-          gateway_marker="MVTCP_$GITHUB_RUN_ID_GATEWAY"
-          bob_marker="MVTCP_$GITHUB_RUN_ID_BOB_READY"
+          gateway_marker="MVTCP_${GITHUB_RUN_ID}_GATEWAY"
+          bob_marker="MVTCP_${GITHUB_RUN_ID}_BOB_READY"
           URL=""
           READY=0
           for attempt in $(seq 1 120); do
@@ -224,7 +224,7 @@ jobs:
             --url "$MVTCP_URL" --user-id alice --peer-id bob \
             --local-ip 10.240.0.1 --peer-ip 10.240.0.2 --role client
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
-            -f body="MVTCP_$GITHUB_RUN_ID_DONE" >/dev/null
+            -f body="MVTCP_${GITHUB_RUN_ID}_DONE" >/dev/null
 
   cleanup:
     if: always()
