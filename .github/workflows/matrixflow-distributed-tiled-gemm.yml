@@ -1,0 +1,121 @@
+name: MatrixFlow CPU Distributed 2D Tiled GEMM
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "experiments/two-cpu-messaging-lab/distributed_tiled_gemm.py"
+      - ".github/workflows/matrixflow-distributed-tiled-gemm.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-distributed-tiled-gemm
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare 2D tile matrix operands
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install NumPy
+        run: python -m pip install --upgrade pip numpy
+      - name: Generate 70x70 operands and serial reference
+        run: python experiments/two-cpu-messaging-lab/distributed_tiled_gemm.py prepare --size 70 --tile-size 16 --seed 20261226 --output tiled-input.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-tiled-gemm-input
+          path: tiled-input.json
+          retention-days: 2
+
+  worker-a:
+    name: 2D matrix tile worker CPU A
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install NumPy
+        run: python -m pip install --upgrade pip numpy
+      - name: Download shared matrix operands
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-tiled-gemm-input
+          path: input
+      - name: Compute CPU A output tiles
+        run: python experiments/two-cpu-messaging-lab/distributed_tiled_gemm.py worker --input input/tiled-input.json --worker-index 0 --workers 2 --worker-name cpu-a --output worker-a.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-tiled-gemm-worker-a
+          path: worker-a.json
+          retention-days: 2
+
+  worker-b:
+    name: 2D matrix tile worker CPU B
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install NumPy
+        run: python -m pip install --upgrade pip numpy
+      - name: Download shared matrix operands
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-tiled-gemm-input
+          path: input
+      - name: Compute CPU B output tiles
+        run: python experiments/two-cpu-messaging-lab/distributed_tiled_gemm.py worker --input input/tiled-input.json --worker-index 1 --workers 2 --worker-name cpu-b --output worker-b.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-tiled-gemm-worker-b
+          path: worker-b.json
+          retention-days: 2
+
+  aggregate:
+    name: Reassemble and verify all 2D output tiles
+    needs: [prepare, worker-a, worker-b]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install NumPy
+        run: python -m pip install --upgrade pip numpy
+      - name: Download original matrix operands
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-tiled-gemm-input
+          path: input
+      - name: Download worker A tiles
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-tiled-gemm-worker-a
+          path: worker-a
+      - name: Download worker B tiles
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-tiled-gemm-worker-b
+          path: worker-b
+      - name: Assemble and compare against serial GEMM
+        run: python experiments/two-cpu-messaging-lab/distributed_tiled_gemm.py aggregate --input input/tiled-input.json --results-glob "worker-*/*.json" --workers 2 --output tiled-gemm-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-distributed-tiled-gemm-report
+          path: tiled-gemm-report.json
+          retention-days: 7
