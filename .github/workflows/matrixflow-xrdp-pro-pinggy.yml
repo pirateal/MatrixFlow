@@ -226,11 +226,11 @@ jobs:
           chmod 700 "$XDG_RUNTIME_DIR"
           rm -rf "$XDG_CACHE_HOME/sessions"
 
-          # dbus-run-session creates this address. Never clear it: xfconfd
-          # requires the same live D-Bus session to serve XFCE settings.
+          # xrdp-sesman starts this script as its default window manager.
+          # Create a private bus here instead of relying on Xsession or
+          # inherited GitHub-runner D-Bus variables.
           if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-            echo "D-Bus session bus is missing." >&2
-            exit 1
+            exec dbus-run-session -- "$0" "$@"
           fi
           XFCONFD_BIN="$(command -v xfconfd || find /usr/lib -name xfconfd -print -quit)"
           if [ -z "$XFCONFD_BIN" ] || [ ! -x "$XFCONFD_BIN" ]; then
@@ -430,7 +430,17 @@ jobs:
             echo "- Chrome page-render smoke test: passed"
           } >> "$GITHUB_STEP_SUMMARY"
 
+          # Force xrdp-sesman to start the known-good MatrixFlow wrapper.
+          # The default startwm.sh delegates to /etc/X11/Xsession and can
+          # inherit runner XDG settings instead of using our private D-Bus.
+          test -f /etc/xrdp/sesman.ini
+          sudo sed -i \
+            -e 's|^EnableUserWindowManager=.*|EnableUserWindowManager=false|' \
+            -e 's|^DefaultWindowManager=.*|DefaultWindowManager=/usr/local/bin/matrixflow-desktop-session|' \
+            /etc/xrdp/sesman.ini
+          grep -E '^(EnableUserWindowManager|DefaultWindowManager)=' /etc/xrdp/sesman.ini
           sudo systemctl enable xrdp
+          sudo systemctl restart xrdp-sesman
           sudo systemctl restart xrdp
           sleep 3
           if ! sudo ss -lntp | grep -q ':3389'; then
