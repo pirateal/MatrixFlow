@@ -212,3 +212,25 @@ Next experiments:
 3. Add a sustained 1 MiB-per-flow run only after the 256 KiB test has reliable timing margins.
 4. Test controller restart explicitly; current in-memory queues are expected to lose in-flight frames. Do not claim session recovery until a durable/resumable design exists.
 5. Keep the third-node egress gateway behind explicit routing and destination/port ACL design; do not expose general internet egress.
+
+
+## 14. Eight-flow 256 KiB-per-flow sustained transfer — PASS
+
+The TCP stress payload was increased from 64 KiB to 256 KiB per connection. The worker's response-drain condition was increased to require the complete 2 MiB response total and all eight FIN packets, with a longer bounded drain window.
+
+[Cross-runner TCP run #51898321420](https://github.com/pirateal/MatrixFlow/actions/runs/51898321420) passed:
+- Eight concurrent TCP connections.
+- 262,144 bytes per connection in each direction.
+- 2,097,152 application bytes (2 MiB) Alice → Bob.
+- 2,097,152 application bytes (2 MiB) Bob → Alice.
+- 4 MiB total application payload, excluding TCP/IP and relay overhead.
+- All eight per-flow SHA-256 checks matched at both ends.
+- Same-flow out-of-order segment delivery passed at Alice and Bob.
+- Response drain observed 2,108,384 TCP payload bytes and all eight FIN packets at Bob; extra bytes are retransmission traffic, not duplicate application data.
+- Alice client measured 39.750 seconds and 0.050 MiB/s.
+- Bob server measured 34.827 seconds and 0.057 MiB/s.
+- Alice, Bob, gateway and cleanup jobs all completed successfully.
+
+This is a larger-workload correctness and throughput sample under the hosted-runner/HTTPS-relay topology. It does not establish production throughput or a controlled comparison against the earlier 64 KiB run; hosted-runner scheduling and network variance remain factors.
+
+Next scale gate: raise the payload to 1 MiB per flow only after preserving the 256 KiB run as a reproducible known-good checkpoint. Continue to require eight flow hashes, both reorder markers, full response-drain byte count and all workflow jobs passing.
