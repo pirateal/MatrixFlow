@@ -45,7 +45,10 @@ func (a *peerACL) AllowConnect(src peer.ID, _ ma.Multiaddr, dest peer.ID) bool {
 func parsePeerACL(raw string) (*peerACL, error) {
 	acl := &peerACL{allowed: make(map[peer.ID]struct{})}
 	raw = strings.TrimSpace(raw)
-	if raw == "" || raw == "*" {
+	if raw == "" {
+		return nil, fmt.Errorf("peer allow-list is required; pass explicit peer IDs or use '*' only for an intentionally public relay")
+	}
+	if raw == "*" {
 		acl.allowAll = true
 		return acl, nil
 	}
@@ -147,8 +150,8 @@ func main() {
 	maxDuration := flag.Duration("max-duration", 45*time.Minute, "maximum lifetime of one relay circuit")
 	maxCircuits := flag.Int("max-circuits", 16, "maximum concurrent circuits per peer")
 	bufferBytes := flag.Int("buffer-bytes", 32*1024, "relay copy buffer size")
-	allowPeers := flag.String("allow-peers", "*", "comma-separated peer ID allow-list; '*' allows all peers")
-	forcePublic := flag.Bool("force-public", true, "advertise relay service as public; use only after port forwarding is configured")
+	allowPeers := flag.String("allow-peers", os.Getenv("MATRIXFLOW_RELAY_ALLOW_PEERS"), "comma-separated peer ID allow-list; '*' explicitly allows all peers")
+	forcePublic := flag.Bool("force-public", false, "advertise relay service as public; enable only after port forwarding is configured")
 	flag.Parse()
 
 	if *tcpPort < 1 || *tcpPort > 65535 || *quicPort < 1 || *quicPort > 65535 {
