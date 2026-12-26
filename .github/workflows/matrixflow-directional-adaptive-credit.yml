@@ -34,7 +34,7 @@ jobs:
           PYTHONPATH=experiments/distributed_tcp_fabric python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_*.py' -v
           PYTHONPATH=experiments/distributed_tcp_fabric python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('MF_NATIVE_TRANSPORT_ENABLED', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
 
-      - name: Start same-connection window sweep coordinator
+      - name: Start adaptive directional coordinator
         shell: bash
         run: |
           PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/mf_directional_adaptive_coordinator.py > /tmp/mf-adaptive-credit.log 2>&1 &
@@ -69,14 +69,14 @@ jobs:
           print("MF_ADAPTIVE_CREDIT_ENDPOINT",match.group(1),match.group(2))
           PY
 
-      - name: Publish temporary sweep endpoint
+      - name: Publish temporary adaptive endpoint
         uses: actions/upload-artifact@v4
         with:
           name: mf-adaptive-credit-endpoint
           path: adaptive-credit-endpoint.txt
           retention-days: 1
 
-      - name: Verify window sweep completion
+      - name: Verify adaptive credit completion
         shell: bash
         run: |
           for i in $(seq 1 600); do
@@ -138,7 +138,7 @@ jobs:
           name: mf-adaptive-credit-endpoint
           path: /tmp/mf-adaptive-credit-3
 
-      - name: Validate sweep endpoint
+      - name: Validate adaptive worker endpoint
         shell: bash
         run: |
           mkdir -p /tmp/mf-adaptive-credit
@@ -151,7 +151,7 @@ jobs:
           test -s /tmp/mf-adaptive-credit-host && test -s /tmp/mf-adaptive-credit-port
           echo "MF_ADAPTIVE_CREDIT_ENDPOINT_READY"
 
-      - name: Run adaptive credit-window sweep
+      - name: Run adaptive full-duplex FP4 worker
         env:
           MF_DIRECTIONAL_HOST_FILE: /tmp/mf-adaptive-credit-host
           MF_DIRECTIONAL_PORT_FILE: /tmp/mf-adaptive-credit-port
