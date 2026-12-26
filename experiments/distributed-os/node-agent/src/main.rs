@@ -217,6 +217,47 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                     }
                 }
             },
+            Ok(Message::FetchObject { object_id }) => {
+                let mut s=state.lock().unwrap();
+                if let Some(total)=s.object_totals.get(&object_id).copied() {
+                    s.fetching.insert(object_id.clone(), Vec::new());
+                    for index in 0..total {
+                        if let Some(place)=s.placements.get(&(object_id.clone(),index)) {
+                            s.fetch_queue.push_back((object_id.clone(),index,place.node_id.clone()));
+                        }
+                    }
+                    Message::Ack { accepted:true, message:format!("fetch queued for {total} shards"), task:None, shard:None, fetch:None, object_bytes:None }
+                } else { Message::Ack { accepted:false, message:"unknown object".into(), task:None, shard:None, fetch:None, object_bytes:None } }
+            },
+            Ok(Message::GetObject { object_id }) => {
+                let s=state.lock().unwrap();
+                match s.fetched.get(&object_id) {
+                    Some(bytes)=>Message::Ack { accepted:true, message:"object reconstructed".into(), task:None, shard:None, fetch:None, object_bytes:Some(bytes.clone()) },
+                    None=>Message::Ack { accepted:false, message:"object not yet reconstructed".into(), task:None, shard:None, fetch:None, object_bytes:None }
+                }
+            },
+            Ok(Message::ShardFetched { node_id, shard }) => {
+                let mut s=state.lock().unwrap();
+                let key=(shard.object_id.clone(),shard.index);
+                let valid=s.placements.get(&key).map(|p|p.node_id==node_id && p.checksum==shard.checksum).unwrap_or(false)
+                    && memory::checksum(&shard.bytes)==shard.checksum;
+                if valid {
+                    let collected={ let parts=s.fetching.entry(shard.object_id.clone()).or_default();
+                        if !parts.iter().any(|v|v.index==shard.index) { parts.push(shard.clone()); }
+                        parts.len()
+                    };
+                    let total=s.object_totals.get(&shard.object_id).copied().unwrap_or(0);
+                    if collected==total {
+                        if let Some(parts)=s.fetching.remove(&shard.object_id) {
+                            match memory::reassemble(&parts) {
+                                Ok(bytes)=>{ println!("OBJECT_RECONSTRUCTED id={} bytes={} shards={}",shard.object_id,bytes.len(),total); s.fetched.insert(shard.object_id.clone(),bytes); },
+                                Err(e)=>println!("OBJECT_RECONSTRUCTION_FAILED id={} error={e}",shard.object_id)
+                            }
+                        }
+                    }
+                    Message::Ack { accepted:true, message:"fetched shard verified".into(), task:None, shard:None, fetch:None, object_bytes:None }
+                } else { Message::Ack { accepted:false, message:"fetched shard ownership or checksum validation failed".into(), task:None, shard:None, fetch:None, object_bytes:None } }
+            },
             Ok(Message::ShardStored { node_id, shard }) => {
                 let mut s = state.lock().unwrap(); let key=(shard.object_id.clone(), shard.index);
                 let valid = s.shard_leases.get(&key).map(|owner| owner == &node_id).unwrap_or(false) && memory::checksum(&shard.bytes) == shard.checksum;
