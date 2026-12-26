@@ -250,7 +250,7 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                     node.online = true;
                     let task = s.queue.pop_front();
                     let shard_to_send = s.shard_queue.pop_front();
-                    let replica_to_send = s.replica_queue.iter().position(|(_,primary)| primary != &node_id).and_then(|i| s.replica_queue.remove(i)).map(|(shard,_)| shard);
+                    let replica_to_send = s.replica_queue.iter().position(|(shard,_)| { let key=(shard.object_id.clone(),shard.index); s.placements.get(&key).map(|place| place.node_id != node_id).unwrap_or(false) && !s.replicas.contains_key(&key) && !s.replica_leases.contains_key(&key) }).and_then(|i| s.replica_queue.remove(i)).map(|(shard,_)| shard);
                     if let Some(shard)=&replica_to_send { s.replica_leases.insert((shard.object_id.clone(),shard.index),node_id.clone()); println!("SHARD_REPLICA_ASSIGNED object={} index={} node={node_id}",shard.object_id,shard.index); }
                     let fetch_to_send = s.fetch_queue.iter().position(|(_,_,owner)| owner == &node_id).and_then(|i| s.fetch_queue.remove(i)).map(|(object,index,_)|(object,index));
                     if let Some(shard) = &shard_to_send { s.shard_leases.insert((shard.object_id.clone(), shard.index), node_id.clone()); println!("SHARD_ASSIGNED object={} index={} node={node_id}", shard.object_id, shard.index); }
