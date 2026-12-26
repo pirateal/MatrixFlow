@@ -20,6 +20,20 @@ jobs:
           for script in experiments/single-linux-desktop/setup-workstation.sh experiments/single-linux-desktop/tape-restore.sh experiments/single-linux-desktop/tape-save.sh experiments/single-linux-desktop/gpu-diagnostics.sh; do
             bash -n "$script"
           done
+          python3 -m py_compile experiments/single-linux-desktop/matrixflow_tapedrive.py
+          # Exercise the new single-file tape format against a synthetic root.
+          TEST_ROOT="$(mktemp -d)"
+          TEST_RESTORE="$(mktemp -d)"
+          mkdir -p "$TEST_ROOT/etc/matrixflow" "$TEST_ROOT/home/alex/Desktop"
+          printf 'server-config-test\n' > "$TEST_ROOT/etc/matrixflow/test.conf"
+          printf 'desktop-persistence-test\n' > "$TEST_ROOT/home/alex/Desktop/persist.txt"
+          python3 experiments/single-linux-desktop/matrixflow_tapedrive.py backup --root "$TEST_ROOT" --output "$RUNNER_TEMP/matrixflow-selftest.mftape"
+          python3 experiments/single-linux-desktop/matrixflow_tapedrive.py verify "$RUNNER_TEMP/matrixflow-selftest.mftape"
+          python3 experiments/single-linux-desktop/matrixflow_tapedrive.py restore "$RUNNER_TEMP/matrixflow-selftest.mftape" --target "$TEST_RESTORE"
+          cmp "$TEST_ROOT/etc/matrixflow/test.conf" "$TEST_RESTORE/etc/matrixflow/test.conf"
+          cmp "$TEST_ROOT/home/alex/Desktop/persist.txt" "$TEST_RESTORE/home/alex/Desktop/persist.txt"
+          rm -rf "$TEST_ROOT" "$TEST_RESTORE" "$RUNNER_TEMP/matrixflow-selftest.mftape"
+          echo "Single-file TapeDrive create/verify/restore self-test passed."
       - name: Create alex sudo administrator
         run: |
           set -euo pipefail
