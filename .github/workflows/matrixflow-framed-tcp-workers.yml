@@ -8,6 +8,7 @@ on:
     paths:
       - .github/workflows/matrixflow-framed-tcp-workers.yml
       - experiments/distributed_tcp_fabric/mf_tcp_protocol.py
+      - experiments/distributed_tcp_fabric/mf_framed_worker.py
 
 permissions:
   actions: read
@@ -27,7 +28,7 @@ jobs:
         shell: bash
         run: |
           cat > /tmp/mf_framed_server.py <<'PY'
-          import hashlib, socket, struct, sys, threading
+          import hashlib, os, socket, struct, subprocess, sys, threading
           sys.path.insert(0, "experiments/distributed_tcp_fabric")
           from mf_tcp_protocol import Frame, HELLO, HEARTBEAT, TASK, RESULT, ACK, PEER_DATA, PEER_ACK, DONE, recv_frame, send_frame, pack_fp4, unpack_fp4
           
@@ -202,6 +203,9 @@ jobs:
           srv.listen(WORKERS)
           srv.settimeout(180)
           print("MF_FRAMED_COORDINATOR_READY", flush=True)
+          local_env = os.environ.copy()
+          local_env.update({"WORKER_ID": "1", "MF_TCP_HOST": "127.0.0.1", "MF_TCP_PORT": "8765"})
+          local_worker = subprocess.Popen([sys.executable, "experiments/distributed_tcp_fabric/mf_framed_worker.py"], env=local_env)
           threads = []
           try:
               while len(threads) < WORKERS:
@@ -215,6 +219,7 @@ jobs:
               srv.close()
           for thread in threads:
               thread.join(timeout=3)
+          local_worker_rc = local_worker.wait(timeout=10)
           
           expected_peer_tasks = WORKERS * (WORKERS - 1)
           print(
@@ -228,6 +233,7 @@ jobs:
               "PEER_NODES", totals["peer_nodes"],
               "PEER_ACKS", totals["peer_acks"],
               "ERRORS", len(errors),
+              "LOCAL_WORKER_RC", local_worker_rc,
               flush=True
           )
           if (
@@ -242,6 +248,7 @@ jobs:
               or totals["peer_acks"] != expected_peer_tasks
               or len(routed_requests) != expected_peer_tasks
               or len(routed_acks) != expected_peer_tasks
+              or local_worker_rc != 0
               or errors
           ):
               raise SystemExit(1)
@@ -285,21 +292,21 @@ jobs:
         shell: bash
         run: |
           for i in $(seq 1 240); do
-            grep -q MF_FRAMED_TCP_INTEGRATION_PASS /tmp/mf-framed.log && break
+            grep -q MF_FRAMED_TCP_PEER_COMPUTE_PASS /tmp/mf-framed.log && break
             kill -0 "$(cat /tmp/mf-framed.pid)" 2>/dev/null || break
             sleep 2
           done
           cat /tmp/mf-framed.log
           kill "$(cat /tmp/mf-framed.pid)" 2>/dev/null || true
           kill "$(cat /tmp/mf-framed-pinggy.pid)" 2>/dev/null || true
-          grep -q MF_FRAMED_TCP_INTEGRATION_PASS /tmp/mf-framed.log
+          grep -q MF_FRAMED_TCP_PEER_COMPUTE_PASS /tmp/mf-framed.log
 
   workers:
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        worker_id: [1,2,3,4]
+        worker_id: [2,3,4]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -373,126 +380,6 @@ jobs:
           WORKER_ID: ${{ matrix.worker_id }}
         shell: bash
         run: |
-          python3 - <<'PY'
-          import hashlib, os, pathlib, socket, struct, sys, time
-          sys.path.insert(0, "experiments/distributed_tcp_fabric")
-          from mf_tcp_protocol import Frame, HELLO, HEARTBEAT, TASK, RESULT, ACK, PEER_DATA, PEER_ACK, DONE, recv_frame, send_frame, pack_fp4, unpack_fp4
-          
-          wid = int(os.environ["WORKER_ID"])
-          host = pathlib.Path("/tmp/host").read_text().strip()
-          port = int(pathlib.Path("/tmp/port").read_text().strip())
-          ROUNDS = 8
-          EXPECTED_NODES = 8192
-          PEER_NODES = 1024
-          
-          def transform(values, worker, seq):
-              return [(v * v + 3 * v + worker + seq) & 15 for v in values]
-          
-          start = time.perf_counter()
-          completed = 0
-          peer_targets = [dest for dest in range(1, 5) if dest != wid]
-          pending = {}
-          
-          with socket.create_connection((host, port), timeout=90) as s:
-              s.settimeout(120)
-              send_frame(s, Frame(HELLO, wid, 0, bytes([wid])))
-          
-              # First stage: receive coordinator work, compute locally, return results.
-              for seq in range(ROUNDS):
-                  task = recv_frame(s)
-                  if task.frame_type != TASK or task.peer_id != wid or task.sequence != seq:
-                      raise SystemExit("invalid coordinator task frame")
-                  if len(task.payload) < 8:
-                      raise SystemExit("short coordinator task payload")
-                  task_id, count = struct.unpack("!II", task.payload[:8])
-                  if task_id != ((wid << 16) | seq) or count != EXPECTED_NODES:
-                      raise SystemExit("coordinator task metadata mismatch")
-                  values = unpack_fp4(task.payload[8:], count)
-                  packed_result = pack_fp4(transform(values, wid, seq))
-                  send_frame(s, Frame(HEARTBEAT, wid, seq, struct.pack("!I", task_id)))
-                  body = struct.pack("!II", task_id, count) + packed_result
-                  send_frame(s, Frame(RESULT, wid, seq, body))
-                  ack = recv_frame(s)
-                  expected_ack = struct.pack("!I", task_id) + hashlib.sha256(packed_result).digest()
-                  if ack.frame_type != ACK or ack.peer_id != wid or ack.sequence != seq or ack.payload != expected_ack:
-                      raise SystemExit("coordinator ACK verification failed")
-                  completed += 1
-          
-              send_frame(s, Frame(DONE, wid, ROUNDS, b"core-complete"))
-              ready = recv_frame(s)
-              if ready.frame_type != DONE or ready.peer_id != wid or ready.payload != b"peer-stage-ready":
-                  raise SystemExit("peer-stage readiness marker mismatch")
-          
-              # Second stage: every worker submits a task to all three other workers.
-              for seq, dest in enumerate(peer_targets):
-                  values = [(i * 11 + wid * 3 + dest * 5) & 15 for i in range(PEER_NODES)]
-                  task_id = (wid << 24) | (dest << 16) | seq
-                  body = struct.pack("!II", task_id, PEER_NODES) + pack_fp4(values)
-                  send_frame(s, Frame(PEER_DATA, wid, seq, bytes([dest]) + body))
-                  pending[dest] = (seq, task_id, values)
-          
-              responses = set()
-              served = set()
-              while len(responses) < len(peer_targets) or len(served) < len(peer_targets):
-                  frame = recv_frame(s)
-          
-                  if frame.frame_type == PEER_DATA:
-                      source = frame.peer_id
-                      if source not in range(1, 5) or source == wid or source in served or len(frame.payload) < 8:
-                          raise SystemExit("invalid or duplicate incoming peer task")
-                      task_id, count = struct.unpack("!II", frame.payload[:8])
-                      seq = frame.sequence
-                      expected_id = (source << 24) | (wid << 16) | seq
-                      if task_id != expected_id or count != PEER_NODES:
-                          raise SystemExit("incoming peer task identity/count mismatch")
-                      values = unpack_fp4(frame.payload[8:], count)
-                      packed_result = pack_fp4(transform(values, wid, seq))
-                      digest = hashlib.sha256(packed_result).digest()
-                      ack_payload = bytes([source]) + struct.pack("!II", task_id, count) + packed_result + digest
-                      send_frame(s, Frame(PEER_ACK, wid, seq, ack_payload))
-                      served.add(source)
-                      print("MF_PEER_TASK_COMPUTED", wid, source, seq, flush=True)
-          
-                  elif frame.frame_type == PEER_ACK:
-                      dest = frame.peer_id
-                      if dest not in pending or dest in responses:
-                          raise SystemExit("unexpected or duplicate peer result")
-                      seq, task_id, values = pending[dest]
-                      if frame.sequence != seq or len(frame.payload) < 40:
-                          raise SystemExit("peer result frame sequence/length mismatch")
-                      got_id, count = struct.unpack("!II", frame.payload[:8])
-                      if got_id != task_id or count != PEER_NODES:
-                          raise SystemExit("peer result task identity/count mismatch")
-                      packed_len = (count + 1) // 2
-                      packed_result = frame.payload[8:8 + packed_len]
-                      digest = frame.payload[8 + packed_len:]
-                      if len(digest) != 32 or hashlib.sha256(packed_result).digest() != digest:
-                          raise SystemExit("peer result SHA-256 mismatch")
-                      actual = unpack_fp4(packed_result, count)
-                      expected = transform(values, dest, seq)
-                      if actual != expected:
-                          raise SystemExit("peer-computed FP4 result mismatch")
-                      responses.add(dest)
-                      print("MF_PEER_RESULT_VALIDATED", wid, dest, seq, flush=True)
-          
-                  else:
-                      raise SystemExit("unexpected frame type in peer stage: %s" % frame.frame_type)
-          
-              send_frame(s, Frame(DONE, wid, ROUNDS + len(peer_targets), b"peer-stage-complete"))
-          
-          elapsed = time.perf_counter() - start
-          print(
-              "MF_FRAMED_WORKER_RESULT",
-              wid,
-              "TASKS", completed,
-              "FP4_NODES", completed * EXPECTED_NODES,
-              "PEER_TASKS_SENT", len(pending),
-              "PEER_TASKS_COMPUTED", len(served),
-              "PEER_RESULTS_VALIDATED", len(responses),
-              "SECONDS", round(elapsed, 3),
-              flush=True
-          )
-          if completed != ROUNDS or len(responses) != 3 or len(served) != 3:
-              raise SystemExit(1)
-          print("MF_FRAMED_WORKER_PASS", wid, flush=True)
-          PY
+          export MF_TCP_HOST="$(cat /tmp/host)"
+          export MF_TCP_PORT="$(cat /tmp/port)"
+          python3 experiments/distributed_tcp_fabric/mf_framed_worker.py
