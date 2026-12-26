@@ -679,18 +679,17 @@ def run_worker(
 
 
 def coordinator_main(args: argparse.Namespace) -> int:
+    logical_memory = ContentAddressedMemory(args.memory_capacity_mb * 1024 * 1024)
+    tasks = (
+        make_fp4_tasks(logical_memory, args.tasks, args.fp4_nodes)
+        if args.operation == "fp4_transform"
+        else make_demo_tasks(args.tasks, args.count, args.rounds)
+    )
     server = ODCServer(
         host=args.host,
         port=args.port,
-        tasks=(
-            make_fp4_tasks(
-                ContentAddressedMemory(args.memory_capacity_mb * 1024 * 1024),
-                args.tasks,
-                args.fp4_nodes,
-            )
-            if args.operation == "fp4_transform"
-            else make_demo_tasks(args.tasks, args.count, args.rounds)
-        ),
+        tasks=tasks,
+        memory_store=logical_memory,
         required_workers=args.required_workers,
         heartbeat_timeout=args.heartbeat_timeout,
         lease_seconds=args.lease_seconds,
