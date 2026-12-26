@@ -209,3 +209,8 @@ The larger 1 MiB-per-flow delay attempt [#51899337994](https://github.com/pirate
 The initial deterministic delay injector slept in the relay receive loop and caused head-of-line blocking. It has been replaced by a bounded due-time heap and a separate TUN delivery thread. The receiver schedules delayed TCP payload packets and continues polling MFC1; the delivery thread writes packets to TUN when their due times arrive. The queue is capped at 4,096 packets, and shutdown drains it after the relay receiver has stopped.
 
 With 1 ms base delay plus 0–2 ms deterministic jitter, [run #51900544871](https://github.com/pirateal/MatrixFlow/actions/runs/51900544871) passed eight concurrent 256 KiB TCP streams in both directions, all eight hashes, same-flow reordering at both endpoints, complete response drain, and matching scheduled/delivered counts. Alice measured 0.051 MiB/s and Bob 0.056 MiB/s. This improved on the earlier synchronous-delay test, but is still a hosted-runner test sample rather than a calibrated WAN model.
+
+
+## Eight-flow 1 MiB test with scheduled delay/jitter
+
+After moving delayed delivery out of the relay receive thread, [run #51900822529](https://github.com/pirateal/MatrixFlow/actions/runs/51900822529) passed eight concurrent 1 MiB TCP streams in both directions with 1 ms base delay plus 0–2 ms deterministic jitter at both endpoints. All eight hashes, same-flow reordering, scheduled/delivered packet counts, response drain and cleanup passed. Alice measured 0.049 MiB/s and Bob 0.057 MiB/s. This succeeds where the earlier blocking-delay implementation timed out; the test remains a deterministic receive-edge impairment, not a full WAN emulator.
