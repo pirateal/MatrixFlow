@@ -183,20 +183,20 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                     }
                     println!("NODE_HEARTBEAT id={node_id} available_ram_mb={available_memory_mb}");
                     Message::Ack { accepted: true, message: "heartbeat accepted".into(), task, shard: shard_to_send }
-                } else { Message::Ack { accepted: false, message: "node must register before heartbeat".into(), task: None } }
+                } else { Message::Ack { accepted: false, message: "node must register before heartbeat".into(), task: None, shard: None } }
             },
             Ok(Message::SubmitTask { task }) => {
                 let mut s = state.lock().unwrap();
                 if task.task_id.trim().is_empty() || task.task_id.len() > 128 {
-                    Message::Ack { accepted: false, message: "task_id must contain 1-128 characters".into(), task: None }
+                    Message::Ack { accepted: false, message: "task_id must contain 1-128 characters".into(), task: None, shard: None }
                 } else if compute(&task).is_err() {
-                    Message::Ack { accepted: false, message: compute(&task).unwrap_err(), task: None }
+                    Message::Ack { accepted: false, message: compute(&task).unwrap_err(), task: None, shard: None }
                 } else if s.completed.contains_key(&task.task_id) || s.leases.contains_key(&task.task_id) || s.queue.iter().any(|t| t.task_id == task.task_id) {
-                    Message::Ack { accepted: false, message: "duplicate task_id".into(), task: None }
+                    Message::Ack { accepted: false, message: "duplicate task_id".into(), task: None, shard: None }
                 } else {
                     println!("TASK_QUEUED id={} op={} a={} b={}", task.task_id, task.operation, task.a, task.b);
                     s.queue.push_back(task);
-                    Message::Ack { accepted: true, message: "task queued".into(), task: None }
+                    Message::Ack { accepted: true, message: "task queued".into(), task: None, shard: None }
                 }
             },
             Ok(Message::SubmitObject { object_id, bytes, shard_size }) => {
@@ -222,24 +222,24 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                             Ok(expected) if expected == result => {
                                 s.completed.insert(task_id.clone(), result);
                                 println!("TASK_VERIFIED id={task_id} node={node_id} result={result}");
-                                Message::Ack { accepted: true, message: "result independently verified".into(), task: None }
+                                Message::Ack { accepted: true, message: "result independently verified".into(), task: None, shard: None }
                             },
                             Ok(expected) => {
                                 println!("TASK_REJECTED id={task_id} expected={expected} got={result}");
-                                Message::Ack { accepted: false, message: "result verification failed".into(), task: None }
+                                Message::Ack { accepted: false, message: "result verification failed".into(), task: None, shard: None }
                             },
-                            Err(e) => Message::Ack { accepted: false, message: e, task: None },
+                            Err(e) => Message::Ack { accepted: false, message: e, task: None, shard: None },
                         }
                     },
                     Some(lease) => {
                         s.leases.insert(task_id, lease);
-                        Message::Ack { accepted: false, message: "task lease belongs to another node".into(), task: None }
+                        Message::Ack { accepted: false, message: "task lease belongs to another node".into(), task: None, shard: None }
                     },
-                    None => Message::Ack { accepted: false, message: "unknown or expired task lease".into(), task: None },
+                    None => Message::Ack { accepted: false, message: "unknown or expired task lease".into(), task: None, shard: None },
                 }
             },
-            Ok(_) => Message::Ack { accepted: false, message: "unsupported message for this endpoint".into(), task: None },
-            Err(e) => Message::Ack { accepted: false, message: format!("invalid message: {e}"), task: None },
+            Ok(_) => Message::Ack { accepted: false, message: "unsupported message for this endpoint".into(), task: None, shard: None },
+            Err(e) => Message::Ack { accepted: false, message: format!("invalid message: {e}"), task: None, shard: None },
         };
         if send(&mut stream, &response).is_err() { break; }
     }
