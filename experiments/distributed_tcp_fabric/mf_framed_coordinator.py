@@ -511,6 +511,7 @@ def handle(conn: socket.socket) -> None:
 
     try:
         conn.settimeout(120)
+        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         hello = recv_frame(conn)
         if hello.frame_type != HELLO or len(hello.payload) != 1:
             raise ValueError("invalid HELLO")
