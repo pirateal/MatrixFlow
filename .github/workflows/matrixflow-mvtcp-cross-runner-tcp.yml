@@ -101,12 +101,16 @@ jobs:
             --output json > /tmp/mvtcp-cloudflared.log 2>&1 &
           echo "$!" > /tmp/mvtcp-cloudflared.pid
           URL=""
-          for attempt in $(seq 1 45); do
+          for attempt in $(seq 1 75); do
             URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/mvtcp-cloudflared.log | tail -n 1 || true)
             [ -n "$URL" ] && break
             sleep 2
           done
-          test -n "$URL"
+          if [ -z "$URL" ]; then
+            echo "Cloudflare Quick Tunnel did not publish a public URL; cloudflared diagnostics follow" >&2
+            cat /tmp/mvtcp-cloudflared.log >&2 || true
+            exit 1
+          fi
           echo "url=$URL" >> "$GITHUB_OUTPUT"
       - name: Publish temporary relay endpoint
         env:
