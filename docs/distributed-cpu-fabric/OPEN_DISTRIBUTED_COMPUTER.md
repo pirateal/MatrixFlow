@@ -144,14 +144,32 @@ PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tc
 
 The discovery response contains provider worker IDs, node IDs, hostnames, service versions and capabilities. It returns an unavailable result when no provider is registered. Client-only sessions can discover services but cannot request compute tasks.
 
-This is service **registration and discovery**, not yet service invocation or data-plane routing. The next layer must define bounded request/response operations, provider health checks, load-aware provider selection, and retry semantics. Do not treat an advertised service name as an arbitrary remote command endpoint.
+Service invocation is now implemented for dedicated service-role nodes. The coordinator selects a connected provider with the fewest pending calls, forwards a bounded JSON request over that provider's existing outbound TCP session, waits for the matching request ID, and returns the provider's result to the client. A disconnected provider fails pending calls rather than leaving clients waiting indefinitely; late responses are ignored.
+
+Start a persistent object-store provider on a separate node:
+
+~~~bash
+PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py service-worker --host COORDINATOR_HOST --port 8771 --worker-id 700 --node-id storage-node-1 --service matrixflow-object-store --service odc.node-info --store-dir /var/lib/odc/objects --capacity-mb 4096 --auth-token "$ODC_AUTH_TOKEN"
+~~~
+
+Call it through the coordinator (the caller does not connect directly to the provider):
+
+~~~bash
+PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py call --host COORDINATOR_HOST --port 8771 --client-id 900 --service-name matrixflow-object-store --operation put --arguments-json '{"data_hex":"4d6174726978466c6f77"}' --auth-token "$ODC_AUTH_TOKEN"
+~~~
+
+The returned SHA-256 digest can then be used with the `get`, `contains`, or `delete` operations. `stats` reports provider-local storage use. Object payloads are limited to 6 MiB per request/response. The `odc.node-info` service provides `ping` and `info` operations. These are fixed built-in services; this protocol is not a general remote shell or arbitrary code execution facility.
+
+The current request path is coordinator-mediated and uses one synchronous request per client connection. It does not yet provide streaming, multi-request multiplexing, durable queues, automatic retries after uncertain completion, or replicated object placement. A client timeout can leave the provider's operation completed even if the client did not receive the response; callers should use content-addressed, idempotent operations where possible.
+
+Service registration and discovery are also available for compute worker slots. Only dedicated `service`-role sessions currently receive routed service calls; compute slots advertising a service are discoverable but are not service-call execution endpoints.
 
 ## What is deliberately not implemented yet
 
 - Shared virtual memory or remote pointer dereferencing. Each node still owns its physical RAM.
 - Persistent distributed block storage, replication and recovery. The current logical memory is RAM-only and coordinator-owned.
 - Cache coherence, automatic eviction, ownership leases and object pinning for long-lived datasets.
-- Service invocation, request routing, load balancing and retries. Service registration and discovery are now implemented, but provider calls are not yet routed.
+- Streaming and multiplexed service calls, durable request queues, retry/idempotency records, replicated object placement, and host-shared worker caches.
 - CPU/GPU resource-aware placement beyond advertising basic worker information.
 - Coordinator replication or recovery if the coordinator itself disappears.
 - Mutual TLS, encryption at rest, or production-grade identity management.
