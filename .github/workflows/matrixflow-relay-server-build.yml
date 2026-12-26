@@ -1,0 +1,65 @@
+name: MatrixFlow High-Capacity Relay Build
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - "experiments/petals-eight-worker/relay-server/**"
+      - ".github/workflows/matrixflow-relay-server-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test relay server package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.21.x"
+          cache-dependency-path: experiments/petals-eight-worker/relay-server/go.mod
+      - name: Resolve dependencies and run tests
+        working-directory: experiments/petals-eight-worker/relay-server
+        run: |
+          set -euo pipefail
+          go mod tidy
+          go test ./...
+          go vet ./...
+
+  build:
+    name: Build ${{ matrix.goos }} relay binary
+    runs-on: ubuntu-latest
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            output: matrixflow-relay-linux-amd64
+          - goos: windows
+            output: matrixflow-relay-windows-amd64.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.21.x"
+          cache-dependency-path: experiments/petals-eight-worker/relay-server/go.mod
+      - name: Cross-compile relay
+        working-directory: experiments/petals-eight-worker/relay-server
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          go build -trimpath -v -o "$RUNNER_TEMP/${{ matrix.output }}" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.output }}
+          path: ${{ runner.temp }}/${{ matrix.output }}
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,48 @@
+# MatrixFlow high-capacity libp2p relay
+
+This is a standalone Circuit Relay v2 node for MatrixFlow experiments. It does not host model weights or run inference; it forwards encrypted libp2p traffic between the coordinator and the four Petals workers.
+
+## Why we need it
+
+The pinned Hivemind p2pd release uses go-libp2p v0.32.1. In that version, Circuit Relay v2 defaults to a 128 KiB data limit in each direction per relayed connection, with a two-minute duration. The relay implementation enforces the byte limit on the whole relayed connection, not on an individual application message. See the [v0.32.1 relay defaults](https://github.com/libp2p/go-libp2p/blob/v0.32.1/p2p/protocol/circuitv2/relay/resources.go) and [relay forwarding implementation](https://github.com/libp2p/go-libp2p/blob/v0.32.1/p2p/protocol/circuitv2/relay/relay.go).
+
+MatrixFlow's Hermes experiment sent a 262,722-byte first KV-prefill request. The receiving worker logged only 98,295 bytes before its stream was reset. That is consistent with a 128 KiB per-direction circuit budget after accounting for earlier traffic on the same circuit. The configuration of every public relay used in the experiment is not known, so this is a strong working diagnosis rather than proof that every relay has the default.
+
+This node raises the default limit to 256 MiB per direction per circuit and the default circuit lifetime to 45 minutes. Smaller prefill chunks can help with per-message limits, but do not bypass a cumulative per-circuit byte limit when the same relay circuit is reused by an inference session.
+
+## Build and run
+
+Requirements: Go 1.21 or newer.
+
+Linux:
+    go build -o matrixflow-relay .
+    ./matrixflow-relay -public-ip YOUR_PUBLIC_IPV4
+
+Windows:
+1. Install Go 1.21 or newer.
+2. Forward TCP 4001 and UDP 4001 from the router to the Windows machine.
+3. Allow both inbound ports through Windows Defender Firewall.
+4. Set MATRIXFLOW_RELAY_PUBLIC_IP to the machine's public IPv4 address.
+5. Run start-relay-windows.bat.
+
+The process creates matrixflow-relay-key.bin on first launch and reuses it on subsequent launches. Keep this key file private and backed up; deleting it changes the relay's peer ID.
+
+The relay uses 0.0.0.0 listen addresses and, when -public-ip is supplied, advertises the public TCP and QUIC addresses. -force-public defaults to true; use it only after the router forwards the ports correctly. If the ISP uses carrier-grade NAT (CGNAT), inbound hosting from the home connection will not work without a public address or a separate VPS.
+
+## MatrixFlow client configuration
+
+The server prints lines such as:
+
+    MATRIXFLOW_RELAY_PEER_ID=12D3...
+    MATRIXFLOW_RELAY_ADVERTISE=/ip4/PUBLIC_IP/tcp/4001/p2p/12D3...
+    MATRIXFLOW_RELAY_ADVERTISE=/ip4/PUBLIC_IP/udp/4001/quic-v1/p2p/12D3...
+
+Add one or both advertised addresses to MFC_STATIC_RELAY_ADDRESSES in both the staged controller and worker workflow environments. Keep the /p2p/PEER_ID suffix; do not add /p2p-circuit to the relay's own address.
+
+## Access control and operational caution
+
+By default, -allow-peers "*" permits any peer to reserve and use the relay. This is convenient for initial connectivity tests but makes the node a public bandwidth relay. Do not leave it open indefinitely on a metered or low-capacity connection.
+
+For a restricted experiment, pass -allow-peers ID1,ID2,... with the exact peer IDs allowed to reserve/use the relay. Both ends of each relayed connection must be in the list. The relay also caps concurrent circuits per peer; tune -max-circuits, -max-data-mib, and -max-duration to the available bandwidth and risk.
+
+The 256 MiB setting is per circuit and per direction, not a global bandwidth quota. It is intentionally bounded, but a public relay can still consume significant upload bandwidth. Monitor the machine and router traffic while testing.
