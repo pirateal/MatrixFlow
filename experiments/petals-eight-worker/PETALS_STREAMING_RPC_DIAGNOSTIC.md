@@ -38,25 +38,35 @@ The current trace does not prove that the protobuf request was successfully writ
 
 Do not label this as a Petals model-loading failure. Do not label it as a MatrixFlow TCP/TUN failure either.
 
-## P2P stream instrumentation — latest finding
+## P2P stream instrumentation — confirmed failure boundary
 
-The single-worker trace [#51896439044](https://github.com/pirateal/MatrixFlow/actions/runs/51896439044) establishes:
+The single-worker trace [#51896439044](https://github.com/pirateal/MatrixFlow/actions/runs/51896439044) established that:
 
-- All 24 BLOOM-560M blocks loaded on one worker.
-- The client discovered 24/24 blocks.
-- Ordinary remote forward passed in about 0.22 seconds.
-- The client opened the `TransformerConnectionHandler.rpc_inference` stream.
-- The first `ExpertRequest` protobuf write completed successfully.
-- The client then received an immediate EOF (`IncompleteReadError: 0 bytes read on a total of 1 expected bytes`).
-- The worker confirmed `rpc_inference` registration, but neither the protobuf stream handler nor its Petals method was entered.
+- All 24 BLOOM-560M blocks loaded and the client discovered 24/24.
+- Ordinary remote forward passed (about 0.22 seconds).
+- The client successfully opened `TransformerConnectionHandler.rpc_inference` and wrote the first `ExpertRequest`.
+- The client then received immediate EOF; the worker's Petals inference callback was never entered.
 
-This moves the problem below the model and below client-side queue handling: the request is written into a libp2p stream, but the worker-side Python callback does not receive it.
+The raw-stream test [#51897465050](https://github.com/pirateal/MatrixFlow/actions/runs/51897465050) reproduced the same failure without Petals inference: the client opened `MatrixFlowStreamProbe.echo`, sent eight bytes, then received immediate EOF. The worker had registered both stream handlers and its P2P listener task was alive. The client stream's target peer ID matched the worker's exact P2P peer ID.
 
-Retest [#51897465050](https://github.com/pirateal/MatrixFlow/actions/runs/51897465050) verified that the raw echo path fails in the same way as inference: the client opens `MatrixFlowStreamProbe.echo`, sends eight bytes, then receives immediate EOF. On the worker, the inference and echo handlers are registered, `listen_task_done=False`, but there is no `MFC_SERVER_CONTROL_STREAM=ENTER` and no raw echo callback. The worker peer ID in the client stream info exactly matches `MFC_PETALS_TRANSPORT_PEER_ID`, so peer selection is not the issue.
+The local listener test in [#51897753943](https://github.com/pirateal/MatrixFlow/actions/runs/51897753943) then passed:
+- The worker opened its own `ControlClient` Unix socket.
+- It sent a synthetic `StreamInfo` for `MatrixFlowStreamProbe.echo` and an eight-byte payload.
+- The callback entered, read all eight bytes, returned the 17-byte echo, and logged `MFC_SERVER_LOCAL_LISTENER_SELFTEST=PASS`.
 
-The next patch adds a local Unix-socket self-test that bypasses libp2p and sends a synthetic `StreamInfo` plus eight bytes directly to the worker's `ControlClient` listener. If it passes, the Python listener and callback are healthy and the failure lies in p2pd/libp2p's remote stream delivery. If it fails, the local callback listener setup is defective. This probe is in [commit `302ee2a`](https://github.com/pirateal/MatrixFlow/commit/302ee2a577355edb50dd4eb3e4ab5fa86726fd63).
+**Conclusion:** the Python callback listener and handler registration are functional. The failure is in the remote p2pd/libp2p delivery path before the worker's local `ControlClient._handler` callback. This is not a Petals model, KV-cache, tokenizer, client queue, or local Unix socket problem.
 
-Keep the next run at one worker. Do not restart the seven-worker Hermes layout until the single-worker raw echo and inference stream are working.
+### Next diagnostic
+
+Commit [`03b46d0`](https://github.com/pirateal/MatrixFlow/commit/03b46d060c5c6a40ed391c39f8a6356e9d26df97) enables p2pd Go debug logging and filters the messages relevant to stream handler registration, inbound protocol dispatch, and `error dialing handler`. The next run is [#51898091965](https://github.com/pirateal/MatrixFlow/actions/runs/51898091965).
+
+The key distinction in the next logs:
+- `set stream handler` confirms p2pd registered the worker's local Unix endpoint.
+- `error dialing handler` identifies a failed connection from p2pd to that local endpoint, including the precise error.
+- An incoming-stream callback marker with an error after it would move the fault into framing/dispatch.
+- No matching p2pd stream log despite the client opening a remote stream would indicate the remote protocol stream is not reaching this worker's p2pd host at all.
+
+Keep testing with one worker. Do not retry seven-worker Hermes generation until raw echo and the first inference response both work.
 
 ## Concurrent Hermes 3 test
 
