@@ -17,6 +17,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
     def do_GET(self):
+        if self.path == "/health":
+            return self.reply(200, {"ok": True})
         parts = urlparse(self.path).path.strip("/").split("/")
         if len(parts) != 2 or parts[0] != "recv" or parts[1] not in inboxes:
             return self.reply(404, {"error":"use /recv/<node>"})
