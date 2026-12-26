@@ -99,12 +99,13 @@ static std::vector<int32_t> gemm_avx2(
 }
 #endif
 
+static volatile int32_t benchmark_sink = 0;
 template<class F> static double median_ms(F fn, int reps) {
     std::vector<double> times;
     for (int r = 0; r < reps; ++r) {
         const auto t0 = std::chrono::steady_clock::now();
-        volatile auto result = fn();
-        (void)result;
+        const auto result = fn();
+        benchmark_sink = result.empty() ? 0 : (result.front() ^ result.back());
         const auto t1 = std::chrono::steady_clock::now();
         times.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
     }
