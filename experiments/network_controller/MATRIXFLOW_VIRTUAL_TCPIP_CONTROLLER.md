@@ -85,6 +85,21 @@ The physical topology remains hub-and-spoke relay; the logical topology is IP-ro
 - MTU must account for encapsulation overhead. Start with conservative MTU and test PMTU; do not silently fragment arbitrary packets.
 - GitHub-hosted runner success proves a test topology only; it is not a persistent production network service.
 
+## GitHub-hosted runner networking findings
+
+GitHub's current Actions documentation confirms that hosted runners have public-internet access and documents two supported private-networking patterns: an OIDC-authenticated API gateway, and a WireGuard overlay. The WireGuard example is a real network-layer overlay, but GitHub notes that it requires a well-known reachable endpoint, UDP connectivity, securely provisioned keys, and is one-to-one unless higher availability or throughput is added.
+
+For MatrixFlow's ephemeral hosted-runner experiments, the outbound-only MFC1 relay remains the most practical baseline:
+- Every runner independently establishes outbound HTTPS; no runner needs an inbound public listener.
+- The controller authenticates each runner and forwards bounded MVT1 packet envelopes to the other runner.
+- The Linux TUN adapter injects received IPv4 packets into each runner's isolated network namespace.
+- TCP is carried as ordinary IPv4 protocol-6 packets through this relay; it must be tested with both endpoints explicitly configured for TCP and with a TCP-specific acceptance marker.
+- This is a relayed virtual network, not a direct WireGuard peer link. A future persistent MatrixFlow gateway could optionally provide a reachable UDP endpoint for a WireGuard comparison, but that is not required for the outbound HTTPS architecture.
+
+References:
+- GitHub Actions private networking: https://docs.github.com/en/actions/concepts/runners/private-networking
+- GitHub's WireGuard overlay guide: https://docs.github.com/en/actions/how-tos/manage-runners/github-hosted-runners/connect-to-a-private-network/connect-with-wireguard
+
 ## M2 implementation record (adapter foundation)
 
 - `tun_adapter.py` — minimal Linux TUN descriptor adapter using `TUNSETIFF`, `IFF_TUN` and `IFF_NO_PI`; exposes packet read/write and explicit close/context-manager lifecycle. It does not alter host addresses or routes automatically.
