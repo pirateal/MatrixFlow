@@ -100,7 +100,31 @@ The eight-flow payload was increased from 16 KiB to 64 KiB per connection and th
 
 The larger-transfer test then passed: [run #51896747092](https://github.com/pirateal/MatrixFlow/actions/runs/51896747092). Eight concurrent connections each transferred 65,536 bytes in both directions (524,288 application bytes per direction). The Alice-side client measured 139.394 seconds and 0.004 MiB/s; Bob's server measured 140.740 seconds and 0.004 MiB/s. Both endpoints also passed the same-flow packet-reordering assertion and all eight SHA-256 checks. This is a measured baseline for the current HTTPS polling/mailbox transport, not a target performance figure. It demonstrates that the path is correct under a larger workload but that per-packet HTTP relay overhead is now the dominant optimization target.
 
-## 6. Important implementation and test details
+## 6. MVB1 packet batching — verified
+
+To reduce one-HTTP-request-per-IP-packet overhead, the MVTCP worker now batches multiple complete MVT1 frames inside one bounded MVB1 payload before sending it through MFC1.
+
+- Batch frame magic: `MVB1`.
+- Header: 4-byte magic plus 16-bit packet count.
+- Entries: 32-bit length followed by the original MVT1 frame bytes.
+- Limits: at most 32 packets per batch and 128 KiB per encoded batch.
+- TUN reader enqueues packets; a dedicated sender thread flushes up to 32 packets or after a 5 ms collection window.
+- Receiver validates each inner MVT1 frame, applies source/destination checks and writes packets to TUN, then ACKs the outer MFC1 batch once.
+- The MFC1 mailbox remains bounded and authenticated; packet payloads are not converted to text/Base64.
+
+Unit tests for the MVB1 codec and bounds passed in [run #51897427300](https://github.com/pirateal/MatrixFlow/actions/runs/51897427300): 16 network-controller and packet tests passed.
+
+Live tests passed:
+- [TCP batching run #51897383192](https://github.com/pirateal/MatrixFlow/actions/runs/51897383192): eight simultaneous 64 KiB TCP streams per direction, same-flow out-of-order delivery verified at Alice and Bob, all SHA-256 checks passed, all jobs and cleanup passed.
+- [UDP batching run #51897383168](https://github.com/pirateal/MatrixFlow/actions/runs/51897383168): real TUN UDP request/reply passed through MFC1.
+
+Measured TCP application throughput after batching:
+- Alice: 524,288 bytes in 10.182 seconds = 0.049 MiB/s.
+- Bob: 524,288 bytes in 11.185 seconds = 0.045 MiB/s.
+- The pre-batching baseline [#51896747092](https://github.com/pirateal/MatrixFlow/actions/runs/51896747092) was approximately 0.004 MiB/s in each direction for the same 64 KiB × 8 workload.
+- This is roughly an 11–12× measured improvement under the same hosted-runner relay test conditions. It remains a prototype benchmark, not a production throughput guarantee.
+
+## 7. Important implementation and test details
 
 - Worker starts the privileged process with `sudo env MFC_TOKEN="$token" python -u ...` so the OIDC token survives `sudo`.
 - The relay's in-memory mailbox is at-least-once delivery with ACK/retry. Message IDs provide idempotency for MFC1 sends/ACKs.
@@ -110,7 +134,7 @@ The larger-transfer test then passed: [run #51896747092](https://github.com/pira
 - The MVTCP workflow checks TCP-specific pass markers; UDP and TCP tests must not be conflated.
 - Documentation-only edits under this directory are excluded from the network workflows' push path filters so updating Markdown does not flood the Actions queue.
 
-## 7. Known limitations — do not overclaim
+## 8. Known limitations — do not overclaim
 
 1. **No durable relay mailbox.** Controller restart loses queued/in-flight messages. TCP connections are not promised to survive relay restart.
 2. **Polling transport.** The current data plane is HTTPS polling/mailbox delivery, not a persistent high-throughput channel. Latency and throughput have not been characterized rigorously.
@@ -121,7 +145,7 @@ The larger-transfer test then passed: [run #51896747092](https://github.com/pira
 7. **Linux only.** Windows Wintun integration is not implemented.
 8. **Ephemeral test infrastructure.** Hosted runners and Quick Tunnels are temporary and do not provide an always-on network.
 
-## 8. Next engineering sequence
+## 9. Next engineering sequence
 
 1. Finish and verify the current out-of-order delivery run. Inspect Alice/Bob logs for both reorder markers, all eight stream hashes, gateway pass and cleanup.
 2. Add controlled per-packet delay/jitter and measure end-to-end latency. Keep delay bounded and deterministic.
@@ -132,7 +156,7 @@ The larger-transfer test then passed: [run #51896747092](https://github.com/pira
 7. Replace per-packet HTTPS polling with a persistent outbound TLS framed stream; evaluate QUIC only as a later transport option.
 8. Add IPv6/ICMP/MTU and then Windows Wintun after the Linux data path is stable.
 
-## 9. Reproduction
+## 10. Reproduction
 
 Open the GitHub Actions run links above and inspect the Alice, Bob and gateway logs. The dedicated TCP workflow can also be started manually from GitHub Actions:
 
