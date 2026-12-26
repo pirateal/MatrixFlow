@@ -47,3 +47,14 @@ The separate workflow `.github/workflows/matrixflow-distributed-matmul.yml` runs
 For a 64×64 multiplication this validates 262,144 multiply-accumulate terms (524,288 operations using the conventional two-FLOP count). Accumulation is exact int64; this is **not** claiming that the multiplication itself uses 4-bit arithmetic. Worker compute timings exclude runner startup and artifact transfer, so this first test makes no speedup claim.
 
 Run manually from GitHub Actions or push changes to the workflow/script paths. The resulting JSON report is uploaded as `matrixflow-distributed-matmul-report`.
+
+
+## Distributed 2D tiled CPU GEMM
+
+The workflow `.github/workflows/matrixflow-distributed-tiled-gemm.yml` divides a 70×70 matrix multiplication into a 5×5 grid of 16×16 output tiles. Edge tiles are smaller (6 elements on the final row/column), so the test exercises uneven boundaries instead of a conveniently divisible matrix.
+
+Two independent CPU jobs own alternating output-tile IDs. Each output tile accumulates products across the K dimension in 16-element blocks. The aggregator checks every worker envelope and every tile checksum, verifies deterministic ownership and exact one-time coverage of all 25 output tiles, then compares the assembled matrix against the serial int64 reference.
+
+Operands contain values 0–15, but are widened to int64 for exact accumulation; this is not an FP4 multiply implementation. The operation count is 343,000 multiply-accumulates (686,000 operations under the conventional two-FLOP count). Worker timings exclude runner startup and artifact transfer, so the workflow does not claim a speedup.
+
+This test proves distributed 2D output-tile execution and exact reassembly. It still replicates the full input matrices to each worker through GitHub artifacts; tile-aware operand distribution and local cache reuse are later optimization steps.
