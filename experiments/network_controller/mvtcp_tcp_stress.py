@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 PORT_B = 23102
 CONNECTIONS = 8
-PAYLOAD = bytes(range(256)) * 1024
+PAYLOAD = bytes(range(256)) * 4096
 TIMEOUT = 240
 
 
