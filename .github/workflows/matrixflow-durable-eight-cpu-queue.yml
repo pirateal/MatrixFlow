@@ -303,10 +303,9 @@ jobs:
     timeout-minutes: 12
     strategy:
       fail-fast: false
-      # Reserve hosted-runner capacity for the controller. Workers join in
-      # pairs, authenticate, and wait for the phase release while the gateway
-      # keeps the SQLite queue and public tunnel alive.
-      max-parallel: 2
+      # The coordinator's readiness barrier requires all eight worker
+      # processes to be online before it releases the first-wave task.
+      max-parallel: 8
       matrix:
         worker: [worker-0, worker-1, worker-2, worker-3, worker-4, worker-5, worker-6, worker-7]
     env:
