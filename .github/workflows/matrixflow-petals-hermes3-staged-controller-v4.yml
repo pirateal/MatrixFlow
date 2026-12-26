@@ -1,0 +1,274 @@
+name: MatrixFlow Hermes 3 8B — staged CPU coordinator v4
+
+on:
+  push:
+    branches:
+      - cache-aware-matrixflow-lab
+    paths:
+      - ".github/workflows/matrixflow-petals-hermes3-staged-controller-v4.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+  issues: write
+
+concurrency:
+  group: matrixflow-petals-hermes3-staged-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MODEL_NAME: NousResearch/Hermes-3-Llama-3.1-8B
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+  MF_DHT_PREFIX: matrixflow-hermes3-staged-${{ github.run_id }}
+  MF_WORKER_MAX_LENGTH: "256"
+  MF_WORKER_MAX_BATCH_TOKENS: "256"
+  MF_GENERATION_TOKENS: "8"
+  MF_EXPECTED_BLOCKS: "32"
+  MF_EXPECTED_WORKERS: "4"
+  MF_ROUTE_TIMEOUT: "900"
+  MF_REQUEST_TIMEOUT: "120"
+  MF_MAX_RETRIES: "1"
+  MF_DIAGNOSTIC_PROMPT_TOKENS: "0"
+  MF_PREFILL_CHUNK_TOKENS: "16"
+  MF_STREAM_CHUNK_BYTES: "16384"
+  MFC_REQUIRE_RELAY_CIRCUIT: "0"
+
+jobs:
+  prepare:
+    name: Create coordinator mailbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      issues: write
+    outputs:
+      issue_number: ${{ steps.mailbox.outputs.issue_number }}
+    steps:
+      - name: Create run-specific issue mailbox
+        id: mailbox
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          response=$(gh api --method POST "repos/$GITHUB_REPOSITORY/issues" \
+            -f title="MF staged Hermes coordinator $GITHUB_RUN_ID" \
+            -f body="Temporary control mailbox for staged Hermes 3 8B CPU workers. Close automatically after the coordinator exits.")
+          issue_number=$(printf '%s' "$response" | jq -r '.number')
+          test -n "$issue_number" && test "$issue_number" != null
+          echo "issue_number=$issue_number" >> "$GITHUB_OUTPUT"
+          echo "COORDINATOR_MAILBOX=$issue_number"
+
+  staged-coordinator:
+    name: Staged Hermes 3 8B coordinator
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ needs.prepare.outputs.issue_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install pinned Petals CPU client runtime
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools==79.0.1" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo "numpy==1.26.4" > /tmp/matrixflow-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt \
+            "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+
+      - name: Validate model, tokenizer, shard map, and MatrixFlow adapter before launching CPUs
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          python -u - <<'PY'
+          import json
+          import os
+          import sys
+          from huggingface_hub import hf_hub_download
+          from transformers import AutoTokenizer
+          from petals.utils import AutoDistributedConfig
+          from petals.models.llama.model import DistributedLlamaForCausalLM
+
+          sys.path.insert(0, "experiments/petals-eight-worker")
+          from run_client_hermes3_four_worker_speed import make_tool_prompt
+          from ipfs_hivemind_patch import MatrixFlowIPFSDHT
+
+          model_name = os.environ["MODEL_NAME"]
+          config = AutoDistributedConfig.from_pretrained(model_name)
+          tokenizer = AutoTokenizer.from_pretrained(model_name)
+          _, prompt_ids = make_tool_prompt(tokenizer)
+          prompt_tokens = int(prompt_ids.shape[1])
+          index_path = hf_hub_download(repo_id=model_name, filename="model.safetensors.index.json")
+          with open(index_path, encoding="utf-8") as stream:
+              weight_map = json.load(stream)["weight_map"]
+
+          layer_prefix = config.block_prefix
+          layer_shards = {}
+          for layer in range(32):
+              prefix = f"{layer_prefix}.{layer}."
+              layer_shards[layer] = sorted({
+                  filename for name, filename in weight_map.items()
+                  if name.startswith(prefix)
+              })
+              assert layer_shards[layer], f"layer {layer} has no indexed weights"
+
+          assert config.model_type == "llama"
+          assert list(config.architectures or []) == ["LlamaForCausalLM"]
+          assert int(config.num_hidden_layers) == 32
+          assert int(config.hidden_size) == 4096
+          assert tokenizer.chat_template
+          assert prompt_tokens + int(os.environ["MF_GENERATION_TOKENS"]) <= int(os.environ["MF_WORKER_MAX_LENGTH"])
+          assert DistributedLlamaForCausalLM is not None
+          assert MatrixFlowIPFSDHT is not None
+
+          print("MODEL_PREFLIGHT=PASS")
+          print(f"MODEL={model_name}")
+          print(f"MODEL_BLOCKS={config.num_hidden_layers}")
+          print(f"PROMPT_TOKENS={prompt_tokens}")
+          print("TOKENIZER_CHAT_TEMPLATE=PASS")
+          print("SAFETENSORS_INDEX=PASS")
+          for worker, (first, last) in enumerate(((0, 8), (8, 16), (16, 24), (24, 32))):
+              shards = sorted({name for layer in range(first, last) for name in layer_shards[layer]})
+              print(f"STAGED_ASSIGNMENT worker={worker} blocks={first}:{last} shards={json.dumps(shards)}")
+          PY
+          python -m py_compile \
+            experiments/petals-eight-worker/ipfs_hivemind_patch.py \
+            experiments/petals-eight-worker/run_server_ipfs.py \
+            experiments/petals-eight-worker/run_server_hermes_stream_probe.py \
+            experiments/petals-eight-worker/run_client_hermes3_four_worker_speed.py
+
+      - name: Launch workers one at a time and wait for each serving announcement
+        timeout-minutes: 115
+        shell: bash
+        run: |
+          set -euo pipefail
+          workers=(0 1 2 3)
+          block_ranges=("0:8" "8:16" "16:24" "24:32")
+          stage_timeout_seconds=1200
+          poll_seconds=90
+
+          for index in "${!workers[@]}"; do
+            worker="${workers[$index]}"
+            block_range="${block_ranges[$index]}"
+            echo "STAGE_BEGIN worker=$worker blocks=$block_range"
+
+            payload=$(jq -n \
+              --arg ref "$GITHUB_REF_NAME" \
+              --arg controller_run_id "$GITHUB_RUN_ID" \
+              --arg issue_number "$ISSUE_NUMBER" \
+              --arg dht_prefix "$MF_DHT_PREFIX" \
+              --arg worker_id "$worker" \
+              --arg block_range "$block_range" \
+              '{ref:$ref,inputs:{controller_run_id:$controller_run_id,issue_number:$issue_number,dht_prefix:$dht_prefix,worker_id:$worker_id,block_range:$block_range}}')
+
+            printf '%s' "$payload" | gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/matrixflow-petals-hermes3-staged-worker.yml/dispatches" --input - -H "X-GitHub-Api-Version: 2026-03-10" >/dev/null
+            echo "WORKER_DISPATCH_REQUESTED=PASS worker=$worker blocks=$block_range"
+            echo "WAITING_FOR_WORKER_SELF_REGISTRATION=START worker=$worker"
+
+            deadline=$(($(date +%s) + stage_timeout_seconds))
+            registered=0
+            ready=0
+            while [ "$(date +%s)" -lt "$deadline" ]; do
+              comments=$(curl --fail --silent --show-error "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
+              failed_body=$(printf '%s' "$comments" | jq -r --arg marker "MFSTAGED_FAILED_${GITHUB_RUN_ID}_worker_${worker}" '[.[] | select(.body | startswith($marker))] | last | .body // empty')
+              ready_body=$(printf '%s' "$comments" | jq -r --arg marker "MFSTAGED_READY_${GITHUB_RUN_ID}_worker_${worker}" '[.[] | select(.body | startswith($marker))] | last | .body // empty')
+
+              if [ -n "$failed_body" ]; then
+                echo "WORKER_REPORTED_FAILURE=$failed_body"
+                exit 1
+              fi
+
+              if [ -n "$ready_body" ]; then
+                if [[ "$ready_body" != *"blocks=$block_range"* ]]; then
+                  echo "WORKER_READY_MARKER_MISMATCH=$ready_body"
+                  exit 1
+                fi
+                child_run_id=$(printf '%s' "$ready_body" | jq -r 'capture("child_run=(?<id>[0-9]+)").id')
+                echo "WORKER_READY=PASS worker=$worker child_run=$child_run_id"
+                echo "WORKER_RUN_URL=https://github.com/$GITHUB_REPOSITORY/actions/runs/$child_run_id"
+                ready=1
+                break
+              fi
+
+              elapsed=$((stage_timeout_seconds - (deadline - $(date +%s))))
+              echo "STAGE_WAIT worker=$worker registered=$registered elapsed_seconds=$elapsed"
+              sleep "$poll_seconds"
+            done
+
+            if [ "$ready" -ne 1 ]; then
+              echo "STAGE_TIMEOUT worker=$worker blocks=$block_range registered=$registered"
+              exit 1
+            fi
+          done
+
+          echo "ALL_STAGED_WORKERS_READY=4/4"
+          echo "WORKER_START_ORDER=0,1,2,3"
+          sleep 10
+
+      - name: Discover all 32 blocks and benchmark a short cached decode
+        timeout-minutes: 35
+        run: |
+          set -euo pipefail
+          python -u experiments/petals-eight-worker/run_client_hermes3_four_worker_speed.py 2>&1 | tee petals-hermes3-staged-client.log
+
+      - name: Upload coordinator inference logs and metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-hermes3-staged-coordinator-${{ github.run_id }}
+          path: |
+            petals-hermes3-staged-client.log
+            petals_hermes3_tool_metrics.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  stop-workers:
+    name: Stop staged workers and close mailbox
+    if: always()
+    needs: [prepare, staged-coordinator]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ needs.prepare.outputs.issue_number }}
+    steps:
+      - name: Cancel all workers launched by this coordinator
+        run: |
+          set -euo pipefail
+          if [ -z "${ISSUE_NUMBER:-}" ]; then
+            echo "NO_MAILBOX_TO_CLEAN=SKIP"
+            exit 0
+          fi
+
+          comments=$(curl --fail --silent --show-error "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
+          child_ids=$(printf '%s' "$comments" | jq -r --arg ready "MFSTAGED_READY_${GITHUB_RUN_ID}_worker_" --arg failed "MFSTAGED_FAILED_${GITHUB_RUN_ID}_worker_" '.[] | select((.body | startswith($ready)) or (.body | startswith($failed))) | .body | capture("child_run=(?<id>[0-9]+)").id' | sort -u)
+
+          for child_id in $child_ids; do
+            echo "CANCEL_WORKER_RUN=$child_id"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$child_id/cancel" >/dev/null || true
+          done
+
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" -f state=closed >/dev/null
+          echo "STAGED_WORKER_CLEANUP=PASS"
