@@ -39,7 +39,7 @@ jobs:
   gateway:
     needs: bootstrap
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       ISSUE_NUMBER: ${{ needs.bootstrap.outputs.issue_number }}
@@ -139,7 +139,7 @@ jobs:
   bob:
     needs: bootstrap
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 10
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       ISSUE_NUMBER: ${{ needs.bootstrap.outputs.issue_number }}
@@ -214,7 +214,7 @@ jobs:
   alice:
     needs: bootstrap
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 10
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       ISSUE_NUMBER: ${{ needs.bootstrap.outputs.issue_number }}
