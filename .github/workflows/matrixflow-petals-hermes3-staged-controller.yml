@@ -180,12 +180,25 @@ jobs:
               --arg block_range "$block_range" \
               '{ref:$ref,inputs:{controller_run_id:$controller_run_id,issue_number:$issue_number,dht_prefix:$dht_prefix,worker_id:$worker_id,block_range:$block_range}}')
 
-            dispatch_response=$(printf '%s' "$payload" | gh api --method POST \
+            dispatch_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            printf '%s' "$payload" | gh api --method POST \
               "repos/$GITHUB_REPOSITORY/actions/workflows/matrixflow-petals-hermes3-staged-worker.yml/dispatches" \
-              --input -)
-            child_run_id=$(printf '%s' "$dispatch_response" | jq -r '.workflow_run_id // empty')
+              --input - >/dev/null
+            expected_title="Staged Hermes worker $worker for controller $GITHUB_RUN_ID"
+            child_run_id=""
+            lookup_deadline=$(($(date +%s) + 120))
+            while [ "$(date +%s)" -lt "$lookup_deadline" ]; do
+              worker_runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/matrixflow-petals-hermes3-staged-worker.yml/runs?branch=$GITHUB_REF_NAME&event=workflow_dispatch&per_page=20")
+              child_run_id=$(printf '%s' "$worker_runs" | jq -r \
+                --arg expected_title "$expected_title" \
+                --arg branch "$GITHUB_REF_NAME" \
+                --arg started_at "$dispatch_started_at" \
+                '[.workflow_runs[] | select(.head_branch == $branch and .display_title == $expected_title and .created_at >= $started_at)] | sort_by(.created_at) | last | .id // empty')
+              if [ -n "$child_run_id" ]; then break; fi
+              sleep 3
+            done
             if [ -z "$child_run_id" ]; then
-              echo "WORKER_DISPATCH=FAIL worker=$worker response=$dispatch_response"
+              echo "WORKER_DISPATCH_RUN_LOOKUP=FAIL worker=$worker expected_title=$expected_title"
               exit 1
             fi
 
