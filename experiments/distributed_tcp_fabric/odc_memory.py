@@ -7,9 +7,12 @@ filesystem. The store refuses to exceed its configured capacity.
 from __future__ import annotations
 
 import hashlib
+import os
+import tempfile
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
+from pathlib import Path
 
 
 class MemoryCapacityError(RuntimeError):
@@ -193,4 +196,145 @@ class WorkerObjectCache:
                 misses=self._misses,
                 evictions=self._evictions,
                 bytes_fetched=self._bytes_fetched,
+            )
+
+
+class PersistentContentAddressedStore:
+    """Disk-backed immutable object store with atomic writes and restart recovery.
+
+    The store is local to one coordinator host. It is persistent across process
+    restarts when the directory is on persistent storage; it is not replicated.
+    """
+
+    def __init__(self, directory: str | Path, capacity_bytes: int = 4 * 1024 * 1024 * 1024) -> None:
+        if capacity_bytes <= 0:
+            raise ValueError("capacity_bytes must be positive")
+        self.directory = Path(directory).expanduser().resolve()
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.capacity_bytes = int(capacity_bytes)
+        self._sizes: dict[str, int] = {}
+        self._used_bytes = 0
+        self._puts = 0
+        self._gets = 0
+        self._misses = 0
+        self._deduplicated_puts = 0
+        self._lock = threading.RLock()
+        self._scan_existing_objects()
+
+    @staticmethod
+    def digest(data: bytes | bytearray | memoryview) -> str:
+        return hashlib.sha256(bytes(data)).hexdigest()
+
+    @staticmethod
+    def _valid_digest(digest: str) -> bool:
+        key = str(digest).lower()
+        return len(key) == 64 and all(ch in "0123456789abcdef" for ch in key)
+
+    def _scan_existing_objects(self) -> None:
+        for entry in self.directory.iterdir():
+            if entry.name.startswith(".odc-tmp-"):
+                try:
+                    entry.unlink()
+                except OSError:
+                    pass
+                continue
+            if not self._valid_digest(entry.name) or entry.is_symlink() or not entry.is_file():
+                continue
+            payload = entry.read_bytes()
+            if self.digest(payload) != entry.name:
+                raise MemoryIntegrityError("persistent object failed SHA-256 verification: %s" % entry.name)
+            self._sizes[entry.name] = len(payload)
+            self._used_bytes += len(payload)
+        if self._used_bytes > self.capacity_bytes:
+            raise MemoryCapacityError(
+                "existing persistent objects use %d bytes, above configured capacity %d"
+                % (self._used_bytes, self.capacity_bytes)
+            )
+
+    def put(self, data: bytes | bytearray | memoryview, expected_digest: str | None = None) -> str:
+        payload = bytes(data)
+        digest = self.digest(payload)
+        if expected_digest is not None and digest != expected_digest.lower():
+            raise MemoryIntegrityError("object digest does not match supplied content address")
+        destination = self.directory / digest
+        with self._lock:
+            self._puts += 1
+            if digest in self._sizes or destination.exists():
+                existing = destination.read_bytes()
+                if self.digest(existing) != digest:
+                    raise MemoryIntegrityError("existing persistent object failed SHA-256 verification")
+                self._sizes[digest] = len(existing)
+                self._deduplicated_puts += 1
+                return digest
+            if len(payload) > self.capacity_bytes - self._used_bytes:
+                raise MemoryCapacityError(
+                    "persistent store capacity exceeded: need %d bytes, have %d"
+                    % (len(payload), self.capacity_bytes - self._used_bytes)
+                )
+            fd, temporary_name = tempfile.mkstemp(prefix=".odc-tmp-", dir=self.directory)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(payload)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary_name, destination)
+            except Exception:
+                try:
+                    os.unlink(temporary_name)
+                except OSError:
+                    pass
+                raise
+            self._sizes[digest] = len(payload)
+            self._used_bytes += len(payload)
+            return digest
+
+    def get(self, digest: str) -> bytes:
+        key = str(digest).lower()
+        if not self._valid_digest(key):
+            raise ValueError("content address must be a 64-character SHA-256 hex digest")
+        with self._lock:
+            self._gets += 1
+            path = self.directory / key
+            if key not in self._sizes or not path.is_file():
+                self._misses += 1
+                raise KeyError(key)
+            payload = path.read_bytes()
+            if self.digest(payload) != key:
+                raise MemoryIntegrityError("persistent object failed SHA-256 verification")
+            try:
+                os.utime(path, None)
+            except OSError:
+                pass
+            return payload
+
+    def contains(self, digest: str) -> bool:
+        key = str(digest).lower()
+        with self._lock:
+            return key in self._sizes and (self.directory / key).is_file()
+
+    def delete(self, digest: str) -> bool:
+        key = str(digest).lower()
+        with self._lock:
+            size = self._sizes.get(key)
+            if size is None:
+                return False
+            path = self.directory / key
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            self._sizes.pop(key, None)
+            self._used_bytes -= size
+            return True
+
+    def stats(self) -> MemoryStats:
+        with self._lock:
+            return MemoryStats(
+                object_count=len(self._sizes),
+                used_bytes=self._used_bytes,
+                capacity_bytes=self.capacity_bytes,
+                puts=self._puts,
+                gets=self._gets,
+                misses=self._misses,
+                deduplicated_puts=self._deduplicated_puts,
             )
