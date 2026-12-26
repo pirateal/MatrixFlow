@@ -41,7 +41,7 @@ class Frame:
     frame_type: int
     peer_id: int
     sequence: int
-    payload: bytes
+    payload: bytes | memoryview
     flags: int = 0
 
 
@@ -60,6 +60,22 @@ def _load_native():
             ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
         ]
         library.mf_send_raw.restype = ctypes.c_int
+        library.mf_recv_frame_into.argtypes = [
+            ctypes.c_int, ctypes.POINTER(ctypes.c_uint8),
+            ctypes.POINTER(ctypes.c_uint16), ctypes.POINTER(ctypes.c_uint16),
+            ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p, ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32), ctypes.c_int,
+        ]
+        library.mf_recv_frame_into.restype = ctypes.c_int
+        library.mf_generate_fp4_packed.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+        ]
+        library.mf_generate_fp4_packed.restype = ctypes.c_int
+        library.mf_transform_fp4_packed.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint16,
+            ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+        ]
+        library.mf_transform_fp4_packed.restype = ctypes.c_int
         library.mf_recv_frame.argtypes = [
             ctypes.c_int, ctypes.POINTER(ctypes.c_uint8),
             ctypes.POINTER(ctypes.c_uint16), ctypes.POINTER(ctypes.c_uint16),
@@ -247,6 +263,139 @@ def recv_frame(sock: socket.socket) -> Frame:
     return Frame(
         frame_type.value, peer_id.value, sequence.value, payload, flags.value
     )
+
+
+def _writable_buffer(buffer):
+    view = memoryview(buffer)
+    if view.readonly or not view.contiguous:
+        raise ValueError("buffer must be writable and contiguous")
+    view = view.cast("B")
+    array_type = ctypes.c_ubyte * len(view)
+    pointer = array_type.from_buffer(view) if len(view) else None
+    return view, pointer
+
+
+def recv_frame_into(sock: socket.socket, buffer: bytearray | memoryview) -> Frame:
+    """Receive and authenticate a frame directly into caller-owned memory."""
+    view, pointer = _writable_buffer(buffer)
+    if _NATIVE is None:
+        frame = recv_frame_python(sock)
+        if len(frame.payload) > len(view):
+            raise ProtocolError("receive slab is too small for frame payload")
+        view[:len(frame.payload)] = frame.payload
+        return Frame(frame.frame_type, frame.peer_id, frame.sequence, view[:len(frame.payload)], frame.flags)
+
+    frame_type = ctypes.c_uint8()
+    flags = ctypes.c_uint16()
+    peer_id = ctypes.c_uint16()
+    sequence = ctypes.c_uint32()
+    payload_length = ctypes.c_uint32()
+    rc = _NATIVE.mf_recv_frame_into(
+        sock.fileno(), ctypes.byref(frame_type), ctypes.byref(flags),
+        ctypes.byref(peer_id), ctypes.byref(sequence),
+        pointer, len(view), ctypes.byref(payload_length), _timeout_ms(sock),
+    )
+    if rc == -2:
+        raise EOFError("TCP peer closed the connection")
+    if rc == -3:
+        raise EOFError("TCP stream ended in the middle of a frame")
+    if rc == -4:
+        raise ProtocolError("invalid MatrixFlow frame magic or version")
+    if rc == -5:
+        raise ProtocolError("frame payload exceeds MAX_PAYLOAD")
+    if rc == -6:
+        raise ProtocolError("payload SHA-256 mismatch")
+    if rc == -7:
+        raise ProtocolError("receive slab is too small for frame payload")
+    if rc != 0:
+        error_number = ctypes.get_errno() or 5
+        raise OSError(error_number, os.strerror(error_number))
+    return Frame(
+        frame_type.value, peer_id.value, sequence.value,
+        view[:payload_length.value], flags.value,
+    )
+
+
+def send_frame_buffer(
+    sock: socket.socket,
+    frame_type: int,
+    peer_id: int,
+    sequence: int,
+    payload: bytearray | memoryview,
+    flags: int = 0,
+) -> None:
+    """Send a frame directly from caller-owned contiguous memory."""
+    view = memoryview(payload)
+    if not view.contiguous:
+        raise ValueError("payload buffer must be contiguous")
+    view = view.cast("B")
+    if len(view) > MAX_PAYLOAD:
+        raise ValueError("payload exceeds MAX_PAYLOAD")
+    if _NATIVE is None:
+        send_frame_python(sock, Frame(frame_type, peer_id, sequence, bytes(view), flags))
+        return
+    if not 0 <= frame_type <= 255 or not 0 <= peer_id <= 65535:
+        raise ValueError("frame type or peer ID is outside protocol bounds")
+    if not 0 <= sequence <= 0xFFFFFFFF or not 0 <= flags <= 65535:
+        raise ValueError("sequence or flags are outside protocol bounds")
+
+    array_type = ctypes.c_ubyte * len(view)
+    pointer = array_type.from_buffer(view) if len(view) else None
+    rc = _NATIVE.mf_send_frame(
+        sock.fileno(), frame_type, flags, peer_id, sequence,
+        pointer, len(view), _timeout_ms(sock),
+    )
+    if rc != 0:
+        error_number = ctypes.get_errno() or 5
+        raise OSError(error_number, os.strerror(error_number))
+
+
+def generate_fp4_pattern_into(buffer: bytearray | memoryview, node_count: int, seed: int) -> int:
+    """Generate the deterministic packed MatrixFlow FP4 pattern in caller memory."""
+    view, pointer = _writable_buffer(buffer)
+    required = (node_count + 1) // 2
+    if node_count < 0 or len(view) < required:
+        raise ValueError("FP4 output slab is too small")
+    if _NATIVE is None:
+        for index in range(0, node_count, 2):
+            high = (index * 13 + seed * 3 + 7) & 15
+            low = ((index + 1) * 13 + seed * 3 + 7) & 15 if index + 1 < node_count else 0
+            view[index // 2] = (high << 4) | low
+        return required
+    rc = _NATIVE.mf_generate_fp4_packed(pointer, node_count, seed, len(view))
+    if rc != 0:
+        raise ValueError("native FP4 pattern generation failed")
+    return required
+
+
+def transform_fp4_packed_into(
+    source: bytes | bytearray | memoryview,
+    destination: bytearray | memoryview,
+    node_count: int,
+    worker_id: int,
+    sequence: int,
+) -> int:
+    """Apply MatrixFlow's FP4 transform directly between packed memory slabs."""
+    source_view = memoryview(source).cast("B")
+    destination_view, destination_pointer = _writable_buffer(destination)
+    required = (node_count + 1) // 2
+    if len(source_view) != required or len(destination_view) < required:
+        raise ValueError("packed FP4 input/output slab has the wrong size")
+    if _NATIVE is None:
+        unpacked = unpack_fp4(source_view, node_count)
+        transformed = [(v * v + 3 * v + worker_id + sequence) & 15 for v in unpacked]
+        packed = pack_fp4(transformed)
+        destination_view[:required] = packed
+        return required
+    source_array_type = ctypes.c_ubyte * len(source_view)
+    source_pointer = source_array_type.from_buffer(source_view) if len(source_view) else None
+    rc = _NATIVE.mf_transform_fp4_packed(
+        source_pointer, destination_pointer, node_count, worker_id, sequence,
+        len(source_view), len(destination_view),
+    )
+    if rc != 0:
+        raise ValueError("native packed FP4 transform failed")
+    return required
 
 
 def pack_fp4(values) -> bytes:
