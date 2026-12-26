@@ -91,6 +91,7 @@ class TestOpenDistributedComputer(unittest.TestCase):
             required_workers=1,
             heartbeat_timeout=5,
             lease_seconds=5,
+            auth_token="test-session",
         )
         host, port = server.start()
         try:
