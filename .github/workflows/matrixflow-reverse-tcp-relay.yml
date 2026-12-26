@@ -64,7 +64,7 @@ jobs:
             -R 0:127.0.0.1:8765 tcp@free.pinggy.io) > /tmp/pinggy.log 2>&1 &
           echo $! > /tmp/pinggy.pid
           for i in $(seq 1 90); do
-            if grep -Eqi 'tcp://|Forwarding TCP|TCP forwarding|allocated.*port' /tmp/pinggy.log; then
+            if grep -Eqi 'tcp://' /tmp/pinggy.log; then
               break
             fi
             if ! kill -0 "$(cat /tmp/pinggy.pid)" 2>/dev/null; then
@@ -78,8 +78,8 @@ jobs:
           python3 - <<'PY'
           import re, pathlib, sys
           log = pathlib.Path("/tmp/pinggy.log").read_text(errors="replace")
-          match = re.search(r'Allocated port (\d+) for remote forward', log)
-          found = ("free.pinggy.io", match.group(1)) if match else None
+          match = re.search(r'tcp://([A-Za-z0-9.-]+):(\\d{2,5})', log, re.I)
+          found = (match.group(1), match.group(2)) if match else None
           if not found:
               print("Could not extract the public TCP endpoint from Pinggy output.")
               sys.exit(1)
