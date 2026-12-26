@@ -415,6 +415,15 @@ def make_handler(state: ControllerState):
                 except ValueError:
                     self._send_json(400, {"ok": False, "error": "invalid_wait"})
                     return
+                ack_ids = query.get("ack", [])
+                if len(ack_ids) > 1:
+                    self._send_json(400, {"ok": False, "error": "single_acknowledgement_only"})
+                    return
+                if ack_ids:
+                    ack_status, ack_result = state.acknowledge(user_id, ack_ids[0])
+                    if ack_status != 200:
+                        self._send_json(ack_status, ack_result)
+                        return
                 frame = state.poll(user_id, wait)
                 if frame is None:
                     self.send_response(204)
