@@ -13,25 +13,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
-      - name: Check required desktop password
-        env:
-          DESKTOP_PASSWORD: ${{ secrets.REMOTE_DESKTOP_PASSWORD }}
-        run: |
-          if [ -z "$DESKTOP_PASSWORD" ]; then
-            echo "::error::Add the REMOTE_DESKTOP_PASSWORD repository Actions secret before starting."
-            exit 1
-          fi
-          if [ "${#DESKTOP_PASSWORD}" -lt 14 ]; then
-            echo "::error::REMOTE_DESKTOP_PASSWORD must be at least 14 characters."
-            exit 1
-          fi
-          echo "::add-mask::$DESKTOP_PASSWORD"
       - name: Install Linux desktop and remote-display stack
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             xfce4 xfce4-goodies xfce4-terminal thunar mousepad dbus-x11 \
-            xvfb x11vnc novnc websockify nginx apache2-utils xterm \
+            xvfb x11vnc novnc websockify nginx xterm \
             git curl wget jq unzip zip build-essential python3 python3-venv python3-pip \
             htop procps pciutils lshw iproute2 iputils-ping net-tools ca-certificates
       - name: Start virtual display and XFCE desktop
@@ -46,20 +33,71 @@ jobs:
           dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
           sleep 8
           pgrep -af xfce4-session
-      - name: Start loopback-only VNC and noVNC gateway
-        env:
-          DESKTOP_PASSWORD: ${{ secrets.REMOTE_DESKTOP_PASSWORD }}
+      - name: Start private VNC and noVNC services
         run: |
           set -euo pipefail
           x11vnc -display :99 -localhost -forever -shared -nopw -rfbport 5900 >/tmp/x11vnc.log 2>&1 &
           websockify --web=/usr/share/novnc/ 127.0.0.1:6080 127.0.0.1:5900 >/tmp/websockify.log 2>&1 &
-          sudo htpasswd -bc /etc/nginx/.htpasswd matrixflow "$DESKTOP_PASSWORD"
+          sudo mkdir -p /opt/matrixflow-desktop
+          sudo tee /opt/matrixflow-desktop/index.html >/dev/null <<'HTML'
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>MatrixFlow Linux Desktop</title>
+            <style>
+              *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#17191d;color:#fff;font:14px system-ui}
+              header{height:48px;display:flex;align-items:center;gap:14px;padding:0 14px;background:#252a32}
+              header strong{font-size:15px}header span{opacity:.75;flex:1}
+              button{border:0;border-radius:6px;padding:9px 15px;background:#c83b3b;color:white;font-weight:700;cursor:pointer}
+              button:hover{background:#a92c2c}iframe{display:block;width:100%;height:calc(100% - 48px);border:0}
+            </style>
+          </head>
+          <body>
+            <header><strong>MatrixFlow Linux</strong><span>Temporary GitHub CPU desktop</span><button id="shutdown">Shut down runner</button></header>
+            <iframe title="Linux desktop" src="/vnc.html?autoconnect=true&resize=scale"></iframe>
+            <script>
+              document.getElementById('shutdown').addEventListener('click',async()=>{
+                if(!confirm('Shut down the Linux desktop and terminate this runner session?')) return;
+                const b=document.getElementById('shutdown');b.disabled=true;b.textContent='Shutting down…';
+                try{const r=await fetch('/shutdown',{method:'POST'});if(!r.ok)throw new Error('HTTP '+r.status);document.body.innerHTML='<div style="padding:40px;font:18px system-ui;color:white">Shutdown requested. This desktop session is closing.</div>'}
+                catch(e){b.disabled=false;b.textContent='Retry shutdown';alert('Could not request shutdown: '+e)}
+              });
+            </script>
+          </body>
+          </html>
+          HTML
+          sudo tee /tmp/matrixflow-shutdown-server.py >/dev/null <<'PY'
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          from pathlib import Path
+          class Handler(BaseHTTPRequestHandler):
+              def do_POST(self):
+                  if self.path != "/shutdown":
+                      self.send_error(404)
+                      return
+                  Path("/tmp/matrixflow-shutdown.requested").write_text("shutdown\n")
+                  self.send_response(200)
+                  self.send_header("Content-Type", "text/plain")
+                  self.end_headers()
+                  self.wfile.write(b"Shutdown requested")
+              def log_message(self, fmt, *args):
+                  pass
+          HTTPServer(("127.0.0.1", 8090), Handler).serve_forever()
+          PY
+          python3 /tmp/matrixflow-shutdown-server.py >/tmp/matrixflow-shutdown.log 2>&1 &
           sudo tee /etc/nginx/sites-available/default >/dev/null <<'NGINX'
           server {
               listen 8080;
               server_name _;
-              auth_basic "MatrixFlow Linux Desktop";
-              auth_basic_user_file /etc/nginx/.htpasswd;
+              location = / {
+                  root /opt/matrixflow-desktop;
+                  try_files /index.html =404;
+              }
+              location = /shutdown {
+                  proxy_pass http://127.0.0.1:8090/shutdown;
+                  proxy_http_version 1.1;
+              }
               location / {
                   proxy_pass http://127.0.0.1:6080;
                   proxy_http_version 1.1;
@@ -72,13 +110,7 @@ jobs:
           NGINX
           sudo nginx -t
           sudo systemctl restart nginx
-          for i in $(seq 1 30); do
-            if curl -fsS -u "matrixflow:$DESKTOP_PASSWORD" http://127.0.0.1:8080/ >/dev/null; then break; fi
-            sleep 1
-          done
-          CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)
-          test "$CODE" = "401"
-          echo "Authenticated gateway works; unauthenticated access is rejected."
+          curl -fsS http://127.0.0.1:8080/ | grep -q 'Shut down runner'
       - name: Open temporary HTTPS remote connection
         run: |
           set -euo pipefail
@@ -98,10 +130,16 @@ jobs:
           echo "::add-mask::$URL"
           mkdir -p remote-desktop-connection
           printf '%s\n' "$URL" > remote-desktop-connection/desktop-url.txt
-          echo "Temporary HTTPS tunnel created. URL saved in connection artifact; authentication is required."
-          echo "### MatrixFlow Linux Desktop" >> "$GITHUB_STEP_SUMMARY"
-          echo "Download the matrixflow-desktop-connection artifact for the temporary URL." >> "$GITHUB_STEP_SUMMARY"
-          echo "Username: matrixflow. Password: the repository secret you configured." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### MatrixFlow Linux Desktop"
+            echo ""
+            echo "**Desktop address:** [$URL]($URL)"
+            echo ""
+            echo "No login or password is configured. Keep this temporary address private."
+            echo ""
+            echo "Use the **Shut down runner** button in the desktop toolbar to terminate the session."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Temporary HTTPS desktop URL generated and saved as an artifact."
       - name: Publish connection URL
         uses: actions/upload-artifact@v4
         with:
@@ -112,22 +150,23 @@ jobs:
       - name: Report runner hardware and network
         run: |
           echo "Runner hardware:" >> "$GITHUB_STEP_SUMMARY"
-          lscpu | grep -E '^(Architecture|CPU\(s\)|Model name|Thread|Core|Socket)' >> "$GITHUB_STEP_SUMMARY" || true
+          lscpu | grep -E '^(Architecture|CPU\\(s\\)|Model name|Thread|Core|Socket)' >> "$GITHUB_STEP_SUMMARY" || true
           free -h >> "$GITHUB_STEP_SUMMARY"
           df -h / >> "$GITHUB_STEP_SUMMARY"
           ip -brief address >> "$GITHUB_STEP_SUMMARY"
-      - name: Keep desktop available
+      - name: Keep desktop available until shutdown requested
         run: |
-          echo "Desktop remains available until cancelled or the time limit is reached."
-          while true; do
-            date -u
-            pgrep -af 'Xvfb :99|xfce4-session|x11vnc|websockify|cloudflared' || true
-            sleep 300
+          echo "Desktop is available. Use the Shut down runner button or cancel this workflow."
+          while [ ! -f /tmp/matrixflow-shutdown.requested ]; do
+            sleep 2
           done
+          echo "Shutdown button received. Ending desktop session."
+          echo "### Desktop shutdown requested" >> "$GITHUB_STEP_SUMMARY"
       - name: Stop desktop processes
         if: always()
         run: |
           sudo pkill -f 'cloudflared tunnel' || true
+          sudo pkill -f 'matrixflow-shutdown-server.py' || true
           sudo pkill -f 'websockify' || true
           sudo pkill -f 'x11vnc' || true
           sudo pkill -f 'Xvfb :99' || true
