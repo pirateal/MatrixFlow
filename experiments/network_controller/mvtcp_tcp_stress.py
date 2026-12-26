@@ -1,63 +1,102 @@
 #!/usr/bin/env python3
-"""Four independent TCP sessions for the MVTCP cross-runner stress test."""
+"""Four concurrent TCP sessions for the MVTCP cross-runner stress test."""
 from __future__ import annotations
+
 import argparse
 import hashlib
 import socket
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 PORT_B = 23102
 CONNECTIONS = 4
 PAYLOAD = bytes(range(256)) * 64
+TIMEOUT = 60
+
+
+def receive_all(sock: socket.socket) -> bytes:
+    chunks = []
+    while True:
+        chunk = sock.recv(4096)
+        if not chunk:
+            return b"".join(chunks)
+        chunks.append(chunk)
+
 
 def server(local_ip: str) -> None:
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind((local_ip, PORT_B))
     listener.listen(CONNECTIONS)
-    listener.settimeout(60)
+    listener.settimeout(TIMEOUT)
     print("MVTCP_TCP_STRESS_SERVER_READY", flush=True)
-    total = 0
-    for index in range(CONNECTIONS):
-        conn, _ = listener.accept()
-        with conn:
-            conn.settimeout(60)
-            chunks = []
-            while True:
-                chunk = conn.recv(4096)
-                if not chunk:
-                    break
-                chunks.append(chunk)
-            received = b"".join(chunks)
-            digest = hashlib.sha256(received).hexdigest()
-            assert received == PAYLOAD, (index, len(received), digest)
-            conn.sendall(received)
-            conn.shutdown(socket.SHUT_WR)
-            total += len(received)
-            print(f"MVTCP_TCP_STRESS_SERVER_FLOW index={index} bytes={len(received)} sha256={digest}", flush=True)
-    listener.close()
-    print(f"MVTCP_TCP_STRESS_SERVER_PASS connections={CONNECTIONS} bytes={total}", flush=True)
+    accepted = []
+    try:
+        for _ in range(CONNECTIONS):
+            conn, address = listener.accept()
+            conn.settimeout(TIMEOUT)
+            accepted.append(conn)
+            print("MVTCP_TCP_STRESS_SERVER_ACCEPT peer=" + str(address), flush=True)
+
+        def serve(index: int, conn: socket.socket) -> tuple[int, int, str]:
+            with conn:
+                received = receive_all(conn)
+                digest = hashlib.sha256(received).hexdigest()
+                assert received == PAYLOAD, (index, len(received), digest)
+                conn.sendall(received)
+                conn.shutdown(socket.SHUT_WR)
+                return index, len(received), digest
+
+        results = []
+        with ThreadPoolExecutor(max_workers=CONNECTIONS) as pool:
+            futures = [pool.submit(serve, index, conn) for index, conn in enumerate(accepted)]
+            for future in as_completed(futures):
+                results.append(future.result())
+        for index, size, digest in sorted(results):
+            print(f"MVTCP_TCP_STRESS_SERVER_FLOW index={index} bytes={size} sha256={digest}", flush=True)
+        total = sum(size for _, size, _ in results)
+        assert total == CONNECTIONS * len(PAYLOAD), total
+        print(f"MVTCP_TCP_STRESS_SERVER_PASS connections={len(results)} bytes={total}", flush=True)
+    finally:
+        listener.close()
+        for conn in accepted:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
 
 def client(local_ip: str, peer_ip: str) -> None:
-    for index in range(CONNECTIONS):
+    barrier = threading.Barrier(CONNECTIONS)
+
+    def run_flow(index: int) -> tuple[int, int, str]:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(60)
-        sock.bind((local_ip, 0))
-        sock.connect((peer_ip, PORT_B))
-        for offset in range(0, len(PAYLOAD), 1024):
-            sock.sendall(PAYLOAD[offset:offset + 1024])
-        sock.shutdown(socket.SHUT_WR)
-        chunks = []
-        while True:
-            chunk = sock.recv(4096)
-            if not chunk:
-                break
-            chunks.append(chunk)
-        reply = b"".join(chunks)
-        digest = hashlib.sha256(reply).hexdigest()
-        assert reply == PAYLOAD, (index, len(reply), digest)
-        sock.close()
-        print(f"MVTCP_TCP_STRESS_CLIENT_FLOW index={index} bytes={len(reply)} sha256={digest}", flush=True)
-    print(f"MVTCP_TCP_STRESS_CLIENT_PASS connections={CONNECTIONS} bytes={CONNECTIONS * len(PAYLOAD)}", flush=True)
+        sock.settimeout(TIMEOUT)
+        try:
+            sock.bind((local_ip, 0))
+            sock.connect((peer_ip, PORT_B))
+            barrier.wait(timeout=TIMEOUT)
+            for offset in range(0, len(PAYLOAD), 1024):
+                sock.sendall(PAYLOAD[offset:offset + 1024])
+            sock.shutdown(socket.SHUT_WR)
+            reply = receive_all(sock)
+            digest = hashlib.sha256(reply).hexdigest()
+            assert reply == PAYLOAD, (index, len(reply), digest)
+            return index, len(reply), digest
+        finally:
+            sock.close()
+
+    results = []
+    with ThreadPoolExecutor(max_workers=CONNECTIONS) as pool:
+        futures = [pool.submit(run_flow, index) for index in range(CONNECTIONS)]
+        for future in as_completed(futures):
+            results.append(future.result())
+    for index, size, digest in sorted(results):
+        print(f"MVTCP_TCP_STRESS_CLIENT_FLOW index={index} bytes={size} sha256={digest}", flush=True)
+    total = sum(size for _, size, _ in results)
+    assert total == CONNECTIONS * len(PAYLOAD), total
+    print(f"MVTCP_TCP_STRESS_CLIENT_PASS connections={len(results)} bytes={total}", flush=True)
+
 
 def main() -> None:
     parser = argparse.ArgumentParser()
@@ -69,6 +108,7 @@ def main() -> None:
         server(args.local_ip)
     else:
         client(args.local_ip, args.peer_ip)
+
 
 if __name__ == "__main__":
     main()
