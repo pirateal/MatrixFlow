@@ -2,12 +2,29 @@
 """MatrixFlow AI Workstation demo: telemetry plus bounded, allowlisted tools."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
-import ast, json, math, os, platform, shutil, socket, subprocess, time, urllib.request
+import ast, json, math, os, platform, shutil, socket, subprocess, time, urllib.request, urllib.error, threading
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(ROOT, "..", ".."))
 START = time.time()
 PUBLIC_IP = {"value": "not checked", "at": 0}
+LLM_MODEL = "qwen2.5:1.5b"
+OLLAMA_API = "http://127.0.0.1:11434"
+CHAT_LOCK = threading.Lock()
+CHAT_LAST_BY_IP = {}
+
+def ollama_status():
+    try:
+        req = urllib.request.Request(OLLAMA_API + "/api/tags")
+        with urllib.request.urlopen(req, timeout=2) as response:
+            payload = json.loads(response.read(262144))
+        names = [item.get("name", "") for item in payload.get("models", [])]
+        available = any(name == LLM_MODEL or name.startswith(LLM_MODEL + ":") for name in names)
+        return {"engine": "Ollama", "model": LLM_MODEL, "available": available,
+                "state": "ready" if available else "model missing"}
+    except Exception as exc:
+        return {"engine": "Ollama", "model": LLM_MODEL, "available": False,
+                "state": "offline", "error": str(exc)[:160]}
 
 def read_text(path, default=""):
     try:
@@ -339,6 +356,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, '{"ok":true,"service":"matrixflow-ai-workstation"}')
         elif path == "/api/status":
             self.send(200, json.dumps(status()))
+        elif path == "/api/llm/status":
+            self.send(200, json.dumps(ollama_status()))
         elif path == "/api/files":
             self.send(200, json.dumps({"files": workspace_catalog()}))
         elif path == "/api/file":
@@ -355,8 +374,87 @@ class Handler(BaseHTTPRequestHandler):
                                       "content": content[:40000]}))
         else:
             self.send(404, '{"error":"not found"}')
+    def handle_chat(self):
+        client_ip = self.client_address[0]
+        now = time.time()
+        if now - CHAT_LAST_BY_IP.get(client_ip, 0) < 2.0:
+            self.send(429, json.dumps({"ok": False, "error": "Please wait two seconds between chat requests."}))
+            return
+        if not CHAT_LOCK.acquire(blocking=False):
+            self.send(429, json.dumps({"ok": False, "error": "The single-model CPU queue is busy. Try again shortly."}))
+            return
+        headers_sent = False
+        try:
+            data = self.json_body()
+            messages = data.get("messages")
+            if not isinstance(messages, list) or not messages or len(messages) > 8:
+                raise ValueError("Send between 1 and 8 chat messages.")
+            clean = [{"role": "system", "content":
+                      "You are MatrixFlow Workstation Assistant. Help with computing, AI hardware, Linux and MatrixFlow engineering. Be clear and concise."}]
+            user_seen = False
+            for item in messages:
+                if not isinstance(item, dict) or item.get("role") not in ("user", "assistant"):
+                    raise ValueError("Chat messages must use user or assistant roles.")
+                content = item.get("content", "")
+                if not isinstance(content, str) or not content.strip() or len(content) > 1800:
+                    raise ValueError("Each message must contain 1–1800 characters.")
+                if item["role"] == "user":
+                    user_seen = True
+                clean.append({"role": item["role"], "content": content})
+            if not user_seen:
+                raise ValueError("At least one user message is required.")
+            model_state = ollama_status()
+            if not model_state["available"]:
+                raise RuntimeError("The local Ollama model is not ready: " + model_state.get("state", "offline"))
+            payload = {
+                "model": LLM_MODEL, "messages": clean, "stream": True,
+                "keep_alive": "5m",
+                "options": {"temperature": 0.2, "top_p": 0.9,
+                            "num_ctx": 2048, "num_predict": 160}
+            }
+            request = urllib.request.Request(
+                OLLAMA_API + "/api/chat",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST")
+            CHAT_LAST_BY_IP[client_ip] = now
+            with urllib.request.urlopen(request, timeout=240) as upstream:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                headers_sent = True
+                while True:
+                    line = upstream.readline()
+                    if not line:
+                        break
+                    self.wfile.write(line)
+                    self.wfile.flush()
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(1000).decode("utf-8", "replace")
+            if not headers_sent:
+                self.send(502, json.dumps({"ok": False, "error": "Ollama request failed: " + detail[:220]}))
+            else:
+                self.wfile.write((json.dumps({"error": detail[:220]}) + "\\n").encode())
+                self.wfile.flush()
+        except Exception as exc:
+            if not headers_sent:
+                self.send(400, json.dumps({"ok": False, "error": str(exc)[:260]}))
+            else:
+                try:
+                    self.wfile.write((json.dumps({"error": str(exc)[:220]}) + "\\n").encode())
+                    self.wfile.flush()
+                except OSError:
+                    pass
+        finally:
+            CHAT_LOCK.release()
+
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/api/chat":
+            self.handle_chat()
+            return
         try:
             data = self.json_body()
             if path == "/api/command":
