@@ -59,13 +59,20 @@ jobs:
       - name: Start virtual display and XFCE
         run: |
           set -euo pipefail
+          set -euo pipefail
+          # Keep the graphical session under the dedicated alex account. Tape
+          # restore can change runner-home ownership; alex has a clean, owned HOME.
+          sudo install -d -o alex -g alex -m 0700 /home/alex/.cache /home/alex/.config /home/alex/.dbus
+          sudo install -d -o alex -g alex -m 0700 /tmp/matrixflow-runtime
+          sudo -u alex touch /home/alex/.ICEauthority
+          sudo chown alex:alex /home/alex/.ICEauthority
           export DISPLAY=:99
           Xvfb :99 -screen 0 1600x900x24 -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &
           for i in $(seq 1 30); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 1; done
           xdpyinfo -display :99 >/dev/null 2>&1 || { cat /tmp/xvfb.log; exit 1; }
-          dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
-          sleep 8
-          pgrep -x xfce4-session >/dev/null || { cat /tmp/xfce.log; exit 1; }
+          sudo -u alex env HOME=/home/alex USER=alex LOGNAME=alex DISPLAY=:99 XDG_CONFIG_HOME=/home/alex/.config XDG_CACHE_HOME=/home/alex/.cache XDG_RUNTIME_DIR=/tmp/matrixflow-runtime dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
+          sleep 10
+          pgrep -u alex -x xfce4-session >/dev/null || { cat /tmp/xfce.log; exit 1; }
       - name: Interrogate GPU and graphics hardware
         env:
           DISPLAY: :99
