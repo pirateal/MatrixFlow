@@ -1,0 +1,29 @@
+name: MatrixFlow VPN Router CI
+
+on:
+  push:
+    branches: [vpn-router-single-runner]
+    paths:
+      - "experiments/matrixflow-vpn-router/**"
+      - ".github/workflows/matrixflow-vpn-router-ci.yml"
+  pull_request:
+    paths:
+      - "experiments/matrixflow-vpn-router/**"
+      - ".github/workflows/matrixflow-vpn-router-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  static-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax
+        run: bash -n experiments/matrixflow-vpn-router/scripts/*.sh
+      - name: Ensure scripts do not embed credentials
+        run: |
+          ! grep -RInE 'tskey-[A-Za-z0-9_-]{20,}|PrivateKey[[:space:]]*=' experiments/matrixflow-vpn-router
+      - name: Read-only preflight smoke test
+        run: bash experiments/matrixflow-vpn-router/scripts/preflight.sh
