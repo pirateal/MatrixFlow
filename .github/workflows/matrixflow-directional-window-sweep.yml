@@ -1,4 +1,4 @@
-name: MatrixFlow Adaptive Directional Credit Fabric (using registered runner workflow)
+name: MatrixFlow Directional Window Sweep
 
 on:
   workflow_dispatch:
@@ -9,10 +9,8 @@ on:
       - .github/workflows/matrixflow-directional-window-sweep.yml
       - experiments/distributed_tcp_fabric/mf_tcp_native.c
       - experiments/distributed_tcp_fabric/mf_tcp_protocol.py
-      - experiments/distributed_tcp_fabric/mf_directional_credit.py
-      - experiments/distributed_tcp_fabric/test_mf_directional_credit.py
-      - experiments/distributed_tcp_fabric/mf_directional_adaptive_coordinator.py
-      - experiments/distributed_tcp_fabric/mf_directional_adaptive_worker.py
+      - experiments/distributed_tcp_fabric/mf_directional_sweep_coordinator.py
+      - experiments/distributed_tcp_fabric/mf_directional_sweep_worker.py
 
 permissions:
   actions: read
@@ -21,78 +19,78 @@ permissions:
 jobs:
   coordinator:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
         with:
           ref: matrixflow-two-runner-fabric-v2
 
-      - name: Build native C transport and run complete tests
+      - name: Build native C transport and run tests
         shell: bash
         run: |
           cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
           PYTHONPATH=experiments/distributed_tcp_fabric python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_*.py' -v
           PYTHONPATH=experiments/distributed_tcp_fabric python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('MF_NATIVE_TRANSPORT_ENABLED', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
 
-      - name: Start adaptive credit coordinator
+      - name: Start same-connection window sweep coordinator
         shell: bash
         run: |
-          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/mf_directional_adaptive_coordinator.py > /tmp/mf-adaptive-credit.log 2>&1 &
-          echo $! > /tmp/mf-adaptive-credit.pid
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/mf_directional_sweep_coordinator.py > /tmp/mf-directional-sweep.log 2>&1 &
+          echo $! > /tmp/mf-directional-sweep.pid
           for i in $(seq 1 30); do
-            grep -q MF_ADAPTIVE_CREDIT_COORDINATOR_READY /tmp/mf-adaptive-credit.log && break
-            kill -0 "$(cat /tmp/mf-adaptive-credit.pid)" 2>/dev/null || break
+            grep -q MF_DIRECTIONAL_SWEEP_COORDINATOR_READY /tmp/mf-directional-sweep.log && break
+            kill -0 "$(cat /tmp/mf-directional-sweep.pid)" 2>/dev/null || break
             sleep 1
           done
-          cat /tmp/mf-adaptive-credit.log
-          grep -q MF_ADAPTIVE_CREDIT_COORDINATOR_READY /tmp/mf-adaptive-credit.log
+          cat /tmp/mf-directional-sweep.log
+          grep -q MF_DIRECTIONAL_SWEEP_COORDINATOR_READY /tmp/mf-directional-sweep.log
 
       - name: Expose coordinator through temporary TCP relay
         shell: bash
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq openssh-client
-          (ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -R0:127.0.0.1:8769 tcp@free.pinggy.io) > /tmp/mf-adaptive-credit-relay.log 2>&1 &
-          echo $! > /tmp/mf-adaptive-credit-relay.pid
+          (ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -R0:127.0.0.1:8768 tcp@free.pinggy.io) > /tmp/mf-directional-sweep-relay.log 2>&1 &
+          echo $! > /tmp/mf-directional-sweep-relay.pid
           for i in $(seq 1 90); do
-            grep -Eqi 'tcp://' /tmp/mf-adaptive-credit-relay.log && break
-            if ! kill -0 "$(cat /tmp/mf-adaptive-credit-relay.pid)" 2>/dev/null; then cat /tmp/mf-adaptive-credit-relay.log; exit 1; fi
+            grep -Eqi 'tcp://' /tmp/mf-directional-sweep-relay.log && break
+            if ! kill -0 "$(cat /tmp/mf-directional-sweep-relay.pid)" 2>/dev/null; then cat /tmp/mf-directional-sweep-relay.log; exit 1; fi
             sleep 2
           done
-          cat /tmp/mf-adaptive-credit-relay.log
+          cat /tmp/mf-directional-sweep-relay.log
           python3 - <<'PY'
           import pathlib,re,sys
-          content=pathlib.Path("/tmp/mf-adaptive-credit-relay.log").read_text(errors="replace")
+          content=pathlib.Path("/tmp/mf-directional-sweep-relay.log").read_text(errors="replace")
           match=re.search(r'tcp://([A-Za-z0-9.-]+):(\d{2,5})',content,re.I)
           if not match: sys.exit("No public TCP endpoint discovered")
-          pathlib.Path("adaptive-credit-endpoint.txt").write_text(match.group(1)+"\n"+match.group(2)+"\n")
-          print("MF_ADAPTIVE_CREDIT_ENDPOINT",match.group(1),match.group(2))
+          pathlib.Path("directional-sweep-endpoint.txt").write_text(match.group(1)+"\n"+match.group(2)+"\n")
+          print("MF_DIRECTIONAL_SWEEP_ENDPOINT",match.group(1),match.group(2))
           PY
 
-      - name: Publish temporary worker endpoint
+      - name: Publish temporary sweep endpoint
         uses: actions/upload-artifact@v4
         with:
-          name: mf-adaptive-credit-endpoint
-          path: adaptive-credit-endpoint.txt
+          name: mf-directional-sweep-endpoint
+          path: directional-sweep-endpoint.txt
           retention-days: 1
 
-      - name: Verify adaptive credit experiment
+      - name: Verify window sweep completion
         shell: bash
         run: |
-          for i in $(seq 1 660); do
-            grep -q MF_ADAPTIVE_CREDIT_PASS /tmp/mf-adaptive-credit.log && break
-            kill -0 "$(cat /tmp/mf-adaptive-credit.pid)" 2>/dev/null || break
+          for i in $(seq 1 600); do
+            grep -q MF_DIRECTIONAL_WINDOW_SWEEP_PASS /tmp/mf-directional-sweep.log && break
+            kill -0 "$(cat /tmp/mf-directional-sweep.pid)" 2>/dev/null || break
             sleep 2
           done
-          cat /tmp/mf-adaptive-credit.log
-          kill "$(cat /tmp/mf-adaptive-credit.pid)" 2>/dev/null || true
-          kill "$(cat /tmp/mf-adaptive-credit-relay.pid)" 2>/dev/null || true
-          grep -q MF_ADAPTIVE_CREDIT_PASS /tmp/mf-adaptive-credit.log
+          cat /tmp/mf-directional-sweep.log
+          kill "$(cat /tmp/mf-directional-sweep.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/mf-directional-sweep-relay.pid)" 2>/dev/null || true
+          grep -q MF_DIRECTIONAL_WINDOW_SWEEP_PASS /tmp/mf-directional-sweep.log
 
   worker:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 18
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
@@ -110,8 +108,8 @@ jobs:
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: mf-adaptive-credit-endpoint
-          path: /tmp/mf-adaptive-credit-1
+          name: mf-directional-sweep-endpoint
+          path: /tmp/mf-directional-sweep-1
 
       - name: Wait before endpoint retry 2
         if: steps.endpoint_1.outcome != 'success'
@@ -120,10 +118,11 @@ jobs:
       - name: Download endpoint (attempt 2)
         id: endpoint_2
         if: steps.endpoint_1.outcome != 'success'
+        uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: mf-adaptive-credit-endpoint
-          path: /tmp/mf-adaptive-credit-2
+          name: mf-directional-sweep-endpoint
+          path: /tmp/mf-directional-sweep-2
 
       - name: Wait before endpoint retry 3
         if: steps.endpoint_1.outcome != 'success' && steps.endpoint_2.outcome != 'success'
@@ -132,32 +131,31 @@ jobs:
       - name: Download endpoint (attempt 3)
         id: endpoint_3
         if: steps.endpoint_1.outcome != 'success' && steps.endpoint_2.outcome != 'success'
+        uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: mf-adaptive-credit-endpoint
-          path: /tmp/mf-adaptive-credit-3
+          name: mf-directional-sweep-endpoint
+          path: /tmp/mf-directional-sweep-3
 
-      - name: Validate endpoint
+      - name: Validate sweep endpoint
         shell: bash
         run: |
-          mkdir -p /tmp/mf-adaptive-credit
-          for d in /tmp/mf-adaptive-credit-1 /tmp/mf-adaptive-credit-2 /tmp/mf-adaptive-credit-3; do
-            if [ -s "$d/adaptive-credit-endpoint.txt" ]; then cp "$d/adaptive-credit-endpoint.txt" /tmp/mf-adaptive-credit/endpoint.txt; break; fi
+          mkdir -p /tmp/mf-directional-sweep
+          for d in /tmp/mf-directional-sweep-1 /tmp/mf-directional-sweep-2 /tmp/mf-directional-sweep-3; do
+            if [ -s "$d/directional-sweep-endpoint.txt" ]; then cp "$d/directional-sweep-endpoint.txt" /tmp/mf-directional-sweep/endpoint.txt; break; fi
           done
-          test -s /tmp/mf-adaptive-credit/endpoint.txt
-          sed -n '1p' /tmp/mf-adaptive-credit/endpoint.txt > /tmp/mf-adaptive-credit-host
-          sed -n '2p' /tmp/mf-adaptive-credit/endpoint.txt > /tmp/mf-adaptive-credit-port
-          test -s /tmp/mf-adaptive-credit-host && test -s /tmp/mf-adaptive-credit-port
-          echo "MF_ADAPTIVE_CREDIT_ENDPOINT_READY"
+          test -s /tmp/mf-directional-sweep/endpoint.txt
+          sed -n '1p' /tmp/mf-directional-sweep/endpoint.txt > /tmp/mf-directional-sweep-host
+          sed -n '2p' /tmp/mf-directional-sweep/endpoint.txt > /tmp/mf-directional-sweep-port
+          test -s /tmp/mf-directional-sweep-host && test -s /tmp/mf-directional-sweep-port
+          echo "MF_DIRECTIONAL_SWEEP_ENDPOINT_READY"
 
-      - name: Run adaptive directional FP4 worker
+      - name: Run adaptive credit-window sweep
         env:
-          MF_DIRECTIONAL_HOST_FILE: /tmp/mf-adaptive-credit-host
-          MF_DIRECTIONAL_PORT_FILE: /tmp/mf-adaptive-credit-port
+          MF_DIRECTIONAL_HOST_FILE: /tmp/mf-directional-sweep-host
+          MF_DIRECTIONAL_PORT_FILE: /tmp/mf-directional-sweep-port
         shell: bash
         run: |
           export MF_DIRECTIONAL_HOST="$(cat "$MF_DIRECTIONAL_HOST_FILE")"
           export MF_DIRECTIONAL_PORT="$(cat "$MF_DIRECTIONAL_PORT_FILE")"
-          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/mf_directional_adaptive_worker.py
-
-# Workflow also exists on the default branch so GitHub can register branch pushes.
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/mf_directional_sweep_worker.py
