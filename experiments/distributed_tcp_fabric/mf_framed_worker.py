@@ -157,9 +157,9 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
         adaptive_mode = False
         while True:
             request_payload = b"adaptive-work" if adaptive_mode else b"need-work"
-            send_frame(s, Frame(TASK_REQUEST, wid, request_sequence, request_payload))
+            send_frame(sock, Frame(TASK_REQUEST, worker_id, request_sequence, request_payload))
             request_sequence += 1
-            response = recv_frame(s)
+            response = recv_frame(sock)
 
             if response.frame_type == HEARTBEAT and response.payload == b"WAIT":
                 time.sleep(0.05)
@@ -170,7 +170,7 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
                     raise RuntimeError("invalid scheduler completion marker")
                 break
 
-            if response.frame_type != TASK or response.peer_id != wid or len(response.payload) < 8:
+            if response.frame_type != TASK or response.peer_id != worker_id or len(response.payload) < 8:
                 raise RuntimeError("invalid scheduler task frame")
 
             task_id, count = struct.unpack("!II", response.payload[:8])
@@ -179,24 +179,24 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
 
             if response.flags == 1:
                 # Calibration work: time only the FP4 transform, excluding network overhead.
-                if adaptive_mode or task_id != 12000 + wid or count != 32768:
+                if adaptive_mode or task_id != 12000 + worker_id or count != 32768:
                     raise RuntimeError("invalid adaptive calibration task")
                 values = unpack_fp4(response.payload[8:], count)
                 compute_start = time.perf_counter()
-                calibrated_values = scheduler_transform(values, wid, task_id)
+                calibrated_values = scheduler_transform(values, worker_id, task_id)
                 compute_seconds = max(time.perf_counter() - compute_start, 1e-9)
                 packed_result = pack_fp4(calibrated_values)
 
                 heartbeat_payload = struct.pack("!II", task_id, count)
-                send_frame(s, Frame(HEARTBEAT, wid, task_id, heartbeat_payload))
+                send_frame(sock, Frame(HEARTBEAT, worker_id, task_id, heartbeat_payload))
                 result_body = struct.pack("!IId", task_id, count, compute_seconds) + packed_result
-                send_frame(s, Frame(RESULT, wid, task_id, result_body))
+                send_frame(sock, Frame(RESULT, worker_id, task_id, result_body))
 
-                ack = recv_frame(s)
+                ack = recv_frame(sock)
                 expected_ack = struct.pack("!I", task_id) + hashlib.sha256(packed_result).digest()
                 if (
                     ack.frame_type != ACK
-                    or ack.peer_id != wid
+                    or ack.peer_id != worker_id
                     or ack.sequence != task_id
                     or ack.payload != expected_ack
                 ):
@@ -204,7 +204,7 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
                 adaptive_mode = True
                 print(
                     "MF_ADAPTIVE_CALIBRATION_RESULT",
-                    wid,
+                    worker_id,
                     "NODES",
                     count,
                     "COMPUTE_SECONDS",
@@ -217,24 +217,24 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
                 if not adaptive_mode or count < 1 or count > 32768:
                     raise RuntimeError("invalid adaptive tile task")
                 values = unpack_fp4(response.payload[8:], count)
-                packed_result = pack_fp4(scheduler_transform(values, wid, task_id))
+                packed_result = pack_fp4(scheduler_transform(values, worker_id, task_id))
                 heartbeat_payload = struct.pack("!II", task_id, count)
-                send_frame(s, Frame(HEARTBEAT, wid, task_id, heartbeat_payload))
+                send_frame(sock, Frame(HEARTBEAT, worker_id, task_id, heartbeat_payload))
                 result_body = struct.pack("!II", task_id, count) + packed_result
-                send_frame(s, Frame(RESULT, wid, task_id, result_body))
+                send_frame(sock, Frame(RESULT, worker_id, task_id, result_body))
 
-                ack = recv_frame(s)
+                ack = recv_frame(sock)
                 expected_ack = struct.pack("!I", task_id) + hashlib.sha256(packed_result).digest()
                 if (
                     ack.frame_type != ACK
-                    or ack.peer_id != wid
+                    or ack.peer_id != worker_id
                     or ack.sequence != task_id
                     or ack.payload != expected_ack
                 ):
                     raise RuntimeError("adaptive tile acknowledgement failed")
                 adaptive_completed.add(task_id)
                 adaptive_nodes_completed += count
-                print("MF_ADAPTIVE_WORKER_TILE", wid, task_id, count, flush=True)
+                print("MF_ADAPTIVE_WORKER_TILE", worker_id, task_id, count, flush=True)
                 continue
 
             if response.flags != 0 or count != scheduler_nodes:
@@ -242,29 +242,29 @@ def run_worker(worker_id: int, host: str, port: int) -> None:
 
             # Worker 4 deliberately drops its first lease after receiving task 9000.
             # The coordinator must detect EOF and return that task to the shared queue.
-            if wid == 4 and task_id == 9000:
-                print("MF_SCHEDULER_INTENTIONAL_DROP", wid, task_id, flush=True)
-                print("MF_SCHEDULER_DROP_TEST_PASS", wid, flush=True)
+            if worker_id == 4 and task_id == 9000:
+                print("MF_SCHEDULER_INTENTIONAL_DROP", worker_id, task_id, flush=True)
+                print("MF_SCHEDULER_DROP_TEST_PASS", worker_id, flush=True)
                 return
 
             values = unpack_fp4(response.payload[8:], count)
-            packed_result = pack_fp4(scheduler_transform(values, wid, task_id))
+            packed_result = pack_fp4(scheduler_transform(values, worker_id, task_id))
             heartbeat_payload = struct.pack("!II", task_id, count)
-            send_frame(s, Frame(HEARTBEAT, wid, task_id, heartbeat_payload))
+            send_frame(sock, Frame(HEARTBEAT, worker_id, task_id, heartbeat_payload))
             result_body = struct.pack("!II", task_id, count) + packed_result
-            send_frame(s, Frame(RESULT, wid, task_id, result_body))
+            send_frame(sock, Frame(RESULT, worker_id, task_id, result_body))
 
-            ack = recv_frame(s)
+            ack = recv_frame(sock)
             expected_ack = struct.pack("!I", task_id) + hashlib.sha256(packed_result).digest()
             if (
                 ack.frame_type != ACK
-                or ack.peer_id != wid
+                or ack.peer_id != worker_id
                 or ack.sequence != task_id
                 or ack.payload != expected_ack
             ):
                 raise RuntimeError("scheduler result acknowledgement failed")
             scheduler_completed.add(task_id)
-            print("MF_SCHEDULER_TASK_COMPLETE", wid, task_id, flush=True)
+            print("MF_SCHEDULER_TASK_COMPLETE", worker_id, task_id, flush=True)
 
     elapsed = time.perf_counter() - started
     print(
