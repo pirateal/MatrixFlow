@@ -1,0 +1,8 @@
+# Never store VPN credentials or generated client configurations
+*.key
+*.conf
+*.conf.age
+authkey*
+.env
+.env.*
+!*.example
