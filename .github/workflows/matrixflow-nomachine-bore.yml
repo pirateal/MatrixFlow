@@ -40,12 +40,19 @@ jobs:
           set -euo pipefail
 
           sudo useradd --create-home --shell /bin/bash alex
+          # Unlock the local PAM account with a random password known only to this ephemeral runner.
+          # NX itself remains restricted to public-key authentication.
+          TEMP_ACCOUNT_PASSWORD="$(openssl rand -base64 36)"
+          printf 'alex:%s\n' "$TEMP_ACCOUNT_PASSWORD" | sudo chpasswd
+          unset TEMP_ACCOUNT_PASSWORD
+          sudo chmod 755 /home/alex
+          sudo chown alex:alex /home/alex
           # No repository secret is required; authenticate with the installed NX public key.
 
           # Install the user's NoMachine NX public key for this temporary account.
           sudo install -d -o alex -g alex -m 700 /home/alex/.nx/config
           cat <<'NX_PUBLIC_KEY' | sudo tee /home/alex/.nx/config/authorized.crt >/dev/null
-          ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQC0voenryr826Ao2Yb4evNz2jEcLmoTgYW7gGTyQHu4V9e5K8nbzIOMeLrf/f5T9JCapLAXuw9S6Wocmvlwb8uxSWWX+Fz7LBVD2qCgzssTaxYEQZ37TLek/mW8i63LRmFb1/g8jvXYA5ecdrth2DZoBxTHoX1zRh6wEOlNZowjYuoTcgUUj05yTiXJD7O3kvlS/7KPuY3lFnFUaZmyZJum2ssb267+1hJcMPT+zL+6aOvanoupn6Mou3GtRufoGgwsSWD6T24hEHVNdEpZ/OGqVYNY3/zYHBclbl3WB3KGoHbDYMQHKgJ4lkKOWMNUbyPWi52qYMsu4khPyfTsZiMdJ4w8VJtBuneBs1kBrvLbBluBebqtMhbsJJ5HVLUcg4lHID87hBDhSTWmKnqatwMhaXP8U9S5lmFe+DH0x0L4W8XLpK/5xjaIgzI9sZCFowgHiMXDk5E6em59KXKtBKkr9TNY+musMdc2ZqRviJZ6LpO5mZGH+MjGr/D6B/ljs1VFtRIDfmlvKFUCHklLJb39PBANxDrN6YVk+TIxrsea2awA+5YbCilWT2+YA+OvGtwzbq+wNQlKIvWUsBNn3g7RiIeVItrLzPbkvUhaD3A4MxzPgaduAvfnh+icEhpLgSPUJdt0RQURNZUaZG6TOLKOt5Up3DXyXZMh/DuQIR9F8w== MatrixFlow-NoMachine
+          ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDqAOHaDl8y5uQefiPRfZipnHTgefVIQqOzpjZ+8Xv68kjuX/pRIwWIa8n+MrqfNZrG0+1TeLZcknkD1GDYaEjRSBMz1Y+r7JVWp4RxCC71Lzh22+f8gZSDS6ITfrF0fZmlsh9YuwPoaPij4eXedVTqzciuLo8Lrlbs2qej8++5X/prF7Ppd8hyzIAFcEdJnK/oi13aedY6n1WDIfowVc6CbIcb3JlQKij389SQPAaEgA/OO8G32S7ZFV8snK0nKB5+a7y0VKnXNB4YZHtQzQhFYUrrn3WHf7O2JV/O811z/6itv9Qi6l8grllSbaewWFaOPglzHvc6BdTAbpyCxc58qjFKgD4wsQ/8PADPbYNOXFE08V5K6PXwXj0kpK0hynZLGDkyL38+rZBJHzKyuGRVxcqqmdbXYDWCzy+5dsowE+j2pCx7B8+vI6IPzUhEsW/b+Mq1Oopxevqy5mkHFgKKnA6AaHiI1ao2jGkjF6exnlTX2Jn8dVELaWQHKDkNMHoJcDUXj4yrDGamJbjp2qSJCk8oRiHg/75ZXuQ29Ld7gKDL+akrFA1KSvN1Wzuqf9xY3vhgFhzVEPvJMNcNfpMaxPWU1D9VjVroKch4n6Q4fl4pX9Pokuf64lpWURAXkT3ouQrmkOXFBXRdxNLc8OFRt6kYGzH5GOWO2EMu5Ia4mQ== MatrixFlow-NoMachine-2026
           NX_PUBLIC_KEY
           sudo chown alex:alex /home/alex/.nx/config/authorized.crt
           sudo chmod 600 /home/alex/.nx/config/authorized.crt
