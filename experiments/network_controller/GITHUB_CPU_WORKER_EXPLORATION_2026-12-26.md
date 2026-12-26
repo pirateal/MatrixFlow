@@ -109,3 +109,27 @@ For reliable always-on services, use a persistent host for the MatrixFlow contro
 - A pod running inside Kubernetes is not proof that the public site is reachable.
 - A workflow passing preflight is not proof of generated tokens.
 - Record the exact run, worker count, block coverage, generated output, and hashes before declaring a distributed inference milestone.
+
+
+## Eight-worker Hermes 3 8B: first full route, first decode failure — 26 December 2026
+
+Run [#51909239696](https://github.com/pirateal/MatrixFlow/actions/runs/51909239696) completed the model preflight successfully. Its client then discovered all **32/32 remote transformer blocks across eight distinct named workers**. The route initially appeared with four blocks missing while workers were still registering, then converged to complete coverage. The tokenizer produced the expected 206-token Hermes tool prompt.
+
+The first `InferenceSession` decode RPC did not return a token. The client-side stack ended with:
+
+```text
+ConnectionResetError: [Errno 104] Connection reset by peer
+```
+
+The input-queue trace showed the first request for blocks 0–3 being yielded, but that marker occurs before Hivemind opens/writes the actual libp2p inference stream. Consequently, this run proves discovery and route coverage, not a successful forward or generation. No tool call was generated or parsed.
+
+The client job failed while its eight worker sibling jobs remained in their timed serving step. This exposed a scheduler inefficiency: a failed client does not currently signal the matrix workers to release their CPUs early. Worker jobs are still bounded by their own 22-minute serving timeout, but they can waste runner capacity after the client has stopped. A future coordinator/lease or completion-signal should stop idle workers promptly.
+
+### Follow-up diagnostic patch
+
+Commit [fbda7b3](https://github.com/pirateal/MatrixFlow/commit/fbda7b3770888e44c1f704088d35dd645e424ecb) updates `run_client_hermes3_tool.py` in two ways:
+
+1. Adds tracing at the actual P2P inference stream boundaries: stream open, `ExpertRequest` write, and `ExpertResponse` receive. This should show whether the reset occurs while opening the stream, transmitting the request, or waiting for the worker response.
+2. Adds a one-token ordinary Llama forward before the KV-cache generation session. This separates the unary remote-forward path from the bidirectional `rpc_inference` stream path.
+
+The diagnostic retry is workflow run [#51909788638](https://github.com/pirateal/MatrixFlow/actions/runs/51909788638). At the time of this report update it is pending; its results are not yet known. The previous failure remains open and must not be counted as an eight-worker inference pass.
