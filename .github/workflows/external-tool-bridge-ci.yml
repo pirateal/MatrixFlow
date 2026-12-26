@@ -24,4 +24,7 @@ jobs:
         run: python3 -m unittest discover -s experiments/ai-workstation/tests -p 'test_*.py' -v
       - name: Validate browser JavaScript syntax
         run: |
-          node --check <(sed -n '/<script>/,/<\/script>/p' experiments/ai-workstation/index.html | sed '1d;$d')
+          js_file="$(mktemp --suffix=.js)"
+          trap 'rm -f "$js_file"' EXIT
+          sed -n '/<script>/,/<\/script>/p' experiments/ai-workstation/index.html | sed '1d;$d' > "$js_file"
+          node --check "$js_file"
