@@ -60,13 +60,11 @@ if _unix_probe is None:
 
 
 def _install_matrixflow_multiaddr_compat():
-    """Teach the older Hivemind-pinned multiaddr registry two newer libp2p codecs.
+    """Teach the older Hivemind-pinned registry newer libp2p multiaddr protocols.
 
-    Current libp2p peers may advertise WebTransport multiaddrs:
-      /.../quic-v1/webtransport/certhash/<multibase-base64url-multihash>
-
-    Hivemind's pinned py-multiaddr revision predates protocol codes 465/466.
-    Register those protocols locally without replacing Hivemind's Multiaddr API.
+    Current libp2p peers may advertise WebRTC Direct or WebTransport addresses.
+    Hivemind's pinned py-multiaddr revision predates protocol codes 280/281 and
+    465/466. Register them locally without replacing Hivemind's Multiaddr API.
     """
     import base64
     import io
@@ -124,6 +122,8 @@ def _install_matrixflow_multiaddr_compat():
 
     missing = []
     for code, name, codec in (
+        (280, "webrtc-direct", None),
+        (281, "webrtc", None),
         (465, "webtransport", None),
         (466, "certhash", "matrixflow_certhash"),
     ):
@@ -161,7 +161,17 @@ def _install_matrixflow_multiaddr_compat():
         raise RuntimeError("WebTransport multiaddr string round-trip failed")
     if Multiaddr(parsed.to_bytes()).to_bytes() != parsed.to_bytes():
         raise RuntimeError("WebTransport multiaddr binary round-trip failed")
-    print("MFC_MULTIADDR_WEBTRANSPORT_COMPAT=PASS codes=465,466", flush=True)
+    webrtc_address = (
+        "/ip4/127.0.0.1/udp/4001/webrtc-direct/certhash/"
+        + certhash
+        + "/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn"
+    )
+    webrtc_parsed = Multiaddr(webrtc_address)
+    if str(webrtc_parsed) != webrtc_address:
+        raise RuntimeError("WebRTC Direct multiaddr string round-trip failed")
+    if Multiaddr(webrtc_parsed.to_bytes()).to_bytes() != webrtc_parsed.to_bytes():
+        raise RuntimeError("WebRTC Direct multiaddr binary round-trip failed")
+    print("MFC_MULTIADDR_COMPAT=PASS codes=280,281,465,466", flush=True)
 
 
 _install_matrixflow_multiaddr_compat()
