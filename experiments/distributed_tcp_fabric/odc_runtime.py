@@ -917,9 +917,9 @@ def worker_pool_main(args: argparse.Namespace) -> int:
             "--cache-capacity-mb", str(getattr(args, "cache_capacity_mb", 64)),
             "--auth-token", args.auth_token,
         ]
-        child = subprocess.Popen(command, cwd=str(HERE.parents[1]), env=environment)
         for service_name in getattr(args, "service", []):
             command.extend(["--service", service_name])
+        child = subprocess.Popen(command, cwd=str(HERE.parents[1]), env=environment)
         children.append((worker_id, child))
         print("ODC_WORKER_POOL_SLOT_START", worker_id, flush=True)
 
