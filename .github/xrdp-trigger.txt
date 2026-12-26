@@ -1,1 +1,1 @@
-Start the temporary MatrixFlow XFCE + xrdp desktop workflow. This marker contains no credentials.
+Start the improved XFCE session runner; includes virtual X smoke test, public TCP probe, and an 8-character temporary password.
