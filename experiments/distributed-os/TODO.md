@@ -10,7 +10,7 @@
 - [x] Stage 2 validation: GitHub Actions build, two-agent registration, heartbeat and status API smoke test.
 - [x] Stage 3 implementation: Typed task protocol, task IDs, leases, bounded retries and result verification.
 - [x] Stage 3 implementation: Coordinator dispatches only registered safe task types; no arbitrary shell execution.
-- [ ] Stage 4: Explicit sharded memory objects, checksums, ownership and local cache.
+- [x] Stage 4 foundation: Checksummed object shards, order-independent reconstruction, corruption checks and bounded per-node LRU cache.\n- [ ] Stage 4 integration: Network shard placement/fetch, ownership metadata, replication and disconnect recovery.
 - [ ] Stage 5: MatrixFlow FP4/lattice kernels integrated as registered task types.
 - [ ] Stage 6: Authenticated TLS transport, node credentials and access controls.
 - [ ] Stage 7: Benchmarks for scheduler overhead, task throughput, network transfer, cache hit rate and recovery.
