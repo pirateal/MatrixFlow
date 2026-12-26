@@ -30,6 +30,14 @@ Credentials, SSH keys, browser profiles/cookies and caches are excluded. A SHA-2
 
 The first run has no tape and starts clean.
 
+## Using the workstation
+
+- Open **Applications → Internet → Google Chrome** to launch the installed browser.
+- A new terminal opens in the shared workspace at ~/workspace.
+- The workspace is shared between the desktop runner account and alex, so files created by either account can be backed up.
+- Run opencode in the terminal. To use the alex account and its home configuration, enter it with sudo -iu alex.
+- OpenCode provider sign-in is deliberately not included in the tape. Reconnect with /connect after a fresh runner starts; API keys and credentials must not be backed up into the archive.
+
 ## Persistence limitation
 
 GitHub Actions artifacts survive across runs for their retention period, but are not permanent disks. This prototype retains the tape for 30 days. A future Google Drive adapter can provide a longer-lived tape library using OAuth credentials stored only in GitHub Actions Secrets.
