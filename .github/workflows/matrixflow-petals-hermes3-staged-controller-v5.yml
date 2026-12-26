@@ -18,6 +18,7 @@ concurrency:
 
 env:
   MODEL_NAME: NousResearch/Hermes-3-Llama-3.1-8B
+  MF_DHT_PREFIX: matrixflow-hermes3-staged-${{ github.run_id }}
   BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
   OPENBLAS_NUM_THREADS: "1"
   OMP_NUM_THREADS: "1"
