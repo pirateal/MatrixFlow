@@ -61,7 +61,7 @@ jobs:
           python -m pip install "setuptools<81" wheel grpcio-tools
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
           printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
-          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \\
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \
             "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
           python - <<'PY'
@@ -82,22 +82,22 @@ jobs:
           echo "NODE_NAME=$NODE_NAME"
           echo "MODEL_NAME=$MODEL_NAME"
           echo "BLOCK_RANGE=$BLOCK_RANGE"
-          timeout --foreground --signal=TERM --kill-after=10s 960s \\
-            python -u -m petals.cli.run_server "$MODEL_NAME" \\
-              --initial_peers "$BOOTSTRAP_PEER" \\
-              --public_name "MatrixFlow-BLOOM560M-$NODE_NAME" \\
-              --daemon_startup_timeout 300 \\
-              --throughput 0.1 \\
-              --device cpu \\
-              --torch_dtype float32 \\
-              --block_indices "$BLOCK_RANGE" \\
-              --num_handlers 1 \\
-              --sender_threads 1 \\
-              --max_batch_size 1 \\
-              --inference_max_length 64 \\
-              --max_disk_space 4GB \\
-              --update_period 15 \\
-              --expiration 180 \\
+          timeout --foreground --signal=TERM --kill-after=10s 960s \
+            python -u -m petals.cli.run_server "$MODEL_NAME" \
+              --initial_peers "$BOOTSTRAP_PEER" \
+              --public_name "MatrixFlow-BLOOM560M-$NODE_NAME" \
+              --daemon_startup_timeout 300 \
+              --throughput 0.1 \
+              --device cpu \
+              --torch_dtype float32 \
+              --block_indices "$BLOCK_RANGE" \
+              --num_handlers 1 \
+              --sender_threads 1 \
+              --max_batch_size 1 \
+              --inference_max_length 64 \
+              --max_disk_space 4GB \
+              --update_period 15 \
+              --expiration 180 \
               --balance_quality 0 2>&1 | tee "petals-$NODE_NAME.log"
           status=${PIPESTATUS[0]}
           set -e
