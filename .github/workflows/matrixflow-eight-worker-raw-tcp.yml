@@ -1,0 +1,182 @@
+name: MatrixFlow Eight-Worker Raw TCP Fabric
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-two-runner-fabric-v2
+    paths:
+      - .github/workflows/matrixflow-eight-worker-raw-tcp.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  coordinator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Start FP4 lattice TCP coordinator
+        shell: bash
+        run: |
+          cat > /tmp/mf8_server.py <<'PY'
+          import socket, hashlib
+          def recv_exact(conn, count):
+              data = b""
+              while len(data) < count:
+                  part = conn.recv(count - len(data))
+                  if not part:
+                      raise ConnectionError(f"short packet: {len(data)}/{count}")
+                  data += part
+              return data
+          server = socket.socket()
+          server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+          server.bind(("127.0.0.1", 8765))
+          server.listen(16)
+          print("MF8_COORDINATOR_LISTENING", flush=True)
+          for index in range(8):
+              conn, addr = server.accept()
+              with conn:
+                  packet = recv_exact(conn, 133)
+                  if packet[:4] != b"MF4T":
+                      raise ValueError("invalid MatrixFlow packet magic")
+                  peer_id = packet[4]
+                  packed = packet[5:]
+                  values = []
+                  for byte in packed:
+                      values.extend((byte >> 4, byte & 15))
+                  if len(values) != 256 or any(v > 15 for v in values):
+                      raise ValueError("invalid FP4 lattice payload")
+                  transformed = [(v * v + 3 * v + peer_id) % 16 for v in values]
+                  out = bytes((transformed[i] << 4) | transformed[i+1] for i in range(0, 256, 2))
+                  reply = b"MF4R" + bytes([peer_id]) + out
+                  conn.sendall(reply)
+                  digest = hashlib.sha256(packet).hexdigest()
+                  print("MF8_PEER", peer_id, "NODES", len(values), "INPUT_SHA256", digest, "REPLY_BYTES", len(reply), flush=True)
+                  print("MF8_REPLY_SENT", peer_id, flush=True)
+          server.close()
+          print("MF8_ALL_EIGHT_PEERS_SERVED", flush=True)
+          PY
+          python3 -u /tmp/mf8_server.py > /tmp/mf8-server.log 2>&1 &
+          echo $! > /tmp/mf8-server.pid
+          for i in $(seq 1 20); do
+            grep -q MF8_COORDINATOR_LISTENING /tmp/mf8-server.log && break
+            sleep 1
+          done
+          cat /tmp/mf8-server.log
+      - name: Open public raw TCP reverse tunnel
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-client
+          (ssh -p 443 \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o ExitOnForwardFailure=yes \
+            -o ServerAliveInterval=30 \
+            -R0:127.0.0.1:8765 tcp@free.pinggy.io) > /tmp/mf8-pinggy.log 2>&1 &
+          echo $! > /tmp/mf8-pinggy.pid
+          for i in $(seq 1 90); do
+            grep -Eqi 'tcp://' /tmp/mf8-pinggy.log && break
+            if ! kill -0 "$(cat /tmp/mf8-pinggy.pid)" 2>/dev/null; then
+              cat /tmp/mf8-pinggy.log
+              exit 1
+            fi
+            sleep 2
+          done
+          cat /tmp/mf8-pinggy.log
+          python3 - <<'PY'
+          import re, pathlib, sys
+          log = pathlib.Path("/tmp/mf8-pinggy.log").read_text(errors="replace")
+          match = re.search(r'tcp://([A-Za-z0-9.-]+):(\d{2,5})', log, re.I)
+          if not match:
+              sys.exit("Pinggy did not advertise a public TCP endpoint")
+          host, port = match.group(1), match.group(2)
+          pathlib.Path("endpoint.txt").write_text(host + "\n" + port + "\n")
+          print("MF8_PUBLIC_ENDPOINT", host, port)
+          PY
+      - name: Publish endpoint for eight workers
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-eight-worker-endpoint
+          path: endpoint.txt
+          retention-days: 1
+      - name: Wait for eight verified worker replies
+        shell: bash
+        run: |
+          for i in $(seq 1 180); do
+            COUNT=$(grep -c MF8_REPLY_SENT /tmp/mf8-server.log || true)
+            [ "$COUNT" -ge 8 ] && break
+            sleep 2
+          done
+          cat /tmp/mf8-server.log
+          kill "$(cat /tmp/mf8-server.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/mf8-pinggy.pid)" 2>/dev/null || true
+          [ "$(grep -c MF8_REPLY_SENT /tmp/mf8-server.log || true)" -ge 8 ]
+
+  workers:
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker_id: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Download coordinator endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for i in $(seq 1 120); do
+            ARTIFACT_URL=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-eight-worker-endpoint"), ""))')
+            if [ -n "$ARTIFACT_URL" ]; then
+              curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$ARTIFACT_URL" -o /tmp/mf8-endpoint.zip
+              unzip -oq /tmp/mf8-endpoint.zip -d /tmp/mf8-endpoint
+              break
+            fi
+            sleep 2
+          done
+          test -f /tmp/mf8-endpoint/endpoint.txt
+          sed -n '1p' /tmp/mf8-endpoint/endpoint.txt > /tmp/mf8-host
+          sed -n '2p' /tmp/mf8-endpoint/endpoint.txt > /tmp/mf8-port
+          echo "MF8_WORKER_${{ matrix.worker_id }}_TARGET $(cat /tmp/mf8-host):$(cat /tmp/mf8-port)"
+      - name: Compute FP4 lattice transform over raw TCP
+        env:
+          WORKER_ID: ${{ matrix.worker_id }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import socket, hashlib, pathlib, os, sys
+          peer_id = int(os.environ["WORKER_ID"])
+          host = pathlib.Path("/tmp/mf8-host").read_text().strip()
+          port = int(pathlib.Path("/tmp/mf8-port").read_text().strip())
+          values = [(i * 7 + peer_id * 3) % 16 for i in range(256)]
+          packed = bytes((values[i] << 4) | values[i+1] for i in range(0, 256, 2))
+          packet = b"MF4T" + bytes([peer_id]) + packed
+          with socket.create_connection((host, port), timeout=45) as sock:
+              sock.settimeout(45)
+              sock.sendall(packet)
+              reply = b""
+              while len(reply) < 133:
+                  part = sock.recv(133 - len(reply))
+                  if not part:
+                      break
+                  reply += part
+          if len(reply) != 133 or reply[:4] != b"MF4R" or reply[4] != peer_id:
+              sys.exit(f"worker {peer_id}: invalid or incomplete TCP reply ({len(reply)} bytes)")
+          actual = []
+          for byte in reply[5:]:
+              actual.extend((byte >> 4, byte & 15))
+          expected = [(v * v + 3 * v + peer_id) % 16 for v in values]
+          if actual != expected:
+              sys.exit(f"worker {peer_id}: FP4 transform mismatch")
+          print("MF8_WORKER_ID", peer_id)
+          print("MF8_FP4_NODES", len(actual))
+          print("MF8_REPLY_SHA256", hashlib.sha256(reply).hexdigest())
+          print("MF8_WORKER_TCP_AND_COMPUTE_PASS")
+          PY
