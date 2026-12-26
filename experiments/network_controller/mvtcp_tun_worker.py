@@ -52,6 +52,8 @@ class Endpoint:
         self.tcp_fin_tx = threading.Event()
         self.tcp_payload_bytes = 0
         self.tcp_fin_packets = 0
+        self.tcp_delay_packets = 0
+        self.tcp_delay_total_ms = 0
         self.drop_first_tcp_data = args.drop_first_tcp_data
         self.dropped_tcp_sequence = None
         self.retransmitted_dropped_tcp_sequence = False
@@ -148,6 +150,26 @@ class Endpoint:
                     self.stop.set()
                 break
 
+    def write_to_tun(self, raw):
+        delay_ms = self.args.tcp_delay_ms
+        fields = parse_ip(raw)
+        if fields is not None and fields[2] == 6 and self.args.tcp_jitter_ms:
+            ip_header_len = (raw[0] & 15) * 4
+            if len(raw) >= ip_header_len + 20:
+                tcp_header_len = ((raw[ip_header_len + 12] >> 4) * 4)
+                if tcp_header_len >= 20 and len(raw) >= ip_header_len + tcp_header_len:
+                    payload_len = len(raw) - ip_header_len - tcp_header_len
+                    if payload_len > 0:
+                        sequence = int.from_bytes(
+                            raw[ip_header_len + 4:ip_header_len + 8], "big"
+                        )
+                        delay_ms += sequence % (self.args.tcp_jitter_ms + 1)
+        if delay_ms > 0:
+            time.sleep(delay_ms / 1000.0)
+            self.tcp_delay_packets += 1
+            self.tcp_delay_total_ms += delay_ms
+        self.tun.write_packet(raw)
+
     def read_relay(self):
         pending_ack = None
         while not self.stop.is_set():
@@ -219,8 +241,8 @@ class Endpoint:
                                     )
                                     continue
                                 if tcp_flow == self.held_tcp_flow and tcp_sequence != self.held_tcp_sequence:
-                                    self.tun.write_packet(packet.payload)
-                                    self.tun.write_packet(self.held_tcp_packet)
+                                    self.write_to_tun(packet.payload)
+                                    self.write_to_tun(self.held_tcp_packet)
                                     self.reordered_tcp_packets = True
                                     print(
                                         "MVTCP_TCP_REORDER_PASS first_seq=" + str(self.held_tcp_sequence)
@@ -232,7 +254,7 @@ class Endpoint:
                                     self.held_tcp_flow = None
                                     continue
                         print("MVTCP_TRACE_RX role=" + self.args.role + " proto=" + str(packet.protocol) + " src=" + str(packet.source) + " dst=" + str(packet.destination) + " bytes=" + str(len(packet.payload)) + " tcp_flags=" + hex(flags), flush=True)
-                        self.tun.write_packet(packet.payload)
+                        self.write_to_tun(packet.payload)
                 finally:
                     pending_ack = metadata["message_id"]
                     self.acks += 1
@@ -248,6 +270,11 @@ class Endpoint:
 
     def close(self):
         self.stop.set()
+        if self.tcp_delay_packets:
+            print(
+                "MVTCP_TCP_DELAY_PROFILE packets=" + str(self.tcp_delay_packets)
+                + " total_delay_ms=" + str(self.tcp_delay_total_ms), flush=True
+            )
         self.tx.join(timeout=2)
         self.batch_tx.join(timeout=10)
         self.rx.join(timeout=2)
@@ -273,7 +300,13 @@ def main():
         "--reorder-first-two-tcp-data", action="store_true",
         help="test-only: deliver the second inbound TCP data segment before the first",
     )
+    parser.add_argument("--tcp-delay-ms", type=int, default=0,
+                        help="test-only: fixed delay for each inbound TCP data packet")
+    parser.add_argument("--tcp-jitter-ms", type=int, default=0,
+                        help="test-only: deterministic extra delay from 0 to this many ms")
     args = parser.parse_args()
+    if not 0 <= args.tcp_delay_ms <= 1000 or not 0 <= args.tcp_jitter_ms <= 1000:
+        raise SystemExit("TCP delay and jitter must each be between 0 and 1000 ms")
     token = os.environ.get("MFC_TOKEN", "")
     if len(token) < 24:
         raise SystemExit("MFC_TOKEN is missing or too short")
