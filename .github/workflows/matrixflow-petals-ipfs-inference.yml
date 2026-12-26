@@ -6,6 +6,7 @@ on:
     branches: [cache-aware-matrixflow-lab]
     paths:
       - experiments/petals-eight-worker/run_client_ipfs.py
+      - .github/workflows/matrixflow-petals-ipfs-inference.yml
 
 permissions:
   contents: read
