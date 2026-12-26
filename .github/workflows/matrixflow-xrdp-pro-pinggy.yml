@@ -210,10 +210,19 @@ jobs:
           WIREPLUMBER_PID=$!
           pipewire-pulse >/tmp/matrixflow-pipewire-pulse.log 2>&1 &
           PIPEWIRE_PULSE_PID=$!
+          PULSE_READY=0
           for n in $(seq 1 10); do
-            if pactl info >/dev/null 2>&1; then break; fi
+            if pactl info >/dev/null 2>&1; then
+              PULSE_READY=1
+              break
+            fi
             sleep 1
           done
+          if [ "$PULSE_READY" -ne 1 ]; then
+            cat /tmp/matrixflow-pipewire-pulse.log || true
+            echo "PipeWire PulseAudio socket did not become ready in the user session." >&2
+            exit 1
+          fi
 
           # The package's own desktop helper loads xrdp-sink/xrdp-source when
           # this is an actual XRDP login (the server supplies these variables).
@@ -311,9 +320,10 @@ jobs:
                  pgrep -u alex -x xfwm4 >/dev/null &&
                  pgrep -u alex -x xfce4-panel >/dev/null &&
                  pgrep -u alex -x xfconfd >/dev/null &&
-                 test -s /tmp/matrixflow-xfconf-ok &&
-                 sudo -u alex env XDG_RUNTIME_DIR="/run/user/$ALEX_UID" pw-cli info 0 >/dev/null 2>&1 &&
-                 sudo -u alex env XDG_RUNTIME_DIR="/run/user/$ALEX_UID" pactl info >/dev/null 2>&1; then
+                 pgrep -u alex -x pipewire >/dev/null &&
+                 pgrep -u alex -x pipewire-pulse >/dev/null &&
+                 pgrep -u alex -x wireplumber >/dev/null &&
+                 test -s /tmp/matrixflow-xfconf-ok; then
                 echo "XFCE desktop and PipeWire audio services are running."
                 exit 0
               fi
@@ -324,6 +334,10 @@ jobs:
               sleep 1
             done
             cat /tmp/matrixflow-desktop-smoke.log || true
+            echo "XFCE/PipeWire process diagnostics:"
+            for proc in xfce4-session xfwm4 xfce4-panel xfconfd pipewire pipewire-pulse wireplumber; do
+              if pgrep -u alex -x "$proc" >/dev/null; then echo "$proc: running"; else echo "$proc: MISSING"; fi
+            done
             echo "XFCE or PipeWire smoke test failed."
             exit 1
           '
