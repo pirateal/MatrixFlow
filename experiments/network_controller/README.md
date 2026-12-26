@@ -1,6 +1,6 @@
 # MatrixFlow Network Controller — User Relay Prototype
 
-**Status:** eight-worker MFC1 mesh and real two-runner MVTCP UDP/TCP overlay validated; eight concurrent TCP streams SHA-256 verified. Controlled loss recovery is under test.  
+**Status:** eight-worker MFC1 mesh and real two-runner MVTCP UDP/TCP overlay validated; eight concurrent TCP streams SHA-256 verified, including a deliberately dropped TCP segment and observed retransmission.  
 **Protocol:** MFC1  
 **Branch:** cache-aware-matrixflow-lab
 
@@ -254,3 +254,12 @@ Next engineering steps:
 2. Add controlled loss, delay, reordering and relay restart tests; record throughput, latency and retransmissions.
 3. Implement a restricted third-node egress gateway with explicit destination/port ACLs and NAT; keep default-deny and do not expose an open proxy.
 4. Evaluate a persistent TLS data channel (then QUIC where outbound UDP is available) to reduce per-packet HTTPS polling overhead.
+
+
+### Verified TCP retransmission after deliberate packet loss
+
+[Run #51894304110](https://github.com/pirateal/MatrixFlow/actions/runs/51894304110) deliberately discarded the first 1,024-byte TCP data segment received by Bob. Bob then observed Alice's Linux TCP stack retransmit the same sequence number. The eight concurrent TCP streams completed and all per-flow byte comparisons and SHA-256 checks passed on both endpoints.
+
+Recorded sequence number: `1279254351`. Markers: `MVTCP_TCP_FAULT_DROP_FIRST_DATA`, `MVTCP_TCP_RETRANSMISSION_OBSERVED`, and `MVTCP_TCP_LOSS_RECOVERY_PASS`.
+
+Scope: one controlled dropped data segment in Alice-to-Bob direction. Random loss, packet reordering, congestion and relay-restart recovery remain untested.
