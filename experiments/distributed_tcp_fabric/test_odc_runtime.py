@@ -16,7 +16,7 @@ from odc_memory import (
 )
 from odc_runtime import (
     ODCServer, hash_batch, json_bytes, make_demo_tasks, make_fp4_tasks,
-    discover_service, run_worker, worker_pool_main,
+    call_service, discover_service, run_service_provider, run_worker, worker_pool_main,
 )
 
 
@@ -323,6 +323,86 @@ class TestOpenDistributedComputer(unittest.TestCase):
             self.assertEqual(server.summary()["completed"], 12)
         finally:
             server.stop()
+
+    def test_routed_object_store_service_put_get_and_stats(self):
+        with tempfile.TemporaryDirectory() as directory:
+            server = ODCServer(
+                host="127.0.0.1",
+                port=0,
+                tasks=make_demo_tasks(total=1, count=1, rounds=1),
+                required_workers=1,
+                heartbeat_timeout=5,
+                lease_seconds=5,
+                auth_token="test-session",
+            )
+            host, port = server.start()
+            stop_provider = threading.Event()
+            provider_results: list[dict] = []
+            provider_errors: list[BaseException] = []
+
+            def provider_main():
+                try:
+                    provider_results.append(run_service_provider(
+                        host=host,
+                        port=port,
+                        worker_id=91,
+                        node_id="persistent-store-node",
+                        service_names=["matrixflow-object-store", "odc.node-info"],
+                        auth_token="test-session",
+                        store_dir=directory,
+                        capacity_mb=2,
+                        heartbeat_interval=0.1,
+                        stop_event=stop_provider,
+                    ))
+                except BaseException as exc:
+                    provider_errors.append(exc)
+
+            thread = threading.Thread(target=provider_main, daemon=True)
+            try:
+                thread.start()
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    with server.lock:
+                        ready = 91 in server.services.get("matrixflow-object-store", {})
+                    if ready:
+                        break
+                    time.sleep(0.02)
+                self.assertTrue(ready, "object-store service provider did not register")
+
+                payload = b"MatrixFlow distributed object storage"
+                expected = hashlib.sha256(payload).hexdigest()
+                stored = call_service(
+                    host, port, 92, "matrixflow-object-store", "put",
+                    {"data_hex": payload.hex(), "expected_digest": expected},
+                    "test-session",
+                )
+                self.assertEqual(stored["result"]["digest"], expected)
+                self.assertTrue(stored["result"]["stored"])
+
+                fetched = call_service(
+                    host, port, 93, "matrixflow-object-store", "get",
+                    {"digest": expected}, "test-session",
+                )
+                self.assertEqual(bytes.fromhex(fetched["result"]["data_hex"]), payload)
+                self.assertEqual(fetched["provider_worker_id"], 91)
+
+                info = call_service(
+                    host, port, 94, "odc.node-info", "info", {}, "test-session"
+                )
+                self.assertEqual(info["result"]["node_id"], "persistent-store-node")
+
+                stats = call_service(
+                    host, port, 95, "matrixflow-object-store", "stats", {}, "test-session"
+                )
+                self.assertEqual(stats["result"]["object_count"], 1)
+            finally:
+                stop_provider.set()
+                thread.join(timeout=5)
+                server.stop()
+
+            self.assertFalse(thread.is_alive())
+            self.assertFalse(provider_errors, repr(provider_errors))
+            self.assertEqual(provider_results[0]["calls"], 4)
 
     def test_persistent_object_store_recovers_after_restart(self):
         with tempfile.TemporaryDirectory() as directory:
