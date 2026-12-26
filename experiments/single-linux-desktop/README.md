@@ -61,3 +61,7 @@ The browser desktop remains passwordless. To add a separate Linux account named 
 The workflow creates the local `alex` account, adds it to the `sudo` group, and configures password-authenticated sudo. The password is not written to the repository or printed in workflow logs. If the secret is absent, the desktop still launches but the administrator account is skipped.
 
 In a desktop terminal, switch to the account with `su - alex`, then use `sudo` for administrative commands. The GitHub-hosted VM is temporary; the account and its files disappear when the runner shuts down.
+
+## Full workstation documentation
+
+See [REMOTE_WORKSTATION_GUIDE.md](REMOTE_WORKSTATION_GUIDE.md) for the complete setup and operating guide, including the connection architecture, terminal and sudo usage, saving work, shutdown, security model, limitations and troubleshooting.
