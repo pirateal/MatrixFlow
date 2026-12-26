@@ -34,7 +34,12 @@ from mf_tcp_protocol import (  # noqa: E402
     Frame, generate_fp4_pattern_into, recv_frame, send_frame,
     transform_fp4_packed_into,
 )
-from odc_memory import ContentAddressedMemory, MemoryCapacityError, WorkerObjectCache
+from odc_memory import (
+    ContentAddressedMemory,
+    MemoryCapacityError,
+    PersistentContentAddressedStore,
+    WorkerObjectCache,
+)
 
 JSON = dict[str, Any]
 
@@ -78,7 +83,7 @@ def hash_batch(task: JSON) -> str:
 
 
 def make_fp4_tasks(
-    memory: ContentAddressedMemory,
+    memory: ContentAddressedMemory | PersistentContentAddressedStore,
     total: int = 48,
     node_count: int = 65536,
     shared_input: bool = False,
@@ -155,7 +160,7 @@ class ODCServer:
         heartbeat_timeout: float = 12.0,
         lease_seconds: float = 20.0,
         auth_token: str | None = None,
-        memory_store: ContentAddressedMemory | None = None,
+        memory_store: ContentAddressedMemory | PersistentContentAddressedStore | None = None,
     ) -> None:
         task_list = tasks if tasks is not None else make_demo_tasks()
         ids = [int(item["task_id"]) for item in task_list]
@@ -170,7 +175,7 @@ class ODCServer:
         self.heartbeat_timeout = heartbeat_timeout
         self.lease_seconds = lease_seconds
         self.auth_token = auth_token
-        self.memory = memory_store or ContentAddressedMemory()
+        self.memory = memory_store if memory_store is not None else ContentAddressedMemory()
         self.tasks = {int(item["task_id"]): TaskState(dict(item)) for item in task_list}
         self.pending = deque(ids)
         self.workers: dict[int, WorkerState] = {}
@@ -807,7 +812,12 @@ def worker_pool_main(args: argparse.Namespace) -> int:
 
 
 def coordinator_main(args: argparse.Namespace) -> int:
-    logical_memory = ContentAddressedMemory(args.memory_capacity_mb * 1024 * 1024)
+    memory_capacity = args.memory_capacity_mb * 1024 * 1024
+    logical_memory = (
+        PersistentContentAddressedStore(args.memory_dir, memory_capacity)
+        if args.memory_dir
+        else ContentAddressedMemory(memory_capacity)
+    )
     tasks = (
         make_fp4_tasks(
             logical_memory,
@@ -871,6 +881,7 @@ def build_parser() -> argparse.ArgumentParser:
     coordinator.add_argument("--fp4-nodes", type=int, default=65536)
     coordinator.add_argument("--share-fp4-input", action="store_true")
     coordinator.add_argument("--memory-capacity-mb", type=int, default=128)
+    coordinator.add_argument("--memory-dir", default=os.environ.get("ODC_MEMORY_DIR"))
     coordinator.add_argument("--required-workers", type=int, default=3)
     coordinator.add_argument("--heartbeat-timeout", type=float, default=12.0)
     coordinator.add_argument("--lease-seconds", type=float, default=20.0)
