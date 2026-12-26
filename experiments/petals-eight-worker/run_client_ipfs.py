@@ -31,7 +31,7 @@ BOOTSTRAP = (
     "QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY"
 )
 EXPECTED_BLOCKS = int(os.environ.get("MF_EXPECTED_BLOCKS", "24"))
-EXPECTED_WORKERS = int(os.environ.get("MF_EXPECTED_WORKERS", "8"))
+EXPECTED_WORKERS = int(os.environ.get("MF_EXPECTED_WORKERS", "2"))
 ROUTE_TIMEOUT = int(os.environ.get("MF_ROUTE_TIMEOUT", "420"))
 
 
