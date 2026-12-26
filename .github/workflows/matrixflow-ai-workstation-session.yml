@@ -1,9 +1,10 @@
-name: MatrixFlow AI Workstation — Session
+name: MatrixFlow AI Workstation — Ollama Chat
 on:
   push:
     branches: [matrixflow-ai-workstation-demo]
     paths:
       - '.github/workflows/matrixflow-ai-workstation-session.yml'
+      - 'experiments/ai-workstation/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,13 +13,58 @@ concurrency:
   cancel-in-progress: true
 jobs:
   workstation:
-    name: Start remote AI workstation
+    name: Install model and start workstation
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
-      - name: Start workstation service and verify tools
+      - name: Install Ollama and download Qwen2.5 1.5B
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ollama >/dev/null 2>&1; then
+            curl -fsSL https://ollama.com/install.sh | sh
+          fi
+          # Use a job-local model directory and one local CPU inference server.
+          sudo systemctl stop ollama 2>/dev/null || true
+          pkill -x ollama 2>/dev/null || true
+          mkdir -p "$RUNNER_TEMP/matrixflow-ollama-models"
+          echo "OLLAMA_HOST=127.0.0.1:11434" >> "$GITHUB_ENV"
+          echo "OLLAMA_MODELS=$RUNNER_TEMP/matrixflow-ollama-models" >> "$GITHUB_ENV"
+          echo "OLLAMA_NUM_PARALLEL=1" >> "$GITHUB_ENV"
+          nohup env OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS="$RUNNER_TEMP/matrixflow-ollama-models" OLLAMA_NUM_PARALLEL=1 ollama serve >/tmp/mf-ollama.log 2>&1 &
+          echo $! >/tmp/mf-ollama.pid
+          READY=0
+          for i in {1..45}; do
+            if curl -fsS http://127.0.0.1:11434/api/version >/tmp/mf-ollama-version.json; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "Ollama did not start"
+            cat /tmp/mf-ollama.log
+            exit 1
+          fi
+          echo "Ollama server:"
+          cat /tmp/mf-ollama-version.json
+          ollama pull qwen2.5:1.5b
+          curl -fsS http://127.0.0.1:11434/api/tags >/tmp/mf-ollama-tags.json
+          python3 - <<'PY'
+          import json
+          d=json.load(open("/tmp/mf-ollama-tags.json"))
+          names=[x.get("name","") for x in d.get("models",[])]
+          assert any(x == "qwen2.5:1.5b" or x.startswith("qwen2.5:1.5b:") for x in names), names
+          print("Installed model:", next(x for x in names if x.startswith("qwen2.5:1.5b")))
+          PY
+          if command -v nvidia-smi >/dev/null 2>&1; then
+            nvidia-smi || true
+          else
+            echo "No NVIDIA GPU utility/device exposed to this standard hosted runner; CPU inference path expected."
+          fi
+      - name: Start workstation API and smoke-test model
         shell: bash
         run: |
           set -euo pipefail
@@ -39,22 +85,28 @@ jobs:
           curl -fsS -X POST -H 'Content-Type: application/json' --data '{"command":"help"}' http://127.0.0.1:8000/api/command >/tmp/mf-ai-command.json
           curl -fsS -X POST -H 'Content-Type: application/json' --data '{"task":"matrix"}' http://127.0.0.1:8000/api/task >/tmp/mf-ai-matrix.json
           curl -fsS -X POST -H 'Content-Type: application/json' --data '{"expression":"(32*32*32)/1.25"}' http://127.0.0.1:8000/api/calc >/tmp/mf-ai-calc.json
+          curl -fsS -X POST -H 'Content-Type: application/json' --data '{"messages":[{"role":"user","content":"Reply with exactly the word READY."}]}' http://127.0.0.1:8000/api/chat >/tmp/mf-ai-chat.ndjson
           python3 - <<'PY'
           import json
           s=json.load(open("/tmp/mf-ai-status.json"))
           f=json.load(open("/tmp/mf-ai-files.json"))
           m=json.load(open("/tmp/mf-ai-matrix.json"))
           c=json.load(open("/tmp/mf-ai-calc.json"))
+          lines=[json.loads(x) for x in open("/tmp/mf-ai-chat.ndjson") if x.strip()]
+          final=next((x for x in reversed(lines) if x.get("done")), {})
           print("CPU:", s["cpu"]["model"])
           print("Logical CPUs:", s["cpu"]["logical_cores"])
           print("RAM bytes:", s["memory"]["total_bytes"])
           print("Workspace files:", len(f["files"]))
-          print("Matrix probe:", m["result"]["checksum"], "checksum")
+          print("Matrix checksum:", m["result"]["checksum"])
           print("Arithmetic pad:", c["result"])
+          print("Ollama model:", "Qwen2.5 1.5B")
+          print("LLM smoke output:", "".join(x.get("message",{}).get("content","") for x in lines))
+          print("Prompt tokens:", final.get("prompt_eval_count"), "Generated tokens:", final.get("eval_count"))
           assert m["ok"] and c["ok"] and len(f["files"]) >= 2
+          assert final.get("done") is True and final.get("eval_count", 0) > 0
           PY
       - name: Open temporary public tunnel
-        id: tunnel
         shell: bash
         run: |
           set -euo pipefail
@@ -75,13 +127,15 @@ jobs:
           fi
           mkdir -p /tmp/mf-ai-public
           printf '%s\n' "$URL" > /tmp/mf-ai-public/url.txt
-          echo "## MatrixFlow AI Workstation" >> "$GITHUB_STEP_SUMMARY"
+          echo "## MatrixFlow AI Workstation — Ollama Chat" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "**Open workstation:** $URL" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Model: Qwen2.5 1.5B Q4_K_M via local Ollama API." >> "$GITHUB_STEP_SUMMARY"
+          echo "Chat requests are streamed; model output is capped at 160 tokens." >> "$GITHUB_STEP_SUMMARY"
           echo "Health: $URL/health" >> "$GITHUB_STEP_SUMMARY"
           echo "Live telemetry: $URL/api/status" >> "$GITHUB_STEP_SUMMARY"
-          echo "Workspace files: $URL/api/files" >> "$GITHUB_STEP_SUMMARY"
+          echo "LLM status: $URL/api/llm/status" >> "$GITHUB_STEP_SUMMARY"
           echo "Public workstation URL: $URL"
       - name: Make live URL retrievable while runner stays online
         uses: actions/upload-artifact@v4
@@ -89,7 +143,7 @@ jobs:
           name: matrixflow-ai-workstation-url
           path: /tmp/mf-ai-public/url.txt
           retention-days: 1
-      - name: Keep workstation alive and monitor health
+      - name: Keep workstation and model available
         shell: bash
         run: |
           set -euo pipefail
@@ -99,14 +153,22 @@ jobs:
               cat /tmp/mf-ai-workstation.log
               exit 1
             fi
+            if ! kill -0 "$(cat /tmp/mf-ollama.pid)" 2>/dev/null; then
+              echo "Ollama process stopped"
+              cat /tmp/mf-ollama.log
+              exit 1
+            fi
             if [ $((i % 6)) -eq 0 ]; then
               curl -fsS http://127.0.0.1:8000/health >/dev/null
-              echo "Workstation healthy: minute $((i / 6))"
+              curl -fsS http://127.0.0.1:11434/api/version >/dev/null
+              echo "Workstation and Ollama healthy: minute $((i / 6))"
             fi
             sleep 10
           done
-      - name: Stop workstation and tunnel
+      - name: Stop workstation, model and tunnel
         if: always()
         shell: bash
         run: |
-          kill "$(cat /tmp/mf-ai-tunnel.pid)" "$(cat /tmp/mf-ai-workstation.pid)" 2>/dev/null || true
+          for file in /tmp/mf-ai-tunnel.pid /tmp/mf-ai-workstation.pid /tmp/mf-ollama.pid; do
+            if [ -f "$file" ]; then kill "$(cat "$file")" 2>/dev/null || true; fi
+          done
