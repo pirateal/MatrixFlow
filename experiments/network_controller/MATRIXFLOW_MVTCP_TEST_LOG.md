@@ -78,9 +78,11 @@ This is deterministic single-segment loss injection in both directions, not a te
 
 The acceptance condition requires an explicit `MVTCP_TCP_REORDER_PASS` marker at both endpoints and all eight application streams to complete with matching hashes.
 
-Current run: [#51895482276](https://github.com/pirateal/MatrixFlow/actions/runs/51895482276), which includes longer wait windows for runner scheduling. Do not treat it as a pass until job logs and cleanup are checked.
+The first end-to-end reorder attempt, [#51895487480](https://github.com/pirateal/MatrixFlow/actions/runs/51895487480), completed eight TCP streams but is **not accepted as proof of same-flow TCP reordering**. Log inspection showed the first implementation could compare packets from different concurrent connections; one endpoint's logged sequence values came from different TCP flows. This exposed a test-harness flaw, not a failure of the TCP stack. The implementation now keys the held packet by the IPv4 source/destination pair plus TCP source/destination ports, forwards unrelated flows normally, and only marks success when a later segment from that exact same 4-tuple is delivered before the held segment. The workflow now requires `same_flow=true` in the marker.
 
-The first execution attempt, [#51894842829](https://github.com/pirateal/MatrixFlow/actions/runs/51894842829), did not reach the reordering assertion: Bob's server timed out waiting for eight client connections because Alice's hosted runner remained queued. This was a runner-capacity/scheduling timeout, not evidence of a TCP reordering failure. The stress server accept timeout was raised from 60 to 240 seconds, worker echo wait from 120 to 300 seconds, and workflow timeouts to 10 minutes for each endpoint and 12 minutes for the gateway. The workflow remains serialized by its concurrency group to avoid overlapping temporary relays.
+The first attempt [#51894842829](https://github.com/pirateal/MatrixFlow/actions/runs/51894842829) also timed out before Alice started because the hosted runner remained queued. This was a runner-capacity/scheduling timeout, not a TCP reordering result. The stress server accept timeout was raised from 60 to 240 seconds, worker echo wait from 120 to 300 seconds, and workflow timeouts to 10 minutes for each endpoint and 12 minutes for the gateway. The workflow remains serialized by its concurrency group to avoid overlapping temporary relays.
+
+Current same-flow validation run: [#51896115524](https://github.com/pirateal/MatrixFlow/actions/runs/51896115524). A subsequent workflow commit strengthens the required log marker; check the newest run after that commit before recording a pass.
 
 ## 5. Important implementation and test details
 
