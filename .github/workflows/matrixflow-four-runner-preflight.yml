@@ -43,6 +43,7 @@ jobs:
             --output "reports/node-${{ matrix.node }}.json"
 
       - name: Install K3s single-node smoke-test cluster
+        id: k3s
         shell: bash
         run: |
           set -euo pipefail
