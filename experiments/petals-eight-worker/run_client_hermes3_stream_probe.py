@@ -331,7 +331,10 @@ def main() -> int:
     full_tool_prompt_tokens = int(input_ids.shape[1])
     diagnostic_prompt_limit = int(os.environ.get("MF_DIAGNOSTIC_PROMPT_TOKENS", "0"))
     prefill_chunk_tokens = int(os.environ.get("MF_PREFILL_CHUNK_TOKENS", "0"))
-    diagnostic_mode = diagnostic_prompt_limit > 0 or prefill_chunk_tokens > 0
+    # Chunked prefill is a normal inference optimization, not diagnostic
+    # prompt truncation. Only a positive explicit token limit enables the
+    # diagnostic path; zero means retain the complete Hermes tool prompt.
+    diagnostic_mode = diagnostic_prompt_limit > 0
     if prefill_chunk_tokens < 0:
         raise ValueError("MF_PREFILL_CHUNK_TOKENS cannot be negative")
     if diagnostic_mode:
@@ -346,7 +349,14 @@ def main() -> int:
             f"used_tokens={diagnostic_prompt_limit}",
             flush=True,
         )
+    else:
+        print(
+            f"DIAGNOSTIC_PROMPT_TRUNCATION=OFF full_tokens={full_tool_prompt_tokens}",
+            flush=True,
+        )
     prompt_tokens = int(input_ids.shape[1])
+    if prompt_tokens < 1:
+        raise RuntimeError("Prompt selection produced zero input tokens")
     print("TOOL_PROMPT_TOKENS=" + str(prompt_tokens), flush=True)
     print("TOOL_NAME_EXPECTED=get_cluster_status", flush=True)
     print("TOOL_ARGUMENT_CLUSTER_EXPECTED=alpha", flush=True)
