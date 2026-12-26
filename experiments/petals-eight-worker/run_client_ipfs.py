@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Generate with the original Petals client over MatrixFlow's IPFS-bootstrap bridge."""
+"""Generate with the original Petals client over MatrixFlow's IPFS-bootstrap bridge.
+
+KV-cache diagnostics are emitted per prefill/decode RPC for fault isolation.
+"""
 from __future__ import annotations
 
 import json
