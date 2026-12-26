@@ -39,7 +39,7 @@ jobs:
           sudo useradd --create-home --shell /bin/bash alex
           sudo install -d -o alex -g alex /home/alex/.config
           sudo -u alex bash -lc 'printf "%s\\n" "exec startxfce4" > ~/.xsession'
-          VNC_PASSWORD="$(tr -dc 'A-HJ-NP-Za-hj-np-z2-9' </dev/urandom | head -c 8)"
+          VNC_PASSWORD="$(python3 -c 'import secrets; alphabet="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"; print("".join(secrets.choice(alphabet) for _ in range(8)))')"
           echo "::add-mask::$VNC_PASSWORD"
           x11vnc -storepasswd "$VNC_PASSWORD" /tmp/vnc.pass >/dev/null
           chmod 600 /tmp/vnc.pass
