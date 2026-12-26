@@ -18,7 +18,7 @@ class GitHubOIDCVerifier:
         repository_id: str,
         ref: str,
         workflow_ref: str,
-        run_id: str,
+        run_id: str | None,
         jwks_client=None,
     ) -> None:
         try:
@@ -30,7 +30,7 @@ class GitHubOIDCVerifier:
         self.repository_id = str(repository_id)
         self.ref = ref
         self.workflow_ref = workflow_ref
-        self.run_id = str(run_id)
+        self.run_id = str(run_id) if run_id is not None else None
         self.jwks_client = jwks_client or jwt.PyJWKClient(JWKS_URL)
 
     def validate(self, token: str, audience: str) -> bool:
@@ -55,7 +55,8 @@ class GitHubOIDCVerifier:
             claims.get("repository") == self.repository
             and str(claims.get("repository_id", "")) == self.repository_id
             and claims.get("ref") == self.ref
-            and str(claims.get("run_id", "")) == self.run_id
+            and str(claims.get("run_id", "")).isdigit()
+            and (self.run_id is None or str(claims.get("run_id", "")) == self.run_id)
             and claims.get("workflow_ref") == self.workflow_ref
             and claims.get("runner_environment") == "github-hosted"
             and claims.get("event_name") in ("push", "workflow_dispatch")
