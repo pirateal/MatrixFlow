@@ -45,8 +45,8 @@ jobs:
           # Install the user's NoMachine NX public key for this temporary account.
           sudo install -d -o alex -g alex -m 700 /home/alex/.nx/config
           cat <<'NX_PUBLIC_KEY' | sudo tee /home/alex/.nx/config/authorized.crt >/dev/null
-ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQC0voenryr826Ao2Yb4evNz2jEcLmoTgYW7gGTyQHu4V9e5K8nbzIOMeLrf/f5T9JCapLAXuw9S6Wocmvlwb8uxSWWX+Fz7LBVD2qCgzssTaxYEQZ37TLek/mW8i63LRmFb1/g8jvXYA5ecdrth2DZoBxTHoX1zRh6wEOlNZowjYuoTcgUUj05yTiXJD7O3kvlS/7KPuY3lFnFUaZmyZJum2ssb267+1hJcMPT+zL+6aOvanoupn6Mou3GtRufoGgwsSWD6T24hEHVNdEpZ/OGqVYNY3/zYHBclbl3WB3KGoHbDYMQHKgJ4lkKOWMNUbyPWi52qYMsu4khPyfTsZiMdJ4w8VJtBuneBs1kBrvLbBluBebqtMhbsJJ5HVLUcg4lHID87hBDhSTWmKnqatwMhaXP8U9S5lmFe+DH0x0L4W8XLpK/5xjaIgzI9sZCFowgHiMXDk5E6em59KXKtBKkr9TNY+musMdc2ZqRviJZ6LpO5mZGH+MjGr/D6B/ljs1VFtRIDfmlvKFUCHklLJb39PBANxDrN6YVk+TIxrsea2awA+5YbCilWT2+YA+OvGtwzbq+wNQlKIvWUsBNn3g7RiIeVItrLzPbkvUhaD3A4MxzPgaduAvfnh+icEhpLgSPUJdt0RQURNZUaZG6TOLKOt5Up3DXyXZMh/DuQIR9F8w== MatrixFlow-NoMachine
-NX_PUBLIC_KEY
+          ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQC0voenryr826Ao2Yb4evNz2jEcLmoTgYW7gGTyQHu4V9e5K8nbzIOMeLrf/f5T9JCapLAXuw9S6Wocmvlwb8uxSWWX+Fz7LBVD2qCgzssTaxYEQZ37TLek/mW8i63LRmFb1/g8jvXYA5ecdrth2DZoBxTHoX1zRh6wEOlNZowjYuoTcgUUj05yTiXJD7O3kvlS/7KPuY3lFnFUaZmyZJum2ssb267+1hJcMPT+zL+6aOvanoupn6Mou3GtRufoGgwsSWD6T24hEHVNdEpZ/OGqVYNY3/zYHBclbl3WB3KGoHbDYMQHKgJ4lkKOWMNUbyPWi52qYMsu4khPyfTsZiMdJ4w8VJtBuneBs1kBrvLbBluBebqtMhbsJJ5HVLUcg4lHID87hBDhSTWmKnqatwMhaXP8U9S5lmFe+DH0x0L4W8XLpK/5xjaIgzI9sZCFowgHiMXDk5E6em59KXKtBKkr9TNY+musMdc2ZqRviJZ6LpO5mZGH+MjGr/D6B/ljs1VFtRIDfmlvKFUCHklLJb39PBANxDrN6YVk+TIxrsea2awA+5YbCilWT2+YA+OvGtwzbq+wNQlKIvWUsBNn3g7RiIeVItrLzPbkvUhaD3A4MxzPgaduAvfnh+icEhpLgSPUJdt0RQURNZUaZG6TOLKOt5Up3DXyXZMh/DuQIR9F8w== MatrixFlow-NoMachine
+          NX_PUBLIC_KEY
           sudo chown alex:alex /home/alex/.nx/config/authorized.crt
           sudo chmod 600 /home/alex/.nx/config/authorized.crt
 
@@ -56,7 +56,7 @@ NX_PUBLIC_KEY
             sudo sed -i '/^[[:space:]]*AcceptedAuthenticationMethods[[:space:]]/d' "$NXCFG"
             sudo sed -i '/^Section "Server"/a AcceptedAuthenticationMethods NX-private-key' "$NXCFG"
           else
-            printf '\\nSection "Server"\\nAcceptedAuthenticationMethods NX-private-key\\nEndSection\\n' | sudo tee -a "$NXCFG" >/dev/null
+            printf '\nSection "Server"\nAcceptedAuthenticationMethods NX-private-key\nEndSection\n' | sudo tee -a "$NXCFG" >/dev/null
           fi
 
           Xvfb :0 -screen 0 1440x900x24 -ac -nolisten tcp >/tmp/xvfb.log 2>&1 &
