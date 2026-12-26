@@ -1,0 +1,275 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <poll.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <openssl/sha.h>
+
+#define MF_MAGIC "MF4!"
+#define MF_VERSION 1u
+#define MF_HEADER_SIZE 50u
+#define MF_MAX_PAYLOAD (16u * 1024u * 1024u)
+
+static int wait_fd(int fd, short events, int timeout_ms) {
+    struct pollfd pfd;
+    pfd.fd = fd;
+    pfd.events = events;
+    pfd.revents = 0;
+
+    int rc;
+    do {
+        rc = poll(&pfd, 1, timeout_ms);
+    } while (rc < 0 && errno == EINTR);
+
+    if (rc == 0) {
+        errno = ETIMEDOUT;
+        return -1;
+    }
+    if (rc < 0) {
+        return -1;
+    }
+    if (pfd.revents & POLLNVAL) {
+        errno = EBADF;
+        return -1;
+    }
+    if (pfd.revents & POLLERR) {
+        int socket_error = 0;
+        socklen_t error_size = sizeof(socket_error);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &socket_error, &error_size) == 0 && socket_error) {
+            errno = socket_error;
+        } else {
+            errno = EIO;
+        }
+        return -1;
+    }
+    if (pfd.revents & (events | POLLHUP)) {
+        return 0;
+    }
+
+    errno = EIO;
+    return -1;
+}
+
+/* Returns 0 on success, 1 for clean EOF before any byte when allowed,
+ * 2 for a truncated stream, and -1 for an operating-system error. */
+static int recv_all(int fd, uint8_t *buffer, size_t length, int timeout_ms, int allow_clean_eof) {
+    size_t offset = 0;
+    while (offset < length) {
+        if (wait_fd(fd, POLLIN, timeout_ms) < 0) {
+            return -1;
+        }
+
+        ssize_t count = recv(fd, buffer + offset, length - offset, MSG_DONTWAIT);
+        if (count == 0) {
+            if (offset == 0 && allow_clean_eof) {
+                return 1;
+            }
+            return 2;
+        }
+        if (count < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+                continue;
+            }
+            return -1;
+        }
+        offset += (size_t)count;
+    }
+    return 0;
+}
+
+static int send_all(int fd, const uint8_t *buffer, size_t length, int timeout_ms) {
+    size_t offset = 0;
+    while (offset < length) {
+        if (wait_fd(fd, POLLOUT, timeout_ms) < 0) {
+            return -1;
+        }
+
+        ssize_t count = send(fd, buffer + offset, length - offset, MSG_DONTWAIT | MSG_NOSIGNAL);
+        if (count < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+                continue;
+            }
+            return -1;
+        }
+        if (count == 0) {
+            errno = EPIPE;
+            return -1;
+        }
+        offset += (size_t)count;
+    }
+    return 0;
+}
+
+int mf_send_frame(
+    int fd,
+    uint8_t frame_type,
+    uint16_t flags,
+    uint16_t peer_id,
+    uint32_t sequence,
+    const uint8_t *payload,
+    uint32_t payload_length,
+    int timeout_ms
+) {
+    if (payload_length > MF_MAX_PAYLOAD || (payload_length && payload == NULL)) {
+        errno = EMSGSIZE;
+        return -1;
+    }
+
+    uint8_t header[MF_HEADER_SIZE];
+    uint16_t flags_net = htons(flags);
+    uint16_t peer_net = htons(peer_id);
+    uint32_t sequence_net = htonl(sequence);
+    uint32_t length_net = htonl(payload_length);
+    uint8_t digest[SHA256_DIGEST_LENGTH];
+
+    memcpy(header, MF_MAGIC, 4);
+    header[4] = MF_VERSION;
+    header[5] = frame_type;
+    memcpy(header + 6, &flags_net, sizeof(flags_net));
+    memcpy(header + 8, &peer_net, sizeof(peer_net));
+    memcpy(header + 10, &sequence_net, sizeof(sequence_net));
+    memcpy(header + 14, &length_net, sizeof(length_net));
+    SHA256(payload ? payload : (const uint8_t *)"", payload_length, digest);
+    memcpy(header + 18, digest, sizeof(digest));
+
+    if (send_all(fd, header, sizeof(header), timeout_ms) < 0) {
+        return -1;
+    }
+    if (payload_length && send_all(fd, payload, payload_length, timeout_ms) < 0) {
+        return -1;
+    }
+    return 0;
+}
+
+/* Return values: 0 success, -1 OS error, -2 clean EOF, -3 truncated,
+ * -4 bad magic/version, -5 oversized frame, -6 checksum mismatch. */
+int mf_recv_frame(
+    int fd,
+    uint8_t *frame_type,
+    uint16_t *flags,
+    uint16_t *peer_id,
+    uint32_t *sequence,
+    uint8_t **payload_out,
+    uint32_t *payload_length_out,
+    int timeout_ms
+) {
+    if (!frame_type || !flags || !peer_id || !sequence || !payload_out || !payload_length_out) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    *payload_out = NULL;
+    *payload_length_out = 0;
+
+    uint8_t header[MF_HEADER_SIZE];
+    int header_status = recv_all(fd, header, sizeof(header), timeout_ms, 1);
+    if (header_status == 1) {
+        return -2;
+    }
+    if (header_status == 2) {
+        return -3;
+    }
+    if (header_status < 0) {
+        return -1;
+    }
+
+    if (memcmp(header, MF_MAGIC, 4) != 0 || header[4] != MF_VERSION) {
+        return -4;
+    }
+
+    uint16_t flags_net, peer_net;
+    uint32_t sequence_net, length_net;
+    memcpy(&flags_net, header + 6, sizeof(flags_net));
+    memcpy(&peer_net, header + 8, sizeof(peer_net));
+    memcpy(&sequence_net, header + 10, sizeof(sequence_net));
+    memcpy(&length_net, header + 14, sizeof(length_net));
+
+    uint32_t payload_length = ntohl(length_net);
+    if (payload_length > MF_MAX_PAYLOAD) {
+        return -5;
+    }
+
+    uint8_t *payload = NULL;
+    if (payload_length) {
+        payload = (uint8_t *)malloc(payload_length);
+        if (!payload) {
+            errno = ENOMEM;
+            return -1;
+        }
+        int payload_status = recv_all(fd, payload, payload_length, timeout_ms, 0);
+        if (payload_status != 0) {
+            free(payload);
+            return payload_status < 0 ? -1 : -3;
+        }
+    }
+
+    uint8_t digest[SHA256_DIGEST_LENGTH];
+    SHA256(payload ? payload : (const uint8_t *)"", payload_length, digest);
+    if (memcmp(digest, header + 18, sizeof(digest)) != 0) {
+        free(payload);
+        return -6;
+    }
+
+    *frame_type = header[5];
+    *flags = ntohs(flags_net);
+    *peer_id = ntohs(peer_net);
+    *sequence = ntohl(sequence_net);
+    *payload_out = payload;
+    *payload_length_out = payload_length;
+    return 0;
+}
+
+void mf_free(void *pointer) {
+    free(pointer);
+}
+
+int mf_pack_fp4(
+    const uint8_t *values,
+    uint32_t node_count,
+    uint8_t *packed_out,
+    uint32_t packed_capacity
+) {
+    uint32_t required = (node_count + 1u) / 2u;
+    if (packed_capacity < required || (node_count && (!values || !packed_out))) {
+        return -2;
+    }
+
+    for (uint32_t i = 0; i < node_count; i += 2) {
+        uint8_t high = values[i];
+        uint8_t low = (i + 1u < node_count) ? values[i + 1u] : 0;
+        if (high > 15 || low > 15) {
+            return -1;
+        }
+        packed_out[i / 2u] = (uint8_t)((high << 4) | low);
+    }
+    return 0;
+}
+
+int mf_unpack_fp4(
+    const uint8_t *packed,
+    uint32_t packed_length,
+    uint32_t node_count,
+    uint8_t *values_out,
+    uint32_t values_capacity
+) {
+    uint32_t required = (node_count + 1u) / 2u;
+    if (packed_length != required || values_capacity < node_count ||
+        (node_count && (!packed || !values_out))) {
+        return -2;
+    }
+
+    for (uint32_t i = 0; i < node_count; ++i) {
+        uint8_t value = packed[i / 2u];
+        values_out[i] = (i & 1u) ? (uint8_t)(value & 0x0fu) : (uint8_t)(value >> 4);
+    }
+
+    if ((node_count & 1u) && node_count && (packed[packed_length - 1u] & 0x0fu)) {
+        return -1;
+    }
+    return 0;
+}
