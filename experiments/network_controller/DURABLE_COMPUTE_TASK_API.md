@@ -191,3 +191,8 @@ The following runs provide distinct validation stages:
 - Eight-worker Hermes 3 8B distributed forward and two KV-cache decode steps: https://github.com/pirateal/MatrixFlow/actions/runs/51911768682
 
 These are correctness and connectivity results, not evidence of speedup. A meaningful performance comparison must include a same-run single-worker baseline, equivalent input/output, repeated samples, CPU model information, and transfer/queue overhead.
+
+
+### Native-C benchmark result
+
+Benchmark-enabled GitHub run [#51913320820](https://github.com/pirateal/MatrixFlow/actions/runs/51913320820) completed successfully on the controller and all eight workers. Five warmup calls and five paired samples of 50 calls were used per machine; native and Python outputs were checked byte-for-byte before timing. On the eight worker nodes, the median of per-worker native-C/Python speed ratios was **87.92×**, with a range of **77.49× to 108.98×**. Median worker timing across nodes was about **19.64 μs** for the native path and **1.924 ms** for the Python reference. This includes Python-side byte parsing, ctypes conversion and result encoding, making it representative of the worker compute functions. It is not an end-to-end distributed speedup: queue polling, HTTPS transport and result commits add substantial overhead.
