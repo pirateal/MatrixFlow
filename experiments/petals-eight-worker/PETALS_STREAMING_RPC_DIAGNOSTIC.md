@@ -220,3 +220,63 @@ The first run is [#51906554786](https://github.com/pirateal/MatrixFlow/actions/r
 - Preflight printed the per-worker file map. Workers 0/1 use shard 1; workers 3/4 use shard 2; worker 6 uses shard 3; worker 2 spans shards 1+2; worker 5 spans shards 2+3; worker 7 spans shards 3+4.
 
 The eight model-worker jobs and the client job have started runtime installation. This is preflight/model-layout validation only: no remote block announcement, 32/32 coverage, generated token response or tool-call parse has passed yet.
+
+
+## Post-run investigation: Hermes 3 Llama 3.1 8B eight-worker run #51906554786
+
+Run [#51906554786](https://github.com/pirateal/MatrixFlow/actions/runs/51906554786) completed with failure. Its preflight passed, but it did **not** run inference: the client never reached the forward pass or token generation.
+
+The client route log repeatedly showed:
+
+```text
+ROUTE_STATUS blocks=32/32 missing=[0, 1, 2, 3, 8, 9, 10, 11] peer_count=6
+```
+
+The `blocks=32/32` field in that build was misleading: it reported the 32 configured block slots, not the count of online blocks. The correct online count was 24/32. After its bounded 1,150-second route wait, the client exited with:
+
+```text
+Expected 32 online blocks from 8 workers;
+found blocks=32, missing=[0, 1, 2, 3, 8, 9, 10, 11], peers=6
+```
+
+### Root cause A — stale multiaddr compatibility registry in that run
+
+Workers 0 and 2 failed during DHT relay setup before they could announce their assigned blocks. Both logs contained:
+
+```text
+MFC_IPFS_DHTNODE_SETUP_ERROR=BinaryParseError:
+Invalid binary MultiAddr protocol 280: Unknown Protocol
+```
+
+Protocol 280 is `webrtc-direct`; 281 is `webrtc`. The py-multiaddr registry pinned by the Petals/Hivemind stack did not know these protocol codes. The earlier MatrixFlow compatibility shim registered WebTransport (465) and certhash (466), but not 280/281.
+
+The adapter now registers and round-trip tests all four codes (280, 281, 465, 466). This is present on the current branch in `ipfs_hivemind_patch.py`. The independent two-runner DHT bridge regression [#51909239635](https://github.com/pirateal/MatrixFlow/actions/runs/51909239635) passed: the peers established relay circuits, exchanged a 65,536-byte payload with SHA-256 verification, and returned an acknowledgement. That validates the compatibility/transport path, but does not itself prove the 8B model inference path.
+
+### Root cause B — worker timeout does not terminate child processes
+
+Workers 1, 3, 4, 5, 6 and 7 each announced and loaded their assigned four transformer blocks. Their jobs nevertheless ended as failures at the GitHub Actions step timeout. The workflow command used:
+
+```bash
+timeout --foreground --signal=TERM --kill-after=12s 1260s ...
+```
+
+GNU `timeout --foreground` does not time out child processes. Petals starts child processes for the Hivemind DHT / P2P machinery; those children kept the output pipe alive after the top-level server was signalled. The shell never reached its `SERVER_EXIT` and block-confirmation checks before GitHub's outer step timeout, and runner cleanup reported orphan Python / `p2pd` processes.
+
+The workflow still needs this correction:
+
+```bash
+timeout --signal=TERM --kill-after=12s 1260s ...
+```
+
+Removing `--foreground` lets timeout manage the command process group so the child processes are terminated too, the pipe closes, and the shell can validate the worker log. This process-supervision correction is separate from the already-applied multiaddr registry correction.
+
+### Run accounting
+
+- Preflight: PASS.
+- 24/32 transformer blocks were loaded by the six workers that completed DHT setup.
+- Workers 0 and 2: FAILED before block announcement due to unknown multiaddr protocol 280 in the old run commit.
+- Worker job completion: FAILED; the six successful block loaders were then cut off by the outer step timeout / orphan-process cleanup.
+- Client route discovery: FAILED after the bounded wait.
+- Forward RPC, cached decode, generated token response, and tool-call parsing: NOT RUN.
+
+A newer 8B run [#51909239696](https://github.com/pirateal/MatrixFlow/actions/runs/51909239696) was launched from a commit that includes the 280/281 registry fix. Its preflight passed and its model-worker/client steps started. Its result must be inspected separately; do not infer 8B inference success from the earlier bridge regression or from the preflight.
