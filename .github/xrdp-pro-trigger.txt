@@ -1,1 +1,1 @@
-Launch fixed Ubuntu Yaru desktop: D-Bus session retained, xfconfd health check, Yaru theme and wallpaper, Ubuntu top panel and Plank dock.
+Rebuild H.264 remote desktop with fixed XFCE D-Bus session and simplified Ubuntu Yaru theme plus Plank dock.
