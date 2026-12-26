@@ -155,3 +155,21 @@ An earlier v5 attempt [#51920248420](https://github.com/pirateal/MatrixFlow/acti
 The v6 fallback is [queued as run #51920606265](https://github.com/pirateal/MatrixFlow/actions/runs/51920606265). It keeps the same staged Petals plan and relay configuration, but creates lease/status commits as children of main using a temporary Git index. That way each pushed ref adds only the .matrixflow/staged marker file and does not carry feature-branch workflow diffs. V6 uses the worker v2 workflow with main-based status commits and the strict per-layer load gate.
 
 Do not claim v5 or v6 distributed generation until a run shows all four validated status refs, REMOTE_BLOCK_COVERAGE=32/32, a successful distributed RPC, and cached decode metrics.
+
+## Follow-up live status: v5 worker 0 still in startup
+
+Checked again on 2026-12-26 after the v5 worker had been running:
+
+- Coordinator [#51920397358](https://github.com/pirateal/MatrixFlow/actions/runs/51920397358) remains `in_progress`.
+- Worker 0 [#51920514655](https://github.com/pirateal/MatrixFlow/actions/runs/51920514655) remains `in_progress`.
+- The coordinator's pinned client install, full model preflight, and Git lease creation are still confirmed successful.
+- Worker 0's lease checks, pinned Petals CPU install, and assigned-range validation are confirmed successful.
+- The worker is still in `Serve assigned blocks, publish Git-ref readiness, and watch coordinator lease`. The active lease branch exists, but `mf-hermes-v5-51920397358-worker-0-ready` does not yet exist.
+- The coordinator is still waiting at the first stage gate. Workers 1, 2, and 3 have not been dispatched.
+- No distributed RPC, generated token, or token-speed measurement has been demonstrated by this v5 run.
+
+The worker readiness loop checks for Petals' block-range announcement plus an explicit `Loaded NousResearch/Hermes-3-Llama-3.1-8B block N` line for every block 0–7. Its local readiness loop is bounded to 240 five-second checks (20 minutes). The coordinator stage deadline is 1,500 seconds (25 minutes). This is intentionally stricter than the earlier v4 gate, which proved all eight layer loads on a separate runner but did not maintain a live server for a completed distributed request.
+
+V6 [#51920606265](https://github.com/pirateal/MatrixFlow/actions/runs/51920606265) remains queued behind the v5 concurrency group as a fallback. If v5 completes successfully, retire/cancel that queued v6 run so it does not consume four more CPU workers unnecessarily. If v5 fails, inspect the exact worker/controller logs and the Git-ref status before allowing v6 to proceed.
+
+**Next decision:** wait for worker 0's strict READY ref or a recorded failure/timeout. Do not manually dispatch another worker or start a second four-worker group while this controller is live.
