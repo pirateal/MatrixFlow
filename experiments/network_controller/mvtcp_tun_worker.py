@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""One endpoint of a cross-runner MatrixFlow virtual-IP relay test."""
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import os
+import select
+import socket
+import subprocess
+import threading
+import time
+import uuid
+
+from agent import NetworkAgent
+from ip_packet import Packet, decode_packet, encode_packet
+from tun_adapter import LinuxTun
+
+CONTENT_TYPE = "application/vnd.matrixflow.mvt1"
+PORT_A = 23101
+PORT_B = 23102
+
+
+def parse_ip(raw):
+    if len(raw) < 20 or raw[0] >> 4 != 4:
+        return None
+    ihl = (raw[0] & 15) * 4
+    if ihl < 20 or len(raw) < ihl:
+        raise RuntimeError("invalid IPv4 packet header")
+    return ipaddress.ip_address(raw[12:16]), ipaddress.ip_address(raw[16:20]), raw[9], raw[8]
+
+
+class Endpoint:
+    def __init__(self, args, tun, sender, receiver):
+        self.args = args
+        self.tun = tun
+        self.sender = sender
+        self.receiver = receiver
+        self.local = ipaddress.ip_address(args.local_ip)
+        self.peer = ipaddress.ip_address(args.peer_ip)
+        self.stop = threading.Event()
+        self.errors = []
+        self.acks = 0
+        self.tx = threading.Thread(target=self.read_tun, daemon=True)
+        self.rx = threading.Thread(target=self.read_relay, daemon=True)
+
+    def start(self):
+        self.tx.start()
+        self.rx.start()
+
+    def read_tun(self):
+        while not self.stop.is_set():
+            try:
+                ready, _, _ = select.select([self.tun.fd], [], [], 0.2)
+                if not ready:
+                    continue
+                raw = self.tun.read_packet(65535)
+                fields = parse_ip(raw)
+                if fields is None:
+                    continue
+                src, dst, proto, ttl = fields
+                if src != self.local or dst != self.peer:
+                    continue
+                packet = Packet(src, dst, proto, ttl, int(uuid.uuid4().hex[:16], 16), raw)
+                self.sender.send(
+                    self.args.peer_id, encode_packet(packet, max_packet_bytes=65535),
+                    CONTENT_TYPE, message_id="mvtcp-" + uuid.uuid4().hex,
+                )
+            except Exception as exc:
+                if not self.stop.is_set():
+                    self.errors.append("TUN transmit: " + str(exc))
+                    self.stop.set()
+
+    def read_relay(self):
+        while not self.stop.is_set():
+            try:
+                item = self.receiver.receive(2)
+                if item is None:
+                    continue
+                metadata, frame = item
+                try:
+                    if metadata.get("from") != self.args.peer_id:
+                        raise RuntimeError("relay sender identity mismatch")
+                    if metadata.get("content_type") != CONTENT_TYPE:
+                        raise RuntimeError("unexpected relay content type")
+                    packet = decode_packet(frame, max_packet_bytes=65535)
+                    if packet.source != self.peer or packet.destination != self.local:
+                        raise RuntimeError("virtual IP source/destination ACL mismatch")
+                    self.tun.write_packet(packet.payload)
+                finally:
+                    self.receiver.acknowledge(metadata["message_id"])
+                    self.acks += 1
+            except Exception as exc:
+                if not self.stop.is_set():
+                    self.errors.append("relay receive: " + str(exc))
+                    self.stop.set()
+
+    def close(self):
+        self.stop.set()
+        self.tx.join(timeout=2)
+        self.rx.join(timeout=2)
+        self.sender.close()
+        self.receiver.close()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", required=True)
+    parser.add_argument("--user-id", required=True)
+    parser.add_argument("--peer-id", required=True)
+    parser.add_argument("--local-ip", required=True)
+    parser.add_argument("--peer-ip", required=True)
+    parser.add_argument("--role", choices=("echo", "client"), required=True)
+    parser.add_argument("--ready-file")
+    args = parser.parse_args()
+    token = os.environ.get("MFC_TOKEN", "")
+    if len(token) < 24:
+        raise SystemExit("MFC_TOKEN is missing or too short")
+
+    namespace = "mvtcp-" + args.user_id + "-" + uuid.uuid4().hex[:6]
+    tun = None
+    endpoint = None
+    echo = None
+    try:
+        subprocess.run(["ip", "netns", "add", namespace], check=True)
+        tun = LinuxTun("mvt%d", mtu=1300)
+        subprocess.run(["ip", "link", "set", "dev", tun.name, "netns", namespace], check=True)
+        def ns(*argv, **kwargs):
+            return subprocess.run(["ip", "netns", "exec", namespace, *argv], **kwargs)
+        ns("ip", "link", "set", "dev", tun.name, "mtu", "1300", "up", check=True)
+        ns("ip", "addr", "add", args.local_ip + "/32", "dev", tun.name, check=True)
+        ns("ip", "route", "add", args.peer_ip + "/32", "dev", tun.name, check=True)
+
+        sender = NetworkAgent(args.url, args.user_id, token, timeout=30)
+        receiver = NetworkAgent(args.url, args.user_id, token, timeout=30)
+        sender.connect("mvtcp-sender-" + args.user_id)
+        receiver.connect("mvtcp-receiver-" + args.user_id)
+        endpoint = Endpoint(args, tun, sender, receiver)
+        endpoint.start()
+
+        if args.role == "echo":
+            echo_code = (
+                "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
+                f"s.bind(('{args.local_ip}',{PORT_B})); "
+                "print('MVTCP_ECHO_READY',flush=True); "
+                "d,a=s.recvfrom(2048); "
+                "assert d==b'matrixflow-cross-runner-ping',(d,a); "
+                f"s.sendto(b'matrixflow-cross-runner-pong',('{args.peer_ip}',{PORT_A})); "
+                "print('MVTCP_ECHO_PASS',flush=True)"
+            )
+            echo = subprocess.Popen(
+                ["ip", "netns", "exec", namespace, "python3", "-u", "-c", echo_code],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            ready_deadline = time.monotonic() + 10
+            ready = False
+            while time.monotonic() < ready_deadline:
+                line = echo.stdout.readline()
+                if "MVTCP_ECHO_READY" in line:
+                    ready = True
+                    break
+                if echo.poll() is not None:
+                    break
+            if not ready:
+                raise RuntimeError("UDP echo server failed to become ready")
+            if args.ready_file:
+                open(args.ready_file, "w", encoding="utf-8").write("ready")
+            out, err = echo.communicate(timeout=90)
+            if echo.returncode != 0 or "MVTCP_ECHO_PASS" not in out:
+                raise RuntimeError("UDP echo server failed: " + err + out)
+            deadline = time.monotonic() + 10
+            while endpoint.acks < 1 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if endpoint.acks < 1:
+                raise RuntimeError("echo endpoint did not acknowledge request")
+        else:
+            client_code = (
+                "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
+                "s.settimeout(45); "
+                f"s.bind(('{args.local_ip}',{PORT_A})); "
+                f"s.sendto(b'matrixflow-cross-runner-ping',('{args.peer_ip}',{PORT_B})); "
+                "d,a=s.recvfrom(2048); "
+                "assert d==b'matrixflow-cross-runner-pong',(d,a); "
+                "print('MVTCP_CLIENT_PASS',flush=True)"
+            )
+            result = ns("python3", "-u", "-c", client_code,
+                        capture_output=True, text=True, timeout=55)
+            if result.returncode != 0 or "MVTCP_CLIENT_PASS" not in result.stdout:
+                raise RuntimeError("UDP client failed: " + result.stderr + result.stdout)
+            deadline = time.monotonic() + 10
+            while endpoint.acks < 1 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if endpoint.acks < 1:
+                raise RuntimeError("client endpoint did not acknowledge reply")
+
+        if endpoint.errors:
+            raise RuntimeError("; ".join(endpoint.errors))
+        print("MVTCP_CROSS_RUNNER_TUN=PASS")
+        print("role=" + args.role)
+        print("local_ip=" + args.local_ip + " peer_ip=" + args.peer_ip)
+        print("relay_acknowledged=" + str(endpoint.acks))
+    finally:
+        if echo and echo.poll() is None:
+            echo.terminate()
+            try:
+                echo.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                echo.kill()
+        if endpoint:
+            endpoint.close()
+        if tun:
+            tun.close()
+        subprocess.run(["ip", "netns", "del", namespace], check=False, capture_output=True)
+
+
+if __name__ == "__main__":
+    main()
