@@ -1,1 +1,1 @@
-Start the improved XFCE session runner; includes virtual X smoke test, public TCP probe, and an 8-character temporary password.
+Retry the XFCE desktop startup smoke test with X display authorization preserved.
