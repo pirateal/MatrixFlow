@@ -8,6 +8,7 @@ on:
       - ".github/workflows/matrixflow-mvtcp-cross-runner-tcp.yml"
       - "experiments/network_controller/agent.py"
       - "experiments/network_controller/mvtcp_tun_worker.py"
+      - "experiments/network_controller/mvtcp_tcp_stress.py"
   workflow_dispatch:
 
 permissions:
