@@ -210,7 +210,19 @@ def run_worker(args: argparse.Namespace) -> dict[str, Any]:
                     break
             time.sleep(0.5)
             continue
-        if status in RETRYABLE_HTTP:
+        if status in RETRYABLE_HTTP or status == 530:
+            # The controller deliberately tears down its temporary public tunnel
+            # after verifying all results. Check the GitHub rendezvous marker
+            # before treating a late Cloudflare 530 as a worker failure.
+            if has_marker(args.repository, args.issue_number, github_token, abort_marker):
+                raise WorkerError("controller aborted the task queue")
+            if has_marker(args.repository, args.issue_number, github_token, done_marker):
+                print(
+                    f"MFCQ_WORKER_DRAIN_COMPLETE id={args.worker_id} "
+                    f"after_tunnel_status={status}",
+                    flush=True,
+                )
+                break
             print(f"MFCQ_CLAIM_RETRY id={args.worker_id} status={status}", flush=True)
             time.sleep(1)
             continue
