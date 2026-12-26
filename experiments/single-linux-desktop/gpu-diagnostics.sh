@@ -5,7 +5,7 @@ OUT="${1:-/tmp/matrixflow-gpu-report.txt}"
   echo "MatrixFlow GPU / graphics interrogation"
   echo "UTC: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "=== CPU ==="
-  lscpu | grep -E '^(Architecture|CPU\\(s\\)|Model name|Thread|Core|Socket)' || true
+  lscpu | grep -E '^(Architecture|CPU|Model name|Thread|Core|Socket)' || true
   echo "=== PCI display and accelerator devices ==="
   lspci -nnk | grep -A4 -Ei 'VGA compatible controller|3D controller|Display controller|Processing accelerators' || true
   echo "=== NVIDIA device nodes ==="
@@ -15,7 +15,7 @@ OUT="${1:-/tmp/matrixflow-gpu-report.txt}"
   [ ! -r /proc/driver/nvidia/version ] || cat /proc/driver/nvidia/version
   echo "=== CUDA compiler/runtime ==="
   if command -v nvcc >/dev/null 2>&1; then nvcc --version; else echo "nvcc: not installed"; fi
-  ldconfig -p 2>/dev/null | grep -E 'libcuda\\.so|libcudart\\.so' || true
+  ldconfig -p 2>/dev/null | grep -E 'libcuda\.so|libcudart\.so' || true
   echo "=== OpenGL renderer ==="
   if command -v glxinfo >/dev/null 2>&1 && [ -n "${DISPLAY:-}" ]; then glxinfo -B 2>&1 || true; else echo "glxinfo unavailable or DISPLAY unset"; fi
   echo "=== Python GPU libraries ==="
