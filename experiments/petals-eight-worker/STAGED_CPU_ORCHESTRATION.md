@@ -517,3 +517,29 @@ The packaging workflow is being updated to produce a single `matrixflow-relay-wi
 
 
 Windows deployment bundle CI run [#51935279903](https://github.com/pirateal/MatrixFlow/actions/runs/51935279903) has now passed the package tests, `go vet`, both cross-builds, and the Windows bundle assembly. Its artifacts are `matrixflow-relay-windows-deployment` (includes the executable and three Windows batch/README files), `matrixflow-relay-windows-amd64.exe`, and `matrixflow-relay-linux-amd64`. Artifact IDs: `17906104356`, `17907221145`, and `17906914075` respectively; they expire 2027-01-09.
+
+## Latest relay verification and full-prompt test status (2026-12-26)
+
+### Relay CI #51935279903: full integration test and deployment package
+
+The latest [relay build run #51935279903](https://github.com/pirateal/MatrixFlow/actions/runs/51935279903) completed successfully:
+- `go test ./...` and `go vet ./...` passed.
+- Linux AMD64 build passed.
+- Windows AMD64 build passed.
+- Windows deployment bundle assembly and upload passed.
+- The test suite includes `TestHighCapacityRelayCarriesMoreThan128KiBOnOneCircuit`. It starts three real in-process libp2p hosts (source, destination and relay), applies the peer ACL, reserves a relay slot, asserts the advertised data allowance is greater than its payload, sends 5,505,024 bytes (256 KiB + 1 MiB + 4 MiB) over one circuit, echoes the payload, then verifies exact length and SHA-256 equality.
+- The same-circuit transfer test passed in CI. This verifies the custom relay's configured limit and actual forwarding path in the pinned library build; it does not prove external GitHub runner connectivity until a relay is deployed and reached over the public network.
+
+Artifacts from run #51935279903:
+- [Windows deployment bundle](https://github.com/pirateal/MatrixFlow/actions/runs/51935279903/artifacts/17906104356) — includes the executable, start launcher, firewall install/remove scripts, and README.
+- [Windows AMD64 executable](https://github.com/pirateal/MatrixFlow/actions/runs/51935279903/artifacts/17907221145).
+- [Linux AMD64 executable](https://github.com/pirateal/MatrixFlow/actions/runs/51935279903/artifacts/17906914075).
+- Artifacts are scheduled to expire 2027-01-09.
+
+The relay README now points to the latest Windows bundle and documents the 5,505,024-byte test and its external-deployment limitation.
+
+### Four-token prefill test #51933123282
+
+The four-token run has all four workers READY, and its client step started at 2026-12-26 10:33:24 UTC. The latest status check still showed the client step in progress. GitHub does not provide the job log download until the job has completed, so no four-token prefill/decode result is yet recorded here. Do not infer success from the READY markers or from the custom relay's isolated integration test.
+
+The current worker topology is still using the five public static relays. It has not yet been switched to the new MatrixFlow relay, which needs to be hosted on a persistent publicly reachable machine and integrated with the run-specific worker peer allow-list.
