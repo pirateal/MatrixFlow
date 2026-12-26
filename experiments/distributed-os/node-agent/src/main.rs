@@ -289,6 +289,7 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
             Ok(Message::FetchObject { object_id }) => {
                 let mut s=state.lock().unwrap();
                 if let Some(total)=s.object_totals.get(&object_id).copied() {
+                    s.fetched.remove(&object_id);
                     s.fetching.insert(object_id.clone(), Vec::new());
                     for index in 0..total {
                         if let Some(owner)=s.placements.get(&(object_id.clone(),index)).map(|place| place.node_id.clone()) {
