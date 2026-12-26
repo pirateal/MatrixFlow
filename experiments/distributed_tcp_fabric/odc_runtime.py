@@ -692,6 +692,10 @@ class ODCServer:
             if worker is not None and worker.conn is conn:
                 self.workers.pop(worker_id, None)
                 self.initial_wave_pending.discard(worker_id)
+                for pending in self.pending_service_calls.values():
+                    if pending.provider_worker_id == worker_id and not pending.event.is_set():
+                        pending.error = "service provider disconnected"
+                        pending.event.set()
                 for service_name in list(self.services):
                     self.services[service_name].pop(worker_id, None)
                     if not self.services[service_name]:
