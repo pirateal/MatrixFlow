@@ -20,21 +20,42 @@ from hivemind.dht.node import DHTNode
 from multiaddr import Multiaddr, protocols
 
 # Hivemind's P2P daemon uses this prefix to register its local stream handler.
-# A plain "/unix/tmp/..." is decoded by go-libp2p-daemon as a relative path
-# ("tmp/..."), so its incoming streams never reach the absolute Python socket
-# in /tmp. Percent-encode the leading slash: py-multiaddr preserves it in the
-# binary form while keeping the textual UNIX address parseable.
-P2P._UNIX_SOCKET_PREFIX = "/unix/%2Ftmp/hivemind-"
-_unix_probe = Multiaddr(P2P._UNIX_SOCKET_PREFIX + "matrixflow-probe.sock")
-_unix_probe_path = _unix_probe.value_for_protocol(protocols.P_UNIX)
-if b"/tmp/hivemind-matrixflow-probe.sock" not in _unix_probe.to_bytes():
+# Hivemind 1.1.x uses multiaddr 0.3.x, whose fspath codec URL-decodes %2F;
+# Hivemind 1.2-dev may resolve multiaddr 0.0.9, whose older fspath codec
+# preserves percent escapes literally. Prefer the canonical encoded absolute
+# form and fall back to //tmp for the legacy codec. On Linux both /tmp and
+# //tmp resolve to the same absolute filesystem location.
+_UNIX_SOCKET_SUFFIX = "tmp/hivemind-matrixflow-probe.sock"
+_UNIX_SOCKET_PREFIX_CANDIDATES = (
+    "/unix/%2Ftmp/hivemind-",
+    "/unix//tmp/hivemind-",
+)
+_unix_probe = None
+for _candidate_prefix in _UNIX_SOCKET_PREFIX_CANDIDATES:
+    try:
+        _candidate_probe = Multiaddr(_candidate_prefix + "matrixflow-probe.sock")
+        _candidate_path = _candidate_probe.value_for_protocol(protocols.P_UNIX)
+        _candidate_bytes = _candidate_probe.to_bytes()
+    except Exception:
+        continue
+    if (
+        _candidate_path.startswith("/")
+        and _candidate_path.lstrip("/") == _UNIX_SOCKET_SUFFIX
+        and b"/tmp/hivemind-matrixflow-probe.sock" in _candidate_bytes
+    ):
+        P2P._UNIX_SOCKET_PREFIX = _candidate_prefix
+        _unix_probe = _candidate_probe
+        print(
+            "MFC_P2PD_UNIX_MADDR_ABSOLUTE_PATH=PASS "
+            f"path={_candidate_path} prefix={_candidate_prefix}",
+            flush=True,
+        )
+        break
+if _unix_probe is None:
     raise RuntimeError(
-        "MatrixFlow UNIX multiaddr did not encode an absolute /tmp path: "
-        + repr(_unix_probe.to_bytes())
+        "Neither percent-encoded nor legacy double-slash UNIX multiaddr "
+        "produced an absolute /tmp socket path"
     )
-if _unix_probe_path != "/tmp/hivemind-matrixflow-probe.sock":
-    raise RuntimeError("Unexpected UNIX multiaddr path: " + repr(_unix_probe_path))
-print("MFC_P2PD_UNIX_MADDR_ABSOLUTE_PATH=PASS path=" + _unix_probe_path, flush=True)
 
 
 

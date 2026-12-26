@@ -92,7 +92,7 @@ The seven-worker Hermes run [#51894792767](https://github.com/pirateal/MatrixFlo
 
 Inspection of Petals 2.3's `RemoteSequenceManager` showed that `update(wait=True)` waits for its background `_thread`, but constructing a manager does not start that thread. The BLOOM client already carried the required explicit `manager._thread.start()`; the Hermes client did not. The Hermes client now starts and verifies that thread before its first route refresh, then asserts that the effective client DHT prefix and every block UID use the workflow's run-specific prefix.
 
-The absolute Unix socket correction is also now installed in the shared `ipfs_hivemind_patch.py` adapter. All workflows importing `MatrixFlowIPFSDHT` receive the fix before creating a Hivemind P2P daemon. This avoids a split where the BLOOM diagnostic used the corrected path while the Hermes client/server wrappers did not.
+The absolute Unix socket correction is also now installed in the shared `ipfs_hivemind_patch.py` adapter. It is version-adaptive: multiaddr 0.3.x uses `/unix/%2Ftmp/...`, while the older 0.0.9 codec falls back to `/unix//tmp/...` (which decodes to a `//tmp/...` absolute filesystem path on Linux). The helper probes the actual serialized path before allowing P2P startup. All workflows importing `MatrixFlowIPFSDHT` receive the fix before creating a Hivemind P2P daemon.
 
 The next Hermes run must show:
 - `MFC_P2PD_UNIX_MADDR_ABSOLUTE_PATH=PASS` on both client and workers.
