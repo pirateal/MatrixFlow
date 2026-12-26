@@ -9,19 +9,17 @@ on:
 
 permissions:
   actions: write
-  issues: write
 
 jobs:
   cancel:
-    name: Cancel worker 0 and close v4 mailbox
+    name: Retire failed v5 controller attempt
     runs-on: ubuntu-latest
     timeout-minutes: 2
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      TARGET_RUN_ID: "51919392657"
-      ISSUE_NUMBER: "506"
+      TARGET_RUN_ID: "51920099154"
     steps:
-      - name: Stop worker and close its coordinator mailbox
+      - name: Cancel obsolete coordinator run
         run: |
           set -euo pipefail
           status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN_ID" --jq '.status')
@@ -29,7 +27,5 @@ jobs:
           echo "TARGET_RUN_STATUS=$status"
           if [ "$status" != "completed" ]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN_ID/cancel" >/dev/null
-            echo "WORKER_CANCEL_REQUEST=PASS"
+            echo "OBSOLETE_CONTROLLER_CANCEL=PASS"
           fi
-          gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" -f state=closed >/dev/null
-          echo "MAILBOX_CLOSE=PASS"
