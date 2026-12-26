@@ -48,3 +48,16 @@ No repository password secret is required.
 - Desktop is black: inspect the Xvfb and XFCE startup logs in the job output; retry if XFCE failed to start.
 - Shutdown button does not work: cancel the workflow manually from the Actions run page.
 
+
+## Optional `alex` sudo administrator
+
+The browser desktop remains passwordless. To add a separate Linux account named `alex` with password-authenticated sudo:
+
+1. Generate a new, unique password (at least 16 characters). Do not reuse a password posted in a chat or elsewhere.
+2. In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**.
+3. Create a secret named `ALEX_SUDO_PASSWORD` containing that new password.
+4. Start a new desktop workflow run.
+
+The workflow creates the local `alex` account, adds it to the `sudo` group, and configures password-authenticated sudo. The password is not written to the repository or printed in workflow logs. If the secret is absent, the desktop still launches but the administrator account is skipped.
+
+In a desktop terminal, switch to the account with `su - alex`, then use `sudo` for administrative commands. The GitHub-hosted VM is temporary; the account and its files disappear when the runner shuts down.
