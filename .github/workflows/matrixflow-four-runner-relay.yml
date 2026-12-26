@@ -1,6 +1,11 @@
 name: MatrixFlow Four-Runner TCP Relay Experiment
 
 on:
+  push:
+    branches:
+      - distributed-runners/k3s-rotation
+    paths-ignore:
+      - experiments/distributed_runners/relay-endpoint.json
   workflow_dispatch:
 
 permissions:
