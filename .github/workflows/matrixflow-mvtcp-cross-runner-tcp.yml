@@ -250,7 +250,8 @@ jobs:
           sudo env MFC_TOKEN="$token" python -u mvtcp_tun_worker.py \
             --url "$MVTCP_URL" --user-id alice --peer-id bob \
             --local-ip 10.240.0.1 --peer-ip 10.240.0.2 --role client --transport tcp \
-            | tee /tmp/mvtcp-alice.log
+            --drop-first-tcp-data | tee /tmp/mvtcp-alice.log
+          grep -q "MVTCP_TCP_LOSS_RECOVERY_PASS role=client" /tmp/mvtcp-alice.log
           grep -q "MVTCP_CROSS_RUNNER_TCP=PASS" /tmp/mvtcp-alice.log
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
             -f body="MVTCP_${GITHUB_RUN_ID}_DONE" >/dev/null
