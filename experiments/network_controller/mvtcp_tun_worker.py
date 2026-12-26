@@ -388,6 +388,8 @@ def main():
     parser.add_argument("--ready-file")
     parser.add_argument("--host-network", action="store_true",
                         help="create the TUN in the runner host network namespace")
+    parser.add_argument("--hold-open", action="store_true",
+                        help="keep the authenticated TUN relay running without a traffic test")
     parser.add_argument(
         "--drop-first-tcp-data", action="store_true",
         help="test-only: discard the first inbound TCP data segment",
@@ -464,6 +466,15 @@ def main():
         print("MVTCP_AGENT_CONNECT_PASS role=" + args.role + " endpoint=receiver", flush=True)
         endpoint = Endpoint(args, tun, sender, receiver)
         endpoint.start()
+
+        if args.hold_open:
+            if args.ready_file:
+                Path(args.ready_file).write_text("ready", encoding="utf-8")
+            print("MVTCP_TUN_HOLD_OPEN=READY role=" + args.role, flush=True)
+            while True:
+                if endpoint.errors:
+                    raise RuntimeError("; ".join(endpoint.errors))
+                time.sleep(0.5)
 
         if args.transport == "egress":
             if args.role == "echo":
@@ -551,7 +562,7 @@ def main():
             else:
                 echo_command = ["python3", "-u", "-c", echo_code]
             echo = subprocess.Popen(
-                ["ip", "netns", "exec", namespace, *echo_command],
+                echo_command if args.host_network else ["ip", "netns", "exec", namespace, *echo_command],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
             ready_deadline = time.monotonic() + 10
