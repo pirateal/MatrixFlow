@@ -119,6 +119,22 @@ static int send_iov_all(int fd, struct iovec *iov, int iov_count, int timeout_ms
     return 0;
 }
 
+
+/* Send a pre-encoded sequence of complete MatrixFlow frames as one stream batch. */
+int mf_send_raw(int fd, const uint8_t *buffer, uint32_t length, int timeout_ms) {
+    if (length == 0) {
+        return 0;
+    }
+    if (!buffer) {
+        errno = EINVAL;
+        return -1;
+    }
+    struct iovec vector;
+    vector.iov_base = (void *)buffer;
+    vector.iov_len = length;
+    return send_iov_all(fd, &vector, 1, timeout_ms);
+}
+
 int mf_send_frame(
     int fd,
     uint8_t frame_type,
