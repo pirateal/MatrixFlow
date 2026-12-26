@@ -186,7 +186,7 @@ jobs:
             --url "$URL" --user-id bob --peer-id alice \
             --local-ip 10.240.0.2 --peer-ip 10.240.0.1 \
             --role echo --transport tcp --ready-file /tmp/mvtcp-bob-ready \
-            > /tmp/mvtcp-bob.log 2>&1 &
+            2>&1 | tee /tmp/mvtcp-bob.log &
           PID=$!
           for attempt in $(seq 1 90); do
             [ -f /tmp/mvtcp-bob-ready ] && break
@@ -200,8 +200,12 @@ jobs:
           fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
             -f body="MVTCP_${GITHUB_RUN_ID}_BOB_READY" >/dev/null
+          set +e
           wait "$PID"
+          STATUS=$?
+          set -e
           cat /tmp/mvtcp-bob.log
+          test "$STATUS" -eq 0
           grep -q "MVTCP_CROSS_RUNNER_TCP=PASS" /tmp/mvtcp-bob.log
 
   alice:
