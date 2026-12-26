@@ -12,16 +12,18 @@ permissions:
 
 jobs:
   cancel:
-    name: Cancel stale v6 worker launched before relay fix
+    name: Cancel duplicate non-staged Petals model runs
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 3
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      TARGET_RUN_ID: "51922920387"
+      TARGET_RUN_IDS: "51923128898 51923128932"
     steps:
-      - name: Cancel stale worker without a status lookup
+      - name: Cancel duplicate model runs without status lookups
         run: |
           set -euo pipefail
-          echo "TARGET_RUN_ID=$TARGET_RUN_ID"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN_ID/cancel" >/dev/null
-          echo "STALE_WORKER_CANCEL_REQUESTED=PASS"
+          for target in $TARGET_RUN_IDS; do
+            echo "TARGET_RUN_ID=$target"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$target/cancel" >/dev/null
+            echo "DUPLICATE_PETALS_RUN_CANCEL_REQUESTED=PASS run=$target"
+          done
