@@ -27,7 +27,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xfce4 xfce4-terminal xfce4-goodies dbus-x11 xrdp xorgxrdp xvfb \
+            xfce4 xfce4-terminal xfce4-goodies dbus-daemon dbus-x11 xrdp xorgxrdp xvfb xauth x11-xserver-utils \
             openssh-client sshpass curl jq openssl netcat-openbsd
 
       - name: Configure reliable XFCE session and short temporary password
@@ -41,39 +41,66 @@ jobs:
           printf 'alex:%s\n' "$TEMP_PASSWORD" | sudo chpasswd
           sudo usermod -aG ssl-cert alex
 
-          # xrdp's Xsession must execute an executable .xsession. Reset stale
-          # inherited D-Bus/runtime variables and create a fresh private bus.
+          # xrdp's Xsession launches this executable .xsession. Start a clean
+          # per-login D-Bus session and keep the PAM-provided runtime directory.
           sudo tee /home/alex/.xsession >/dev/null <<'XSESSION'
           #!/bin/sh
           unset DBUS_SESSION_BUS_ADDRESS
           unset DBUS_SESSION_BUS_PID
-          unset XDG_RUNTIME_DIR
           export XDG_SESSION_TYPE=x11
+          export XDG_CURRENT_DESKTOP=XFCE
+          export XDG_SESSION_DESKTOP=xfce
           export DESKTOP_SESSION=xfce
-          exec dbus-launch --exit-with-session startxfce4
+          exec dbus-run-session -- startxfce4
           XSESSION
           sudo chown alex:alex /home/alex/.xsession
           sudo chmod 755 /home/alex/.xsession
           sudo install -d -o alex -g alex -m 700 /home/alex/.cache /home/alex/.config
 
           command -v startxfce4
-          command -v dbus-launch
+          command -v dbus-run-session
           test -x /home/alex/.xsession
 
-          # Smoke-test the exact XFCE session command in a virtual X server.
-          # A timeout exit (124) is expected: it means the desktop stayed up.
+          # Start the real session launcher on a virtual X display and verify
+          # that the session manager, window manager and panel all appear.
           set +e
-          timeout --kill-after=3s 15s xvfb-run -a -s '-ac -screen 0 1440x900x24' \
-            sh -c 'exec sudo -u alex -H env DISPLAY="$DISPLAY" HOME=/home/alex USER=alex LOGNAME=alex XDG_SESSION_TYPE=x11 dbus-launch --exit-with-session startxfce4' \
-            >/tmp/xfce-smoke.log 2>&1
+          xvfb-run -a -s '-ac -screen 0 1440x900x24' bash -c '
+            set -eu
+            sudo -u alex -H env DISPLAY="$DISPLAY" HOME=/home/alex USER=alex LOGNAME=alex \
+              XDG_SESSION_TYPE=x11 /home/alex/.xsession >/tmp/xfce-runtime.log 2>&1 &
+            SESSION_PID=$!
+            cleanup() {
+              sudo pkill -TERM -u alex -x xfce4-session 2>/dev/null || true
+              sudo pkill -TERM -u alex -x xfwm4 2>/dev/null || true
+              sudo pkill -TERM -u alex -x xfce4-panel 2>/dev/null || true
+              sudo pkill -TERM -u alex -x xfdesktop 2>/dev/null || true
+              kill "$SESSION_PID" 2>/dev/null || true
+            }
+            trap cleanup EXIT
+            for i in $(seq 1 12); do
+              if pgrep -u alex -x xfce4-session >/dev/null &&
+                 pgrep -u alex -x xfwm4 >/dev/null &&
+                 pgrep -u alex -x xfce4-panel >/dev/null; then
+                echo "XFCE session manager, window manager and panel are running."
+                exit 0
+              fi
+              if ! kill -0 "$SESSION_PID" 2>/dev/null; then
+                cat /tmp/xfce-runtime.log || true
+                exit 1
+              fi
+              sleep 1
+            done
+            cat /tmp/xfce-runtime.log || true
+            echo "XFCE did not start all required desktop components."
+            exit 1
+          '
           XFCE_SMOKE_STATUS=$?
           set -e
-          if [ "$XFCE_SMOKE_STATUS" -ne 124 ]; then
-            cat /tmp/xfce-smoke.log || true
-            echo "::error::XFCE did not remain alive during its virtual-display smoke test (exit $XFCE_SMOKE_STATUS)."
+          if [ "$XFCE_SMOKE_STATUS" -ne 0 ]; then
+            echo "::error::XFCE virtual-display desktop-component test failed."
             exit 1
           fi
-          echo "XFCE virtual-display smoke test passed (session remained alive)."
+          echo "XFCE desktop-component smoke test passed."
 
           sudo systemctl enable xrdp
           sudo systemctl restart xrdp
