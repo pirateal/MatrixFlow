@@ -2,6 +2,10 @@
 """Run the single-worker Petals test with Hivemind P2P stream boundary tracing."""
 from __future__ import annotations
 
+import os
+
+os.environ['MFC_RUN_RAW_STREAM_PROBE'] = '1'
+
 from hivemind.p2p import P2P
 from hivemind.proto import runtime_pb2
 
@@ -12,23 +16,22 @@ _original_call_binary_stream_handler = P2P.call_binary_stream_handler
 
 async def _matrixflow_trace_call_binary_stream_handler(self, peer_id, handler_name):
     is_inference = str(handler_name).endswith(".rpc_inference")
-    if not is_inference:
+    is_echo = str(handler_name) == "MatrixFlowStreamProbe.echo"
+    if not (is_inference or is_echo):
         return await _original_call_binary_stream_handler(self, peer_id, handler_name)
 
-    print(
-        f"MFC_CLIENT_P2P_STREAM_OPEN=START handler={handler_name} peer={peer_id}",
-        flush=True,
-    )
+    marker = "MFC_CLIENT_P2P_STREAM_OPEN" if is_inference else "MFC_CLIENT_RAW_ECHO_OPEN"
+    print(f"{marker}=START handler={handler_name} peer={peer_id}", flush=True)
     try:
         result = await _original_call_binary_stream_handler(self, peer_id, handler_name)
     except Exception as exc:
         print(
-            f"MFC_CLIENT_P2P_STREAM_OPEN=ERROR type={type(exc).__name__} message={exc}",
+            f"{marker}=ERROR type={type(exc).__name__} message={exc}",
             flush=True,
         )
         raise
     print(
-        f"MFC_CLIENT_P2P_STREAM_OPEN=PASS handler={handler_name} stream={result[0]!r}",
+        f"{marker}=PASS handler={handler_name} stream={result[0]!r}",
         flush=True,
     )
     return result

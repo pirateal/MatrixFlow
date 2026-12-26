@@ -6,6 +6,7 @@ on:
     branches: [cache-aware-matrixflow-lab]
     paths:
       - experiments/petals-eight-worker/run_client_ipfs.py
+      - experiments/petals-eight-worker/run_client_ipfs_stream_debug.py
       - experiments/petals-eight-worker/run_server_ipfs.py
       - experiments/petals-eight-worker/run_client_ipfs_stream_debug.py
       - experiments/petals-eight-worker/run_server_ipfs_stream_debug.py

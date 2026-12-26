@@ -229,6 +229,37 @@ def main() -> int:
     print(f"DIRECT_RPC_SECONDS={rpc_elapsed:.6f}", flush=True)
     print("DISTRIBUTED_PETALS_FORWARD=PASS", flush=True)
 
+    if os.environ.get("MFC_RUN_RAW_STREAM_PROBE") == "1":
+        from hivemind.moe.client.remote_expert_worker import RemoteExpertWorker
+        raw_peer_id = next(iter(manager.state.sequence_info.block_infos[0].servers))
+        raw_payload = b"MFCPING1"
+
+        async def _run_raw_stream_probe():
+            p2p = manager.state.p2p
+            stream_info, reader, writer = await p2p.call_binary_stream_handler(
+                raw_peer_id, "MatrixFlowStreamProbe.echo"
+            )
+            print(
+                f"MFC_CLIENT_RAW_ECHO_STREAM=OPEN peer={stream_info.peer_id} addr={stream_info.addr}",
+                flush=True,
+            )
+            try:
+                writer.write(raw_payload)
+                await writer.drain()
+                print("MFC_CLIENT_RAW_ECHO_SEND=PASS bytes=8", flush=True)
+                response = await asyncio.wait_for(reader.readexactly(17), timeout=15)
+                if response != b"MFC_ECHO:" + raw_payload:
+                    raise RuntimeError(f"Unexpected raw echo payload: {response!r}")
+                print("MFC_CLIENT_RAW_ECHO_RECEIVE=PASS bytes=17", flush=True)
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        print("MFC_CLIENT_RAW_ECHO=START", flush=True)
+        RemoteExpertWorker.run_coroutine(_run_raw_stream_probe())
+        print("MFC_CLIENT_RAW_ECHO=PASS", flush=True)
+
+
     # Use Petals' explicit InferenceSession. It keeps KV caches on each
     # remote worker between calls. Request one token per call so a failure
     # identifies the exact decode step instead of timing out inside generate().

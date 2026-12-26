@@ -38,16 +38,23 @@ The current trace does not prove that the protobuf request was successfully writ
 
 Do not label this as a Petals model-loading failure. Do not label it as a MatrixFlow TCP/TUN failure either.
 
-## P2P stream instrumentation committed
+## P2P stream instrumentation — latest finding
 
-Commit: [`1e77d01`](https://github.com/pirateal/MatrixFlow/commit/1e77d0145782fad67b201468c4346880c660515f)
+The single-worker trace [#51896439044](https://github.com/pirateal/MatrixFlow/actions/runs/51896439044) establishes:
 
-Two dedicated entry points keep the previously tested Petals client/server scripts unchanged:
+- All 24 BLOOM-560M blocks loaded on one worker.
+- The client discovered 24/24 blocks.
+- Ordinary remote forward passed in about 0.22 seconds.
+- The client opened the `TransformerConnectionHandler.rpc_inference` stream.
+- The first `ExpertRequest` protobuf write completed successfully.
+- The client then received an immediate EOF (`IncompleteReadError: 0 bytes read on a total of 1 expected bytes`).
+- The worker confirmed `rpc_inference` registration, but neither the protobuf stream handler nor its Petals method was entered.
 
-- `run_client_ipfs_stream_debug.py` traces libp2p stream open, the actual `ExpertRequest` protobuf write, and the first `ExpertResponse` read.
-- `run_server_ipfs_stream_debug.py` confirms Hivemind's inference-handler registration and traces entry into the incoming P2P stream handler before Petals waits for its first request.
+This moves the problem below the model and below client-side queue handling: the request is written into a libp2p stream, but the worker-side Python callback does not receive it.
 
-The single-worker workflow now invokes these wrappers and compiles them before model startup. Its first attempt, [#51896287976](https://github.com/pirateal/MatrixFlow/actions/runs/51896287976), failed before the model server launched because the added multi-line `py_compile` shell command had doubled continuation characters; the client was waiting for a worker that never started. This was a workflow syntax issue, not an inference or transport result. The continuation fix is in [commit `fea1c5a`](https://github.com/pirateal/MatrixFlow/commit/fea1c5ac88cac5bd78257c7a82f0727c04337e1b). Retest [#51896439044](https://github.com/pirateal/MatrixFlow/actions/runs/51896439044) is **in progress**. The worker completed dependency installation and passed supervisor validation (including its unit tests), then entered the Petals server step. The client runtime installation has now completed as well; both main execution steps are active. The live P2P stream markers are not yet retrievable while the jobs are running.
+The next diagnostic adds a trace at `ControlClient._handler`, the worker's local incoming-stream callback, plus a raw `MatrixFlowStreamProbe.echo` protocol registered on the same worker P2P daemon. A matching client sends an eight-byte echo probe after ordinary remote forward. This separates generic stream delivery from Petals-specific inference dispatch.
+
+Keep the next run at one worker. Do not restart the seven-worker Hermes layout until the single-worker raw echo and inference stream are working.
 
 ## Concurrent Hermes 3 test
 
