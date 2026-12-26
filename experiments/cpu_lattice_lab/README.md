@@ -13,15 +13,15 @@ lattice arithmetic. It separates correctness from speed claims.
 
 ## Run locally
 Portable:
-\`\`\`bash
+```bash
 g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/cpu_lattice_lab/packed_int4_dot.cpp -o packed_int4_dot
 ./packed_int4_dot 1048576 11
-\`\`\`
+```
 AVX2 on a compatible x86 CPU:
-\`\`\`bash
+```bash
 g++ -O3 -mavx2 -DMF_AVX2 -std=c++17 experiments/cpu_lattice_lab/packed_int4_dot.cpp -o packed_int4_dot
 ./packed_int4_dot 1048576 11
-\`\`\`
+```
 
 ## Interpretation and limitations
 This is one primitive, not end-to-end neural-network inference. It does not yet
@@ -34,3 +34,9 @@ Next experiments: SIMD unpack + dot; pre-unpacked SIMD dot; tiled packed GEMM;
 fused dequantise/multiply/accumulate; expert-axis shared-basis reconstruction
 including reconstruction cost. A compact representation is only an acceleration
 if the complete load/decode/compute/store path is faster or reduces data traffic.
+
+## CI execution
+The workflow is installed on the default branch and runs two independent
+GitHub-hosted Ubuntu CPU jobs in parallel. Each job records CPU details, checks
+exact arithmetic, measures median latency, and uploads a text artifact.
+Benchmark numbers are only accepted after the correctness check passes.
