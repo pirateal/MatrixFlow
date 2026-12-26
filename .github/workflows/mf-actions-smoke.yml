@@ -1,4 +1,4 @@
-name: MatrixFlow Actions Smoke Check
+name: MatrixFlow Actions Permission and Multi-Job Smoke
 
 on:
   push:
@@ -6,14 +6,17 @@ on:
       - matrixflow-two-runner-fabric-v2
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
-  smoke:
+  coordinator:
     runs-on: ubuntu-latest
     steps:
-      - name: Confirm hosted runner scheduling
-        run: |
-          echo "MF_ACTIONS_SMOKE_START"
-          python3 --version
-          echo "MF_ACTIONS_SMOKE_PASS"
+      - name: Confirm first job
+        run: echo "MF_ACTIONS_MULTI_JOB_COORDINATOR_PASS"
+  worker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm second job
+        run: echo "MF_ACTIONS_MULTI_JOB_WORKER_PASS"
