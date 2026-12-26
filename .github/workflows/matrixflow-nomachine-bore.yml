@@ -28,7 +28,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             xfce4 xfce4-terminal dbus-x11 xvfb curl ca-certificates jq \
-            openssh-client sshpass
+            openssh-client
           curl -fL --retry 3 \
             https://web9001.nomachine.com/download/10.3/Linux/nomachine-personal-edition_10.3.10_1_amd64.deb \
             -o /tmp/nomachine.deb
@@ -69,16 +69,16 @@ jobs:
 
           # Pinggy provides a free temporary raw-TCP relay. The SSH reverse
           # forward publishes NoMachine's local TCP/4000 port at a random host:port.
-          sshpass -p '' ssh -nNT -p 443 \
+          # Keep Pinggy's interactive terminal enabled: that is where its
+          # free TCP hostname and public port are printed. Keep stdin open.
+          (tail -f /dev/null | ssh -tt -p 443 \
             -o StrictHostKeyChecking=accept-new \
             -o UserKnownHostsFile=/tmp/pinggy_known_hosts \
             -o ServerAliveInterval=25 \
             -o ServerAliveCountMax=3 \
             -o ExitOnForwardFailure=yes \
-            -o PreferredAuthentications=keyboard-interactive,password \
-            -o PubkeyAuthentication=no \
             -R 0:127.0.0.1:4000 \
-            tcp@free.pinggy.io >/tmp/pinggy.log 2>&1 &
+            tcp@free.pinggy.io) >/tmp/pinggy.log 2>&1 &
           PINGGY_PID=$!
 
           ENDPOINT=""
@@ -124,4 +124,5 @@ jobs:
         run: |
           sudo /etc/NX/nxserver --shutdown || true
           pkill -f 'tcp@free.pinggy.io' || true
+          pkill -f 'tail -f /dev/null' || true
           pkill -f 'Xvfb :0' || true
