@@ -465,3 +465,19 @@ Across the three remote workers, mean coordinator-observed time fell from 0.9331
 The same successful run also passed the existing worker disconnect/reassignment test, peer all-to-all stage, adaptive FP4 scheduler, and integrity checks. Final totals: 64 core tasks, 524,288 core FP4 nodes, 4 batched task windows, 12 peer tasks, 9 scheduler tasks, 196,608 adaptive FP4 nodes, zero queued or in-flight tasks, and zero coordinator errors. The native library loaded successfully and all 23 tests passed.
 
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/51966397032
+
+### Remote Python versus native-C comparison result
+
+Run 51964705519 completed 2,400 verified request/response round trips on one persistent remote runner-to-coordinator TCP connection through the temporary relay. The median RTT results were:
+
+| Payload | Python p50 | Native C p50 | Difference |
+|---:|---:|---:|---:|
+| 0 bytes | 79.1786 ms | 79.3002 ms | C 0.15% slower |
+| 64 bytes | 79.2435 ms | 79.3336 ms | C 0.11% slower |
+| 256 bytes | 79.3633 ms | 79.3914 ms | C 0.04% slower |
+| 1,024 bytes | 79.5093 ms | 79.5317 ms | C 0.03% slower |
+| 4,096 bytes | 158.4764 ms | 158.4083 ms | C 0.04% faster |
+
+Throughput differences stayed within approximately ±1% across those payload sizes. The result does not show a material remote latency improvement from replacing Python frame I/O with C. The extra relay hop and TCP round-trip dominate the small amount of interpreter work. This is why MatrixFlow's next optimisation targets fewer round trips per task window, rather than expecting a language change to accelerate the network.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51964705519
