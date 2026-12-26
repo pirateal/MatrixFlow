@@ -266,3 +266,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+# Repeat the instrumented worker process-CPU measurement on a fresh relay session.
