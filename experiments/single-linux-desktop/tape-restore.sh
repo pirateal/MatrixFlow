@@ -27,6 +27,7 @@ tar -tzf "$TAPE" >/dev/null
 mkdir -p /home/alex
 tar -xzf "$TAPE" -C /
 chown -R alex:alex /home/alex
+if [ -d /home/runner ]; then chown -R runner:runner /home/runner; fi
 if [ -d /home/alex/workspace ]; then
   chown -R alex:matrixflow /home/alex/workspace
   chmod -R g+rwX /home/alex/workspace
