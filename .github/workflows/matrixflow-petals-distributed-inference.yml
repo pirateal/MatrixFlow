@@ -7,6 +7,9 @@ on:
       - cache-aware-matrixflow-lab
     paths:
       - ".github/workflows/matrixflow-petals-distributed-inference.yml"
+      - "experiments/petals-eight-worker/run_client_ipfs.py"
+      - "experiments/petals-eight-worker/run_server_ipfs.py"
+      - "experiments/petals-eight-worker/ipfs_hivemind_patch.py"
 
 permissions:
   contents: read
