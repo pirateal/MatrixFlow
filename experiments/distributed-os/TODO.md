@@ -14,7 +14,9 @@
 - [x] Stage 4 unit tests: 5 memory-sharding/cache tests pass; total Rust test suite 9/9.
 - [x] Stage 4 integration (initial): Upload objects through coordinator, split into checksummed shards, dispatch to worker-local LRU caches, and record verified node ownership in `/status`.
 - [x] Stage 4 integration validation: CI stored a 10-byte object as four shards across both worker agents; coordinator verified all four checksums/ownership records.
-- [ ] Stage 4 follow-up: Fetch/reassemble from worker nodes, replication, and disconnect recovery.
+- [x] Stage 4 fetch: Workers return requested cached shards over their persistent connections; coordinator validates ownership/checksums and reconstructs the original byte stream.
+- [x] Stage 4 fetch validation: CI stored `abcdefghij` as four shards across both agents, fetched it back, and verified exact hex `6162636465666768696a`; 10/10 Rust tests passed.
+- [ ] Stage 4 follow-up: Replication and disconnect recovery for lost or unavailable shard owners.
 - [x] Stage 5 foundation: Register FP4 modulo-16 add, XOR and multiply as typed worker operations with coordinator-side independent verification.
 - [ ] Stage 5 follow-up: Packed multi-lane FP4 and multidimensional MatrixFlow lattice kernels with reference-vector tests.
 - [ ] Stage 6: Authenticated TLS transport, node credentials and access controls.
