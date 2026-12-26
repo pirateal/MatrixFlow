@@ -1,0 +1,334 @@
+name: MatrixFlow MVTCP Restricted Outbound Egress
+
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-mvtcp-outbound-egress.yml
+      - experiments/network_controller/mvtcp_egress.py
+      - experiments/network_controller/test_mvtcp_egress.py
+      - experiments/network_controller/mvtcp_tun_worker.py
+      - experiments/network_controller/agent.py
+      - experiments/network_controller/controller.py
+      - experiments/network_controller/ip_packet.py
+      - experiments/network_controller/tun_adapter.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  id-token: write
+
+concurrency:
+  group: mvtcp-restricted-egress-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EGRESS_IP: 1.1.1.1
+  EGRESS_HOST: one.one.one.one
+  EGRESS_PORT: "443"
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+
+jobs:
+  unit:
+    name: Validate strict egress packet policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile gateway, worker and policy tests
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            experiments/network_controller/mvtcp_egress.py \
+            experiments/network_controller/mvtcp_tun_worker.py \
+            experiments/network_controller/test_mvtcp_egress.py
+          echo "MVTCP_EGRESS_PY_COMPILE=PASS"
+      - name: Run packet allowlist tests
+        working-directory: experiments/network_controller
+        run: |
+          set -euo pipefail
+          python -m unittest -v test_mvtcp_egress.py
+          echo "MVTCP_EGRESS_POLICY_TESTS=PASS"
+
+  bootstrap:
+    name: Create temporary egress relay rendezvous
+    runs-on: ubuntu-latest
+    outputs:
+      issue_number: ${{ steps.box.outputs.issue_number }}
+    steps:
+      - id: box
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          result=$(gh api --method POST "repos/$GITHUB_REPOSITORY/issues" \
+            -f title="MVTCP restricted egress rendezvous $GITHUB_RUN_ID" \
+            -f body="Temporary MVTCP egress test rendezvous. Contains only an ephemeral HTTPS URL and readiness/completion markers.")
+          echo "issue_number=$(printf '%s' "$result" | jq -r .number)" >> "$GITHUB_OUTPUT"
+
+  gateway:
+    name: Start default-deny single-destination egress gateway
+    needs: [unit, bootstrap]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ needs.bootstrap.outputs.issue_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install relay dependency and configure identity ACL
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check "PyJWT[crypto]==2.15.1"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          config = {
+              "oidc": {
+                  "repository": os.environ["GITHUB_REPOSITORY"],
+                  "repository_id": os.environ["GITHUB_REPOSITORY_ID"],
+                  "ref": os.environ["GITHUB_REF"],
+                  "workflow_ref": os.environ["GITHUB_WORKFLOW_REF"],
+                  "run_id": os.environ["GITHUB_RUN_ID"],
+              },
+              "users": {
+                  "alice": {"audience": "mfc-user-alice", "allow": ["bob"]},
+                  "bob": {"audience": "mfc-user-bob", "allow": ["alice"]},
+              },
+              "limits": {
+                  "max_payload_bytes": 262144,
+                  "max_queue_depth": 128,
+                  "presence_ttl_seconds": 240,
+              },
+          }
+          path = "/tmp/mvtcp-egress-users.json"
+          Path(path).write_text(json.dumps(config), encoding="utf-8")
+          os.chmod(path, 0o600)
+          PY
+          python experiments/network_controller/controller.py \
+            --config /tmp/mvtcp-egress-users.json --host 127.0.0.1 --port 8767 \
+            > /tmp/mvtcp-egress-controller.log 2>&1 &
+          echo "$!" > /tmp/mvtcp-egress-controller.pid
+          for attempt in $(seq 1 30); do
+            curl --fail --silent http://127.0.0.1:8767/health | jq -e '.ok == true' >/dev/null && break
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8767/health | jq -e '.ok == true' >/dev/null
+      - name: Start temporary HTTPS reverse relay
+        id: tunnel
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" \
+            --output /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8767 \
+            --output json > /tmp/mvtcp-egress-cloudflared.log 2>&1 &
+          echo "$!" > /tmp/mvtcp-egress-cloudflared.pid
+          URL=""
+          for attempt in $(seq 1 75); do
+            URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/mvtcp-egress-cloudflared.log | tail -n 1 || true)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          if [ -z "$URL" ]; then
+            cat /tmp/mvtcp-egress-cloudflared.log >&2 || true
+            exit 1
+          fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+      - name: Publish temporary gateway URL
+        env:
+          MVTCP_URL: ${{ steps.tunnel.outputs.url }}
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="MVTCP_EGRESS_${GITHUB_RUN_ID}_GATEWAY url=$MVTCP_URL" >/dev/null
+          echo "MVTCP_EGRESS_RELAY=READY"
+      - name: Wait for the egress client and gateway result
+        run: |
+          set -euo pipefail
+          marker="MVTCP_EGRESS_${GITHUB_RUN_ID}_DONE"
+          DONE=0
+          for attempt in $(seq 1 210); do
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
+            if printf '%s' "$comments" | jq -e --arg marker "$marker" 'any(.[]; (.body | contains($marker)))' >/dev/null; then
+              DONE=1
+              break
+            fi
+            sleep 2
+          done
+          test "$DONE" -eq 1
+          echo "MVTCP_EGRESS_RELAY=PASS"
+      - name: Stop temporary relay services
+        if: always()
+        run: |
+          set +e
+          for file in /tmp/mvtcp-egress-cloudflared.pid /tmp/mvtcp-egress-controller.pid; do
+            [ ! -f "$file" ] || kill "$(cat "$file")" 2>/dev/null || true
+          done
+
+  bob:
+    name: Bob provides the restricted egress gateway
+    needs: [bootstrap, gateway]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ needs.bootstrap.outputs.issue_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Discover relay URL
+        id: discover
+        run: |
+          set -euo pipefail
+          marker="MVTCP_EGRESS_${GITHUB_RUN_ID}_GATEWAY"
+          URL=""
+          for attempt in $(seq 1 90); do
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
+            URL=$(printf '%s' "$comments" | jq -r --arg marker "$marker" '[.[] | select(.body | contains($marker)) | .body] | last // ""' | grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -n 1 || true)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          test -n "$URL"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+      - name: Start Bob TUN and default-deny gateway
+        run: |
+          set -euo pipefail
+          oidc=$(curl --fail --silent --show-error -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-bob")
+          token=$(printf '%s' "$oidc" | jq -r .value)
+          test -n "$token" && test "$token" != null
+          echo "::add-mask::$token"
+          URL="${{ steps.discover.outputs.url }}"
+          RELAY_READY=0
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent --show-error --max-time 5 "$URL/health" -o /tmp/mvtcp-egress-health.json 2>/tmp/mvtcp-egress-health.err; then
+              if jq -e '.ok == true' /tmp/mvtcp-egress-health.json >/dev/null; then
+                RELAY_READY=1
+                break
+              fi
+            fi
+            sleep 1
+          done
+          test "$RELAY_READY" -eq 1
+          sudo env MFC_TOKEN="$token" python -u experiments/network_controller/mvtcp_tun_worker.py \
+            --url "$URL" --user-id bob --peer-id alice \
+            --local-ip 10.240.0.2 --peer-ip 10.240.0.1 \
+            --role echo --transport egress --egress-ip "$EGRESS_IP" --egress-port "$EGRESS_PORT" \
+            --egress-gateway --stop-file /tmp/mvtcp-egress-stop \
+            --ready-file /tmp/mvtcp-egress-ready \
+            2>&1 | tee /tmp/mvtcp-egress-bob.log &
+          PID=$!
+          for attempt in $(seq 1 90); do
+            [ -f /tmp/mvtcp-egress-ready ] && break
+            kill -0 "$PID" 2>/dev/null || { cat /tmp/mvtcp-egress-bob.log; exit 1; }
+            sleep 1
+          done
+          if [ ! -f /tmp/mvtcp-egress-ready ]; then
+            cat /tmp/mvtcp-egress-bob.log
+            echo "Bob egress gateway did not become ready" >&2
+            exit 1
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="MVTCP_EGRESS_${GITHUB_RUN_ID}_BOB_READY" >/dev/null
+          marker="MVTCP_EGRESS_${GITHUB_RUN_ID}_DONE"
+          DONE=0
+          for attempt in $(seq 1 150); do
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
+            if printf '%s' "$comments" | jq -e --arg marker "$marker" 'any(.[]; (.body | contains($marker)))' >/dev/null; then
+              DONE=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$DONE" -ne 1 ]; then
+            echo "Egress client completion marker not observed" >&2
+            touch /tmp/mvtcp-egress-stop
+            wait "$PID"
+            exit 1
+          fi
+          touch /tmp/mvtcp-egress-stop
+          set +e
+          wait "$PID"
+          STATUS=$?
+          set -e
+          cat /tmp/mvtcp-egress-bob.log
+          test "$STATUS" -eq 0
+          grep -q "MVTCP_EGRESS_GATEWAY_READY" /tmp/mvtcp-egress-bob.log
+          grep -q "MVTCP_EGRESS_POLICY=DEFAULT_DENY" /tmp/mvtcp-egress-bob.log
+          grep -q "MVTCP_EGRESS_GATEWAY_PASS" /tmp/mvtcp-egress-bob.log
+          grep -q "MVTCP_EGRESS_GATEWAY_CLEANUP=PASS" /tmp/mvtcp-egress-bob.log
+
+  alice:
+    name: Alice sends one restricted HTTPS request through Bob
+    needs: [bootstrap, bob]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ needs.bootstrap.outputs.issue_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for gateway and Bob readiness
+        id: discover
+        run: |
+          set -euo pipefail
+          gateway_marker="MVTCP_EGRESS_${GITHUB_RUN_ID}_GATEWAY"
+          bob_marker="MVTCP_EGRESS_${GITHUB_RUN_ID}_BOB_READY"
+          URL=""
+          READY=0
+          for attempt in $(seq 1 120); do
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100")
+            URL=$(printf '%s' "$comments" | jq -r --arg marker "$gateway_marker" '[.[] | select(.body | contains($marker)) | .body] | last // ""' | grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -n 1 || true)
+            printf '%s' "$comments" | jq -e --arg marker "$bob_marker" 'any(.[]; (.body | contains($marker)))' >/dev/null && READY=1 || true
+            [ -n "$URL" ] && [ "$READY" -eq 1 ] && break
+            sleep 2
+          done
+          test -n "$URL" && test "$READY" -eq 1
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+      - name: Send HTTPS request through MVTCP egress overlay
+        env:
+          MVTCP_URL: ${{ steps.discover.outputs.url }}
+        run: |
+          set -euo pipefail
+          oidc=$(curl --fail --silent --show-error -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-alice")
+          token=$(printf '%s' "$oidc" | jq -r .value)
+          test -n "$token" && test "$token" != null
+          echo "::add-mask::$token"
+          sudo env MFC_TOKEN="$token" python -u experiments/network_controller/mvtcp_tun_worker.py \
+            --url "$MVTCP_URL" --user-id alice --peer-id bob \
+            --local-ip 10.240.0.1 --peer-ip 10.240.0.2 \
+            --role client --transport egress --egress-ip "$EGRESS_IP" --egress-port "$EGRESS_PORT" \
+            2>&1 | tee /tmp/mvtcp-egress-alice.log
+          grep -q "MVTCP_EGRESS_HTTP_PASS status=200" /tmp/mvtcp-egress-alice.log
+          grep -q "MVTCP_EGRESS_CLIENT_PASS" /tmp/mvtcp-egress-alice.log
+          grep -q "MVTCP_EGRESS_PACKET_PROFILE" /tmp/mvtcp-egress-alice.log
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
+            -f body="MVTCP_EGRESS_${GITHUB_RUN_ID}_DONE" >/dev/null
+
+  cleanup:
+    if: always()
+    needs: [bootstrap, gateway, bob, alice]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Close rendezvous and remove temporary comments
+        if: ${{ needs.bootstrap.outputs.issue_number != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ needs.bootstrap.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100" || echo '[]')
+          printf '%s' "$comments" | jq -r '.[].id' | while read -r id; do
+            [ -n "$id" ] || continue
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$id" >/dev/null || true
+          done
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" -f state=closed >/dev/null
+          echo "MVTCP_EGRESS_RENDEZVOUS_CLEANUP=PASS"
