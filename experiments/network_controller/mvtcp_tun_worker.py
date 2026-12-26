@@ -436,7 +436,7 @@ def main():
     try:
         if not args.host_network:
             subprocess.run(["ip", "netns", "add", namespace], check=True)
-        tun = LinuxTun("mvt%d", mtu=1300)
+        tun = LinuxTun("mvtun%d", mtu=1300)
         if not args.host_network:
             subprocess.run(["ip", "link", "set", "dev", tun.name, "netns", namespace], check=True)
         def ns(*argv, **kwargs):
