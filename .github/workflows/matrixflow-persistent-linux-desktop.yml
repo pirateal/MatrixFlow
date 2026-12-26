@@ -21,8 +21,6 @@ jobs:
             bash -n "$script"
           done
       - name: Create alex sudo administrator
-        env:
-          ALEX_SUDO_PASSWORD: ${{ secrets.ALEX_SUDO_PASSWORD }}
         run: |
           set -euo pipefail
           if ! id alex >/dev/null 2>&1; then sudo useradd --create-home --shell /bin/bash alex; fi
