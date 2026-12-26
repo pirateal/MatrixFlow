@@ -171,3 +171,24 @@ Added `experiments/distributed_tcp_fabric/mf_tcp_protocol.py` as a standalone ex
 Nine unit tests pass, including fragmented stream delivery, checksum corruption, truncated frames, oversized frames, and FP4 packing.
 
 CI run: https://github.com/pirateal/MatrixFlow/actions/runs/51958865808
+
+## Framed TCP four-worker compute integration
+
+Run 51960082580 is the first complete multi-runner integration using the reusable `mf_tcp_protocol.py` framing module. Four independent GitHub-hosted workers each maintained one TCP connection to the coordinator through the temporary reverse TCP relay. The coordinator sent eight FP4 tasks to every worker; each worker returned its transformed lattice and verified the coordinator's SHA-256 acknowledgement.
+
+- Workers: 4
+- Tasks per worker: 8
+- Total verified tasks: 32
+- FP4 nodes per task: 8,192
+- Total FP4 nodes processed: 262,144
+- Heartbeats: 32
+- Worker sessions: 4 persistent sessions
+- Coordinator errors: 0
+- Worker jobs: 4 of 4 passed
+- Coordinator job: passed
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51960082580
+
+The endpoint handoff uses a short-lived Actions artifact. Workers refresh the artifact metadata while polling, download the latest archive URL, validate the ZIP, and verify the endpoint file before connecting. This removes the earlier intermittent artifact URL failure.
+
+This test proves a complete framed TCP compute round trip across four separate runners. The topology remains worker-to-coordinator through a temporary public TCP relay. It does not claim direct peer sockets. The separate eight-peer all-to-all tests prove application-level peer addressing through a hub; the next step is to combine peer-originated FP4 work/result routing with the reusable framed protocol.
