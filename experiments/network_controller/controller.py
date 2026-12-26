@@ -289,6 +289,9 @@ class ControllerState:
 
 def make_handler(state: ControllerState):
     class Handler(BaseHTTPRequestHandler):
+        # All responses set an explicit Content-Length, so HTTP/1.1 keep-alive
+        # can safely reuse the outbound agent's TLS connection across requests.
+        protocol_version = "HTTP/1.1"
         server_version = "MatrixFlowController/0.1"
         sys_version = ""
 
