@@ -56,6 +56,7 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           set -euo pipefail
+          go mod tidy
           go build -trimpath -v -o "$RUNNER_TEMP/${{ matrix.output }}" .
       - uses: actions/upload-artifact@v4
         with:
