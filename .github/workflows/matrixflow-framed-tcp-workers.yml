@@ -158,21 +158,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          for i in $(seq 1 120); do
-            URL=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
-              | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-framed-endpoint"),""))')
+          mkdir -p /tmp/e
+          for i in $(seq 1 150); do
+            META=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" || true)
+            URL=$(printf '%s' "$META" | python3 -c 'import json,sys; d=json.load(sys.stdin) if sys.stdin.readable() else {}; print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-framed-endpoint" and not a.get("expired")), ""))' 2>/dev/null || true)
             if [ -n "$URL" ]; then
-      if curl -fsSL --retry 8 --retry-all-errors --retry-delay 2 -H "Authorization: Bearer $GH_TOKEN" "$URL" -o /tmp/e.zip; then
-        unzip -oq /tmp/e.zip -d /tmp/e
-        break
-      fi
-    fi
+              rm -f /tmp/e.zip
+              if curl -fsSL --retry 2 --retry-all-errors --retry-delay 1 -H "Authorization: Bearer $GH_TOKEN" "$URL" -o /tmp/e.zip; then
+                if unzip -tq /tmp/e.zip >/dev/null 2>&1; then
+                  unzip -oq /tmp/e.zip -d /tmp/e
+                  if [ -s /tmp/e/endpoint.txt ]; then
+                    echo "MF_FRAMED_ENDPOINT_ARTIFACT_READY attempt=$i"
+                    break
+                  fi
+                fi
+              fi
+            fi
             sleep 2
           done
-          test -f /tmp/e/endpoint.txt
+          test -s /tmp/e/endpoint.txt
           sed -n '1p' /tmp/e/endpoint.txt > /tmp/host
           sed -n '2p' /tmp/e/endpoint.txt > /tmp/port
+          test -s /tmp/host && test -s /tmp/port
+          echo "MF_FRAMED_ENDPOINT_DOWNLOADED"
 
       - name: Run persistent framed FP4 task session
         env:
