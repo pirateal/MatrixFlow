@@ -13,6 +13,8 @@ use std::{
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct TaskSpec { task_id: String, operation: String, a: u8, b: u8, attempts: u8 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ShardPlacement { object_id: String, shard_index: usize, node_id: String, bytes: usize, checksum: u64 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Message {
@@ -20,7 +22,9 @@ enum Message {
     Heartbeat { node_id: String, available_memory_mb: u64, unix_time: u64 },
     SubmitTask { task: TaskSpec },
     TaskResult { node_id: String, task_id: String, result: u8 },
-    Ack { accepted: bool, message: String, #[serde(default)] task: Option<TaskSpec> },
+    SubmitObject { object_id: String, bytes: Vec<u8>, shard_size: usize },
+    ShardStored { node_id: String, shard: memory::Shard },
+    Ack { accepted: bool, message: String, #[serde(default)] task: Option<TaskSpec>, #[serde(default)] shard: Option<memory::Shard> },
 }
 #[derive(Debug, Clone, Serialize)]
 struct NodeInfo {
@@ -35,6 +39,10 @@ struct ClusterState {
     queue: VecDeque<TaskSpec>,
     leases: HashMap<String, Lease>,
     completed: HashMap<String, u8>,
+    shard_queue: VecDeque<memory::Shard>,
+    shard_leases: HashMap<(String, usize), String>,
+    placements: HashMap<(String, usize), ShardPlacement>,
+    object_totals: HashMap<String, usize>,
 }
 type Shared = Arc<Mutex<ClusterState>>;
 
@@ -72,7 +80,7 @@ fn receive(reader: &mut BufReader<TcpStream>) -> Result<Message, String> {
 }
 fn read_ack(reader: &mut BufReader<TcpStream>) -> Result<Option<TaskSpec>, String> {
     match receive(reader)? {
-        Message::Ack { accepted: true, message, task } => { println!("COORDINATOR_ACK {message}"); Ok(task) },
+        Message::Ack { accepted: true, message, task, shard: shard_to_send } => { println!("COORDINATOR_ACK {message}"); Ok(task) },
         Message::Ack { accepted: false, message, .. } => Err(message),
         _ => Err("unexpected coordinator response".into()),
     }
@@ -90,7 +98,7 @@ fn status_server(addr: String, state: Shared) {
                 let mut nodes: Vec<NodeInfo> = s.nodes.values().cloned().collect();
                 nodes.sort_by(|a,b| a.node_id.cmp(&b.node_id));
                 let online = nodes.iter().filter(|n| n.online).count();
-                let body = serde_json::json!({"cluster":"MatrixFlow","protocol_version":1,"online_nodes":online,"total_nodes":nodes.len(),"queued_tasks":s.queue.len(),"leased_tasks":s.leases.len(),"completed_tasks":s.completed.len(),"nodes":nodes}).to_string();
+                let body = serde_json::json!({"cluster":"MatrixFlow","protocol_version":1,"online_nodes":online,"total_nodes":nodes.len(),"queued_tasks":s.queue.len(),"leased_tasks":s.leases.len(),"completed_tasks":s.completed.len(),"queued_shards":s.shard_queue.len(),"stored_shards":s.placements.len(),"objects":s.object_totals.len(),"shard_placements":s.placements.values().collect::<Vec<_>>(),"nodes":nodes}).to_string();
                 let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
                 let _ = stream.write_all(response.as_bytes());
             } else {
@@ -151,7 +159,7 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
         let response = match serde_json::from_str::<Message>(&line) {
             Ok(Message::Register { node_id, hostname, os, arch, logical_cpus, total_memory_mb, agent_version }) => {
                 if node_id.trim().is_empty() || node_id.len() > 128 {
-                    Message::Ack { accepted: false, message: "node_id must contain 1-128 characters".into(), task: None }
+                    Message::Ack { accepted: false, message: "node_id must contain 1-128 characters".into(), task: None, shard: None }
                 } else {
                     let info = NodeInfo { node_id: node_id.clone(), hostname: hostname.clone(), os: os.clone(), arch: arch.clone(), logical_cpus, total_memory_mb, available_memory_mb: 0, agent_version, last_seen_unix: now(), online: true };
                     state.lock().unwrap().nodes.insert(node_id.clone(), info);
@@ -166,6 +174,8 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                     node.last_seen_unix = now();
                     node.online = true;
                     let task = s.queue.pop_front();
+                    let shard_to_send = s.shard_queue.pop_front();
+                    if let Some(shard) = &shard_to_send { s.shard_leases.insert((shard.object_id.clone(), shard.index), node_id.clone()); println!("SHARD_ASSIGNED object={} index={} node={node_id}", shard.object_id, shard.index); }
                     if let Some(t) = &task {
                         println!("TASK_ASSIGNED id={} node={node_id}", t.task_id);
                         s.leases.insert(t.task_id.clone(), Lease { task: t.clone(), node_id: node_id.clone(), deadline_unix: now() + 15 });
@@ -187,6 +197,21 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                     s.queue.push_back(task);
                     Message::Ack { accepted: true, message: "task queued".into(), task: None }
                 }
+            },
+            Ok(Message::SubmitObject { object_id, bytes, shard_size }) => {
+                if object_id.trim().is_empty() || object_id.len() > 128 || shard_size == 0 || shard_size > 1024 * 1024 || bytes.len() > 16 * 1024 * 1024 {
+                    Message::Ack { accepted: false, message: "object_id, shard_size or object size outside allowed limits".into(), task: None, shard: None }
+                } else {
+                    match memory::shard_object(&object_id, &bytes, shard_size) {
+                        Ok(shards) => { let mut s = state.lock().unwrap(); if s.object_totals.contains_key(&object_id) { Message::Ack { accepted: false, message: "object_id already exists".into(), task: None, shard: None } } else { let count=shards.len(); s.object_totals.insert(object_id.clone(), count); for shard in shards { s.shard_queue.push_back(shard); } println!("OBJECT_QUEUED id={object_id} bytes={} shards={count}", bytes.len()); Message::Ack { accepted: true, message: format!("object queued with {count} shards"), task: None, shard: None } } },
+                        Err(e) => Message::Ack { accepted: false, message: e, task: None, shard: None }
+                    }
+                }
+            },
+            Ok(Message::ShardStored { node_id, shard }) => {
+                let mut s = state.lock().unwrap(); let key=(shard.object_id.clone(), shard.index);
+                let valid = s.shard_leases.get(&key).map(|owner| owner == &node_id).unwrap_or(false) && memory::checksum(&shard.bytes) == shard.checksum;
+                if valid { s.shard_leases.remove(&key); let entry=ShardPlacement { object_id: shard.object_id.clone(), shard_index: shard.index, node_id: node_id.clone(), bytes: shard.bytes.len(), checksum: shard.checksum }; s.placements.insert(key, entry); println!("SHARD_STORED object={} index={} node={} bytes={}", shard.object_id, shard.index, node_id, shard.bytes.len()); Message::Ack { accepted: true, message: "shard placement verified".into(), task: None, shard: None } } else { Message::Ack { accepted: false, message: "shard lease or checksum validation failed".into(), task: None, shard: None } }
             },
             Ok(Message::TaskResult { node_id, task_id, result }) => {
                 let mut s = state.lock().unwrap();
