@@ -8,7 +8,11 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(ROOT, "..", ".."))
 START = time.time()
 PUBLIC_IP = {"value": "not checked", "at": 0}
-LLM_MODEL = "qwen2.5:1.5b"
+LLM_MODELS = {
+    "qwen2.5:1.5b": {"label": "Qwen2.5 1.5B · Q4_K_M", "download_gb": 0.986},
+    "qwen3:8b-q4_K_M": {"label": "Qwen3 8B · Q4_K_M", "download_gb": 5.2},
+}
+DEFAULT_LLM_MODEL = "qwen3:8b-q4_K_M"
 OLLAMA_API = "http://127.0.0.1:11434"
 CHAT_LOCK = threading.Lock()
 CHAT_LAST_BY_IP = {}
@@ -19,12 +23,17 @@ def ollama_status():
         with urllib.request.urlopen(req, timeout=2) as response:
             payload = json.loads(response.read(262144))
         names = [item.get("name", "") for item in payload.get("models", [])]
-        available = any(name == LLM_MODEL or name.startswith(LLM_MODEL + ":") for name in names)
-        return {"engine": "Ollama", "model": LLM_MODEL, "available": available,
-                "state": "ready" if available else "model missing"}
+        available = {}
+        for model, meta in LLM_MODELS.items():
+            present = any(name == model or name.startswith(model + ":") for name in names)
+            available[model] = {"available": present, **meta}
+        all_ready = all(item["available"] for item in available.values())
+        return {"engine": "Ollama", "model": DEFAULT_LLM_MODEL,
+                "available": available.get(DEFAULT_LLM_MODEL, {}).get("available", False),
+                "models": available, "state": "ready" if all_ready else "some models missing"}
     except Exception as exc:
-        return {"engine": "Ollama", "model": LLM_MODEL, "available": False,
-                "state": "offline", "error": str(exc)[:160]}
+        return {"engine": "Ollama", "model": DEFAULT_LLM_MODEL, "available": False,
+                "models": {}, "state": "offline", "error": str(exc)[:160]}
 
 def read_text(path, default=""):
     try:
@@ -403,11 +412,15 @@ class Handler(BaseHTTPRequestHandler):
                 clean.append({"role": item["role"], "content": content})
             if not user_seen:
                 raise ValueError("At least one user message is required.")
+            selected_model = data.get("model", DEFAULT_LLM_MODEL)
+            if selected_model not in LLM_MODELS:
+                raise ValueError("Model selection is not in the workstation allowlist.")
             model_state = ollama_status()
-            if not model_state["available"]:
-                raise RuntimeError("The local Ollama model is not ready: " + model_state.get("state", "offline"))
+            model_entry = model_state.get("models", {}).get(selected_model, {})
+            if not model_entry.get("available"):
+                raise RuntimeError("The selected Ollama model is not installed: " + selected_model)
             payload = {
-                "model": LLM_MODEL, "messages": clean, "stream": True,
+                "model": selected_model, "messages": clean, "stream": True,
                 "keep_alive": "5m",
                 "options": {"temperature": 0.2, "top_p": 0.9,
                             "num_ctx": 2048, "num_predict": 160}
