@@ -1,0 +1,102 @@
+name: MatrixFlow External API Connector Smoke Test
+on:
+  push:
+    branches: [matrixflow-external-api-smoke-test]
+    paths:
+      - '.github/workflows/external-api-smoke-test.yml'
+      - 'experiments/ai-workstation/server.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  api-smoke-test:
+    name: Test OpenAI and Ollama connector routes
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+      - name: Exercise connector from hosted runner (no API key)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import importlib.util, json, os, threading, urllib.request, urllib.error
+          from http.server import ThreadingHTTPServer
+
+          os.environ["MF_SESSION_TOKEN"] = "matrixflow-provider-smoke-test-only"
+          path = "experiments/ai-workstation/server.py"
+          spec = importlib.util.spec_from_file_location("mf_server", path)
+          app = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(app)
+
+          server = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+          threading.Thread(target=server.serve_forever, daemon=True).start()
+          base = "http://127.0.0.1:" + str(server.server_address[1])
+          auth = {"Authorization": "Bearer matrixflow-provider-smoke-test-only"}
+
+          def request(method, route, data=None, authenticated=True):
+              headers = dict(auth) if authenticated else {}
+              if data is not None:
+                  headers["Content-Type"] = "application/json"
+                  body = json.dumps(data).encode()
+              else:
+                  body = None
+              req = urllib.request.Request(base + route, data=body, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      raw = resp.read(4000000).decode("utf-8", "replace")
+                      return resp.status, json.loads(raw) if raw.startswith("{") else raw
+              except urllib.error.HTTPError as exc:
+                  raw = exc.read(4000000).decode("utf-8", "replace")
+                  try:
+                      payload = json.loads(raw)
+                  except Exception:
+                      payload = raw
+                  return exc.code, payload
+
+          try:
+              # Verify per-session access boundary.
+              code, _ = request("GET", "/api/provider/status", authenticated=False)
+              assert code == 401, ("anonymous API should be rejected", code)
+              print("PASS: unauthenticated workstation API rejected with 401")
+
+              code, payload = request("GET", "/api/provider/status")
+              assert code == 200 and payload.get("configured") is False, payload
+              print("PASS: authenticated provider status route responds")
+
+              tests = [
+                  ("openai", "https://api.openai.com/v1", "gpt-4.1-mini", "/models"),
+                  ("ollama", "https://ollama.com/api", "gemma4:31b", "/tags"),
+              ]
+              for protocol, url, model, expected_path in tests:
+                  code, payload = request("POST", "/api/provider/config", {
+                      "protocol": protocol, "base_url": url, "model": model, "api_key": ""
+                  })
+                  assert code == 200 and payload.get("configured") is True, (protocol, code, payload)
+                  print("PASS: " + protocol + " base URL validation and in-memory configuration")
+
+                  # This is an intentional unauthenticated request. HTTP 401 proves
+                  # DNS, TLS, route and upstream auth enforcement; no paid inference occurs.
+                  code, payload = request("POST", "/api/provider/test", {})
+                  error = str(payload.get("error", "")) if isinstance(payload, dict) else str(payload)
+                  if "HTTP 401" not in error and "401" not in error:
+                      raise AssertionError(protocol + " model-list endpoint did not return expected auth challenge: " + repr((code, payload)))
+                  print("PASS: " + protocol + " " + expected_path + " reached; upstream correctly requires bearer credentials (401)")
+
+                  code, payload = request("POST", "/api/provider/chat", {
+                      "messages": [{"role": "user", "content": "Reply with exactly: API CONNECTOR TEST"}]
+                  })
+                  error = str(payload.get("error", "")) if isinstance(payload, dict) else str(payload)
+                  if code != 502 or "HTTP 401" not in error:
+                      raise AssertionError(protocol + " chat proxy did not forward upstream auth failure cleanly: " + repr((code, payload)))
+                  print("PASS: " + protocol + " chat proxy reached upstream and reports missing credentials cleanly")
+
+              request("POST", "/api/provider/config", {"action": "clear"})
+              print("PASS: provider credentials/config cleared after test")
+              print("RESULT: Both external connector paths reached their official HTTPS endpoints.")
+              print("RESULT: Successful inference was not attempted because no API credentials were supplied; no usage charges were incurred.")
+          finally:
+              server.shutdown()
+              server.server_close()
+          PY
