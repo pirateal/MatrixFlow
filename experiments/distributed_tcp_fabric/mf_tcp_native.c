@@ -257,6 +257,116 @@ int mf_recv_frame(
     return 0;
 }
 
+
+/* Receive a frame directly into caller-owned slab memory.
+ * Return values match mf_recv_frame(), plus -7 for an undersized slab. */
+int mf_recv_frame_into(
+    int fd,
+    uint8_t *frame_type,
+    uint16_t *flags,
+    uint16_t *peer_id,
+    uint32_t *sequence,
+    uint8_t *payload_buffer,
+    uint32_t payload_capacity,
+    uint32_t *payload_length_out,
+    int timeout_ms
+) {
+    if (!frame_type || !flags || !peer_id || !sequence || !payload_length_out) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    *payload_length_out = 0;
+    uint8_t header[MF_HEADER_SIZE];
+    int header_status = recv_all(fd, header, sizeof(header), timeout_ms, 1);
+    if (header_status == 1) return -2;
+    if (header_status == 2) return -3;
+    if (header_status < 0) return -1;
+    if (memcmp(header, MF_MAGIC, 4) != 0 || header[4] != MF_VERSION) return -4;
+
+    uint16_t flags_net, peer_net;
+    uint32_t sequence_net, length_net;
+    memcpy(&flags_net, header + 6, sizeof(flags_net));
+    memcpy(&peer_net, header + 8, sizeof(peer_net));
+    memcpy(&sequence_net, header + 10, sizeof(sequence_net));
+    memcpy(&length_net, header + 14, sizeof(length_net));
+
+    uint32_t payload_length = ntohl(length_net);
+    if (payload_length > MF_MAX_PAYLOAD) return -5;
+    if (payload_length > payload_capacity || (payload_length && !payload_buffer)) return -7;
+
+    if (payload_length) {
+        int payload_status = recv_all(fd, payload_buffer, payload_length, timeout_ms, 0);
+        if (payload_status != 0) return payload_status < 0 ? -1 : -3;
+    }
+
+    uint8_t digest[SHA256_DIGEST_LENGTH];
+    SHA256(payload_buffer ? payload_buffer : (const uint8_t *)"", payload_length, digest);
+    if (memcmp(digest, header + 18, sizeof(digest)) != 0) return -6;
+
+    *frame_type = header[5];
+    *flags = ntohs(flags_net);
+    *peer_id = ntohs(peer_net);
+    *sequence = ntohl(sequence_net);
+    *payload_length_out = payload_length;
+    return 0;
+}
+
+/* Fill a packed FP4 lattice directly into a caller-owned memory slab. */
+int mf_generate_fp4_packed(uint8_t *output, uint32_t node_count, uint32_t seed, uint32_t capacity) {
+    uint32_t required = (node_count + 1u) / 2u;
+    if (capacity < required || (required && !output)) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    for (uint32_t i = 0; i < node_count; i += 2) {
+        uint8_t high = (uint8_t)((i * 13u + seed * 3u + 7u) & 0x0fu);
+        uint8_t low = 0;
+        if (i + 1u < node_count) {
+            low = (uint8_t)(((i + 1u) * 13u + seed * 3u + 7u) & 0x0fu);
+        }
+        output[i / 2u] = (uint8_t)((high << 4) | low);
+    }
+    return 0;
+}
+
+/* Transform packed FP4 in place-from-input to packed FP4 output, without
+ * expanding the lattice into one byte per node. The formula matches MatrixFlow
+ * worker.transform(): (v*v + 3*v + worker_id + sequence) & 15. */
+int mf_transform_fp4_packed(
+    const uint8_t *input,
+    uint8_t *output,
+    uint32_t node_count,
+    uint16_t worker_id,
+    uint32_t sequence,
+    uint32_t input_length,
+    uint32_t output_capacity
+) {
+    uint32_t required = (node_count + 1u) / 2u;
+    if (input_length != required || output_capacity < required ||
+        (required && (!input || !output))) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    uint8_t lut[16];
+    for (uint32_t v = 0; v < 16; ++v) {
+        lut[v] = (uint8_t)((v * v + 3u * v + worker_id + sequence) & 0x0fu);
+    }
+
+    for (uint32_t byte_index = 0; byte_index < required; ++byte_index) {
+        uint8_t source = input[byte_index];
+        uint8_t high = lut[(source >> 4) & 0x0fu];
+        uint8_t low = 0;
+        if ((byte_index * 2u + 1u) < node_count) {
+            low = lut[source & 0x0fu];
+        }
+        output[byte_index] = (uint8_t)((high << 4) | low);
+    }
+    return 0;
+}
+
 void mf_free(void *pointer) {
     free(pointer);
 }
