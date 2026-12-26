@@ -12,8 +12,8 @@ permissions:
   contents: read
 jobs:
   cpu-benchmark:
-    name: \${{ matrix.label }}
-    runs-on: \${{ matrix.runner }}
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -21,10 +21,12 @@ jobs:
         include:
           - label: Ubuntu 24.04 portable CPU
             runner: ubuntu-24.04
-            flags: ""
+            flags: ''
+            suffix: portable
           - label: Ubuntu 24.04 AVX2 CPU
             runner: ubuntu-24.04
-            flags: "-mavx2 -DMF_AVX2"
+            flags: '-mavx2 -DMF_AVX2'
+            suffix: avx2
     steps:
       - uses: actions/checkout@v4
       - name: Record runner hardware
@@ -34,14 +36,13 @@ jobs:
           g++ --version
       - name: Compile benchmark
         run: |
-          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic \${{ matrix.flags }} \
-            experiments/cpu_lattice_lab/packed_int4_dot.cpp -o packed_int4_dot
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/packed_int4_dot.cpp -o packed_int4_dot
       - name: Run exactness and performance benchmark
         run: |
-          ./packed_int4_dot 1048576 11 | tee cpu-lattice-\${{ strategy.job-index }}.txt
+          ./packed_int4_dot 1048576 11 | tee cpu-lattice-${{ matrix.suffix }}.txt
       - name: Upload benchmark output
         uses: actions/upload-artifact@v4
         with:
-          name: cpu-lattice-\${{ strategy.job-index }}
-          path: cpu-lattice-\${{ strategy.job-index }}.txt
+          name: cpu-lattice-${{ matrix.suffix }}
+          path: cpu-lattice-${{ matrix.suffix }}.txt
           if-no-files-found: error
