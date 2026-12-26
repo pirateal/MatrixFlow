@@ -265,9 +265,8 @@ class ODCServer:
                             self.accepted_results += 1
                             if all(item.status == "complete" for item in self.tasks.values()):
                                 self.done.set()
-                        elif worker is not None and worker.conn is conn and worker.busy_task == task_id:
-                            # A stale or incorrect result never completes a newer lease.
-                            worker.busy_task = None
+                        # On rejection, retain the lease until disconnect cleanup
+                        # requeues it. Never strand a task in the running state.
                     send_frame(
                         conn,
                         Frame(ACK, worker_id, frame.sequence, json_bytes({
