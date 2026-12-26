@@ -58,15 +58,16 @@ jobs:
 
           command -v startxfce4
           command -v dbus-launch
+          command -v runuser
           test -x /home/alex/.xsession
 
           # Smoke-test the exact XFCE session command in a virtual X server.
           # A timeout exit (124) is expected: it means the desktop stayed up.
           set +e
           timeout 15s xvfb-run -a -s '-screen 0 1440x900x24' \
-            sudo -u alex -H env HOME=/home/alex USER=alex LOGNAME=alex \
-            XDG_SESSION_TYPE=x11 sh -lc \
-            'unset DBUS_SESSION_BUS_ADDRESS DBUS_SESSION_BUS_PID XDG_RUNTIME_DIR; exec dbus-launch --exit-with-session startxfce4' \
+            runuser -u alex --preserve-environment -- \
+            env HOME=/home/alex USER=alex LOGNAME=alex XDG_SESSION_TYPE=x11 \
+            dbus-launch --exit-with-session startxfce4 \
             >/tmp/xfce-smoke.log 2>&1
           XFCE_SMOKE_STATUS=$?
           set -e
