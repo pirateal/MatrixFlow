@@ -173,3 +173,9 @@ The worker readiness loop checks for Petals' block-range announcement plus an ex
 V6 [#51920606265](https://github.com/pirateal/MatrixFlow/actions/runs/51920606265) remains queued behind the v5 concurrency group as a fallback. If v5 completes successfully, retire/cancel that queued v6 run so it does not consume four more CPU workers unnecessarily. If v5 fails, inspect the exact worker/controller logs and the Git-ref status before allowing v6 to proceed.
 
 **Next decision:** wait for worker 0's strict READY ref or a recorded failure/timeout. Do not manually dispatch another worker or start a second four-worker group while this controller is live.
+
+### Worker status-publisher version note
+
+The active worker run [#51920514655](https://github.com/pirateal/MatrixFlow/actions/runs/51920514655) was dispatched at workflow revision `8fb7100f74234b51ba76d83b906aa1903af16548`. Inspection of the worker workflow at that exact SHA confirms it still creates its READY/FAILED status commit from the feature-branch checkout. It does **not** contain the later main-parent temporary-index publisher.
+
+The later worker workflow revision on `cache-aware-matrixflow-lab` and `main` creates the status commit as a child of `main` and stages only the JSON file under `.matrixflow/staged/`. This avoids carrying feature-branch workflow-file changes in a status-ref push. The active worker cannot receive that later workflow edit after checkout; its READY push must be judged from its own run logs. V6 is configured to dispatch the updated worker workflow if it is needed. Do not infer a push failure merely from the older code path; the current v5 controller lease push did succeed at the same feature-branch revision.
