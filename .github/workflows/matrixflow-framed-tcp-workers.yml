@@ -162,7 +162,12 @@ jobs:
             URL=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
               "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
               | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-framed-endpoint"),""))')
-            if [ -n "$URL" ]; then curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$URL" -o /tmp/e.zip; unzip -oq /tmp/e.zip -d /tmp/e; break; fi
+            if [ -n "$URL" ]; then
+      if curl -fsSL --retry 8 --retry-all-errors --retry-delay 2 -H "Authorization: Bearer $GH_TOKEN" "$URL" -o /tmp/e.zip; then
+        unzip -oq /tmp/e.zip -d /tmp/e
+        break
+      fi
+    fi
             sleep 2
           done
           test -f /tmp/e/endpoint.txt
