@@ -343,7 +343,8 @@ class ODCServer:
                     if not accepted:
                         raise ValueError("task result failed identity or digest verification")
                     if completed_all:
-                        self._broadcast_done()
+                        # Workers receive DONE on their next TASK_REQUEST,
+                        # after their current RESULT has been acknowledged.
                         self.done.set()
                     print("ODC_TASK_COMPLETE", task_id, "WORKER", worker_id, flush=True)
 
