@@ -31,6 +31,7 @@ from mf_tcp_protocol import (  # noqa: E402
     pack_fp4,
     recv_frame,
     send_frame,
+    send_frames,
     unpack_fp4,
 )
 
@@ -68,6 +69,7 @@ totals = {
     "tasks": 0,
     "nodes": 0,
     "heartbeats": 0,
+    "core_batches": 0,
     "peer_tasks": 0,
     "peer_nodes": 0,
     "peer_acks": 0,
@@ -526,7 +528,9 @@ def handle(conn: socket.socket) -> None:
             worker_sockets[worker_id] = conn
         log("MF_FRAMED_CONNECTED", worker_id)
 
-        # Stage 1: coordinator-to-worker FP4 tasks and verified results.
+        # Stage 1: pipeline all core tasks and responses as bounded frame batches.
+        core_tasks: dict[int, tuple[int, list[int]]] = {}
+        task_frames: list[Frame] = []
         for sequence in range(ROUNDS):
             values = [
                 (index * 7 + worker_id * 3 + sequence * 5) & 15
@@ -534,8 +538,19 @@ def handle(conn: socket.socket) -> None:
             ]
             task_id = (worker_id << 16) | sequence
             payload = struct.pack("!II", task_id, NODES) + pack_fp4(values)
-            send_to(worker_id, Frame(TASK, worker_id, sequence, payload))
+            core_tasks[sequence] = (task_id, values)
+            task_frames.append(Frame(TASK, worker_id, sequence, payload))
 
+        # Eight leases are now in flight on this worker's persistent TCP session.
+        with send_locks[worker_id]:
+            send_frames(conn, task_frames)
+        with state_lock:
+            totals["core_batches"] += 1
+        log("MF_FRAMED_CORE_BATCH_SENT", worker_id, "TASKS", len(task_frames))
+
+        ack_frames: list[Frame] = []
+        for sequence in range(ROUNDS):
+            task_id, values = core_tasks[sequence]
             heartbeat = recv_frame(conn)
             if (
                 heartbeat.frame_type != HEARTBEAT
@@ -562,12 +577,18 @@ def handle(conn: socket.socket) -> None:
                 raise ValueError("core FP4 result mismatch")
 
             digest = hashlib.sha256(packed_result).digest()
-            send_to(worker_id, Frame(ACK, worker_id, sequence, struct.pack("!I", task_id) + digest))
+            ack_frames.append(
+                Frame(ACK, worker_id, sequence, struct.pack("!I", task_id) + digest)
+            )
             with state_lock:
                 totals["tasks"] += 1
                 totals["nodes"] += count
                 totals["heartbeats"] += 1
             log("MF_FRAMED_TASK_OK", worker_id, sequence)
+
+        with send_locks[worker_id]:
+            send_frames(conn, ack_frames)
+        log("MF_FRAMED_CORE_BATCH_ACKED", worker_id, "TASKS", len(ack_frames))
 
         core_marker = recv_frame(conn)
         if (
@@ -723,6 +744,7 @@ def main() -> int:
         "TASKS", totals["tasks"],
         "NODES", totals["nodes"],
         "HEARTBEATS", totals["heartbeats"],
+        "CORE_BATCHES", totals["core_batches"],
         "PEER_TASKS", totals["peer_tasks"],
         "PEER_NODES", totals["peer_nodes"],
         "PEER_ACKS", totals["peer_acks"],
@@ -757,6 +779,7 @@ def main() -> int:
         and totals["tasks"] == WORKERS * ROUNDS
         and totals["nodes"] == WORKERS * ROUNDS * NODES
         and totals["heartbeats"] == WORKERS * ROUNDS
+        and totals["core_batches"] == WORKERS
         and totals["peer_tasks"] == expected_peer_tasks
         and totals["peer_nodes"] == expected_peer_tasks * PEER_NODES
         and totals["peer_acks"] == expected_peer_tasks
