@@ -405,6 +405,20 @@ class TestOpenDistributedComputer(unittest.TestCase):
             self.assertFalse(provider_errors, repr(provider_errors))
             self.assertEqual(provider_results[0]["calls"], 4)
 
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with server.lock:
+                    registered = 91 in server.services.get("matrixflow-object-store", {})
+                if not registered:
+                    break
+                time.sleep(0.02)
+            self.assertFalse(registered)
+            with self.assertRaises(LookupError):
+                call_service(
+                    host, port, 96, "matrixflow-object-store", "stats", {},
+                    "test-session",
+                )
+
     def test_persistent_object_store_recovers_after_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             first = PersistentContentAddressedStore(directory, capacity_bytes=32)
