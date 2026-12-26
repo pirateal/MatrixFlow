@@ -13,6 +13,9 @@ on:
       - experiments/distributed_tcp_fabric/mf_vic_fabric.py
       - experiments/distributed_tcp_fabric/test_mf_vic_fabric.py
       - experiments/distributed_tcp_fabric/mf_cuda_worker.py
+      - experiments/distributed_tcp_fabric/mf_discovery.py
+      - experiments/distributed_tcp_fabric/test_mf_discovery.py
+      - experiments/distributed_tcp_fabric/MATRIXFLOW_DISCOVERY.md
       - experiments/distributed_tcp_fabric/test_mf_cuda_worker.py
       - experiments/distributed_tcp_fabric/cuda_tile_smoke.py
       - experiments/distributed_tcp_fabric/REMOTE_CUDA_TILE.md
@@ -39,8 +42,10 @@ jobs:
       - name: Build native FP4 execution backend
         run: |
           cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
-      - name: Compile CUDA RPC worker and smoke client
+      - name: Compile CUDA RPC worker, smoke client, and discovery service
         run: |
+          python3 -m py_compile experiments/distributed_tcp_fabric/mf_discovery.py
+          python3 -m py_compile experiments/distributed_tcp_fabric/test_mf_discovery.py
           python3 -m py_compile experiments/distributed_tcp_fabric/mf_cuda_worker.py
           python3 -m py_compile experiments/distributed_tcp_fabric/cuda_tile_smoke.py
       - name: Run local circuit graph, CUDA RPC protocol, and multi-tile TCP tests
@@ -49,5 +54,6 @@ jobs:
         run: |
           python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_vic*.py' -v
           python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_cuda_worker.py' -v
+          python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_discovery.py' -v
           python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_tcp_protocol.py' -v
           python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('VIC_NATIVE_FP4_BACKEND', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
