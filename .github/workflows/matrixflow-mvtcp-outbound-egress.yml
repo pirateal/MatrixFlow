@@ -177,7 +177,7 @@ jobs:
 
   bob:
     name: Bob provides the restricted egress gateway
-    needs: [bootstrap, gateway]
+    needs: [bootstrap, unit]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -268,7 +268,7 @@ jobs:
 
   alice:
     name: Alice sends one restricted HTTPS request through Bob
-    needs: [bootstrap, bob]
+    needs: [bootstrap, unit]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
