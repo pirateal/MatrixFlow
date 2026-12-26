@@ -139,7 +139,7 @@ jobs:
           curl -ksS --connect-timeout 5 https://10.240.0.1:6443/readyz >/dev/null
           curl -fsSL https://get.k3s.io | sudo env K3S_URL=https://10.240.0.1:6443 K3S_TOKEN="$CLUSTER_TOKEN" INSTALL_K3S_VERSION="v1.31.6+k3s1" sh -s - agent --node-name bob --node-ip 10.240.0.2 --flannel-iface mvtun0
           for i in $(seq 1 150); do
-            curl -fsS "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" >/tmp/comments.json
+            gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments?per_page=100" >/tmp/comments.json
             grep -q "MFK8S_${GITHUB_RUN_ID}_DONE" /tmp/comments.json && break
             sleep 2
           done
@@ -187,19 +187,19 @@ jobs:
           CLUSTER_TOKEN="mf-k8s-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           curl -fsSL https://get.k3s.io | sudo env K3S_TOKEN="$CLUSTER_TOKEN" INSTALL_K3S_VERSION="v1.31.6+k3s1" sh -s - server --node-name alice --node-ip 10.240.0.1 --advertise-address 10.240.0.1 --tls-san 10.240.0.1 --flannel-iface mvtun0 --flannel-backend host-gw --write-kubeconfig-mode 644
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-          for i in $(seq 1 120); do sudo kubectl get nodes >/dev/null 2>&1 && break; sleep 2; done
-          sudo kubectl wait --for=condition=Ready node/alice --timeout=120s
+          for i in $(seq 1 120); do sudo env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get nodes >/dev/null 2>&1 && break; sleep 2; done
+          sudo env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl wait --for=condition=Ready node/alice --timeout=120s
           BOB=0
           for i in $(seq 1 120); do
-            sudo kubectl get node bob >/dev/null 2>&1 && BOB=1 && break
+            sudo env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get node bob >/dev/null 2>&1 && BOB=1 && break
             sleep 2
           done
           if [ "$BOB" -ne 1 ]; then sudo journalctl -u k3s --no-pager -n 120; exit 1; fi
-          sudo kubectl wait --for=condition=Ready node/bob --timeout=180s
-          sudo kubectl apply -f k8s-cube/deployment.yaml
-          sudo kubectl rollout status deployment/matrixflow-cube --timeout=180s
-          sudo kubectl get nodes -o wide
-          sudo kubectl get pods -o wide
+          sudo env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl wait --for=condition=Ready node/bob --timeout=180s
+          sudo env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl apply -f k8s-cube/deployment.yaml
+          sudo env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl rollout status deployment/matrixflow-cube --timeout=180s
+          sudo env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get nodes -o wide
+          sudo env KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get pods -o wide
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
           chmod +x /tmp/cloudflared
           /tmp/cloudflared tunnel --no-autoupdate --url http://10.240.0.2:30080 --output json >/tmp/site-tunnel.log 2>&1 &
