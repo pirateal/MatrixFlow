@@ -1,0 +1,91 @@
+# MatrixFlow GitHub CPU Worker Exploration — 2026-12-26
+
+## Purpose
+
+Explore how far MatrixFlow can use disposable GitHub-hosted Linux CPUs as a coordinated compute pool, including peer networking, Kubernetes, public web serving, and sharded model inference.
+
+## Confirmed capabilities
+
+### Cross-runner networking
+
+- Two independent GitHub-hosted Linux runners exchanged authenticated MatrixFlow UDP traffic through the MFC1 relay.
+- Separate runner TUN endpoints were verified at `10.240.0.1` and `10.240.0.2`.
+- A TCP test completed eight concurrent streams with 512 KiB in each direction and matching SHA-256 checks.
+- Eight-worker bidirectional mesh workflow passed: [run 51906592601](https://github.com/pirateal/MatrixFlow/actions/runs/51906592601).
+- TCP/TUN relay workflow passed: [run 51906592637](https://github.com/pirateal/MatrixFlow/actions/runs/51906592637).
+- NAT relay workflow passed: [run 51906592652](https://github.com/pirateal/MatrixFlow/actions/runs/51906592652).
+
+These results prove real cross-runner network communication. They do not imply that GitHub-hosted machines themselves are persistent after their jobs finish.
+
+### Two-runner Kubernetes and web workload
+
+Run [51907151957](https://github.com/pirateal/MatrixFlow/actions/runs/51907151957) passed:
+
+- Two independent GitHub Linux machines joined one K3s cluster over MatrixFlow.
+- Alice was the control-plane node; Bob was the worker.
+- The MatrixFlow cube deployment reached `1/1 Running` on Bob.
+- A temporary Cloudflare HTTPS tunnel served the page and its expected title was verified.
+
+The public Quick Tunnel URL was temporary and expired when the workflow ended. This was a successful deployment test, not permanent hosting.
+
+A later seven-minute viewing-window attempt, [run 51908044001](https://github.com/pirateal/MatrixFlow/actions/runs/51908044001), again brought both Kubernetes nodes to Ready and deployed the cube on Bob. Public verification then failed because the generated Quick Tunnel hostname did not resolve during the curl check. The rendezvous issue is [#405](https://github.com/pirateal/MatrixFlow/issues/405). No live cube URL was published by that run.
+
+## Eight-worker Hermes 3 8B experiment
+
+Run [51906554786](https://github.com/pirateal/MatrixFlow/actions/runs/51906554786) successfully completed its model/config/tokenizer/shard preflight and started several CPU block servers, but distributed inference failed its route-coverage check.
+
+Observed route snapshot:
+
+- 32 expected transformer blocks.
+- Six online worker peers.
+- Missing blocks `0–3` and `8–11`, corresponding to worker 0 and worker 2.
+- Those workers logged `MFC_IPFS_DHTNODE_SETUP_ERROR=BinaryParseError: Invalid binary MultiAddr protocol 280: Unknown Protocol`.
+
+The Python multiaddr version pinned by this Petals/Hivemind stack does not recognize newer libp2p address protocols. Protocol code 280 is WebRTC Direct; code 281 is WebRTC. The compatibility shim previously registered WebTransport (465) and certhash (466), but omitted 280/281.
+
+## Fix committed for validation
+
+Commit [14fbbd4](https://github.com/pirateal/MatrixFlow/commit/14fbbd4838fe1e0300c1fc2a8179b7d65af8521f):
+
+- Adds compatibility registry entries for WebRTC Direct (280) and WebRTC (281).
+- Retains WebTransport (465) and certhash (466).
+- Adds string and binary round-trip checks for a representative WebRTC Direct multiaddr.
+- Emits `MFC_MULTIADDR_COMPAT=PASS codes=280,281,465,466` only after those checks pass.
+
+The following workflows were queued by this commit and must complete before treating the fix as validated:
+
+- [IPFS bootstrap bridge test](https://github.com/pirateal/MatrixFlow/actions/runs/51909239635)
+- [Petals CLI smoke test](https://github.com/pirateal/MatrixFlow/actions/runs/51909239672)
+- [Hermes 3 8B eight-worker test](https://github.com/pirateal/MatrixFlow/actions/runs/51909239696)
+
+## Worker-pool architecture findings
+
+A practical GitHub-only compute pool can be continuously replenished, but it is a succession of temporary jobs, not persistent machines:
+
+1. A scheduler assigns bounded tasks to Linux runner jobs.
+2. Workers register their run ID, role, capabilities, and heartbeat with MatrixFlow.
+3. The controller assigns work with leases and timeouts.
+4. Workers checkpoint durable state and upload results/artifacts.
+5. Failed or expired leases return to the queue.
+6. Replacement jobs take over unfinished work.
+
+Keep model shards, checkpoints, task state, and artifacts outside runner-local disks. A running worker's RAM, process, and TCP connections cannot be handed directly to its replacement.
+
+For reliable always-on services, use a persistent host for the MatrixFlow controller, queue, storage, and public endpoint; use GitHub-hosted CPUs as burst workers.
+
+## Next experiments
+
+1. Validate the multiaddr compatibility patch on the two-worker bridge test.
+2. Confirm the eight-worker Hermes swarm reaches 32/32 online blocks before testing generation.
+3. If the two-worker bridge passes but individual eight-worker jobs still fail, isolate worker startup with a two-worker model shard before scaling again.
+4. Harden the Kubernetes Quick Tunnel check to retry transient DNS failures and publish a URL only after an external HTTP content check succeeds.
+5. Prototype a leased task queue with worker heartbeats, retry counts, and checkpoint/result artifacts.
+6. Benchmark 2, 4, and 8 workers separately for model fit, first-token latency, tokens/sec, CPU/RAM, and network bytes.
+
+## Acceptance rules
+
+- A worker process starting is not proof of a model shard being online.
+- DHT membership is not proof of a usable activation-data path.
+- A pod running inside Kubernetes is not proof that the public site is reachable.
+- A workflow passing preflight is not proof of generated tokens.
+- Record the exact run, worker count, block coverage, generated output, and hashes before declaring a distributed inference milestone.
