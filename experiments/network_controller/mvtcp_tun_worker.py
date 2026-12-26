@@ -216,7 +216,7 @@ def main():
                 client_code = (
                     "import socket,hashlib,threading; results=[]; errors=[]; payload=bytes(range(256))*64; "
                     "exec('def run(i):\\n try:\\n  s=socket.socket(socket.AF_INET,socket.SOCK_STREAM)\\n  s.settimeout(60)\\n  s.bind((ARGS_LOCAL,PORT_A))\\n  s.connect((ARGS_PEER,PORT_B))\\n  for j in range(0,len(payload),1024): s.sendall(payload[j:j+1024])\\n  s.shutdown(socket.SHUT_WR)\\n  parts=[]\\n  while True:\\n   d=s.recv(4096)\\n   if not d: break\\n   parts.append(d)\\n  reply=b''.join(parts)\\n  assert reply==payload,(i,len(reply),hashlib.sha256(reply).hexdigest())\\n  results.append((i,len(reply),hashlib.sha256(reply).hexdigest()))\\n  s.close()\\n except Exception as e: errors.append(str(e))'); "
-                    .replace('ARGS_LOCAL', '"' + args.local_ip + '"').replace('ARGS_PEER', '"' + args.peer_ip + '"') +
+                    .replace('ARGS_LOCAL', '"' + args.local_ip + '"').replace('ARGS_PEER', '"' + args.peer_ip + '"').replace('PORT_A', str(PORT_A)).replace('PORT_B', str(PORT_B)) +
                     "threads=[threading.Thread(target=run,args=(i,)) for i in range(4)]; "
                     "[t.start() for t in threads]; [t.join(75) for t in threads]; "
                     "assert all(not t.is_alive() for t in threads), 'TCP client thread timeout'; "
