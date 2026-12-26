@@ -1,0 +1,19 @@
+name: MatrixFlow Actions Smoke Check
+
+on:
+  push:
+    branches:
+      - matrixflow-two-runner-fabric-v2
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm hosted runner scheduling
+        run: |
+          echo "MF_ACTIONS_SMOKE_START"
+          python3 --version
+          echo "MF_ACTIONS_SMOKE_PASS"
