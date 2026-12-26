@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 
-from multiaddr import Multiaddr
+from multiaddr import Multiaddr, protocols
 from hivemind.p2p.p2p_daemon_bindings.datastructures import StreamInfo
 from hivemind.p2p.p2p_daemon_bindings.utils import write_pbmsg
 from hivemind.p2p import P2P
@@ -159,7 +159,7 @@ async def _matrixflow_trace_add_binary_stream_handler(self, name, handler, balan
         # socket boundary in the p2pd/libp2p incoming-stream path.
         async def _run_local_listener_probe():
             listen_maddr = control.listen_maddr
-            socket_path = listen_maddr.value_for_protocol(UnixProtocol.code)
+            socket_path = listen_maddr.value_for_protocol(protocols.P_UNIX)
             if not os.path.exists(socket_path):
                 raise RuntimeError(
                     f"ControlClient Unix listener socket does not exist: {socket_path}"
@@ -181,8 +181,6 @@ async def _matrixflow_trace_add_binary_stream_handler(self, name, handler, balan
             await writer.wait_closed()
             print("MFC_SERVER_LOCAL_LISTENER_SELFTEST=PASS", flush=True)
 
-        from multiaddr import protocols as _multiaddr_protocols
-        UnixProtocol = _multiaddr_protocols.P_UNIX
         await _run_local_listener_probe()
     return result
 
