@@ -228,6 +228,7 @@ jobs:
               echo "STAGE_TIMEOUT worker=$worker blocks=$block_range registered=$registered"
               exit 1
             fi
+          done
 
           echo "ALL_STAGED_WORKERS_READY=4/4"
           echo "WORKER_START_ORDER=0,1,2,3"
