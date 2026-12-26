@@ -1,0 +1,152 @@
+name: MatrixFlow 6D Lattice and Recovery Lab v1
+
+on:
+  push:
+    branches: [matrixflow-two-runner-fabric-v2]
+    paths:
+      - ".github/workflows/matrixflow-6d-recovery-lab.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate 6D FP4 lattice and XOR parity
+        run: |
+          mkdir -p bundle
+          python - <<'PY'
+          import json, hashlib
+          from pathlib import Path
+          N = 4 ** 6
+          values = [((i * 7) ^ (i >> 2) ^ (i >> 5)) & 15 for i in range(N)]
+          def pack(xs):
+              return bytes((xs[i] | (xs[i+1] << 4)) for i in range(0, len(xs), 2))
+          shards = [pack(values[i*1024:(i+1)*1024]) for i in range(4)]
+          parity = bytearray(len(shards[0]))
+          for shard in shards:
+              for j, b in enumerate(shard): parity[j] ^= b
+          out = Path("bundle")
+          for i, shard in enumerate(shards):
+              (out / f"shard-{i}.bin").write_bytes(shard)
+          (out / "parity.bin").write_bytes(parity)
+          meta = {"shape":[4,4,4,4,4,4],"nodes":N,"shard_bytes":len(shards[0]),
+                  "checksums":[hashlib.sha256(s).hexdigest() for s in shards],
+                  "parity_sha256":hashlib.sha256(parity).hexdigest()}
+          (out / "manifest.json").write_text(json.dumps(meta, indent=2))
+          print(f"6D lattice: {N} FP4 nodes; 4 data shards; {len(parity)} parity bytes")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lattice-bundle
+          path: bundle/
+
+  workers:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lattice-bundle
+          path: bundle
+      - name: Process assigned FP4 shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python - <<'PY'
+          import os, hashlib, json
+          from pathlib import Path
+          i = int(os.environ["SHARD"])
+          raw = Path(f"bundle/shard-{i}.bin").read_bytes()
+          # Independent per-shard FP4 nonlinear map: x -> (x*x + 3*x + i) mod 16.
+          vals = []
+          for b in raw:
+              for x in (b & 15, b >> 4):
+                  vals.append((x*x + 3*x + i) & 15)
+          packed = bytes(vals[j] | (vals[j+1] << 4) for j in range(0, len(vals), 2))
+          Path(f"result-{i}.bin").write_bytes(packed)
+          Path(f"result-{i}.sha256").write_text(hashlib.sha256(packed).hexdigest())
+          print(f"worker {i}: processed {len(vals)} FP4 nodes; output sha256={hashlib.sha256(packed).hexdigest()}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: worker-result-${{ matrix.shard }}
+          path: |
+            result-${{ matrix.shard }}.bin
+            result-${{ matrix.shard }}.sha256
+
+  verify-and-recover:
+    needs: [prepare, workers]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lattice-bundle
+          path: bundle
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: worker-result-*
+          path: results
+          merge-multiple: true
+      - name: Verify 6D bijection, all worker results, and recover a missing shard
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          meta = json.loads(Path("bundle/manifest.json").read_text())
+          dims = meta["shape"]
+          # Exhaustively prove flatten/unflatten are inverses for all 4^6 coordinates.
+          def flatten(c):
+              n = 0
+              for x, d in zip(c, dims): n = n*d + x
+              return n
+          def unflatten(n):
+              c = [0]*len(dims)
+              for k in range(len(dims)-1, -1, -1):
+                  c[k] = n % dims[k]; n //= dims[k]
+              return tuple(c)
+          seen = set()
+          for n in range(meta["nodes"]):
+              c = unflatten(n)
+              assert flatten(c) == n
+              seen.add(c)
+          assert len(seen) == meta["nodes"]
+          print(f"PASS: 6D flatten/unflatten bijection across {len(seen)} coordinates")
+          # Verify each worker output against independent recomputation from its input shard.
+          outputs = []
+          for i in range(4):
+              source = (Path("bundle") / f"shard-{i}.bin").read_bytes()
+              actual = (Path("results") / f"result-{i}.bin").read_bytes()
+              expected_values = []
+              for b in source:
+                  for x in (b & 15, b >> 4):
+                      expected_values.append((x*x + 3*x + i) & 15)
+              expected = bytes(expected_values[j] | (expected_values[j+1] << 4)
+                               for j in range(0, len(expected_values), 2))
+              assert actual == expected, f"worker {i} mismatch"
+              digest = hashlib.sha256(actual).hexdigest()
+              recorded = (Path("results") / f"result-{i}.sha256").read_text().strip()
+              assert digest == recorded
+              outputs.append(actual)
+          print("PASS: all four independent worker transforms and checksums")
+          # Simulate loss of shard 2 and reconstruct it from XOR parity + other shards.
+          parity = (Path("bundle") / "parity.bin").read_bytes()
+          missing = 2
+          recovered = bytearray(parity)
+          for i in range(4):
+              if i == missing: continue
+              shard = (Path("bundle") / f"shard-{i}.bin").read_bytes()
+              for j, b in enumerate(shard): recovered[j] ^= b
+          original = (Path("bundle") / f"shard-{missing}.bin").read_bytes()
+          assert bytes(recovered) == original
+          assert hashlib.sha256(recovered).hexdigest() == meta["checksums"][missing]
+          print("PASS: simulated missing FP4 shard 2 reconstructed byte-for-byte using XOR parity")
+          print("ALL CHECKS PASSED")
+          PY
