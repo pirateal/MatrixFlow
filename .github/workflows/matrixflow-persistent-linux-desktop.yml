@@ -25,7 +25,6 @@ jobs:
             bash -n "$script"
           done
           python3 -m py_compile experiments/single-linux-desktop/matrixflow_tapedrive.py
-          # Exercise the new single-file tape format against a synthetic root.
           TEST_ROOT="$(mktemp -d)"
           TEST_RESTORE="$(mktemp -d)"
           mkdir -p "$TEST_ROOT/etc/matrixflow" "$TEST_ROOT/home/alex/Desktop"
@@ -43,9 +42,6 @@ jobs:
           set -euo pipefail
           if ! id alex >/dev/null 2>&1; then sudo useradd --create-home --shell /bin/bash alex; fi
           sudo usermod -aG sudo alex
-          # This runner is disposable. Give alex explicit passwordless sudo so
-          # package installs and admin tasks work without embedding a password
-          # in the repository, workflow, terminal history or backup tape.
           echo 'alex ALL=(ALL:ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/90-matrixflow-alex >/dev/null
           sudo chmod 0440 /etc/sudoers.d/90-matrixflow-alex
           sudo visudo -cf /etc/sudoers.d/90-matrixflow-alex
@@ -77,9 +73,6 @@ jobs:
       - name: Start virtual display and XFCE
         run: |
           set -euo pipefail
-          set -euo pipefail
-          # Keep the graphical session under the dedicated alex account. Tape
-          # restore can change runner-home ownership; alex has a clean, owned HOME.
           sudo install -d -o alex -g alex -m 0700 /home/alex/.cache /home/alex/.config /home/alex/.dbus
           sudo install -d -o alex -g alex -m 0700 /tmp/matrixflow-runtime
           sudo -u alex touch /home/alex/.ICEauthority
@@ -191,24 +184,59 @@ jobs:
           GITHUB_RUN_ID: ${{ github.run_id }}
           RUNNER_NAME: ${{ runner.name }}
         run: sudo --preserve-env=GITHUB_WORKSPACE,GITHUB_REPOSITORY,GITHUB_RUN_ID,RUNNER_NAME bash experiments/single-linux-desktop/tape-save.sh
-      - name: Create and verify full Linux system tape
+      - name: Create and verify MatrixFlow system-state tape
         if: always() && steps.tunnel_ready.outcome == 'success'
         run: |
           set -euo pipefail
-          mkdir -p tape-output
-          # Capture the runner's full root filesystem. Exclude hosted build caches
-          # and the checked-out repository workspace; these are reproducible.
-          sudo python3 experiments/single-linux-desktop/matrixflow_tapedrive.py backup \
-            --root / \
-            --output "$GITHUB_WORKSPACE/tape-output/matrixflow-linux-system.mftape" \
-            --exclude home/runner/work \
-            --exclude opt/hostedtoolcache \
-            --exclude usr/share/dotnet \
-            --exclude usr/local/share/powershell
-          sudo python3 experiments/single-linux-desktop/matrixflow_tapedrive.py verify \
-            "$GITHUB_WORKSPACE/tape-output/matrixflow-linux-system.mftape"
-          sha256sum tape-output/matrixflow-linux-system.mftape > tape-output/matrixflow-linux-system.mftape.sha256
-          ls -lh tape-output/
+          STAGE="$RUNNER_TEMP/matrixflow-system-state"
+          OUT="$GITHUB_WORKSPACE/tape-output"
+          mkdir -p "$STAGE" "$OUT"
+          # Preserve user data and mutable system state, not the disposable
+          # GitHub-hosted Ubuntu image or its preinstalled tool caches.
+          for path in etc home/alex root usr/local opt var/lib var/log; do
+            if [ -e "/$path" ]; then
+              sudo mkdir -p "$STAGE/$path"
+              sudo rsync -aH --numeric-ids "/$path/" "$STAGE/$path/"
+            fi
+          done
+          # Drop transient, regenerable state and bulky package/container caches.
+          sudo rm -rf "$STAGE/var/lib/apt/lists" "$STAGE/var/lib/apt/periodic" "$STAGE/var/lib/docker" "$STAGE/var/lib/containerd" "$STAGE/var/lib/snapd/cache" "$STAGE/var/log/journal"
+          sudo find "$STAGE/home/alex" -type d \( -name .cache -o -name cache -o -name Cache -o -name node_modules -o -name .npm -o -name .cargo/registry -o -name .rustup \) -prune -exec rm -rf {} +
+          sudo mkdir -p "$STAGE/var/lib/matrixflow-tapedrive"
+          {
+            echo "MatrixFlow system-state inventory"
+            echo "Captured UTC: $(date -u +%FT%TZ)"
+            echo
+            echo "## OS"
+            cat /etc/os-release
+            echo
+            echo "## Kernel"
+            uname -a
+            echo
+            echo "## Installed Debian packages"
+            dpkg-query -W -f='${binary:Package}\t${Version}\n' | sort
+            echo
+            echo "## Manually installed packages"
+            apt-mark showmanual | sort
+            echo
+            echo "## Enabled services"
+            systemctl list-unit-files --state=enabled --no-pager || true
+            echo
+            echo "## Python"
+            python3 --version
+            python3 -m pip list --format=freeze 2>/dev/null || true
+            echo
+            echo "## Disk"
+            df -h
+          } | sudo tee "$STAGE/var/lib/matrixflow-tapedrive/system-inventory.txt" >/dev/null
+          sudo chown -R root:root "$STAGE"
+          echo "Staged system-state size:"
+          sudo du -sh "$STAGE"
+          sudo python3 experiments/single-linux-desktop/matrixflow_tapedrive.py backup --root "$STAGE" --output "$OUT/matrixflow-system-state.mftape"
+          sudo python3 experiments/single-linux-desktop/matrixflow_tapedrive.py verify "$OUT/matrixflow-system-state.mftape"
+          sudo sha256sum "$OUT/matrixflow-system-state.mftape" > "$OUT/matrixflow-system-state.mftape.sha256"
+          sudo chown -R runner:runner "$OUT"
+          ls -lh "$OUT/"
       - name: Upload MatrixFlow TapeDrive
         if: always() && steps.tunnel_ready.outcome == 'success'
         uses: actions/upload-artifact@v4
