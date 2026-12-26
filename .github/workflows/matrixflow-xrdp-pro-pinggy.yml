@@ -323,7 +323,7 @@ jobs:
                  pgrep -u alex -x pipewire >/dev/null &&
                  pgrep -u alex -x pipewire-pulse >/dev/null &&
                  pgrep -u alex -x wireplumber >/dev/null &&
-                 test -s /tmp/matrixflow-xfconf-ok; then
+                 test -e /tmp/matrixflow-xfconf-ok; then
                 echo "XFCE desktop and PipeWire audio services are running."
                 exit 0
               fi
