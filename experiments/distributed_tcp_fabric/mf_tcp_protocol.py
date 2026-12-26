@@ -1,14 +1,18 @@
 """MatrixFlow experimental TCP framing and FP4 packing helpers.
 
-This is a standalone experiment module, not a package dependency.
-The transport is stream-safe: frames are length-prefixed and SHA-256 checked.\nThe persistent worker integration workflow exercises this module across runners.
+The wire format remains compatible with the original Python implementation.
+When libmf_tcp_native.so is present, socket framing and nibble packing use
+the native C fast path; otherwise the portable Python implementation is used.
 """
 from __future__ import annotations
 
+import ctypes
 import hashlib
+import os
 import socket
 import struct
 from dataclasses import dataclass
+from pathlib import Path
 
 MAGIC = b"MF4!"
 VERSION = 1
@@ -38,6 +42,55 @@ class Frame:
     sequence: int
     payload: bytes
     flags: int = 0
+
+
+def _load_native():
+    library_path = Path(__file__).with_name("libmf_tcp_native.so")
+    if not library_path.is_file():
+        return None
+    try:
+        library = ctypes.CDLL(str(library_path), use_errno=True)
+        library.mf_send_frame.argtypes = [
+            ctypes.c_int, ctypes.c_uint8, ctypes.c_uint16, ctypes.c_uint16,
+            ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
+        ]
+        library.mf_send_frame.restype = ctypes.c_int
+        library.mf_recv_frame.argtypes = [
+            ctypes.c_int, ctypes.POINTER(ctypes.c_uint8),
+            ctypes.POINTER(ctypes.c_uint16), ctypes.POINTER(ctypes.c_uint16),
+            ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_uint32), ctypes.c_int,
+        ]
+        library.mf_recv_frame.restype = ctypes.c_int
+        library.mf_free.argtypes = [ctypes.c_void_p]
+        library.mf_free.restype = None
+        library.mf_pack_fp4.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
+        ]
+        library.mf_pack_fp4.restype = ctypes.c_int
+        library.mf_unpack_fp4.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+            ctypes.c_void_p, ctypes.c_uint32,
+        ]
+        library.mf_unpack_fp4.restype = ctypes.c_int
+        return library
+    except (OSError, AttributeError):
+        return None
+
+
+_NATIVE = _load_native()
+NATIVE_ENABLED = _NATIVE is not None
+
+
+def native_transport_info() -> str:
+    return "native-c" if NATIVE_ENABLED else "python-fallback"
+
+
+def _timeout_ms(sock: socket.socket) -> int:
+    timeout = sock.gettimeout()
+    if timeout is None:
+        return -1
+    return max(0, int(timeout * 1000))
 
 
 def recv_exact(sock: socket.socket, size: int) -> bytes:
@@ -73,13 +126,13 @@ def encode_frame(frame: Frame) -> bytes:
     return header + payload
 
 
-def send_frame(sock: socket.socket, frame: Frame) -> None:
-    """Send one complete frame; sendall handles partial TCP writes."""
+def send_frame_python(sock: socket.socket, frame: Frame) -> None:
+    """Reference Python implementation used by fallback and benchmarks."""
     sock.sendall(encode_frame(frame))
 
 
-def recv_frame(sock: socket.socket) -> Frame:
-    """Receive one complete frame and validate its payload checksum."""
+def recv_frame_python(sock: socket.socket) -> Frame:
+    """Reference Python implementation used by fallback and benchmarks."""
     header = recv_exact(sock, _HEADER.size)
     magic, version, frame_type, flags, peer_id, sequence, length, digest = _HEADER.unpack(header)
     if magic != MAGIC:
@@ -94,30 +147,119 @@ def recv_frame(sock: socket.socket) -> Frame:
     return Frame(frame_type, peer_id, sequence, payload, flags)
 
 
+def send_frame(sock: socket.socket, frame: Frame) -> None:
+    """Send one complete frame using native C when available."""
+    if _NATIVE is None:
+        send_frame_python(sock, frame)
+        return
+
+    payload = bytes(frame.payload)
+    if not 0 <= frame.frame_type <= 255 or not 0 <= frame.peer_id <= 65535:
+        raise ValueError("frame type or peer ID is outside protocol bounds")
+    if not 0 <= frame.sequence <= 0xFFFFFFFF or not 0 <= frame.flags <= 65535:
+        raise ValueError("sequence or flags are outside protocol bounds")
+    if len(payload) > MAX_PAYLOAD:
+        raise ValueError("payload exceeds MAX_PAYLOAD")
+    payload_pointer = ctypes.c_char_p(payload) if payload else None
+    rc = _NATIVE.mf_send_frame(
+        sock.fileno(), frame.frame_type, frame.flags, frame.peer_id,
+        frame.sequence, payload_pointer, len(payload), _timeout_ms(sock),
+    )
+    if rc != 0:
+        error_number = ctypes.get_errno() or 5
+        raise OSError(error_number, os.strerror(error_number))
+
+
+def recv_frame(sock: socket.socket) -> Frame:
+    """Receive and integrity-check one frame using native C when available."""
+    if _NATIVE is None:
+        return recv_frame_python(sock)
+
+    frame_type = ctypes.c_uint8()
+    flags = ctypes.c_uint16()
+    peer_id = ctypes.c_uint16()
+    sequence = ctypes.c_uint32()
+    payload_pointer = ctypes.c_void_p()
+    payload_length = ctypes.c_uint32()
+    rc = _NATIVE.mf_recv_frame(
+        sock.fileno(), ctypes.byref(frame_type), ctypes.byref(flags),
+        ctypes.byref(peer_id), ctypes.byref(sequence),
+        ctypes.byref(payload_pointer), ctypes.byref(payload_length), _timeout_ms(sock),
+    )
+
+    if rc == -2:
+        raise EOFError("TCP peer closed the connection")
+    if rc == -3:
+        raise EOFError("TCP stream ended in the middle of a frame")
+    if rc == -4:
+        raise ProtocolError("invalid MatrixFlow frame magic or version")
+    if rc == -5:
+        raise ProtocolError("frame payload exceeds MAX_PAYLOAD")
+    if rc == -6:
+        raise ProtocolError("payload SHA-256 mismatch")
+    if rc != 0:
+        error_number = ctypes.get_errno() or 5
+        raise OSError(error_number, os.strerror(error_number))
+
+    try:
+        payload = ctypes.string_at(payload_pointer, payload_length.value) if payload_length.value else b""
+    finally:
+        if payload_pointer.value:
+            _NATIVE.mf_free(payload_pointer)
+
+    return Frame(
+        frame_type.value, peer_id.value, sequence.value, payload, flags.value
+    )
+
+
 def pack_fp4(values) -> bytes:
     """Pack 4-bit values, high nibble first; odd final low nibble is zero."""
     values = list(values)
-    packed = bytearray()
-    for i in range(0, len(values), 2):
-        high = values[i]
-        low = values[i + 1] if i + 1 < len(values) else 0
-        if not 0 <= high <= 15 or not 0 <= low <= 15:
-            raise ValueError("FP4 values must be in range 0..15")
-        packed.append((high << 4) | low)
-    return bytes(packed)
+    if _NATIVE is None:
+        packed = bytearray()
+        for i in range(0, len(values), 2):
+            high = values[i]
+            low = values[i + 1] if i + 1 < len(values) else 0
+            if not 0 <= high <= 15 or not 0 <= low <= 15:
+                raise ValueError("FP4 values must be in range 0..15")
+            packed.append((high << 4) | low)
+        return bytes(packed)
+
+    raw = bytes(values)
+    output_length = (len(values) + 1) // 2
+    output = ctypes.create_string_buffer(output_length)
+    rc = _NATIVE.mf_pack_fp4(
+        ctypes.c_char_p(raw), len(values), output, output_length,
+    )
+    if rc != 0:
+        raise ValueError("FP4 values must be in range 0..15")
+    return output.raw[:output_length]
 
 
 def unpack_fp4(data: bytes, node_count: int) -> list[int]:
     """Unpack exactly node_count FP4 values from a packed byte stream."""
     if node_count < 0:
         raise ValueError("node_count must be non-negative")
+    packed = bytes(data)
     expected_bytes = (node_count + 1) // 2
-    if len(data) != expected_bytes:
-        raise ProtocolError(f"expected {expected_bytes} packed bytes, got {len(data)}")
-    values = []
-    for byte in data:
-        values.extend((byte >> 4, byte & 15))
-    if node_count & 1:
-        if values[-1] != 0:
-            raise ProtocolError("non-zero padding nibble in odd-length FP4 payload")
-    return values[:node_count]
+    if len(packed) != expected_bytes:
+        raise ProtocolError(f"expected {expected_bytes} packed bytes, got {len(packed)}")
+
+    if _NATIVE is None:
+        values = []
+        for byte in packed:
+            values.extend((byte >> 4, byte & 15))
+        if node_count & 1:
+            if values[-1] != 0:
+                raise ProtocolError("non-zero padding nibble in odd-length FP4 payload")
+        return values[:node_count]
+
+    output = (ctypes.c_uint8 * node_count)()
+    rc = _NATIVE.mf_unpack_fp4(
+        ctypes.c_char_p(packed), len(packed), node_count, output, node_count,
+    )
+    if rc == -1:
+        raise ProtocolError("non-zero padding nibble in odd-length FP4 payload")
+    if rc != 0:
+        raise ProtocolError("invalid FP4 packed buffer")
+    return list(output)
