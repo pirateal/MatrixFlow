@@ -86,6 +86,8 @@ def main() -> None:
                 while True:
                     item = results.get()
                     if item is None:
+                        if failures:
+                            return
                         send_frame(sock, Frame(DONE, WORKER_ID, TASK_COUNT, b"MF_WORKER_DONE"))
                         return
                     slot, sequence, payload_length = item
@@ -177,6 +179,10 @@ def main() -> None:
                         results.put((owned_slot, sequence, length))
                     except BaseException as exc:
                         failures.append(exc)
+                        try:
+                            sock.shutdown(socket.SHUT_RDWR)
+                        except OSError:
+                            pass
                         results.put(None)
 
                 future.add_done_callback(completed)
