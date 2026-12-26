@@ -350,3 +350,19 @@ The corrected integration run [#51902865751](https://github.com/pirateal/MatrixF
 - Bob logged `MVTCP_EGRESS_GATEWAY_PASS` and `MVTCP_EGRESS_GATEWAY_CLEANUP=PASS`. The relay, Bob, Alice, and cleanup jobs all completed successfully.
 
 This validates one allowlisted HTTPS destination/port through the restricted test gateway on separate GitHub-hosted runners. It does not imply unrestricted Internet egress, arbitrary destinations, production VPN behavior, or a durable gateway service. Keep the default-deny policy and target allowlist as the active design.
+
+## 20. Cloudflare Quick Tunnel 530 recovery and agent diagnostics — fix committed, CI pending
+
+Run [#51903616700](https://github.com/pirateal/MatrixFlow/actions/runs/51903616700) had a transient bootstrap failure on Bob's second HTTPS agent connection. The first `/v1/connect` passed, while the second received HTTP 530 from the temporary `trycloudflare.com` endpoint. Bob exited before creating its TUN endpoint; Alice and the gateway then failed while waiting for Bob. This is not evidence of a TUN packet-forwarding defect.
+
+The same two-agent connection path passed on the earlier run [#51902865834](https://github.com/pirateal/MatrixFlow/actions/runs/51902865834): both Bob's sender/receiver connections and Alice's sender/receiver connections logged `MVTCP_AGENT_CONNECT_PASS`, and both endpoints completed the cross-runner TUN/UDP exchange.
+
+The old `NetworkAgent.request()` made four attempts with only 0.25s, 0.5s and 1.0s backoff (about 1.75s of retry delay). Commit [1b631a2](https://github.com/pirateal/MatrixFlow/commit/1b631a22aa1ade2920f1eb657a5ff3c74a64476d) now:
+- retries transient Cloudflare/HTTP 5xx statuses including 530 and transport errors for up to eight attempts, with capped exponential backoff (about 19.5s total delay);
+- emits `MFC_HTTP_RETRY` markers showing status/error, endpoint path, attempt and delay;
+- includes a bounded response-body preview when an edge response is not JSON; and
+- adds regression tests for recovery from 530 then 503 and for non-JSON error diagnostics.
+
+The protocol test run [#51904286394](https://github.com/pirateal/MatrixFlow/actions/runs/51904286394) and the cross-runner TUN retest [#51904286421](https://github.com/pirateal/MatrixFlow/actions/runs/51904286421) were queued after this commit. Treat the retry change as implemented but not yet CI-verified until those runs complete.
+
+Separate observation: the concurrent two-user relay run [#51903616787](https://github.com/pirateal/MatrixFlow/actions/runs/51903616787) showed Alice's binary send passed while Bob timed out waiting to receive it. That is a distinct mailbox/polling symptom; this log does not attribute it to HTTP 530 without evidence. The prior successful two-user/16KiB NAT exchange and MVTCP TCP tests remain valid.
