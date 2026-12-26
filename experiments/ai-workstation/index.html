@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MatrixFlow AI Workstation</title>
+<style>
+:root{color-scheme:dark;--bg:#080c14;--panel:#101827;--panel2:#0c1421;--line:#233248;--text:#e8f0fb;--muted:#91a3b9;--cyan:#63d6e8;--green:#78e0b2;--amber:#f2c879;--red:#ff8b8b}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 70% -10%,#142c42 0,transparent 40%),var(--bg);color:var(--text);font:14px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}
+button,input,textarea{font:inherit}button{cursor:pointer;color:inherit}
+.shell{max-width:1500px;margin:auto;padding:22px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:20px}
+.brand{display:flex;align-items:center;gap:13px}.mark{width:42px;height:42px;border:1px solid #3f7182;border-radius:13px;display:grid;place-items:center;color:var(--cyan);font-weight:900;font-size:17px;background:linear-gradient(145deg,#132e40,#0b1622);box-shadow:0 0 28px #45bfd31a}
+h1{font-size:21px;line-height:1.2;margin:0;letter-spacing:.2px}.sub{color:var(--muted);font-size:12px;margin-top:3px}
+.statuspill{border:1px solid #315c51;background:#10251f;color:var(--green);padding:7px 11px;border-radius:999px;font-size:12px;white-space:nowrap}
+.layout{display:grid;grid-template-columns:218px minmax(0,1fr);gap:18px}
+.sidebar,.panel,.metric{background:linear-gradient(160deg,#111d2d,#0d1522);border:1px solid var(--line);border-radius:15px}
+.sidebar{padding:12px;height:fit-content;position:sticky;top:16px}.side-label{font-size:10px;color:#60748e;letter-spacing:1.5px;text-transform:uppercase;padding:10px 10px 6px}
+.nav{width:100%;text-align:left;padding:10px 11px;border:1px solid transparent;border-radius:9px;background:transparent;color:#9eb0c5;margin:2px 0}
+.nav:hover,.nav.active{background:#18283a;border-color:#284357;color:#e8f6ff}.nav .ico{display:inline-block;width:24px;color:var(--cyan)}
+.side-note{border-top:1px solid var(--line);margin-top:15px;padding:13px 9px 6px;color:#70859c;font-size:11px}
+main{min-width:0}.view{display:none}.view.active{display:block}
+.hero{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:21px 23px;margin-bottom:16px;overflow:hidden;position:relative}
+.hero h2{font-size:23px;margin:0 0 5px}.hero p{color:var(--muted);margin:0;max-width:650px}
+.cube-wrap{width:110px;height:90px;display:grid;place-items:center;perspective:450px;flex:none}
+.cube{width:54px;height:54px;position:relative;transform-style:preserve-3d;animation:spin 12s linear infinite}
+.face{position:absolute;width:54px;height:54px;border:1px solid #7be0edb5;background:#39bfd31c;box-shadow:inset 0 0 18px #39bfd326}
+.front{transform:translateZ(27px)}.back{transform:rotateY(180deg) translateZ(27px)}.right{transform:rotateY(90deg) translateZ(27px)}.left{transform:rotateY(-90deg) translateZ(27px)}.topf{transform:rotateX(90deg) translateZ(27px)}.bottom{transform:rotateX(-90deg) translateZ(27px)}
+@keyframes spin{to{transform:rotateX(360deg) rotateY(720deg) rotateZ(360deg)}}
+.grid{display:grid;gap:13px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:13px}
+.metric{padding:15px 16px;min-width:0}.metric-head{display:flex;justify-content:space-between;color:var(--muted);font-size:12px}.metric-value{font-size:22px;font-weight:700;margin:7px 0 3px;letter-spacing:-.4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.metric-sub{font-size:11px;color:#71859d}.bar{height:6px;border-radius:10px;background:#1b2a3d;overflow:hidden;margin-top:11px}.bar span{display:block;height:100%;width:0;background:linear-gradient(90deg,#37a9c7,#7ee5c4);border-radius:10px;transition:width .4s}
+.two{grid-template-columns:1.3fr 1fr}.panel{padding:17px;margin-bottom:13px;min-width:0}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:13px}.panel h3{font-size:14px;margin:0}.muted{color:var(--muted)}.tiny{font-size:11px;color:var(--muted)}
+.kv{display:grid;grid-template-columns:130px minmax(0,1fr);gap:7px 12px;font-size:12px}.kv span:nth-child(odd){color:#7e92aa}.kv span:nth-child(even){overflow-wrap:anywhere;color:#d7e4f3}
+.actions{display:flex;flex-wrap:wrap;gap:8px}.btn{background:#1a2d40;border:1px solid #31506a;padding:8px 12px;border-radius:9px;color:#dff7ff;font-size:12px}.btn:hover{background:#234158;border-color:#4b91a3}.btn.primary{background:#123d49;border-color:#28798a;color:#bdf5fb}.btn.warn{border-color:#65502a;color:#f7d99e;background:#2b2519}
+.output{background:#080e17;border:1px solid #1e3145;border-radius:10px;padding:12px;color:#b9d8e8;font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow:auto;max-height:330px;min-height:64px}
+.terminal{background:#050a10;border:1px solid #1d344a;border-radius:12px;overflow:hidden}.termbar{padding:9px 12px;background:#101b2a;border-bottom:1px solid #1d344a;display:flex;align-items:center;gap:7px;color:#92a9bf;font-size:11px}.dot{width:8px;height:8px;border-radius:50%;background:#496174}.termout{height:365px;overflow:auto;padding:14px;font:12px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9d8e8;white-space:pre-wrap}.term-line{margin:0 0 8px}.prompt{color:var(--green)}.term-error{color:var(--red)}.termform{display:flex;gap:8px;padding:10px 12px;border-top:1px solid #1d344a}.termform input{flex:1;min-width:0;background:transparent;border:0;outline:0;color:#e5f6ff;font:12px ui-monospace,monospace}
+.chips{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0 13px}.chip{border:1px solid #294057;background:#121f2d;color:#9eb5ca;border-radius:999px;padding:5px 9px;font:11px ui-monospace,monospace}
+textarea,.calcinput{width:100%;background:#080e17;border:1px solid #294057;color:#d8e9f7;border-radius:9px;padding:11px;outline:0;font:12px/1.6 ui-monospace,monospace}
+textarea{min-height:230px;resize:vertical}.filelist{display:grid;gap:7px}.fileitem{width:100%;display:flex;justify-content:space-between;gap:10px;text-align:left;background:#0d1826;border:1px solid #26394f;padding:10px;border-radius:9px;color:#d9e8f6}.fileitem:hover{border-color:#4b8c9e}.fileitem small{color:#7d93aa}
+.notice{padding:10px 12px;background:#182131;border:1px solid #34465a;border-radius:9px;color:#9fb3c8;font-size:11px;margin-top:10px}
+.footer{display:flex;justify-content:space-between;gap:10px;color:#61758c;font-size:10px;padding:10px 3px}
+.section-title{font-size:18px;margin:2px 0 5px}.section-sub{color:var(--muted);margin:0 0 16px;font-size:12px}
+@media(max-width:1050px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:1fr}}
+@media(max-width:700px){.shell{padding:12px}.layout{grid-template-columns:1fr}.sidebar{position:static;display:flex;overflow:auto;gap:4px;padding:7px}.side-label,.side-note{display:none}.nav{white-space:nowrap;width:auto;flex:none}.nav .ico{width:auto;margin-right:5px}.top{align-items:flex-start}.statuspill{font-size:10px}.hero{padding:16px}.hero h2{font-size:19px}.cube-wrap{width:65px}.kv{grid-template-columns:105px minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div class="shell">
+<header class="top">
+  <div class="brand"><div class="mark">MF</div><div><h1>MatrixFlow AI Workstation</h1><div class="sub">REMOTE CPU LAB · GITHUB-HOSTED LINUX RUNNER</div></div></div>
+  <div class="statuspill" id="connection"><span id="connDot">●</span> CONNECTING TO RUNNER</div>
+</header>
+<div class="layout">
+<aside class="sidebar">
+  <div class="side-label">Workstation</div>
+  <button class="nav active" data-view="overview"><span class="ico">◈</span>Overview</button>
+  <button class="nav" data-view="terminal"><span class="ico">›_</span>Terminal</button>
+  <button class="nav" data-view="compute"><span class="ico">▦</span>Compute lab</button>
+  <button class="nav" data-view="workspace"><span class="ico">▤</span>Workspace</button>
+  <div class="side-note">Session is temporary. Runner metrics are live; browser tools are intentionally restricted.</div>
+</aside>
+<main>
+<section class="view active" id="overview">
+  <div class="panel hero">
+    <div><div class="tiny" style="color:var(--cyan);letter-spacing:1.5px">MATRIXFLOW / REMOTE ENVIRONMENT</div><h2>One runner. A live workstation.</h2><p>Inspect the hosted Linux machine, run bounded diagnostics, test a small INT4-range matrix workload, and browse selected project files from this page.</p></div>
+    <div class="cube-wrap"><div class="cube"><i class="face front"></i><i class="face back"></i><i class="face right"></i><i class="face left"></i><i class="face topf"></i><i class="face bottom"></i></div></div>
+  </div>
+  <div class="grid metrics">
+    <div class="metric"><div class="metric-head"><span>CPU</span><span>LIVE</span></div><div class="metric-value" id="cpuCount">—</div><div class="metric-sub" id="cpuModel">Detecting processor…</div><div class="bar"><span id="cpuBar"></span></div></div>
+    <div class="metric"><div class="metric-head"><span>MEMORY</span><span id="ramPct">—</span></div><div class="metric-value" id="ramValue">—</div><div class="metric-sub" id="ramSub">Available memory</div><div class="bar"><span id="ramBar"></span></div></div>
+    <div class="metric"><div class="metric-head"><span>DISK</span><span id="diskPct">—</span></div><div class="metric-value" id="diskValue">—</div><div class="metric-sub" id="diskSub">Workspace filesystem</div><div class="bar"><span id="diskBar"></span></div></div>
+    <div class="metric"><div class="metric-head"><span>SESSION UPTIME</span><span>RUNNER</span></div><div class="metric-value" id="uptime">—</div><div class="metric-sub" id="processes">Process count —</div><div class="bar"><span id="uptimeBar"></span></div></div>
+  </div>
+  <div class="grid two">
+    <div class="panel"><div class="panel-head"><h3>Machine identity</h3><span class="tiny" id="lastUpdate">Waiting for telemetry</span></div><div class="kv">
+      <span>CPU model</span><span id="idCpu">—</span><span>Hostname</span><span id="hostname">—</span><span>Architecture</span><span id="arch">—</span><span>Operating system</span><span id="os">—</span><span>Kernel</span><span id="kernel">—</span><span>Python</span><span id="python">—</span>
+    </div></div>
+    <div class="panel"><div class="panel-head"><h3>Network interfaces</h3><span class="tiny">OUTBOUND</span></div><div class="kv">
+      <span>Public egress IP</span><span id="publicIp">—</span><span>RX traffic</span><span id="rx">—</span><span>TX traffic</span><span id="tx">—</span><span>Process count</span><span id="proc">—</span><span>Runner state</span><span style="color:var(--green)">API responding</span>
+    </div><div class="notice">The egress IP is the runner's outbound NAT address, not a guaranteed fixed public address. The Cloudflare tunnel URL is temporary.</div></div>
+  </div>
+  <div class="panel"><div class="panel-head"><h3>Quick actions</h3><span class="tiny">RUNS ON THE HOSTED CPU</span></div><div class="actions">
+    <button class="btn primary" data-task="matrix">Run matrix probe</button><button class="btn" data-task="cpu">CPU arithmetic</button><button class="btn" data-task="disk">Disk write test</button><button class="btn" data-task="network">Network test</button>
+  </div><pre class="output" id="quickOutput" style="margin-top:12px">Ready. Choose a diagnostic to run on the GitHub runner.</pre></div>
+</section>
+<section class="view" id="terminal">
+  <h2 class="section-title">Remote terminal</h2><p class="section-sub">A command-style interface to the runner. Supported commands are explicitly allowlisted; unknown commands are rejected.</p>
+  <div class="chips">
+    <button class="chip" data-command="help">help</button><button class="chip" data-command="status">status</button><button class="chip" data-command="lscpu">lscpu</button><button class="chip" data-command="free -h">free -h</button><button class="chip" data-command="df -h">df -h</button><button class="chip" data-command="uname -a">uname -a</button><button class="chip" data-command="nproc">nproc</button><button class="chip" data-command="matrixflow matrix">matrixflow matrix</button>
+  </div>
+  <div class="terminal"><div class="termbar"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span style="margin-left:6px">mf@github-runner: ~</span><span style="margin-left:auto">SAFE COMMAND MODE</span></div><div class="termout" id="termout" aria-live="polite"><div class="term-line"><span class="prompt">MatrixFlow console connected.</span><br>Type <b>help</b> to list supported commands. This is a restricted diagnostic console, not a general shell.</div></div><form class="termform" id="termform"><span class="prompt">mf@runner:~$</span><input id="termInput" autocomplete="off" spellcheck="false" placeholder="type help and press Enter"><button class="btn primary" type="submit">Run</button></form></div>
+  <div class="notice">This public demo does not execute arbitrary shell commands, accept uploads, or expose environment variables or credentials.</div>
+</section>
+<section class="view" id="compute">
+  <h2 class="section-title">Compute lab</h2><p class="section-sub">Small repeatable experiments to inspect CPU-side capability before attempting MatrixFlow kernel work.</p>
+  <div class="grid two">
+    <div class="panel"><div class="panel-head"><h3>MatrixFlow reference tile</h3><span class="tiny">INT4 RANGE · 32³ MAC</span></div><p class="tiny">Runs a deterministic 32 × 32 × 32 matrix multiply using integer values from −8 to +7 on the hosted CPU. This is a Python reference path, not a hardware accelerator kernel.</p><button class="btn primary" id="runMatrix">Execute matrix workload</button><pre class="output" id="matrixOutput" style="margin-top:12px">Waiting for workload.</pre></div>
+    <div class="panel"><div class="panel-head"><h3>CPU arithmetic test</h3><span class="tiny">1.25 SECOND SAMPLE</span></div><p class="tiny">Runs a bounded floating-point arithmetic loop in one process and returns iteration count and checksum.</p><button class="btn" id="runCpu">Run CPU sample</button><pre class="output" id="cpuOutput" style="margin-top:12px">Waiting for workload.</pre></div>
+    <div class="panel"><div class="panel-head"><h3>Disk I/O probe</h3><span class="tiny">TEMPORARY FILE</span></div><p class="tiny">Writes and syncs a temporary 1 MiB test file, then removes it.</p><button class="btn" id="runDisk">Run disk probe</button><pre class="output" id="diskOutput" style="margin-top:12px">Waiting for workload.</pre></div>
+    <div class="panel"><div class="panel-head"><h3>Network connectivity</h3><span class="tiny">DNS + TCP 443</span></div><p class="tiny">Checks outbound connectivity to GitHub, Cloudflare, and the public IP lookup service.</p><button class="btn" id="runNetwork">Run network probe</button><pre class="output" id="networkOutput" style="margin-top:12px">Waiting for workload.</pre></div>
+  </div>
+  <div class="panel"><div class="panel-head"><h3>Python arithmetic pad</h3><span class="tiny">EXPRESSION EVALUATOR · NO PYTHON EXECUTION</span></div><p class="tiny">Try arithmetic such as <code>(32*32*32)/1.25</code> or <code>2**10 + 16</code>. Only numeric constants, parentheses and arithmetic operators are accepted.</p><form id="calcForm" style="display:flex;gap:8px;flex-wrap:wrap"><input class="calcinput" id="calcInput" value="(32*32*32)/1.25" style="flex:1;min-width:220px"><button class="btn primary" type="submit">Calculate on runner</button></form><pre class="output" id="calcOutput" style="margin-top:10px">No expression evaluated yet.</pre></div>
+</section>
+<section class="view" id="workspace">
+  <h2 class="section-title">Project workspace</h2><p class="section-sub">Read-only browser view of selected files checked out into this runner. The editor below is a local scratchpad; it does not change the GitHub repository.</p>
+  <div class="grid two">
+    <div class="panel"><div class="panel-head"><h3>Available files</h3><span class="tiny" id="fileCount">Loading…</span></div><div class="filelist" id="fileList"></div></div>
+    <div class="panel"><div class="panel-head"><h3 id="fileTitle">File preview</h3><span class="tiny">READ ONLY SOURCE</span></div><pre class="output" id="filePreview" style="max-height:420px;min-height:280px">Select a file to preview.</pre></div>
+  </div>
+  <div class="panel"><div class="panel-head"><h3>Local notes scratchpad</h3><span class="tiny">SAVED IN THIS BROWSER</span></div><textarea id="scratchpad" placeholder="Write notes for this workstation session…"></textarea><div class="actions" style="margin-top:9px"><button class="btn" id="saveNotes">Save locally</button><button class="btn" id="clearNotes">Clear</button><span class="tiny" id="notesState" style="align-self:center">Not saved</span></div></div>
+</section>
+<div class="footer"><span>MatrixFlow experimental workstation · browser tools restricted by design</span><span id="apiState">API: checking</span></div>
+</main>
+</div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const fmt=n=>{if(n===null||n===undefined)return"—";let v=Number(n);if(!Number.isFinite(v))return"—";const units=["B","KB","MB","GB","TB"];let i=0;while(v>=1024&&i<units.length-1){v/=1024;i++}return v.toFixed(i===0?0:1)+" "+units[i]};
+const pct=(a,b)=>b?Math.max(0,Math.min(100,a/b*100)):0;
+async function api(path,body){const r=await fetch(path,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});const d=await r.json();if(!r.ok||d.ok===false)throw new Error(d.error||("HTTP "+r.status));return d}
+function setBar(id,v){$(id).style.width=Math.max(0,Math.min(100,v))+"%"}
+function setText(id,v){$(id).textContent=(v===undefined||v===null||v==="")?"—":String(v)}
+async function refresh(){
+ try{const d=await api("/api/status");const c=d.cpu,m=d.memory,ds=d.disk;
+  $("connection").innerHTML='<span style="color:var(--green)">●</span> RUNNER ONLINE';
+  setText("cpuCount",c.logical_cores+" vCPU");setText("cpuModel",c.model);setText("idCpu",c.model);setText("hostname",d.hostname);setText("arch",navigator.userAgent.includes("Windows")?"Browser: Windows":"Browser connected");setText("os",d.os);setText("kernel",d.kernel);setText("python",d.python);
+  const rp=pct(m.used_bytes,m.total_bytes),dp=pct(ds.used_bytes,ds.total_bytes);
+  setText("ramValue",fmt(m.used_bytes)+" / "+fmt(m.total_bytes));setText("ramPct",rp.toFixed(0)+"%");setText("ramSub",fmt(m.available_bytes)+" available");setBar("ramBar",rp);
+  setText("diskValue",fmt(ds.used_bytes)+" / "+fmt(ds.total_bytes));setText("diskPct",dp.toFixed(0)+"%");setText("diskSub",fmt(ds.free_bytes)+" free");setBar("diskBar",dp);
+  setText("uptime",Math.floor(d.uptime_seconds/60)+"m "+Math.floor(d.uptime_seconds%60)+"s");setText("processes","Process count "+d.process_count);setText("proc",d.process_count);setBar("uptimeBar",Math.min(100,d.uptime_seconds/1800*100));
+  setText("publicIp",d.public_egress_ip);setText("rx",fmt(d.network.rx_bytes));setText("tx",fmt(d.network.tx_bytes));setText("lastUpdate","Updated "+new Date(d.timestamp*1000).toLocaleTimeString());setText("apiState","API: online");
+ }catch(e){$("connection").textContent="● RUNNER UNAVAILABLE";$("connection").style.color="var(--red)";setText("apiState","API: "+e.message)}
+}
+const taskTargets={matrix:"matrixOutput",cpu:"cpuOutput",disk:"diskOutput",network:"networkOutput"};
+async function runTask(task,target){const el=$(target||"quickOutput");el.textContent="Running "+task+" on runner…";try{const d=await api("/api/task",{task});el.textContent=JSON.stringify(d.result,null,2)}catch(e){el.textContent="ERROR: "+e.message}}
+document.querySelectorAll("[data-task]").forEach(b=>b.addEventListener("click",()=>runTask(b.dataset.task,"quickOutput")));
+document.querySelectorAll(".nav").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll(".nav").forEach(x=>x.classList.toggle("active",x===b));document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id===b.dataset.view));if(b.dataset.view==="workspace")loadFiles()}));
+$("runMatrix").addEventListener("click",()=>runTask("matrix","matrixOutput"));
+$("runCpu").addEventListener("click",()=>runTask("cpu","cpuOutput"));
+$("runDisk").addEventListener("click",()=>runTask("disk","diskOutput"));
+$("runNetwork").addEventListener("click",()=>runTask("network","networkOutput"));
+function terminalLine(command,output,error=false){const out=$("termout"),line=document.createElement("div");line.className="term-line";const pre=document.createElement("span");pre.className="prompt";pre.textContent="mf@runner:~$ ";line.append(pre,document.createTextNode(command));const result=document.createElement("div");result.style.color=error?"var(--red)":"#b8d4e7";result.textContent=output;line.append(document.createElement("br"),result);out.append(line);out.scrollTop=out.scrollHeight}
+async function runCommand(command){if(command==="clear"){$("termout").textContent="";return}terminalLine(command,"…");const out=$("termout").lastElementChild.lastElementChild;try{const d=await api("/api/command",{command});out.textContent=d.output||JSON.stringify(d.result||d,null,2)}catch(e){out.textContent="ERROR: "+e.message;out.style.color="var(--red)"}$("termout").scrollTop=$("termout").scrollHeight}
+$("termform").addEventListener("submit",e=>{e.preventDefault();const v=$("termInput").value.trim();if(!v)return;$("termInput").value="";runCommand(v)});
+document.querySelectorAll("[data-command]").forEach(b=>b.addEventListener("click",()=>runCommand(b.dataset.command)));
+$("calcForm").addEventListener("submit",async e=>{e.preventDefault();$("calcOutput").textContent="Evaluating on runner…";try{const d=await api("/api/calc",{expression:$("calcInput").value});$("calcOutput").textContent=String(d.result)}catch(err){$("calcOutput").textContent="ERROR: "+err.message}});
+async function loadFiles(){try{const d=await api("/api/files");$("fileCount").textContent=d.files.length+" files";$("fileList").textContent="";d.files.forEach(f=>{const b=document.createElement("button");b.className="fileitem";const name=document.createElement("span");name.textContent=f.path;const size=document.createElement("small");size.textContent=fmt(f.bytes);b.append(name,size);b.addEventListener("click",()=>openFile(f.id,f.path));$("fileList").append(b)})}catch(e){$("fileList").textContent="Unable to load files: "+e.message}}
+async function openFile(id,path){$("fileTitle").textContent=path;$("filePreview").textContent="Loading…";try{const d=await api("/api/file?id="+encodeURIComponent(id));$("filePreview").textContent=d.content}catch(e){$("filePreview").textContent="ERROR: "+e.message}}
+try{$("scratchpad").value=localStorage.getItem("mf-workstation-notes")||""}catch(e){}
+$("saveNotes").addEventListener("click",()=>{try{localStorage.setItem("mf-workstation-notes",$("scratchpad").value);$("notesState").textContent="Saved in this browser"}catch(e){$("notesState").textContent="Browser storage unavailable"}});
+$("clearNotes").addEventListener("click",()=>{$("scratchpad").value="";try{localStorage.removeItem("mf-workstation-notes")}catch(e){}$("notesState").textContent="Cleared"});
+refresh();setInterval(refresh,5000);
+</script>
+</body>
+</html>
