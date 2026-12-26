@@ -47,7 +47,7 @@ jobs:
         run: |
           PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py coordinator \
             --host 0.0.0.0 --port 8771 --operation fp4_transform --tasks 48 --fp4-nodes 65536 \
-            --required-workers 3 --heartbeat-timeout 12 --lease-seconds 25 \
+            --required-workers 12 --heartbeat-timeout 12 --lease-seconds 25 \
             --timeout 900 --auth-token "$ODC_AUTH_TOKEN" > /tmp/odc-coordinator.log 2>&1 &
           echo $! > /tmp/odc-coordinator.pid
           for i in $(seq 1 30); do
@@ -112,7 +112,10 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        worker_id: [2, 3, 4]
+        worker:
+        - {node_id: 2, worker_id_base: 20}
+        - {node_id: 3, worker_id_base: 30}
+        - {node_id: 4, worker_id_base: 40}
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
@@ -146,7 +149,8 @@ jobs:
 
       - name: Validate endpoint and run ODC worker
         env:
-          ODC_WORKER_ID: ${{ matrix.worker_id }}
+          ODC_WORKER_ID_BASE: ${{ matrix.worker_id_base }}
+          ODC_NODE_ID: ${{ matrix.node_id }}
         shell: bash
         run: |
           endpoint=""
@@ -161,7 +165,7 @@ jobs:
           ODC_PORT="$(cat /tmp/odc-port)"
           ODC_TOKEN="$(cat /tmp/odc-token)"
           test -n "$ODC_HOST" && test -n "$ODC_PORT" && test -n "$ODC_TOKEN"
-          echo "ODC_WORKER_CONNECTING" "$ODC_WORKER_ID" "$ODC_HOST" "$ODC_PORT"
-          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py worker \
-            --host "$ODC_HOST" --port "$ODC_PORT" --worker-id "$ODC_WORKER_ID" \
-            --heartbeat-interval 1 --auth-token "$ODC_TOKEN"
+          echo "ODC_COMPUTE_NODE_CONNECTING" "$ODC_NODE_ID" "$ODC_HOST" "$ODC_PORT" "CPU_SLOTS=4"
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 experiments/distributed_tcp_fabric/odc_runtime.py worker-pool \
+            --host "$ODC_HOST" --port "$ODC_PORT" --worker-id-base "$ODC_WORKER_ID_BASE" \
+            --count 4 --heartbeat-interval 1 --auth-token "$ODC_TOKEN"
