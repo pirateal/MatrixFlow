@@ -32,7 +32,9 @@ jobs:
           trap 'kill "$coordinator_pid" 2>/dev/null || true; kill $(jobs -pr) 2>/dev/null || true' EXIT
           sleep 1
           ./target/debug/mf-node agent 127.0.0.1:47831 ci-node-a > agent-a.log 2>&1 &
+          agent_a_pid=$!
           ./target/debug/mf-node agent 127.0.0.1:47831 ci-node-b > agent-b.log 2>&1 &
+          agent_b_pid=$!
           sleep 7
           grep -q 'NODE_REGISTERED id=ci-node-a' coordinator.log
           grep -q 'NODE_REGISTERED id=ci-node-b' coordinator.log
@@ -57,6 +59,16 @@ jobs:
           grep -q 'TASK_VERIFIED id=ci-task-4' coordinator.log
           grep -q 'SHARD_STORED object=ci-object-1' coordinator.log
           grep -q 'OBJECT_RECONSTRUCTED id=ci-object-1 bytes=10 shards=4' coordinator.log
+          kill "$agent_a_pid"
+          for i in $(seq 1 30); do
+            curl --fail --silent http://127.0.0.1:47832/status > recovery-status.json
+            python3 -c "import json; d=json.load(open('recovery-status.json')); assert d['online_nodes']==1, d; assert d['stored_shards']==4, d; assert {p['node_id'] for p in d['shard_placements']} == {'ci-node-b'}, d" && break
+            sleep 1
+          done
+          python3 -c "import json; d=json.load(open('recovery-status.json')); assert d['online_nodes']==1, d; assert d['stored_shards']==4, d; assert d['queued_shards']==0, d; assert {p['node_id'] for p in d['shard_placements']} == {'ci-node-b'}, d; print('SHARD_RECOVERY_VERIFIED=', d['stored_shards'])"
+          grep -q 'NODE_EXPIRED id=ci-node-a' coordinator.log
+          grep -q 'SHARD_RECOVERY_QUEUED' coordinator.log
           echo 'NODE_AGENT_TASK_SCHEDULER=PASS'
           echo 'DISTRIBUTED_OBJECT_PLACEMENT=PASS'
+          echo 'DISTRIBUTED_SHARD_RECOVERY=PASS'
           cat coordinator.log
