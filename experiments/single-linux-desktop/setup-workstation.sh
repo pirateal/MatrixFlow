@@ -35,6 +35,7 @@ for u in "$desktop_user" alex; do
   touch "$h/.bashrc"
   grep -qF '.opencode/bin' "$h/.bashrc" || printf '\nexport PATH="$HOME/.opencode/bin:$PATH"\n' >>"$h/.bashrc"
   grep -qF 'cd "$HOME/workspace"' "$h/.bashrc" || printf '\ncd "$HOME/workspace"\n' >>"$h/.bashrc"
+  grep -qF 'umask 0002' "$h/.bashrc" || printf '\numask 0002\n' >>"$h/.bashrc"
   chown "$u":"$u" "$h/.bashrc"
 done
 mkdir -p /opt/matrixflow
