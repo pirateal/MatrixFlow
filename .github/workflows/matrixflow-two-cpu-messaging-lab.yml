@@ -1,0 +1,120 @@
+name: MatrixFlow Two-CPU Messaging Lab
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "experiments/two-cpu-messaging-lab/**"
+      - ".github/workflows/matrixflow-two-cpu-messaging-lab.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-two-cpu-messaging-lab
+  cancel-in-progress: false
+
+jobs:
+  runner-a:
+    name: CPU runner A - package probes and handoff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      nats:
+        image: nats:2.10-alpine
+        ports:
+          - 4222:4222
+        options: --health-cmd "wget -q -O - http://127.0.0.1:8222/healthz || exit 1" --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native communication libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential openmpi-bin libopenmpi-dev libucx-dev ucx-utils
+      - name: Install Python packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyzmq mpi4py "dask[distributed]" ray nats-py
+      - name: Run package probes
+        env:
+          RUNNER_NAME: cpu-runner-a
+          REPORT_PATH: runner-a-report.json
+        run: python experiments/two-cpu-messaging-lab/probe.py
+      - name: Create cross-runner data envelope
+        run: |
+          python - <<'PY'
+          import hashlib, json, platform, time
+          payload = {
+              "experiment": "matrixflow-two-cpu-messaging-lab",
+              "source_runner": "cpu-runner-a",
+              "created_unix": time.time(),
+              "message": "cross-runner-artifact-handoff",
+              "matrix_block": list(range(256)),
+              "platform": platform.platform(),
+          }
+          raw = json.dumps(payload, sort_keys=True).encode()
+          envelope = {"payload": payload, "sha256": hashlib.sha256(raw).hexdigest()}
+          open("runner-a-envelope.json", "w").write(json.dumps(envelope, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-runner-a-handoff
+          path: |
+            runner-a-envelope.json
+            runner-a-report.json
+          retention-days: 2
+
+  runner-b:
+    name: CPU runner B - independent probes and receive
+    needs: runner-a
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      nats:
+        image: nats:2.10-alpine
+        ports:
+          - 4222:4222
+        options: --health-cmd "wget -q -O - http://127.0.0.1:8222/healthz || exit 1" --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native communication libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential openmpi-bin libopenmpi-dev libucx-dev ucx-utils
+      - name: Install Python packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyzmq mpi4py "dask[distributed]" ray nats-py
+      - name: Receive runner A artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-runner-a-handoff
+      - name: Verify cross-runner message and matrix block
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          envelope = json.load(open("runner-a-envelope.json"))
+          payload = envelope["payload"]
+          raw = json.dumps(payload, sort_keys=True).encode()
+          actual = hashlib.sha256(raw).hexdigest()
+          assert actual == envelope["sha256"], "SHA-256 mismatch"
+          assert payload["source_runner"] == "cpu-runner-a"
+          assert payload["matrix_block"] == list(range(256))
+          print("CROSS_RUNNER_HANDOFF_OK")
+          print("source:", payload["source_runner"])
+          print("elements:", len(payload["matrix_block"]))
+          print("sha256:", actual)
+          PY
+      - name: Run package probes
+        env:
+          RUNNER_NAME: cpu-runner-b
+          REPORT_PATH: runner-b-report.json
+        run: python experiments/two-cpu-messaging-lab/probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-runner-b-report
+          path: runner-b-report.json
+          if-no-files-found: warn
+          retention-days: 2
