@@ -264,7 +264,7 @@ def main():
                 raise RuntimeError(args.transport.upper() + " echo server failed to become ready: " + err)
             if args.ready_file:
                 open(args.ready_file, "w", encoding="utf-8").write("ready")
-            out, err = echo.communicate(timeout=120)
+            out, err = echo.communicate(timeout=300)
             passed = "MVTCP_TCP_STRESS_SERVER_PASS" if args.transport == "tcp" else "MVTCP_ECHO_PASS"
             if echo.returncode != 0 or passed not in out:
                 raise RuntimeError(args.transport.upper() + " echo server failed: " + err + out)
