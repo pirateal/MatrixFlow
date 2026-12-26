@@ -7,3 +7,5 @@ Restart NoMachine with unlocked account and applied NX key-only policy
 Restart with password authentication
 
 Launch key-auth NoMachine desktop 2026-12-26T14:09:33.749Z
+
+Rotate exposed key and repair account authentication 2026-12-27T14:20:00Z
