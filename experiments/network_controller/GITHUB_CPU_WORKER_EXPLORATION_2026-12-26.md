@@ -133,3 +133,32 @@ Commit [fbda7b3](https://github.com/pirateal/MatrixFlow/commit/fbda7b3770888e44c
 2. Adds a one-token ordinary Llama forward before the KV-cache generation session. This separates the unary remote-forward path from the bidirectional `rpc_inference` stream path.
 
 The diagnostic retry is workflow run [#51909788638](https://github.com/pirateal/MatrixFlow/actions/runs/51909788638). At the time of this report update it is pending; its results are not yet known. The previous failure remains open and must not be counted as an eight-worker inference pass.
+
+
+### All-eight worker-side RPC trace — 26 December 2026
+
+The worker log artifacts from run [#51909239696](https://github.com/pirateal/MatrixFlow/actions/runs/51909239696) were retrieved and inspected individually:
+
+| Worker | Blocks loaded | Inference handler |
+|---|---:|---|
+| worker-0 | 0–3 | Entered, then CancelledError |
+| worker-1 | 4–7 | Entered, then CancelledError |
+| worker-2 | 8–11 | Entered, then CancelledError |
+| worker-3 | 12–15 | Entered, then CancelledError |
+| worker-4 | 16–19 | Entered, then CancelledError |
+| worker-5 | 20–23 | Entered, then CancelledError |
+| worker-6 | 24–27 | Entered, then CancelledError |
+| worker-7 | 28–31 | Entered, then CancelledError |
+
+For every worker, the trace contained `MFC_SERVER_RPC_INFERENCE=ENTER`, followed by `MFC_SERVER_RPC_INFERENCE=TERMINATED type=CancelledError` and `MFC_SERVER_RPC_INFERENCE=EXIT`. No worker emitted `MFC_SERVER_RPC_INFERENCE=RESPONSE`.
+
+This establishes that the first inference stream was dispatched to all eight Petals server handlers; the remote handlers were then cancelled before emitting their first response. Combined with the client-side `ConnectionResetError`, the fault is now narrowed to stream execution/response handling after server dispatch. It is **not** explained by missing peers, absent model blocks, or a failure to reach the server handler. The exact initiating cause is still unknown; the cancellation may be downstream of the client's initial transport/protobuf error.
+
+### Next controlled diagnostic and worker lifecycle
+
+- Commit [fbda7b3](https://github.com/pirateal/MatrixFlow/commit/fbda7b3770888e44c1f704088d35dd645e424ecb) added client-side traces around libp2p stream opening, request protobuf transmission and response protobuf reception, plus a one-token ordinary Llama forward before KV-cache decoding.
+- Its first workflow attempt [#51909788638](https://github.com/pirateal/MatrixFlow/actions/runs/51909788638) was cancelled before preflight completed. A shared client-file push triggered both 3B and 8B Hermes workflows, whose branch-level concurrency groups can cancel each other.
+- Commit [19edc4e](https://github.com/pirateal/MatrixFlow/commit/19edc4e9f5a6248b25666a920e71a8ff224f2f60) adds the existing worker supervisor to the 8B workflow. Worker jobs now have read-only Actions status access and are intended to stop the model server when the exact inference-client job completes, then upload their server logs. Preflight also runs the supervisor unit tests.
+- The isolated 8B workflow retry is [#51910076712](https://github.com/pirateal/MatrixFlow/actions/runs/51910076712). At this report update, its preflight is still running; no new forward or token-generation result has been recorded.
+
+Acceptance remains unchanged: successful direct remote forward, successful cached decode responses, generated output and parsed tool-call validation are all required. Eight workers loading layers and reaching the inference handler is meaningful transport progress, but it is not a distributed inference pass.
