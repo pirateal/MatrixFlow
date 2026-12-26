@@ -49,7 +49,7 @@ jobs:
                   while True:
                       magic=rx(c,4)
                       if magic==b"MF4M":
-                          b=rx(c,BODY); src,dst,seq=b[:3]
+                          b=rx(c,35); src,dst,seq=b[:3]
                           if src!=wid or not 1<=dst<=W or dst==src: raise ValueError("bad message route")
                           send(dst,b"MF4I"+b)
                           with lock: totals["messages"]+=1
@@ -181,7 +181,7 @@ jobs:
                       s.sendall(b"MF4M"+bytes([wid,dst,1])+p)
               got_messages=set(); got_acks=set()
               while len(got_messages)<W-1 or len(got_acks)<W-1:
-                  magic=rx(s,4); b=rx(s,259); src,dst,seq=b[:3]; data=b[3:]
+                  magic=rx(s,4); b=rx(s,259 if magic==b"MF4I" else 35); src,dst,seq=b[:3]; data=b[3:]
                   if seq!=1 or dst!=wid: sys.exit("bad frame routing")
                   if magic==b"MF4I":
                       if src==wid or src in got_messages or data!=payload(src,wid): sys.exit("invalid/duplicate peer message")
