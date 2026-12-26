@@ -121,8 +121,12 @@ P2P.send_protobuf = staticmethod(_matrixflow_server_send_protobuf)
 # the Petals handler rather than only completing the lower-level frame parse.
 _original_rpc_inference_with_trace = TransformerConnectionHandler.rpc_inference
 
-async def _matrixflow_traced_rpc_inference_with_requests(self, requests, context):
-    async def traced_requests():
+async def _matrixflow_traced_rpc_inference_with_requests(
+    self,
+    requests: AsyncIterator[runtime_pb2.ExpertRequest],
+    context: P2PContext,
+) -> AsyncIterator[runtime_pb2.ExpertResponse]:
+    async def traced_requests() -> AsyncIterator[runtime_pb2.ExpertRequest]:
         async for request in requests:
             print(
                 f"MFC_SERVER_HANDLER_REQUEST=DELIVERED uid={request.uid!r} "
