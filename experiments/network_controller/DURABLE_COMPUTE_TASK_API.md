@@ -196,3 +196,16 @@ These are correctness and connectivity results, not evidence of speedup. A meani
 ### Native-C benchmark result
 
 Benchmark-enabled GitHub run [#51913320820](https://github.com/pirateal/MatrixFlow/actions/runs/51913320820) completed successfully on the controller and all eight workers. Five warmup calls and five paired samples of 50 calls were used per machine; native and Python outputs were checked byte-for-byte before timing. On the eight worker nodes, the median of per-worker native-C/Python speed ratios was **87.92×**, with a range of **77.49× to 108.98×**. Median worker timing across nodes was about **19.64 μs** for the native path and **1.924 ms** for the Python reference. This includes Python-side byte parsing, ctypes conversion and result encoding, making it representative of the worker compute functions. It is not an end-to-end distributed speedup: queue polling, HTTPS transport and result commits add substantial overhead.
+
+
+## Runtime-dispatched AVX2 INT8 kernel
+
+The native source now exposes three entry points:
+
+- mfrc_int8_matvec: portable scalar fallback.
+- mfrc_int8_matvec_avx2: x86 AVX2 implementation, compiled with a per-function target attribute rather than global -mavx2.
+- mfrc_int8_matvec_auto: runtime dispatcher that selects AVX2 only when the current CPU reports support; otherwise it calls the portable scalar function.
+
+The AVX2 loop sign-extends 16 input bytes to INT16, multiplies exactly, forms adjacent INT32 pair sums and accumulates those in INT64 lanes. Remaining columns use an exact scalar tail. The worker binds to mfrc_int8_matvec_auto when the symbol exists, and emits the selected backend (native-c-avx2 or native-c-portable). Older shared libraries without the dispatcher remain supported through the scalar symbol.
+
+The current GitHub run after this change is still queued/running; the prior native-C benchmark (before AVX2 dispatch) is [#51913320820](https://github.com/pirateal/MatrixFlow/actions/runs/51913320820). Do not interpret its 87.92× Python-versus-native speed ratio as an AVX2 measurement. A separate successful run is required to validate runtime dispatch and measure the AVX2 implementation on all eight workers.
