@@ -84,3 +84,16 @@ Coordinator v2 exposed a second failure mode after the v1 run-list lookup: the i
 This uses one worker-side Actions API status read to verify its parent, plus issue-mailbox messages for orchestration. It avoids the repeated coordinator Actions run-list and per-child status requests that exhausted the installation rate limit in v1/v2.
 
 Current workflow run: [#51918759944](https://github.com/pirateal/MatrixFlow/actions/runs/51918759944). At the time of this update the coordinator mailbox had been created and the coordinator was installing its client runtime; model preflight, staged worker dispatch, block announcements, and inference had not yet been verified.
+
+
+## Coordinator v4: reduce authenticated API traffic
+
+V3 passed client preflight, but its first child worker failed at the authenticated Actions-job lookup with HTTP 403 (installation API rate limit). V4 changes the control plane again:
+
+- Workers check the public coordinator issue state with an unauthenticated HTTPS GET before installing Petals, again after installation, and periodically while waiting for the server's block announcement.
+- A closed mailbox causes a late or still-starting worker to skip installation/server launch or terminate its startup process.
+- Workers publish a single READY marker containing their own child workflow run ID after the exact Petals block-range announcement, or a FAILED marker if startup fails. No separate STARTED marker is needed.
+- The coordinator reads public issue comments using unauthenticated HTTPS GET every 90 seconds; authenticated requests are kept for the four workflow dispatches, worker result comments, cancellation requests, and mailbox closure.
+- Cleanup extracts child run IDs from READY/FAILED markers and cancels those runs.
+
+Current run: [#51919240630](https://github.com/pirateal/MatrixFlow/actions/runs/51919240630). The mailbox was created; the coordinator is currently installing its pinned Petals CPU client runtime. Its model preflight and staged worker startup still need to pass before inference can be claimed.
