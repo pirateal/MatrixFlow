@@ -326,3 +326,8 @@ The 1 MiB-per-flow attempt with the same impairment timed out ([#51899337994](ht
 The delay test now uses a bounded due-time queue and a separate TUN delivery thread, so the relay receive loop can continue polling while delayed packets wait. Shutdown drains the queue after the receiver exits. The queue limit is 4,096 packets.
 
 [Run #51900544871](https://github.com/pirateal/MatrixFlow/actions/runs/51900544871) passed eight concurrent 256 KiB TCP streams with 1 ms base delay plus 0–2 ms deterministic jitter at both ends. All eight hashes and same-flow reorder assertions passed; all scheduled packets were delivered; response drain and cleanup passed. Measured rates were 0.051 MiB/s at Alice and 0.056 MiB/s at Bob. This is a prototype test result, not a production/WAN performance claim.
+
+
+## 1 MiB TCP streams pass with scheduled delay/jitter
+
+[Run #51900822529](https://github.com/pirateal/MatrixFlow/actions/runs/51900822529) passed eight concurrent 1 MiB TCP streams in both directions with 1 ms base delay plus 0–2 ms deterministic jitter at both endpoints. All hashes, reorder assertions, delayed-packet delivery counts, response drain and cleanup passed. Alice measured 0.049 MiB/s and Bob 0.057 MiB/s. The earlier blocking-delay timeout remains documented in the engineering test log.
