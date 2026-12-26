@@ -142,8 +142,9 @@ def make_backup(args):
                     raise RuntimeError("Archive failed at " + str(src) + ": " + str(exc))
         catalog_path.write_text(json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         checksum = sha256_file(payload)
-        sums = "SHA256  payload.tar.gz\n" + checksum + "  payload.tar.gz\n"
-        with tarfile.open(output, "w:gz", compresslevel=6) as bundle:
+        catalog_checksum = sha256_file(catalog_path)
+        sums = checksum + "  payload.tar.gz\n" + catalog_checksum + "  catalog.json\n"
+        with tarfile.open(output, "w") as bundle:
             bundle.add(payload, arcname="payload.tar.gz")
             bundle.add(catalog_path, arcname="catalog.json")
             info = tarfile.TarInfo("SHA256SUMS")
@@ -180,16 +181,16 @@ def unpack_bundle(archive, work):
                 raise RuntimeError("Cannot read bundle member: " + name)
             with open(work / name, "wb") as out:
                 shutil.copyfileobj(src, out)
-    expected = None
+    expected = {}
     for line in (work / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
         parts = line.split()
-        if len(parts) == 2 and parts[1] == "payload.tar.gz":
-            expected = parts[0]
-    if not expected:
-        raise RuntimeError("Checksum entry missing.")
-    actual = sha256_file(work / "payload.tar.gz")
-    if actual != expected:
-        raise RuntimeError("Payload checksum mismatch.")
+        if len(parts) == 2:
+            expected[parts[1]] = parts[0]
+    for name in ("payload.tar.gz", "catalog.json"):
+        if name not in expected:
+            raise RuntimeError("Checksum entry missing: " + name)
+        if sha256_file(work / name) != expected[name]:
+            raise RuntimeError("Checksum mismatch: " + name)
     catalog = json.loads((work / "catalog.json").read_text(encoding="utf-8"))
     if catalog.get("format") != "MatrixFlow TapeDrive":
         raise RuntimeError("Catalog format mismatch.")
@@ -225,12 +226,26 @@ def restore_backup(args):
         catalog = unpack_bundle(archive, work)
         print("Extracting into staging directory: " + str(target))
         with tarfile.open(work / "payload.tar.gz", "r:gz") as payload:
-            # Validate every member path before extraction.
+            # Validate paths before extraction; data filter blocks unsafe links/devices.
             for member in payload.getmembers():
                 name = Path(member.name)
                 if name.is_absolute() or ".." in name.parts:
                     raise RuntimeError("Unsafe archive path refused: " + member.name)
             payload.extractall(target, filter="data")
+        # Restore recorded ownership and basic mode/time metadata after extraction.
+        # ACLs, xattrs, device nodes and boot sectors are outside this first format.
+        for item in sorted(catalog["entries"], key=lambda x: x["path"].count("/"), reverse=True):
+            path = target / item["path"]
+            if not path.exists() and not path.is_symlink():
+                continue
+            try:
+                if hasattr(os, "chown"):
+                    os.chown(path, item["uid"], item["gid"], follow_symlinks=False)
+                if item["type"] != "symlink":
+                    os.chmod(path, item["mode"], follow_symlinks=False)
+                os.utime(path, ns=(item["mtime_ns"], item["mtime_ns"]), follow_symlinks=False)
+            except (PermissionError, OSError) as exc:
+                print("WARNING: metadata restore failed for " + str(path) + ": " + str(exc), file=sys.stderr)
         print("Restored " + str(catalog["entry_count"]) + " catalog entries.")
         print("Recovered root tree: " + str(target))
         print("This is a staging restore. Review it before a rescue-media cutover.")
