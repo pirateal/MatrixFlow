@@ -90,6 +90,7 @@ def main() -> None:
         total_compute_seconds = 0.0
         compute_lock = threading.Lock()
         started = time.perf_counter()
+        worker_process_cpu_started = time.process_time()
         seen_sequences: set[int] = set()
 
         def send_results() -> None:
@@ -238,6 +239,7 @@ def main() -> None:
         )
 
         elapsed = time.perf_counter() - started
+        worker_process_cpu = time.process_time() - worker_process_cpu_started
         if (
             sent_results != task_count
             or len(seen_sequences) != task_count
@@ -253,6 +255,7 @@ def main() -> None:
             "MAX_SLABS_IN_USE", max_slots_in_use,
             "SLOT_CAPACITY", max_window,
             "CPU_KERNEL_SECONDS", round(total_compute_seconds, 6),
+            "PROCESS_CPU_SECONDS", round(worker_process_cpu, 6),
             "SECONDS", round(elapsed, 6),
             flush=True,
         )
