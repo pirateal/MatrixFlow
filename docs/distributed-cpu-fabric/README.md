@@ -444,3 +444,24 @@ This is still a measurement of the outbound TCP + relay route available in GitHu
 
 
 The production framed worker and coordinator now both enable TCP_NODELAY on their persistent TCP sockets. This is a low-latency socket setting for small request/response frames; it does not change TCP reliability, routing, or the relay topology.
+
+## FP4 batching and pipelined task windows
+
+Run 51966397032 passed the full framed TCP worker workflow after adding bounded multi-frame writes and an eight-task in-flight window. The coordinator and worker now support `send_frames()`: it encodes several existing version-1 MatrixFlow frames into one bounded stream buffer, then writes that buffer with the native C `mf_send_raw()` path (or one Python `sendall()` fallback). The frame format and per-frame SHA-256 checks are unchanged.
+
+Each connected worker was measured twice over the same persistent connection, using the same eight FP4 tasks and the same input values. Worker IDs 1 and 3 ran sequential mode first; IDs 2 and 4 ran batched mode first. The sequential reference completes one task/result/ack exchange before sending the next task. The batched mode sends all eight tasks, receives all eight heartbeat/result pairs, and sends all eight acknowledgements as batches. This creates an eight-task in-flight window and collapses eight serial request/response cycles into one task-window exchange.
+
+Coordinator-observed times for eight tasks (8,192 FP4 nodes each):
+
+| Worker | Sequential | Batched | Reduction | Speed factor |
+|---|---:|---:|---:|---:|
+| 2 (remote) | 1.2003 s | 0.2479 s | 79.4% | 4.84× |
+| 3 (remote) | 0.6503 s | 0.0888 s | 86.3% | 7.32× |
+| 4 (remote, recovery-test peer) | 0.9487 s | 0.1641 s | 82.7% | 5.78× |
+| 1 (local coordinator runner) | 0.0206 s | 0.0203 s | 1.6% | 1.02× |
+
+Across the three remote workers, mean coordinator-observed time fell from 0.9331 s to 0.1669 s for the eight-task window, an 82.1% reduction (about 5.59×). These are single-run timings on the temporary reverse-TCP relay route, not a universal speedup guarantee. They include network waits and coordinator verification work; the local worker shows that the batching change itself has little effect when there is no remote network round trip to hide.
+
+The same successful run also passed the existing worker disconnect/reassignment test, peer all-to-all stage, adaptive FP4 scheduler, and integrity checks. Final totals: 64 core tasks, 524,288 core FP4 nodes, 4 batched task windows, 12 peer tasks, 9 scheduler tasks, 196,608 adaptive FP4 nodes, zero queued or in-flight tasks, and zero coordinator errors. The native library loaded successfully and all 23 tests passed.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51966397032
