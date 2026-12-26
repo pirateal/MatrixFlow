@@ -141,6 +141,27 @@ func publicAddressFactory(publicIP string, tcpPort, quicPort int) (func([]ma.Mul
 	}, nil
 }
 
+func buildRelayResources(maxDataMiB int64, maxDuration time.Duration, maxCircuits, bufferBytes int) (relayv2.Resources, error) {
+	if maxDataMiB < 1 || maxDataMiB > 4096 {
+		return relayv2.Resources{}, fmt.Errorf("max-data-mib must be between 1 and 4096")
+	}
+	if maxDuration <= 0 {
+		return relayv2.Resources{}, fmt.Errorf("max-duration must be positive")
+	}
+	if maxCircuits < 1 || bufferBytes < 1024 {
+		return relayv2.Resources{}, fmt.Errorf("max-circuits must be positive and buffer-bytes must be at least 1024")
+	}
+
+	resources := relayv2.DefaultResources()
+	resources.Limit = &relayv2.RelayLimit{
+		Duration: maxDuration,
+		Data:     maxDataMiB * 1024 * 1024,
+	}
+	resources.MaxCircuits = maxCircuits
+	resources.BufferSize = bufferBytes
+	return resources, nil
+}
+
 func main() {
 	tcpPort := flag.Int("tcp-port", 4001, "public TCP listen/forward port")
 	quicPort := flag.Int("quic-port", 4001, "public UDP QUIC listen/forward port")
@@ -157,14 +178,9 @@ func main() {
 	if *tcpPort < 1 || *tcpPort > 65535 || *quicPort < 1 || *quicPort > 65535 {
 		log.Fatal("ports must be between 1 and 65535")
 	}
-	if *maxDataMiB < 1 || *maxDataMiB > 4096 {
-		log.Fatal("max-data-mib must be between 1 and 4096")
-	}
-	if *maxDuration <= 0 {
-		log.Fatal("max-duration must be positive")
-	}
-	if *maxCircuits < 1 || *bufferBytes < 1024 {
-		log.Fatal("max-circuits must be positive and buffer-bytes must be at least 1024")
+	resources, err := buildRelayResources(*maxDataMiB, *maxDuration, *maxCircuits, *bufferBytes)
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	acl, err := parsePeerACL(*allowPeers)
@@ -176,13 +192,6 @@ func main() {
 		log.Fatal(err)
 	}
 
-	resources := relayv2.DefaultResources()
-	resources.Limit = &relayv2.RelayLimit{
-		Duration: *maxDuration,
-		Data:     *maxDataMiB * 1024 * 1024,
-	}
-	resources.MaxCircuits = *maxCircuits
-	resources.BufferSize = *bufferBytes
 
 	options := []libp2p.Option{
 		libp2p.ListenAddrStrings(
