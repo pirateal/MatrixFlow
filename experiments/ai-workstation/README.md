@@ -1,41 +1,50 @@
-# MatrixFlow AI Workstation — GitHub Runner Demo
+# MatrixFlow AI Workstation — Ollama Chat Demo
 
-This experiment turns one GitHub-hosted Ubuntu Actions runner into a temporary, browser-accessible workstation for MatrixFlow exploration.
+A temporary browser-accessible Linux workstation hosted by a single GitHub Actions runner.
 
-## What the page exposes
+## Features
 
-- Live CPU, RAM, disk, process, kernel, Python and network telemetry.
-- A terminal-style console with a strict command allowlist.
-- Bounded CPU, disk, outbound-network and 32×32 INT4-range matrix reference tests.
-- A restricted arithmetic evaluator: numeric constants, parentheses and basic arithmetic operators only.
-- Read-only previews of a small set of explicitly named workspace files.
-- A notes scratchpad stored in the visitor's browser, not on the runner.
+- Live CPU, memory, disk, process, network and runtime telemetry.
+- Restricted terminal-style console with an explicit command allowlist.
+- Bounded CPU, disk, network and 32×32 INT4-range matrix reference tests.
+- Arithmetic-only expression calculator (no Python statement execution).
+- Read-only preview of selected project files.
+- Streaming chat with a local Ollama model.
+- First-token latency, generated token count, prompt token count, total response time and generated tokens/second.
+
+## Language model
+
+The session workflow installs Ollama on the ephemeral runner and downloads:
+
+- Model: `qwen2.5:1.5b`
+- Quantization: Ollama library's `Q4_K_M` variant
+- Published download size: approximately 986 MB
+- Context configured by this demo: 2,048 tokens
+- Maximum output configured by this demo: 160 tokens per response
+
+The browser calls the workstation's Python API. The Python service talks to Ollama on `127.0.0.1:11434`; Ollama's port is not exposed through the public tunnel.
+
+## Benchmark interpretation
+
+The UI calculates generation throughput from Ollama's returned `eval_count / eval_duration`. Time to first token is measured by the browser from the start of the request until the first non-empty streamed text fragment arrives.
+
+Repeat the standard test several times. The first request may include model loading; subsequent requests normally use the loaded model. CPU allocation, shared-host contention, prompt length, output length, context size and thermal/runtime behaviour can all affect the result. These are measurements of this GitHub-hosted runner and this specific quantized model—not a comparison with local GPU inference.
+
+## Public-interface safety limits
+
+- No arbitrary shell or Python execution.
+- One model is pinned server-side; the browser cannot select another model.
+- One model request at a time.
+- Per-client cooldown between chat requests.
+- Message history limited to eight messages; each message is limited to 1,800 characters.
+- Context and generated output are capped.
+- No model tools, file upload, secret access or server-side file editing.
+- Workspace file previews are read-only and allowlisted.
+
+The public tunnel is temporary and should be used only as a demonstration. Do not add unrestricted shell execution or expose Ollama's raw API publicly. A persistent interactive workstation needs authenticated access, isolation, resource quotas and managed storage.
 
 ## Launch
 
-Run **MatrixFlow AI Workstation** from the Actions tab or push a change under `experiments/ai-workstation/` on branch `matrixflow-ai-workstation-demo`.
+The `MatrixFlow AI Workstation — Ollama Chat` workflow starts from a push to this branch or a manual dispatch. The run summary contains the temporary Cloudflare URL. A small workflow artifact also stores the URL while the runner remains online.
 
-The workflow starts the HTTP service on port 8000 and exposes it through a Cloudflare Quick Tunnel. The temporary URL is written to the GitHub Actions run summary. It remains available only while that runner job is active.
-
-## Safety boundary
-
-This is intentionally not a general-purpose public shell:
-
-- No arbitrary shell or Python execution.
-- No file upload, server-side file editing, environment-variable access, or secret display.
-- Terminal commands map to fixed, bounded server functions.
-- File browsing is limited to a fixed server-side allowlist and is read-only.
-- The calculator parses an arithmetic-only Python AST; it does not call `eval` or execute Python statements.
-- The disk diagnostic writes a small temporary file and removes it.
-
-Do not add unrestricted command execution to a public tunnel. A future interactive development environment should use authenticated access, per-user isolation, explicit quotas, and a separate disposable sandbox.
-
-## What this proves — and what it does not
-
-A successful run demonstrates that one GitHub-hosted Linux runner can serve a small web application, report its actual allocated resources, and execute bounded CPU-side experiments accessible from an external browser.
-
-It does **not** provide an always-on server, guaranteed hardware allocation, persistent runner storage, a GPU, or an installed language model. GitHub-hosted runners are ephemeral; their available resources and runtime depend on GitHub's service and the selected runner image.
-
-## Suggested next engineering step
-
-Use the telemetry and matrix reference workload as a baseline, then add a reproducible MatrixFlow CPU kernel benchmark with input sizes, checksums, warm-up policy, repeat counts, and measured throughput. Keep model inference and arbitrary development commands behind an authenticated, isolated execution service.
+The job is ephemeral. When it ends, its model files, process state and local workspace disappear unless separately saved to an external persistent store.
