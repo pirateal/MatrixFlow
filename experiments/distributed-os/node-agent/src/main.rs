@@ -46,6 +46,7 @@ struct ClusterState {
     shard_leases: HashMap<(String, usize), String>,
     placements: HashMap<(String, usize), ShardPlacement>,
     object_totals: HashMap<String, usize>,
+    shard_archive: HashMap<(String, usize), memory::Shard>,
     fetch_queue: VecDeque<(String, usize, String)>,
     fetching: HashMap<String, Vec<memory::Shard>>,
     fetched: HashMap<String, Vec<u8>>,
@@ -212,7 +213,7 @@ fn handle_client(mut stream: TcpStream, state: Shared) {
                     Message::Ack { accepted: false, message: "object_id, shard_size or object size outside allowed limits".into(), task: None, shard: None, fetch: None, object_bytes: None }
                 } else {
                     match memory::shard_object(&object_id, &bytes, shard_size) {
-                        Ok(shards) => { let mut s = state.lock().unwrap(); if s.object_totals.contains_key(&object_id) { Message::Ack { accepted: false, message: "object_id already exists".into(), task: None, shard: None, fetch: None, object_bytes: None } } else { let count=shards.len(); s.object_totals.insert(object_id.clone(), count); for shard in shards { s.shard_queue.push_back(shard); } println!("OBJECT_QUEUED id={object_id} bytes={} shards={count}", bytes.len()); Message::Ack { accepted: true, message: format!("object queued with {count} shards"), task: None, shard: None, fetch: None, object_bytes: None } } },
+                        Ok(shards) => { let mut s = state.lock().unwrap(); if s.object_totals.contains_key(&object_id) { Message::Ack { accepted: false, message: "object_id already exists".into(), task: None, shard: None, fetch: None, object_bytes: None } } else { let count=shards.len(); s.object_totals.insert(object_id.clone(), count); for shard in shards { s.shard_archive.insert((shard.object_id.clone(),shard.index),shard.clone()); s.shard_queue.push_back(shard); } println!("OBJECT_QUEUED id={object_id} bytes={} shards={count}", bytes.len()); Message::Ack { accepted: true, message: format!("object queued with {count} shards"), task: None, shard: None, fetch: None, object_bytes: None } } },
                         Err(e) => Message::Ack { accepted: false, message: e, task: None, shard: None, fetch: None, object_bytes: None }
                     }
                 }
