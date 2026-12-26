@@ -105,7 +105,7 @@ jobs:
           path: /tmp/mf-adaptive-credit-1
 
       - name: Wait before endpoint retry 2
-        if: steps.endpoint_1.outcome != 'success'
+        if: ${{ steps.endpoint_1.outcome != 'success' }}
         run: sleep 5
 
       - name: Download endpoint (attempt 2)
@@ -117,7 +117,7 @@ jobs:
           path: /tmp/mf-adaptive-credit-2
 
       - name: Wait before endpoint retry 3
-        if: steps.endpoint_1.outcome != 'success' && steps.endpoint_2.outcome != 'success'
+        if: ${{ steps.endpoint_1.outcome != 'success' && steps.endpoint_2.outcome != 'success' }}
         run: sleep 8
 
       - name: Download endpoint (attempt 3)
