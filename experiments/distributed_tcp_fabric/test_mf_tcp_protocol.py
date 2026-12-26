@@ -6,7 +6,7 @@ import unittest
 
 from mf_tcp_protocol import (
     ACK, MAX_PAYLOAD, PEER_DATA, TASK_REQUEST, ProtocolError, Frame,
-    _HEADER, encode_frame, recv_exact, recv_frame, send_frame,
+    _HEADER, encode_frame, recv_exact, recv_frame, send_frame, send_frames,
     pack_fp4, unpack_fp4,
 )
 
@@ -36,6 +36,20 @@ class MatrixFlowProtocolTests(unittest.TestCase):
             frame = Frame(PEER_DATA, 7, 1234, bytes(range(256)), flags=3)
             send_frame(left, frame)
             self.assertEqual(recv_frame(right), frame)
+        finally:
+            left.close()
+            right.close()
+
+    def test_batch_frames_round_trip_in_order(self):
+        left, right = socket.socketpair()
+        frames = [
+            Frame(TASK_REQUEST, 2, 101, b"batch-first"),
+            Frame(PEER_DATA, 3, 102, bytes(range(64)), flags=4),
+            Frame(ACK, 4, 103, b"batch-last"),
+        ]
+        try:
+            send_frames(left, frames)
+            self.assertEqual([recv_frame(right) for _ in frames], frames)
         finally:
             left.close()
             right.close()
