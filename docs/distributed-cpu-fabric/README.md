@@ -481,3 +481,46 @@ Run 51964705519 completed 2,400 verified request/response round trips on one per
 Throughput differences stayed within approximately ±1% across those payload sizes. The result does not show a material remote latency improvement from replacing Python frame I/O with C. The extra relay hop and TCP round-trip dominate the small amount of interpreter work. This is why MatrixFlow's next optimisation targets fewer round trips per task window, rather than expecting a language change to accelerate the network.
 
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/51964705519
+
+## Directional CPU/memory streaming with reusable FP4 slabs
+
+Run 51967471189 passed a new two-runner experiment that treats the TCP session as two concurrent data directions, with a bounded memory window between them. The coordinator's downlink sender and result receiver run concurrently. On the worker, a task reader, native FP4 compute pool, and result sender overlap: incoming tasks continue to arrive while completed results are pushed back on the same persistent full-duplex TCP connection.
+
+Each worker has 16 reusable memory slots. Every slot has separate inbound and outbound bytearrays, so a task's input remains stable while the C transform writes the result into the paired outbound slab. A result returning to the coordinator restores one unit of downlink credit. This is implicit credit-based flow control: the sender can never have more than 16 tasks awaiting verified results. The worker uses a bounded queue and returns a slot to the free ring only after its result has been transmitted.
+
+### Native memory path
+
+Three additional native C operations support the memory data plane:
+- `mf_recv_frame_into()` validates the normal MatrixFlow header and SHA-256 digest while receiving directly into a caller-owned bytearray slab; it avoids allocating a second Python payload object.
+- `mf_transform_fp4_packed()` transforms the high/low nibbles directly in packed form, without expanding FP4 into a Python list of one-byte values.
+- `mf_generate_fp4_packed()` fills the coordinator's task slab directly with deterministic packed FP4 input.
+
+The Python adapter exposes `recv_frame_into()`, `send_frame_buffer()`, `generate_fp4_pattern_into()`, and `transform_fp4_packed_into()`. With the native library loaded, the C code operates on the caller-owned buffers. The standard operating-system TCP stack still copies data between kernel socket buffers and user memory; this is not hardware DMA or RDMA, and it does not give one runner direct access to another runner's physical RAM. The design avoids extra Python heap copies and keeps memory bounded and local to each runner.
+
+### Verified two-runner result
+
+Run 51967471189 completed with the native C library on both machines:
+
+| Measurement | Result |
+|---|---:|
+| Tasks sent | 128 |
+| Results verified | 128 |
+| FP4 nodes computed | 4,194,304 |
+| Packed task data downlink | 2,098,176 bytes |
+| Packed results uplink | 2,098,176 bytes |
+| Maximum coordinator in-flight tasks | 16 of 16 |
+| Maximum worker slabs in use | 5 of 16 |
+| Coordinator elapsed time | 0.583106 s |
+| Effective verified FP4 rate | 7.19 million nodes/s |
+| Combined two-way application payload rate | 7.20 MB/s |
+| Worker C-kernel time summed across tasks | 0.005752 s |
+
+The worker had at most five slabs occupied at once even though the coordinator reached the full 16-task credit window. Results were being transmitted and slots recycled while later tasks continued to arrive. This is the intended directional overlap. The result is one successful run on the temporary reverse-TCP relay path, not a general benchmark across arbitrary networks. It demonstrates 128 checked task/result round trips in a continuous bounded stream rather than waiting for an individual acknowledgement round trip after every task.
+
+Coordinator and worker logs also reported `MF_DIRECTIONAL_MEMORY_STREAM_PASS` and `MF_DIRECTIONAL_WORKER_PASS`. The same workflow ran 26 unit tests, including direct-to-slab receive, buffer-capacity rejection, packed FP4 transform equivalence, and frame integrity; all passed.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/51967471189
+
+### Next experiments
+
+Promising follow-up directions are adaptive window sizing (4/8/16/32 slots based on measured result-return rate and slab occupancy), double-buffer prefetch for the worker's compute cores, and an isolated control/heartbeat lane so control frames cannot queue behind large data frames. True RDMA or remote-memory access would require compatible hardware and network support not present in these GitHub-hosted runners.
