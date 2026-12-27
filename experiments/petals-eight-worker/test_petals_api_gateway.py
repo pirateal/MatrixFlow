@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import statistics
 import time
 import urllib.request
 import urllib.error
@@ -101,39 +102,61 @@ def main() -> int:
         raise RuntimeError(f"Unexpected /workers response: {workers!r}")
     print("MFC_API_WORKERS=PASS " + json.dumps(workers, sort_keys=True), flush=True)
 
-    print("MFC_API_HTTP_REQUEST=START prompt='The' max_new_tokens=32", flush=True)
-    http_result = request_json(
-        "/generate", {"prompt": "The", "max_new_tokens": 16}
-    )
-    if http_result.get("generated_tokens", 0) < 1:
-        raise RuntimeError("HTTP API returned no generated tokens")
-    if http_result.get("end_to_end_tokens_per_second", 0) <= 0:
-        raise RuntimeError("HTTP API returned invalid end-to-end token speed")
-    print("MFC_API_HTTP_TEST=PASS", flush=True)
-    print(
-        "MFC_API_HTTP_METRICS="
-        + json.dumps(
-            {
-                "tokens": http_result["generated_tokens"],
-                "generation_seconds": http_result["generation_seconds"],
-                "time_to_first_token_seconds": http_result["time_to_first_token_seconds"],
-                "end_to_end_tokens_per_second": http_result["end_to_end_tokens_per_second"],
-                "decode_only_tokens_per_second": http_result["decode_only_tokens_per_second"],
-                "generated_text": http_result["generated_text"],
-            },
-            sort_keys=True,
+    http_runs = []
+    for run_index in range(1, 4):
+        print(
+            f"MFC_API_HTTP_REQUEST=START run={run_index}/3 prompt='The' max_new_tokens=16",
+            flush=True,
+        )
+        result = request_json(
+            "/generate", {"prompt": "The", "max_new_tokens": 16}
+        )
+        if result.get("generated_tokens", 0) < 1:
+            raise RuntimeError(f"HTTP API run {run_index} returned no tokens")
+        if result.get("end_to_end_tokens_per_second", 0) <= 0:
+            raise RuntimeError(f"HTTP API run {run_index} returned invalid token speed")
+        http_runs.append(result)
+        print(
+            "MFC_API_HTTP_RUN_METRICS="
+            + json.dumps(
+                {
+                    "run": run_index,
+                    "tokens": result["generated_tokens"],
+                    "generation_seconds": result["generation_seconds"],
+                    "time_to_first_token_seconds": result["time_to_first_token_seconds"],
+                    "end_to_end_tokens_per_second": result["end_to_end_tokens_per_second"],
+                    "decode_only_tokens_per_second": result["decode_only_tokens_per_second"],
+                },
+                sort_keys=True,
+            ),
+            flush=True,
+        )
+    http_summary = {
+        "runs": len(http_runs),
+        "median_end_to_end_tokens_per_second": statistics.median(
+            item["end_to_end_tokens_per_second"] for item in http_runs
         ),
-        flush=True,
-    )
+        "median_decode_only_tokens_per_second": statistics.median(
+            item["decode_only_tokens_per_second"] for item in http_runs
+            if item["decode_only_tokens_per_second"] is not None
+        ),
+        "median_time_to_first_token_seconds": statistics.median(
+            item["time_to_first_token_seconds"] for item in http_runs
+        ),
+    }
+    print("MFC_API_HTTP_TEST=PASS", flush=True)
+    print("MFC_API_HTTP_SUMMARY=" + json.dumps(http_summary, sort_keys=True), flush=True)
 
     ws_result = asyncio.run(websocket_smoke_test())
     metrics = {
         "health": health,
-        "http": http_result,
+        "http_runs": http_runs,
+        "http_summary": http_summary,
         "websocket": ws_result,
         "note": (
             "GitHub Actions runner-local API integration test. Throughput includes "
-            "Petals model execution and inter-worker transport; it is not a pure network rate."
+            "Petals model execution and inter-worker transport; it is not a pure network rate. "
+            "HTTP summary is the median of three independent 16-token generation sessions."
         ),
     }
     with open("petals_api_benchmark.json", "w", encoding="utf-8") as handle:
