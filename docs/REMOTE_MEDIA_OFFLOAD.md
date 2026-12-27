@@ -49,4 +49,21 @@ The **MatrixFlow Remote Media Cross-Runner Transfer** workflow creates synthetic
 
 Run it from GitHub Actions with the default 10-second duration and 30 FPS, or adjust those inputs. Results are uploaded as the `matrixflow-cross-runner-results` artifact.
 
-**Interpretation:** this measures a cross-runner transfer through GitHub's artifact service. The transfer window includes the artifact download step and immediate workflow overhead, so its throughput is an approximate payload rate, not a clean network-link benchmark. It is not direct runner-to-runner TCP, QUIC, or WebRTC. The next transport experiment should use a controlled relay or reachable endpoint and separately measure connection setup, first-byte time, sustained bitrate, jitter, and end-to-end frame latency.
+**Interpretation:** this measures a cross-runner transfer through GitHub's artifact service. The transfer window includes the artifact download step and immediate workflow overhead, so its throughput is an approximate payload rate, not a clean network-link benchmark. It is not direct runner-to-runner TCP, QUIC, or WebRTC.
+
+## Direct peer transport: requirements and test sequence
+
+A GitHub-hosted runner normally has outbound connectivity but is not guaranteed to have a publicly reachable inbound port. Therefore, a TCP client/server test between two runners must first prove that Runner B can reach Runner A's listening socket over the public network. A successful connection through a tunnel, TURN server, proxy, or other relay must be reported as relayed transport, not direct peer-to-peer.
+
+The transport experiment must classify the path before reporting throughput:
+
+1. Start a TCP listener on peer A and record its local address, public egress address, selected port, and listener state.
+2. Attempt a peer-B connection to A's advertised public address and port with a short timeout. Record success/failure, connect time, and observed peer addresses. Do not infer direct reachability from a successful outbound request to a third-party echo service.
+3. If inbound reachability fails, record the NAT/firewall limitation. Evaluate UDP hole punching only with a rendezvous/STUN design; do not claim it works until both peers exchange packets successfully.
+4. If a relay is needed, test it as a separate transport mode and label the relay explicitly. Measure relay overhead against the GitHub artifact-service baseline.
+5. For every successful path, transfer a deterministic payload with a SHA-256 check. Record connection setup time, first-byte time, sustained throughput, RTT samples, jitter, retransmissions or packet loss where observable, and CPU use.
+6. Add QUIC only after a reproducible endpoint/rendezvous path exists. Compare TCP and QUIC using the same payload, duration, runner class, and path classification.
+
+**Security:** never expose an unauthenticated general-purpose file server on a public runner. Use a random per-run token, bind only for the benchmark lifetime, restrict the listener to the required port, and shut it down even on failure. Do not place credentials or tokens in workflow logs or artifacts.
+
+The first deliverable for this stage is a reachability/path-classification result, not a headline bandwidth number. If the runner network prevents direct inbound connections, the correct outcome is a documented NAT limitation plus a separately measured relay path—not a mislabeled "direct" benchmark.
