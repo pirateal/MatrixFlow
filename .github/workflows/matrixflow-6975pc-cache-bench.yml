@@ -58,8 +58,8 @@ jobs:
           count=sum(1 for a in data.get("artifacts", [])
                     if a.get("name","").startswith("mf6975pc-bench-hit-")
                     and not a.get("expired",False))
-          proceed=count<20
-          print(f"EXACT_BENCH_NODES_REPORTED={count}/20")
+          proceed=count<2
+          print(f"EXACT_BENCH_NODES_REPORTED={count}/2")
           print(f"CONTINUE_PROBING={str(proceed).lower()}")
           with open(os.environ["GITHUB_OUTPUT"],"a") as f:
               f.write("continue="+("true" if proceed else "false")+"\n")
