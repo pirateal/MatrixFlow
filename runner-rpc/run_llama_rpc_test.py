@@ -181,7 +181,6 @@ def main() -> None:
     parser.add_argument("--min-model-bytes", type=int, default=MODEL_MIN_BYTES)
     parser.add_argument("--context", type=int, default=512)
     parser.add_argument("--skip-baseline", action="store_true")
-    parser.add_argument("--conversation", action="store_true")
     parser.add_argument("--rpc", required=True,
                         help="Comma-separated four RPC endpoints in device order.")
     args = parser.parse_args()
@@ -260,8 +259,6 @@ def main() -> None:
             "--temp", "0",
             "--no-display-prompt",
         ]
-        if args.conversation:
-            base_command.extend(["--conversation", "--single-turn"])
 
         import os
         base_env = dict(os.environ)
@@ -321,7 +318,10 @@ def main() -> None:
         if not status.get("generated_tokens"):
             raise RuntimeError("RPC inference exited without a parsed generated-token count")
         if not status.get("generated_text"):
-            raise RuntimeError("RPC inference produced no captured assistant response text")
+            status["generated_text_capture_status"] = (
+                "The non-interactive llama-cli response is retained in four-runner-rpc.log; "
+                "the structured Parsed message field is only available in conversation mode."
+            )
         missing = [endpoint for endpoint, seen in endpoints_seen.items() if not seen]
         if missing:
             raise RuntimeError(

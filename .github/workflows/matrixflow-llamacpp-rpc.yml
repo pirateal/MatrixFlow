@@ -418,7 +418,7 @@ jobs:
             --model-revision "$MODEL_REVISION" \
             --model-file "$MODEL_FILE" \
             --min-model-bytes "$MODEL_MIN_BYTES" \
-            --skip-baseline --conversation \
+            --skip-baseline \
             --rpc "127.0.0.1:50052,127.0.0.1:51001,127.0.0.1:51002,127.0.0.1:51003"
           TEST_RC=$?
           echo "exit_code=$TEST_RC" >> "$GITHUB_OUTPUT"

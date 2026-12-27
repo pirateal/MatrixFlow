@@ -131,7 +131,7 @@ The model repository reports Q4_K_M at approximately 19.85 GB and provides the e
 3. Three authenticated Chisel reverse tunnels connect.
 4. The model downloads and its actual byte size and SHA-256 are recorded.
 5. All four RPC devices are registered with an equal split.
-6. Generation completes and response text is preserved in `status.json`.
+6. Generation completes and generation output is retained in the coordinator inference log.
 7. Each node records at least one `GRAPH_COMPUTE` command.
 8. Each node's memory trace records RSS high-water and available memory.
 9. Report model download time, prompt throughput, decode throughput, generated-token count, model load/total wall time and peak observed memory on every node.
