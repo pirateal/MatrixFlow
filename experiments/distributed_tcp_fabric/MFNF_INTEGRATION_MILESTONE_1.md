@@ -32,3 +32,14 @@ It does not prove WAN connectivity, NAT traversal, direct peer communication, TL
 ## Next milestone
 
 Integrate the envelope into the existing two-runner coordinator/worker task path while retaining artifact handoff as the safe baseline. In parallel, prepare a TLS-authenticated relay deployment profile, but do not start a public listener or reverse tunnel until the owner explicitly approves the endpoint and exposure window.
+
+
+## Validation result (2026-12-27)
+
+GitHub Actions run 1 passed on Python 3.12.16:
+- 14 MFNF tile-envelope tests passed.
+- 11 existing MF4 transport/FP4 protocol tests passed.
+- Total: 25 tests, 0 failures, completed in approximately 0.007 seconds.
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52065856809
+
+The tests use in-process/socketpair transport only. No external endpoint was contacted.
