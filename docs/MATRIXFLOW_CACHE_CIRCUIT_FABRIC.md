@@ -1,6 +1,6 @@
 # MatrixFlow Cache-Resident Virtual Circuit Fabric
 
-**Status:** bit-sliced ALU and connected ALU/register pipeline implemented; GitHub correctness and quick benchmark CI passed; recurrent feedback prototype compiled, passed its multi-cycle correctness tests and completed its quick benchmark; target Xeon cache sweep pending.  
+**Status:** all three circuit prototypes pass correctness tests; target Xeon 6975P-C testing has produced partial full-sweep data for the isolated ALU and ALU/register pipeline. Candidate 004 reached the 35-minute GitHub job timeout before recurrent-feedback results and final packaging. Candidates 006, 009 and 018 were still running at the latest status check. The corrected cache/FP4 harness v2 self-test has passed.  
 **Branch:** `matrixflow-cache-hunter-v1`  
 **Primary implementation:** `experiments/circuit_replication/matrix_circuit_replication.cpp`  
 **Benchmark name:** MatrixFlow Integrated Circuit Replication Benchmark (ICRB)
@@ -321,3 +321,36 @@ g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread \
 ```
 
 GitHub Actions workflow: [MatrixFlow Circuit Replication CI](../.github/workflows/matrixflow-circuit-replication.yml).
+
+## 9. Initial exact-target Xeon evidence — run 52125607105 (partial)
+
+Candidate 004 qualified as an **Intel Xeon 6975P-C** with four guest-visible CPUs and exactly **480 MiB of VM-visible L3**. Its three circuit self-tests passed on that host:
+
+- Isolated ALU: exhaustive 1,024-case truth table, 65,536 random lanes and cascade checks.
+- Stateful ALU/register pipeline: selector coverage and 65,536 random lanes.
+- Recurrent feedback: all 256 selector combinations, all opcode pairs and 65,536 random circuits over 32 ticks.
+
+The job then ran full working-set sweeps. The isolated ALU and stateful pipeline completed all requested 16–512 MiB points and emitted exact scalar/bit-sliced checksum results in the job log. At the 480 MiB point:
+
+| Circuit | Bit-sliced evaluations/s | Scalar-reference evaluations/s | Ratio |
+|---|---:|---:|---:|
+| Isolated 4-bit ALU population | 8.796 billion | 100.72 million | 87.33× |
+| ALU/register-bank/ALU pipeline | 1.659 billion | 11.81 million | 140.52× |
+
+These are **software-emulation throughput comparisons against the deliberately simple lane-by-lane scalar reference**, not equivalent physical gate throughput and not proof that the whole working set remained resident in L3. The pipeline source compares final state checksums, and the timed output records exact=true.
+
+**Incomplete-run cause:** candidate 004 started at 14:53:06 UTC and ended at 15:28:21 UTC, at the workflow's configured 35-minute job limit. The feedback full sweep was interrupted; report packaging and the combined circuit artifact were skipped. The ALU and pipeline figures above are retained in the GitHub job log, but candidate 004 has no complete circuit-host report and must remain marked partial.
+
+The same cohort has three additional qualified, distinct runner instances:
+
+| Candidate | Runner ID | Latest state |
+|---|---|---|
+| 006 | 1000018302 | Full circuit sweep in progress |
+| 009 | 1000018254 | Full circuit sweep in progress |
+| 018 | 1000018278 | Full circuit sweep in progress |
+
+Candidate 004 used runner ID 1000018253. These are four distinct runner IDs with exact CPU/cache qualification artifacts; only three were still active at the latest check. Do not count this as 20 simultaneously active machines.
+
+The corrected cache/FP4 harness self-test [52126342531](https://github.com/pirateal/MatrixFlow/actions/runs/52126342531) **completed successfully**. It validated schema v2, observable checksums, realistic bandwidth bounds, zero FP4 round-trip mismatches and exact 64/128/256 tiled GEMM reference checks. This validates the harness and reference checks, not a full v2 cache/FP4 performance sweep on all target hosts.
+
+**Next correction:** extend the exact-target job timeout beyond 35 minutes before launching the next cohort. Do not start a second 20-worker search while this 256-candidate run still occupies runners.
