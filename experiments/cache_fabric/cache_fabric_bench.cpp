@@ -24,7 +24,7 @@ static std::string read_text(const fs::path& p) {
     if (f) std::getline(f, s);
     return s;
 }
-static void report_cache() {
+static std::uint64_t report_cache() {
     std::cout << "topology_probe_begin\n";
     std::cout << "online_processors=" << read_text("/sys/devices/system/cpu/online") << "\n";
     {
@@ -95,8 +95,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     const int id = std::stoi(argv[1]);
-    if (id < 0 || id > 3) return 3;
-    report_cache();
+    if (id < 0 || id > 11) return 3;
+    const std::uint64_t l3_bytes = report_cache();
     double checksum=0.0;
     const double seconds = run_bytes(TARGET_BYTES, PASSES, checksum);
     const double traffic = double(TARGET_BYTES) * PASSES;
