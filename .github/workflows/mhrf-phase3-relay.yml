@@ -73,7 +73,7 @@ jobs:
         run: cat /tmp/mhrf-relay.log || true
 
   relay-workers:
-    needs: []
+    needs: [preflight]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 7
     strategy:
