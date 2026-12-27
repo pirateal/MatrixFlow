@@ -16,7 +16,7 @@ class RelayTests(unittest.TestCase):
     def req(self,path,body=b"",method="POST",auth="Bearer secret",headers=None):
         h={"Authorization":auth}; h.update(headers or {})
         try:
-            with urlopen(Request(self.base+path,data=body,headers=h,method=method),timeout=3) as r:
+            with urlopen(Request(self.base+path,data=(body if method=="POST" else None),headers=h,method=method),timeout=3) as r:
                 return r.status,r.read()
         except HTTPError as e: return e.code,e.read()
     def meta(self,leg="forward"):
