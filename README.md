@@ -74,3 +74,8 @@ This is a focused runner-engineering workspace, not a replacement for the Matrix
 ## Project extraction
 
 This is a standalone project tree on the `runner-platform` branch of `pirateal/MatrixFlow`. The available GitHub connection can create branches and commit files but does not expose repository creation. Once a separate `MatrixFlow-Runner-Fabric` repository is created, this branch can be migrated there without changing the original `main` branch.
+
+
+## GitHub Actions activation note
+
+The runner workflows are copied into this project branch. The repository's default branch is still `main`, so GitHub will not deliver `workflow_dispatch` events for these branch-only workflow files yet. GitHub requires a manually dispatched workflow file to exist on the repository default branch. To make this a fully independent operational project, migrate this branch into a new `MatrixFlow-Runner-Fabric` repository and make its project branch the default branch there. Do not change the existing MatrixFlow default branch just to activate this extracted workspace.
