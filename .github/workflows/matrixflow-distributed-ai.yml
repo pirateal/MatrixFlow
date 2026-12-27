@@ -25,7 +25,7 @@ permissions:
 
 concurrency:
   group: matrixflow-distributed-ai
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   cpu-node:
