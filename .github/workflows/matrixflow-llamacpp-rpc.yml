@@ -42,6 +42,7 @@ env:
 
 jobs:
   runner:
+    if: false
     name: CPU RPC runner ${{ matrix.node }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
