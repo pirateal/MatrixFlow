@@ -21,7 +21,7 @@ g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread \
 ## Run
 
 ```bash
-# Exhaustive and seeded correctness tests; then 1, 4 and 16 MiB working sets.
+# Exhaustive and seeded correctness tests; then 1, 4, 16 and 32 MiB working sets.
 ./matrix_circuit_replication --quick --output icrb-quick.json
 
 # Larger sweep designed for a 480 MiB-class L3 target.
