@@ -384,7 +384,6 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
         "model": MODEL_NAME,
         "model_dtype": MODEL_DTYPE,
         "model_type": getattr(model.config, "model_type", None),
-        "model_dtype": MODEL_DTYPE,
         "hidden_size": int(model.config.hidden_size),
         "transformer_layers": int(
             getattr(model.config, "num_hidden_layers", EXPECTED_BLOCKS)
