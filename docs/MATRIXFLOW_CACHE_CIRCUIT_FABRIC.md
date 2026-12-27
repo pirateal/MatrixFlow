@@ -275,7 +275,8 @@ ICRB is complementary: it measures the population and execution of logical circu
 ### Gate B — actual target L3 behaviour
 
 - Reacquire exact-target Xeon 6975P-C candidates using the existing bounded Cache Hunter method.
-- Run ICRB full profile on multiple candidates.
+- The exact-target workflow now runs ICRB, stateful pipeline and recurrent feedback quick/full profiles plus the existing cache/FP4 benchmark on each accepted host; collect its per-host artifacts from [run 52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105).
+- Run full profiles on multiple candidates.
 - Correlate throughput knees with cache-miss counters and pointer-chase latency.
 - Identify a safe per-node cache working-set target.
 
