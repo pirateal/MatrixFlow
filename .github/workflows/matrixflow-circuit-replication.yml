@@ -14,11 +14,11 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-      description: Quick smoke test by default; full cache sweep only when explicitly selected
-      type: choice
-      options: [quick, full]
-      required: true
-      default: quick
+        description: Quick smoke test by default; full cache sweep only when explicitly selected
+        type: choice
+        options: [quick, full]
+        required: true
+        default: quick
 
 concurrency:
   group: matrixflow-icrb-${{ github.ref }}
