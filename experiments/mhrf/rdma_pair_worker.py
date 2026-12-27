@@ -8,6 +8,8 @@ import platform
 import json
 import re
 import subprocess
+import socket
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -143,6 +145,51 @@ def post_result(args: argparse.Namespace, payload: dict[str, Any]) -> None:
         raise RuntimeError(f"RDMA result registration failed: {response}")
 
 
+def start_tcp_probe_listener(bind_ip: str, port: int) -> None:
+    """Expose a small independent TCP echo probe beside the RDMA endpoint."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind((bind_ip, port))
+    listener.listen(8)
+    listener.settimeout(1.0)
+
+    def serve() -> None:
+        deadline = time.monotonic() + 240
+        while time.monotonic() < deadline:
+            try:
+                conn, _ = listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            with conn:
+                conn.settimeout(3.0)
+                try:
+                    if conn.recv(64) == b"MHRF_TCP_PROBE":
+                        conn.sendall(b"MHRF_TCP_ACK")
+                except OSError:
+                    pass
+        listener.close()
+
+    threading.Thread(target=serve, name="mhrf-tcp-probe", daemon=True).start()
+
+
+def test_tcp_private_path(peer_ip: str, port: int) -> tuple[str, str]:
+    """Verify ordinary TCP reachability independently of RDMA-CM."""
+    try:
+        with socket.create_connection((peer_ip, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            conn.sendall(b"MHRF_TCP_PROBE")
+            response = conn.recv(64)
+            if response == b"MHRF_TCP_ACK":
+                return "pass", ""
+            return "failed", "TCP peer returned an unexpected probe response"
+    except socket.timeout:
+        return "timeout", "TCP connection or probe response timed out"
+    except OSError as exc:
+        return "failed", f"TCP connect failed: {exc.__class__.__name__}: {exc}"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--role", choices=("server", "client"), required=True)
@@ -204,6 +251,11 @@ def main() -> int:
             })
             return 0
 
+        tcp_probe_port = args.port + 1
+        try:
+            start_tcp_probe_listener("0.0.0.0", tcp_probe_port)
+        except OSError as exc:
+            print(f"MHRF_TCP_PROBE_LISTENER_FAILED error={exc.__class__.__name__}")
         command = perftest_command(
             selected["device"], int(selected["gid_index"]), args.port, None,
             bool(profile.get("perftest", {}).get("data_validation")),
@@ -309,6 +361,8 @@ def main() -> int:
         })
         return 0
 
+    tcp_probe_status, tcp_probe_error = test_tcp_private_path(peer_ip, int(peer.get("port", args.port)) + 1)
+    print(f"MHRF_TCP_PRIVATE_PATH status={tcp_probe_status}")
     route = subprocess.run(["ip", "route", "get", peer_ip], text=True,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            timeout=6, check=False)
@@ -353,11 +407,11 @@ def main() -> int:
             "status": status, "role": "client", "worker_id": args.worker_id,
             "server_worker_id": peer.get("worker_id"),
             "device": selected["device"], "gid_type": selected.get("gid_type"),
-            "tcp_private_path": "rdma_cm_attempted",
+            "tcp_private_path": tcp_probe_status,
             "perftest_returncode": result.returncode,
             "bandwidth_gbps": bandwidth,
             "duration_seconds": round(time.monotonic() - start, 3),
-            "error": error,
+            "error": (f"TCP probe: {tcp_probe_error}; " if tcp_probe_error else "") + error,
         }
     except subprocess.TimeoutExpired as exc:
         output = str(exc.stdout or "") + "\n" + str(exc.stderr or "")
@@ -366,9 +420,9 @@ def main() -> int:
             "status": "PRIVATE_PATH_UNREACHABLE", "role": "client", "worker_id": args.worker_id,
             "server_worker_id": peer.get("worker_id"),
             "device": selected["device"], "gid_type": selected.get("gid_type"),
-            "tcp_private_path": "rdma_cm_timeout",
+            "tcp_private_path": tcp_probe_status,
             "duration_seconds": round(time.monotonic() - start, 3),
-            "error": "perftest/RDMA-CM timed out while connecting to peer private endpoint",
+            "error": (f"TCP probe: {tcp_probe_error}; " if tcp_probe_error else "") + "perftest/RDMA-CM timed out while connecting to peer private endpoint",
         }
 
     post_result(args, payload)
