@@ -373,18 +373,21 @@ async def generate_stream(websocket: WebSocket):
             )
 
         async with generation_lock:
-            future = loop.run_in_executor(
-                petals_executor,
-                _generate_tokens,
-                request.prompt,
-                request.max_new_tokens,
-                publish_token,
-            )
-            while not future.done() or not token_queue.empty():
+            finished = object()
+
+            def run_generation():
                 try:
-                    event = await asyncio.wait_for(token_queue.get(), timeout=0.1)
-                except asyncio.TimeoutError:
-                    continue
+                    return _generate_tokens(
+                        request.prompt, request.max_new_tokens, publish_token
+                    )
+                finally:
+                    loop.call_soon_threadsafe(token_queue.put_nowait, finished)
+
+            future = loop.run_in_executor(petals_executor, run_generation)
+            while True:
+                event = await token_queue.get()
+                if event is finished:
+                    break
                 await websocket.send_json(event)
             result = await future
             await websocket.send_json({"type": "complete", "result": result})
