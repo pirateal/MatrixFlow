@@ -70,7 +70,7 @@ Key files:
 
 ## 3. Cache-resident virtual circuit fabric (ICRB)
 
-**Status:** native prototype implemented and locally validated.
+**Status:** native isolated-ALU and stateful ALU-register-bank-ALU prototypes implemented; correctness CI passed; target-cache throughput validation pending.
 
 **Objective:** instantiate large populations of logical MatrixFlow circuit instances in compact matrix/bit-plane representations, then execute those instances near the CPU cores while their working data remains cache-local.
 
