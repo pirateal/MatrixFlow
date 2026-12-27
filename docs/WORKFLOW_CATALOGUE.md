@@ -102,3 +102,8 @@ These workflow files currently exist only on the `runner-platform` branch. GitHu
 The Open Distributed Computer and Virtual Integrated Circuit workflows originally pinned their checkout to `matrixflow-two-runner-fabric-v2`. Those hard-coded checkout refs have been removed so they use the branch/ref that launches the workflow. Existing source-branch filters in some `push` triggers are retained; update those filters to the destination default branch if automatic push-triggered testing is wanted after migration.
 
 The two four-runner GitHub-native workflows are included but are not validated yet. Their latest observed runs on the source MatrixFlow main branch failed before jobs were listed; see [VALIDATION_STATUS.md](VALIDATION_STATUS.md).
+
+
+## Hosted model chat
+
+- `.github/workflows/matrixflow-ollama-chat.yml` — CPU-only Ollama model service with authenticated rolling browser chat and Cloudflare Tunnel. Requires `CLOUDFLARE_TUNNEL_TOKEN` and `CHAT_ACCESS_PASSWORD`; current runs stopped at secret validation.
