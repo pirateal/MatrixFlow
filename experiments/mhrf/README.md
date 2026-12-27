@@ -51,7 +51,7 @@ python3 experiments/mhrf/aggregate.py --input out --output report
 
 ## Workflow output
 
-The workflow uploads one immutable artifact per candidate. The aggregator
+The Phase 1 workflow uploads one immutable artifact per candidate. The aggregator
 produces MHRF_PHASE1_DISCOVERY.md, hardware-capabilities.csv and
 hardware-inventory.json as the mhrf-phase1-discovery-report artifact.
 
@@ -90,3 +90,12 @@ RDMA data transport.
 4. Add distributed memory and storage placement policies.
 5. Add a locality-aware scheduler and compare scaling against the 4-worker
    exact-result baseline.
+
+
+## Phase 2 pair sampling
+
+The RDMA qualification workflow samples four independent server/client pairs
+per architecture (x86-64 and ARM64). Each pair has its own broker slot. A worker
+is eligible only when the userspace provider opened the HCA, a usable RoCE GID
+was queried through libibverbs, and the GID-associated netdev has a private IPv4
+address. A local RDMA link without those requirements is not selected.
