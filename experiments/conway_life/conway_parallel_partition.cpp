@@ -216,7 +216,7 @@ private:
     PackedGrid *dst_ = nullptr;
 };
 
-struct TileWithHalostruct TileWithHalo {
+struct TileWithHalo {
     std::size_t tile_w, tile_h;
     std::vector<std::uint8_t> cells; // (tile_w + 2) x (tile_h + 2)
     TileWithHalo(std::size_t tw, std::size_t th)
@@ -413,7 +413,7 @@ void benchmark_threads(bool quick)void benchmark_threads(bool quick) {
                            std::to_string(threads) + " thread(s), all samples");
     }
 }
-} // namespace mf} // namespace mf
+} // namespace mf
 
 int main(int argc, char **argv) {
     try {
