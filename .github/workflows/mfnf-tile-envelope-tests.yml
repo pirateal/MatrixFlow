@@ -16,6 +16,8 @@ on:
       - "experiments/distributed_tcp_fabric/mf_tcp_protocol.py"
       - "experiments/distributed_tcp_fabric/mfnf_two_worker_tile.py"
       - "experiments/distributed_tcp_fabric/test_mfnf_two_worker_tile.py"
+      - "experiments/distributed_tcp_fabric/mfnf_loopback_relay.py"
+      - "experiments/distributed_tcp_fabric/test_mfnf_loopback_relay.py"
       - ".github/workflows/mfnf-tile-envelope-tests.yml"
 permissions:
   contents: read
