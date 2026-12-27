@@ -26,7 +26,9 @@ env:
   HF_HUB_DISABLE_TELEMETRY: "1"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   PIP_NO_CACHE_DIR: "1"
-  MFC_REQUIRE_RELAY_CIRCUIT: "0"
+  # Workers must obtain an inbound relay circuit before advertising blocks.
+  # The separate inference client only needs outbound relay connectivity.
+  MFC_REQUIRE_RELAY_CIRCUIT: "1"
   # Reuse the known MatrixFlow relay peers instead of per-run dynamic IPFS discovery.
   MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY,/ip4/169.58.130.16/tcp/4001/p2p/12D3KooWGZjwcCwixACHtQJGs6bWbNJvy2TMKRu1p1xGk3yCgY9"
 
@@ -69,9 +71,10 @@ jobs:
           echo "MODEL=$MODEL_NAME"
           echo "DHT_PREFIX=$MF_DHT_PREFIX"
           echo "BLOCK_RANGE=${{ matrix.peer.blocks }}"
+          echo "RELAY_CIRCUIT_REQUIRED=$MFC_REQUIRE_RELAY_CIRCUIT"
           echo "CPU_THREADS=$(nproc)"
           free -h
-      - name: Load assigned blocks and serve until inference completes
+      - name: Establish inbound relay circuit, load assigned blocks, and serve until inference completes
         timeout-minutes: 14
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -106,6 +109,15 @@ jobs:
           set -e
           echo "PEER_SUPERVISOR_EXIT=$server_status"
           grep -Ei "MFC_WORKER_SUPERVISOR_STOP|Announced that blocks range|Loaded .* block|Running a server|accessible via relays|peer|relay|DHT" petals-${{ matrix.peer.name }}.log || true
+          if ! grep -q "MFC_PETALS_TRANSPORT_CIRCUITS=" petals-${{ matrix.peer.name }}.log; then
+            echo "PETALS_RELAY_TRANSPORT=FAIL no transport circuit diagnostic"
+            exit 1
+          fi
+          if ! grep -Eq "MFC_PETALS_TRANSPORT_CIRCUITS=[1-9]" petals-${{ matrix.peer.name }}.log; then
+            echo "PETALS_RELAY_TRANSPORT=FAIL no inbound relay circuit"
+            exit 1
+          fi
+          echo "PETALS_RELAY_TRANSPORT=PASS"
           if ! grep -Eqi "Loaded .* block" petals-${{ matrix.peer.name }}.log; then
             echo "PETALS_PEER_BLOCK_LOAD=FAIL"
             exit 1
@@ -148,6 +160,7 @@ jobs:
           MF_EXPECTED_WORKERS: "2"
           MF_ROUTE_TIMEOUT: "480"
           MF_GENERATION_TOKENS: "8"
+          MFC_REQUIRE_RELAY_CIRCUIT: "0"
         run: |
           set -euo pipefail
           python -u experiments/petals-eight-worker/run_client_ipfs.py 2>&1 | tee petals-two-peer-client.log
