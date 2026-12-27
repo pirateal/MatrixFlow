@@ -39,7 +39,7 @@ void parallel_read(const std::vector<uint64_t>&a,double d,std::ostringstream&o){
   double elapsed=secs(start,Clock::now());double bytes=0;for(unsigned id=0;id<count;id++)bytes+=double(passes[id])*double(line_counts[id])*double(line_bytes);
 
   if(!first)o<<",";first=false;
-  o<<"{\"threads\":"<<count<<",\"read_gbs\":"<<std::fixed<<std::setprecision(3)<<bytes/elapsed/1e9
+  o<<"{\"threads\":"<<count<<",\"cacheline_read_gbs\":"<<std::fixed<<std::setprecision(3)<<bytes/elapsed/1e9
    <<",\"passes\":"<<total<<",\"checksum\":"<<checksum<<"}";
  }
  o<<"]";
