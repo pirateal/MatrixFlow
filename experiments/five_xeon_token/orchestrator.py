@@ -272,11 +272,11 @@ def sha256(path):
         for block in iter(lambda:f.read(4*1024*1024),b""): h.update(block)
     return h.hexdigest()
 
-def download_model(path,timeout):
+def download_model(path,timeout,model_repo,model_revision,model_file,min_bytes):
     path.parent.mkdir(parents=True,exist_ok=True)
-    if path.exists() and path.stat().st_size>=MODEL_MIN_BYTES:
+    if path.exists() and path.stat().st_size>=min_bytes:
         return {"status":"CACHE_HIT","bytes":path.stat().st_size,"seconds":0}
-    url=f"https://huggingface.co/{MODEL_REPO}/resolve/{MODEL_REVISION}/{MODEL_FILE}?download=true"
+    url=f"https://huggingface.co/{model_repo}/resolve/{model_revision}/{model_file}?download=true"
     log_path=path.parent/"model-download.log"
     cmd=["curl","-fL","--continue-at","-","--retry","8","--retry-all-errors","--retry-delay","3",url,"-o",str(path)]
     start=time.monotonic(); last=path.stat().st_size if path.exists() else 0; sample=start
@@ -294,7 +294,7 @@ def download_model(path,timeout):
     rc=p.wait(); elapsed=time.monotonic()-start; size=path.stat().st_size if path.exists() else 0
     result={"return_code":rc,"bytes":size,"gib":round(size/GIB,3),"seconds":round(elapsed,2),"log_file":str(log_path)}
     print("MODEL_DOWNLOAD_FINISHED "+json.dumps(result),flush=True)
-    if rc or size<MODEL_MIN_BYTES: raise RuntimeError("Model download incomplete: "+json.dumps(result))
+    if rc or size<min_bytes: raise RuntimeError("Model download incomplete: "+json.dumps(result))
     return result
 
 def benchmark(a):
@@ -321,16 +321,27 @@ def benchmark(a):
                 except OSError:pass
             if missing:time.sleep(2)
         if missing:raise TimeoutError("RPC endpoints unavailable: "+",".join(sorted(missing)))
-        status["two_rpc_endpoints_ready"]=True
-        model=pathlib.Path(a.model_dir)/MODEL_FILE
-        status["model_download"]=download_model(model,a.download_timeout)
+        status["rpc_endpoints_ready"]=True
+        if worker_count==1:
+            model_repo="bartowski/Qwen2.5-7B-Instruct-GGUF"
+            model_revision="main"
+            model_file="Qwen2.5-7B-Instruct-Q4_K_M.gguf"
+            model_min_bytes=4_000_000_000
+            model_dir=pathlib.Path(a.model_dir)/"single-worker"
+        else:
+            model_repo,model_revision,model_file=MODEL_REPO,MODEL_REVISION,MODEL_FILE
+            model_min_bytes=MODEL_MIN_BYTES
+            model_dir=pathlib.Path(a.model_dir)/"two-worker"
+        status.update({"model_repo":model_repo,"model_revision":model_revision,"model_file":model_file})
+        model=model_dir/model_file
+        status["model_download"]=download_model(model,a.download_timeout,model_repo,model_revision,model_file,model_min_bytes)
         status["model_bytes"]=model.stat().st_size
         status["model_gib"]=round(model.stat().st_size/GIB,3)
         status["model_sha256"]=sha256(model)
         cli=pathlib.Path(a.llama_cli)
         if not cli.is_file():raise FileNotFoundError(cli)
-        prompt=("Explain how two independent CPU workers can cooperate over RPC to run "
-                "one 32-billion-parameter language model. Describe weight placement and network synchronization.")
+        prompt=("Explain how MatrixFlow can benchmark CPU inference and report token throughput. "
+                "Describe the compute workload, memory use, and network synchronization.")
         cmd=[str(cli),"-m",str(model),"-p",prompt,"-n",str(a.tokens),"-c",str(a.context),
              "--temp","0","--no-display-prompt","-t","1","-ngl","99","--rpc",",".join(endpoints),
              "--tensor-split",",".join(["1"]*worker_count),"-lv","5"]
