@@ -1,0 +1,12 @@
+# First executable MatrixFlow dataflow graph.
+# Packed four-nibble values -> nonlinear FP4 cell -> signed INT4 lanes.
+# Two parallel coefficient branches join, then reduce deterministically.
+MFGRAPH 1
+input source 256 20261227
+nonlinear4 transformed source
+unpack_i4 symbols transformed
+mul_i4 gain_a symbols 3
+mul_i4 gain_b symbols 2
+add_i32 merge gain_a gain_b
+reduce_i64 total merge
+output total
