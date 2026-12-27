@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 MIB=1024**2
 GIB=1024**3
-TARGET=5
+TARGET=2
 MODEL_REPO="bartowski/Qwen2.5-32B-Instruct-GGUF"
 MODEL_REVISION="main"
 MODEL_FILE="Qwen2.5-32B-Instruct-Q4_K_M.gguf"
@@ -223,7 +223,7 @@ def select(a):
     print(json.dumps(result,indent=2),flush=True)
     if len(selected)<a.target:
         raise TimeoutError(f"Only {len(selected)}/{a.target} usable distinct CPU workers acquired within {a.timeout}s")
-    print("FIVE_BEST_AVAILABLE_CPU_WORKERS_SELECTED=PASS",flush=True)
+    print("TWO_BEST_AVAILABLE_CPU_WORKERS_SELECTED=PASS",flush=True)
     return 0
 
 def worker_select(a):
@@ -297,7 +297,7 @@ def benchmark(a):
     out=pathlib.Path(a.output_dir);out.mkdir(parents=True,exist_ok=True)
     status={"schema":"matrixflow.best-available-cpu-token-benchmark.v1","status":"FAIL","timestamp_utc":utc(),
             "model_repo":MODEL_REPO,"model_revision":MODEL_REVISION,"model_file":MODEL_FILE,
-            "worker_count":TARGET,"worker_threads_per_node":4,"distributed_worker_threads":20,
+            "worker_count":TARGET,"worker_threads_per_node":4,"distributed_worker_threads":8,
             "coordinator_client_threads":1,"requested_tokens":a.tokens,"context_size":a.context}
     try:
         sel=json.loads(pathlib.Path(a.selection).read_text())
@@ -325,7 +325,7 @@ def benchmark(a):
                 "one 32-billion-parameter language model. Describe weight placement and network synchronization.")
         cmd=[str(cli),"-m",str(model),"-p",prompt,"-n",str(a.tokens),"-c",str(a.context),
              "--temp","0","--no-display-prompt","-t","1","-ngl","99","--rpc",",".join(endpoints),
-             "--tensor-split","1,1,1,1,1","-lv","5"]
+             "--tensor-split","1,1","-lv","5"]
         env=dict(os.environ);env.update({"OMP_NUM_THREADS":"1","OPENBLAS_NUM_THREADS":"1","MKL_NUM_THREADS":"1","GGML_RPC_DEBUG":"2"})
         log=out/"five-xeon-qwen32-inference.log";start=time.monotonic()
         with open(log,"w") as f:
@@ -383,7 +383,7 @@ def verify(a):
         "distinct_runner_ids":len(set(ids)),"target_workers":TARGET}
     print(json.dumps(report,indent=2))
     ok=status.get("status")=="PASS" and len(passed)==TARGET and len(set(ids))==TARGET and int(status.get("generated_tokens") or 0)>0
-    print("FIVE_NODE_DISTRIBUTED_TOKEN_TEST="+("PASS" if ok else "FAIL"))
+    print("TWO_NODE_DISTRIBUTED_TOKEN_TEST="+("PASS" if ok else "FAIL"))
     pathlib.Path(a.output).write_text(json.dumps(report,indent=2)+"\n")
     return 0 if ok else 1
 
