@@ -76,6 +76,37 @@ The latest commits add four pieces of measurement:
 
 The next four-worker matrix run is [#52091292413](https://github.com/pirateal/MatrixFlow/actions/runs/52091292413). It is the profiling/worker-proof run; no new profiler-based latency breakdown is claimed until its artifacts are available.
 
+## First profiler attempt: important correction
+
+The first instrumented rerun completed peer discovery and selected all four workers, but generation never began. The new client-span timing wrapper accidentally read `self.position` from Petals' private `_ServerInferenceSession` object; that class stores the field as `_position`. This instrumentation bug caused an HTTP 500 before the first token request reached a worker. It is not evidence of a network failure or a worker-compute failure.
+
+The wrapper has now been corrected to read `self._position`. The gateway also explicitly pings all four advertised workers before calculating the min-latency route. The next workflow run will repeat the test with the corrected instrumentation.
+
+## Preliminary network-latency evidence
+
+The failed profiler run still produced useful route-discovery ping measurements before generation. Values below are one-off libp2p/Hivemind peer RTT observations from that run, not yet stable averages and not MatrixFlow direct-TCP measurements.
+
+| Model | Measured peer path | RTT |
+|---|---|---:|
+| SmolLM-135M | worker 0 → worker 1 | 523 ms |
+| SmolLM-135M | worker 1 → worker 2 | 151 ms |
+| SmolLM-135M | gateway → worker 1 | 388 ms |
+| SmolLM-135M | gateway → worker 2 | 377 ms |
+| SmolLM-135M | gateway → worker 3 | 1,179 ms |
+| BLOOM-1B1 | gateway → worker 0 | 40 ms |
+| BLOOM-1B1 | worker 0 → worker 1 | 642 ms |
+| BLOOM-1B1 | gateway → worker 1 | 309 ms |
+| BLOOM-1B1 | worker 2 → worker 3 | 249 ms |
+| BLOOM-1B1 | gateway → worker 3 | 90 ms |
+| TinyLlama-1.1B | worker 0 → worker 1 | 1,224 ms |
+| TinyLlama-1.1B | gateway → worker 1 | 1,390 ms |
+| TinyLlama-1.1B | worker 1 → worker 2 | 982 ms |
+| TinyLlama-1.1B | gateway → worker 2 | 688 ms |
+| TinyLlama-1.1B | worker 2 → worker 3 | 186 ms |
+| TinyLlama-1.1B | gateway → worker 3 | 184 ms |
+
+The measured peer RTTs are high enough to make network latency a serious candidate bottleneck, especially for token-by-token generation. Some gateway-to-worker RTTs were not sampled by Petals' default update because it samples only a subset of peers; the corrected gateway explicitly pings every advertised worker to avoid silently substituting a default estimate. These measurements do not prove that relaying alone caused the slow speed: per-peer span timings and per-block compute timings are required to separate transport from CPU work.
+
 ## Improvement plan
 
 1. **Use the measurements to classify each peer hop.** Compare client span time with the sum of server block-compute time. A large residual points to serialization, queueing, relay or RPC overhead; large block time points to CPU execution.
