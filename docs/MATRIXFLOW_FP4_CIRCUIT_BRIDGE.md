@@ -99,3 +99,22 @@ Only the final (Y) tile is decoded and packed. The scalar reference consumes the
 The self-test now exhausts all (16^4=65,536) possible four-input nibble combinations and checks a second 65,539-node randomized case to exercise multiple tiles and the final odd nibble. It also checks the row-major 8×8 tile mapping.
 
 The quick JSON schema is now `matrixflow.fp4-circuit-bridge.v2`. It retains the old two-operation conversion baseline and adds a persistent three-operation comparison with alternating execution order and median timings. Both paths include initial packed-input decode and final packed-output reconstruction; only the MatrixFlow path keeps its intermediate state in planes. No performance conclusion should be made until the new CI report is collected.
+
+
+## CI validation and first optimization result (2026-12-27)
+
+GitHub Actions run [#32](https://github.com/pirateal/MatrixFlow/actions/runs/52137022055) compiled the bridge with warnings treated as errors and passed the exhaustive and randomized checks, including all 65,536 four-input combinations and the 65,539-node odd-length chain.
+
+The packed-input transpose was then optimized with a 256-entry byte lookup table for packed-byte-to-plane conversion, plus direct bit-plane-to-packed output reconstruction. The measured quick-profile result was:
+
+| Path | Nodes/s |
+|---|---:|
+| Optimized persistent bit-plane chain, including conversion | 210.15 million |
+| Scalar packed reference | 415.32 million |
+| Plane/scalar throughput ratio | 0.506× |
+
+The immediately preceding implementation measured 95.96 million nodes/s for the bit-plane chain and 407.76 million nodes/s for scalar, so the conversion optimization improved the plane path by about 2.19× on this hosted runner. It remains approximately 1.98× slower than the scalar packed reference. The single-operation bridge also remains slower than scalar.
+
+**Interpretation:** retaining intermediate values in planes is functionally correct, but the measured end-to-end data path still pays enough input/output representation cost to lose against the scalar implementation for this three-operation workload. This is not a speedup result. These are CPU software rates on a GitHub-hosted runner, not physical gate throughput and not evidence of L3 residency.
+
+The next benchmark separates the end-to-end path from a plane-resident path in which four input tensors are transposed once before timing and remain in their 8×8 plane tiles during the operation chain. Both paths retain exact output checks. The separate resident-path measurement is intended to quantify the benefit of keeping MatrixFlow-native data in its working representation across stages; its result must be reported separately from the packed end-to-end result.
