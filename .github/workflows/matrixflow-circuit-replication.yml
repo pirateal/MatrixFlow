@@ -5,10 +5,13 @@ on:
   push:
     branches: [matrixflow-cache-hunter-v1]
     paths:
-      - "experiments/circuit_replication/**"
-      - "docs/MATRIXFLOW_CACHE_CIRCUIT_FABRIC.md"
+      - "experiments/circuit_replication/matrix_circuit_replication.cpp"
       - ".github/workflows/matrixflow-circuit-replication.yml"
   workflow_dispatch:
+
+concurrency:
+  group: matrixflow-icrb-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
