@@ -31,6 +31,15 @@ sequence_manager_module.DHT = MatrixFlowIPFSDHT
 from petals import AutoDistributedModelForCausalLM
 
 MODEL_NAME = os.environ.get("MODEL_NAME", "bigscience/bloom-560m")
+MODEL_DTYPE = os.environ.get("MODEL_DTYPE", "float32").lower()
+TORCH_DTYPE_MAP = {
+    "float32": torch.float32,
+    "bfloat16": torch.bfloat16,
+    "float16": torch.float16,
+}
+if MODEL_DTYPE not in TORCH_DTYPE_MAP:
+    raise ValueError(f"Unsupported MODEL_DTYPE={MODEL_DTYPE!r}; choose {sorted(TORCH_DTYPE_MAP)}")
+MODEL_TORCH_DTYPE = TORCH_DTYPE_MAP[MODEL_DTYPE]
 DHT_PREFIX = os.environ["MF_DHT_PREFIX"]
 BOOTSTRAP = (
     "/dns/bootstrap1.petals.dev/tcp/31337/p2p/"
@@ -99,8 +108,8 @@ def _load_distributed_model():
     torch.set_num_threads(TORCH_THREADS)
     torch.set_num_interop_threads(1)
     print(
-        f"MFC_API_MODEL_LOAD=START model={MODEL_NAME} torch_threads={TORCH_THREADS} "
-        f"cpu_count={os.cpu_count()}",
+        f"MFC_API_MODEL_LOAD=START model={MODEL_NAME} dtype={MODEL_DTYPE} "
+        f"torch_threads={TORCH_THREADS} cpu_count={os.cpu_count()}",
         flush=True,
     )
     tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
@@ -108,7 +117,7 @@ def _load_distributed_model():
         MODEL_NAME,
         initial_peers=[BOOTSTRAP],
         dht_prefix=DHT_PREFIX,
-        torch_dtype=torch.float32,
+        torch_dtype=MODEL_TORCH_DTYPE,
         low_cpu_mem_usage=True,
     )
 
@@ -151,7 +160,7 @@ def _load_distributed_model():
 
     # Verify the full distributed route before declaring the HTTP API ready.
     hidden_size = int(model.config.hidden_size)
-    warmup_input = torch.randn(1, 1, hidden_size, dtype=torch.float32)
+    warmup_input = torch.randn(1, 1, hidden_size, dtype=MODEL_TORCH_DTYPE)
     print(
         f"MFC_API_DIRECT_RPC_WARMUP=START shape={tuple(warmup_input.shape)}",
         flush=True,
@@ -373,7 +382,9 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
     session_position_end = int(session.position)
     result = {
         "model": MODEL_NAME,
+        "model_dtype": MODEL_DTYPE,
         "model_type": getattr(model.config, "model_type", None),
+        "model_dtype": MODEL_DTYPE,
         "hidden_size": int(model.config.hidden_size),
         "transformer_layers": int(
             getattr(model.config, "num_hidden_layers", EXPECTED_BLOCKS)
@@ -479,6 +490,7 @@ async def health():
     return {
         "status": "ready" if runtime["ready"] else "starting",
         "model": MODEL_NAME,
+        "model_dtype": MODEL_DTYPE,
         "workers": len(runtime["workers"]),
         "remote_blocks": runtime["remote_blocks"],
         "expected_workers": EXPECTED_WORKERS,
