@@ -16,13 +16,13 @@ jobs:
       matrix:
         include:
           - id: 0
-            runner: ubuntu-22.04
+            runner: ubuntu-24.04
           - id: 1
-            runner: ubuntu-22.04
+            runner: ubuntu-24.04
           - id: 2
-            runner: ubuntu-22.04
+            runner: ubuntu-24.04
           - id: 3
-            runner: ubuntu-22.04
+            runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +43,15 @@ jobs:
           name: cache-cohort-node-${{ matrix.id }}
           path: out/
           if-no-files-found: error
+      - name: Keep qualifying high-cache runner active for selection
+        run: |
+          l3=$(awk '$1=="l3_bytes"{print $2}' out/node-${{ matrix.id }}.txt)
+          if [ "$l3" -ge 268435456 ]; then
+            echo "HIGH_CACHE_NODE_ACTIVE=PASS l3_bytes=$l3"
+            sleep 300
+          else
+            echo "HIGH_CACHE_NODE_ACTIVE=NO l3_bytes=$l3"
+          fi
   verify_four_node_cohort:
     needs: cache_node
     runs-on: ubuntu-24.04
