@@ -250,3 +250,23 @@ revision is [#52058337732](https://github.com/pirateal/MatrixFlow/actions/runs/5
 hosted validation is pending. The prior graph proof remains valid, but the
 simultaneous-four-host claim remains unproven until the selected intervals
 overlap in the new run.
+
+
+## Timing-corrected distributed graph run — PASS
+
+Run [#52058060239](https://github.com/pirateal/MatrixFlow/actions/runs/52058060239)
+completed successfully with nanosecond graph-shard timestamps.
+
+- Six candidates met the 256 MiB L3 qualification threshold.
+- The selected four candidates reported 480 MiB + 260 MiB + 260 MiB + 260 MiB
+  = 1,260 MiB aggregate L3 across separate cache domains.
+- Distributed graph packet validation, halo comparison, exact row coverage,
+  six-node coordinator suffix and final scalar comparison all passed.
+- Scalar and AVX2-hybrid graph checksums both equalled
+  `2188098810294502337`.
+
+The selected graph shard intervals still did not overlap. The new bounded-repeat
+implementation is intended to measure actual concurrent shard computation
+rather than the few milliseconds needed for a single tiny row tile. Its next
+validation is queued as
+[#52058337732](https://github.com/pirateal/MatrixFlow/actions/runs/52058337732).
