@@ -59,3 +59,10 @@ The project now also includes the latest four-worker artifact exchange implement
 These designs target four independent CPU workers and 12 directed peer edges using GitHub Actions Artifacts as asynchronous store-and-forward. The intended acceptance condition is that each worker verifies three incoming peer payloads and receives three acknowledgements for its outgoing payload.
 
 **Current status: not passed.** The latest observed runs for the four-runner workflow (52102597269 and 52102608141, 27 December 2026) concluded failure and returned no workflow jobs in the run-jobs endpoint. No successful four-runner all-to-all result is recorded yet. The two-runner GitHub-native exchange remains the separate passed control ([52101879486](https://github.com/pirateal/MatrixFlow/actions/runs/52101879486)). Diagnose the jobless workflow failure before claiming the four-worker extension works.
+
+
+## CPU-runner Ollama browser chat — 27 December 2026
+
+The project now includes `runner-chat/server.py`, `runner-chat/index.html`, `runner-chat/README.md` and `.github/workflows/matrixflow-ollama-chat.yml`. The intended service runs Ollama on an Ubuntu CPU runner, preloads a selected model (default `llama3.2:3b`), streams responses to an authenticated browser UI, and exposes the UI through a Cloudflare Tunnel. No GPU is required.
+
+**Current status: not deployed.** Latest run [52103121263](https://github.com/pirateal/MatrixFlow/actions/runs/52103121263) failed at `Validate required secrets`; Ollama installation, model pull, web server and tunnel steps were skipped. The workflow requires repository secrets `CLOUDFLARE_TUNNEL_TOKEN` and `CHAT_ACCESS_PASSWORD`. The previous attempt [52103062061](https://github.com/pirateal/MatrixFlow/actions/runs/52103062061) also failed. Add the secrets only in the destination repository's Actions secrets; never commit them or put them in workflow inputs.
