@@ -34,3 +34,32 @@ This workflow only runs short read-only inventory probes and uploads small JSON 
 ## Next milestone
 
 After examining the collected profiles, select any guest-visible multi-socket/multi-NUMA candidates for a NUMA locality benchmark. If none are visible, determine whether a configured larger-runner SKU or a self-hosted bare-metal multi-socket host is needed to expose the underlying topology.
+
+## Interconnect inventory extension
+
+The Linux probe also records the interconnect/device side of each runner:
+
+- PCIe endpoints, class codes, vendor/device IDs, bound driver, negotiated and maximum link speed/width, and IOMMU-group presence.
+- Network interfaces, link state, MTU and reported link speed, without MAC or IP addresses.
+- InfiniBand/RDMA device presence and port names.
+- GPU/display and accelerator-class PCIe devices where exposed.
+- Thunderbolt/USB4 device presence.
+- Motherboard vendor/model where DMI exposes it.
+
+### Interpretation limits
+
+PCIe endpoint properties do not reveal the entire physical switch tree. Device presence does not prove peer-to-peer DMA is enabled. IOMMU grouping, ACS and root-complex topology can constrain P2P routing. The probe does not issue DMA or change platform settings.
+
+RDMA device presence is stronger evidence of a high-performance fabric than a fast Ethernet NIC alone, but usable RDMA still depends on drivers, provider libraries, permissions, network configuration and a reachable peer. This inventory phase generates no RDMA traffic.
+
+FPGA discovery is best-effort. Boards may present vendor-specific PCIe functions, so a generic scan cannot reliably identify every FPGA. A later targeted pass should recognise common vendor IDs/drivers and query vendor utilities only when installed. It should also inspect FPGA device nodes and loaded runtime modules.
+
+### Interconnects to classify
+
+1. CPU socket fabric: Intel UPI, AMD Infinity Fabric/xGMI, ARM coherent mesh links, inferred through exposed socket and NUMA topology.
+2. On-board expansion: PCIe generation/width, switch hierarchy, ACS/IOMMU constraints and peer-to-peer DMA capability.
+3. Rack-scale fabric: InfiniBand, RoCE/RDMA, Ethernet speeds and MTU.
+4. Accelerator fabrics: NVLink/NVSwitch where visible, GPU peer access, FPGA PCIe links and DMA interfaces.
+5. Memory fabric: CXL devices, switches and memory regions where the operating system exposes them.
+
+The next phase must measure links rather than infer performance from labels: CPU cache-line latency, local/remote NUMA bandwidth, PCIe DMA bandwidth, GPU/FPGA peer transfers where supported, and RDMA ping-pong/bandwidth only when a safe peer endpoint exists.
