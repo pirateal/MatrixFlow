@@ -91,17 +91,32 @@ def main():
         if a.role=="server":
             import subprocess
             out=subprocess.run(["ip","-j","-4","addr"],capture_output=True,text=True,check=False).stdout
-            rows=json.loads(out or "[]"); candidates=[]
+            rows=json.loads(out or "[]")
+            # Select the address on the interface used by the default outbound route.
+            # Blindly taking the first RFC1918 address can select docker0/bridge IPs
+            # that are private but unreachable from another runner.
+            route=subprocess.run(["ip","-j","route","get","1.1.1.1"],capture_output=True,text=True,check=False).stdout
+            route_rows=json.loads(route or "[]")
+            route_src=(route_rows[0].get("prefsrc") or route_rows[0].get("src")) if route_rows else None
+            route_dev=route_rows[0].get("dev") if route_rows else None
+            candidates=[]
             for row in rows:
                 for x in row.get("addr_info",[]):
                     try:
                         import ipaddress
                         ip=ipaddress.ip_address(x.get("local",""))
-                        if ip.version==4 and ip.is_private and not ip.is_loopback and not ip.is_link_local: candidates.append(str(ip))
+                        if ip.version==4 and ip.is_private and not ip.is_loopback and not ip.is_link_local:
+                            candidates.append({"ip":str(ip),"dev":row.get("ifname"),"scope":x.get("scope")})
                     except ValueError: pass
-            if not candidates: raise RuntimeError("no RFC1918 worker address")
-            auth_post(a.broker_url+"/register",a.secret,{"worker_id":a.worker_id,"architecture":platform.machine(),"private_ip":candidates[0],"port":a.port})
-            print("MHRF_TCP_SERVER_READY architecture="+platform.machine(),flush=True)
+            selected=next((x for x in candidates if x["ip"]==route_src),None)
+            if selected is None and route_dev:
+                selected=next((x for x in candidates if x["dev"]==route_dev),None)
+            if selected is None and candidates:
+                selected=candidates[0]
+            if selected is None: raise RuntimeError("no RFC1918 worker address")
+            print("MHRF_TCP_SERVER_ROUTE dev="+str(route_dev)+" src="+str(bool(route_src))+" candidates="+str(len(candidates))+" selected_dev="+str(selected["dev"]),flush=True)
+            auth_post(a.broker_url+"/register",a.secret,{"worker_id":a.worker_id,"architecture":platform.machine(),"private_ip":selected["ip"],"port":a.port})
+            print("MHRF_TCP_SERVER_READY architecture="+platform.machine()+" bind=0.0.0.0 port="+str(a.port),flush=True)
             time.sleep(360)
         else:
             deadline=time.monotonic()+180; peer=None
