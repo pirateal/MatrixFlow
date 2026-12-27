@@ -113,6 +113,9 @@ def make_handler(store):
                 self.send_json(400, {"error":"bad_request"})
 
         def do_GET(self):
+            if self.path == "/health":
+                self.send_json(200, {"status": "ready"})
+                return
             if not self.auth():
                 self.send_json(403, {"error":"forbidden"}); return
             from urllib.parse import parse_qs, urlsplit
