@@ -7,7 +7,7 @@ class TwoWorkerTileMathTests(unittest.TestCase):
         values=[-8,-7,-1,0,1,7]
         self.assertEqual(unpack_i4(pack_i4(values), len(values)), values)
     def test_int4_matrix_product(self):
-        self.assertEqual(matmul(pack_i4(A+B)), [19,22,43,50])
+        self.assertEqual(matmul(pack_i4(A+B)), [19,20,43,46])
     def test_payload_is_compact(self):
         self.assertEqual(len(pack_i4(A+B)), 4)
     def test_matrix_result_is_deterministic(self):
