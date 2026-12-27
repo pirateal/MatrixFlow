@@ -115,6 +115,19 @@ jobs:
           sudo sed -i "s/__AUDIO_TOKEN__/$AUDIO_TOKEN/g" /etc/nginx/sites-available/default
           sudo nginx -t
           sudo systemctl restart nginx
+          echo "Waiting for noVNC/websockify on 127.0.0.1:6080..."
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          if ! curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null; then
+            echo "noVNC upstream did not start"
+            echo "--- websockify process ---"; pgrep -af websockify || true
+            echo "--- websockify log ---"; cat /tmp/websockify.log || true
+            echo "--- x11vnc process/log ---"; pgrep -af x11vnc || true; cat /tmp/x11vnc.log || true
+            echo "--- listening sockets ---"; ss -lntp || true
+            exit 1
+          fi
           curl -fsS http://127.0.0.1:8080/vnc.html >/dev/null
           curl -fsS http://127.0.0.1:8080/ | grep -q 'Enable desktop audio'
           echo "VNC_PASSWORD=$VNC_PASSWORD" >> "$GITHUB_ENV"
