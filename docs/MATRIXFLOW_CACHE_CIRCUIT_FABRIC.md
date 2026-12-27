@@ -124,7 +124,8 @@ The native self-test includes:
 1. Exhaustive evaluation of all 16 × 16 input pairs for each of four opcodes: 1,024 cases.
 2. 65,536 seeded random circuit lanes.
 3. Exact comparison of all output nibbles and ADD carry bits against a separate scalar ALU function.
-4. Timed working-set runs verify every circuit instance, not merely a checksum or sample.
+4. Two-stage ALU-to-ALU composition: stage 1 feeds its 4-bit result and the original A input into stage 2; both exhaustive and seeded lane sets are checked against a separate scalar cascade reference.
+5. Timed working-set runs verify every circuit instance, not merely a checksum or sample.
 
 The scalar path is both a correctness oracle and a throughput baseline. Its throughput comparison must be described accurately: it iterates one lane at a time and extracts/assembles lane values from the same bit-plane layout. This highlights the bit-sliced representation's batch parallelism, but it is not a comparison against a highly optimised vendor ALU or an independently optimised array-of-structures implementation.
 
@@ -175,9 +176,9 @@ Observed local quick-profile results:
 
 | Working set | Circuit instances | Bit-sliced evaluations/s | Scalar lane evaluations/s | Ratio |
 |---:|---:|---:|---:|---:|
-| 1 MiB | 524,288 | 11.49 billion | 100.33 million | 114.55× |
-| 4 MiB | 2,097,152 | 12.97 billion | 100.33 million | 129.26× |
-| 16 MiB | 8,388,608 | 12.39 billion | 105.64 million | 117.28× |
+| 1 MiB | 524,288 | 13.80 billion | 106.95 million | 129.07× |
+| 4 MiB | 2,097,152 | 13.37 billion | 102.33 million | 130.63× |
+| 16 MiB | 8,388,608 | 12.80 billion | 104.33 million | 122.67× |
 
 All cases reported exact output equality. These results are an initial local proof that bit-sliced lanes can amortise the logical circuit work. They are not measurements on the Xeon 6975P-C target, they do not establish L3 residency, and the ratio is specific to this scalar baseline and container/compiler configuration. Re-run on the target CPUs before drawing hardware conclusions.
 
@@ -208,7 +209,8 @@ ICRB is complementary: it measures the population and execution of logical circu
 
 ### Gate C — connected circuit networks
 
-- Implement 4-bit ALU chains and ALU → register-bank → ALU datapaths.
+- **Initial two-stage ALU-to-ALU cascade is implemented and exact-tested** (the second ALU consumes the first stage's 4-bit output and the original A operand).
+- Extend the cascade to distinct operation selectors and ALU → register-bank → ALU datapaths.
 - Test deterministic dependency order and state update semantics.
 - Compare full output state against a scalar circuit interpreter.
 - Measure instances/second, state bytes/instance and dependency/branch cost.
