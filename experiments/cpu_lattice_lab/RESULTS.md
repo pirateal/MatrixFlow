@@ -255,3 +255,15 @@ This repeat confirms the large ratio is not solely a first-sample/warm-up artifa
 ## All-to-all runner exchange — run 4
 
 Run [`52050504656`](https://github.com/pirateal/MatrixFlow/actions/runs/52050504656) passed the expanded distributed topology: four compute workers, four independent peer-receiver jobs, and one final aggregator. Every peer receiver downloaded and validated all four worker result artifacts. All peer jobs and the aggregator completed successfully; the aggregate covered all 512 rows and 262,144 matrix elements with exact serial-reference agreement. This confirms cross-runner all-to-all fan-out through the artifact relay, but not direct TCP between hosted runners or a speedup claim.
+
+
+## Warning-clean fused AVX2 confirmation — run 41
+
+Run [`52050660748`](https://github.com/pirateal/MatrixFlow/actions/runs/52050660748) passed all four Ubuntu 22.04/24.04 portable/AVX2 jobs after removing the final unused constant. Both AVX2 jobs compiled without kernel warnings and passed exact checksums at all sizes.
+
+| Runner | 65,536 values | 1,048,576 values | 16,777,216 values |
+|---|---:|---:|---:|
+| Ubuntu 22.04 AVX2 | 97.58× | 103.05× | 101.84× |
+| Ubuntu 24.04 AVX2 | 87.02× | 88.45× | 89.34× |
+
+These are ratios against the scalar packed-nibble reference on the same runner, with warm-up excluded from timing. They validate the fused kernel's arithmetic and repeatability on these hosted CPUs. They are not yet a fair comparison to an optimized unpacked SIMD dot product or end-to-end GEMM; those are the next comparison gates.
