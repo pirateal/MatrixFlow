@@ -222,3 +222,20 @@ Use only normal GitHub Actions scheduling and the concurrency/usage limits avail
 
 ---
 **Current conclusion:** MatrixFlow has verified 20 simultaneously active, distinct GitHub runner VMs reporting Intel Xeon 6975P-C and exactly 480 MiB of VM-visible L3 each. The measured aggregate is **9.375 GiB**, with at least **52.771 seconds** of common active overlap at the audit snapshot. This achieves the 20-machine acquisition target. Physical cache independence, sustained MatrixFlow performance, and the larger 64 GiB target remain unproven.
+
+
+## 10. Target-host MatrixFlow circuit benchmark integration
+
+The existing [6975P-C cache/FP4 benchmark workflow](../.github/workflows/matrixflow-6975pc-cache-bench.yml) now also runs MatrixFlow's complete virtual circuit family on each exact-target hit. The probe requires the exact Intel Xeon 6975P-C model token and exactly 480 MiB of deduplicated VM-visible L3 before any circuit benchmark is run.
+
+On each accepted worker the workflow compiles and self-tests:
+
+- [ICRB isolated 4-bit ALU population](../experiments/circuit_replication/matrix_circuit_replication.cpp)
+- [Stateful ALU/register-bank/ALU pipeline](../experiments/circuit_replication/matrix_pipeline_benchmark.cpp)
+- [Recurrent two-ALU feedback circuit](../experiments/circuit_replication/matrix_feedback_benchmark.cpp)
+
+It then runs quick or full working-set sweeps; the default full profile covers 16, 64, 128, 256, 384, 448, 480 and 512 MiB. A report packager validates each JSON schema and exactness flag and attaches the per-host CPU model, visible cache groups, RAM, compiler and runner metadata.
+
+**First target-host run:** [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105) was launched by the workflow integration commit and is currently queued. Its 256 candidate jobs are configured for up to 20 parallel workers. Do not treat candidates as acquired until their exact-match probe reports and circuit artifacts have uploaded. Do not describe the requested working-set allocations as proof of L3 residency or physical cache exclusivity.
+
+**Acceptance for this phase:** collect per-host reports; verify exact CPU/L3 identity and distinct runner IDs; compare isolated ALU, stateful pipeline and recurrent feedback curves against the existing cache/FP4 measurements; identify the per-host throughput and latency knee. Use hardware cache counters only where the hosted guest exposes them; record unavailable counters rather than inferring them.
