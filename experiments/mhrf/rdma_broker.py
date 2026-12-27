@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Short-lived, authenticated rendezvous broker for two-worker RDMA tests.
-
-The broker carries endpoint metadata and result status only. It never proxies
-RDMA packets and never counts its Cloudflare tunnel as an RDMA data path.
-"""
+"""Authenticated RDMA rendezvous broker; metadata only, never an RDMA relay."""
 from __future__ import annotations
 
 import argparse
@@ -14,12 +10,11 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
-
-GROUPS = tuple(
-    [f"x86_64_{index}" for index in range(4)]
-    + [f"aarch64_{index}" for index in range(4)]
-)
+PAIR_GROUPS = tuple([f"x86_64_{i}" for i in range(4)] +
+                    [f"aarch64_{i}" for i in range(4)])
+GROUPS = PAIR_GROUPS + ("roce_fabric",)
 
 
 class RDMABroker:
@@ -29,6 +24,9 @@ class RDMABroker:
         self.servers: dict[str, dict[str, Any]] = {}
         self.clients: dict[str, dict[str, Any]] = {}
         self.results: dict[str, dict[str, Any]] = {}
+        self.fabric_servers: list[dict[str, Any]] = []
+        self.fabric_clients: dict[str, dict[str, Any]] = {}
+        self.fabric_results: list[dict[str, Any]] = []
 
     @staticmethod
     def valid_private_ip(value: Any) -> bool:
@@ -38,15 +36,13 @@ class RDMABroker:
         except ValueError:
             return False
 
-    def register(self, role: str, group: str, profile: dict[str, Any]) -> tuple[bool, str]:
-        if role not in ("server", "client") or group not in GROUPS:
-            return False, "invalid_role_or_group"
-        worker_id = str(profile.get("worker_id", ""))
-        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", worker_id):
-            return False, "invalid_worker_id"
-        row = {
-            "worker_id": worker_id,
-            "architecture": group,
+    @staticmethod
+    def _base_row(group: str, profile: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "worker_id": str(profile.get("worker_id", "")),
+            "architecture": str(profile.get("architecture") or "")[:32],
+            "device_family": str(profile.get("device_family") or "")[:16],
+            "group": group,
             "device": str(profile.get("device") or "")[:40],
             "kernel_driver": str(profile.get("kernel_driver") or "")[:40],
             "local_state": str(profile.get("local_state") or "")[:80],
@@ -56,32 +52,60 @@ class RDMABroker:
             "perftest_version": str(profile.get("perftest_version") or "")[:80],
             "registered_unix": time.time(),
         }
+
+    def register(self, role: str, group: str, profile: dict[str, Any]) -> tuple[bool, str]:
+        if role not in ("server", "client") or group not in GROUPS:
+            return False, "invalid_role_or_group"
+        row = self._base_row(group, profile)
+        worker_id = row["worker_id"]
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", worker_id):
+            return False, "invalid_worker_id"
+
         if role == "server":
             private_ip = profile.get("private_ip")
             if not self.valid_private_ip(private_ip):
                 return False, "server_must_register_rfc1918_ipv4"
             try:
                 port = int(profile.get("port", 18515))
+                gid_index = int(profile.get("gid_index", -1))
             except (TypeError, ValueError):
-                return False, "invalid_rdma_cm_port"
-            if not 1024 <= port <= 65535:
-                return False, "invalid_rdma_cm_port"
+                return False, "invalid_rdma_port_or_gid_index"
+            if not 1024 <= port <= 65535 or not 0 <= gid_index <= 4096:
+                return False, "invalid_rdma_port_or_gid_index"
             if not row["provider_ready"] or not row["device"]:
                 return False, "server_provider_not_ready"
-            row["private_ip"] = str(private_ip)
-            row["port"] = port
-            row["gid_index"] = int(profile.get("gid_index", -1))
-            if row["gid_index"] < 0 or row["gid_index"] > 4096:
-                return False, "invalid_gid_index"
+            row.update({"private_ip": str(private_ip), "port": port,
+                        "gid_index": gid_index, "claimed_by": None, "result": None})
             with self.lock:
-                self.servers[group] = row
+                if group == "roce_fabric":
+                    if not any(s["worker_id"] == worker_id for s in self.fabric_servers):
+                        self.fabric_servers.append(row)
+                else:
+                    self.servers[group] = row
         else:
+            row["role"] = "client"
             with self.lock:
-                self.clients[group] = row
+                if group == "roce_fabric":
+                    self.fabric_clients[worker_id] = row
+                else:
+                    self.clients[group] = row
         return True, "registered"
 
-    def get_peer(self, group: str) -> dict[str, Any] | None:
+    def get_peer(self, group: str, client_worker_id: str | None = None) -> dict[str, Any] | None:
         with self.lock:
+            if group == "roce_fabric":
+                if not client_worker_id:
+                    return None
+                client = self.fabric_clients.get(client_worker_id)
+                if not client or not client.get("provider_ready"):
+                    return None
+                # Reserve one unique, ready server for this client. This allows
+                # x86-64 clients to pair with ARM64 servers and vice versa.
+                for server in self.fabric_servers:
+                    if server.get("claimed_by") is None and server["worker_id"] != client_worker_id:
+                        server["claimed_by"] = client_worker_id
+                        return dict(server)
+                return None
             server = self.servers.get(group)
             return dict(server) if server else None
 
@@ -98,7 +122,9 @@ class RDMABroker:
             return False
         safe = {
             "status": status,
+            "role": str(result.get("role") or "")[:12],
             "worker_id": str(result.get("worker_id", ""))[:100],
+            "server_worker_id": str(result.get("server_worker_id") or "")[:100],
             "device": str(result.get("device", ""))[:40],
             "gid_type": str(result.get("gid_type", ""))[:40],
             "tcp_private_path": str(result.get("tcp_private_path", ""))[:40],
@@ -109,16 +135,25 @@ class RDMABroker:
             "completed_unix": time.time(),
         }
         with self.lock:
+            if group == "roce_fabric":
+                self.fabric_results = [
+                    x for x in self.fabric_results if x.get("worker_id") != safe["worker_id"]
+                ]
+                self.fabric_results.append(safe)
+                for server in self.fabric_servers:
+                    if server["worker_id"] == safe["server_worker_id"]:
+                        server["result"] = safe
+                return True
             self.results[group] = safe
         return True
 
     def status(self) -> dict[str, Any]:
         with self.lock:
-            result: dict[str, Any] = {"status": "ready", "groups": {}}
-            for group in GROUPS:
+            groups: dict[str, Any] = {}
+            for group in PAIR_GROUPS:
                 server = self.servers.get(group)
                 client = self.clients.get(group)
-                result["groups"][group] = {
+                groups[group] = {
                     "server_registered": bool(server),
                     "server_worker": server.get("worker_id") if server else None,
                     "server_device": server.get("device") if server else None,
@@ -128,42 +163,61 @@ class RDMABroker:
                     "client_worker": client.get("worker_id") if client else None,
                     "result": self.results.get(group),
                 }
-            return result
+            groups["roce_fabric"] = {
+                "server_count": len(self.fabric_servers),
+                "server_workers": [
+                    {"worker_id": s["worker_id"], "architecture": s["architecture"],
+                     "device": s["device"], "gid_type": s["gid_type"],
+                     "claimed": bool(s.get("claimed_by"))}
+                    for s in self.fabric_servers
+                ],
+                "client_count": len(self.fabric_clients),
+                "client_workers": [
+                    {"worker_id": c["worker_id"], "architecture": c["architecture"],
+                     "device": c["device"], "provider_ready": c["provider_ready"]}
+                    for c in self.fabric_clients.values()
+                ],
+                "results": list(self.fabric_results),
+            }
+            return {"status": "ready", "groups": groups}
 
     def report(self) -> str:
         state = self.status()
+        fabric = state["groups"]["roce_fabric"]
+        server_by_id = {s["worker_id"]: s for s in self.fabric_servers}
         lines = [
-            "# MatrixFlow MHRF Phase 2 — two-worker RDMA qualification",
+            "# MatrixFlow MHRF Phase 2 — dynamic cross-architecture RDMA qualification",
             "",
-            "The rendezvous broker carried metadata only. The RDMA test, when passed, ran directly between two worker private endpoints.",
+            "The rendezvous broker exchanged metadata only. Successful RDMA data transfers ran directly between the selected worker private endpoints.",
             "",
-            "| Worker pool | Server | Device | Server verbs ready | Client | Private path / RDMA status | Bandwidth (Gb/s) |",
+            "| Client worker | Client device | Server worker | Server architecture | Server device | Result | Bandwidth (Gb/s) |",
             "|---|---|---|---|---|---|---:|",
         ]
-        for group in GROUPS:
-            row = state["groups"][group]
-            result = row.get("result") or {}
+        for result in fabric["results"]:
+            server = server_by_id.get(result.get("server_worker_id"), {})
             lines.append(
-                f"| {group} | {row.get('server_worker') or 'n/a'} | "
-                f"{row.get('server_device') or 'n/a'} | "
-                f"{'yes' if row.get('server_local_provider_ready') else 'no'} | "
-                f"{row.get('client_worker') or 'n/a'} | "
-                f"{result.get('status') or 'pending'} | "
+                f"| {result.get('worker_id') or 'n/a'} | {result.get('device') or 'n/a'} | "
+                f"{server.get('worker_id') or 'n/a'} | {server.get('architecture') or 'n/a'} | "
+                f"{server.get('device') or 'n/a'} | {result.get('status')} | "
                 f"{result.get('bandwidth_gbps') if result.get('bandwidth_gbps') is not None else 'n/a'} |"
             )
             if result.get("error"):
                 safe_error = result["error"].replace("|", "/").replace("\n", " ")
-                lines.extend(["", f"**{group} diagnostic:** {safe_error}"])
+                lines.extend(["", f"**{result.get('worker_id')} diagnostic:** {safe_error}"])
         lines.extend([
+            "",
+            f"- Ready server registrations: {fabric['server_count']}",
+            f"- Client registrations: {fabric['client_count']}",
+            f"- Client results collected: {len(fabric['results'])}",
             "",
             "## Interpretation",
             "",
-            "- LOCAL_RDMA_READY means the worker kernel device, libibverbs provider, active port, GID table and perftest executable were all detected.",
-            "- RDMA_WRITE_PASS is emitted only when the client perftest exits successfully and reports a measured RDMA WRITE bandwidth result.",
-            "- PRIVATE_PATH_UNREACHABLE means the second worker could not establish the direct private endpoint path; it does not prove the local HCA/provider is defective.",
-            "- RDMA_CM_FAILED or PERFTEST_FAILED means the direct-path attempt did not complete; inspect worker logs and provider details.",
-            "- The Cloudflare tunnel is exclusively control-plane rendezvous. It is not used for RDMA data.",
-            "- GitHub-hosted workers are ephemeral. A successful test demonstrates a transient peer path, not permanent worker allocation or guaranteed repeatability.",
+            "- LOCAL_RDMA_READY means the worker kernel device, libibverbs provider, active port, usable GID and perftest executable were detected.",
+            "- RDMA_WRITE_PASS means perftest completed an actual RDMA WRITE and reported bandwidth.",
+            "- PRIVATE_PATH_UNREACHABLE means the client could not use the server's direct private endpoint; it does not prove the local HCA is defective.",
+            "- RDMA_CM_FAILED or PERFTEST_FAILED means the direct RDMA-CM/perftest attempt did not complete; inspect worker logs.",
+            "- The Cloudflare tunnel is metadata-only and is never used as the RDMA data path.",
+            "- GitHub-hosted VMs are ephemeral; a successful result demonstrates a transient peer pair, not a persistent fabric.",
             "",
         ])
         return "\n".join(lines)
@@ -198,15 +252,17 @@ def handler_for(broker: RDMABroker):
             if not self._auth():
                 self._send(403, {"error": "forbidden"})
                 return
-            if self.path in ("/health", "/status"):
+            parsed = urlsplit(self.path)
+            if parsed.path in ("/health", "/status"):
                 self._send(200, broker.status())
                 return
-            if self.path == "/report":
+            if parsed.path == "/report":
                 self._send(200, {"markdown": broker.report()})
                 return
-            match = re.fullmatch(r"/peer/(x86_64_[0-3]|aarch64_[0-3])", self.path)
+            match = re.fullmatch(r"/peer/(roce_fabric|x86_64_[0-3]|aarch64_[0-3])", parsed.path)
             if match:
-                peer = broker.get_peer(match.group(1))
+                client_id = parse_qs(parsed.query).get("worker_id", [None])[0]
+                peer = broker.get_peer(match.group(1), client_id)
                 if not peer:
                     self._send(404, {"ready": False})
                     return
@@ -220,12 +276,12 @@ def handler_for(broker: RDMABroker):
                 return
             try:
                 data = self._read_json()
-                match = re.fullmatch(r"/register/(server|client)/(x86_64_[0-3]|aarch64_[0-3])", self.path)
+                match = re.fullmatch(r"/register/(server|client)/(roce_fabric|x86_64_[0-3]|aarch64_[0-3])", self.path)
                 if match:
                     ok, reason = broker.register(match.group(1), match.group(2), data)
                     self._send(200 if ok else 409, {"accepted": ok, "reason": reason})
                     return
-                match = re.fullmatch(r"/result/(x86_64_[0-3]|aarch64_[0-3])", self.path)
+                match = re.fullmatch(r"/result/(roce_fabric|x86_64_[0-3]|aarch64_[0-3])", self.path)
                 if match:
                     ok = broker.add_result(match.group(1), data)
                     self._send(200 if ok else 400, {"accepted": ok})
