@@ -1,1 +1,0 @@
-Launch RDP using direct sesman wrapper with private D-Bus startup; verify full XFCE components over real RDP.

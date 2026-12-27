@@ -1,0 +1,84 @@
+{
+  "fingerprint": "2301f58ce01c9aa0e12e08d23638da1480b70f8c5912387003bb7ccf53d8b913",
+  "target_name": "Intel Xeon 6975P-C, 480 MiB guest-visible L3",
+  "signature": {
+    "architecture": "x86_64",
+    "avx2": true,
+    "caches": [
+      {
+        "level": 1,
+        "line_bytes": 64,
+        "shared_cpu_list": "0,2",
+        "size_bytes": 49152,
+        "type": "Data",
+        "ways": 12
+      },
+      {
+        "level": 1,
+        "line_bytes": 64,
+        "shared_cpu_list": "1,3",
+        "size_bytes": 49152,
+        "type": "Data",
+        "ways": 12
+      },
+      {
+        "level": 1,
+        "line_bytes": 64,
+        "shared_cpu_list": "0,2",
+        "size_bytes": 65536,
+        "type": "Instruction",
+        "ways": 16
+      },
+      {
+        "level": 1,
+        "line_bytes": 64,
+        "shared_cpu_list": "1,3",
+        "size_bytes": 65536,
+        "type": "Instruction",
+        "ways": 16
+      },
+      {
+        "level": 2,
+        "line_bytes": 64,
+        "shared_cpu_list": "0,2",
+        "size_bytes": 2097152,
+        "type": "Unified",
+        "ways": 16
+      },
+      {
+        "level": 2,
+        "line_bytes": 64,
+        "shared_cpu_list": "1,3",
+        "size_bytes": 2097152,
+        "type": "Unified",
+        "ways": 16
+      },
+      {
+        "level": 3,
+        "line_bytes": 64,
+        "shared_cpu_list": "0-3",
+        "size_bytes": 503316480,
+        "type": "Unified",
+        "ways": 16
+      }
+    ],
+    "cpu_family": "6",
+    "logical_cpus": 4,
+    "model": "173",
+    "model_name": "Intel(R) Xeon(R) 6975P-C",
+    "stepping": "1",
+    "vendor_id": "GenuineIntel",
+    "visible_physical_cores": 2,
+    "visible_sockets": 1
+  },
+  "l2_bytes_total_vm_visible": 4194304,
+  "l3_bytes_total_vm_visible": 503316480,
+  "scout_observations": 3,
+  "scout_candidate_ids": [
+    3,
+    5,
+    11
+  ],
+  "median_int4_fused_avx2_gops": 38.876746,
+  "selection_rule": "reacquire the proven exact CPU/cache fingerprint; optional ISA mask bits are diagnostic only"
+}

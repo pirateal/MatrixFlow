@@ -36,27 +36,46 @@ def version(package):
 
 def probe_zmq():
     started = time.perf_counter()
+    ctx = None
+    receiver = sender = None
     try:
         import zmq
         ctx = zmq.Context()
         receiver = ctx.socket(zmq.PAIR)
         sender = ctx.socket(zmq.PAIR)
-        endpoint = "inproc://matrixflow-zmq-probe"
-        receiver.bind(endpoint)
+        # Exercise the actual TCP transport rather than an in-process queue.
+        receiver.setsockopt(zmq.RCVTIMEO, 5000)
+        sender.setsockopt(zmq.RCVTIMEO, 5000)
+        sender.setsockopt(zmq.SNDTIMEO, 5000)
+        receiver.setsockopt(zmq.LINGER, 0)
+        sender.setsockopt(zmq.LINGER, 0)
+        port = receiver.bind_to_random_port(
+            "tcp://127.0.0.1", min_port=20000, max_port=60000
+        )
+        endpoint = f"tcp://127.0.0.1:{port}"
         sender.connect(endpoint)
-        sender.send_json({"kind": "matrixflow-probe", "value": 42})
+        request = {"kind": "matrixflow-probe", "value": 42}
+        sender.send_json(request)
         received = receiver.recv_json()
-        sender.close()
-        receiver.close()
-        ctx.term()
-        assert received["value"] == 42
+        receiver.send_json({"ack": received["value"], "transport": "tcp"})
+        reply = sender.recv_json()
+        assert received == request
+        assert reply == {"ack": 42, "transport": "tcp"}
         record("zeromq", "passed", started, {
             "version": zmq.__version__,
-            "transport": "inproc PAIR round-trip",
+            "transport": "TCP PAIR bidirectional round-trip",
+            "endpoint": endpoint,
             "payload": received,
+            "reply": reply,
         })
     except Exception as exc:
         record("zeromq", "failed", started, {"error": repr(exc)})
+    finally:
+        for sock in (sender, receiver):
+            if sock is not None:
+                sock.close(linger=0)
+        if ctx is not None:
+            ctx.term()
 
 
 def probe_nats():
@@ -145,7 +164,7 @@ def probe_dask():
     try:
         from dask.distributed import Client, LocalCluster
         cluster = LocalCluster(
-            n_workers=2, threads_per_worker=1, processes=False,
+            n_workers=2, threads_per_worker=1, processes=True,
             dashboard_address=None,
         )
         client = Client(cluster)
@@ -157,6 +176,7 @@ def probe_dask():
         record("dask_distributed", "passed", started, {
             "version": version("distributed"),
             "workers": 2,
+            "worker_mode": "separate processes",
             "tasks": len(values),
             "sum": sum(values),
         })

@@ -1,135 +1,76 @@
-# MatrixFlow
+# MatrixFlow Runner Fabric
 
-**A Revolutionary Approach to Low-Energy, High-Performance Computation**
+**A standalone CPU-runner research and engineering project extracted from MatrixFlow.**
 
-MatrixFlow is a GPU-accelerated framework that replaces traditional binary logic with embedding-based computation in high-dimensional matrices. By harnessing low-energy states and extreme parallelism on NVIDIA GPUs, MatrixFlow delivers energy-efficient, ultra-fast simulations of CPU, memory, DSP, I/O and custom hardware—paving the way for a new era of software-defined “chips” built entirely from matrix operations.
+The purpose of this project is to turn temporary GitHub-hosted CPU runners into a measurable, multi-machine compute fabric. It brings together hardware discovery, bidirectional communication, low-precision MatrixFlow computation, distributed task scheduling, logical memory, recovery, multi-peer AI inference, and remote desktop/media experiments.
 
----
+This project is deliberately CPU-first. GPU/CUDA workers are optional capabilities, not a requirement for the base system.
 
-## 🔑 Key Features
+## Project objectives
 
-- **Embedding-Based Logic**  
-  Perform logic gates (AND, OR, XOR, etc.) directly within dense matrix embeddings—no transistors or branch instructions required.  
-- **Low-Energy Matrix Flow**  
-  Exploit matrix energy minima to guide computation, reducing wasted operations and power draw.  
-- **GPU Acceleration**  
-  Leverage CUDA-enabled parallelism (via CuPy, PyTorch or similar) to scale effortlessly from 8×8 up to 16 384×16 384 matrices.  
-- **Quantum-Inspired**  
-  Draw inspiration from quantum amplitude embeddings to minimize energy usage while maximizing computational throughput.  
-- **Modular Architecture**  
-  Plug-and-play submodules for CPU emulation, memory management, RAID-style disk simulation, DSP pipelines, RF modem logic and more.
+1. Discover actual guest-visible CPU, cache, memory, storage, network and accelerator capabilities.
+2. Register independent workers and maintain a live resource inventory.
+3. Establish the best available communication path: direct RDMA when genuinely usable, direct TCP when reachable, authenticated relay otherwise, and GitHub Artifacts for staged handoff.
+4. Run deterministic FP4/INT4 tasks across workers and independently verify every result.
+5. Build a distributed runtime with worker heartbeats, task leases, scheduling, bounded queues, logical memory, caching and recovery.
+6. Coordinate MatrixFlow tiles and circuit branches through the Virtual Integrated Circuit.
+7. Explore multi-peer CPU inference, cache-aware placement and remote media offload.
+8. Benchmark end-to-end performance against serial CPU and conventional transport baselines.
 
----
+## Repository layout
 
-## 🚀 Getting Started
+- `experiments/hardware_fabric/` — guest-visible runner hardware scout.
+- `experiments/mhrf/` — MatrixFlow Hardware Resource Fabric discovery, transport qualification, relay and RDMA probes.
+- `experiments/distributed_tcp_fabric/` — framed TCP, FP4 packing, ODC, VIC, task scheduling, adaptive credits and worker protocols.
+- `experiments/mf_drp/` and `experiments/mf_drp_graph/` — reversible FP4 logic, INT4 tiles and graph execution.
+- `experiments/mf_drp_scaling/`, `experiments/cpu_lattice_lab/`, `experiments/cache_fabric/` — CPU scaling, lattice, cache and tiled-GEMM experiments.
+- `experiments/runner_fabric/` and `experiments/avx2_communication_engine/` — runner scheduling and native CPU communication experiments.
+- `experiments/cloudflare_relay/` and `experiments/github_native_fabric/` — outbound relay and GitHub-native exchange.
+- `experiments/petals-eight-worker/` — multi-peer CPU model-serving experiments.
+- `experiments/remote_media/` and `experiments/single-linux-desktop/` — remote desktop/media experiments.
+- `.github/workflows/` — manually dispatchable and path-scoped runner experiments.
+- `docs/` — architecture, evidence, limitations and development plans.
 
-### Prerequisites
+Original source paths are retained where workflows depend on them.
 
-- **Python** 3.7 or higher  
-- **CUDA Toolkit** 11.0+  
-- **NVIDIA GPU** (e.g. GeForce RTX 3060)  
-- **CuPy** (or PyTorch with CUDA support)  
-- **NumPy**, **SciPy**
+## Start here
 
-### Installation
+1. Read [the runner-fabric architecture](docs/RUNNER_FABRIC_ARCHITECTURE.md).
+2. Read [the evidence and status register](docs/VALIDATION_STATUS.md).
+3. Read [the transport classification](docs/TRANSPORTS_AND_NETWORKING.md).
+4. Start with the protocol tests and the two-/eight-worker TCP workflows.
+5. Move to ODC and multi-worker FP4 tasks only after transport integrity passes.
 
-```bash
-git clone https://github.com/pirateal/MatrixFlow.git
-cd MatrixFlow
-python -m venv venv
-source venv/bin/activate       # On Windows: venv\Scripts\activate
-pip install --upgrade pip
-pip install -r requirements.txt
-▶️ Running a Quick Demo
-bash
-Copy
-Edit
-# CPU emulator test
-python sandbox/templates/cpu_emulator_test.py
+Open **GitHub → Actions** and select a workflow with **Run workflow**. Some workflows are experiments and may require environment-specific support, secrets, Cloudflare deployment, or a compatible private network. Read each workflow's prerequisites before dispatching it.
 
-# Tensor-clock oscillator demo
-jupyter notebook examples/tensor_clock_demo/demo.ipynb
-🔨 Basic Usage
-python
-Copy
-Edit
-import numpy as np
-from matrixflow import MatrixCompute
+## Evidence rules
 
-# Define two 2×2 matrices for AND-gate simulation
-A = np.array([[1, 0],
-              [1, 1]])
-B = np.array([[1, 1],
-              [0, 1]])
+A green workflow is not sufficient by itself to claim a performance gain. Every report must distinguish:
 
-mc = MatrixCompute(A, B)
-result = mc.and_operation()
-print("AND result:\n", result)
-📈 Achievements to Date
-Embedding-Based Logic Gates
-Validated AND, OR, XOR at scales up to 16 384×16 384 matrices.
+- hardware visible inside a guest from physical host topology;
+- local RDMA readiness from a successful peer RDMA transfer;
+- direct TCP from TCP through a relay;
+- live streaming from artifact-mediated store-and-forward;
+- protocol correctness from useful distributed computation;
+- compute-only time from complete end-to-end time;
+- successful distributed inference from faster inference.
 
-Full 8080 CPU Emulation
-All ALU ops, memory reads/writes and carry-propagation handled via matrix transforms.
+No workflow may report relay throughput as RDMA bandwidth or claim direct peer connectivity when a relay carried the payload.
 
-Matrix-Based PACTOR Modem & SDR
-RF data paths simulated in parallel, supporting FT8/JT65/WSPR modes.
+## Security
 
-Matrix-Oscillator Clock
-Deterministic, matrix-driven “clock” with sub-nanosecond precision benchmarks.
+Use run-scoped random credentials. Never commit secrets, tunnel URLs, bearer tokens, private endpoint details, or VNC passwords. Public runners are ephemeral. Do not expose unauthenticated file servers or discovery dashboards. The experimental ODC TCP prototype is not production security: protect it with a trusted tunnel or add TLS and per-worker credentials before using it with sensitive data.
 
-Matrix RAID Engine
-RAID0/RAID1 via tiled matrix-disk images and GPU-accelerated parity logic.
+## Current project status
 
-🌌 Vision & Roadmap
-Dynamic Flow Control
-Real-time adaptation of matrix energy landscapes to optimize runtime efficiency.
+The copied technology includes demonstrated multi-worker FP4 computation, eight-peer logical messaging, persistent TCP sessions and recovery, a 12-slot ODC run, two-/four-peer CPU Petals inference, authenticated relay transfer, runner hardware discovery, and remote media tests.
 
-Advanced Embeddings
-Explore tensor decompositions and quantum-inspired state encodings.
+Direct runner-to-runner TCP and end-to-end RDMA remain unproven in the tested GitHub-hosted allocations. Some experimental artifact and model speed-sweep workflows have known failures. See [VALIDATION_STATUS.md](docs/VALIDATION_STATUS.md).
 
-Hardware Integration
-Partner with FPGA/ASIC vendors to craft custom tensor-core-style silicon.
+## Relationship to MatrixFlow
 
-AI-Assisted Ecosystem
-Auto-generated docs, example sandboxes and CI-driven index to keep MatrixFlow evolving.
+This is a focused runner-engineering workspace, not a replacement for the MatrixFlow computational research repository. It preserves the MatrixFlow-specific kernels and protocols needed to develop the distributed runner platform. Future NPU, model and hardware integrations can be added as optional worker capabilities.
 
-🤝 Contributing
-We welcome all kinds of contributions—whether it’s new matrix modules, performance optimizations, docs or example notebooks.
+## Project extraction
 
-Fork the repo & create a descriptive branch
-
-Adhere to PEP 8 and existing code style
-
-Add front-matter metadata to any new docs
-
-Write tests for new features
-
-Open a PR referencing related issues
-
-See CONTRIBUTING.md for full details.
-
-📜 License
-MatrixFlow is released under the MIT License. See LICENSE for details.
-
-✉️ Contact & Acknowledgments
-Questions or ideas? Open an issue or discussion on GitHub.
-Thanks to the open-source ecosystem—CuPy, PyTorch, NumPy, SciPy—and to everyone pushing the frontiers of computation.
-
-markdown
-Copy
-Edit
-Embedding-Based GPU Computation • Low-Energy Matrix Flow • Software-Defined Chips
-MatrixFlow: Reimagining computation at the intersection of mathematics, physics and next-gen hardware.
-
-
-## Browser Linux Desktop
-
-The confirmed GitHub Actions XFCE + noVNC browser desktop setup is documented in [docs/REMOTE_DESKTOP.md](docs/REMOTE_DESKTOP.md). Launch it from the [MatrixFlow XFCE Browser Desktop workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-xfce-desktop.yml).
-
-
-## Remote Media Offload
-
-MatrixFlow's remote desktop remains the lightweight XFCE + noVNC control plane. Video acceleration is being developed as a separate media plane so browser playback can use the viewer's local hardware decoder where supported.
-
-See [Remote Media Offload architecture and milestones](docs/REMOTE_MEDIA_OFFLOAD.md) and run the [Remote Media CPU Baseline workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-remote-media-baseline.yml) to measure conventional FFmpeg CPU encode/decode performance.
+This is a standalone project tree on the `runner-platform` branch of `pirateal/MatrixFlow`. The available GitHub connection can create branches and commit files but does not expose repository creation. Once a separate `MatrixFlow-Runner-Fabric` repository is created, this branch can be migrated there without changing the original `main` branch.

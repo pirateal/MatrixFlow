@@ -1,1 +1,0 @@
-Retry XFCE with XDG runtime/config/cache/data directories assigned to alex and a dedicated private D-Bus session.
