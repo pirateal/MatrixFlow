@@ -98,7 +98,58 @@ The v2 worker accepts power-of-two dimensions from 64 through 8192 and supports 
 
 The coordinator checks packet size and metadata, verifies each packet checksum, verifies complete non-overlapping row coverage, reassembles the INT64 output and compares every element against the full scalar INT64 reference. It also requires a positive common wall-clock interval across the four selected workers.
 
-The serial smoke test in workflow run [#52065850636](https://github.com/pirateal/MatrixFlow/actions/runs/52065850636) passed the v2 binary packet round-trip at 128 × 128. The same run then reacquired candidates against the known 6975P-C target and is executing the 4096 × 4096 × 4096 workload. Its final coordinator comparison is required before the 4096 benchmark is counted as validated.
+The serial smoke test in workflow run [#52065850636](https://github.com/pirateal/MatrixFlow/actions/runs/52065850636) passed the v2 binary packet round-trip at 128 × 128. That same workflow then reacquired the exact Xeon 6975P-C cohort and completed the 4096 × 4096 × 4096 workload with full coordinator verification. The measured result is recorded below.
+
+
+
+## Measured 4096³ homogeneous cohort result — 27 December 2026
+
+GitHub Actions run [#52065850636](https://github.com/pirateal/MatrixFlow/actions/runs/52065850636) completed successfully. The report artifact is \`mf-drp-homogeneous-4096-results\`.
+
+The workflow reused the pinned target profile \`xeon_6975p_c_480mib.json\` and launched 144 fresh Ubuntu 24.04 candidates. **32 candidates** matched the exact Intel Xeon 6975P-C CPU/cache fingerprint and successfully produced binary shard packets:
+
+| Shard | Exact-match packets |
+|---:|---:|
+| 0 | 9 |
+| 1 | 9 |
+| 2 | 7 |
+| 3 | 7 |
+| **Total** | **32** |
+
+The selector chose one worker for each row range and required a positive shared execution interval. The selected VMs all matched the Xeon 6975P-C fingerprint with 480 MiB guest-visible L3, 4 MiB guest-visible L2, four logical CPUs and two visible physical cores.
+
+### Selected 4096³ workers
+
+| Shard / rows | Candidate | Full-matrix baseline | Shard kernel per pass |
+|---|---:|---:|---:|
+| 0 / 0–1023 | 28 | 4,398.412 ms | 1,107.704 ms |
+| 1 / 1024–2047 | 33 | 4,435.967 ms | 1,117.968 ms |
+| 2 / 2048–3071 | 38 | 4,522.165 ms | 1,128.421 ms |
+| 3 / 3072–4095 | 27 | 4,504.069 ms | 1,129.807 ms |
+
+### Exact result and scaling
+
+- Workload: 4096 × 4096 × 4096 packed signed-INT4 GEMM.
+- Total work: 68,719,476,736 MACs.
+- Full output: 4096 × 4096 values, each checked against the INT64 scalar reference.
+- Exact output checksum: \`16479496863165681904\`.
+- Common worker execution overlap: 23.830362999 seconds.
+- Slowest shard: 1,129.806538 ms/pass.
+- Matched full single-host baseline: 4,504.06918 ms.
+- Median of selected full single-host baselines: 4,470.01819 ms.
+- Compute-only speedup: **3.98658445×**.
+- Four-worker compute-only efficiency: **99.6646%**.
+- Distributed full-matrix equivalents: 0.885107287 per second.
+
+The coordinator reported \`MF_DRP_INT4_V2_REFERENCE=EXACT\`, \`MF_DRP_INT4_V2_COMMON_OVERLAP=PASS\` and \`MF_DRP_INT4_V2=PASS\`.
+
+### What this establishes
+
+The homogeneous cohort result is not limited to the cache-small 512³ case. The same pinned Xeon profile sustained an exactly verified four-way row partition at 4096³, with essentially fourfold kernel-compute scaling.
+
+The v2 packets use checked INT32 payload values after INT64 computation. Each selected packet is 16,777,296 bytes before artifact compression. Thirty-two matching candidates produced packets, allowing the coordinator to choose an overlapping set with the lowest slowest-shard time.
+
+This remains a compute-only, artifact-relayed experiment. The input matrices are regenerated locally from the deterministic seed; the workflow does not yet stream the input operands to workers, measure peer links, or include artifact transfer/startup/reconstruction in the speedup. Each GitHub-hosted VM is ephemeral and is released when its job ends. Cache figures remain guest-visible topology, not exclusive physical cache reservations.
 
 ## Expected outputs
 
