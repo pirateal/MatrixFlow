@@ -66,14 +66,23 @@ static int run_device(struct ibv_device *dev) {
     }
     if(!port) { errno=ENODEV; fail("find_active_ethernet_port"); goto out; }
 
-    /* GID values are deliberately not printed. Try the first usable RoCE GID. */
+    /* Prefer an IPv4-mapped RoCE GID over a link-local GID. GID values
+       are deliberately not printed; query_gid alone does not identify GID type. */
+    int first_nonzero_gid=-1;
     for(int g=0;g<32;g++) {
         memset(&gid,0,sizeof(gid));
         if(ibv_query_gid(ctx,(uint8_t)port,g,&gid)==0) {
-            int nonzero=0; for(size_t k=0;k<sizeof(gid.raw);k++) nonzero |= gid.raw[k]!=0;
-            if(nonzero) { gid_index=g; break; }
+            int nonzero=0;
+            for(size_t k=0;k<sizeof(gid.raw);k++) nonzero |= gid.raw[k]!=0;
+            if(!nonzero) continue;
+            if(first_nonzero_gid<0) first_nonzero_gid=g;
+            int ipv4_mapped=1;
+            for(int k=0;k<10;k++) if(gid.raw[k]!=0) ipv4_mapped=0;
+            if(gid.raw[10]!=0xff || gid.raw[11]!=0xff) ipv4_mapped=0;
+            if(ipv4_mapped) { gid_index=g; break; }
         }
     }
+    if(gid_index<0) gid_index=first_nonzero_gid;
     if(gid_index<0) { errno=EADDRNOTAVAIL; fail("find_nonzero_gid"); goto out; }
     printf("PASS stage=select_port_gid port=%d gid_index=%d mtu=%d\n",port,gid_index,pa.active_mtu);
 
