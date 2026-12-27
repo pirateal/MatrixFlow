@@ -58,11 +58,15 @@ def parse_cpuinfo(text: str, architecture: str | None = None) -> dict[str, Any]:
     flags = set(first.get("flags", first.get("Features", "")).split())
     core_ids: set[tuple[str, str]] = set()
     socket_ids: set[str] = set()
-    for index, record in enumerate(records):
-        socket_id = record.get("physical id", "0")
-        core_id = record.get("core id", record.get("processor", str(index)))
-        core_ids.add((socket_id, core_id))
-        socket_ids.add(socket_id)
+    topology_records = 0
+    for record in records:
+        socket_id = record.get("physical id")
+        core_id = record.get("core id")
+        if socket_id is not None:
+            socket_ids.add(socket_id)
+        if socket_id is not None and core_id is not None:
+            core_ids.add((socket_id, core_id))
+            topology_records += 1
     feature_names = ("avx", "avx2", "avx512f", "avx512_vnni", "avx_vnni",
                      "sse4_2", "aes", "sha_ni", "neon", "asimd", "sve", "sve2",
                      "atomics", "crc32", "dotprod", "i8mm")
@@ -75,10 +79,48 @@ def parse_cpuinfo(text: str, architecture: str | None = None) -> dict[str, Any]:
         "model": first.get("model") or first.get("CPU part"),
         "stepping": first.get("stepping"),
         "logical_cpus": len(records),
-        "visible_physical_cores": len(core_ids),
-        "visible_sockets": len(socket_ids),
+        "visible_physical_cores": len(core_ids) if topology_records == len(records) else None,
+        "visible_sockets": len(socket_ids) if socket_ids else None,
         "flags": sorted(flags),
         "features": {name: name in flags for name in feature_names},
+    }
+
+
+
+def parse_lscpu_summary(result: dict[str, Any]) -> dict[str, Any]:
+    """Extract guest-visible topology/model fields from lscpu -J."""
+    if result.get("returncode") != 0 or not result.get("stdout"):
+        return {}
+    try:
+        rows = json.loads(result["stdout"]).get("lscpu", [])
+        fields = {
+            str(row.get("field", "")).rstrip(":"): str(row.get("data", "")).strip()
+            for row in rows
+        }
+    except (json.JSONDecodeError, TypeError, AttributeError):
+        return {}
+
+    def integer(name: str) -> int | None:
+        try:
+            return int(fields[name].split()[0])
+        except (KeyError, ValueError, IndexError):
+            return None
+
+    cores_per_socket = integer("Core(s) per socket")
+    sockets = integer("Socket(s)")
+    visible_cores = (
+        cores_per_socket * sockets
+        if cores_per_socket is not None and sockets is not None else None
+    )
+    feature_flags = set(fields.get("Flags", "").split())
+    return {
+        "model_name": fields.get("Model name") or None,
+        "vendor": fields.get("Vendor ID") or fields.get("Vendor") or None,
+        "visible_physical_cores": visible_cores,
+        "visible_sockets": sockets,
+        "threads_per_core": integer("Thread(s) per core"),
+        "max_mhz": fields.get("CPU max MHz"),
+        "features": feature_flags,
     }
 
 
@@ -267,6 +309,20 @@ def collect_profile(args: argparse.Namespace) -> int:
 
     caches = read_cache_topology()
     lscpu = run_command(["lscpu", "-J"])
+    lscpu_summary = parse_lscpu_summary(lscpu)
+    for field in ("model_name", "vendor", "visible_physical_cores", "visible_sockets"):
+        if lscpu_summary.get(field) is not None:
+            cpu[field] = lscpu_summary[field]
+    cpu["lscpu_topology"] = {
+        key: value for key, value in lscpu_summary.items() if key != "features"
+    }
+    if lscpu_summary.get("features"):
+        feature_names = set((cpu.get("flags") or [])) | lscpu_summary["features"]
+        cpu["flags"] = sorted(feature_names)
+        for feature in ("avx", "avx2", "avx512f", "avx512_vnni", "avx_vnni",
+                        "sse4_2", "aes", "sha_ni", "neon", "asimd", "sve", "sve2",
+                        "atomics", "crc32", "dotprod", "i8mm"):
+            cpu.setdefault("features", {})[feature] = feature in feature_names
     lscpu_extended = run_command(["lscpu", "-e=CPU,CORE,SOCKET,NODE,CACHE,ONLINE"])
     lsblk = command_json(["lsblk", "-J", "-b",
                           "-o", "NAME,TYPE,SIZE,ROTA,RO,TRAN,FSTYPE,MOUNTPOINTS,MODEL"])
