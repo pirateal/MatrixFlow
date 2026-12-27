@@ -1,8 +1,19 @@
 # MatrixFlow Conway Life — 20-CPU Distributed Cellular Automaton Plan
 
-**Status:** proposed experiment; no Conway benchmark has been run yet.  
+**Status:** single-CPU engine and four-worker live halo prototype committed; GitHub validation is pending. The 20-worker scale-out remains proposed.  
 **Hardware target:** 20 simultaneously acquired Intel Xeon 6975P-C GitHub-hosted VMs, each reporting 480 MiB of unique guest-visible L3.  
 **Branch:** matrixflow-cache-hunter-v1.
+
+
+## 0. Implementation progress
+
+- [Single-CPU scalar and packed-bit Conway prototype](MATRIXFLOW_CONWAY_SINGLE_CPU_IMPLEMENTATION.md)
+- [Threaded kernel and four-partition halo simulator](MATRIXFLOW_CONWAY_PARALLEL_PARTITION_MILESTONE.md)
+- [Four-worker live MFC1 halo exchange](MATRIXFLOW_CONWAY_FOUR_WORKER_LIVE_HALO.md)
+- Live worker source: `experiments/conway_life/conway_distributed_worker.py`
+- Live four-worker workflow: `.github/workflows/matrixflow-conway-four-worker-live.yml`
+
+The four-worker prototype uses a 128 × 128 toroidal board split into four 64 × 64 tiles. Each worker sends its perimeter to its three peers through the authenticated MFC1 message relay, reconstructs its local halo, updates only its tile, and checks every generation against a scalar reference. The workflow has been accepted by GitHub and is queued; do not call the live run successful until all four workers, gateway and cleanup have passed.
 
 ## 1. Core idea
 
