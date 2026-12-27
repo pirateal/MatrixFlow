@@ -1,0 +1,82 @@
+name: MatrixFlow Ollama Rolling Web Chat
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Ollama model to load"
+        required: true
+        default: "llama3.2:3b"
+  push:
+    paths:
+      - ".github/workflows/matrixflow-ollama-chat.yml"
+      - "runner-chat/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-ollama-web-chat
+  cancel-in-progress: true
+
+jobs:
+  ollama-web-chat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate required secrets
+        env:
+          TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+          CHAT_PASSWORD: ${{ secrets.CHAT_ACCESS_PASSWORD }}
+        run: |
+          test -n "$TUNNEL_TOKEN" || { echo "::error::Add repository secret CLOUDFLARE_TUNNEL_TOKEN"; exit 1; }
+          test -n "$CHAT_PASSWORD" || { echo "::error::Add repository secret CHAT_ACCESS_PASSWORD"; exit 1; }
+
+      - name: Install Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl enable ollama
+          sudo systemctl start ollama
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+
+      - name: Pull and preload model
+        env:
+          MODEL: ${{ inputs.model || 'llama3.2:3b' }}
+        run: |
+          ollama pull "$MODEL"
+          curl -fsS http://127.0.0.1:11434/api/generate -d "$(jq -n --arg model "$MODEL" '{model:$model,prompt:"",keep_alive:-1}')" >/dev/null
+
+      - name: Start authenticated rolling chat web app
+        env:
+          CHAT_ACCESS_PASSWORD: ${{ secrets.CHAT_ACCESS_PASSWORD }}
+          OLLAMA_MODEL: ${{ inputs.model || 'llama3.2:3b' }}
+        run: |
+          nohup python3 runner-chat/server.py > /tmp/matrixflow-chat.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/health >/dev/null && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/health
+
+      - name: Start Cloudflare public tunnel
+        env:
+          TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+        run: |
+          curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared tunnel --no-autoupdate run --token "$TUNNEL_TOKEN" &
+          echo $! > /tmp/cloudflared.pid
+
+      - name: Keep chat session alive
+        run: |
+          echo "Ollama rolling chat is running. Open the Cloudflare tunnel hostname configured for this tunnel."
+          while true; do
+            curl -fsS http://127.0.0.1:8080/health >/dev/null || { echo "Chat server stopped"; exit 1; }
+            sleep 30
+          done
