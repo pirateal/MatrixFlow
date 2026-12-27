@@ -1,0 +1,258 @@
+name: MatrixFlow MHRF Phase 2 - dynamic cross-architecture RDMA qualification
+
+concurrency:
+  group: mhrf-rdma-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches:
+      - mhrf/phase2-rdma-qualification
+    paths:
+      - 'experiments/mhrf/rdma_*.py'
+      - 'experiments/mhrf/rdma_*.c'
+      - 'experiments/mhrf/test_rdma_qualification.py'
+      - '.github/workflows/mhrf-rdma-qualification.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  preflight:
+    name: Validate RDMA probe and rendezvous
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run parser, security and broker tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libibverbs-dev
+          gcc -O2 -Wall -Wextra -Werror \
+            experiments/mhrf/rdma_gid_probe.c -o rdma_gid_probe -libverbs
+          ./rdma_gid_probe
+          python3 experiments/mhrf/rdma_probe.py self-test
+          python3 experiments/mhrf/test_rdma_qualification.py
+
+  hub:
+    name: Start metadata-only rendezvous and collect RDMA results
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start one-run authenticated broker and Cloudflare tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y curl python3
+          curl -fsSL --retry 3 \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          secret=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+          echo "::add-mask::$secret"
+          echo "MHRF_RDMA_SECRET=$secret" >> "$GITHUB_ENV"
+          python3 -u experiments/mhrf/rdma_broker.py \
+            --secret "$secret" --port 8766 > /tmp/mhrf-rdma-broker.log 2>&1 &
+          echo $! > /tmp/mhrf-rdma-broker.pid
+          ready=false
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 2 \
+              -H "Authorization: Bearer $secret" \
+              http://127.0.0.1:8766/health >/tmp/mhrf-rdma-local-health.json; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          [[ "$ready" == "true" ]] || {
+            cat /tmp/mhrf-rdma-broker.log || true
+            echo "RDMA rendezvous broker did not start"
+            exit 1
+          }
+          cloudflared tunnel --url http://127.0.0.1:8766 --no-autoupdate \
+            >/tmp/mhrf-rdma-cloudflared.log 2>&1 &
+          echo $! > /tmp/mhrf-rdma-cloudflared.pid
+          tunnel_url=""
+          for attempt in $(seq 1 120); do
+            tunnel_url=$(grep -Eo 'https://[A-Za-z0-9-]+\.trycloudflare\.com' \
+              /tmp/mhrf-rdma-cloudflared.log | head -n 1 || true)
+            if [[ -n "$tunnel_url" ]] && \
+              curl -fsS --max-time 8 -H "Authorization: Bearer $secret" \
+              "$tunnel_url/health" >/tmp/mhrf-rdma-public-health.json; then
+              break
+            fi
+            tunnel_url=""
+            sleep 2
+          done
+          [[ -n "$tunnel_url" ]] || {
+            cat /tmp/mhrf-rdma-cloudflared.log || true
+            echo "RDMA control-plane tunnel did not become reachable"
+            exit 1
+          }
+          mkdir -p hub-config
+          python3 - "$tunnel_url" "$secret" <<'PY'
+          import json,sys
+          with open("hub-config/hub-config.json","w") as f:
+              json.dump({"url":sys.argv[1],"secret":sys.argv[2]},f)
+          PY
+          echo "MHRF_RDMA_CONTROL_BROKER_READY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mhrf-rdma-control-config
+          path: hub-config/hub-config.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for both worker pairs to report
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 120); do
+            curl -fsS --max-time 8 \
+              -H "Authorization: Bearer $MHRF_RDMA_SECRET" \
+              http://127.0.0.1:8766/status >/tmp/mhrf-rdma-status.json
+            complete=$(python3 - <<'PY'
+          import json
+          state=json.load(open("/tmp/mhrf-rdma-status.json"))["groups"]["roce_fabric"]
+          clients=[x for x in state.get("results",[]) if x.get("role")=="client"]
+          print(str(len(clients) >= 8).lower())
+          PY
+          )
+            if [[ "$complete" == "true" ]]; then break; fi
+            sleep 3
+          done
+          mkdir -p report
+          curl -fsS -H "Authorization: Bearer $MHRF_RDMA_SECRET" \
+            http://127.0.0.1:8766/report > report/rdma-report.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          d=json.load(open("report/rdma-report.json"))
+          Path("report/MHRF_RDMA_PHASE2.md").write_text(d.get("markdown",""))
+          print("MHRF_RDMA_REPORT_GENERATED=PASS")
+          PY
+          curl -fsS -H "Authorization: Bearer $MHRF_RDMA_SECRET" \
+            http://127.0.0.1:8766/status > report/status.json
+          cat report/MHRF_RDMA_PHASE2.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Show broker diagnostics
+        if: always()
+        shell: bash
+        run: |
+          cat /tmp/mhrf-rdma-broker.log || true
+          cat /tmp/mhrf-rdma-cloudflared.log || true
+      - name: Stop metadata broker and tunnel
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f /tmp/mhrf-rdma-cloudflared.pid ]]; then kill "$(cat /tmp/mhrf-rdma-cloudflared.pid)" 2>/dev/null || true; fi
+          if [[ -f /tmp/mhrf-rdma-broker.pid ]]; then kill "$(cat /tmp/mhrf-rdma-broker.pid)" 2>/dev/null || true; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mhrf-rdma-phase2-report
+          path: report/
+          if-no-files-found: warn
+          retention-days: 30
+
+  workers:
+    name: ${{ matrix.runner }} ${{ matrix.role }} RDMA candidate ${{ strategy.job-index }}
+    needs: preflight
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, role: server }
+          - { runner: ubuntu-24.04, role: server }
+          - { runner: ubuntu-24.04, role: server }
+          - { runner: ubuntu-24.04, role: server }
+          - { runner: ubuntu-24.04-arm, role: server }
+          - { runner: ubuntu-24.04-arm, role: server }
+          - { runner: ubuntu-24.04-arm, role: server }
+          - { runner: ubuntu-24.04-arm, role: server }
+          - { runner: ubuntu-24.04, role: client }
+          - { runner: ubuntu-24.04, role: client }
+          - { runner: ubuntu-24.04, role: client }
+          - { runner: ubuntu-24.04, role: client }
+          - { runner: ubuntu-24.04-arm, role: client }
+          - { runner: ubuntu-24.04-arm, role: client }
+          - { runner: ubuntu-24.04-arm, role: client }
+          - { runner: ubuntu-24.04-arm, role: client }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install RDMA userspace providers and perftest
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            rdma-core ibverbs-providers ibverbs-utils libibverbs-dev perftest \
+            iproute2 pciutils ethtool
+          gcc -O2 -Wall -Wextra -Werror \
+            experiments/mhrf/rdma_gid_probe.c -o rdma_gid_probe -libverbs
+          command -v ibv_devices
+          command -v ibv_devinfo
+          command -v ib_write_bw
+      - name: Verify local verbs, GID and provider state
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          python3 experiments/mhrf/rdma_probe.py collect \
+            --gid-tool ./rdma_gid_probe \
+            --output out/rdma-qualification.json
+      - name: Wait for this run's rendezvous configuration
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          found=false
+          for attempt in $(seq 1 120); do
+            response=$(curl -fsS \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100")
+            found=$(printf '%s' "$response" | python3 -c \
+              'import json,sys; d=json.load(sys.stdin); print(str(any(x["name"]=="mhrf-rdma-control-config" for x in d.get("artifacts",[]))).lower())')
+            if [[ "$found" == "true" ]]; then break; fi
+            sleep 2
+          done
+          [[ "$found" == "true" ]] || {
+            echo "RDMA broker configuration artifact did not appear"
+            exit 1
+          }
+      - name: Download one-run broker configuration
+        uses: actions/download-artifact@v4
+        with:
+          name: mhrf-rdma-control-config
+          path: hub-config
+          run-id: ${{ github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run dynamic direct RDMA WRITE endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          broker_url=$(python3 -c 'import json; print(json.load(open("hub-config/hub-config.json"))["url"])')
+          secret=$(python3 -c 'import json; print(json.load(open("hub-config/hub-config.json"))["secret"])')
+          echo "::add-mask::$secret"
+          python3 experiments/mhrf/rdma_pair_worker.py \
+            --role '${{ matrix.role }}' \
+            --group 'roce_fabric' \
+            --worker-id '${{ matrix.role }}-${{ matrix.runner }}-${{ github.run_id }}-${{ strategy.job-index }}' \
+            --broker-url "$broker_url" \
+            --secret "$secret" \
+            --output-dir out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mhrf-rdma-${{ matrix.runner }}-${{ matrix.role }}-${{ strategy.job-index }}
+          path: out/
+          if-no-files-found: warn
+          retention-days: 14
