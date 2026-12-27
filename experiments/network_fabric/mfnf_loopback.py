@@ -60,7 +60,7 @@ class Relay:
 
 
 async def worker(worker_id, port, result):
-    reader, writer = await asyncio.open_connection(HOST, port)
+    reader, writer = await asyncio.open_connection(HOST, port, limit=PAYLOAD_BYTES * 2)
     await send(writer, {"type": "register", "worker": worker_id})
     registered = json.loads(await asyncio.wait_for(reader.readline(), 10))
     assert registered == {"type": "registered", "worker": worker_id}
