@@ -86,13 +86,13 @@ jobs:
         run: |
           set -euo pipefail
           READY=0
-          for attempt in $(seq 1 1440); do
+          for attempt in $(seq 1 60); do
             rm -rf selection
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-five-token-selection --dir selection >/dev/null 2>&1 && test -s selection/selection.json; then
               READY=1
               break
             fi
-            if (( attempt % 12 == 0 )); then echo "Waiting for two-host selection: elapsed_seconds=$((attempt * 5))"; fi
+            if (( attempt % 12 == 0 )); then echo "Waiting for worker selection: elapsed_seconds=$((attempt * 5))"; fi
             sleep 5
           done
           if [ "$READY" -ne 1 ]; then echo "::error::Timed out waiting for selection."; exit 1; fi
@@ -295,6 +295,7 @@ jobs:
           python3 experiments/five_xeon_token/orchestrator.py select \
             --target "$TARGET_COUNT" --timeout 300 --output selection/selection.json
       - name: Publish exact two-worker selection
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: mf-five-token-selection
