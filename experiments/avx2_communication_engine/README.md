@@ -41,15 +41,9 @@ Workflow run [#52048886240](https://github.com/pirateal/MatrixFlow/actions/runs/
 
 ### Independent-process transport test
 
-Workflow run [#52049128156](https://github.com/pirateal/MatrixFlow/actions/runs/52049128156) passed both CI jobs. The portable job ran a separate sender and receiver process over TCP loopback; the receiver checked every frame or the bulk payload checksum.
+The first one-shot result is retained below as historical data. The current benchmark now performs one discarded warm-up and five measured repetitions per mode, reporting median throughput, min/max elapsed time, application bytes, and sender `send()` syscall count. Application byte counts include protocol headers but exclude TCP/IP/Ethernet framing and retransmissions.
 
-- Framed, one frame at a time: 625.3 MB/s, integrity PASS.
-- Framed, groups of 16: 607.3 MB/s, integrity PASS.
-- Plain bulk buffer: 348.8 MB/s, integrity PASS.
-
-In this single run, grouping did not improve the two-process result; plain bulk was slower under this checksum/receive implementation. This is a useful warning against assuming batching or a simpler wire format is automatically faster. The threaded loopback and forked-process results differ, which is expected to be sensitive to host scheduling, buffering, and measurement overhead.
-
-These are one-run measurements on hosted CI machines, not stable hardware-independent performance guarantees. Both tests use the local TCP stack, not a physical network or separate compute nodes. They do not yet measure CPU cycles, queueing, multi-host behavior, or network-interface effects.
+The repeated test keeps the same 8 MiB payload and receiver-side integrity checks. It is still localhost TCP; it is intended to reduce single-sample noise, not to represent inter-machine networking. The plain bulk path and framed paths perform different checksum granularities (whole-buffer versus per-frame), so interpret throughput as an end-to-end protocol comparison, not a pure framing-cost isolation.
 
 ## What this does not claim
 
