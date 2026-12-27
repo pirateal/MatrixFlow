@@ -1,30 +1,36 @@
 # MatrixFlow GitHub-Native Bidirectional Fabric
 
-Status: implementation committed; live GitHub Actions run required for validation.
+Status: **two-runner exchange verified**; higher-entropy payload generation and CPU timing instrumentation added.
 
-## Design
+## Verified milestone
 
-Two independent GitHub-hosted Ubuntu runners exchange binary payloads using only GitHub Actions Artifacts and the GitHub Actions REST API. No Cloudflare account, public listener, third-party relay, or long-lived secret is required.
+Two independent Ubuntu 24.04 GitHub-hosted CPU runner jobs completed the bidirectional exchange successfully:
 
-Each runner:
-1. Generates a deterministic role-specific binary payload.
-2. Publishes it as a run-scoped artifact.
-3. Polls the current workflow run's artifact listing until the peer payload appears.
-4. Downloads and verifies the peer payload using SHA-256.
-5. Computes a deterministic reverse-and-XOR transform over the received bytes.
-6. Publishes its response artifact and waits for the peer's response.
-7. Downloads and verifies the response identity, length and checksum.
+- [Run #2 — 52101879486](https://github.com/pirateal/MatrixFlow/actions/runs/52101879486)
+- [Run #1 — 52101680267](https://github.com/pirateal/MatrixFlow/actions/runs/52101680267)
 
-The two jobs execute independently and overlap. This is simultaneous bidirectional application-level exchange, but it is **artifact-mediated store-and-forward**, not a live socket, streaming transport, direct runner-to-runner TCP, or RDMA.
+Both directions reported `BIDIRECTIONAL_RESPONSE_VERIFIED`. Receivers checked peer identity, payload length, SHA-256, and exact transformed bytes. Each runner sent and received 4 MiB; all four expected artifacts were present in each run.
+
+This confirms a working, bidirectional **GitHub artifact-mediated store-and-forward path** between independent CPU runner jobs. It does not establish live socket streaming, direct runner-to-runner TCP, RDMA, or sustained transport goodput.
+
+## Protocol
+
+Each runner generates a role-specific binary payload, publishes it as a run-scoped artifact, polls the current run's artifact listing for the peer payload, downloads and verifies it, computes a deterministic reverse-and-XOR transform, publishes a response artifact, then downloads and verifies the peer response. The two jobs run independently and overlap.
+
+GitHub Actions REST API is used for artifact discovery; official Actions artifact actions handle upload and download. No GPU, public listener, Cloudflare account, or long-lived secret is required. Artifact exchange is store-and-forward, not a live data stream.
+
+## Benchmark data and interpretation
+
+The original test used a repeating byte pattern. Its tiny compressed artifact size (about 17 KB for 4 MiB raw) was a compression effect, not evidence of unusually fast transfer.
+
+The updated generator uses a deterministic SHA-256 counter stream to create high-entropy test data and reduce compression bias. It reports payload generation, local SHA-256, artifact discovery delay and poll count, local read, transform, and response/verification hashing. Download and upload wall times can be read from the corresponding Actions step logs; they are not isolated by the script. These are application-side measurements, not GitHub's internal wire-transfer measurements.
+
+For a meaningful benchmark, run 4, 16, and 64 MiB payloads several times each. Record raw bytes, compressed artifact sizes, publish/discovery delay, download step duration, transform and checksum CPU time, total workflow duration, and success/failure. Label any calculated rate as **end-to-end artifact exchange rate**, never raw network throughput. Hosted runner placement and service load vary.
 
 ## Run
 
-Open Actions → **MatrixFlow GitHub-Native Bidirectional Runner Exchange** → Run workflow. Select a payload size from 1 to 64 MiB per runner (default 4 MiB).
+Open Actions → **MatrixFlow GitHub-Native Bidirectional Runner Exchange** → Run workflow. Select 1–64 MiB per runner (default 4 MiB). Start with 4 MiB, then 16 and 64 MiB.
 
-The workflow needs only the automatically provided `GITHUB_TOKEN` with `actions: read`; artifact upload/download is handled by the official Actions artifact actions.
+## Next engineering step
 
-## Measurements and limitations
-
-The initial milestone proves independent-runner rendezvous, two-way binary exchange, deterministic compute on received data, and exact integrity. It does not yet measure transport goodput accurately or demonstrate a performance advantage. Artifact service latency includes upload finalization, API polling, download and orchestration.
-
-Next, record timestamps for publish start/end, artifact discovery, download completion, transform time and end-to-end round trip. Compare with the existing live TCP/relay fabric using the same payload sizes and repeat counts. Keep artifact transport as a robust control-plane/bulk-handoff path even if a live stream is later added.
+Keep this as a reliable control-plane and bulk-handoff baseline. Benchmark existing TCP/relay experiments separately as live transports. A four-runner experiment should use a defined all-to-all or round-based message graph, unique immutable artifact names, and per-edge integrity checks; report measured peer connectivity separately from artifact-service rendezvous.
