@@ -133,3 +133,5 @@ int main(int argc, char** argv) {
 // Trigger cohort 3 with Ubuntu 22.04 runner allocations.
 
 // Keepalive policy enabled for high-cache cohort candidates.
+
+// Launch next candidate group while qualifying cache nodes remain held.
