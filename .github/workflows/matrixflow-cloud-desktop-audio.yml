@@ -164,7 +164,7 @@ jobs:
             sleep 2
           done
           if [ -z "${URL:-}" ]; then cat /tmp/cloudflared.log; exit 1; fi
-          echo "::add-mask::$URL"
+          # The Quick Tunnel URL is an access address, not a credential; keep it visible.
           {
             echo "### Your MatrixFlow Linux desktop"
             echo
