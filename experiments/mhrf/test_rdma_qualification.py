@@ -24,6 +24,24 @@ broker_module = load("mhrf_rdma_broker", "rdma_broker.py")
 
 
 class RDMATests(unittest.TestCase):
+    def test_choose_gid_prefers_ipv4_mapped_roce_v2(self):
+        entries = [
+            {"index": 0, "type": "RoCE v2", "address_family": "ipv6",
+             "private_ipv4_assigned": True, "netdev": "eth0"},
+            {"index": 1, "type": "RoCE v2", "address_family": "ipv4_mapped",
+             "private_ipv4_assigned": True, "netdev": "eth0"},
+        ]
+        self.assertEqual(probe.choose_gid(entries)["index"], 1)
+
+    def test_choose_gid_keeps_roce_v2_priority(self):
+        entries = [
+            {"index": 0, "type": "RoCE v1", "address_family": "ipv4_mapped",
+             "private_ipv4_assigned": True, "netdev": "eth0"},
+            {"index": 3, "type": "RoCE v2", "address_family": "ipv6",
+             "private_ipv4_assigned": True, "netdev": "eth0"},
+        ]
+        self.assertEqual(probe.choose_gid(entries)["index"], 3)
+
     def test_dynamic_broker_cross_arch_matching(self):
         broker = broker_module.RDMABroker("a" * 64)
         ok, _ = broker.register("server", "roce_fabric", {
