@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "matrixflow_bitplane_alu.hpp"
+
 namespace mf_icrb {
 using Clock = std::chrono::steady_clock;
 constexpr std::size_t kLanesPerWord = 64;
@@ -51,28 +53,7 @@ std::uint8_t extract_nibble(const std::uint64_t planes[4], std::size_t lane);
 // MatrixFlow-style circuit mapping: the circuit topology is represented by
 // bit-plane Boolean transforms. Every 64-bit operation evaluates 64 replicas
 // of the same logical 4-bit ALU circuit in parallel.
-void evaluate_alu_planes(const std::uint64_t a[4], const std::uint64_t b[4],
-                         std::uint64_t op0, std::uint64_t op1,
-                         std::uint64_t output[4], std::uint64_t *carry_out) {
-    const std::uint64_t select_add = ~op0 & ~op1;
-    const std::uint64_t select_xor =  op0 & ~op1;
-    const std::uint64_t select_and = ~op0 &  op1;
-    const std::uint64_t select_or  =  op0 &  op1;
-
-    std::uint64_t carry = 0;
-    for (unsigned bit = 0; bit < 4; ++bit) {
-        const std::uint64_t propagate = a[bit] ^ b[bit];
-        const std::uint64_t generate = a[bit] & b[bit];
-        const std::uint64_t sum = propagate ^ carry;
-        carry = generate | (propagate & carry);
-        const std::uint64_t or_value = a[bit] | b[bit];
-        output[bit] = (sum & select_add) |
-                      (propagate & select_xor) |
-                      (generate & select_and) |
-                      (or_value & select_or);
-    }
-    *carry_out = carry & select_add;
-}
+using mf_bitplane::evaluate_alu_planes;
 
 void evaluate_word(CircuitWord &w) {
     evaluate_alu_planes(w.a, w.b, w.op0, w.op1, w.y, &w.carry_out);
