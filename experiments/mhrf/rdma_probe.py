@@ -78,6 +78,7 @@ def parse_gid_tool_output(text: str) -> dict[str, list[dict[str, Any]]]:
                 "type": str(gid.get("type", "unknown")),
                 "netdev": gid.get("netdev"),
                 "ifindex": int(gid.get("ifindex", 0)),
+                "address_family": str(gid.get("address_family", "unknown")),
                 "usable": True,
                 "private_ipv4_assigned": interface_has_private_ipv4(gid.get("netdev")),
             })
@@ -123,10 +124,18 @@ def parse_gid_entries(device_root: Path) -> list[dict[str, Any]]:
             netdev = read_text(netdev_dir / str(index))
             if not gid or gid in ("::", "0.0.0.0", "0000:0000:0000:0000:0000:0000:0000:0000"):
                 continue
+            import ipaddress
+            try:
+                parsed_gid = ipaddress.ip_address(gid)
+                family = "ipv4_mapped" if parsed_gid.version == 6 and parsed_gid.ipv4_mapped else (
+                    "ipv4" if parsed_gid.version == 4 else "ipv6"
+                )
+            except ValueError:
+                family = "unknown"
             entries.append({
                 "port": int(port) if port.isdigit() else port,
                 "index": index, "type": gid_type, "netdev": netdev,
-                "usable": True,
+                "address_family": family, "usable": True,
             })
     return entries
 
@@ -135,10 +144,12 @@ def choose_gid(entries: list[dict[str, Any]]) -> dict[str, Any] | None:
     if not entries:
         return None
 
-    def score(item: dict[str, Any]) -> tuple[int, int, int, int]:
+    def score(item: dict[str, Any]) -> tuple[int, int, int, int, int]:
         kind = str(item.get("type", "")).lower()
+        family = str(item.get("address_family", "")).lower()
         return (
             3 if "roce v2" in kind else 2 if "roce v1" in kind else 1,
+            3 if family == "ipv4_mapped" else 2 if family == "ipv4" else 1 if family == "ipv6" else 0,
             1 if item.get("private_ipv4_assigned") else 0,
             1 if item.get("netdev") else 0,
             -int(item.get("index", 999999)),
