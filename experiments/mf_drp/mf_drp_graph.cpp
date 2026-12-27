@@ -465,7 +465,9 @@ static GraphShardPacket read_graph_shard(const std::string& path) {
     field("nonlinear_checksum",p.nonlinear_checksum);
     field("mixed_checksum",p.mixed_checksum); field("halo_checksum",p.halo_checksum);
     if(p.owned_rows==0 || p.global_rows==0 || p.columns==0 ||
-       p.owned_rows>p.global_rows || p.columns>1'000'000)
+       p.owned_rows>p.global_rows || p.columns>1'000'000 ||
+       p.halo_columns!=p.columns || p.columns>16'000'000 ||
+       p.owned_rows>16'000'000/p.columns)
         throw std::runtime_error("invalid graph shard dimensions: "+path);
     p.nonlinear=read_values(in,p.owned_rows*p.columns,"nonlinear");
     p.mixed=read_values(in,p.owned_rows*p.columns,"mixed");
