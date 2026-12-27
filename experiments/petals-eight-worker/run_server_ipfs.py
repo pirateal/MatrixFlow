@@ -81,7 +81,11 @@ TransformerBackend.inference_step = _matrixflow_profile_backend_inference_step
 _original_rpc_push = TransformerConnectionHandler.rpc_push
 
 
-async def _matrixflow_profile_rpc_push(self, request, context):
+async def _matrixflow_profile_rpc_push(
+    self,
+    request: runtime_pb2.ExpertRequest,
+    context: P2PContext,
+) -> runtime_pb2.ExpertResponse:
     started = time.perf_counter()
     try:
         result = await _original_rpc_push(self, request, context)
