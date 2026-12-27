@@ -86,7 +86,8 @@ static std::vector<int32_t> staged_avx2(
         const size_t im=std::min(tile_m,n-ii);
         for(size_t jj=0;jj<n;jj+=TN) {
             const size_t jn=std::min(TN,n-jj);
-            std::vector<__m256i> acc(im,_mm256_setzero_si256());
+            __m256i acc[8];
+            for(size_t i=0;i<im;++i) acc[i]=_mm256_setzero_si256();
             for(size_t kk=0;kk<n;kk+=tile_k) {
                 const size_t kn=std::min(tile_k,n-kk);
                 for(size_t i=0;i<im;++i)
