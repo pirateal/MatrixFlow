@@ -1,0 +1,47 @@
+name: MatrixFlow Single-Runner Compute Lab
+
+on:
+  push:
+    branches:
+      - matrixflow-single-runner-lab-20261227
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compute-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Record runner baseline
+        run: |
+          echo "## Runner baseline" >> "$GITHUB_STEP_SUMMARY"
+          uname -a | tee -a "$GITHUB_STEP_SUMMARY"
+          lscpu | tee -a "$GITHUB_STEP_SUMMARY"
+          free -h | tee -a "$GITHUB_STEP_SUMMARY"
+          df -h . | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install numerical stack
+        run: python -m pip install --upgrade pip numpy threadpoolctl
+      - name: Run MatrixFlow experiments
+        run: python experiments/single_runner_lab/run_lab.py
+      - name: Publish experiment summary
+        if: always()
+        run: |
+          if [ -f matrixflow-lab-results/report.md ]; then
+            cat matrixflow-lab-results/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload machine-readable results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-single-runner-lab
+          path: matrixflow-lab-results/
+          if-no-files-found: warn
+          retention-days: 30
