@@ -317,3 +317,23 @@ Observed results from the six artifacts:
 Commit 689fa170c1b9a81d7b6477c207a103bbf3868fca changes GID selection to prefer an IPv4-mapped GID (the MANA index-1 form observed in ibv_devinfo) and only fall back to the first nonzero GID. GID values are not printed. The next run will show whether the corrected GID allows the local QPs to reach RTR. Even if it succeeds, a same-host self-target is only a provider diagnostic; it is not a substitute for a connection between two separate hosts.
 
 Workflow run: https://github.com/pirateal/MatrixFlow/actions/runs/52070735437
+
+
+## Preferred-GID follow-up — run 52070909527
+
+The next six-runner workflow also completed successfully. The executable check passed on all six jobs, and the self-test actually ran. The updated selector correctly preferred MANA's IPv4-mapped RoCE v2 GID at index 1 instead of the link-local GID at index 0. However, the result did not change the QP transition outcome:
+
+- Three MANA guests again passed memory registration, two RC QP creations and both INIT transitions.
+- All three failed the first INIT-to-RTR transition with `EPROTO` (71), even when using GID index 1.
+- Two Mellanox guests still had no usable GID and stopped at `EADDRNOTAVAIL` (99).
+- One x64 guest had no RDMA device.
+
+### Revised diagnosis
+
+The failure is not explained merely by selecting the link-local GID. The current test attempts to connect two QPs on the same guest and points each QP back to the same local GID. That is a self-target topology, not a real peer connection. The MANA provider rejects the RTR transition with `EPROTO`; this may be a provider restriction on this self-target path or an attribute/route mismatch. It does not establish that MANA RC QPs cannot connect to another host.
+
+The local experiment has now reached its useful limit: we have verified PD/CQ creation (from the earlier probe), memory registration, RC QP creation, and INIT state on multiple MANA guests. We have **not** demonstrated RTR/RTS, a work request, a completion, or an RDMA payload transfer. The next meaningful test is a controlled two-host MANA RoCE connection with the peer's actual QPN, PSN, GID and registered-memory address/rkey exchanged between endpoints. We should not continue interpreting same-host self-target failures as an RDMA hardware verdict.
+
+Before attempting that network test, we still need to establish that two selected MANA endpoints have a compatible and reachable RoCE path. No listener, tunnel, peer connection or data transfer was opened by run 52070909527.
+
+Workflow run: https://github.com/pirateal/MatrixFlow/actions/runs/52070909527
