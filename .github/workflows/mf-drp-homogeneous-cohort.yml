@@ -1,0 +1,234 @@
+name: MatrixFlow homogeneous runner cohort
+
+concurrency:
+  group: mf-drp-homogeneous-cohort-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: [mf-avx2-communication-unit]
+    paths:
+      - 'experiments/mf_drp_scaling/runner_cohort.py'
+      - 'experiments/mf_drp_scaling/distributed_int4_gemm.cpp'
+      - 'experiments/cpu_lattice_lab/int4_gemm_bench.cpp'
+      - '.github/workflows/mf-drp-homogeneous-cohort.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scout:
+    name: Scout candidate ${{ matrix.candidate }} (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        include:
+          - { candidate: 0, runner: ubuntu-22.04 }
+          - { candidate: 1, runner: ubuntu-24.04 }
+          - { candidate: 2, runner: ubuntu-22.04 }
+          - { candidate: 3, runner: ubuntu-24.04 }
+          - { candidate: 4, runner: ubuntu-22.04 }
+          - { candidate: 5, runner: ubuntu-24.04 }
+          - { candidate: 6, runner: ubuntu-22.04 }
+          - { candidate: 7, runner: ubuntu-24.04 }
+          - { candidate: 8, runner: ubuntu-22.04 }
+          - { candidate: 9, runner: ubuntu-24.04 }
+          - { candidate: 10, runner: ubuntu-22.04 }
+          - { candidate: 11, runner: ubuntu-24.04 }
+          - { candidate: 12, runner: ubuntu-22.04 }
+          - { candidate: 13, runner: ubuntu-24.04 }
+          - { candidate: 14, runner: ubuntu-22.04 }
+          - { candidate: 15, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    env:
+      CANDIDATE_ID: ${{ matrix.candidate }}
+      RUNNER_LABEL: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture scout CPU and cache profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          { date -u +%FT%TZ; hostname; uname -a; lscpu; g++ --version; } > out/host.txt
+          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic \
+            experiments/cpu_lattice_lab/int4_gemm_bench.cpp -o int4_gemm_bench
+          ./int4_gemm_bench 3 | tee out/baseline.csv
+          python3 experiments/mf_drp_scaling/runner_cohort.py profile \
+            --phase scout --candidate "$CANDIDATE_ID" --runner "$RUNNER_LABEL" \
+            --benchmark out/baseline.csv --out out/profile.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-drp-cohort-scout-${{ matrix.candidate }}
+          path: out/
+          if-no-files-found: error
+
+  select_target:
+    name: Select best repeated CPU/cache fingerprint
+    needs: scout
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      profile_json: ${{ steps.target.outputs.profile_json }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mf-drp-cohort-scout-*
+          path: inbox
+          merge-multiple: false
+      - name: Choose target fingerprint
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 experiments/mf_drp_scaling/runner_cohort.py select-target \
+            --inbox inbox --min-count 2 --out target-profile.json | tee target-selection.log
+          profile_json=$(python3 -c 'import json; print(json.dumps(json.load(open("target-profile.json")), separators=(",", ":")))')
+          echo "profile_json=$profile_json" >> "$GITHUB_OUTPUT"
+          cat target-selection.log >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-drp-cohort-selected-target
+          path: target-profile.json
+          if-no-files-found: error
+
+  acquire:
+    name: Probe and acquire candidate ${{ matrix.candidate }}
+    needs: select_target
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include:
+          - { candidate: 0, runner: ubuntu-22.04 }
+          - { candidate: 1, runner: ubuntu-24.04 }
+          - { candidate: 2, runner: ubuntu-22.04 }
+          - { candidate: 3, runner: ubuntu-24.04 }
+          - { candidate: 4, runner: ubuntu-22.04 }
+          - { candidate: 5, runner: ubuntu-24.04 }
+          - { candidate: 6, runner: ubuntu-22.04 }
+          - { candidate: 7, runner: ubuntu-24.04 }
+          - { candidate: 8, runner: ubuntu-22.04 }
+          - { candidate: 9, runner: ubuntu-24.04 }
+          - { candidate: 10, runner: ubuntu-22.04 }
+          - { candidate: 11, runner: ubuntu-24.04 }
+          - { candidate: 12, runner: ubuntu-22.04 }
+          - { candidate: 13, runner: ubuntu-24.04 }
+          - { candidate: 14, runner: ubuntu-22.04 }
+          - { candidate: 15, runner: ubuntu-24.04 }
+          - { candidate: 16, runner: ubuntu-22.04 }
+          - { candidate: 17, runner: ubuntu-24.04 }
+          - { candidate: 18, runner: ubuntu-22.04 }
+          - { candidate: 19, runner: ubuntu-24.04 }
+          - { candidate: 20, runner: ubuntu-22.04 }
+          - { candidate: 21, runner: ubuntu-24.04 }
+          - { candidate: 22, runner: ubuntu-22.04 }
+          - { candidate: 23, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      CANDIDATE_ID: ${{ matrix.candidate }}
+      RUNNER_LABEL: ${{ matrix.runner }}
+      TARGET_PROFILE_JSON: ${{ needs.select_target.outputs.profile_json }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Re-probe fresh VM and compare exact fingerprint
+        id: probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          { date -u +%FT%TZ; hostname; uname -a; lscpu; g++ --version; } > out/host.txt
+          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic \
+            experiments/cpu_lattice_lab/int4_gemm_bench.cpp -o int4_gemm_bench
+          ./int4_gemm_bench 3 | tee out/baseline.csv
+          python3 experiments/mf_drp_scaling/runner_cohort.py profile \
+            --phase acquire --candidate "$CANDIDATE_ID" --runner "$RUNNER_LABEL" \
+            --benchmark out/baseline.csv --out out/profile.json
+          accepted=$(python3 -c 'import json; print(str(json.load(open("out/profile.json"))["accepted"]).lower())')
+          echo "accepted=$accepted" >> "$GITHUB_OUTPUT"
+          echo "Candidate $CANDIDATE_ID accepted=$accepted"
+      - name: Exit rejected candidate (GitHub will dispose of this VM)
+        if: steps.probe.outputs.accepted != 'true'
+        shell: bash
+        run: |
+          echo "MF_DRP_COHORT_REJECTED candidate=$CANDIDATE_ID"
+          echo "Detected fingerprint differs from the selected target; no shard was executed."
+      - name: Build distributed INT4 worker
+        if: steps.probe.outputs.accepted == 'true'
+        run: |
+          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic \
+            experiments/mf_drp_scaling/distributed_int4_gemm.cpp -o distributed_int4_gemm
+      - name: Execute exactly one assigned row shard
+        if: steps.probe.outputs.accepted == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard=$((CANDIDATE_ID % 4))
+          baseline_ms=$(python3 -c 'import json; print(json.load(open("out/profile.json"))["full_matrix_baseline_ms"])')
+          ./distributed_int4_gemm shard "$shard" 4 15000 \
+            "out/worker-$((CANDIDATE_ID % 4)).txt" "$baseline_ms" | tee out/shard.log
+          grep -q 'correctness=PASS' out/shard.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mf-drp-cohort-acquire-${{ matrix.candidate }}
+          path: out/
+          if-no-files-found: warn
+
+  aggregate:
+    name: Select four overlapping matching workers and verify GEMM
+    needs: [select_target, acquire]
+    if: always() && needs.select_target.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TARGET_PROFILE_JSON: ${{ needs.select_target.outputs.profile_json }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mf-drp-cohort-acquire-*
+          path: inbox
+          merge-multiple: false
+      - name: Select one exact-match worker per shard with common overlap
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p combined report
+          printf '%s' "$TARGET_PROFILE_JSON" > target-profile.json
+          python3 experiments/mf_drp_scaling/runner_cohort.py select-acquisition \
+            --inbox inbox --target target-profile.json \
+            --out-dir combined --report report/cohort-selection.md
+      - name: Reassemble and verify exact INT4 output
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic \
+            experiments/mf_drp_scaling/distributed_int4_gemm.cpp -o distributed_int4_gemm
+          ./distributed_int4_gemm verify-shards combined 4 | tee report/distributed-result.txt
+          grep -q '^MF_DRP_INT4_DISTRIBUTED_REFERENCE=EXACT' report/distributed-result.txt
+          grep -q '^MF_DRP_INT4_COMMON_OVERLAP=PASS' report/distributed-result.txt
+          grep -q '^MF_DRP_DISTRIBUTED_INT4=PASS' report/distributed-result.txt
+          {
+            cat report/cohort-selection.md
+            echo
+            echo '## Numerical verification'
+            echo
+            cat report/distributed-result.txt
+            echo
+            echo 'The cohort target was selected from repeated scout fingerprints, then independently rechecked on fresh VMs.'
+            echo 'Rejected VMs exited before shard execution. GitHub-hosted VMs are ephemeral; there is no separate power-off API.'
+            echo 'L2/L3 figures are guest-visible topology, not exclusive cache capacity reserved for this workflow.'
+            echo 'The compute-only comparison excludes candidate discovery, build, startup, artifact transport and coordinator validation.'
+          } > report/MF_DRP_HOMOGENEOUS_COHORT.md
+          cat report/MF_DRP_HOMOGENEOUS_COHORT.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-drp-homogeneous-cohort-results
+          path: report/
+          if-no-files-found: error
