@@ -238,3 +238,10 @@ The following order maximises reuse between projects:
 5. Treat aggregate L3 across hosts as a sum of independent local cache domains, never as one coherent cache.
 6. Do not promote theoretical capacity arithmetic or a microbenchmark ratio into a system-level performance claim.
 7. Keep research branches and deliverables linked back to this register so a new engineer can recover the project state.
+
+## 2026-12-28 — Cache-resident virtual circuit fabric update
+
+- The corrected Xeon cache/FP4 harness v2 self-test passed: observable checksums and sanity bounds validated, zero FP4 round-trip mismatches, exact tiled GEMM reference outputs at 64/128/256.
+- Exact-target cohort [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105) has four qualified distinct Xeon 6975P-C / 480 MiB L3 runner IDs (004, 006, 009, 018). Only 006, 009 and 018 remained active at the last check.
+- Candidate 004 passed all circuit correctness tests and completed full ALU and ALU/register working-set sweeps. The 480 MiB results were 8.796B and 1.659B bit-sliced evaluations/s respectively, with 87.33× and 140.52× comparisons to the scalar references. Candidate 004's recurrent-feedback sweep and final report were interrupted at the workflow's 35-minute timeout; treat those ALU/pipeline numbers as log-backed partial evidence, not a complete host report.
+- Raise the target job timeout before restarting the cohort. Keep the existing 20-runner concurrency ceiling and do not start another cohort while this run is active.
