@@ -12,7 +12,7 @@ jobs:
   cache_candidate:
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 12
       matrix:
         include:
           - { id: 0, runner: ubuntu-22.04 }
@@ -68,6 +68,16 @@ jobs:
           done
           printf 'l3_bytes %s\nbenchmark_exit_code %s\n' "$max_l3" "$bench_rc" >> out/worker-${{ matrix.id }}.txt
           echo "worker=${{ matrix.id }} unique_l3_bytes=$max_l3 benchmark_exit_code=$bench_rc"
+      - name: Sustain compute on qualifying large-L3 nodes
+        shell: bash
+        run: |
+          l3=$(awk '$1=="l3_bytes"{print $2}' out/worker-${{ matrix.id }}.txt | tail -n1)
+          if [ "${l3:-0}" -ge 268435456 ]; then
+            echo "QUALIFYING_L3_NODE=YES bytes=$l3; sustaining cache-resident compute for 240 seconds"
+            ./cache_fabric_bench ${{ matrix.id }} out/sustained-${{ matrix.id }}.txt 240 | tee out/sustained-console.txt
+          else
+            echo "QUALIFYING_L3_NODE=NO bytes=${l3:-0}"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: cache-candidate-${{ matrix.id }}
