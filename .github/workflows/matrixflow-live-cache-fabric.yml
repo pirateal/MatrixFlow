@@ -1,0 +1,95 @@
+name: MatrixFlow Live CPU Cache Fabric Experiment
+
+on:
+  push:
+    branches: [matrixflow-hardware-resource-fabric-v1]
+    paths:
+      - .github/workflows/matrixflow-live-cache-fabric.yml
+      - experiments/hardware_resource_fabric/cache_fabric.py
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: matrixflow-live-cache-fabric
+  cancel-in-progress: false
+
+jobs:
+  worker:
+    name: Cache worker ${{ matrix.worker }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        worker: [01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15, 16]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hardware-resource-fabric-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Discover hardware and execute MatrixFlow FP4 tile
+        run: python experiments/hardware_resource_fabric/cache_fabric.py --worker "${{ matrix.worker }}"
+      - name: Publish worker capability record
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-cache-worker-${{ matrix.worker }}
+          path: worker-${{ matrix.worker }}.json
+          retention-days: 1
+      - name: Hold cache worker until fabric measurement completes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python experiments/hardware_resource_fabric/cache_fabric.py --wait-for-artifact mf-cache-aggregate --timeout 720
+
+  coordinator:
+    name: Aggregate live cache and MatrixFlow worker inventory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hardware-resource-fabric-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Wait for all 16 live worker inventories
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: |
+          python - <<'PY'
+          import json, os, time, urllib.request
+          url=f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}/artifacts?per_page=100"
+          headers={"Authorization":"Bearer "+os.environ["GITHUB_TOKEN"],"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
+          expected={f"mf-cache-worker-{i:02d}" for i in range(1,17)}
+          deadline=time.time()+720
+          while time.time()<deadline:
+              req=urllib.request.Request(url,headers=headers)
+              with urllib.request.urlopen(req,timeout=20) as r: data=json.load(r)
+              found={a["name"] for a in data.get("artifacts",[]) if not a.get("expired")}
+              ready=expected & found
+              print(f"LIVE_WORKERS_READY={len(ready)}/16",flush=True)
+              if ready==expected: break
+              time.sleep(10)
+          else: raise SystemExit("Timed out waiting for all 16 worker artifacts")
+          PY
+      - name: Download all live worker reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mf-cache-worker-*
+          path: reports
+          merge-multiple: true
+      - name: Calculate aggregate cache and validate MatrixFlow work
+        run: python experiments/hardware_resource_fabric/cache_fabric.py --aggregate --expected 16 --reports reports --output cache-fabric-aggregate.json
+      - name: Publish aggregate fabric inventory and release workers
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-cache-aggregate
+          path: cache-fabric-aggregate.json
+          retention-days: 30
