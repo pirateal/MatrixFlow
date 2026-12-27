@@ -1,0 +1,140 @@
+name: MatrixFlow Distributed CPU AI Cluster
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Ollama model replicated on each CPU node
+        required: true
+        default: qwen3.5:4b
+        type: string
+      nodes:
+        description: Number of CPU inference nodes (2-4)
+        required: true
+        default: "4"
+        type: choice
+        options: ["2", "3", "4"]
+  push:
+    paths:
+      - ".github/workflows/matrixflow-distributed-ai.yml"
+      - "runner-distributed/**"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: matrixflow-distributed-ai
+  cancel-in-progress: false
+
+jobs:
+  cpu-node:
+    name: Distributed CPU node ${{ matrix.node }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip nodes outside selected cluster size
+        if: matrix.node >= fromJSON(inputs.nodes || '4')
+        run: echo "Node not selected"
+      - name: Install Ollama and load model
+        if: matrix.node < fromJSON(inputs.nodes || '4')
+        env:
+          MODEL: ${{ inputs.model || 'qwen3.5:4b' }}
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl start ollama
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          ollama pull "$MODEL"
+          curl -fsS http://127.0.0.1:11434/api/generate -d "$(jq -n --arg model "$MODEL" '{model:$model,prompt:"warmup",stream:false,keep_alive:-1,options:{num_ctx:4096,num_predict:1}}')" >/dev/null
+      - name: Publish this node through Cloudflare Quick Tunnel
+        if: matrix.node < fromJSON(inputs.nodes || '4')
+        run: |
+          curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:11434 >/tmp/cloudflared.log 2>&1 &
+          for i in $(seq 1 60); do
+            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n1 || true)
+            if [ -n "$URL" ]; then mkdir -p node-url; printf '%s\n' "$URL" > node-url/worker-url.txt; break; fi
+            sleep 2
+          done
+          test -s node-url/worker-url.txt
+      - uses: actions/upload-artifact@v4
+        if: matrix.node < fromJSON(inputs.nodes || '4')
+        with:
+          name: mf-ai-node-${{ matrix.node }}
+          path: node-url/worker-url.txt
+          retention-days: 1
+      - name: Keep inference node alive
+        if: matrix.node < fromJSON(inputs.nodes || '4')
+        run: |
+          while true; do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null || exit 1
+            kill -0 "$(pgrep -f 'cloudflared tunnel' | head -n1)" || exit 1
+            sleep 30
+          done
+
+  coordinator:
+    name: Cluster coordinator, token benchmark and chat
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Wait for all selected nodes to publish their endpoints
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          NODE_COUNT: ${{ inputs.nodes || '4' }}
+        run: python runner-distributed/coordinator.py wait --output node-urls.json
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mf-ai-node-*
+          path: node-artifacts
+          merge-multiple: false
+      - name: Build endpoint list and benchmark distributed inference
+        env:
+          MODEL: ${{ inputs.model || 'qwen3.5:4b' }}
+        run: |
+          python runner-distributed/coordinator.py endpoints --directory node-artifacts --output node-urls.json
+          python runner-distributed/coordinator.py benchmark --urls node-urls.json --model "$MODEL" --output distributed-benchmark.json
+          cat distributed-benchmark.json
+          {
+            echo "## MatrixFlow Distributed CPU AI"
+            echo ""
+            echo "- Model replica: $MODEL"
+            echo "- Nodes: $(python -c 'import json;print(len(json.load(open("node-urls.json"))))')"
+            echo "- Benchmark report: distributed-benchmark.json"
+            echo "- Architecture: replicated CPU inference pool with round-robin chat routing (not layer-sharded model parallelism)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Start cluster chat gateway
+        env:
+          MODEL: ${{ inputs.model || 'qwen3.5:4b' }}
+        run: |
+          nohup python runner-distributed/coordinator.py serve --urls node-urls.json --model "$MODEL" --web runner-chat/index.html >/tmp/mf-coordinator.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/health >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8080/health
+      - name: Start coordinator Cloudflare chat URL
+        run: |
+          curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 >/tmp/mf-chat-tunnel.log 2>&1 &
+          for i in $(seq 1 60); do
+            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/mf-chat-tunnel.log | head -n1 || true)
+            if [ -n "$URL" ]; then echo "## Live distributed chat: $URL" >> "$GITHUB_STEP_SUMMARY"; echo "DISTRIBUTED_CHAT_URL=$URL"; break; fi
+            sleep 2
+          done
+          test -n "${URL:-}"
+      - name: Keep distributed cluster alive
+        run: |
+          while true; do
+            curl -fsS http://127.0.0.1:8080/health >/dev/null || exit 1
+            sleep 30
+          done
