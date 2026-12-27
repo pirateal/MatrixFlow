@@ -17,7 +17,7 @@ A candidate must expose:
 - at least 8 GiB usable RAM after visible cgroup limits;
 - at least 10 GiB free root disk.
 
-Exactly two Ubuntu 24.04 candidate jobs are used to reduce runner demand. Every candidate report includes CPU model, logical CPU count, guest-visible L3 cache groups and capacity, usable/available RAM, free disk, and a one-second native 64-bit integer-mixing benchmark. Selection ranks by measured single-thread benchmark throughput, then logical CPUs, usable RAM, and visible L3 cache. The original Xeon 6975P-C / 480 MiB L3 target remains a recorded preference, not a hard gate.
+Exactly two Ubuntu 24.04 candidate jobs are used to reduce runner demand. The coordinator is the only additional runner; it builds the toolchain itself after worker selection. Every candidate report includes CPU model, logical CPU count, guest-visible L3 cache groups and capacity, usable/available RAM, free disk, and a one-second native 64-bit integer-mixing benchmark. Selection ranks by measured single-thread benchmark throughput, then logical CPUs, usable RAM, and visible L3 cache. The original Xeon 6975P-C / 480 MiB L3 target remains a recorded preference, not a hard gate.
 
 The acquisition coordinator waits no longer than 300 seconds for candidate reports, then selects the top two distinct runner IDs among reports received by the deadline. GitHub runner allocation and job scheduling are external dependencies; if fewer than two usable distinct machines report in time, the run fails with an explicit shortfall rather than silently extending the window.
 
@@ -25,7 +25,7 @@ The acquisition coordinator waits no longer than 300 seconds for candidate repor
 
 Selected candidate jobs remain alive on their original VMs. Each starts a loopback-only llama.cpp RPC server with four worker threads and connects outward through an authenticated, fingerprint-pinned Chisel reverse tunnel carried over a Cloudflare Quick Tunnel. Non-selected jobs exit. The selected two stay allocated through model download, inference, and per-worker graph-compute proof collection.
 
-The temporary builder and coordinator are control-plane jobs and are not counted among the two compute workers.
+The coordinator also builds and publishes the pinned toolchain after the five-minute worker selection. The workflow therefore uses at most three runner jobs total: one coordinator plus two candidate workers. There is no separate builder runner.
 
 ## Model and benchmark
 
