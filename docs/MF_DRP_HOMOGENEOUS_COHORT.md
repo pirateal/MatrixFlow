@@ -56,7 +56,7 @@ The scout selected fingerprint \`2301f58ce01c9aa0e12e08d23638da1480b70f8c5912387
 - Guest-visible L3: 480 MiB, one unified cache descriptor shared by logical CPUs \`0-3\`.
 - Required AVX2 capability was present. Optional AVX-512/VNNI mask bits were recorded but did not gate identity.
 
-All four selected acquisition VMs independently matched the complete CPU/cache fingerprint. They were separate GitHub-hosted VMs, all using the Ubuntu 24.04 runner image. Their guest-visible L3 capacity sums to 1.875 GiB across four separate host/cache domains; this is not a single coherent or pooled cache.
+All four selected acquisition VMs independently matched the complete CPU/cache fingerprint. They were separate GitHub-hosted VM instances, all using the Ubuntu 24.04 runner image. Each guest reported 480 MiB of L3; the arithmetic sum of the four guest reports is 1.875 GiB. GitHub does not expose the physical hypervisor placement, so this sum is not proof of four non-overlapping physical LLCs or an exclusive cache allocation per VM. It is not a single coherent or pooled cache.
 
 The acquisition stage sampled 144 VMs and admitted 18 exact fingerprint matches. The accepted matches covered all four shard slots, and the selected four had a common wall-clock execution interval of 20.527895363 seconds.
 
