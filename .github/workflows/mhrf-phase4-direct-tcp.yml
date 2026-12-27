@@ -1,0 +1,155 @@
+name: MatrixFlow MHRF Phase 4 - direct TCP qualification
+
+on:
+  push:
+    branches: [mhrf/phase4-direct-tcp]
+    paths:
+      - 'experiments/mhrf/mhrf_tcp_*.py'
+      - '.github/workflows/mhrf-phase4-direct-tcp.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mhrf-phase4-direct-tcp-v2-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and unit-test TCP framing
+        run: |
+          python3 -m py_compile experiments/mhrf/mhrf_tcp_broker.py experiments/mhrf/mhrf_tcp_worker.py experiments/mhrf/test_mhrf_tcp.py
+          cd experiments/mhrf
+          python3 test_mhrf_tcp.py
+
+  rendezvous:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start metadata broker and HTTPS control tunnel
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y curl python3
+          curl -fsSL --retry 3 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          secret=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+          echo "::add-mask::$secret"
+          python3 -u experiments/mhrf/mhrf_tcp_broker.py --secret "$secret" --port 8768 >/tmp/mhrf-tcp-broker.log 2>&1 &
+          echo $! >/tmp/mhrf-tcp-broker.pid
+          for i in $(seq 1 30); do curl -fsS -H "Authorization: Bearer $secret" http://127.0.0.1:8768/health >/dev/null && break; sleep 1; done
+          cloudflared tunnel --url http://127.0.0.1:8768 --no-autoupdate >/tmp/mhrf-tcp-tunnel.log 2>&1 &
+          echo $! >/tmp/mhrf-tcp-tunnel.pid
+          url=""
+          for i in $(seq 1 90); do url=$(grep -Eo 'https://[A-Za-z0-9-]+\.trycloudflare\.com' /tmp/mhrf-tcp-tunnel.log | head -1 || true); [[ -n "$url" ]] && break; sleep 2; done
+          [[ -n "$url" ]] || { cat /tmp/mhrf-tcp-tunnel.log; exit 1; }
+          host=${url#https://}; healthy=false
+          for i in $(seq 1 60); do if getent ahostsv4 "$host" >/dev/null 2>&1 && curl -fsS --max-time 8 -H "Authorization: Bearer $secret" "$url/health" >/dev/null; then healthy=true; break; fi; sleep 2; done
+          [[ "$healthy" == true ]] || { echo "Control tunnel DNS/HTTPS failed"; exit 1; }
+          mkdir -p tcp-config
+          python3 - "$url" "$secret" <<'PY'
+          import json,sys
+          json.dump({"url":sys.argv[1],"secret":sys.argv[2]},open("tcp-config/config.json","w"))
+          PY
+          echo "MHRF_TCP_CONTROL_READY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mhrf-phase4-tcp-config
+          path: tcp-config/config.json
+          retention-days: 1
+      - name: Keep rendezvous alive for workers
+        run: sleep 600
+      - name: Diagnostics
+        if: always()
+        run: |
+          cat /tmp/mhrf-tcp-broker.log || true
+          cat /tmp/mhrf-tcp-tunnel.log || true
+          [[ ! -f /tmp/mhrf-tcp-tunnel.pid ]] || kill "$(cat /tmp/mhrf-tcp-tunnel.pid)" || true
+          [[ ! -f /tmp/mhrf-tcp-broker.pid ]] || kill "$(cat /tmp/mhrf-tcp-broker.pid)" || true
+
+  tcp-server:
+    needs: preflight
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for control config
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 120); do
+            data=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100")
+            found=$(echo "$data" | python3 -c 'import json,sys; print(any(x["name"]=="mhrf-phase4-tcp-config" for x in json.load(sys.stdin).get("artifacts",[])))')
+            [[ "$found" == True ]] && break
+            sleep 2
+          done
+          [[ "$found" == True ]] || exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: mhrf-phase4-tcp-config
+          path: tcp-config
+          run-id: ${{ github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify control tunnel and start direct TCP server
+        run: |
+          set -euo pipefail
+          url=$(python3 -c 'import json; print(json.load(open("tcp-config/config.json"))["url"])')
+          secret=$(python3 -c 'import json; print(json.load(open("tcp-config/config.json"))["secret"])')
+          echo "::add-mask::$secret"
+          for i in $(seq 1 30); do curl -fsS -H "Authorization: Bearer $secret" "$url/health" >/dev/null && break; sleep 2; done
+          python3 experiments/mhrf/mhrf_tcp_worker.py --role server --broker-url "$url" --secret "$secret" --worker-id arm64-server --port 18516
+      - name: Upload server result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mhrf-phase4-tcp-server
+          path: tcp-result.json
+          if-no-files-found: ignore
+
+  tcp-client:
+    needs: [preflight]
+    if: always() && needs.preflight.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download control config
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 120); do
+            data=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100")
+            found=$(echo "$data" | python3 -c 'import json,sys; print(any(x["name"]=="mhrf-phase4-tcp-config" for x in json.load(sys.stdin).get("artifacts",[])))')
+            [[ "$found" == True ]] && break
+            sleep 2
+          done
+          [[ "$found" == True ]] || exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: mhrf-phase4-tcp-config
+          path: tcp-config
+          run-id: ${{ github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Test direct private TCP endpoint
+        run: |
+          set -euo pipefail
+          url=$(python3 -c 'import json; print(json.load(open("tcp-config/config.json"))["url"])')
+          secret=$(python3 -c 'import json; print(json.load(open("tcp-config/config.json"))["secret"])')
+          echo "::add-mask::$secret"
+          python3 experiments/mhrf/mhrf_tcp_worker.py --role client --broker-url "$url" --secret "$secret" --worker-id x86-client --port 18516
+      - name: Upload TCP benchmark
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mhrf-phase4-tcp-client-result
+          path: tcp-result.json
+          if-no-files-found: warn
