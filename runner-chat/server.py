@@ -6,7 +6,9 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-MODEL = os.environ.get("OLLAMA_MODEL", "llama3.2:3b")
+MODEL = os.environ.get("OLLAMA_MODEL", "qwen3.5:4b")
+THREADS = int(os.environ.get("OLLAMA_NUM_THREADS", os.cpu_count() or 1))
+CONTEXT = int(os.environ.get("OLLAMA_NUM_CTX", "8192"))
 OLLAMA = "http://127.0.0.1:11434"
 WEB = Path(__file__).with_name("index.html")
 
@@ -25,7 +27,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            return self.send_json(200, {"ok": True, "model": MODEL})
+            return self.send_json(200, {"ok": True, "model": MODEL, "threads": THREADS, "context": CONTEXT})
         if self.path == "/":
             data = WEB.read_bytes()
             self.send_response(200)
@@ -35,12 +37,13 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(data)
         if self.path == "/api/models":
-            return self.send_json(200, {"model": MODEL})
+            return self.send_json(200, {"model": MODEL, "threads": THREADS, "context": CONTEXT})
         self.send_error(404)
 
     def do_POST(self):
         if self.path != "/api/chat":
             return self.send_error(404)
+        response_started = False
         try:
             length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length))
@@ -51,19 +54,21 @@ class Handler(BaseHTTPRequestHandler):
                 "model": MODEL,
                 "messages": messages,
                 "stream": True,
-                "keep_alive": -1
+                "keep_alive": -1,
+                "options": {"num_ctx": CONTEXT, "num_thread": THREADS}
             }).encode()
             req = urllib.request.Request(
                 OLLAMA + "/api/chat", data=payload,
                 headers={"Content-Type": "application/json"}
             )
-            with urllib.request.urlopen(req, timeout=600) as response:
+            with urllib.request.urlopen(req, timeout=1800) as response:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-cache, no-transform")
                 self.send_header("X-Accel-Buffering", "no")
                 self.send_header("Connection", "keep-alive")
                 self.end_headers()
+                response_started = True
                 for raw in response:
                     item = json.loads(raw)
                     chunk = item.get("message", {}).get("content", "")
@@ -76,11 +81,14 @@ class Handler(BaseHTTPRequestHandler):
                         self.wfile.flush()
                         break
         except Exception as exc:
-            try:
-                self.send_json(502, {"error": str(exc)})
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+            if response_started:
+                print(f"chat-stream-error: {exc}", flush=True)
+            else:
+                try:
+                    self.send_json(502, {"error": str(exc)})
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
 
 if __name__ == "__main__":
-    print(f"Serving open test chat for {MODEL} on :8080", flush=True)
+    print(f"Serving open test chat for {MODEL} with {THREADS} threads / {CONTEXT} context on :8080", flush=True)
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
