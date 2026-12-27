@@ -60,6 +60,53 @@ def parse_ibv_devices(text: str) -> list[str]:
     return sorted(set(devices))
 
 
+def parse_gid_tool_output(text: str) -> dict[str, list[dict[str, Any]]]:
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        return {}
+    result: dict[str, list[dict[str, Any]]] = {}
+    for device in payload.get("devices", []):
+        name = str(device.get("name", ""))
+        if not name:
+            continue
+        rows = []
+        for gid in device.get("gids", []):
+            rows.append({
+                "port": int(gid.get("port", 1)),
+                "index": int(gid.get("index", -1)),
+                "type": str(gid.get("type", "unknown")),
+                "netdev": gid.get("netdev"),
+                "ifindex": int(gid.get("ifindex", 0)),
+                "usable": True,
+                "private_ipv4_assigned": interface_has_private_ipv4(gid.get("netdev")),
+            })
+        result[name] = [row for row in rows if row["index"] >= 0]
+    return result
+
+
+def interface_has_private_ipv4(interface: str | None) -> bool:
+    if not interface:
+        return False
+    result = run(["ip", "-j", "-4", "addr", "show", "dev", interface])
+    if result.get("returncode") != 0:
+        return False
+    try:
+        rows = json.loads(result.get("stdout", "[]"))
+    except json.JSONDecodeError:
+        return False
+    import ipaddress
+    for row in rows:
+        for item in row.get("addr_info", []):
+            try:
+                addr = ipaddress.ip_address(item.get("local", ""))
+            except ValueError:
+                continue
+            if addr.version == 4 and addr.is_private and not addr.is_loopback:
+                return True
+    return False
+
+
 def parse_gid_entries(device_root: Path) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     for port_dir in sorted((device_root / "ports").glob("*")):
@@ -88,10 +135,11 @@ def choose_gid(entries: list[dict[str, Any]]) -> dict[str, Any] | None:
     if not entries:
         return None
 
-    def score(item: dict[str, Any]) -> tuple[int, int, int]:
+    def score(item: dict[str, Any]) -> tuple[int, int, int, int]:
         kind = str(item.get("type", "")).lower()
         return (
             3 if "roce v2" in kind else 2 if "roce v1" in kind else 1,
+            1 if item.get("private_ipv4_assigned") else 0,
             1 if item.get("netdev") else 0,
             -int(item.get("index", 999999)),
         )
@@ -250,7 +298,7 @@ def classify(devices: list[dict[str, Any]], libs: dict[str, bool],
             "candidate_devices": ready}
 
 
-def collect() -> dict[str, Any]:
+def collect(gid_tool: str | None = None) -> dict[str, Any]:
     rdma_links_result = run(["rdma", "link"])
     ibv_devices_result = run(["ibv_devices"])
     ibv_info = run(["ibv_devinfo", "-v"], timeout=20.0)
@@ -259,6 +307,8 @@ def collect() -> dict[str, Any]:
     provider_libraries.update(provider_files())
     sys_devices = sorted(p.name for p in Path("/sys/class/infiniband").glob("*"))
     verbs_devices = parse_ibv_devices(ibv_devices_result.get("stdout", ""))
+    gid_tool_result = run([gid_tool]) if gid_tool else {"returncode": 127, "stdout": ""}
+    gid_tool_entries = parse_gid_tool_output(gid_tool_result.get("stdout", ""))
 
     devices: list[dict[str, Any]] = []
     for name in sys_devices:
@@ -279,14 +329,16 @@ def collect() -> dict[str, Any]:
                 "gid_table_length": read_text(port_dir / "gid_tbl_len"),
             })
         gids = parse_gid_entries(root)
-        # -e asks rdma-core to print the extended GID table. -v alone is not
-        # sufficient on every provider/kernel combination.
-        device_info = run(["ibv_devinfo", "-v", "-e", "-d", name], timeout=15.0)
+        device_info = run(["ibv_devinfo", "-v", "-d", name], timeout=15.0)
         links = [x for x in parse_rdma_link(rdma_links_result.get("stdout", ""))
                  if x["device"] == name]
+        if not gids:
+            gids = gid_tool_entries.get(name, [])
         if not gids and device_info.get("returncode") == 0:
             fallback_netdev = next((x.get("netdev") for x in links if x.get("netdev")), None)
             gids = parse_ibv_devinfo_gids(device_info.get("stdout", ""), name, fallback_netdev)
+        for gid in gids:
+            gid.setdefault("private_ipv4_assigned", interface_has_private_ipv4(gid.get("netdev")))
         devices.append({
             "name": name, "kernel_driver": driver,
             "rdma_link": links, "ports": ports,
@@ -388,10 +440,11 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("collect", "self-test"))
     parser.add_argument("--output")
+    parser.add_argument("--gid-tool")
     args = parser.parse_args()
     if args.command == "self-test":
         return self_test()
-    profile = collect()
+    profile = collect(args.gid_tool)
     if args.output:
         output = Path(args.output)
         output.parent.mkdir(parents=True, exist_ok=True)
