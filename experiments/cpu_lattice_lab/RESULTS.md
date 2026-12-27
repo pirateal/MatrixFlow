@@ -188,3 +188,32 @@ The AVX2 experiment maps signed INT4 A values into unsigned bytes, uses `VPMADDU
 - Keep the previous staged multi-output GEMM as the stronger current direction; do not conflate its results with this slower standalone dot-product kernel.
 
 This is a bounded microbenchmark, not a transformer or MoE inference result. Only within-runner ratios are compared.
+
+
+## Fresh staged AVX2 GEMM confirmation — run 30
+
+Run: GitHub Actions run `52050171070`, commit `9b64ed669874e9c7bcb55b50fe8cba2f4d4ca95a`. All four runner jobs completed successfully. Every tested staged GEMM output matched the packed reference.
+
+For the best tested 8x8 output tile / K=32 configuration at 256³:
+
+| Runner | Staged scalar | Staged AVX2 | AVX2 vs staged scalar | Packed reference vs AVX2 |
+|---|---:|---:|---:|---:|
+| Ubuntu 22.04 AVX2 | 13.249 ms | 9.28964 ms | 1.43× | 8.90× |
+| Ubuntu 24.04 AVX2 | 5.49637 ms | 5.05396 ms | 1.09× | 11.71× |
+
+This reinforces the current direction: tile reuse plus multiple output accumulators is more promising than the standalone AVX2 maddubs dot path. The latter remained slower than scalar on these same runner types. Results are hosted-runner microbenchmarks, not neural inference measurements.
+
+## Independent four-runner computation and artifact message exchange
+
+The new runner fabric proof of concept was run twice successfully:
+
+- Run [`52050167435`](https://github.com/pirateal/MatrixFlow/actions/runs/52050167435)
+- Run [`52050170994`](https://github.com/pirateal/MatrixFlow/actions/runs/52050170994)
+
+Each run used one coordinator, four independent worker jobs across Ubuntu 22.04/24.04, and a separate aggregator. The coordinator's manifest crossed to each worker via a GitHub Actions artifact; each worker returned a disjoint result shard; the aggregator downloaded all shards and independently checked every row against a serial reference.
+
+Both runs reported `fabric_workers=4 rows_verified=512 matrix_elements=262144 exact_reference=PASS coverage=PASS result=PASS`. This is the first demonstrated four-runner data exchange and distributed computation in this branch. It uses artifact-backed store-and-forward messaging, not direct peer TCP, and does not yet establish a speedup. The next test should measure artifact transfer and wall-clock costs against a single-runner baseline.
+
+## Fused AVX2 nibble-unpack dot kernel — validation queued
+
+A new kernel was added at `experiments/cpu_lattice_lab/fused_avx2_int4_dot.cpp`. It expands low and high signed nibbles directly into AVX2 registers, performs pairwise multiply-accumulate in vector registers, and avoids a decoded scratch buffer. Workflow run [#52050377596](https://github.com/pirateal/MatrixFlow/actions/runs/52050377596) is queued/running to compile and test 65,536, 1,048,576 and 16,777,216 values on the portable and AVX2 runner variants. No performance claim is made until that run completes.
