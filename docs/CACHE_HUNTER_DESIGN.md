@@ -1,7 +1,7 @@
 # MatrixFlow Cache Hunter — Design and Experiment Record
 
 **Branch:** `matrixflow-cache-hunter-v1`  
-**Status:** v1 pilot implementation committed; first execution still requires a verified workflow dispatch/run. The implementation is not yet a successful hardware-acquisition result.  
+**Status:** v1 pilot implemented and executed successfully. Verified runs include 2-, 12-, and 21-candidate cohorts. See [CACHE_HUNTER_PILOT_RESULTS.md](CACHE_HUNTER_PILOT_RESULTS.md) for run IDs, measured overlap, cache inventory, and concurrency interpretation.  
 **Objective:** determine the maximum legitimate number of simultaneously active GitHub-hosted workers and their unique VM-visible L3 cache capacity, then qualify and retain the best available candidates for bounded experiments.
 
 ## 1. Target and terminology
@@ -64,7 +64,7 @@ The predecessor also exposes a design limitation we should improve: its candidat
 4. Calculate the maximum observed simultaneous workers from overlapping job intervals, not from matrix size or configured `max-parallel`.
 5. Stop increasing batch size when queueing, rate limits, quota, or policy constraints make the experiment inefficient.
 
-The 19-job test indicates that configured matrix size is not sufficient evidence of concurrency. We must establish the actual ceiling before planning a 70-worker or 64-GiB target.
+The 21-candidate test demonstrates why matrix size is not concurrency: while four existing MatrixFlow RPC jobs were active, Cache Hunter reached a peak of 16 candidates and the remaining five ran in a later wave. Across the workloads, 20 GitHub Actions jobs were concurrently active. GitHub currently documents standard-runner limits of 20/40/60/500 total jobs for Free/Pro/Team/Enterprise, respectively; the connected repository does not expose the account's plan tier. Treat 20 as the observed effective boundary under this loaded experiment, not a verified account entitlement. A clean 21-candidate run after the RPC jobs complete is the next isolation test.
 
 ### Phase B — candidate inventory and qualification
 
@@ -150,30 +150,42 @@ Committed on branch `matrixflow-cache-hunter-v1`:
   - Records runner identity, architecture, CPU model, UTC probe interval, and qualification result.
   - Runs a bounded five-second random-access touch probe and a finite candidate hold window (capped at 120 seconds).
 - `.github/workflows/matrixflow-cache-hunter.yml`
-  - Starts two candidates with `max-parallel: 2`.
-  - Defaults to a 256 MiB L3 qualification threshold and 45-second candidate window.
-  - Uploads one report per candidate.
-  - Coordinator requires both reports and queries the Actions jobs API to calculate the intersection of actual job start/completion intervals.
-  - Fails the simultaneous-candidate assertion if the overlap is not positive.
+  - Current workflow uses 21 candidate slots and `max-parallel: 21`.
+  - Defaults to a 256 MiB visible-L3 qualification threshold and 45-second candidate window.
+  - Uploads one JSON report per candidate.
+  - Coordinator requires the complete 21-report set, queries GitHub Actions job intervals, and calculates peak simultaneous candidate jobs using an interval sweep.
+  - Separates candidate-job concurrency from the historical number of candidate reports. A full report set does not imply one common active window.
 
-**Commit references:**
+**Implementation commit references:**
 
 - Probe: `2c6fdb047353786e7dd21acd7c9a53c7f7236723`
-- Workflow: `294b685195eafe5b2279311d54bf8cc7bbfe00bf`
+- Two-candidate workflow: `294b685195eafe5b2279311d54bf8cc7bbfe00bf`
+- Coordinator API URL correction: `7de28931cf39a9caacc55a7096f031763e9858ae`
+- Twelve-candidate concurrency accounting: `ff6ae008945a4335da7742107e6172b12e8d7378`
+- Twenty-one-candidate boundary test: `ba97c325c31c1c033884d117bf5f5918505dd441`
 
-**Execution status:** the workflow file is present and enabled in the repository's Actions workflow listing, but the branch pushes observed during implementation launched the pre-existing `matrixflow-github-native-four-runner.yml` workflow instead. No successful Cache Hunter candidate run has yet been verified. Do not treat implementation or workflow registration as acquired hardware.
+### Verified execution results
+
+1. **Two-candidate corrected pilot — [run 52108969945](https://github.com/pirateal/MatrixFlow/actions/runs/52108969945):** passed. Two candidate jobs overlapped for 49 seconds. An Intel Xeon Platinum 8573C exposed 260 MiB and qualified; an AMD EPYC 7763 exposed 32 MiB.
+2. **Twelve-candidate cohort — [run 52109199368](https://github.com/pirateal/MatrixFlow/actions/runs/52109199368):** passed. All 12 candidates overlapped for 49 seconds. The cohort exposed 1,768 MiB visible L3 in total, including 1,480 MiB across four candidates at or above 256 MiB.
+3. **Twenty-one-candidate boundary test — [run 52109535302](https://github.com/pirateal/MatrixFlow/actions/runs/52109535302):** passed with 21/21 reports. Candidate-job peak was 16, not 21; the 21 candidates were allocated in two waves. The first wave contained 16 simultaneous candidates, with 1,864 MiB visible L3 and 1,480 MiB qualified. Five later candidates contributed another 1,292 MiB of historical inventory, not simultaneous cache.
+
+During the first wave of the 21-candidate test, four pre-existing MatrixFlow llama.cpp RPC worker jobs were also active. The account therefore had 20 observed concurrent GitHub Actions jobs across those two workflows. This is consistent with GitHub's documented 20-job standard-runner limit for Free accounts, but the account's plan tier is not visible through the repository connection. Official current limits: [GitHub Actions limits](https://docs.github.com/en/actions/reference/limits).
+
+Across all 21 candidate reports, the historical inventory was 3,156 MiB visible L3, including 2,740 MiB on eight candidates meeting the 256 MiB threshold. Do not describe those batch-wide totals as simultaneously acquired capacity.
+
+See [CACHE_HUNTER_PILOT_RESULTS.md](CACHE_HUNTER_PILOT_RESULTS.md) for the complete tables, wave separation, run links, caveats, and next experiment.
 
 ### Next execution steps
 
-1. Confirm the Cache Hunter workflow is available to run from the intended branch in the GitHub Actions UI, or make it available on the default branch through the normal review/merge process if GitHub requires that for manual dispatch.
-2. Run the default two-candidate pilot and inspect both candidate artifacts and coordinator logs.
-3. Verify positive overlap from the Actions job API, not just the candidate report timestamps.
-4. Inspect whether the two guest-visible cache inventories differ and whether either candidate meets 256 MiB.
-5. Only after a clean pilot, increase concurrency in small steps and record queue delay, overlap, and qualified L3 separately.
+1. Let the existing four-worker RPC workflow finish; do not cancel it to manufacture a cleaner result.
+2. Run the 21-candidate Cache Hunter cohort again with no competing workflow, to determine whether this account can run 20 candidates simultaneously when the four RPC slots are free.
+3. If 20 is confirmed and the account tier permits more, test the next bounded step (for example 32 or 40) and keep measuring actual job overlap, queue delay, and qualified L3.
+4. Do not launch a 70-job cohort until the plan's permitted concurrency and a need for that scale are established.
 
 ## 8. Safety, quota, and operational boundaries
 
 Use only normal GitHub Actions scheduling and the concurrency/usage limits available to the repository and account. Do not attempt to bypass plan limits, create persistent unauthorized runners, or keep jobs alive beyond the stated experiment window. Each workflow must have a finite timeout and a clear cleanup path.
 
 ---
-**Current conclusion:** the earlier cache measurements justify building a better acquisition and qualification system. They do not yet establish that 64 GiB, or even 70 simultaneous workers, is available. The next experiment must measure actual concurrency before scaling.
+**Current conclusion:** Cache Hunter has verified 12 simultaneous candidates and later a peak of 16 Cache Hunter candidates while four other MatrixFlow RPC jobs were active, for 20 total GitHub Actions jobs. The 21-candidate cohort was split into two waves; its combined 3,156 MiB cache figure is historical inventory, not simultaneous capacity. The successful first-wave cache total was 1,864 MiB visible L3, of which 1,480 MiB qualified at 256 MiB per worker. These are guest-visible cache reports, not proof of independent physical cache domains or a unified pool. A clean 21-candidate cohort after the RPC workflow finishes is needed before treating 20 as the isolated account boundary. The 64 GiB and 70-runner goals remain unproven.
