@@ -1,6 +1,6 @@
 # MatrixFlow Cache-Resident Virtual Circuit Fabric
 
-**Status:** bit-sliced ALU and connected ALU/register pipeline implemented; GitHub correctness and quick benchmark CI passed; recurrent feedback prototype committed with CI validation queued; target Xeon cache sweep pending.  
+**Status:** bit-sliced ALU and connected ALU/register pipeline implemented; GitHub correctness and quick benchmark CI passed; recurrent feedback prototype compiled and passed its CI correctness test; recurrent quick benchmark currently running; target Xeon cache sweep pending.  
 **Branch:** `matrixflow-cache-hunter-v1`  
 **Primary implementation:** `experiments/circuit_replication/matrix_circuit_replication.cpp`  
 **Benchmark name:** MatrixFlow Integrated Circuit Replication Benchmark (ICRB)
@@ -183,7 +183,7 @@ One circuit tick has explicit state-transition semantics:
 
 This gives two genuine feedback paths: stage 1 can feed a register that stage 0 reads on the next tick, and either stage can feed stage 1 according to its source selector. The scalar implementation applies the same ordered state transition one lane at a time. The bit-sliced implementation applies the selector masks, ALUs and register writes to all 64 lanes in parallel.
 
-The new self-test is designed to cover all 256 combinations of four source/destination selectors, all 16 opcode pairs and write-collision cases, then 65,536 seeded random circuits over 32 consecutive state ticks. It compares every register plane, both stage outputs and both carry planes against the scalar reference at each tick. The CI workflow compiles this separate recurrent benchmark, runs its correctness suite and archives a 1/4/16/32 MiB quick profile on pushes; manual dispatch selects the larger working-set sweep. **The first CI run for this new prototype is queued; no feedback benchmark result is claimed yet.**
+The new self-test is designed to cover all 256 combinations of four source/destination selectors, all 16 opcode pairs and write-collision cases, then 65,536 seeded random circuits over 32 consecutive state ticks. It compares every register plane, both stage outputs and both carry planes against the scalar reference at each tick. The CI workflow compiles this separate recurrent benchmark, runs its correctness suite and archives a 1/4/16/32 MiB quick profile on pushes; manual dispatch selects the larger working-set sweep. **CI evidence:** run [52125046584](https://github.com/pirateal/MatrixFlow/actions/runs/52125046584) has compiled the recurrent prototype and passed its 256-selector/opcode sweep and 65,536-lane, 32-tick scalar-equivalence test. The recurrent performance step is still running, so no feedback throughput result is claimed yet.
 
 ## 7. Cache-size benchmark protocol
 
