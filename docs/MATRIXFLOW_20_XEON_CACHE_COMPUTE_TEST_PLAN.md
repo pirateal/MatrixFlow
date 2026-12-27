@@ -180,3 +180,11 @@ Next work:
 4. Lower richer FP4, GF(2), Z16 and multidimensional MatrixFlow structures into the circuit template.
 5. Test distributed circuit-tile ownership and compact dependency transfers on four hosts before scaling toward 20.
 
+
+## 2026-12-28 status update — target circuit run and v2 harness
+
+The corrected cache/FP4 benchmark self-test [52126342531](https://github.com/pirateal/MatrixFlow/actions/runs/52126342531) passed. Its report confirmed the v2 schema, observable checksums, sane measured-rate bounds, zero FP4 round-trip mismatches and exact tiled GEMM results for 64, 128 and 256 dimensions.
+
+The exact-target circuit cohort [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105) qualified four distinct Xeon runner IDs (004, 006, 009 and 018). Candidate 004 completed the ALU and pipeline full sweeps; the feedback sweep was cut short at the workflow's 35-minute timeout, so the host report was not packaged. The retained 480 MiB log points are 8.796B ALU evaluations/s (87.33× the scalar reference) and 1.659B pipeline evaluations/s (140.52× the scalar reference). They are software bit-sliced-vs-scalar figures and do not establish L3 residency.
+
+Candidates 006, 009 and 018 were in progress at the latest check. The next workflow revision must raise the job timeout so all three circuit families can finish and upload complete per-host evidence. No second 20-worker cohort should be started until the current run releases its runners.
