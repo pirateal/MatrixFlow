@@ -75,8 +75,8 @@ def run_command(command: list[str], env: dict[str, str], log_path: pathlib.Path,
     # llama-cli's interactive summary is the fallback used by the local CPU baseline.
     # The RPC run emits the more detailed prompt/eval timing lines parsed above.
     interactive_match = re.search(
-        r"\\[\\s*Prompt:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*t/s\\s*\\|\\s*"
-        r"Generation:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*t/s\\s*\\]",
+        r"\[\s*Prompt:\s*([0-9]+(?:\.[0-9]+)?)\s*t/s\s*\|\s*"
+        r"Generation:\s*([0-9]+(?:\.[0-9]+)?)\s*t/s\s*\]",
         output,
         flags=re.IGNORECASE,
     )
