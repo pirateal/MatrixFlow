@@ -1,0 +1,177 @@
+name: MatrixFlow five-node Linux communication lab
+
+on:
+  workflow_dispatch:
+    inputs:
+      matrix_size:
+        description: "Square INT8 matrix dimension"
+        required: true
+        default: "768"
+  push:
+    branches: [mf-five-node-linux-lab]
+    paths:
+      - ".github/workflows/mf-five-node-linux-lab.yml"
+      - "experiments/mf_five_node/**"
+
+permissions:
+  contents: read
+
+jobs:
+  workers:
+    name: Worker ${{ matrix.worker }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record hardware and run deterministic INT8 shard
+        env:
+          WORKER_ID: ${{ matrix.worker }}
+          MATRIX_SIZE: ${{ inputs.matrix_size || '768' }}
+        run: |
+          mkdir -p results
+          python3 - <<'PY'
+          import json, os, platform, subprocess, time
+          from pathlib import Path
+          import numpy as np
+
+          worker = int(os.environ["WORKER_ID"])
+          n = int(os.environ["MATRIX_SIZE"])
+          if n < 64 or n > 2048:
+              raise SystemExit("MATRIX_SIZE must be between 64 and 2048")
+          cpu = platform.processor()
+          try:
+              cpuinfo = Path("/proc/cpuinfo").read_text(errors="ignore")
+              cpu = next((x.split(":",1)[1].strip() for x in cpuinfo.splitlines()
+                          if x.lower().startswith("model name")), cpu)
+          except Exception:
+              pass
+
+          # Each worker computes one independent row-quarter of A @ B.
+          rng = np.random.default_rng(20261227)
+          A = rng.integers(-8, 8, size=(n, n), dtype=np.int8)
+          B = rng.integers(-8, 8, size=(n, n), dtype=np.int8)
+          lo, hi = worker*n//4, (worker+1)*n//4
+          t0 = time.perf_counter()
+          C = A[lo:hi].astype(np.int32) @ B.astype(np.int32)
+          elapsed = time.perf_counter() - t0
+          result = {
+              "worker": worker, "cpu": cpu, "logical_cpus": os.cpu_count(),
+              "matrix_size": n, "rows": [lo, hi],
+              "macs": (hi-lo)*n*n, "seconds": elapsed,
+              "gmac_per_second": ((hi-lo)*n*n/elapsed/1e9) if elapsed else None,
+              "checksum": int(C.astype(np.int64).sum()),
+              "result_bytes": int(C.nbytes),
+          }
+          Path("results/worker-${worker}.json").write_text(json.dumps(result, indent=2))
+          print(json.dumps(result, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-worker-${{ matrix.worker }}
+          path: results/worker-*.json
+          if-no-files-found: error
+
+  coordinator:
+    name: Coordinator — MPI, ZeroMQ and Linux package manifest
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install coordinator stack
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends openmpi-bin libopenmpi-dev python3-zmq
+      - name: Verify local MPI message passing
+        run: |
+          cat > /tmp/mpi_smoke.py <<'PY'
+          from mpi4py import MPI
+          comm = MPI.COMM_WORLD
+          rank, size = comm.Get_rank(), comm.Get_size()
+          gathered = comm.gather({"rank": rank, "value": rank * rank}, root=0)
+          if rank == 0:
+              assert size == 4
+              assert [x["value"] for x in gathered] == [0, 1, 4, 9]
+              print("MPI_LOCAL_PASS", gathered)
+          PY
+          sudo apt-get install -y --no-install-recommends python3-mpi4py
+          mpirun --allow-run-as-root -np 4 python3 /tmp/mpi_smoke.py
+      - name: Verify ZeroMQ request/reply messaging
+        run: |
+          python3 - <<'PY'
+          import zmq, threading, time
+          ctx = zmq.Context()
+          endpoint = "inproc://mf-coordinator-smoke"
+          ready = threading.Event()
+          def server():
+              sock = ctx.socket(zmq.REP)
+              sock.bind(endpoint)
+              ready.set()
+              msg = sock.recv_json()
+              sock.send_json({"status":"ok", "received":msg})
+              sock.close()
+          t = threading.Thread(target=server, daemon=True)
+          t.start()
+          assert ready.wait(5)
+          client = ctx.socket(zmq.REQ)
+          client.connect(endpoint)
+          client.send_json({"task":"matrixflow-ping", "sequence":1})
+          reply = client.recv_json()
+          assert reply == {"status":"ok", "received":{"task":"matrixflow-ping","sequence":1}}
+          print("ZEROMQ_LOCAL_PASS", reply)
+          client.close()
+          t.join(5)
+          ctx.term()
+          PY
+      - name: Capture Linux package and CPU manifest
+        run: |
+          mkdir -p coordinator
+          {
+            echo "kernel: $(uname -a)"
+            echo "cpu: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs)"
+            echo "logical_cpus: $(nproc)"
+            echo "openmpi: $(mpirun --version | head -1)"
+            echo "python_zmq: $(python3 -c 'import zmq; print(zmq.__version__)')"
+            echo "mpi4py: $(python3 -c 'from mpi4py import MPI; print(MPI.Get_library_version().splitlines()[0])')"
+            echo "visible_l3:"
+            find /sys/devices/system/cpu/cpu0/cache -name level -print0 | while IFS= read -r -d '' f; do
+              if [ "$(cat "$f")" = "3" ]; then d="${f%level}"; printf '%s %s\n' "$(cat "$d/size")" "$(cat "$d/type")"; fi
+            done
+          } | tee coordinator/manifest.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-coordinator
+          path: coordinator/manifest.txt
+
+  validate:
+    name: Coordinator aggregation and correctness
+    runs-on: ubuntu-24.04
+    needs: [workers, coordinator]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mf-worker-*
+          path: worker-results
+          merge-multiple: true
+      - name: Verify four shards and report timings
+        run: |
+          python3 - <<'PY'
+          import glob, json
+          files = sorted(glob.glob("worker-results/worker-*.json"))
+          assert len(files) == 4, f"Expected 4 worker result packets, found {len(files)}"
+          rows = [json.load(open(f)) for f in files]
+          rows.sort(key=lambda x:x["worker"])
+          assert [x["worker"] for x in rows] == [0,1,2,3]
+          n = rows[0]["matrix_size"]
+          assert all(x["matrix_size"] == n for x in rows)
+          assert [x["rows"] for x in rows] == [[i*n//4,(i+1)*n//4] for i in range(4)]
+          print("FOUR_SHARD_PACKET_VALIDATION=PASS")
+          print("NOTE: workers use independently seeded identical input matrices; checksum sum is a partition-level integrity value, not a full GEMM reference comparison.")
+          print("worker,cpu,logical_cpus,seconds,GMAC/s,checksum")
+          for x in rows:
+              print(f'{x["worker"]},{x["cpu"]},{x["logical_cpus"]},{x["seconds"]:.6f},{x["gmac_per_second"]:.3f},{x["checksum"]}')
+          print("TOTAL_COMPUTE_SECONDS_SUM", sum(x["seconds"] for x in rows))
+          print("SLOWEST_SHARD_SECONDS", max(x["seconds"] for x in rows))
+          print("AGGREGATE_GMAC_PER_SECOND", sum(x["macs"] for x in rows)/max(x["seconds"] for x in rows)/1e9)
+          PY
