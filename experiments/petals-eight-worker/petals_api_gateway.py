@@ -21,6 +21,7 @@ import torch
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from transformers import AutoTokenizer
+from transformers.generation.streamers import BaseStreamer
 
 from ipfs_hivemind_patch import MatrixFlowIPFSDHT
 
@@ -242,8 +243,56 @@ class _TokenCallbackStreamer:
         return None
 
 
+class _TimingTokenStreamer(BaseStreamer):
+    """Capture generated token IDs and publish them without blocking Petals."""
+
+    def __init__(self, tokenizer, on_token=None):
+        self.tokenizer = tokenizer
+        self.on_token = on_token
+        self.prompt_seen = False
+        self.token_ids = []
+        self.step_latencies = []
+        self.started_at = time.perf_counter()
+        self.last_token_at = self.started_at
+        self.first_token_seconds = None
+
+    def put(self, value):
+        # Transformers sends the prompt to the streamer once before decoding.
+        # The next put() calls are the actual generated token(s).
+        if not self.prompt_seen:
+            self.prompt_seen = True
+            return
+
+        if not isinstance(value, torch.Tensor):
+            value = torch.as_tensor(value)
+        token_values = value.detach().to("cpu").reshape(-1).tolist()
+        for raw_token_id in token_values:
+            token_id = int(raw_token_id)
+            now = time.perf_counter()
+            elapsed = now - self.last_token_at
+            if self.first_token_seconds is None:
+                self.first_token_seconds = now - self.started_at
+            self.last_token_at = now
+            self.token_ids.append(token_id)
+            self.step_latencies.append(elapsed)
+            if self.on_token is not None:
+                self.on_token(
+                    {
+                        "step": len(self.token_ids),
+                        "token_id": token_id,
+                        "text": self.tokenizer.decode(
+                            [token_id], skip_special_tokens=False
+                        ),
+                        "latency_seconds": elapsed,
+                    }
+                )
+
+    def end(self):
+        return None
+
+
 def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
-    """Decode in one Transformers generate() call over the persistent Petals KV session."""
+    """Run one native Hugging Face generation call over a persistent Petals session."""
     if not runtime["ready"]:
         raise RuntimeError("Petals gateway is not ready")
 
@@ -268,26 +317,32 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
             f"max={MAX_SESSION_LENGTH}. Call POST /reset."
         )
 
+    streamer = _TimingTokenStreamer(tokenizer, on_token=on_token)
     print(
         f"MFC_API_REQUEST=START model={MODEL_NAME} "
         f"position={session_position_start} prompt_tokens={prompt_tokens} "
         f"max_new_tokens={max_new_tokens} capacity={MAX_SESSION_LENGTH} "
-        f"generation_calls=1",
+        f"decode_mode=single-generate-stream",
         flush=True,
     )
-
-    streamer = _TokenCallbackStreamer(tokenizer, generation_start, on_token)
-    with torch.inference_mode():
-        # Petals RemoteGenerationMixin keeps the inference session open and
-        # preserves the remote KV cache; the streamer emits each new token.
-        generated_ids = model.generate(
-            input_ids,
-            max_new_tokens=max_new_tokens,
-            do_sample=False,
-            use_cache=True,
-            session=session,
-            streamer=streamer,
+    try:
+        with torch.inference_mode():
+            generated_ids = model.generate(
+                input_ids,
+                max_new_tokens=max_new_tokens,
+                do_sample=False,
+                use_cache=True,
+                session=session,
+                streamer=streamer,
+            )
+    except Exception as exc:
+        print(
+            f"MFC_API_GENERATION_ERROR={type(exc).__name__}: {exc} "
+            f"streamed_tokens={len(streamer.token_ids)} "
+            f"session_position={session.position}",
+            flush=True,
         )
+        raise
 
     if (
         not isinstance(generated_ids, torch.Tensor)
@@ -296,24 +351,19 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
         or generated_ids.shape[1] < prompt_tokens
     ):
         raise RuntimeError(
-            f"Petals generate() returned invalid output shape "
+            f"Petals generate returned invalid sequence shape "
             f"{getattr(generated_ids, 'shape', None)}"
         )
 
-    new_token_ids = generated_ids[:, prompt_tokens:]
-    generated_tokens = int(new_token_ids.shape[1])
+    generated_tokens = int(generated_ids.shape[1] - prompt_tokens)
     if generated_tokens != len(streamer.token_ids):
         raise RuntimeError(
-            f"Streamer reported {len(streamer.token_ids)} tokens but generate() "
-            f"returned {generated_tokens}"
+            f"Streamer count {len(streamer.token_ids)} differs from generation "
+            f"output token count {generated_tokens}"
         )
-    if generated_tokens < 1:
-        raise RuntimeError("Petals generate() returned no generated tokens")
 
     total_seconds = time.perf_counter() - generation_start
-    step_latencies = streamer.step_latencies
-    first_token_seconds = streamer.first_token_seconds
-    decode_latencies = step_latencies[1:]
+    decode_latencies = streamer.step_latencies[1:]
     end_to_end_tps = generated_tokens / total_seconds if total_seconds > 0 else 0.0
     decode_tps = (
         len(decode_latencies) / sum(decode_latencies)
@@ -330,15 +380,13 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
         ),
         "prompt": prompt,
         "prompt_tokens": prompt_tokens,
-        "generated_text": tokenizer.decode(
-            generated_ids[0], skip_special_tokens=True
-        ),
+        "generated_text": tokenizer.decode(generated_ids[0], skip_special_tokens=True),
         "generated_tokens": generated_tokens,
         "generation_seconds": total_seconds,
-        "time_to_first_token_seconds": first_token_seconds,
+        "time_to_first_token_seconds": streamer.first_token_seconds,
         "end_to_end_tokens_per_second": end_to_end_tps,
         "decode_only_tokens_per_second": decode_tps,
-        "decode_step_seconds": step_latencies,
+        "decode_step_seconds": streamer.step_latencies,
         "decode_latency_median_seconds": (
             sorted(decode_latencies)[len(decode_latencies) // 2]
             if decode_latencies else None
@@ -348,10 +396,10 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
         "torch_threads": TORCH_THREADS,
         "transport": "Hivemind DHT + MatrixFlow static relay",
         "kv_session_policy": "persistent-per-gateway-conversation",
-        "generation_calls": 1,
         "conversation_position_start": session_position_start,
         "conversation_position_end": session_position_end,
         "conversation_capacity": MAX_SESSION_LENGTH,
+        "generation_api_calls": 1,
     }
     runtime["request_count"] += 1
     runtime["last_metrics"] = result
@@ -361,7 +409,7 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
     print(
         f"MFC_API_GENERATION=PASS tokens={generated_tokens} "
         f"position={session_position_start}->{session_position_end} "
-        f"calls=1 end_to_end_tps={end_to_end_tps:.4f} decode_tps={decode_tps}",
+        f"end_to_end_tps={end_to_end_tps:.4f} decode_tps={decode_tps}",
         flush=True,
     )
     return result
