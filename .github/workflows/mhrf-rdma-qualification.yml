@@ -114,8 +114,9 @@ jobs:
             complete=$(python3 - <<'PY'
           import json
           groups=json.load(open("/tmp/mhrf-rdma-status.json")).get("groups",{})
+          expected=[f"{arch}_{i}" for arch in ("x86_64","aarch64") for i in range(4)]
           print(str(all(groups.get(k,{}).get("result") is not None
-                        for k in ("x86_64","aarch64"))).lower())
+                        for k in expected)).lower())
           PY
           )
             if [[ "$complete" == "true" ]]; then break; fi
@@ -159,7 +160,7 @@ jobs:
     needs: preflight
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 16
       matrix:
         include:
           - { group: x86_64, runner: ubuntu-24.04, role: server }
