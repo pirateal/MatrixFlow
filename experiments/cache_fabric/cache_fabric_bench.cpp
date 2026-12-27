@@ -129,3 +129,5 @@ int main(int argc, char** argv) {
 }
 
 // Fresh allocation retry marker: benchmark remains deterministic across cohorts.
+
+// Trigger cohort 3 with Ubuntu 22.04 runner allocations.
