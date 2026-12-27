@@ -60,3 +60,25 @@ The single-CPU GitHub Actions workflow compiles both the original scalar/packed 
 Do not acquire a 20-runner cohort yet. First obtain a successful CI run for this code, then run a live four-worker test over the existing authenticated MatrixFlow communication path. Only after four-worker correctness and throughput are measured should the 20-worker 4 × 5 configuration be attempted.
 
 See also \`docs/MATRIXFLOW_CONWAY_20_CPU_CELLULAR_AUTOMATA_PLAN.md\`.
+
+
+## 2026-12-27 GitHub Actions validation
+
+The threaded/partition source passed GitHub Actions validation in [run #52115047713](https://github.com/pirateal/MatrixFlow/actions/runs/52115047713). The CI log reports:
+
+- All original scalar/packed correctness tests passed.
+- All 1-thread, 2-thread and 4-thread exact-equivalence checks passed.
+- Vertical seam, horizontal seam, four-way corner, sparse seeded and dense seeded partition comparisons passed.
+
+The first 512 × 512, three-generation thread timing was:
+
+| Threads | Measured rate | Time |
+|---:|---:|---:|
+| 1 | 8,580.163 M cell updates/s | 0.000 s (rounded) |
+| 2 | 2,972.997 M cell updates/s | 0.000 s (rounded) |
+| 4 | 2,651.285 M cell updates/s | 0.000 s (rounded) |
+
+**Interpretation:** this is not evidence of useful thread scaling. The quick workload is too short, the output rounds elapsed time to three decimal places, and the current implementation creates and joins worker threads on every generation. Thread startup and synchronization dominate this tiny test. Keep the exactness result, but do not publish these figures as stable throughput or claim multicore speedup.
+
+Next benchmark improvement: use a persistent worker pool (or otherwise amortize thread creation), longer timed runs, warm-up iterations, repeated samples and median/tail reporting. Include the 1-thread result from the same input as the reference for every configuration.
+
