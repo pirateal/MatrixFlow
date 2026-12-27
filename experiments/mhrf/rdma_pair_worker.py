@@ -84,22 +84,17 @@ def route_source() -> str | None:
 
 def choose_local_device(profile: dict[str, Any], group: str) -> dict[str, Any] | None:
     candidates = (profile.get("classification") or {}).get("candidate_devices") or []
-    if not candidates:
+    # A RoCE-CM endpoint must use the GID entry mapped to an interface with
+    # an address. Do not accept link-local-only or unmapped GID entries.
+    usable = [
+        item for item in candidates
+        if "roce v2" in str(item.get("gid_type", "")).lower()
+        and item.get("private_ipv4_assigned")
+        and item.get("netdev")
+    ]
+    if not usable:
         return None
-    # Each independent pair follows the hardware actually allocated to it.
-    # Prefer a populated RoCE v2 GID mapped to a private IPv4 netdev, then a
-    # mapped RoCE v2 GID, then any remaining qualified candidate.
-    arch = "aarch64" if group.startswith("aarch64_") else "x86_64"
-    preferred = "mana" if arch == "aarch64" else "mlx5"
-    def score(item: dict[str, Any]):
-        kind = str(item.get("gid_type", "")).lower()
-        return (
-            1 if item.get("private_ipv4_assigned") else 0,
-            1 if "roce v2" in kind else 0,
-            1 if item.get("netdev") else 0,
-            1 if item.get("device", "").startswith(preferred) else 0,
-        )
-    return max(candidates, key=score)
+    return usable[0]
 
 
 def perftest_command(device: str, gid_index: int, port: int,
@@ -179,6 +174,7 @@ def main() -> int:
     )
     base_profile = {
         "worker_id": args.worker_id,
+        "architecture": platform.machine(),
         "device_family": ("mana" if (selected and selected["device"].startswith("mana"))
                           else "mlx5" if (selected and selected["device"].startswith("mlx5"))
                           else "other"),
@@ -199,9 +195,9 @@ def main() -> int:
     if args.role == "server":
         if not selected or not private_ip:
             post_result(args, {
-                "status": "SERVER_PROVIDER_UNAVAILABLE", "worker_id": args.worker_id,
-                "device": base_profile["device"],
-                "error": "no matching verbs provider, RoCE GID or private IPv4 endpoint",
+                "status": "SERVER_PROVIDER_UNAVAILABLE", "role": "server",
+                "worker_id": args.worker_id, "device": base_profile["device"],
+                "error": "no matching verbs provider, RoCE v2 GID or private IPv4 endpoint",
             })
             return 0
 
@@ -218,8 +214,8 @@ def main() -> int:
             text = scrub(log_path.read_text(errors="replace"), private_ip)
             log_path.write_text(text)
             post_result(args, {
-                "status": "SERVER_PROVIDER_UNAVAILABLE", "worker_id": args.worker_id,
-                "device": selected["device"],
+                "status": "SERVER_PROVIDER_UNAVAILABLE", "role": "server",
+                "worker_id": args.worker_id, "device": selected["device"],
                 "error": "ib_write_bw server exited before a peer connected: " + text[-300:],
             })
             return 0
@@ -239,8 +235,14 @@ def main() -> int:
         deadline = time.monotonic() + 240
         while time.monotonic() < deadline:
             _, state = request_json(f"{args.broker_url}/status", args.secret)
-            result = (state.get("groups") or {}).get(args.group, {}).get("result")
-            if result or process.poll() is not None:
+            group_state = (state.get("groups") or {}).get(args.group, {})
+            if args.group == "roce_fabric":
+                results = group_state.get("results") or []
+                if any(x.get("server_worker_id") == args.worker_id for x in results):
+                    break
+            elif group_state.get("result"):
+                break
+            if process.poll() is not None:
                 break
             time.sleep(3)
         if process.poll() is None:
@@ -257,29 +259,23 @@ def main() -> int:
     request_json(
         f"{args.broker_url}/register/client/{args.group}", args.secret, base_profile
     )
-    if not selected:
+    if not selected or not private_ip:
         post_result(args, {
-            "status": "CLIENT_PROVIDER_UNAVAILABLE", "worker_id": args.worker_id,
-            "error": "client has no matching userspace verbs device and usable GID",
+            "status": "CLIENT_PROVIDER_UNAVAILABLE", "role": "client",
+            "worker_id": args.worker_id,
+            "device": base_profile["device"],
+            "error": "client has no userspace verbs device with a RoCE v2 GID mapped to a private IPv4 interface",
         })
         return 0
 
     peer = None
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
-        code, response = request_json(f"{args.broker_url}/peer/{args.group}", args.secret)
+        peer_path = f"{args.broker_url}/peer/{args.group}?worker_id={args.worker_id}"
+        code, response = request_json(peer_path, args.secret)
         if code == 200 and response.get("ready"):
             peer = response.get("peer")
             break
-        _, state = request_json(f"{args.broker_url}/status", args.secret)
-        prior = (state.get("groups") or {}).get(args.group, {}).get("result") or {}
-        if prior.get("status") == "SERVER_PROVIDER_UNAVAILABLE":
-            post_result(args, {
-                "status": "SERVER_PROVIDER_UNAVAILABLE", "worker_id": args.worker_id,
-                "device": selected["device"],
-                "error": prior.get("error", "server worker has no userspace RDMA provider"),
-            })
-            return 0
         time.sleep(3)
     if not peer:
         post_result(args, {
