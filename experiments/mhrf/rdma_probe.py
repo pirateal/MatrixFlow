@@ -167,6 +167,14 @@ def provider_files() -> dict[str, bool]:
         "libmlx5_provider": any("libmlx5-rdmav" in n for n in names),
     }
 
+def _state_token(value: Any) -> str:
+    """Normalize sysfs values like '4: ACTIVE' and '5: LinkUp'."""
+    if value is None:
+        return ""
+    tokens = re.findall(r"[A-Za-z_]+", str(value).lower())
+    return tokens[-1].replace("_", "") if tokens else ""
+
+
 def classify(devices: list[dict[str, Any]], libs: dict[str, bool],
              perftest: dict[str, Any]) -> dict[str, Any]:
     if not devices:
@@ -185,12 +193,12 @@ def classify(devices: list[dict[str, Any]], libs: dict[str, bool],
         # Provider .so lookup is diagnostic only; ldconfig does not always index
         # provider plug-ins installed in libibverbs subdirectories.
         active = any(
-            (p.get("state") or "").lower() == "active"
-            and (p.get("physical_state") or "").lower().replace("_", "") == "linkup"
+            _state_token(p.get("state")) == "active"
+            and _state_token(p.get("physical_state")) == "linkup"
             for p in device.get("ports", [])
         ) or any(
-            (l.get("state") or "").lower() == "active"
-            and (l.get("physical") or "").lower().replace("_", "") == "linkup"
+            _state_token(l.get("state")) == "active"
+            and _state_token(l.get("physical")) == "linkup"
             for l in device.get("rdma_link", [])
         )
         gid = choose_gid(device.get("gid_entries", []))
