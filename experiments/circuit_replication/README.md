@@ -47,3 +47,14 @@ The full sweep targets 16, 64, 128, 256, 384, 448, 480 and 512 MiB. It compares 
 - This is a first Boolean/bit-sliced circuit mapping, not yet the full multidimensional FP4 MatrixFlow lattice compiler.
 
 See [docs/MATRIXFLOW_CACHE_CIRCUIT_FABRIC.md](../../docs/MATRIXFLOW_CACHE_CIRCUIT_FABRIC.md) for the architecture, measurement rules and next milestones. The connected stateful ALU → register-bank → ALU pipeline is implemented in [matrix_pipeline_benchmark.cpp](matrix_pipeline_benchmark.cpp) and included in the same CI workflow. It supports `--self-test`, `--quick` and `--full` profiles, with JSON timing reports.
+
+The next stage, a recurrent two-ALU feedback circuit, is implemented in [matrix_feedback_benchmark.cpp](matrix_feedback_benchmark.cpp). Each 64-lane word contains a four-register bank. Every tick performs `R[src0] -> ALU0 -> R[dst0]`, then reads the updated bank for `R[src1] -> ALU1 -> R[dst1]`; stage 1 wins a same-register write conflict. The test compares all register state and outputs against a scalar reference over 32 consecutive ticks. Run it with:
+
+```bash
+g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread \\
+  matrix_feedback_benchmark.cpp -o matrix_feedback_benchmark
+./matrix_feedback_benchmark --self-test
+./matrix_feedback_benchmark --quick --output feedback-quick.json
+```
+
+The recurrent feedback CI profile has been added to the workflow; its first result is pending. Do not treat it as validated until the run passes.
