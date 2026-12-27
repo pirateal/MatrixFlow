@@ -78,3 +78,33 @@ Launch: [MatrixFlow Peer TCP Reachability Probe](https://github.com/pirateal/Mat
 The token is generated per run and never printed. The descriptor artifact is private to the workflow's authenticated artifact access and expires after one day. The listener is temporary and accepts one connection only. This is a reachability experiment, not a production file service.
 
 **Important path caveat:** the advertised address is Peer A's public egress IPv4. A successful inbound connection to that address/port is evidence of reachability, but does not by itself prove that packets traversed a unique public route rather than shared infrastructure. Confirm with observed peer addresses and packet-level/network-path evidence before labelling a result direct. GitHub-hosted runner NAT/firewall policy may prevent inbound reachability entirely.
+
+
+## 2026-12-27 peer TCP probe findings and correction
+
+The first manual two-runner reachability run (run 52099019919) established that both GitHub-hosted Ubuntu 24.04 runners could start, publish and retrieve the private rendezvous artifact, but Peer B's inbound TCP connect to Peer A's advertised public egress IPv4 timed out after 12.0121 seconds. The descriptor and artifact transfer succeeded; the failure occurred specifically at the public inbound socket connect. This is consistent with runner-side NAT/firewall isolation and is not evidence of a MatrixFlow FP4 framing or compute defect.
+
+The initial probe incorrectly turned this expected negative network result into a red workflow: Peer B exited with code 2, while Peer A waited up to 300 seconds for a connection. The workflow was corrected in commit 4507170662789c3f161cd423febfd1b0b36776b4:
+
+- Expected inbound-unreachable outcomes now print `DIRECT_TCP_UNAVAILABLE` and complete successfully as a diagnostic result; protocol, authentication, and checksum errors still fail.
+- Peer A's no-connection wait is reduced to 45 seconds.
+- Authentication tokens, acknowledgements, and fixed-size headers use exact-length TCP reads rather than assuming one `recv()` returns a complete message.
+- The client uses `sendall()` for the payload.
+
+The corrected workflow has not yet been dispatched at the time of this documentation update. The original run is a network-path finding, not a throughput result; no direct-link bandwidth should be reported from it.
+
+## Reuse the existing relay work before building another transport
+
+The repository already contains two relevant relay-oriented lines of work:
+
+- `.github/workflows/plain-tcp-fp4-baseline.yml` on branch `matrixflow-two-runner-fabric-v2` exposes a plain TCP coordinator through a temporary Pinggy reverse SSH tunnel. Its paired worker connects outbound to the published endpoint and executes a framed FP4 workload with SHA-256 checks, a fixed 64-task in-flight window, RTT percentiles, worker compute time, and bidirectional throughput. This is the closest existing apples-to-apples TCP relay baseline.
+- `.github/workflows/matrixflow-petals-four-peer.yml` explicitly requires relay circuits for four CPU peers and verifies that each peer has an inbound relay circuit before distributed BLOOM-560M inference. It is the existing multi-peer relay architecture to compare against.
+
+The next communication investigation should therefore compare, using the same deterministic payload and workload:
+
+1. Direct inbound TCP (expected to be unavailable on ordinary hosted runners).
+2. The existing Pinggy reverse TCP tunnel.
+3. Petals/libp2p relay circuits for four peers.
+4. GitHub Actions artifact handoff as a control-plane/storage relay baseline, not as a live transport.
+
+For every path, report connection establishment, RTT p50/p95, payload throughput, CPU time, integrity, and whether every worker performed assigned computation. Keep transport success separate from useful distributed speedup: a working relay does not prove that splitting a model across workers improves tokens per second.
