@@ -294,3 +294,27 @@ just selection of four cache-rich machines. It still uses artifact relay,
 regenerates the graph input from the descriptor seed on each host, and runs
 the graph suffix at the coordinator. It is not a coherent pooled cache and
 does not yet show end-to-end speedup.
+
+
+## Measured four-host INT4 scaling — 27 December 2026
+
+The dedicated silicon benchmark stage is documented in
+\`docs/MF_DRP_SILICON_BENCHMARKS_2026-12-27.md\`.
+
+Hosted Actions run [#52060282625](https://github.com/pirateal/MatrixFlow/actions/runs/52060282625)
+assigned one single-threaded packed-INT4 AVX2 GEMM row partition to each of
+four distinct VMs. Each VM first measured its own full 512×512×512 baseline.
+The coordinator reassembled all four 128-row outputs and matched every
+element against the full scalar reference (checksum
+\`2836178762795063457\`).
+
+The coordinator measured 3.021 seconds of common wall-clock overlap. Against
+the full-matrix baseline on the VM with the slowest shard, the parallel
+compute-only latency was 2.1246 ms versus 6.9498 ms, or 3.27× speedup and
+81.8% efficiency across four worker processes.
+
+This is kernel compute scaling, not an end-to-end application speedup. The
+workers regenerate deterministic inputs locally and return outputs through
+GitHub Actions artifact store-and-forward. Input broadcast, direct peer
+transport, multi-threaded single-host comparison and MoE token throughput
+remain open experiments.
