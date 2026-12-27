@@ -9,8 +9,8 @@ This experiment adds a three-job GitHub Actions pipeline:
 Expected result:
 
 ```text
-[1 2]   [5 6]   [19 22]
-[3 4] x [7 8] = [43 50]
+[1 2]   [5 6]   [19 20]
+[3 4] x [7 7] = [43 46]
 ```
 
 The 8 INT4 values occupy 4 payload bytes. The result is checked elementwise against an independent scalar reference.
