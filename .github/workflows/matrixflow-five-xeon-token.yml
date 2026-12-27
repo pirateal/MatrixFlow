@@ -90,7 +90,6 @@ jobs:
 
   candidates:
     name: Candidate ${{ matrix.candidate }} (ubuntu-24.04)
-    needs: build-toolchain
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     strategy:
@@ -162,7 +161,14 @@ jobs:
         run: |
           set -euo pipefail
           gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-five-token-bootstrap --dir bootstrap
-          gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-five-token-toolchain --dir toolchain-package
+          TOOLCHAIN_READY=0
+          for attempt in $(seq 1 720); do
+            rm -rf toolchain-package
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-five-token-toolchain --dir toolchain-package >/dev/null 2>&1 && test -s toolchain-package/toolchain.tar.gz; then TOOLCHAIN_READY=1; break; fi
+            if (( attempt % 12 == 0 )); then echo "Waiting for shared llama.cpp build: elapsed_seconds=$((attempt * 5))"; fi
+            sleep 5
+          done
+          if [ "$TOOLCHAIN_READY" -ne 1 ]; then echo "::error::Shared toolchain did not become available."; exit 1; fi
           tar -xzf toolchain-package/toolchain.tar.gz
           echo "LD_LIBRARY_PATH=$PWD/toolchain/lib" >> "$GITHUB_ENV"
           test -x toolchain/bin/ggml-rpc-server
@@ -286,23 +292,10 @@ jobs:
 
   coordinator:
     name: Coordinate five retained Xeon workers and run token benchmark
-    needs: build-toolchain
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
-      - name: Download shared toolchain
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPOSITORY: ${{ github.repository }}
-          GH_RUN_ID: ${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-five-token-toolchain --dir toolchain-package
-          tar -xzf toolchain-package/toolchain.tar.gz
-          echo "LD_LIBRARY_PATH=$PWD/toolchain/lib" >> "$GITHUB_ENV"
-          test -x toolchain/bin/llama-cli
-          test -x toolchain/bin/chisel
       - name: Create encrypted worker bootstrap and Cloudflare rendezvous
         run: |
           set -euo pipefail
@@ -349,6 +342,26 @@ jobs:
           path: selection/selection.json
           retention-days: 1
           if-no-files-found: error
+
+      - name: Wait for shared toolchain build and download it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          READY=0
+          for attempt in $(seq 1 720); do
+            rm -rf toolchain-package
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-five-token-toolchain --dir toolchain-package >/dev/null 2>&1 && test -s toolchain-package/toolchain.tar.gz; then READY=1; break; fi
+            if (( attempt % 12 == 0 )); then echo "Waiting for shared llama.cpp build: elapsed_seconds=$((attempt * 5))"; fi
+            sleep 5
+          done
+          if [ "$READY" -ne 1 ]; then echo "::error::Shared toolchain did not become available."; exit 1; fi
+          tar -xzf toolchain-package/toolchain.tar.gz
+          echo "LD_LIBRARY_PATH=$PWD/toolchain/lib" >> "$GITHUB_ENV"
+          test -x toolchain/bin/llama-cli
+          test -x toolchain/bin/chisel
       - name: Wait for five encrypted worker credentials
         env:
           GH_TOKEN: ${{ github.token }}
