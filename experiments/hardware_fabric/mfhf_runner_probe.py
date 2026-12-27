@@ -50,6 +50,52 @@ def linux_probe():
     dmi_product = read_text(Path("/sys/class/dmi/id/product_name"))
     meminfo = read_text(Path("/proc/meminfo"))
     mem_kb = next((int(x.split()[1]) for x in meminfo.splitlines() if x.startswith("MemTotal:")), 0)
+    # PCIe and attached-device inventory. BDFs and link properties are useful;
+    # serial numbers, MAC addresses and IP addresses are deliberately excluded.
+    pci_devices = []
+    pci_root = Path("/sys/bus/pci/devices")
+    for dev in sorted(pci_root.iterdir()) if pci_root.exists() else []:
+        def prop(name): return read_text(dev / name)
+        cls = prop("class")
+        driver = ""
+        try: driver = (dev / "driver").resolve().name
+        except OSError: pass
+        pci_devices.append({
+            "vendor_id": prop("vendor"), "device_id": prop("device"),
+            "class_code": cls, "driver": driver,
+            "link_speed_gt_s": prop("current_link_speed"),
+            "link_width": prop("current_link_width"),
+            "max_link_speed_gt_s": prop("max_link_speed"),
+            "max_link_width": prop("max_link_width"),
+            "iommu_group_present": (dev / "iommu_group").exists(),
+        })
+    net_devices = []
+    for nic in sorted(Path("/sys/class/net").iterdir()) if Path("/sys/class/net").exists() else []:
+        if nic.name == "lo": continue
+        net_devices.append({
+            "name": nic.name,
+            "operstate": read_text(nic / "operstate"),
+            "speed_mbps": read_text(nic / "speed"),
+            "mtu": read_text(nic / "mtu"),
+            "device_driver": (nic / "device" / "driver").resolve().name if (nic / "device" / "driver").exists() else "",
+        })
+    rdma_devices = []
+    for dev in sorted(Path("/sys/class/infiniband").iterdir()) if Path("/sys/class/infiniband").exists() else []:
+        rdma_devices.append({
+            "device": dev.name,
+            "node_type": read_text(dev / "node_type"),
+            "ports": sorted(p.name for p in dev.glob("ports/*") if p.is_dir()),
+        })
+    accel_devices = []
+    for dev in pci_devices:
+        try: class_num = int((dev.get("class_code") or "0x0")[2:4], 16)
+        except ValueError: class_num = 0
+        if class_num in (0x03, 0x12, 0x13): # display, processing accelerator, accelerator
+            accel_devices.append(dev)
+    thunderbolt = sorted(p.name for p in Path("/sys/bus/thunderbolt/devices").glob("*")) if Path("/sys/bus/thunderbolt/devices").exists() else []
+    usb4 = sorted(p.name for p in Path("/sys/bus/usb4/devices").glob("*")) if Path("/sys/bus/usb4/devices").exists() else []
+    board_vendor = read_text(Path("/sys/class/dmi/id/board_vendor"))
+    board_name = read_text(Path("/sys/class/dmi/id/board_name"))
     return {
         "os": platform.platform(), "architecture": platform.machine(), "cpu_model": model,
         "logical_cpus_visible": len(cpu_ids), "allowed_cpu_ids": cpu_ids,
@@ -60,6 +106,10 @@ def linux_probe():
         "memory_total_mib": round(mem_kb/1024), "simd_features": sorted(set(flags_line.split()) & wanted),
         "hypervisor_flag_visible": "hypervisor" in flags_line.split() or Path("/sys/hypervisor").exists(),
         "dmi_vendor": dmi_vendor, "dmi_product": dmi_product,
+        "motherboard_vendor": board_vendor, "motherboard_model": board_name,
+        "pci_device_count": len(pci_devices), "pci_devices": pci_devices,
+        "accelerator_pci_devices": accel_devices, "network_interfaces": net_devices,
+        "rdma_devices": rdma_devices, "thunderbolt_devices": thunderbolt, "usb4_devices": usb4,
         "topology_source": "Linux sysfs and /proc; guest-visible where virtualised"
     }
 
