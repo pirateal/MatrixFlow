@@ -131,8 +131,15 @@ jobs:
           nohup /tmp/chisel client --fingerprint "$FINGERPRINT" --auth "${USERNAME}:${PASSWORD}" "$URL" \
             "R:127.0.0.1:${REMOTE_PORT}:127.0.0.1:50052" >/tmp/chisel-client.log 2>&1 &
           echo "Started authenticated reverse tunnel for runner $NODE."
-          sleep 75
-          grep -E 'Connected|Retrying' /tmp/chisel-client.log | tail -5 || true
+          for i in $(seq 1 120); do
+            rm -rf bridge-result
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-rpc-bridge-result --dir bridge-result >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          test -s bridge-result/bridge-verification.txt
+          grep -q 'BRIDGE_PATHS_VERIFIED=3' bridge-result/bridge-verification.txt
+          grep -E 'Connected|Retrying' /tmp/chisel-client.log | tail -10 || true
+          echo "BRIDGE_TEST_COMPLETED=PASS"
 
       - name: Runner 0 decrypts worker credentials and starts pinned Chisel server
         if: matrix.node == 0
@@ -222,3 +229,9 @@ jobs:
             cat bridge-verification.txt
           } >> "$GITHUB_STEP_SUMMARY"
           rm -f /tmp/bridge-ca-private.pem /tmp/chisel-auth.json /tmp/password-* /tmp/worker-password
+      - uses: actions/upload-artifact@v4
+        if: matrix.node == 0
+        with:
+          name: mf-rpc-bridge-result
+          path: bridge-verification.txt
+          retention-days: 1
