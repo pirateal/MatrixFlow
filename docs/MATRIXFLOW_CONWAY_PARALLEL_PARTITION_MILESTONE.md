@@ -11,7 +11,9 @@ Source: \`experiments/conway_life/conway_parallel_partition.cpp\`.
 
 The packed 64-bit Conway bit-plane kernel now has a row-partitioned execution path. Threads own disjoint output row ranges and read only the immutable previous generation. The benchmark compares 1, 2 and 4 threads on identical seeded worlds and checks that the complete packed output is exactly the same.
 
-This is a first threading baseline. It creates worker threads for each generation; a persistent thread pool should be considered later if thread startup is material at small board sizes.
+The first threaded implementation created and joined OS threads for every generation; that made the original quick timing too short to interpret. The current implementation replaces that path with a persistent row-worker pool: workers are created once per benchmark configuration, own fixed disjoint row ranges, read the immutable previous generation, write separate output rows, and rendezvous at a generation barrier. The one-thread reference runs inline without a background thread.
+
+The benchmark now performs two untimed warm-up generations, then repeated timed samples. The quick profile uses an 8,192 × 8,192 board, eight measured generations and three samples; the full profile uses a 16,384 × 16,384 board, sixteen measured generations and five samples. It reports median, minimum and maximum elapsed time, throughput and speedup, and verifies every sample against the one-thread reference. These are benchmark settings, not measured performance claims.
 
 ### Four-partition halo simulator
 
@@ -82,3 +84,16 @@ The first 512 × 512, three-generation thread timing was:
 
 Next benchmark improvement: use a persistent worker pool (or otherwise amortize thread creation), longer timed runs, warm-up iterations, repeated samples and median/tail reporting. Include the 1-thread result from the same input as the reference for every configuration.
 
+
+
+## 2026-12-27 persistent worker pool update
+
+Commit: [f442301](https://github.com/pirateal/MatrixFlow/commit/f44230115bd640c0ef53adec193df542cb77aa76).
+
+- Replaced per-generation thread creation with a persistent row-worker pool and a generation-completion barrier.
+- Expanded equivalence tests to compare persistent 1-thread, 2-thread and 4-thread outputs for eight generations.
+- Reworked timings to use warm-up, repeated samples and median/minimum/maximum reporting on larger boards.
+- The new C++ CI run [#52117584904](https://github.com/pirateal/MatrixFlow/actions/runs/52117584904) is queued. No new benchmark measurements are available yet.
+- The four-host halo workflow remains blocked at relay discovery: local verification and rendezvous bootstrap passed, but the gateway job is queued while worker D is still discovering the relay URL. No cross-runner halo exchange has been verified.
+
+Do not claim multicore speedup or distributed speedup until the relevant jobs complete and exactness plus timings are recorded.
