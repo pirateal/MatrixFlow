@@ -22,9 +22,11 @@ from tun_adapter import LinuxTun
 from mvtcp_egress import RestrictedEgressGateway, egress_packet_allowed
 
 CONTENT_TYPE = "application/vnd.matrixflow.mvt1-batch"
-MAX_BATCH_PACKETS = 32
-MAX_BATCH_BYTES = 128 * 1024
-BATCH_FLUSH_SECONDS = 0.005
+# Larger batches amortize authenticated HTTPS request/response overhead.
+# Keep the envelope below MFC1's 256 KiB configured payload ceiling.
+MAX_BATCH_PACKETS = 128
+MAX_BATCH_BYTES = 240 * 1024
+BATCH_FLUSH_SECONDS = 0.002
 PORT_A = 23101
 PORT_B = 23102
 
@@ -101,6 +103,11 @@ class Endpoint:
         )
 
     def start(self):
+        print(
+            f"MVTCP_BATCH_PROFILE packets={MAX_BATCH_PACKETS} "
+            f"max_bytes={MAX_BATCH_BYTES} flush_ms={BATCH_FLUSH_SECONDS * 1000:.1f}",
+            flush=True,
+        )
         if self.delay_tx is not None:
             self.delay_tx.start()
         self.tx.start()
