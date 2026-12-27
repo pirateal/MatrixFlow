@@ -318,3 +318,23 @@ workers regenerate deterministic inputs locally and return outputs through
 GitHub Actions artifact store-and-forward. Input broadcast, direct peer
 transport, multi-threaded single-host comparison and MoE token throughput
 remain open experiments.
+
+
+## Homogeneous high-cache worker cohort — 27 December 2026
+
+The new homogeneous cohort selector in \`experiments/mf_drp_scaling/runner_cohort.py\` and \`.github/workflows/mf-drp-homogeneous-cohort.yml\` has now completed an end-to-end four-host INT4 shard test.
+
+GitHub Actions run [#52062754487](https://github.com/pirateal/MatrixFlow/actions/runs/52062754487) selected four distinct Ubuntu 24.04 VMs with an exact matching Intel Xeon 6975P-C CPU/cache fingerprint:
+
+- Family/model/stepping: 6 / 173 / 1.
+- Guest-visible topology per VM: 4 logical CPUs, 2 visible cores.
+- Guest-visible L2 per VM: 4 MiB.
+- Guest-visible unified L3 per VM: 480 MiB, shared across all four guest logical CPUs.
+- Aggregate L3 across four independent cache domains: 1.875 GiB. This is not a shared or coherent cache pool.
+
+The scout saw the selected fingerprint three times. The bounded acquisition stage probed 144 fresh VMs and found 18 exact matches. The coordinator selected one matching worker for each 128-row output shard, requiring an actual common execution interval; the four selected windows overlapped for 20.527895 seconds.
+
+The four workers computed a complete 512×512×512 packed-INT4 GEMM in parallel. Every result element matched the full scalar reference, with checksum \`2836178762795063457\`. The slowest selected shard required 1.749305 ms/pass against a matched single-host full-matrix baseline of 6.953343 ms, yielding **3.9749× compute-only speedup** and approximately **99.4% efficiency** relative to the matched single-thread baseline. The coordinator reported 571.655 full-matrix-equivalent computes per second.
+
+This proves that MatrixFlow's current output-row sharding can run on a homogeneous, cache-rich four-VM cohort while retaining exact numerical output. It remains an artifact-relayed prototype: it does not yet distribute the input tensor or weights over direct peer links, and excludes transfer, start-up and reconstruction overhead from the speedup. The per-VM cache measurements are guest-visible descriptions, not exclusive cache reservations.
+
