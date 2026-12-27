@@ -8,6 +8,14 @@ The important architectural insight is to treat these as **20 independent fast-m
 
 With 480 MiB visible L3 per node, an initial 256 MiB working-set target gives 20 × 256 MiB = 5 GiB total distributed resident data as a test target. The remaining nominal 224 MiB per node is headroom for code, indexes, metadata, and other hot data. This is a starting point to test, not an assertion that all 256 MiB will remain resident.
 
+### Why this is interesting for MatrixFlow FP4
+
+At two 4-bit values per byte, a 256 MiB packed working set can represent **536,870,912 FP4 values per node**. Across 20 nodes, the 5 GiB test target is equivalent to **10,737,418,240 packed FP4 values** before tile metadata, lookup tables, code, and other state are accounted for.
+
+For a plain 32×32 FP4 tile, the packed payload is 512 bytes. Theoretical raw-payload capacity is therefore 524,288 such tiles per 256 MiB node. These are capacity equivalents, not measured throughput or guaranteed cache residency.
+
+This suggests a MatrixFlow execution model: each runner owns a large local set of packed tiles and performs several operations while those tiles remain hot. A scheduler moves tile IDs, compact operands, deltas, and partial results between nodes, rather than treating all 9.375 GiB as remotely addressable shared memory. The primary hypothesis to test is **more useful operations per byte moved**, not simply a larger aggregate cache number.
+
 ## Phase 1 — measure the memory hierarchy on all 20 nodes
 
 Run the native cache_fp4_bench.cpp harness on every exact-match runner.
