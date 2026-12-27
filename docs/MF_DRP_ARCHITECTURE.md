@@ -243,3 +243,20 @@ The 2D lattice graph scalar and AVX2-hybrid builds also passed hosted exact-outp
 A separate row-sharded graph path now distributes the \`fp4_forward -> cross_mix2d\` prefix with a one-row halo, validates packet checksums and row coverage, and compares the reassembled output with the serial graph. That feature is committed but its current hosted validation remains pending in [run #52057760515](https://github.com/pirateal/MatrixFlow/actions/runs/52057760515).
 
 The matrix-tile test uses redundant speculative execution on ephemeral Actions runners and store-and-forward artifacts. It validates simultaneous computation, not a live peer-to-peer network. Aggregate cache capacity remains several local cache domains, not one shared cache.
+
+
+### First validated multi-host graph prefix
+
+The row-sharded 2D graph workflow completed successfully in
+[Actions run #52057760515](https://github.com/pirateal/MatrixFlow/actions/runs/52057760515).
+Four distinct candidate hosts supplied the four row ranges. The coordinator
+checked all packet checksums, complete row coverage and the one-row halo
+values, then ran the remaining six graph nodes and matched the 32×16 serial
+result exactly (checksum `2188098810294502337`).
+
+The selected hosts had reported L3 capacities of 480, 480, 480 and 260 MiB.
+Those are independent cache domains, not one shared cache. The selected graph
+shard intervals did not overlap in this run, so no simultaneous execution or
+speedup is claimed. The graph prefix is distributed, but its transpose and
+suffix still execute at the coordinator. Input is deterministically
+regenerated on each host and results return through GitHub artifact relay.
