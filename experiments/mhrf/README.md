@@ -73,12 +73,20 @@ can still be influenced by page cache. It is not evidence that a runner's
 ephemeral disk is persistent across jobs. Important checkpoints and datasets
 must live in separately managed persistent storage.
 
+## Phase 2: RDMA provider and two-worker qualification
+
+See [MHRF Phase 2 — direct two-worker RDMA qualification](MHRF_PHASE2_RDMA.md).
+The phase installs rdma-core/perftest, checks MANA and Mellanox userspace
+providers, then attempts a real RDMA-CM RDMA WRITE between independent workers.
+The Cloudflare rendezvous path carries metadata only and is never counted as
+RDMA data transport.
+
 ## Next stages
 
-1. Reconcile the 144 profiles and rank hardware classes using measured results.
+1. Complete RDMA provider and two-worker qualification for MANA and Mellanox.
 2. Add a live capability registry with heartbeat, expiry and worker lifecycle.
-3. Benchmark worker-to-coordinator and worker-to-worker transports, keeping
-   RDMA device visibility separate from verified end-to-end RDMA connectivity.
+3. Verify direct RDMA/RoCE where a compatible private fabric exists; preserve
+   TCP/QUIC relay fallback for arbitrary networks.
 4. Add distributed memory and storage placement policies.
 5. Add a locality-aware scheduler and compare scaling against the 4-worker
    exact-result baseline.
