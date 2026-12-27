@@ -106,52 +106,52 @@ jobs:
       matrix:
         include:
           - { candidate: 0, runner: ubuntu-22.04 }
-          - { candidate: 1, runner: ubuntu-24.04 }
+          - { candidate: 1, runner: ubuntu-22.04 }
           - { candidate: 2, runner: ubuntu-22.04 }
-          - { candidate: 3, runner: ubuntu-24.04 }
-          - { candidate: 4, runner: ubuntu-22.04 }
+          - { candidate: 3, runner: ubuntu-22.04 }
+          - { candidate: 4, runner: ubuntu-24.04 }
           - { candidate: 5, runner: ubuntu-24.04 }
-          - { candidate: 6, runner: ubuntu-22.04 }
+          - { candidate: 6, runner: ubuntu-24.04 }
           - { candidate: 7, runner: ubuntu-24.04 }
           - { candidate: 8, runner: ubuntu-22.04 }
-          - { candidate: 9, runner: ubuntu-24.04 }
+          - { candidate: 9, runner: ubuntu-22.04 }
           - { candidate: 10, runner: ubuntu-22.04 }
-          - { candidate: 11, runner: ubuntu-24.04 }
-          - { candidate: 12, runner: ubuntu-22.04 }
+          - { candidate: 11, runner: ubuntu-22.04 }
+          - { candidate: 12, runner: ubuntu-24.04 }
           - { candidate: 13, runner: ubuntu-24.04 }
-          - { candidate: 14, runner: ubuntu-22.04 }
+          - { candidate: 14, runner: ubuntu-24.04 }
           - { candidate: 15, runner: ubuntu-24.04 }
           - { candidate: 16, runner: ubuntu-22.04 }
-          - { candidate: 17, runner: ubuntu-24.04 }
+          - { candidate: 17, runner: ubuntu-22.04 }
           - { candidate: 18, runner: ubuntu-22.04 }
-          - { candidate: 19, runner: ubuntu-24.04 }
-          - { candidate: 20, runner: ubuntu-22.04 }
+          - { candidate: 19, runner: ubuntu-22.04 }
+          - { candidate: 20, runner: ubuntu-24.04 }
           - { candidate: 21, runner: ubuntu-24.04 }
-          - { candidate: 22, runner: ubuntu-22.04 }
+          - { candidate: 22, runner: ubuntu-24.04 }
           - { candidate: 23, runner: ubuntu-24.04 }
           - { candidate: 24, runner: ubuntu-22.04 }
-          - { candidate: 25, runner: ubuntu-24.04 }
+          - { candidate: 25, runner: ubuntu-22.04 }
           - { candidate: 26, runner: ubuntu-22.04 }
-          - { candidate: 27, runner: ubuntu-24.04 }
-          - { candidate: 28, runner: ubuntu-22.04 }
+          - { candidate: 27, runner: ubuntu-22.04 }
+          - { candidate: 28, runner: ubuntu-24.04 }
           - { candidate: 29, runner: ubuntu-24.04 }
-          - { candidate: 30, runner: ubuntu-22.04 }
+          - { candidate: 30, runner: ubuntu-24.04 }
           - { candidate: 31, runner: ubuntu-24.04 }
           - { candidate: 32, runner: ubuntu-22.04 }
-          - { candidate: 33, runner: ubuntu-24.04 }
+          - { candidate: 33, runner: ubuntu-22.04 }
           - { candidate: 34, runner: ubuntu-22.04 }
-          - { candidate: 35, runner: ubuntu-24.04 }
-          - { candidate: 36, runner: ubuntu-22.04 }
+          - { candidate: 35, runner: ubuntu-22.04 }
+          - { candidate: 36, runner: ubuntu-24.04 }
           - { candidate: 37, runner: ubuntu-24.04 }
-          - { candidate: 38, runner: ubuntu-22.04 }
+          - { candidate: 38, runner: ubuntu-24.04 }
           - { candidate: 39, runner: ubuntu-24.04 }
           - { candidate: 40, runner: ubuntu-22.04 }
-          - { candidate: 41, runner: ubuntu-24.04 }
+          - { candidate: 41, runner: ubuntu-22.04 }
           - { candidate: 42, runner: ubuntu-22.04 }
-          - { candidate: 43, runner: ubuntu-24.04 }
-          - { candidate: 44, runner: ubuntu-22.04 }
+          - { candidate: 43, runner: ubuntu-22.04 }
+          - { candidate: 44, runner: ubuntu-24.04 }
           - { candidate: 45, runner: ubuntu-24.04 }
-          - { candidate: 46, runner: ubuntu-22.04 }
+          - { candidate: 46, runner: ubuntu-24.04 }
           - { candidate: 47, runner: ubuntu-24.04 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
