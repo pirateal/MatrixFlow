@@ -98,3 +98,35 @@ Times are milliseconds from the uploaded runner artifacts. Decode time is includ
 - Likely kernel issue: it reduces/stores the vector accumulator for every 16-element chunk and performs scalar lane summation repeatedly. Next revision should accumulate pairwise products in a vector register across the full K loop and reduce once per output, then benchmark against compiler-autovectorized scalar.
 - The current implementation materializes full decoded A and B arrays. A future tiled design should unpack only the active A/B tile into reusable scratch buffers, then use each decoded value for multiple output accumulators. Account for scratch traffic and conversion cost.
 - All 12 matrix checks in this artifact set report `correctness=PASS`. This validates the signed-INT4 arithmetic for these deterministic test shapes, not FP4 E2M1 or MatrixFlow lossless reconstruction.
+
+## Staged INT4 tile reuse + nonlinear 4D FP4 — short-run results
+
+Validated by GitHub Actions runs `52046839272` (#17) and `52046842897` (#18). Both runs completed successfully on all four Ubuntu 22.04/24.04 portable/AVX2 jobs.
+
+### Staged decode/reuse GEMM
+
+The staged kernel decodes A and B into small scratch tiles, then reuses each decoded value across multiple output accumulators. It was compared against the packed scalar reference on the same runner, including decode/staging work.
+
+| Runner/build | 64³ | 128³ | 256³ |
+|---|---:|---:|---:|
+| Ubuntu 22.04 portable | 8×8, 3.05× | 8×8, 5.18× | 8×8, 5.39× |
+| Ubuntu 24.04 portable | 8×8, 4.00× | 8×8, 3.95× | 8×8, 5.35× |
+| Ubuntu 22.04 AVX2 host (staged kernel compiled scalar) | 8×8, 3.75× | 8×8, 4.61× | 8×8, 5.31× |
+| Ubuntu 24.04 AVX2 host (staged kernel compiled scalar) | 8×8, 4.24× | 8×8, 3.66× | 8×4, 5.70× |
+
+The staged-reuse executable is deliberately compiled without AVX2 flags in this experiment; the AVX2 labels identify the runner/build matrix, not SIMD execution by this new kernel. Every tested tile configuration returned exact agreement with the packed reference. These results indicate decode reuse and multi-output accumulation are promising even before SIMD is added. They do not yet prove an end-to-end neural-network speedup.
+
+### Nonlinear 4D FP4 lattice
+
+All four runner variants exhaustively checked the triangular nonlinear Z16 transform over all 65,536 four-nibble cells: `round_trip=PASS`, `bijective=yes`, checksum `7864320`, validation time approximately 0.033–0.048 ms.
+
+This proves the mapping is exactly reversible over its finite domain. It does **not** show compression, information amplification, fewer operations for a target workload, or a performance gain. The next experiment must use the transform inside a concrete operation and compare total work, memory traffic, and exact output against a conventional representation.
+
+### Next engineering step
+
+1. Keep 8×8 as an initial tile candidate, but test 8×4 and 4×8 around cache and register pressure.
+2. Add SIMD to the staged inner multiply/accumulate while preserving tile reuse; compare against compiler-autovectorized scalar.
+3. Add a true multi-output accumulator microkernel and report bytes loaded, bytes staged, nibble decodes, and multiply-accumulates.
+4. Turn the reversible 4D mapping into a useful lattice operator and benchmark the full encode-operate-decode path. Reject it if it only adds work.
+
+These are separate bounded experiments, not replacements for earlier endurance results. Hosted runner CPU allocations differ, so only within-runner ratios are compared.
