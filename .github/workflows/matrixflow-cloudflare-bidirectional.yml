@@ -1,0 +1,59 @@
+name: MatrixFlow Cloudflare Bidirectional Relay Probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      payload_mib:
+        description: Binary payload size per direction (1-64 MiB)
+        required: true
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-cloudflare-bidirectional
+  cancel-in-progress: false
+
+jobs:
+  runner-a:
+    name: Independent runner A
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install WebSocket client
+        run: python -m pip install "websockets>=14,<15"
+      - name: Connect and exchange binary data
+        env:
+          MF_RELAY_URL: ${{ secrets.MF_RELAY_URL }}
+          MF_RELAY_TOKEN: ${{ secrets.MF_RELAY_TOKEN }}
+          PAYLOAD_MIB: ${{ inputs.payload_mib }}
+        run: |
+          test -n "$MF_RELAY_URL" || { echo "Missing repository secret MF_RELAY_URL"; exit 2; }
+          test -n "$MF_RELAY_TOKEN" || { echo "Missing repository secret MF_RELAY_TOKEN"; exit 2; }
+          python experiments/cloudflare_relay/client.py --role a --payload-mib "$PAYLOAD_MIB"
+
+  runner-b:
+    name: Independent runner B
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install WebSocket client
+        run: python -m pip install "websockets>=14,<15"
+      - name: Connect and exchange binary data
+        env:
+          MF_RELAY_URL: ${{ secrets.MF_RELAY_URL }}
+          MF_RELAY_TOKEN: ${{ secrets.MF_RELAY_TOKEN }}
+          PAYLOAD_MIB: ${{ inputs.payload_mib }}
+        run: |
+          test -n "$MF_RELAY_URL" || { echo "Missing repository secret MF_RELAY_URL"; exit 2; }
+          test -n "$MF_RELAY_TOKEN" || { echo "Missing repository secret MF_RELAY_TOKEN"; exit 2; }
+          python experiments/cloudflare_relay/client.py --role b --payload-mib "$PAYLOAD_MIB"
