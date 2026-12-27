@@ -151,6 +151,8 @@ Pipeline semantics are intentionally explicit:
 
 The self-test deliberately covers all 16 destination/source selector pairs, with each of the four opcode values used at both ALU stages, then validates 65,536 seeded random lanes. This tests circuit connectivity, register-state updates and per-lane selection, not merely repeated copies of an isolated ALU.
 
+**CI evidence:** GitHub Actions run [52123849108](https://github.com/pirateal/MatrixFlow/actions/runs/52123849108) completed successfully. Both native C++ programs compiled; the stateful pipeline selector/random tests and the original ICRB truth-table/random/cascade tests passed. That run also completed the original ICRB quick benchmark. The newer stateful-pipeline throughput sweep is in [run 52124041876](https://github.com/pirateal/MatrixFlow/actions/runs/52124041876), which was still queued at the latest status check.
+
 The 384-byte size is the data-structure footprint per 64 circuit lanes; it is not the number of physical gates or a transistor-level layout. The pipeline source includes a throughput benchmark with warm-up, seeded resets, alternating scalar/bit-sliced measurement order, median timings, full state checks and a cache working-set sweep. Quick mode covers 1, 4, 16 and 32 MiB; full mode covers 16, 64, 128, 256, 384, 448, 480 and 512 MiB. The workflow runs quick mode on pushes and full mode when manually dispatched. No target Xeon performance result has yet been collected.
 
 ## 7. Cache-size benchmark protocol
