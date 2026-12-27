@@ -20,7 +20,7 @@ class RelayV2Tests(unittest.TestCase):
             with urlopen(Request(self.base+path,data=data,headers=h),timeout=3) as r: return r.status,dict(r.headers.items()),r.read()
         except HTTPError as e: return e.code,dict(e.headers.items()),e.read()
     def test_binary_roundtrip_and_hash(self):
-        data=b"binary\\x00payload"*2
+        data=b"bin\x00payload"*2
         meta={"id":"a"*32,"nonce":"b"*32,"sender":"sender","receiver":"receiver","leg":"forward"}
         code,_,_=self.call("/v2/publish",data,headers={"X-MHRF-Meta":json.dumps(meta)})
         self.assertEqual(code,201)
@@ -42,8 +42,8 @@ class RelayV2Tests(unittest.TestCase):
     def test_payload_and_capacity_limits(self):
         self.assertEqual(self.store.publish("a"*32,"forward","s","r","b"*32,b"x"*33)[0],413)
         self.assertEqual(self.store.publish("a"*32,"forward","s","r","b"*32,b"x"*32)[0],201)
-        self.assertEqual(self.store.publish("c"*32,"forward","s","r","d"*32,b"y"),201)
-        self.assertEqual(self.store.publish("e"*32,"forward","s","r","f"*32,b"z"),429)
+        self.assertEqual(self.store.publish("c"*32,"forward","s","r","d"*32,b"y")[0],201)
+        self.assertEqual(self.store.publish("e"*32,"forward","s","r","f"*32,b"z")[0],429)
     def test_expiry_returns_empty_poll(self):
         self.store.ttl=0; self.store.publish("a"*32,"forward","s","r","b"*32,b"x")
         self.assertEqual(self.store.receive("a"*32,"forward","r","b"*32,0)[0],204)
