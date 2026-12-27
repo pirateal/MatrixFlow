@@ -235,3 +235,23 @@ Run: GitHub Actions run [`52050377596`](https://github.com/pirateal/MatrixFlow/a
 The fused kernel expands low/high signed nibbles in AVX2 registers, accumulates pairwise products in vector registers, and avoids decoded scratch arrays. All six AVX2 comparisons report `correctness=PASS` with checksums identical to scalar. The portable jobs correctly report the AVX2 path as not built.
 
 These are unusually large gains for this packed-dot microbenchmark, so treat them as a promising primitive result, not a general 80–90× application speedup. The scalar baseline performs per-element nibble extraction and is not an optimized vector baseline; next compare against pre-unpacked compiler-vectorized INT8/INT16 dot kernels and measure a fused multi-output GEMM. Run 34 emitted two compiler warnings (misleading indentation and an unused constant); both are being cleaned up, and a warm-up is being added before the next repeat. The next run must confirm the ratios before they are promoted as stable.
+
+
+## Fused AVX2 dot repeat with warm-up — run 40
+
+Run [`52050600212`](https://github.com/pirateal/MatrixFlow/actions/runs/52050600212) completed successfully on all four runner variants after adding one untimed warm-up before each median sample set. Both AVX2 runners passed exact scalar checksum comparison at all sizes.
+
+| Runner | Values | Scalar median | Fused AVX2 median | Speedup |
+|---|---:|---:|---:|---:|
+| Ubuntu 22.04 AVX2 | 65,536 | 0.315340 ms | 0.003516 ms | 89.69× |
+| Ubuntu 22.04 AVX2 | 1,048,576 | 5.10978 ms | 0.056937 ms | 89.74× |
+| Ubuntu 22.04 AVX2 | 16,777,216 | 81.3508 ms | 0.917486 ms | 88.67× |
+| Ubuntu 24.04 AVX2 | 65,536 | 0.253327 ms | 0.002674 ms | 94.74× |
+| Ubuntu 24.04 AVX2 | 1,048,576 | 4.18437 ms | 0.042253 ms | 99.03× |
+| Ubuntu 24.04 AVX2 | 16,777,216 | 66.5259 ms | 0.658781 ms | 100.98× |
+
+This repeat confirms the large ratio is not solely a first-sample/warm-up artifact. However, the comparison remains against a scalar per-nibble reference; it must not be generalized to arbitrary workloads. The next fair comparison is against a compiler-vectorized unpacked INT8 dot and a fused multi-output INT4 GEMM. Run 40 had one remaining unused-variable warning; a cleanup commit is queued for warning-free confirmation.
+
+## All-to-all runner exchange — run 4
+
+Run [`52050504656`](https://github.com/pirateal/MatrixFlow/actions/runs/52050504656) passed the expanded distributed topology: four compute workers, four independent peer-receiver jobs, and one final aggregator. Every peer receiver downloaded and validated all four worker result artifacts. All peer jobs and the aggregator completed successfully; the aggregate covered all 512 rows and 262,144 matrix elements with exact serial-reference agreement. This confirms cross-runner all-to-all fan-out through the artifact relay, but not direct TCP between hosted runners or a speedup claim.
