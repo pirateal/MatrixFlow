@@ -76,3 +76,18 @@ The self-test:
 3. Partition independent graph nodes or tensor tiles across worker processes, with explicit message IDs, checksums and exact result reconciliation.
 4. Add 3D/4D shape metadata and cross-lattice operators without assuming symmetry.
 5. Compare full execution (packing, staging, transfer, reduction) against a tuned single-host baseline.
+
+
+## AVX2 hybrid execution path
+
+When compiled with \`-mavx2\`, the graph runtime uses 256-bit AVX2 byte-lane operations for:
+- \`xor_const\`
+- \`add_const\`
+- elementwise \`xor\`
+- elementwise \`add\`
+
+Each result is masked to the low four bits, preserving the nibble arithmetic contract. The scalar tail handles any elements not filling a 32-byte vector. More complex \`fp4_forward\`, \`fp4_inverse\`, \`cross_mix2d\`, and \`transpose2d\` remain scalar.
+
+The workflow builds a portable scalar binary and, when \`/proc/cpuinfo\` advertises AVX2, a separate AVX2-targeted binary. Both run the exhaustive FP4 test and the graph reference comparison. The workflow requires their final checksums to match exactly.
+
+This is a correctness-validated hybrid kernel path, not yet evidence of a measured speedup. It stores one nibble per byte in this prototype; packed two-nibbles-per-byte execution is a separate optimization still to be implemented. The AVX2 executable is build-target-specific; a production single-binary runtime should add safe CPU-feature dispatch before selecting the AVX2 path.

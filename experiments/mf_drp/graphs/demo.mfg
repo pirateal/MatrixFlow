@@ -4,8 +4,10 @@
 # The runtime must order dependencies rather than blindly run top to bottom.
 MFGRAPH 1
 tensor input 16 32 20261227
-node n5 xor rotated biased output 0
-node n4 add_const transposed - biased 5
+node n7 xor summed rotated output 0
+node n6 add rotated biased summed 0
+node n5 add_const keyed - biased 5
+node n4 xor_const transposed - keyed 9
 node n3 transpose2d mixed - rotated 0
 node n2 cross_mix2d nonlinear - mixed 3
 node n1 transpose2d nonlinear - transposed 0

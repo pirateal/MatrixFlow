@@ -5,6 +5,9 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -162,7 +165,19 @@ static Tensor execute_node(const Node& n, const std::unordered_map<std::string,T
         }
     } else if (n.op=="xor_const" || n.op=="add_const" || n.op=="mul_const") {
         out.rows=a.rows; out.cols=a.cols; out.values.resize(a.values.size());
-        for (std::size_t i=0;i<a.values.size();++i) {
+        std::size_t i=0;
+#if defined(__AVX2__)
+        if (n.op=="xor_const" || n.op=="add_const") {
+            const __m256i mask=_mm256_set1_epi8(0x0f);
+            const __m256i constant=_mm256_set1_epi8(static_cast<char>(imm));
+            for (;i+32<=a.values.size();i+=32) {
+                const __m256i x=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a.values.data()+i));
+                const __m256i y=n.op=="xor_const" ? _mm256_xor_si256(x,constant) : _mm256_add_epi8(x,constant);
+                _mm256_storeu_si256(reinterpret_cast<__m256i*>(out.values.data()+i),_mm256_and_si256(y,mask));
+            }
+        }
+#endif
+        for (;i<a.values.size();++i) {
             const unsigned v=a.values[i];
             if (n.op=="xor_const") out.values[i]=static_cast<std::uint8_t>((v^imm)&15u);
             else if (n.op=="add_const") out.values[i]=static_cast<std::uint8_t>((v+imm)&15u);
@@ -173,7 +188,17 @@ static Tensor execute_node(const Node& n, const std::unordered_map<std::string,T
         if (ib==tensors.end()) throw std::runtime_error("node " + n.id + " missing second input " + n.b);
         need_same_shape(ib->second);
         out.rows=a.rows; out.cols=a.cols; out.values.resize(a.values.size());
-        for (std::size_t i=0;i<a.values.size();++i) {
+        std::size_t i=0;
+#if defined(__AVX2__)
+        const __m256i mask=_mm256_set1_epi8(0x0f);
+        for (;i+32<=a.values.size();i+=32) {
+            const __m256i x=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a.values.data()+i));
+            const __m256i y=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(ib->second.values.data()+i));
+            const __m256i z=n.op=="xor" ? _mm256_xor_si256(x,y) : _mm256_add_epi8(x,y);
+            _mm256_storeu_si256(reinterpret_cast<__m256i*>(out.values.data()+i),_mm256_and_si256(z,mask));
+        }
+#endif
+        for (;i<a.values.size();++i) {
             const unsigned x=a.values[i], y=ib->second.values[i];
             out.values[i]=static_cast<std::uint8_t>((n.op=="xor" ? (x^y) : (x+y))&15u);
         }
@@ -268,7 +293,13 @@ static int selftest(const std::string& graph_path) {
     if (r.output.rows!=ref.rows || r.output.cols!=ref.cols || r.output.values!=ref.values)
         throw std::runtime_error("graph output differs from independent scalar reference");
     if (r.schedule.size()!=g.nodes.size()) throw std::runtime_error("scheduler omitted graph nodes");
-    std::cout << "MF_DRP_GRAPH_SELFTEST fp4_states=65536 permutation=PASS inverse=PASS"
+#if defined(__AVX2__)
+    constexpr const char* backend="avx2-hybrid";
+#else
+    constexpr const char* backend="scalar";
+#endif
+    std::cout << "MF_DRP_GRAPH_SELFTEST backend=" << backend
+              << " fp4_states=65536 permutation=PASS inverse=PASS"
               << " scheduled_nodes=" << r.schedule.size()
               << " output_shape=" << r.output.rows << "x" << r.output.cols
               << " exact_reference=PASS checksum=" << checksum(r.output) << "\n";
@@ -280,7 +311,12 @@ static int selftest(const std::string& graph_path) {
 static int run(const std::string& graph_path) {
     const Graph g=parse_graph(graph_path);
     const RunResult r=execute_graph(g);
-    std::cout << "MF_DRP_GRAPH_RUN nodes=" << r.schedule.size()
+#if defined(__AVX2__)
+    constexpr const char* backend="avx2-hybrid";
+#else
+    constexpr const char* backend="scalar";
+#endif
+    std::cout << "MF_DRP_GRAPH_RUN backend=" << backend << " nodes=" << r.schedule.size()
               << " output=" << g.output << " shape=" << r.output.rows << "x" << r.output.cols
               << " elements=" << r.output.values.size()
               << " checksum=" << checksum(r.output) << " RESULT=PASS\n";

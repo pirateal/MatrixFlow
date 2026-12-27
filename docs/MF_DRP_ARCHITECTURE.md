@@ -154,3 +154,10 @@ compiler. AVX2 operator kernels, backend selection, graph scheduling across
 workers, and direct message transport remain future steps. Its purpose is to
 establish graph semantics and an exact reference result before optimizing or
 distributing nodes.
+
+
+### Hybrid AVX2 backend
+
+The graph runtime now has AVX2 vector paths for nibble-wise \`xor_const\`, \`add_const\`, elementwise \`xor\`, and elementwise \`add\`. Inputs and results are masked to four bits. The FP4 nonlinear cell, 2D cross-neighbour mix and transpose remain scalar. CI compares the scalar and AVX2 graph result checksums exactly when the host advertises AVX2.
+
+This is a correctness milestone, not a speedup claim. The current graph tensors store one nibble per byte, and the AVX2 executable is separately compiled for AVX2. Packed-nibble storage and runtime CPU dispatch remain outstanding.

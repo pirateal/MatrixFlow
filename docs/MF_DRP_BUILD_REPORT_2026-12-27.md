@@ -126,10 +126,10 @@ Local build and test results:
 - C++17 build with \`-Wall -Wextra -Wpedantic\`: PASS with no compiler warnings after correction.
 - All 65,536 four-nibble inputs: forward/inverse reconstruction PASS.
 - All 65,536 FP4 outputs unique: PASS.
-- Six graph nodes scheduled in dependency order: PASS.
+- Eight graph nodes scheduled in dependency order: PASS.
 - Output shape: 32×16 (512 FP4 elements).
 - Full output comparison against an independent scalar reference: exact PASS.
-- Deterministic demo output checksum: \`11742412647950250705\`.
+- Deterministic demo output checksum: \`2188098810294502337\`.
 
 This layer is a scalar graph interpreter and dependency scheduler. It is not yet AVX2-compiled, distributed across workers, or a learned neural operator. The 2D cross-mix stencil is explicitly not claimed to be reversible.
 
@@ -168,3 +168,17 @@ hosts, or use direct peer-to-peer transport. The updated Actions workflow will
 run the graph self-test and example on every candidate and again on the
 coordinator. Cache-residency dwell is bounded to 30 seconds rather than four
 minutes.
+
+
+## AVX2 hybrid graph backend
+
+A second backend was added for the graph runtime. Under an AVX2 build, four elementwise operator classes use 256-bit vector operations: \`xor_const\`, \`add_const\`, elementwise \`xor\`, and elementwise \`add\`. The more complex FP4 transform, 2D neighbour-mixing and transpose stages still use the scalar implementation.
+
+Local validation on an AVX2-capable host:
+- Portable scalar build: warning-clean C++17 compilation and full graph self-test PASS.
+- AVX2 build (\`-mavx2\`): warning-clean C++17 compilation and full graph self-test PASS.
+- Both backends: all 65,536 FP4 cases pass permutation and inverse checks.
+- Both backends: all 8 graph nodes scheduled and 512 output values match the independent scalar reference exactly.
+- Both backends produce checksum \`2188098810294502337\`.
+
+The Actions coordinator now builds and tests the scalar binary, conditionally builds the AVX2 binary when the runner reports AVX2 support, and rejects any checksum difference. No speedup is claimed: this step verifies an AVX2 execution path only. The current representation still stores one FP4 symbol per byte; packed two-nibbles-per-byte storage and a fair end-to-end benchmark are separate tasks.

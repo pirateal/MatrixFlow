@@ -114,9 +114,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp_graph.cpp -o mf_drp_graph
-          ./mf_drp_graph selftest experiments/mf_drp/graphs/demo.mfg
-          ./mf_drp_graph run experiments/mf_drp/graphs/demo.mfg
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp_graph.cpp -o mf_drp_graph_scalar
+          ./mf_drp_graph_scalar selftest experiments/mf_drp/graphs/demo.mfg
+          scalar_output=$(./mf_drp_graph_scalar run experiments/mf_drp/graphs/demo.mfg)
+          printf '%s\\n' "$scalar_output"
+          scalar_checksum=$(printf '%s\\n' "$scalar_output" | grep -o 'checksum=[0-9]*' | head -n1 | cut -d= -f2)
+          if grep -qw avx2 /proc/cpuinfo; then
+            g++ -O3 -mavx2 -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp_graph.cpp -o mf_drp_graph_avx2
+            ./mf_drp_graph_avx2 selftest experiments/mf_drp/graphs/demo.mfg
+            avx2_output=$(./mf_drp_graph_avx2 run experiments/mf_drp/graphs/demo.mfg)
+            printf '%s\\n' "$avx2_output"
+            avx2_checksum=$(printf '%s\\n' "$avx2_output" | grep -o 'checksum=[0-9]*' | head -n1 | cut -d= -f2)
+            test "$scalar_checksum" = "$avx2_checksum"
+            echo "MF_DRP_AVX2_EXACT_COMPARE=PASS checksum=$scalar_checksum"
+          else
+            echo "MF_DRP_AVX2=SKIP reason=host_cpu_has_no_avx2"
+          fi
       - uses: actions/download-artifact@v4
         with:
           pattern: cache-candidate-*
