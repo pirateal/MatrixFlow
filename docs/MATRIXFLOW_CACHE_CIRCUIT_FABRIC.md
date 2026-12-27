@@ -1,0 +1,245 @@
+# MatrixFlow Cache-Resident Virtual Circuit Fabric
+
+**Status:** architecture defined; first native bit-sliced ALU replication prototype implemented and locally validated; GitHub CI and target Xeon cache sweep pending.  
+**Branch:** `matrixflow-cache-hunter-v1`  
+**Primary implementation:** `experiments/circuit_replication/matrix_circuit_replication.cpp`  
+**Benchmark name:** MatrixFlow Integrated Circuit Replication Benchmark (ICRB)
+
+## 1. Objective
+
+The objective is to use MatrixFlow's matrix/lattice representation to instantiate and execute large populations of logical circuit instances while their active state remains close to the CPU execution units, ideally in the host's L3 cache where the measured working set and hardware permit it.
+
+This is not simply a Conway optimisation. Conway remains a useful exact stencil and communication test. The new workload makes the virtual circuit population itself the primary benchmark.
+
+The working hypothesis is:
+
+> Represent the wires and state of many identical logical circuits as dense MatrixFlow planes, then execute one structured Boolean/matrix transformation across many independent circuit instances. Keep the active input, output and intermediate-state working set cache-local for as long as possible.
+
+The relevant performance measures are circuit instances evaluated per second, exactness, bytes per circuit instance, cache-miss behaviour, memory traffic, core scaling and (later) distributed communication overhead.
+
+## 2. What “circuit replication” means here
+
+In this research programme, **virtual circuit replication** means creating many independent logical instances of a circuit template in a software-managed matrix/bit-plane representation. A CPU instruction evaluates the same Boolean transformation across multiple independent lanes.
+
+It does **not** mean that software has fabricated or physically copied transistors, or that it has created a new physical integrated circuit. Physical synthesis, FPGA mapping or silicon fabrication would be separate stages and require a hardware description, synthesis tools and physical design flow.
+
+The useful MatrixFlow proposition is that circuit behaviour, state, connectivity and replication can be represented and scheduled differently from a conventional one-object-at-a-time software simulation.
+
+## 3. Why target L3
+
+The Cache Hunter work verified a historical cohort of 20 simultaneously active runner VMs, each reporting 480 MiB of VM-visible L3: an arithmetic aggregate of 9.375 GiB. This was a temporary cohort across multiple workflow runs. It was not a single coherent cache, does not prove exclusive physical cache ownership and is not a persistent pool. See [CACHE_HUNTER_20_XEON_6975PC_RESULTS_2026-12-27.md](CACHE_HUNTER_20_XEON_6975PC_RESULTS_2026-12-27.md).
+
+Each machine must be treated as an independent cache domain. MatrixFlow must place a circuit tile on the CPU that will execute it, reuse its local state, and move compact deltas or partial results over the network only when necessary. Summing L3 capacity across nodes does not create remotely addressable cache memory.
+
+CPU caches are hardware-managed. Software cannot generally allocate arbitrary addresses directly into L3 or guarantee their permanent residency. The practical controls are:
+
+- Choose an active working set that fits below the measured cache-residency knee.
+- Align and tile data to cache-line boundaries.
+- Reuse input, intermediate and feedback state before eviction.
+- Partition work to avoid false sharing and unnecessary cross-core traffic.
+- Measure cache references/misses and dependent-load latency where hardware counters are available.
+- Compare working sets below, near and above the reported L3 capacity.
+- Use Cache Allocation Technology (CAT) only on hosts that expose and permit it; CAT partitions allocation capacity but does not lock arbitrary lines in cache.
+
+A 480 MiB requested working set is a saturation experiment, not a claim that all 480 MiB remains resident. Code, stack, operating-system activity, associativity, other processes and cache policies consume capacity too.
+
+## 4. Proposed architecture
+
+```text
+Circuit catalogue / specification
+  ALU | logic | register bank | memory controller | matrix processor | neural unit
+                 |
+                 v
+MatrixFlow circuit template compiler
+  truth functions | wire graph | state | dependencies | operation semantics
+                 |
+                 v
+MatrixFlow representation / lowering
+  FP4 values | Boolean planes | multidimensional tensor coordinates | tile metadata
+                 |
+                 v
+Circuit population builder
+  replicate instance state | assign IDs | initialise inputs | set opcodes
+                 |
+                 v
+Cache-aware local runtime
+  tile and align | assign cores | reuse state | execute | validate
+                 |
+                 v
+Hardware Resource Fabric
+  node-local cache domains | packed transfers | tile ownership | fault/retry
+```
+
+### 4.1 Circuit catalogue
+
+The first target is a configurable 4-bit ALU. Later templates should include a register bank, small matrix memory, decoder, full adder array, reduction unit, and a connected ALU/register pipeline.
+
+Each template must specify exact semantics, input and output widths, state elements, timing/iteration model, and a conventional reference implementation.
+
+### 4.2 MatrixFlow lowering
+
+The initial lowering maps each logical wire to a 64-bit plane. Bit `i` in a plane carries that wire's value for logical circuit instance `i`. One 64-bit Boolean operation therefore evaluates 64 independent circuit instances in parallel.
+
+This is the first demonstrated mapping, not the final MatrixFlow compiler. The next compiler revision should be able to lower multidimensional FP4/lattice structures and explicit circuit connectivity into tiled wire planes and local interaction cores.
+
+### 4.3 Cache-aware placement
+
+Each worker owns a local collection of circuit tiles. A tile contains the inputs, state, outputs and metadata needed by its circuit population. Threads own disjoint ranges of aligned tiles. A persistent worker pool should keep thread creation out of the per-iteration path.
+
+The scheduler must use measured cache topology, cache latency/bandwidth curves, core availability and memory headroom. It should target a safe fraction of measured usable L3, not automatically consume the full advertised capacity.
+
+### 4.4 Distributed placement
+
+Across hosts, each circuit tile has one authoritative owner. Neighbouring or dependent circuit groups exchange explicit, versioned messages. The design is not remote L3 access and not a coherent global cache. The first distributed stage is a four-host test; 20-host scaling comes only after correctness, network overhead and scheduling are measured.
+
+## 5. ICRB v1 native representation
+
+Source: [experiments/circuit_replication/matrix_circuit_replication.cpp](../experiments/circuit_replication/matrix_circuit_replication.cpp).
+
+One aligned `CircuitWord` contains 15 useful 64-bit planes:
+
+- Four A input bit planes.
+- Four B input bit planes.
+- Two opcode planes.
+- Four result planes.
+- One carry-out plane.
+
+The structure is aligned to 64 bytes and occupies 128 bytes (two cache lines). It therefore represents 64 independent 4-bit ALU instances at a working-set cost of 2 bytes per logical instance, including inputs, opcode, result and carry. Circuit topology is shared by all 64 lanes; the 128-byte record stores lane data, not 64 copies of the instruction graph.
+
+Operations:
+
+| Opcode | Function | Exact definition |
+|---:|---|---|
+| 0 | ADD | `(A + B) mod 16`, with carry-out |
+| 1 | XOR | `A xor B` |
+| 2 | AND | `A and B` |
+| 3 | OR | `A or B` |
+
+The bit-sliced kernel computes per-bit propagate/generate planes, ripple carry across the four bit positions, and selects the requested result with opcode masks. A separate lane-by-lane scalar implementation uses the same input planes and emits the same output planes.
+
+## 6. Correctness gates
+
+The native self-test includes:
+
+1. Exhaustive evaluation of all 16 × 16 input pairs for each of four opcodes: 1,024 cases.
+2. 65,536 seeded random circuit lanes.
+3. Exact comparison of all output nibbles and ADD carry bits against a separate scalar ALU function.
+4. Timed working-set runs verify every circuit instance, not merely a checksum or sample.
+
+The scalar path is both a correctness oracle and a throughput baseline. Its throughput comparison must be described accurately: it iterates one lane at a time and extracts/assembles lane values from the same bit-plane layout. This highlights the bit-sliced representation's batch parallelism, but it is not a comparison against a highly optimised vendor ALU or an independently optimised array-of-structures implementation.
+
+## 7. Cache-size benchmark protocol
+
+`--quick` profile:
+
+- 1, 4 and 16 MiB working sets.
+- One untimed warm-up pass.
+- Two measured passes per sample.
+- Three samples; report the median.
+- Run both bit-sliced and lane-by-lane scalar versions.
+
+`--full` profile:
+
+- 16, 64, 128, 256, 384, 448, 480 and 512 MiB working sets.
+- One untimed warm-up pass.
+- Four measured passes per sample.
+- Five samples; report the median.
+- Run both implementations and verify all outputs.
+
+For each point, report target and actual bytes, number of circuit instances, bit-sliced and scalar median time, evaluations/second, relative speedup, checksum and exactness.
+
+The 480 MiB point brackets the reported 6975P-C guest-visible L3 capacity; 448 MiB is a near-capacity point and 512 MiB is deliberately beyond it. On other CPUs use their actual topology to interpret the sweep.
+
+Important controls for target-host runs:
+
+- Record CPU model, microcode/architecture when available, logical and physical topology, L1/L2/L3 cache sizes and sharing masks.
+- Record compiler version and flags.
+- Run without competing workloads where possible; repeat on several separately acquired target runners.
+- Use `perf stat` or equivalent for cache references, LLC misses, cycles, instructions and context switches when permitted.
+- Also run dependent pointer-chase and sequential bandwidth probes; a nominal L3 size alone is not enough.
+- Distinguish cold/streaming results from warmed/reused results.
+- Do not describe requested allocation size as measured cache occupancy.
+
+## 8. Local smoke-test evidence (not target Xeon evidence)
+
+The source was compiled and run in the current development container with:
+
+- CPU: AMD EPYC 9V74 80-Core Processor.
+- VM-visible logical CPUs: 3.
+- Reported VM-visible L3: 32 MiB.
+- Compiler: `g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread`.
+- Quick profile: 1, 4 and 16 MiB.
+
+Observed local quick-profile results:
+
+| Working set | Circuit instances | Bit-sliced evaluations/s | Scalar lane evaluations/s | Ratio |
+|---:|---:|---:|---:|---:|
+| 1 MiB | 524,288 | 14.07 billion | 105.14 million | 133.79× |
+| 4 MiB | 2,097,152 | 12.64 billion | 106.13 million | 119.07× |
+| 16 MiB | 8,388,608 | 13.15 billion | 105.26 million | 124.92× |
+
+All cases reported exact output equality. These results are an initial local proof that bit-sliced lanes can amortise the logical circuit work. They are not measurements on the Xeon 6975P-C target, they do not establish L3 residency, and the ratio is specific to this scalar baseline and container/compiler configuration. Re-run on the target CPUs before drawing hardware conclusions.
+
+## 9. Relationship to existing MatrixFlow work
+
+- [Matrix-chip-list](../Matrix-chip-list) already outlines a Matrix ALU, Matrix Memory/Cache, Matrix GPU/MPU, Neural Network Processor, Matrix Logic Unit and interconnect.
+- [Matrix-chip-list-2](../Matrix-chip-list-2) outlines Matrix Virtualization, Matrix Scheduler, Memory Hierarchy, Logic Synthesis, Cluster Management and resource allocation.
+- [MATRIXFLOW_20_XEON_CACHE_COMPUTE_TEST_PLAN.md](MATRIXFLOW_20_XEON_CACHE_COMPUTE_TEST_PLAN.md) defines each host as a cache-local compute island and specifies FP4/tile and distributed tests.
+- [cache_fp4_bench.cpp](../experiments/xeon6975pc_bench/cache_fp4_bench.cpp) tests FP4 packing, Z16/GF(2) operations, cache working-set curves and tiled integer GEMM.
+- [MATRIXFLOW_CONWAY_20_CPU_CELLULAR_AUTOMATA_PLAN.md](MATRIXFLOW_CONWAY_20_CPU_CELLULAR_AUTOMATA_PLAN.md) remains the deterministic stencil/halo correctness workload.
+
+ICRB is complementary: it measures the population and execution of logical circuits, rather than only generic FP4 throughput or stencil updates.
+
+## 10. Roadmap and acceptance gates
+
+### Gate A — bit-sliced ALU population (implemented)
+
+- Exhaustive and random exactness tests pass.
+- Quick and full profiles compile.
+- CI runs the quick profile and archives the JSON report.
+
+### Gate B — actual target L3 behaviour
+
+- Reacquire exact-target Xeon 6975P-C candidates using the existing bounded Cache Hunter method.
+- Run ICRB full profile on multiple candidates.
+- Correlate throughput knees with cache-miss counters and pointer-chase latency.
+- Identify a safe per-node cache working-set target.
+
+### Gate C — connected circuit networks
+
+- Implement 4-bit ALU chains and ALU → register-bank → ALU datapaths.
+- Test deterministic dependency order and state update semantics.
+- Compare full output state against a scalar circuit interpreter.
+- Measure instances/second, state bytes/instance and dependency/branch cost.
+
+### Gate D — richer MatrixFlow circuit templates
+
+- Lower GF(2), Z16 and FP4 matrix primitives to the same circuit graph.
+- Support tile-local nonlinear transforms and feedback state.
+- Extend from 1D wire planes to 2D/4D/6D lattice coordinates.
+- Preserve exact reconstruction and explicit numerical tolerances where approximation is introduced.
+
+### Gate E — distributed circuit fabric
+
+- Place circuit populations on four independent hosts.
+- Exchange only required boundary/dependency state with version and integrity checks.
+- Measure local compute, transfer, synchronisation, scheduling and total time separately.
+- Scale to 8, then 20 cache domains only after Gate E's four-host acceptance tests pass.
+
+### Gate F — hardware mapping
+
+Only after the software semantics and compiler representation stabilise should we explore FPGA or ASIC flows. That work would need synthesizable HDL or generated netlists, timing constraints, area/power reports and physical-design validation. ICRB alone does not establish transistor-level circuit replication.
+
+## 11. Reproduction
+
+```bash
+g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread \
+  experiments/circuit_replication/matrix_circuit_replication.cpp \
+  -o matrix_circuit_replication
+
+./matrix_circuit_replication --self-test
+./matrix_circuit_replication --quick --output icrb-quick.json
+./matrix_circuit_replication --full --output icrb-full.json
+```
+
+GitHub Actions workflow: [MatrixFlow Circuit Replication CI](../.github/workflows/matrixflow-circuit-replication.yml).
