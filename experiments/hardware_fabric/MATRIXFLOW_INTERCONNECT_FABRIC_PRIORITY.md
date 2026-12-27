@@ -257,3 +257,32 @@ The Mellanox guests also open and query `mlx5_0`, allocate PDs and CQs, but fail
 4. Keep Mellanox as a separate provider investigation because its local RC QP creation currently fails.
 
 No listeners, tunnels, peer connections, or data transfers were started by run 52069580649.
+
+
+
+## Expanded native verbs diagnostics — run 52070005482
+
+The follow-up six-job workflow compiled and ran the expanded C probe successfully on all six runners. The probe now records errno, enumerates physical ports, tests RC/UC/UD QP creation, and attempts SRQ creation only when the device advertises SRQ capacity. Artifacts were downloaded and inspected individually.
+
+| Sample | Device visible in this run | Local native verbs result | Interpretation |
+|---|---|---|---|
+| x64-01 | None | `device_count=0` | No RDMA device exposed in this guest |
+| x64-02 | None | `device_count=0` | No RDMA device exposed in this guest |
+| arm64-01 | MANA `mana_0` plus `manae_0` | MANA RC QP succeeds; UC and UD fail with errno 95 (`EOPNOTSUPP`); `manae_0` CQ creation fails with errno 19 (`ENODEV`) | MANA RC is the only QP type confirmed locally |
+| arm64-02 | MANA `mana_0` plus `manae_0` | Same MANA result: RC succeeds; UC/UD unsupported; `manae_0` CQ fails | Second independent MANA guest |
+| arm64-03 | MANA `mana_0` plus `manae_0` | Same MANA result: RC succeeds; UC/UD unsupported; `manae_0` CQ fails | Third independent MANA guest |
+| arm64-04 | Mellanox `mlx5_0` | RC, UC and UD QP creation all fail with errno 22 (`EINVAL`); SRQ creation succeeds | Device/PD/CQ are usable locally, but no tested QP type can be created with the current requested attributes |
+
+Additional observations from the same artifacts:
+- MANA `mana_0` exposes 16 GID slots and a RoCE v2 GID at index 1. Its active rate in these particular artifacts is reported as 2.5 or 5.0 Gb/s; these are provider-reported link values, not measured RDMA throughput.
+- The companion MANA `manae_0` has no GIDs and cannot create a CQ in these guests. Use `mana_0`, not `manae_0`, for further investigation.
+- Mellanox `mlx5_0` reports an Ethernet port and a 25 Gb/s active rate in this sample, but its GID table is empty. The exact QP creation error is now errno 22 (`EINVAL`), which narrows the problem to rejected QP creation attributes/provider constraints; it does not prove the NIC is physically unusable.
+- The two x64 samples in this run exposed no verbs devices. This demonstrates why runner labels or earlier sample results cannot be treated as a stable hardware guarantee.
+
+### Updated engineering assessment
+
+The strongest repeatable local candidate remains Microsoft MANA `mana_0` on ARM64: three separate guests in this run created RC queue pairs without SRQs. The result is stronger than device enumeration, but still only local queue-pair object creation. The probe has not transitioned QPs through INIT/RTR/RTS, registered remote-access memory, connected distinct hosts, or transferred data.
+
+The next safe technical gate is a bounded local MANA RC self-test: create two QPs, register small buffers, exchange QP metadata locally, attempt the supported state transitions, and test a same-host loopback send or RDMA write if the provider permits it. This will test more of the native verbs path without pretending to be an inter-host result. In parallel, identify a stable, explicitly authorised two-node RoCE environment. A real two-host test must remain separate and must not start public listeners, reverse tunnels, or external services without explicit approval.
+
+No listener, peer connection, remote memory operation, or data transfer was started in run 52070005482.
