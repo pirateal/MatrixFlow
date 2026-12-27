@@ -113,6 +113,30 @@ async def _matrixflow_profile_rpc_push(
 
 TransformerConnectionHandler.rpc_push = _matrixflow_profile_rpc_push
 
+# Observe the server-side decision to forward an activation to the next peer.
+_original_push_outputs = TransformerConnectionHandler._push_outputs
+
+
+async def _matrixflow_profile_push_outputs(self, request, serialized_outputs, metadata):
+    next_servers = metadata.get("next_servers") if isinstance(metadata, dict) else None
+    print(
+        "MFC_SERVER_PUSH_OUTPUTS="
+        + json.dumps(
+            {
+                "uid": request.uid,
+                "step_id": metadata.get("step_id") if isinstance(metadata, dict) else None,
+                "next_server_count": len(next_servers or []),
+                "pushed": bool(metadata.get("pushed")) if isinstance(metadata, dict) else False,
+            },
+            sort_keys=True,
+        ),
+        flush=True,
+    )
+    return await _original_push_outputs(self, request, serialized_outputs, metadata)
+
+
+TransformerConnectionHandler._push_outputs = _matrixflow_profile_push_outputs
+
 # Preserve the exact annotations required by Hivemind's RPC handler registry.
 # The wrapper only observes stream dispatch and delegates unchanged.
 _original_rpc_inference = TransformerConnectionHandler.rpc_inference
