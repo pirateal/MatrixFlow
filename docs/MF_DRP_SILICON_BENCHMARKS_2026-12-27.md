@@ -196,3 +196,49 @@ MF-DRP has now demonstrated both:
 2. Distributed compute across four distinct VMs, with one logical shard per host, exact output reassembly and 3.27× compute-only scaling against the matched single-host baseline.
 
 The next test should introduce real input/weight distribution and measure the cost of packing, staging, transfer, reduction and output reconstruction separately. A following MoE test can then determine whether routing experts to these worker resources improves end-to-end token throughput, rather than only matrix-kernel throughput.
+
+
+## Hosted run #3 — homogeneous high-cache four-host INT4 cohort
+
+GitHub Actions run [#52062754487](https://github.com/pirateal/MatrixFlow/actions/runs/52062754487) completed successfully on 27 December 2026. It used the new scout → fingerprint → reject/refill → shard → verify workflow documented in \`docs/MF_DRP_HOMOGENEOUS_COHORT.md\`.
+
+### Selected CPU/cache fingerprint
+
+The scout selected an Intel Xeon 6975P-C cohort after the exact fingerprint appeared on three independent scout VMs. The acquired VMs independently matched:
+
+- Intel family 6, model 173, stepping 1.
+- Four logical CPUs, two visible physical cores and one socket per VM.
+- 4 MiB aggregate VM-visible L2 (two 2 MiB unified cache instances).
+- 480 MiB VM-visible unified L3, shared across guest logical CPUs 0–3.
+- AVX2 present; optional AVX-512/VNNI feature-mask bits recorded as diagnostics, not identity gates.
+
+Each selected VM was a separate Ubuntu 24.04 GitHub-hosted runner. The four VMs therefore exposed 1.875 GiB of aggregate L3 capacity across four separate cache domains. This is not one coherent shared cache, and the guest-visible topology does not reserve the physical cache for the workflow.
+
+The workflow sampled 144 acquisition VMs. Eighteen matched the full CPU/cache fingerprint: three assigned to shard 0, four to shard 1, seven to shard 2 and four to shard 3. The coordinator selected four workers with a common execution overlap of **20.527895 seconds**.
+
+### Selected worker measurements
+
+| Shard / rows | Candidate | Fused INT4 AVX2 baseline | Shard kernel per pass |
+|---|---:|---:|---:|
+| 0 / 0–127 | 116 | 38.445 GOPS | 1.731839 ms |
+| 1 / 128–255 | 109 | 38.605 GOPS | 1.749305 ms |
+| 2 / 256–383 | 118 | 38.820 GOPS | 1.715299 ms |
+| 3 / 384–511 | 111 | 38.611 GOPS | 1.731287 ms |
+
+Each selected worker measured its own single-threaded full-matrix baseline, then computed only its assigned 128 output rows. The coordinator reassembled the 512 × 512 result and checked every output against the full scalar packed-INT4 reference.
+
+### Result
+
+- Workload: 512 × 512 × 512 packed signed-INT4 GEMM (134,217,728 MACs).
+- Exact full-result checksum: \`2836178762795063457\`.
+- All shard checksums, packet metadata and exact scalar-reference comparisons passed.
+- Common execution overlap: 20.527895363 seconds.
+- Slowest shard: 1.74930531 ms/pass.
+- Matched single-host baseline: 6.953343 ms.
+- Median of selected single-host baselines: 6.952796 ms.
+- Compute-only speedup: **3.97491676×**.
+- Four-worker compute-only efficiency relative to the matched single-thread baseline: approximately **99.4%**.
+- Distributed full-matrix equivalents: 571.655499 per second.
+
+This improves on the earlier heterogeneous four-host INT4 result (3.2712×) by matching the worker CPU/cache fingerprint. The speedup is still a kernel-only measurement, not an end-to-end application or NPU result. Discovery, compilation, startup, model/input broadcast, artifact transfer, reduction and coordinator validation are outside the timed kernel comparison. The overlap calculation uses guest wall-clock timestamps and assumes sufficiently synchronized VM clocks; numerical correctness does not depend on clock synchronization.
+
