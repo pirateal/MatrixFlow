@@ -7,7 +7,7 @@
 
 ## Objective
 
-Acquire the best five available CPU machines within five minutes. Do not wait for one exact Xeon SKU or cache size. Inventory every candidate that reports during the window, rank eligible machines, and select the top five distinct runner allocations.
+Acquire the best five available CPU machines from a maximum of 20 candidates within five minutes. Do not wait for one exact Xeon SKU or cache size. Inventory every candidate that reports during the window, rank eligible machines, and select the top five distinct runner allocations.
 
 ## Qualification and ranking
 
@@ -17,7 +17,7 @@ A candidate must expose:
 - at least 8 GiB usable RAM after visible cgroup limits;
 - at least 10 GiB free root disk.
 
-Every candidate report includes CPU model, logical CPU count, guest-visible L3 cache groups and capacity, usable/available RAM, free disk, and a one-second native 64-bit integer-mixing benchmark. Selection ranks by measured single-thread benchmark throughput, then logical CPUs, usable RAM, and visible L3 cache. The original Xeon 6975P-C / 480 MiB L3 target remains a recorded preference, not a hard gate.
+The 20 candidate slots are split across ten Ubuntu 24.04 and ten Ubuntu 22.04 runners to test whether the image pools expose different available hardware. GitHub-hosted standard runners do not expose a user-selectable geographic region, so the workflow varies runner image rather than pretending to pin a region. Every candidate report includes CPU model, logical CPU count, guest-visible L3 cache groups and capacity, usable/available RAM, free disk, and a one-second native 64-bit integer-mixing benchmark. Selection ranks by measured single-thread benchmark throughput, then logical CPUs, usable RAM, and visible L3 cache. The original Xeon 6975P-C / 480 MiB L3 target remains a recorded preference, not a hard gate.
 
 The acquisition coordinator waits no longer than 300 seconds for candidate reports, then selects the top five distinct runner IDs among reports received by the deadline. GitHub runner allocation and job scheduling are external dependencies; if fewer than five usable distinct machines report in time, the run fails with an explicit shortfall rather than silently extending the window.
 
