@@ -99,7 +99,12 @@ static bool execute(const Graph& g,Value& result,std::string& error) {
         case Op::UnpackI4:
             a=get(n.a);if(!a){error="missing runtime input "+n.a;return false;}
             v.kind=Kind::SignedI4;v.data.reserve(a->data.size()*4);
-            for(int64_t x:a->data)for(unsigned k=0;k<4;++k)v.data.push_back(signed4(uint32_t(x)>>(4*k)));break;
+            for(int64_t x:a->data) {
+                for(unsigned k=0;k<4;++k) {
+                    v.data.push_back(signed4(uint32_t(x)>>(4*k)));
+                }
+            }
+            break;
         case Op::MulI4:
             a=get(n.a);if(!a){error="missing runtime input "+n.a;return false;}
             v.kind=Kind::I32;v.data.reserve(a->data.size());for(int64_t x:a->data)v.data.push_back(x*n.p0);break;
@@ -133,8 +138,20 @@ static int selftest(){
         expected+=5*(int(signed4(y0))+int(signed4(y1))+int(signed4(y2))+int(signed4(y3)));
     }
     if(result.kind!=Kind::I64||result.data.size()!=1||result.data[0]!=expected){std::cerr<<"graph scalar oracle mismatch\n";return 22;}
-    std::istringstream bad("MFGRAPH 1\nnonlinear4 b a\ninput a 1 1\noutput b\n");
-    Graph invalid;std::string parse_error;if(parse(bad,invalid,parse_error)){std::cerr<<"forward-reference graph was accepted\n";return 23;}
+    const char* invalid_graphs[] = {
+        "MFGRAPH 1\nnonlinear4 b a\ninput a 1 1\noutput b\n",
+        "MFGRAPH 1\ninput x 1 2\nmul_i4 y x 3\noutput y\n",
+        "MFGRAPH 1\ninput x 1 2\nunpack_i4 lanes x\nmul_i4 y lanes 8\noutput y\n"
+    };
+    for(const char* text:invalid_graphs) {
+        std::istringstream bad(text);
+        Graph invalid;
+        std::string parse_error;
+        if(parse(bad,invalid,parse_error)) {
+            std::cerr<<"invalid graph was accepted\n";
+            return 23;
+        }
+    }
     std::cout<<"MF_DRP_GRAPH nodes="<<graph.nodes.size()<<" input_groups=256 branches=2 join=1 output_i64="
              <<result.data[0]<<" checksum="<<checksum(result.data)<<" scalar_oracle=EXACT invalid_graph_rejected=PASS RESULT=PASS\n";
     return 0;
