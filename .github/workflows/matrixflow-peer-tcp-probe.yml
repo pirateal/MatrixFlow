@@ -1,0 +1,190 @@
+name: MatrixFlow Peer TCP Reachability Probe
+on:
+  workflow_dispatch:
+    inputs:
+      payload_mb:
+        description: Test payload size in MiB
+        required: true
+        default: "8"
+permissions:
+  actions: read
+  contents: read
+jobs:
+  peer_a:
+    name: Peer A - publish temporary authenticated TCP listener
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      listener_ready: ${{ steps.publish.outputs.ready }}
+    steps:
+      - name: Prepare authenticated listener and rendezvous descriptor
+        id: publish
+        env:
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, secrets, socket
+          token = secrets.token_urlsafe(32)
+          probe = socket.socket()
+          probe.bind(("0.0.0.0", 0))
+          port = probe.getsockname()[1]
+          probe.close()
+          public_ip = os.popen("curl -4fsS --max-time 10 https://api.ipify.org").read().strip()
+          if not public_ip:
+              raise SystemExit("Could not determine public egress IPv4")
+          with open("peer.json", "w") as f:
+              json.dump({"host": public_ip, "port": port, "token": token}, f)
+          print("Listener descriptor prepared; secret values are not printed.")
+          PY
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Publish temporary rendezvous descriptor
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-peer-tcp-descriptor
+          path: peer.json
+          retention-days: 1
+      - name: Run authenticated TCP listener
+        env:
+          PAYLOAD_MB: ${{ inputs.payload_mb }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, pathlib, socket, struct, time
+          d = json.loads(pathlib.Path("peer.json").read_text())
+          token = d["token"].encode()
+          expected = int(__import__("os").environ["PAYLOAD_MB"]) * 1024 * 1024
+          s = socket.socket()
+          s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+          s.bind(("0.0.0.0", d["port"]))
+          s.listen(1)
+          s.settimeout(300)
+          print("TCP listener ready; waiting up to 300 seconds for peer B.")
+          try:
+              conn, addr = s.accept()
+              with conn:
+                  conn.settimeout(60)
+                  received = conn.recv(len(token))
+                  if received != token:
+                      raise RuntimeError("Authentication token mismatch")
+                  conn.sendall(b"AUTH_OK")
+                  header = b""
+                  while len(header) < 8:
+                      part = conn.recv(8-len(header))
+                      if not part: raise RuntimeError("Missing payload length")
+                      header += part
+                  size = struct.unpack("!Q", header)[0]
+                  if size != expected:
+                      raise RuntimeError(f"Unexpected payload length {size}")
+                  h = hashlib.sha256()
+                  count = 0
+                  start = time.perf_counter()
+                  while count < size:
+                      chunk = conn.recv(min(1024*1024, size-count))
+                      if not chunk: raise RuntimeError("Peer disconnected early")
+                      h.update(chunk); count += len(chunk)
+                  elapsed = time.perf_counter() - start
+                  conn.sendall(h.digest())
+                  print(json.dumps({
+                      "path_classification": "public-ip-inbound-socket-reachability (not yet independently proven direct; NAT may be shared)",
+                      "peer_b_observed_source": str(addr),
+                      "payload_bytes": count,
+                      "transfer_seconds": round(elapsed, 4),
+                      "payload_mbps": round(count*8/elapsed/1e6, 3),
+                      "sha256": h.hexdigest(),
+                      "integrity": "verified"
+                  }, indent=2))
+          except socket.timeout:
+              raise SystemExit("No inbound peer connection within 300 seconds; likely NAT/firewall restriction.")
+          finally:
+              s.close()
+          PY
+  peer_b:
+    name: Peer B - discover and connect to Peer A
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Wait for Peer A descriptor artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 60); do
+            code=$(curl -sS -o artifacts.json -w '%{http_code}' \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/artifacts")
+            if [ "$code" = "200" ] && grep -q 'matrixflow-peer-tcp-descriptor' artifacts.json; then
+              echo "Peer A descriptor artifact is available."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Timed out waiting for Peer A descriptor artifact."
+          exit 1
+      - name: Download Peer A descriptor
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-peer-tcp-descriptor
+          path: peer-info
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Attempt authenticated TCP peer transfer
+        env:
+          PAYLOAD_MB: ${{ inputs.payload_mb }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, pathlib, socket, struct, time
+          d = json.loads(pathlib.Path("peer-info/peer.json").read_text())
+          token = d["token"].encode()
+          size = int(__import__("os").environ["PAYLOAD_MB"]) * 1024 * 1024
+          print(f"Attempting TCP connect to advertised public endpoint on port {d['port']}; endpoint values omitted.")
+          sock = socket.socket()
+          sock.settimeout(12)
+          start_connect = time.perf_counter()
+          try:
+              sock.connect((d["host"], d["port"]))
+          except Exception as e:
+              print(json.dumps({
+                  "path_classification": "direct-inbound-attempt-failed",
+                  "connect_seconds": round(time.perf_counter()-start_connect, 4),
+                  "error_type": type(e).__name__,
+                  "error": str(e),
+                  "interpretation": "Runner A inbound port is not reachable from Runner B; likely NAT or firewall. No direct-transfer throughput is reported."
+              }, indent=2))
+              raise SystemExit(2)
+          connect_seconds = time.perf_counter()-start_connect
+          sock.settimeout(60)
+          sock.sendall(token)
+          if sock.recv(7) != b"AUTH_OK":
+              raise SystemExit("Peer A authentication failed")
+          payload = b"MatrixFlow-peer-test-" * (size // 21) + b"x" * (size % 21)
+          sock.sendall(struct.pack("!Q", len(payload)))
+          digest = hashlib.sha256(payload).digest()
+          start = time.perf_counter()
+          view = memoryview(payload)
+          while view:
+              sent = sock.send(view[:1024*1024])
+              view = view[sent:]
+          remote_digest = b""
+          while len(remote_digest) < 32:
+              part = sock.recv(32-len(remote_digest))
+              if not part: raise SystemExit("Peer closed before returning checksum")
+              remote_digest += part
+          elapsed = time.perf_counter()-start
+          sock.close()
+          if remote_digest != digest:
+              raise SystemExit("SHA-256 mismatch")
+          print(json.dumps({
+              "path_classification": "public-ip-inbound-socket-success (confirm path with packet-level evidence before calling it direct)",
+              "connect_seconds": round(connect_seconds, 4),
+              "payload_bytes": len(payload),
+              "transfer_seconds": round(elapsed, 4),
+              "payload_mbps": round(len(payload)*8/elapsed/1e6, 3),
+              "sha256": digest.hex(),
+              "integrity": "verified"
+          }, indent=2))
+          PY
