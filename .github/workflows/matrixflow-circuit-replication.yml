@@ -8,8 +8,17 @@ on:
       - "experiments/circuit_replication/matrix_circuit_replication.cpp"
       - "experiments/circuit_replication/matrix_pipeline_benchmark.cpp"
       - "experiments/circuit_replication/matrix_feedback_benchmark.cpp"
+      - "experiments/circuit_replication/matrixflow_bitplane_alu.hpp"
+      - "experiments/circuit_replication/matrixflow_fp4_circuit_bridge.cpp"
       - ".github/workflows/matrixflow-circuit-replication.yml"
   workflow_dispatch:
+  inputs:
+    profile:
+      description: Quick smoke test by default; full cache sweep only when explicitly selected
+      type: choice
+      options: [quick, full]
+      required: true
+      default: quick
 
 concurrency:
   group: matrixflow-icrb-${{ github.ref }}
@@ -32,6 +41,15 @@ jobs:
             experiments/circuit_replication/matrix_circuit_replication.cpp \
             -o matrix_circuit_replication
 
+      - name: Compile packed FP4 to circuit bridge
+        run: g++ -std=c++20 -O3 -Wall -Wextra -Wpedantic -Werror experiments/circuit_replication/matrixflow_fp4_circuit_bridge.cpp -o matrixflow_fp4_circuit_bridge
+
+      - name: Verify packed FP4 to circuit bridge
+        run: ./matrixflow_fp4_circuit_bridge --self-test
+
+      - name: Run tiny packed FP4 bridge baseline
+        run: ./matrixflow_fp4_circuit_bridge --quick --output matrixflow-fp4-circuit-bridge.json
+
       - name: Compile stateful ALU-register-bank-ALU pipeline
         run: g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread experiments/circuit_replication/matrix_pipeline_benchmark.cpp -o matrix_pipeline_benchmark
 
@@ -45,16 +63,20 @@ jobs:
         run: ./matrix_feedback_benchmark --self-test
 
       - name: Benchmark recurrent feedback circuit
+        env:
+          PROFILE: ${{ inputs.profile || 'quick' }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+          if [ "$PROFILE" = "full" ]; then
             ./matrix_feedback_benchmark --full --output matrixflow-feedback-report.json | tee matrixflow-feedback.log
           else
             ./matrix_feedback_benchmark --quick --output matrixflow-feedback-report.json | tee matrixflow-feedback.log
           fi
 
       - name: Benchmark stateful pipeline
+        env:
+          PROFILE: ${{ inputs.profile || 'quick' }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+          if [ "$PROFILE" = "full" ]; then
             ./matrix_pipeline_benchmark --full --output matrixflow-pipeline-report.json | tee matrixflow-pipeline.log
           else
             ./matrix_pipeline_benchmark --quick --output matrixflow-pipeline-report.json | tee matrixflow-pipeline.log
@@ -63,9 +85,11 @@ jobs:
       - name: Run exhaustive and randomized correctness tests
         run: ./matrix_circuit_replication --self-test
 
-      - name: Run quick profile on push, full profile on manual dispatch
+      - name: Run selected ICRB benchmark profile
+        env:
+          PROFILE: ${{ inputs.profile || 'quick' }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+          if [ "$PROFILE" = "full" ]; then
             ./matrix_circuit_replication --full \
               --output matrixflow-icrb-report.json | tee matrixflow-icrb.log
           else
@@ -84,5 +108,6 @@ jobs:
             matrixflow-pipeline.log
             matrixflow-feedback-report.json
             matrixflow-feedback.log
+            matrixflow-fp4-circuit-bridge.json
           if-no-files-found: error
           retention-days: 14
