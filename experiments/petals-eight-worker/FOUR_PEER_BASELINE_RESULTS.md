@@ -65,3 +65,16 @@ The workflow uploads peer logs and the inference metrics/client log as GitHub Ac
 3. Test a larger model only after the baseline remains repeatable; record memory use and block placement.
 4. Add worker-loss and rejoin tests.
 5. Use these measured transport and scheduling results as a reference when implementing the MatrixFlow Hardware Resource Fabric. Keep advertised runner capability separate from measured capability and verified connectivity.
+
+## Mainline reproduction confirmation
+
+The focused change was recreated from current `main` in [PR #522](https://github.com/pirateal/MatrixFlow/pull/522), without importing the experimental branch's unrelated history. The clean mainline copy passed in [Actions run #52086956293](https://github.com/pirateal/MatrixFlow/actions/runs/52086956293).
+
+- All five jobs completed successfully: four peer workers and the generation client.
+- Four workers were discovered and all 24 model blocks were available.
+- Distributed forward passed; eight-token generation passed.
+- Mainline-copy direct forward RPC: 2.422881 s.
+- Mainline-copy eight-token generation interval: 8.047667 s (approximately 0.99 tokens/s).
+- Generated text again began: `The first step is to determine the number of`.
+
+This confirms the focused implementation reproduces successfully from current mainline. It does not establish that four peers outperform two peers; the two recorded runs are short measurements under different runner/network conditions.
