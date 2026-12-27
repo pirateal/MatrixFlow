@@ -18,7 +18,7 @@ MODEL_NAME = os.environ.get("MODEL_NAME", "bigscience/bloom-560m")
 EXPECTED_BLOCKS = int(os.environ.get("MF_EXPECTED_BLOCKS", "24"))
 EXPECTED_WORKERS = int(os.environ.get("MF_EXPECTED_WORKERS", "2"))
 GENERATION_TOKENS = int(os.environ.get("MF_TEST_GENERATION_TOKENS", "16"))
-PROMPT = "The"  # Single token: workers are currently configured with max_batch_size=1.
+PROMPT = "The"  # Keep prefill comparable across models and test runs.
 
 
 def request_json(path: str, payload: dict | None = None) -> dict:
@@ -49,6 +49,7 @@ def wait_until_ready(timeout_seconds: int = 540) -> dict:
                 and health.get("model") == MODEL_NAME
                 and health.get("workers") == EXPECTED_WORKERS
                 and health.get("remote_blocks") == EXPECTED_BLOCKS
+                and health.get("kv_session_policy") == "persistent-per-gateway-conversation"
             ):
                 return health
             last_error = health
@@ -130,9 +131,14 @@ def main() -> int:
             raise RuntimeError(f"HTTP API run {run_index} returned no tokens")
         if result.get("end_to_end_tokens_per_second", 0) <= 0:
             raise RuntimeError(f"HTTP API run {run_index} returned invalid token speed")
-        if result.get("kv_session_policy") != "fresh-per-request":
+        if result.get("kv_session_policy") != "persistent-per-gateway-conversation":
             raise RuntimeError(
-                f"API did not use a request-scoped KV session: {result.get('kv_session_policy')}"
+                f"API did not reuse the persistent KV session: {result.get('kv_session_policy')}"
+            )
+        if result.get("conversation_position_end", 0) <= result.get("conversation_position_start", 0):
+            raise RuntimeError(
+                f"Petals KV position did not advance: {result.get('conversation_position_start')} "
+                f"-> {result.get('conversation_position_end')}"
             )
         http_runs.append(result)
         print(
@@ -171,6 +177,10 @@ def main() -> int:
     print("MFC_API_HTTP_SUMMARY=" + json.dumps(summary, sort_keys=True), flush=True)
 
     ws_result = asyncio.run(websocket_smoke_test())
+    health_after_stream = request_json("/health")
+    if health_after_stream.get("conversation_position", 0) <= http_runs[-1].get("conversation_position_end", 0):
+        raise RuntimeError("WebSocket request did not continue the same Petals KV conversation")
+
     metrics = {
         "model": MODEL_NAME,
         "expected_blocks": EXPECTED_BLOCKS,
@@ -179,10 +189,12 @@ def main() -> int:
         "http_runs": http_runs,
         "http_summary": summary,
         "websocket": ws_result,
+        "health_after_stream": health_after_stream,
         "note": (
-            "Runner-local API benchmark. Each HTTP/WebSocket request starts a fresh KV session. "
-            "Throughput includes Petals model execution and inter-worker transport. "
-            "HTTP summary is the median of three independent requests using the same prompt."
+            "Runner-local API benchmark. Three HTTP calls and one WebSocket call continue the "
+            "same persistent Petals KV conversation. Throughput includes Petals model execution "
+            "and inter-worker transport. HTTP summary is the median of three sequential "
+            "continuations, not three independent cold-start sessions."
         ),
     }
     with open("petals_api_benchmark.json", "w", encoding="utf-8") as handle:
@@ -190,6 +202,18 @@ def main() -> int:
         handle.write("\n")
     final_metrics = request_json("/metrics")
     print("MFC_API_REQUEST_METRICS=" + json.dumps(final_metrics, sort_keys=True), flush=True)
+    reset_result = request_json("/reset", {})
+    if reset_result.get("status") != "reset" or reset_result.get("conversation_position") != 0:
+        raise RuntimeError(f"Petals /reset did not create an empty session: {reset_result!r}")
+    reset_health = request_json("/health")
+    if reset_health.get("conversation_position") != 0:
+        raise RuntimeError(f"Petals session position did not reset: {reset_health!r}")
+    metrics["reset"] = reset_result
+    metrics["health_after_reset"] = reset_health
+    with open("petals_api_benchmark.json", "w", encoding="utf-8") as handle:
+        json.dump(metrics, handle, indent=2)
+        handle.write("\n")
+    print("MFC_API_RESET_TEST=PASS", flush=True)
     print("MFC_API_END_TO_END_TEST=PASS", flush=True)
     return 0
 

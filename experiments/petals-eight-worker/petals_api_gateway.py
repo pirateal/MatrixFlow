@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """HTTP/WebSocket gateway for a two-peer MatrixFlow Petals model.
 
-Each request gets a fresh Petals KV/inference session. This avoids reusing a
-remote stream after Transformers has closed it, while keeping the distributed
-model, DHT connection, and routing manager alive across API requests.
+The gateway owns one persistent Petals KV/inference session. HTTP requests and
+WebSocket streams continue the same conversation until the caller invokes
+/reset or the gateway process restarts. A single executor thread owns all Petals
+session operations so its Hivemind event-loop context remains consistent.
 """
 from __future__ import annotations
 
@@ -45,6 +46,8 @@ runtime: dict = {
     "model": None,
     "tokenizer": None,
     "manager": None,
+    "session": None,
+    "session_context": None,
     "workers": [],
     "remote_blocks": 0,
     "started_at": None,
@@ -168,11 +171,18 @@ def _load_distributed_model():
         flush=True,
     )
 
+    # Open one remote KV session for this gateway process. Keeping the same
+    # Petals rpc_inference streams open avoids repeated server-side KV allocation
+    # and release between HTTP requests (which was failing on some CPU workers).
+    session_context = model.inference_session(max_length=MAX_SESSION_LENGTH)
+    inference_session = session_context.__enter__()
     runtime.update(
         {
             "model": model,
             "tokenizer": tokenizer,
             "manager": manager,
+            "session": inference_session,
+            "session_context": session_context,
             "workers": workers,
             "remote_blocks": block_count,
             "ready": True,
@@ -187,90 +197,91 @@ def _load_distributed_model():
 
 
 def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
-    """Greedy decode through Petals with one fresh KV session per request.
-
-    Use Petals' supported generate(session=...) path for every one-token step.
-    This is the exact path validated by the earlier two-peer token-generation
-    experiment; calling model.forward() directly bypassed generation setup and
-    failed the remote task-size validation in the latest API test.
-    """
+    """Generate a continuation using the gateway's persistent Petals KV session."""
     if not runtime["ready"]:
         raise RuntimeError("Petals gateway is not ready")
 
     tokenizer = runtime["tokenizer"]
     model = runtime["model"]
+    session = runtime.get("session")
+    if session is None or session.closed:
+        raise RuntimeError("Petals KV session is not available")
+
     generation_start = time.perf_counter()
     input_ids = tokenizer(prompt, return_tensors="pt").input_ids
     if input_ids.ndim != 2 or input_ids.shape[0] != 1:
         raise ValueError("Only one prompt sequence is supported per request")
 
     prompt_tokens = int(input_ids.shape[1])
-    session_length = prompt_tokens + int(max_new_tokens)
-    if session_length > MAX_SESSION_LENGTH:
+    session_position_start = int(session.position)
+    required_length = session_position_start + prompt_tokens + int(max_new_tokens)
+    if required_length > MAX_SESSION_LENGTH:
         raise ValueError(
-            f"Prompt plus requested output is {session_length} tokens; "
-            f"worker KV limit is {MAX_SESSION_LENGTH}"
+            f"Conversation KV capacity exceeded: position={session_position_start}, "
+            f"prompt={prompt_tokens}, requested_output={max_new_tokens}, "
+            f"max={MAX_SESSION_LENGTH}. Call POST /reset."
         )
 
     print(
-        f"MFC_API_REQUEST=START model={MODEL_NAME} prompt_tokens={prompt_tokens} "
-        f"max_new_tokens={max_new_tokens} session_length={session_length}",
+        f"MFC_API_REQUEST=START model={MODEL_NAME} "
+        f"position={session_position_start} prompt_tokens={prompt_tokens} "
+        f"max_new_tokens={max_new_tokens} capacity={MAX_SESSION_LENGTH}",
         flush=True,
     )
+
     generated_ids = input_ids.clone()
     step_latencies = []
     first_token_seconds = None
 
-    with model.inference_session(max_length=session_length) as session:
-        for step in range(max_new_tokens):
-            step_input = input_ids if step == 0 else None
-            step_start = time.perf_counter()
-            with torch.inference_mode():
-                step_output = model.generate(
-                    step_input,
-                    max_new_tokens=1,
-                    do_sample=False,
-                    use_cache=True,
-                    session=session,
-                )
-
-            if (
-                not isinstance(step_output, torch.Tensor)
-                or step_output.ndim != 2
-                or step_output.shape[0] != 1
-                or step_output.shape[1] < 1
-            ):
-                raise RuntimeError(
-                    f"Decode step {step + 1} returned invalid output shape "
-                    f"{getattr(step_output, 'shape', None)}"
-                )
-
-            next_token = step_output[:, -1:]
-            generated_ids = torch.cat((generated_ids, next_token), dim=1)
-            token_id = int(next_token.item())
-            elapsed = time.perf_counter() - step_start
-            step_latencies.append(elapsed)
-            if first_token_seconds is None:
-                first_token_seconds = time.perf_counter() - generation_start
-
-            decoded_piece = tokenizer.decode(
-                next_token[0], skip_special_tokens=False
+    for step in range(max_new_tokens):
+        # Petals RemoteGenerationMixin appends this request's prompt to the
+        # session's existing output_ids; subsequent calls pass None to continue.
+        step_input = input_ids if step == 0 else None
+        step_start = time.perf_counter()
+        with torch.inference_mode():
+            step_output = model.generate(
+                step_input,
+                max_new_tokens=1,
+                do_sample=False,
+                use_cache=True,
+                session=session,
             )
-            if on_token is not None:
-                on_token(
-                    {
-                        "step": step + 1,
-                        "token_id": token_id,
-                        "text": decoded_piece,
-                        "latency_seconds": elapsed,
-                    }
-                )
 
-            if tokenizer.eos_token_id is not None and token_id == tokenizer.eos_token_id:
-                break
+        if (
+            not isinstance(step_output, torch.Tensor)
+            or step_output.ndim != 2
+            or step_output.shape[0] != 1
+            or step_output.shape[1] < 1
+        ):
+            raise RuntimeError(
+                f"Decode step {step + 1} returned invalid output shape "
+                f"{getattr(step_output, 'shape', None)}"
+            )
+
+        next_token = step_output[:, -1:]
+        generated_ids = torch.cat((generated_ids, next_token), dim=1)
+        token_id = int(next_token.item())
+        elapsed = time.perf_counter() - step_start
+        step_latencies.append(elapsed)
+        if first_token_seconds is None:
+            first_token_seconds = time.perf_counter() - generation_start
+
+        decoded_piece = tokenizer.decode(next_token[0], skip_special_tokens=False)
+        if on_token is not None:
+            on_token(
+                {
+                    "step": step + 1,
+                    "token_id": token_id,
+                    "text": decoded_piece,
+                    "latency_seconds": elapsed,
+                }
+            )
+
+        if tokenizer.eos_token_id is not None and token_id == tokenizer.eos_token_id:
+            break
 
     total_seconds = time.perf_counter() - generation_start
-    generated_tokens = int(generated_ids.shape[1] - input_ids.shape[1])
+    generated_tokens = int(generated_ids.shape[1] - prompt_tokens)
     decode_latencies = step_latencies[1:]
     end_to_end_tps = generated_tokens / total_seconds if total_seconds > 0 else 0.0
     decode_tps = (
@@ -278,6 +289,7 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
         if decode_latencies and sum(decode_latencies) > 0
         else None
     )
+    session_position_end = int(session.position)
     result = {
         "model": MODEL_NAME,
         "model_type": getattr(model.config, "model_type", None),
@@ -287,9 +299,7 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
         ),
         "prompt": prompt,
         "prompt_tokens": prompt_tokens,
-        "generated_text": tokenizer.decode(
-            generated_ids[0], skip_special_tokens=True
-        ),
+        "generated_text": tokenizer.decode(generated_ids[0], skip_special_tokens=True),
         "generated_tokens": generated_tokens,
         "generation_seconds": total_seconds,
         "time_to_first_token_seconds": first_token_seconds,
@@ -304,7 +314,10 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
         "remote_blocks": runtime["remote_blocks"],
         "torch_threads": TORCH_THREADS,
         "transport": "Hivemind DHT + MatrixFlow static relay",
-        "kv_session_policy": "fresh-per-request",
+        "kv_session_policy": "persistent-per-gateway-conversation",
+        "conversation_position_start": session_position_start,
+        "conversation_position_end": session_position_end,
+        "conversation_capacity": MAX_SESSION_LENGTH,
     }
     runtime["request_count"] += 1
     runtime["last_metrics"] = result
@@ -313,11 +326,31 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
     )
     print(
         f"MFC_API_GENERATION=PASS tokens={generated_tokens} "
+        f"position={session_position_start}->{session_position_end} "
         f"end_to_end_tps={end_to_end_tps:.4f} decode_tps={decode_tps}",
         flush=True,
     )
     return result
 
+
+def _reset_inference_session() -> dict:
+    """Close and recreate the persistent Petals session on its owning thread."""
+    old_context = runtime.get("session_context")
+    if old_context is not None:
+        old_context.__exit__(None, None, None)
+
+    new_context = runtime["model"].inference_session(max_length=MAX_SESSION_LENGTH)
+    new_session = new_context.__enter__()
+    runtime["session_context"] = new_context
+    runtime["session"] = new_session
+    runtime["last_metrics"] = None
+    print("MFC_API_SESSION_RESET=PASS", flush=True)
+    return {
+        "status": "reset",
+        "session_policy": "persistent-per-gateway-conversation",
+        "conversation_position": int(new_session.position),
+        "max_session_length": MAX_SESSION_LENGTH,
+    }
 
 class GenerateRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=20000)
@@ -330,6 +363,14 @@ async def lifespan(app: FastAPI):
     await loop.run_in_executor(petals_executor, _load_distributed_model)
     yield
     runtime["ready"] = False
+    session_context = runtime.get("session_context")
+    if session_context is not None:
+        try:
+            await loop.run_in_executor(
+                petals_executor, session_context.__exit__, None, None, None
+            )
+        except Exception as exc:
+            print(f"MFC_API_SESSION_SHUTDOWN={type(exc).__name__}: {exc}", flush=True)
     manager = runtime.get("manager")
     if manager is not None:
         try:
@@ -361,7 +402,10 @@ async def health():
         "remote_blocks": runtime["remote_blocks"],
         "expected_workers": EXPECTED_WORKERS,
         "expected_blocks": EXPECTED_BLOCKS,
-        "kv_session_policy": "fresh-per-request",
+        "kv_session_policy": "persistent-per-gateway-conversation",
+        "conversation_position": (
+            int(runtime["session"].position) if runtime.get("session") is not None else 0
+        ),
         "max_session_length": MAX_SESSION_LENGTH,
         "torch_threads": TORCH_THREADS,
         "cpu_count": os.cpu_count(),
@@ -383,6 +427,10 @@ async def metrics():
     return {
         "request_count": runtime["request_count"],
         "last_request": runtime["last_metrics"],
+        "conversation_position": (
+            int(runtime["session"].position) if runtime.get("session") is not None else 0
+        ),
+        "conversation_capacity": MAX_SESSION_LENGTH,
     }
 
 
@@ -390,11 +438,9 @@ async def metrics():
 async def reset():
     if not runtime["ready"]:
         raise HTTPException(status_code=503, detail="gateway is not ready")
-    return {
-        "status": "ready",
-        "session_policy": "fresh-per-request",
-        "detail": "Each generation request starts with an empty KV cache.",
-    }
+    loop = asyncio.get_running_loop()
+    async with generation_lock:
+        return await loop.run_in_executor(petals_executor, _reset_inference_session)
 
 
 @app.post("/generate")

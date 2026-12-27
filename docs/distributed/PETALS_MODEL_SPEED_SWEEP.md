@@ -27,22 +27,32 @@ For each profile, the workflow:
    DHT namespace.
 3. Starts the gateway on the client runner and waits until all 24 blocks from
    exactly two peers are online.
-4. Sends three 16-token HTTP continuation requests through a persistent KV
-   session, then an 8-token WebSocket continuation request.
-5. Captures the median HTTP end-to-end tokens/sec, median decode-only tokens/sec,
-   median time-to-first-token, per-request metrics, worker assignments, and logs.
+4. Opens one persistent Petals inference/KV session for the lifetime of the API.
+   It sends three sequential 16-token HTTP continuations and one 8-token WebSocket
+   continuation through that same session.
+5. Verifies the remote KV position advances after every request, checks
+   `POST /reset` starts an empty session, and captures median throughput metrics.
 
-The repeated HTTP calls share one KV context by design. They are warm sequential
-continuations, not independent cold-start sessions. End-to-end throughput includes
-prefill and first-token overhead; decode-only throughput excludes the first step.
-Neither rate is a pure network bandwidth measurement.
+All HTTP and WebSocket calls share one Petals KV conversation. Each subsequent
+request adds its prompt to the previous conversation, so the three HTTP calls are
+warm sequential continuations rather than independent cold-start sessions.
+The API returns the start and end KV positions with each response. The 64-position
+worker cache is sufficient for the configured three 16-token HTTP calls and one
+8-token WebSocket call using the one-token prompt. End-to-end throughput includes
+first-token/prefill overhead; decode-only throughput excludes the first step.
+Neither rate is a pure network-bandwidth measurement. The test resets the session
+only after all speed measurements have completed.
 
 ## Baseline and interpretation
 
-An earlier BLOOM-560M API smoke test measured approximately 1.64–1.67 tokens/sec
-end-to-end and 1.74–1.78 decode-only. A separate short eight-token client run
-measured 4.26 seconds total. These are preliminary single-run values. The new
-sweep uses three repeated HTTP measurements per model for a more stable median.
+The earlier BLOOM-560M HTTP/WebSocket smoke test measured approximately
+1.64–1.67 tokens/sec end-to-end. A later persistent-session run completed one
+16-token HTTP continuation at 3.49 tokens/sec end-to-end and 3.50 decode-only,
+with a 0.30-second time-to-first-token. Its second request failed because the
+workers were capped at `max_batch_size=1`. The newer workflow now uses
+`max_batch_size=16`; the repeated persistent-session test will establish whether
+that sample is reproducible. Do not treat the 3.49 result as a stable benchmark
+until the full three-request plus WebSocket run passes.
 
 A larger checkpoint is expected to require more arithmetic per token. If the
 1.1B/1.7B profiles are slower, that is still useful: it establishes the cost of
@@ -77,3 +87,15 @@ The two peer jobs and their matching API client are one experiment unit. Do not
 rerun only an individual peer job: the run-scoped DHT prefix and the worker
 supervisor are tied to the matching client job. Restart the full workflow so
 both workers and the client are created in the same run attempt.
+
+
+## API session reliability
+
+The gateway keeps one Petals `InferenceSession` open across HTTP and WebSocket
+requests. Petals' generation wrapper carries `output_ids` between calls, so each
+request is a continuation in the same conversation. This avoids repeatedly
+allocating and freeing the workers' remote KV cache for each API call. The
+workflow uses a worker inference `max_batch_size=16`, because the previous
+persistent-session test showed that the second continuation can submit more than
+one cached/prompt token to the remote worker. The `/reset` endpoint closes and
+recreates the gateway's Petals session after the measured requests complete.
