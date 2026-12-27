@@ -108,8 +108,13 @@ jobs:
             --config Release -j4
           test -x /tmp/llama.cpp/build/bin/llama-cli
           test -x /tmp/llama.cpp/build/bin/ggml-rpc-server
-          /tmp/llama.cpp/build/bin/ggml-rpc-server --help | tee /tmp/rpc-server-help.txt
+          # llama.cpp writes the RPC server help text to stderr; capture both streams.
+          /tmp/llama.cpp/build/bin/ggml-rpc-server --help > /tmp/rpc-server-help.txt 2>&1
+          cat /tmp/rpc-server-help.txt
           grep -q -- "--threads" /tmp/rpc-server-help.txt
+          grep -q -- "--host" /tmp/rpc-server-help.txt
+          grep -q -- "--port" /tmp/rpc-server-help.txt
+          grep -q -- "--cache" /tmp/rpc-server-help.txt
           /tmp/llama.cpp/build/bin/llama-cli --version
 
       - name: Start this runner's loopback-only CPU RPC service
