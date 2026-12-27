@@ -78,7 +78,7 @@ Each template must specify exact semantics, input and output widths, state eleme
 
 ### 4.2 MatrixFlow lowering
 
-The initial lowering maps each logical wire to a 64-bit plane. Bit `i` in a plane carries that wire's value for logical circuit instance `i`. One 64-bit Boolean operation therefore evaluates 64 independent circuit instances in parallel.
+The initial lowering maps each logical wire to a 64-bit plane. Bit `i` in a plane carries that wire's value for logical circuit instance `i`. One 64-bit Boolean operation therefore evaluates 64 independent circuit instances in parallel. The new ALU → register bank → ALU pipeline uses the same bit-plane model for separate stage opcodes, independent per-lane register selectors and four 4-bit registers per lane.
 
 This is the first demonstrated mapping, not the final MatrixFlow compiler. The next compiler revision should be able to lower multidimensional FP4/lattice structures and explicit circuit connectivity into tiled wire planes and local interaction cores.
 
@@ -94,7 +94,7 @@ Across hosts, each circuit tile has one authoritative owner. Neighbouring or dep
 
 ## 5. ICRB v1 native representation
 
-Source: [experiments/circuit_replication/matrix_circuit_replication.cpp](../experiments/circuit_replication/matrix_circuit_replication.cpp).
+Source: [experiments/circuit_replication/matrix_circuit_replication.cpp](../experiments/circuit_replication/matrix_circuit_replication.cpp). The connected stateful pipeline is implemented separately in [matrix_pipeline_benchmark.cpp](../experiments/circuit_replication/matrix_pipeline_benchmark.cpp).
 
 One aligned `CircuitWord` contains 15 useful 64-bit planes:
 
@@ -129,7 +129,33 @@ The native self-test includes:
 
 The scalar path is both a correctness oracle and a throughput baseline. Its throughput comparison must be described accurately: it iterates one lane at a time and extracts/assembles lane values from the same bit-plane layout. This highlights the bit-sliced representation's batch parallelism, but it is not a comparison against a highly optimised vendor ALU or an independently optimised array-of-structures implementation.
 
+## 6. Stateful ALU → register-bank → ALU pipeline
+
+Source: [experiments/circuit_replication/matrix_pipeline_benchmark.cpp](../experiments/circuit_replication/matrix_pipeline_benchmark.cpp).
+
+The second prototype extends isolated circuit replication into a small connected datapath. Each 64-lane `PipelineWord` is 384 bytes (six 64-byte cache lines) and contains:
+
+- Three 4-bit input buses: A, B and C.
+- Independent 2-bit operation selectors for each ALU stage.
+- Independent 2-bit destination and source selectors for each lane.
+- Four 4-bit registers per lane (256 register bits across 64 lanes).
+- Stage-0 result and carry, final result and carry.
+
+Pipeline semantics are intentionally explicit:
+
+1. Stage 0 computes `ALU0(A, B, op0)`.
+2. The 4-bit result is written to the selected register `registers[dst]`.
+3. The register bank is read using `src` **after** the write. Therefore `dst == src` has same-cycle write-through/read-after-write semantics.
+4. Stage 1 computes `ALU1(registers[src], C, op1)`.
+5. The test checks both stage results, both carry bits and all four final register values against a lane-by-lane scalar reference.
+
+The self-test deliberately covers all 16 destination/source selector pairs, with each of the four opcode values used at both ALU stages, then validates 65,536 seeded random lanes. This tests circuit connectivity, register-state updates and per-lane selection, not merely repeated copies of an isolated ALU.
+
+The 384-byte size is the data-structure footprint per 64 circuit lanes; it is not the number of physical gates or a transistor-level layout. The source currently focuses on correctness. Throughput benchmarking of this stateful pipeline and the L3 working-set sweep are a separate next task after CI proves the implementation.
+
 ## 7. Cache-size benchmark protocol
+
+
 
 `--quick` profile:
 
