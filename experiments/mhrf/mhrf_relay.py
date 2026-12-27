@@ -64,14 +64,15 @@ class RelayStore:
             return 200, {"payload": payload, "sha256": item["digest"],
                          "bytes": len(payload), "sender": item["sender"]}
 
-    def ack(self, transfer_id, sender, nonce, leg):
+    def ack(self, transfer_id, receiver, nonce, leg):
+        """Acknowledge delivery as the intended receiver, not the publisher."""
         key = (transfer_id, leg)
         with self.lock:
             self._clean()
             item = self.items.get(key)
             if not item:
                 return 404, {"error": "transfer_not_found"}
-            if item["sender"] != sender or item["nonce"] != nonce or not item["received"]:
+            if item["receiver"] != receiver or item["nonce"] != nonce or not item["received"]:
                 return 403, {"error": "ack_not_authorized_or_not_received"}
             self.bytes_used -= len(item["payload"])
             del self.items[key]
@@ -104,7 +105,7 @@ def make_handler(store):
                         meta.get("receiver",""), meta.get("nonce",""), meta.get("leg",""), raw)
                 elif path == "/ack":
                     meta = json.loads(raw or b"{}")
-                    code, result = store.ack(meta.get("transfer_id",""), meta.get("sender",""),
+                    code, result = store.ack(meta.get("transfer_id",""), meta.get("receiver",""),
                                              meta.get("nonce",""), meta.get("leg",""))
                 else:
                     code, result = 404, {"error":"not_found"}
