@@ -121,7 +121,7 @@ def benchmark_metrics(path: str | None) -> tuple[float | None, float | None, str
         return None, None, "benchmark_not_supplied"
     data = Path(path).read_text(errors="replace")
     match = re.search(
-        r"kernel=fused_packed_avx2,median_ms=([0-9.eE+-]+).*?GOPS=([0-9.eE+-]+)",
+        r"GEMM,dim=512,K=512,kernel=fused_packed_avx2,median_ms=([0-9.eE+-]+).*?GOPS=([0-9.eE+-]+)",
         data,
     )
     if not match:
