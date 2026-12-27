@@ -67,3 +67,14 @@ The transport experiment must classify the path before reporting throughput:
 **Security:** never expose an unauthenticated general-purpose file server on a public runner. Use a random per-run token, bind only for the benchmark lifetime, restrict the listener to the required port, and shut it down even on failure. Do not place credentials or tokens in workflow logs or artifacts.
 
 The first deliverable for this stage is a reachability/path-classification result, not a headline bandwidth number. If the runner network prevents direct inbound connections, the correct outcome is a documented NAT limitation plus a separately measured relay path—not a mislabeled "direct" benchmark.
+
+
+## Authenticated TCP reachability probe
+
+The **MatrixFlow Peer TCP Reachability Probe** workflow launches two independent Ubuntu runners. Peer A creates a temporary random token and port, publishes a short-lived descriptor artifact, and waits for one authenticated inbound TCP connection. Peer B retrieves the descriptor through the current workflow run and attempts the connection. On success, the peers transfer a deterministic payload and compare SHA-256 digests. On failure, the client reports the connection error and does not report bandwidth.
+
+Launch: [MatrixFlow Peer TCP Reachability Probe](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-peer-tcp-probe.yml).
+
+The token is generated per run and never printed. The descriptor artifact is private to the workflow's authenticated artifact access and expires after one day. The listener is temporary and accepts one connection only. This is a reachability experiment, not a production file service.
+
+**Important path caveat:** the advertised address is Peer A's public egress IPv4. A successful inbound connection to that address/port is evidence of reachability, but does not by itself prove that packets traversed a unique public route rather than shared infrastructure. Confirm with observed peer addresses and packet-level/network-path evidence before labelling a result direct. GitHub-hosted runner NAT/firewall policy may prevent inbound reachability entirely.
