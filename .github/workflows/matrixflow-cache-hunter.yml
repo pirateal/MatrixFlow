@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 5
     strategy:
       fail-fast: false
-      max-parallel: 12
+      max-parallel: 21
       matrix:
         include:
           - { id: "00", runner: ubuntu-22.04 }
@@ -47,6 +47,15 @@ jobs:
           - { id: "09", runner: ubuntu-24.04 }
           - { id: "10", runner: ubuntu-22.04 }
           - { id: "11", runner: ubuntu-24.04 }
+          - { id: "12", runner: ubuntu-22.04 }
+          - { id: "13", runner: ubuntu-24.04 }
+          - { id: "14", runner: ubuntu-22.04 }
+          - { id: "15", runner: ubuntu-24.04 }
+          - { id: "16", runner: ubuntu-22.04 }
+          - { id: "17", runner: ubuntu-24.04 }
+          - { id: "18", runner: ubuntu-22.04 }
+          - { id: "19", runner: ubuntu-24.04 }
+          - { id: "20", runner: ubuntu-22.04 }
     steps:
       - uses: actions/checkout@v4
       - name: Probe topology and bounded cache workload
@@ -90,7 +99,7 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, urllib.request
           root = pathlib.Path("reports")
-          expected = 12
+          expected = 21
           reports = [json.loads(p.read_text()) for p in sorted(root.glob("candidate-*.json"))]
           if len(reports) != expected:
               raise SystemExit(f"REPORT_SET_INCOMPLETE expected={expected} actual={len(reports)}")
@@ -127,9 +136,9 @@ jobs:
           total_visible = sum(r["unique_visible_l3_bytes"] for r in reports)
           total_qualified = sum(r["unique_visible_l3_bytes"] for r in reports if r["qualified"])
           print(f"reported_vm_visible_l3_mib={total_visible/1048576:.2f}")
-          print(f"qualified_workers={sum(bool(r['qualified']) for r in reports)} qualified_vm_visible_l3_m3={total_qualified/1048576:.2f}")
+          print(f"qualified_workers={sum(bool(r['qualified']) for r in reports)} qualified_vm_visible_l3_mib={total_qualified/1048576:.2f}")
           print("AT_LEAST_TWO_SIMULTANEOUS_ASSERTION=" + ("PASS" if peak >= 2 else "FAIL"))
-          print("ALL_TWELVE_SIMULTANEOUS=" + ("PASS" if common_overlap > 0 else "NO"))
+          print("ALL_TWENTY_ONE_SIMULTANEOUS=" + ("PASS" if common_overlap > 0 else "NO"))
           print("NOTE=VM-visible cache sum only; physical-host independence is unverified.")
           if peak < 2:
               raise SystemExit("SIMULTANEOUS_CANDIDATE_ASSERTION=FAIL")
