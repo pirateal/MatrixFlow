@@ -71,8 +71,8 @@ def flatten_profile(profile: dict[str, Any]) -> dict[str, Any]:
                                    if usage.get("free_bytes") else None,
         "disk_write_mib_s": io_bench.get("write_mib_s"),
         "disk_read_mib_s": io_bench.get("read_mib_s"),
-        "github_tcp_median_ms": metric("github.com"),
-        "raw_github_tcp_median_ms": metric("raw.githubusercontent.com"),
+        "github_tcp_connect_dns_ms": metric("github.com"),
+        "raw_github_tcp_connect_dns_ms": metric("raw.githubusercontent.com"),
         "external_download_mbps": download.get("throughput_mbps"),
         "rdma_devices_visible": len(network.get("visible_infiniband_devices") or []),
         "errors": len(profile.get("errors") or []),
@@ -161,7 +161,7 @@ def build_report(profiles: list[dict[str, Any]], out_dir: Path) -> None:
         "",
         "## Candidate-level measurements",
         "",
-        "| Worker | CPU | Logical CPUs | RAM GiB | L3 MiB | Read GB/s | Write GB/s | Disk write MiB/s | Disk read MiB/s | GitHub RTT ms | Raw GitHub RTT ms | Egress Mbps | Visible RDMA devices |",
+        "| Worker | CPU | Logical CPUs | RAM GiB | L3 MiB | Read GB/s | Write GB/s | Disk write MiB/s | Disk read MiB/s | GitHub TCP connect incl. DNS ms | Raw GitHub TCP connect incl. DNS ms | Egress Mbps | Visible RDMA devices |",
         "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ])
     for row in rows:
@@ -170,7 +170,7 @@ def build_report(profiles: list[dict[str, Any]], out_dir: Path) -> None:
             f"{fmt(row['ram_total_gib'])} | {fmt(row['l3_mib_guest_visible'])} | "
             f"{fmt(row['memory_read_gbs'])} | {fmt(row['memory_write_gbs'])} | "
             f"{fmt(row['disk_write_mib_s'])} | {fmt(row['disk_read_mib_s'])} | "
-            f"{fmt(row['github_tcp_median_ms'])} | {fmt(row['raw_github_tcp_median_ms'])} | "
+            f"{fmt(row['github_tcp_connect_dns_ms'])} | {fmt(row['raw_github_tcp_connect_dns_ms'])} | "
             f"{fmt(row['external_download_mbps'])} | {fmt(row['rdma_devices_visible'], 0)} |"
         )
 
@@ -182,7 +182,7 @@ def build_report(profiles: list[dict[str, Any]], out_dir: Path) -> None:
         "- CPU model strings, visible socket counts and cache topology can be virtualized. They do not prove physical host placement or exclusive cache ownership.",
         "- RAM bandwidth is measured by the same bounded portable working-set benchmark; it is not a DIMM vendor rating.",
         "- Disk throughput is a temporary sequential-file test. Read results may still be influenced by page cache; device identity may be virtualized.",
-        "- Network results are runner-side interface inventory, TCP connection latency to GitHub endpoints and one external HTTPS download. They are **not** worker-to-worker bandwidth or RDMA connectivity validation.",
+        "- Network results are runner-side interface inventory, TCP connect timings that include DNS lookup overhead, and one external HTTPS download. They are **not** pure RTT or worker-to-worker bandwidth/RDMA validation.",
         "- A missing value means unavailable or unmeasured, not zero capability. Inspect each full worker JSON profile and its errors field.",
         "- GitHub-hosted workers are ephemeral. This report is a resource-discovery sample, not a persistent shared-memory or shared-storage pool.",
         "",
