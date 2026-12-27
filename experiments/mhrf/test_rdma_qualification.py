@@ -65,6 +65,17 @@ class RDMATests(unittest.TestCase):
         self.assertIn("RoCE v2", gids[1]["type"])
         self.assertNotIn("10.1.2.3", str(gids))
 
+    def test_ibv_devinfo_extended_gid_table(self):
+        sample = """Device GID GID Type Net Type MAC Address Net Address
+mlx5_0 fe80::1234:5678:abcd:1 RoCE v2 IPv6 00:11:22:33:44:55 -
+mlx5_0 ::ffff:10.1.2.3 RoCE v2 IPv4 00:11:22:33:44:55 10.1.2.3
+"""
+        gids = probe.parse_ibv_devinfo_gids(sample, "mlx5_0", "enp1s0")
+        self.assertEqual([g["index"] for g in gids], [0, 1])
+        self.assertEqual(gids[0]["type"], "RoCE v2")
+        self.assertEqual(gids[1]["type"], "RoCE v2")
+        self.assertNotIn("10.1.2.3", str(gids))
+
     def test_linux_sysfs_port_state_normalization(self):
         device = {
             "name": "mana_0",
