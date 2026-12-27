@@ -79,7 +79,9 @@ jobs:
           echo "Tunnel URL: ${TUNNEL_URL}/vnc.html"
           echo "::notice title=MatrixFlow browser desktop::${TUNNEL_URL}/vnc.html"
           echo "VNC password is available in the workflow summary."
-          sleep 2400
+
+      - name: Keep desktop alive
+        run: sleep 2400
 
       - name: Stop temporary desktop
         if: always()
