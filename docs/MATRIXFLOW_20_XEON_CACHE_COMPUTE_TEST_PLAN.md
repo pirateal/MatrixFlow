@@ -152,3 +152,21 @@ A 480 MiB cache does not hold an entire modern model. The hypothesis is that a r
 6. Synthetic MoE, then real expert weights.
 
 This gives us a measured foundation for a MatrixFlow CPU-first computational framework. The objective is not to pretend 20 local caches are one large cache; it is to keep computation close to the data, use FP4/lattice operations to reduce working-set and transfer size where correctness allows, and schedule tiles across all 20 independent memory domains.
+
+
+## Phase 7 — cache-resident virtual circuit replication
+
+The MatrixFlow chip catalog's ALU, matrix memory, logic synthesis, virtualization and scheduler concepts now have a concrete native software benchmark: [MatrixFlow Cache-Resident Virtual Circuit Fabric](MATRIXFLOW_CACHE_CIRCUIT_FABRIC.md).
+
+The first implementation, [ICRB](../experiments/circuit_replication/matrix_circuit_replication.cpp), encodes 64 independent 4-bit ALUs in aligned bit-plane words. It verifies ADD-with-carry, XOR, AND and OR exactly against an independent scalar implementation. It includes exhaustive truth-table tests, seeded randomized tests, a quick profile, and a full working-set sweep from 16 MiB through 512 MiB.
+
+This is **virtual logical circuit replication**, not physical transistor replication. The working-set sizes are allocations, not proof of cache residency. The next target-host run must correlate throughput with cache-miss counters, latency and the actual cache topology.
+
+Next work:
+
+1. Run the full ICRB profile on reacquired exact-target 6975P-C workers.
+2. Identify the practical L3 working-set knee rather than assuming all 480 MiB is usable.
+3. Add connected ALU/register-bank pipelines and compare them with a scalar circuit interpreter.
+4. Lower richer FP4, GF(2), Z16 and multidimensional MatrixFlow structures into the circuit template.
+5. Test distributed circuit-tile ownership and compact dependency transfers on four hosts before scaling toward 20.
+
