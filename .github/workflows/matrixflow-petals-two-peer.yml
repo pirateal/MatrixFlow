@@ -1,4 +1,4 @@
-name: MatrixFlow Petals Two-Peer BLOOM-560M Inference
+name: MatrixFlow Petals Two-Peer Multi-Model Benchmark
 
 on:
   push:
@@ -9,6 +9,7 @@ on:
       - experiments/petals-eight-worker/petals_api_gateway.py
       - experiments/petals-eight-worker/test_petals_api_gateway.py
       - docs/distributed/PETALS_INFERENCE_API.md
+      - docs/distributed/PETALS_MODEL_SPEED_COMPARISON.md
       - experiments/petals-eight-worker/TWO_PEER_DISTRIBUTED_INFERENCE_MILESTONE.md
   workflow_dispatch:
 
@@ -17,38 +18,42 @@ permissions:
   actions: read
 
 concurrency:
-  group: matrixflow-petals-${{ github.ref }}
+  group: matrixflow-petals-\${{ github.ref }}
   cancel-in-progress: true
 
 env:
-  MODEL_NAME: bigscience/bloom-560m
   BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
-  MF_DHT_PREFIX: matrixflow-two-peer-${{ github.run_id }}
   OPENBLAS_NUM_THREADS: "1"
   OMP_NUM_THREADS: "1"
   MKL_NUM_THREADS: "1"
+  MFC_TORCH_THREADS: "1"
   TOKENIZERS_PARALLELISM: "false"
   HF_HUB_DISABLE_TELEMETRY: "1"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   PIP_NO_CACHE_DIR: "1"
-  # Workers must obtain an inbound relay circuit before advertising blocks.
-  # The separate inference client only needs outbound relay connectivity.
   MFC_REQUIRE_RELAY_CIRCUIT: "1"
-  # Reuse the known MatrixFlow relay peers instead of per-run dynamic IPFS discovery.
   MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY"
 
 jobs:
   petals-peer:
-    name: Petals peer ${{ matrix.peer.name }} (blocks ${{ matrix.peer.blocks }})
+    name: \${{ matrix.model_key }} / \${{ matrix.peer_name }} (\${{ matrix.peer_blocks }})
     runs-on: ubuntu-latest
     timeout-minutes: 17
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 6
       matrix:
-        peer:
-          - { name: peer-0, blocks: "0:12" }
-          - { name: peer-1, blocks: "12:24" }
+        include:
+          - { model_key: bloom560m, model_name: bigscience/bloom-560m, total_blocks: 24, peer_name: peer-0, peer_blocks: "0:12" }
+          - { model_key: bloom560m, model_name: bigscience/bloom-560m, total_blocks: 24, peer_name: peer-1, peer_blocks: "12:24" }
+          - { model_key: smollm135m, model_name: HuggingFaceTB/SmolLM-135M-Instruct, total_blocks: 30, peer_name: peer-0, peer_blocks: "0:15" }
+          - { model_key: smollm135m, model_name: HuggingFaceTB/SmolLM-135M-Instruct, total_blocks: 30, peer_name: peer-1, peer_blocks: "15:30" }
+          - { model_key: tinyllama11b, model_name: TinyLlama/TinyLlama-1.1B-Chat-v1.0, total_blocks: 22, peer_name: peer-0, peer_blocks: "0:11" }
+          - { model_key: tinyllama11b, model_name: TinyLlama/TinyLlama-1.1B-Chat-v1.0, total_blocks: 22, peer_name: peer-1, peer_blocks: "11:22" }
+    env:
+      MODEL_NAME: \${{ matrix.model_name }}
+      MF_DHT_PREFIX: matrixflow-two-peer-\${{ github.run_id }}-\${{ matrix.model_key }}
+      MF_EXPECTED_BLOCKS: \${{ matrix.total_blocks }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -70,60 +75,61 @@ jobs:
           print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "installed"))
           print("TORCH_VERSION=" + torch.__version__)
           PY
-      - name: Report peer assignment
+      - name: Report peer assignment and runner resources
         run: |
-          echo "PEER=${{ matrix.peer.name }}"
           echo "MODEL=$MODEL_NAME"
           echo "DHT_PREFIX=$MF_DHT_PREFIX"
-          echo "BLOCK_RANGE=${{ matrix.peer.blocks }}"
+          echo "BLOCK_RANGE=\${{ matrix.peer_blocks }}"
           echo "RELAY_CIRCUIT_REQUIRED=$MFC_REQUIRE_RELAY_CIRCUIT"
           echo "CPU_THREADS=$(nproc)"
+          lscpu | grep -E 'Model name|CPU\\(s\\)|Architecture' || true
           free -h
       - name: Establish inbound relay circuit, load assigned blocks, and serve until inference completes
         timeout-minutes: 14
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          MF_CLIENT_JOB_NAME: "Generate through two Petals CPU peers"
+          GITHUB_TOKEN: \${{ github.token }}
+          GITHUB_REPOSITORY: \${{ github.repository }}
+          GITHUB_RUN_ID: \${{ github.run_id }}
+          MF_CLIENT_JOB_NAME: "Generate \${{ matrix.model_key }} through two Petals CPU peers"
         run: |
           set +e
-          timeout --foreground --signal=TERM --kill-after=12s 780s \
-            python -u experiments/petals-eight-worker/run_worker_supervised.py \
-              --max-runtime 750 \
-              --client-job-name "$MF_CLIENT_JOB_NAME" \
-              -- \
-            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
-              --initial_peers "$BOOTSTRAP_PEER" \
-              --dht_prefix "$MF_DHT_PREFIX" \
-              --public_name "${{ matrix.peer.name }}" \
-              --daemon_startup_timeout 240 \
-              --throughput 1.0 \
-              --device cpu \
-              --torch_dtype float32 \
-              --block_indices "${{ matrix.peer.blocks }}" \
-              --num_handlers 1 \
-              --sender_threads 1 \
-              --max_batch_size 1 \
-              --inference_max_length 64 \
-              --max_disk_space 3GB \
-              --update_period 15 \
-              --expiration 180 \
-              --balance_quality 0 2>&1 | tee petals-${{ matrix.peer.name }}.log
-          server_status=${PIPESTATUS[0]}
+          LOG_FILE="petals-\${{ matrix.model_key }}-\${{ matrix.peer_name }}.log"
+          timeout --foreground --signal=TERM --kill-after=12s 780s \\
+            python -u experiments/petals-eight-worker/run_worker_supervised.py \\
+              --max-runtime 750 \\
+              --client-job-name "$MF_CLIENT_JOB_NAME" \\
+              -- \\
+            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \\
+              --initial_peers "$BOOTSTRAP_PEER" \\
+              --dht_prefix "$MF_DHT_PREFIX" \\
+              --public_name "\${{ matrix.model_key }}-\${{ matrix.peer_name }}" \\
+              --daemon_startup_timeout 240 \\
+              --throughput 1.0 \\
+              --device cpu \\
+              --torch_dtype float32 \\
+              --block_indices "\${{ matrix.peer_blocks }}" \\
+              --num_handlers 1 \\
+              --sender_threads 1 \\
+              --max_batch_size 1 \\
+              --inference_max_length 64 \\
+              --max_disk_space 3GB \\
+              --update_period 15 \\
+              --expiration 180 \\
+              --balance_quality 0 2>&1 | tee "$LOG_FILE"
+          server_status=\${PIPESTATUS[0]}
           set -e
           echo "PEER_SUPERVISOR_EXIT=$server_status"
-          grep -Ei "MFC_WORKER_SUPERVISOR_STOP|Announced that blocks range|Loaded .* block|Running a server|accessible via relays|peer|relay|DHT" petals-${{ matrix.peer.name }}.log || true
-          if ! grep -q "MFC_PETALS_TRANSPORT_CIRCUITS=" petals-${{ matrix.peer.name }}.log; then
+          grep -Ei "MFC_WORKER_SUPERVISOR_STOP|Announced that blocks range|Loaded .* block|Running a server|accessible via relays|peer|relay|DHT" "$LOG_FILE" || true
+          if ! grep -q "MFC_PETALS_TRANSPORT_CIRCUITS=" "$LOG_FILE"; then
             echo "PETALS_RELAY_TRANSPORT=FAIL no transport circuit diagnostic"
             exit 1
           fi
-          if ! grep -Eq "MFC_PETALS_TRANSPORT_CIRCUITS=[1-9]" petals-${{ matrix.peer.name }}.log; then
+          if ! grep -Eq "MFC_PETALS_TRANSPORT_CIRCUITS=[1-9]" "$LOG_FILE"; then
             echo "PETALS_RELAY_TRANSPORT=FAIL no inbound relay circuit"
             exit 1
           fi
           echo "PETALS_RELAY_TRANSPORT=PASS"
-          if ! grep -Eqi "Loaded .* block" petals-${{ matrix.peer.name }}.log; then
+          if ! grep -Eqi "Loaded .* block" "$LOG_FILE"; then
             echo "PETALS_PEER_BLOCK_LOAD=FAIL"
             exit 1
           fi
@@ -135,15 +141,35 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: petals-two-peer-${{ matrix.peer.name }}-log
-          path: petals-${{ matrix.peer.name }}.log
+          name: petals-two-peer-\${{ matrix.model_key }}-\${{ matrix.peer_name }}-log
+          path: petals-\${{ matrix.model_key }}-\${{ matrix.peer_name }}.log
           if-no-files-found: ignore
           retention-days: 7
 
   distributed-generation:
-    name: Generate through two Petals CPU peers
+    name: Generate \${{ matrix.model_key }} through two Petals CPU peers
     runs-on: ubuntu-latest
     timeout-minutes: 17
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - { model_key: bloom560m, model_name: bigscience/bloom-560m, total_blocks: 24 }
+          - { model_key: smollm135m, model_name: HuggingFaceTB/SmolLM-135M-Instruct, total_blocks: 30 }
+          - { model_key: tinyllama11b, model_name: TinyLlama/TinyLlama-1.1B-Chat-v1.0, total_blocks: 22 }
+    env:
+      MODEL_NAME: \${{ matrix.model_name }}
+      MF_DHT_PREFIX: matrixflow-two-peer-\${{ github.run_id }}-\${{ matrix.model_key }}
+      MF_EXPECTED_BLOCKS: \${{ matrix.total_blocks }}
+      MF_EXPECTED_WORKERS: "2"
+      MF_ROUTE_TIMEOUT: "480"
+      MF_MAX_SESSION_LENGTH: "64"
+      MF_TEST_GENERATION_TOKENS: "16"
+      MFC_TORCH_THREADS: "1"
+      MFC_REQUIRE_RELAY_CIRCUIT: "0"
+      MFC_API_HOST: "127.0.0.1"
+      MFC_API_PORT: "8000"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -160,16 +186,8 @@ jobs:
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
           python -m pip install "fastapi==0.103.2" "uvicorn==0.34.0" "pydantic==1.10.27" "websockets==13.1"
           python -m py_compile experiments/petals-eight-worker/petals_api_gateway.py experiments/petals-eight-worker/test_petals_api_gateway.py
-      - name: Start persistent API, issue HTTP and WebSocket inference requests, and measure token speed
+      - name: Start persistent API, issue HTTP and WebSocket requests, and measure token speed
         timeout-minutes: 13
-        env:
-          MF_EXPECTED_BLOCKS: "24"
-          MF_EXPECTED_WORKERS: "2"
-          MF_ROUTE_TIMEOUT: "480"
-          MF_MAX_SESSION_LENGTH: "64"
-          MFC_REQUIRE_RELAY_CIRCUIT: "0"
-          MFC_API_HOST: "127.0.0.1"
-          MFC_API_PORT: "8000"
         run: |
           set -euo pipefail
           python -u experiments/petals-eight-worker/petals_api_gateway.py > petals-api-gateway.log 2>&1 &
@@ -185,12 +203,12 @@ jobs:
           grep -q "MFC_API_HTTP_TEST=PASS" petals-api-test.log
           grep -q "MFC_API_WEBSOCKET_TEST=PASS" petals-api-test.log
           grep -q "MFC_API_END_TO_END_TEST=PASS" petals-api-test.log
-          echo "PETALS_TWO_PEER_API=PASS"
-      - name: Upload API benchmark, gateway log, and test log
+          echo "PETALS_TWO_PEER_API=PASS model=$MODEL_NAME"
+      - name: Upload model benchmark, gateway log, and test log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: petals-two-peer-api-benchmark
+          name: petals-two-peer-api-benchmark-\${{ matrix.model_key }}
           path: |
             petals_api_benchmark.json
             petals_api_last_metrics.json
