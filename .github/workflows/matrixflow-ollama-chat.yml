@@ -21,18 +21,16 @@ concurrency:
 
 jobs:
   ollama-web-chat:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Validate required secrets
+      - name: Validate chat password secret
         env:
-          TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
           CHAT_PASSWORD: ${{ secrets.CHAT_ACCESS_PASSWORD }}
         run: |
-          test -n "$TUNNEL_TOKEN" || { echo "::error::Add repository secret CLOUDFLARE_TUNNEL_TOKEN"; exit 1; }
           test -n "$CHAT_PASSWORD" || { echo "::error::Add repository secret CHAT_ACCESS_PASSWORD"; exit 1; }
 
       - name: Install Ollama
@@ -44,6 +42,7 @@ jobs:
             curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
             sleep 2
           done
+          curl -fsS http://127.0.0.1:11434/api/tags
 
       - name: Pull and preload model
         env:
@@ -64,19 +63,32 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8080/health
 
-      - name: Start Cloudflare public tunnel
-        env:
-          TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+      - name: Start Cloudflare Quick Tunnel (no token)
         run: |
-          curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
-          chmod +x /tmp/cloudflared
-          /tmp/cloudflared tunnel --no-autoupdate run --token "$TUNNEL_TOKEN" &
+          curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 > /tmp/cloudflared.log 2>&1 &
           echo $! > /tmp/cloudflared.pid
+          for i in $(seq 1 60); do
+            CHAT_URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n 1 || true)
+            if [ -n "$CHAT_URL" ]; then
+              echo "## MatrixFlow Ollama Chat" >> "$GITHUB_STEP_SUMMARY"
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              echo "Open your live chat: $CHAT_URL" >> "$GITHUB_STEP_SUMMARY"
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              echo "Enter the repository secret CHAT_ACCESS_PASSWORD when prompted." >> "$GITHUB_STEP_SUMMARY"
+              echo "MatrixFlow chat URL: $CHAT_URL"
+              break
+            fi
+            sleep 2
+          done
+          test -n "${CHAT_URL:-}" || { cat /tmp/cloudflared.log; echo "::error::Cloudflare Quick Tunnel did not provide a URL"; exit 1; }
 
       - name: Keep chat session alive
         run: |
-          echo "Ollama rolling chat is running. Open the Cloudflare tunnel hostname configured for this tunnel."
+          echo "Ollama rolling chat is running. This GitHub-hosted runner is temporary."
           while true; do
             curl -fsS http://127.0.0.1:8080/health >/dev/null || { echo "Chat server stopped"; exit 1; }
+            kill -0 "$(cat /tmp/cloudflared.pid)" || { echo "Cloudflare tunnel stopped"; cat /tmp/cloudflared.log; exit 1; }
             sleep 30
           done
