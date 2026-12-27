@@ -10,7 +10,6 @@ on:
       - "experiments/circuit_replication/matrix_pipeline_benchmark.cpp"
       - "experiments/circuit_replication/matrix_feedback_benchmark.cpp"
       - "experiments/circuit_replication/package_host_report.py"
-      - ".github/workflows/matrixflow-6975pc-cache-bench.yml"
   workflow_dispatch:
     inputs:
       quick:
@@ -31,7 +30,8 @@ jobs:
   benchmark:
     name: Cache/FP4 candidate ${{ matrix.id }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    # Full ALU + pipeline + recurrent-feedback sweeps exceed 35 minutes on qualified hosts.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       max-parallel: 20
