@@ -20,8 +20,9 @@ Before running:
 1. Confirm Actions are enabled.
 2. Review repository Actions permissions and keep each workflow's declared token permissions minimal.
 3. Add `MF_RELAY_URL` and `MF_RELAY_TOKEN` only if deploying the Cloudflare Durable Object relay.
-4. Do not add any VNC, tunnel or relay test passwords to source files.
-5. Start with protocol tests and small payloads before multi-worker load tests.
+4. For the Ollama browser chat only, add `CLOUDFLARE_TUNNEL_TOKEN` and `CHAT_ACCESS_PASSWORD` as repository Actions secrets. Configure the tunnel hostname to route to port 8080 and add Cloudflare Access as an additional identity gate.
+5. Do not add any VNC, tunnel or relay test passwords to source files.
+6. Start with protocol tests and small payloads before multi-worker load tests.
 
 ## Normalize triggers
 
