@@ -1,0 +1,39 @@
+name: MatrixFlow Remote Media CPU Baseline
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Synthetic video duration in seconds
+        required: true
+        default: "15"
+      threads:
+        description: FFmpeg CPU threads
+        required: true
+        default: "4"
+permissions:
+  contents: read
+jobs:
+  cpu-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out MatrixFlow
+        uses: actions/checkout@v4
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffmpeg -version | head -n 1
+      - name: Run reproducible CPU encode/decode benchmark
+        run: |
+          python3 experiments/remote_media/benchmark_ffmpeg.py \
+            --seconds "${{ inputs.seconds }}" \
+            --width 1280 --height 720 --fps 30 \
+            --threads "${{ inputs.threads }}" | tee remote-media-baseline.json
+      - name: Publish benchmark result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-remote-media-cpu-baseline
+          path: remote-media-baseline.json
+          if-no-files-found: warn
