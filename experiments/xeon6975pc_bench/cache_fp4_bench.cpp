@@ -40,7 +40,7 @@ void parallel_read(const std::vector<uint64_t>&a,double d,std::ostringstream&o){
 
   if(!first)o<<",";first=false;
   o<<"{\"threads\":"<<count<<",\"cacheline_read_gbs\":"<<std::fixed<<std::setprecision(3)<<bytes/elapsed/1e9
-   <<",\"passes\":"<<total<<",\"checksum\":"<<checksum<<"}";
+   <<",\"cache_line_bytes\":"<<line_bytes<<",\"passes\":"<<total<<",\"checksum\":"<<checksum<<"}";
  }
  o<<"]";
 }
