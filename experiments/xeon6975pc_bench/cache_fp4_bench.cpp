@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
@@ -15,12 +16,38 @@ constexpr size_t M=1024*1024;
 double secs(Clock::time_point a,Clock::time_point b){return std::chrono::duration<double>(b-a).count();}
 uint64_t rngstep(uint64_t&x){x^=x<<13;x^=x>>7;x^=x<<17;return x;}
 std::string cpu(){std::ifstream f("/proc/cpuinfo");std::string s;while(std::getline(f,s)){auto p=s.find("model name");if(p!=s.npos)return s.substr(s.find(':')+2);}return "unknown";}
+void parallel_read(const std::vector<uint64_t>&a,double d,std::ostringstream&o){
+ unsigned available=std::max(1u,std::thread::hardware_concurrency());
+ std::vector<unsigned> counts{1}; if(available>=2)counts.push_back(2);if(available>=4)counts.push_back(4);
+ o<<"[";bool first=true;
+ for(unsigned count:counts){
+  std::atomic<unsigned> ready{0};std::atomic<bool> go{false},stop{false};
+  std::vector<uint64_t> passes(count),sums(count);std::vector<std::thread>threads;size_t n=a.size();
+  for(unsigned id=0;id<count;id++)threads.emplace_back([&,id]{
+   size_t begin=n*id/count,end=n*(id+1)/count;ready.fetch_add(1,std::memory_order_release);
+   while(!go.load(std::memory_order_acquire))std::this_thread::yield();
+   do{uint64_t local=0;for(size_t i=begin;i<end;i+=8)local+=a[i];sums[id]^=local;++passes[id];}
+   while(!stop.load(std::memory_order_relaxed));
+  });
+  while(ready.load(std::memory_order_acquire)<count)std::this_thread::yield();
+  auto start=Clock::now();auto deadline=start+std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(d));
+  go.store(true,std::memory_order_release);while(Clock::now()<deadline)std::this_thread::yield();
+  stop.store(true,std::memory_order_release);go.store(false,std::memory_order_release);for(auto&t:threads)t.join();
+  uint64_t total=std::accumulate(passes.begin(),passes.end(),uint64_t(0));
+  volatile uint64_t checksum=std::accumulate(sums.begin(),sums.end(),uint64_t(0));
+  double elapsed=secs(start,Clock::now());double bytes=double(total)*double(n/count/8)*8*count;
+  if(!first)o<<",";first=false;
+  o<<"{\"threads\":"<<count<<",\"read_gbs\":"<<std::fixed<<std::setprecision(3)<<bytes/elapsed/1e9
+   <<",\"passes\":"<<total<<",\"checksum\":"<<checksum<<"}";
+ }
+ o<<"]";
+}
 void memory_point(size_t mib,double d,std::ostringstream&o){
  size_t n=mib*M/8;std::vector<uint64_t>a(n);uint64_t seed=0x9e3779b97f4a7c15ull;for(auto&x:a)x=rngstep(seed);
  uint64_t passes=0,sum=0;auto t=Clock::now();do{for(size_t i=0;i<n;i+=8)sum+=a[i];++passes;}while(secs(t,Clock::now())<d);auto e=Clock::now();double read=double(passes)*double(n)/secs(t,e)/1e9;
  passes=0;t=Clock::now();do{for(size_t i=0;i<n;i+=8){a[i]+=17;sum^=a[i];}++passes;}while(secs(t,Clock::now())<d);e=Clock::now();double write=double(passes)*double(n)*2/secs(t,e)/1e9;
  std::vector<uint32_t>idx(1<<20);for(auto&x:idx)x=uint32_t(rngstep(seed)%n);passes=0;t=Clock::now();do{for(auto x:idx)sum+=a[x];++passes;}while(secs(t,Clock::now())<d);e=Clock::now();double random=double(passes)*idx.size()/secs(t,e)/1e6;
- o<<"{\"working_set_mib\":"<<mib<<",\"seq_read_gbs\":"<<read<<",\"read_modify_write_gbs\":"<<write<<",\"random_gather_mops\":"<<random<<"}";
+ std::ostringstream parallel;if(mib==256)parallel_read(a,d,parallel);else parallel<<"[]";o<<"{\"working_set_mib\":"<<mib<<",\"seq_read_gbs\":"<<read<<",\"read_modify_write_gbs\":"<<write<<",\"random_gather_mops\":"<<random<<",\"parallel_read\":"<<parallel.str()<<"}";
 }
 void pointer_point(size_t mib,double d,std::ostringstream&o){
  size_t n=mib*M/4;std::vector<uint32_t>p(n);std::iota(p.begin(),p.end(),0u);std::mt19937 gen(1234+mib);std::shuffle(p.begin(),p.end(),gen);std::vector<uint32_t>next(n);for(size_t i=0;i<n;i++)next[p[i]]=p[(i+1)%n];volatile uint32_t at=p[0];uint64_t steps=0;auto t=Clock::now();do{for(int i=0;i<1000000;i++)at=next[at];steps+=1000000;}while(secs(t,Clock::now())<d);o<<"{\"working_set_mib\":"<<mib<<",\"dependent_load_ns\":"<<secs(t,Clock::now())*1e9/steps<<"}";
