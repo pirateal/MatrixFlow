@@ -118,6 +118,7 @@ def main():
             auth_post(a.broker_url+"/register",a.secret,{"worker_id":a.worker_id,"architecture":platform.machine(),"private_ip":selected["ip"],"port":a.port})
             print("MHRF_TCP_SERVER_READY architecture="+platform.machine()+" bind=0.0.0.0 port="+str(a.port),flush=True)
             time.sleep(360)
+            return 0
         else:
             deadline=time.monotonic()+180; peer=None
             while time.monotonic()<deadline:
@@ -139,6 +140,7 @@ def main():
             else:
                 print("MHRF_TCP_FAIL "+report.get("error","unknown"),flush=True)
                 return 2
+            return 0
     finally:
         if srv: srv.close()
-if __name__=="__main__": main()
+if __name__=="__main__": raise SystemExit(main())
