@@ -44,7 +44,7 @@ jobs:
           echo $! >/tmp/mhrf-tunnel.pid
           tunnel_url=""
           for attempt in $(seq 1 120); do
-            tunnel_url=$(grep -Eo 'https://[A-Za-z0-9-]+\.trycloudflare\.com' /tmp/mhrf-tunnel.log | head -n 1 || true)
+            tunnel_url=$(grep -Eo 'https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.trycloudflare\.com' /tmp/mhrf-tunnel.log | head -n 1 || true)
             if [[ -n "$tunnel_url" ]]; then break; fi
             sleep 2
           done
