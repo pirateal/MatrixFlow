@@ -38,7 +38,7 @@ class Relay:
         self.server.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
         self.server.bind(("127.0.0.1",0)); self.server.listen()
         self.port=self.server.getsockname()[1]
-        self.peers={}; self.lock=threading.Lock()
+        self.peers={}; self.lock=threading.Lock(); self.registered=threading.Event()
         self.errors=[]; self.thread=threading.Thread(target=self.run,daemon=True)
     def start(self): self.thread.start()
     def run(self):
@@ -54,7 +54,9 @@ class Relay:
             expected=hmac.new(TOKEN,("register:"+worker).encode(),hashlib.sha256).hexdigest()
             if not hmac.compare_digest(hello.get("auth",""),expected):
                 raise PermissionError("worker authentication failed")
-            with self.lock: self.peers[worker]=conn
+            with self.lock:
+                self.peers[worker]=conn
+                if len(self.peers)==2: self.registered.set()
             while True:
                 msg=recv_record(conn)
                 if msg["kind"]=="tile":
@@ -118,7 +120,8 @@ def run():
     a=threading.Thread(target=worker,args=("worker-a",relay.port,output,ready_a,go))
     b=threading.Thread(target=worker,args=("worker-b",relay.port,output,ready_b,go))
     started=time.perf_counter(); a.start(); b.start()
-    if not ready_a.wait(5) or not ready_b.wait(5): raise RuntimeError("workers did not register")
+    if not ready_a.wait(5) or not ready_b.wait(5): raise RuntimeError("workers did not connect")
+    if not relay.registered.wait(5): raise RuntimeError("relay did not authenticate both workers")
     go.set(); a.join(5); b.join(5)
     elapsed=(time.perf_counter()-started)*1000
     relay.close()
