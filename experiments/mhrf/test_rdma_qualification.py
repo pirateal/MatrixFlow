@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import socket
 import unittest
 from pathlib import Path
 
@@ -21,9 +22,18 @@ def load(name: str, path: str):
 
 probe = load("mhrf_rdma_probe", "rdma_probe.py")
 broker_module = load("mhrf_rdma_broker", "rdma_broker.py")
+worker_module = load("mhrf_rdma_worker", "rdma_pair_worker.py")
 
 
 class RDMATests(unittest.TestCase):
+    def test_independent_tcp_probe_echo(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe_socket:
+            probe_socket.bind(("127.0.0.1", 0))
+            port = probe_socket.getsockname()[1]
+        worker_module.start_tcp_probe_listener("127.0.0.1", port)
+        status, error = worker_module.test_tcp_private_path("127.0.0.1", port)
+        self.assertEqual(status, "pass", error)
+
     def test_choose_gid_prefers_ipv4_mapped_roce_v2(self):
         entries = [
             {"index": 0, "type": "RoCE v2", "address_family": "ipv6",
