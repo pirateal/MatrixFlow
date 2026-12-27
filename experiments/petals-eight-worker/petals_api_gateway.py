@@ -186,29 +186,13 @@ def _load_distributed_model():
     )
 
 
-def _validate_logits(outputs, step: int):
-    logits = getattr(outputs, "logits", None)
-    if (
-        not isinstance(logits, torch.Tensor)
-        or logits.ndim != 3
-        or logits.shape[0] != 1
-        or logits.shape[1] < 1
-        or not torch.isfinite(logits[:, -1, :]).all().item()
-    ):
-        raise RuntimeError(
-            f"Decode step {step} returned invalid logits: "
-            f"{getattr(logits, 'shape', None)}"
-        )
-    return logits
-
-
 def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
-    """Greedy decode through Petals using one fresh KV session per request.
+    """Greedy decode through Petals with one fresh KV session per request.
 
-    This uses the same low-overhead cached-forward pattern as the project's
-    direct Petals client: prefill once, then send only the latest token on each
-    decode step. It avoids invoking the Transformers generate() machinery once
-    per token.
+    Use Petals' supported generate(session=...) path for every one-token step.
+    This is the exact path validated by the earlier two-peer token-generation
+    experiment; calling model.forward() directly bypassed generation setup and
+    failed the remote task-size validation in the latest API test.
     """
     if not runtime["ready"]:
         raise RuntimeError("Petals gateway is not ready")
@@ -228,32 +212,47 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
             f"worker KV limit is {MAX_SESSION_LENGTH}"
         )
 
+    print(
+        f"MFC_API_REQUEST=START model={MODEL_NAME} prompt_tokens={prompt_tokens} "
+        f"max_new_tokens={max_new_tokens} session_length={session_length}",
+        flush=True,
+    )
+    generated_ids = input_ids.clone()
     step_latencies = []
-    generated_parts = []
     first_token_seconds = None
-    next_input = input_ids
 
-    # A new remote inference session ensures the P2P stream is opened and
-    # closed exactly once per API request. The model/DHT/routing manager persist.
-    with model.inference_session(max_length=session_length):
+    with model.inference_session(max_length=session_length) as session:
         for step in range(max_new_tokens):
+            step_input = input_ids if step == 0 else None
             step_start = time.perf_counter()
             with torch.inference_mode():
-                outputs = model(
-                    input_ids=next_input,
+                step_output = model.generate(
+                    step_input,
+                    max_new_tokens=1,
+                    do_sample=False,
                     use_cache=True,
-                    return_dict=True,
+                    session=session,
                 )
-                logits = _validate_logits(outputs, step + 1)
-                next_token = logits[:, -1, :].argmax(dim=-1, keepdim=True)
 
+            if (
+                not isinstance(step_output, torch.Tensor)
+                or step_output.ndim != 2
+                or step_output.shape[0] != 1
+                or step_output.shape[1] < 1
+            ):
+                raise RuntimeError(
+                    f"Decode step {step + 1} returned invalid output shape "
+                    f"{getattr(step_output, 'shape', None)}"
+                )
+
+            next_token = step_output[:, -1:]
+            generated_ids = torch.cat((generated_ids, next_token), dim=1)
+            token_id = int(next_token.item())
             elapsed = time.perf_counter() - step_start
             step_latencies.append(elapsed)
             if first_token_seconds is None:
                 first_token_seconds = time.perf_counter() - generation_start
 
-            generated_parts.append(next_token)
-            token_id = int(next_token.item())
             decoded_piece = tokenizer.decode(
                 next_token[0], skip_special_tokens=False
             )
@@ -269,11 +268,9 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
 
             if tokenizer.eos_token_id is not None and token_id == tokenizer.eos_token_id:
                 break
-            next_input = next_token
 
     total_seconds = time.perf_counter() - generation_start
-    generated_ids = torch.cat([input_ids, *generated_parts], dim=1)
-    generated_tokens = len(generated_parts)
+    generated_tokens = int(generated_ids.shape[1] - input_ids.shape[1])
     decode_latencies = step_latencies[1:]
     end_to_end_tps = generated_tokens / total_seconds if total_seconds > 0 else 0.0
     decode_tps = (
@@ -313,6 +310,11 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
     runtime["last_metrics"] = result
     Path("petals_api_last_metrics.json").write_text(
         json.dumps(result, indent=2) + "\n", encoding="utf-8"
+    )
+    print(
+        f"MFC_API_GENERATION=PASS tokens={generated_tokens} "
+        f"end_to_end_tps={end_to_end_tps:.4f} decode_tps={decode_tps}",
+        flush=True,
     )
     return result
 
