@@ -161,3 +161,24 @@ distributing nodes.
 The graph runtime now has AVX2 vector paths for nibble-wise \`xor_const\`, \`add_const\`, elementwise \`xor\`, and elementwise \`add\`. Inputs and results are masked to four bits. The FP4 nonlinear cell, 2D cross-neighbour mix and transpose remain scalar. CI compares the scalar and AVX2 graph result checksums exactly when the host advertises AVX2.
 
 This is a correctness milestone, not a speedup claim. The current graph tensors store one nibble per byte, and the AVX2 executable is separately compiled for AVX2. Packed-nibble storage and runtime CPU dispatch remain outstanding.
+
+
+## Current graph implementation
+
+The primary tensor graph example is
+`experiments/mf_drp/graphs/demo.mfg`, executed by
+`experiments/mf_drp/mf_drp_graph.cpp`. It declares a 16×32 FP4 input and
+contains eight operations with deliberately scrambled dependencies. The
+scheduler orders the nonlinear FP4 transform, cross-neighbour mixing,
+transposes, elementwise operations and joins into a valid dataflow schedule.
+
+The optional AVX2 build accelerates nibble-wise XOR/add operations with
+256-bit vectors while preserving the scalar path as the correctness oracle.
+The nonlinear transform and 2D routing stages remain scalar. The tensor is
+currently represented as one byte per nibble; packed two-nibble storage,
+runtime ISA dispatch and measured speedup remain open work.
+
+The graph is presently executed locally by the coordinator. The separate
+four-runner matrix tile still uses artifact relay. Mapping graph tiles onto
+worker processes and replacing artifact staging with direct transport are
+the next integration milestones.
