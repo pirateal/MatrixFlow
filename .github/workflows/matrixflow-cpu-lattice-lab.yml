@@ -88,5 +88,6 @@ jobs:
             cpu-lattice-${{ matrix.suffix }}.txt
             baseline-gemm-${{ matrix.suffix }}.txt
             staged-reuse-${{ matrix.suffix }}.txt
+            staged-avx2-multioutput-${{ matrix.suffix }}.txt
             cross-lattice-${{ matrix.suffix }}.txt
           if-no-files-found: error
