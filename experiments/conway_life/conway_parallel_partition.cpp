@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <iomanip>
+#include <mutex>
 #include <iostream>
 #include <random>
 #include <stdexcept>
@@ -121,25 +123,100 @@ void packed_rows(const PackedGrid &src, PackedGrid &dst, std::size_t y_begin, st
     }
 }
 
-PackedGrid packed_step_parallel(const PackedGrid &src, unsigned requested_threads) {
-    PackedGrid dst(src.w, src.h);
-    const unsigned thread_count = std::max(1U, std::min<unsigned>(requested_threads, static_cast<unsigned>(src.h)));
-    if (thread_count == 1) {
-        packed_rows(src, dst, 0, src.h);
-        return dst;
+class PersistentRowPool {
+public:
+    PersistentRowPool(unsigned requested_threads, std::size_t rows)
+        : thread_count_(std::max(1U, std::min<unsigned>(
+              requested_threads, static_cast<unsigned>(rows)))),
+          row_count_(rows) {
+        // A one-thread pool executes directly on the calling thread.
+        if (thread_count_ > 1) {
+            workers_.reserve(thread_count_);
+            for (unsigned tid = 0; tid < thread_count_; ++tid)
+                workers_.emplace_back([this, tid] { worker_loop(tid); });
+        }
     }
-    std::vector<std::thread> workers;
-    workers.reserve(thread_count);
-    for (unsigned tid = 0; tid < thread_count; ++tid) {
-        const std::size_t begin = src.h * tid / thread_count;
-        const std::size_t end = src.h * (tid + 1) / thread_count;
-        workers.emplace_back([&src, &dst, begin, end] { packed_rows(src, dst, begin, end); });
-    }
-    for (auto &worker : workers) worker.join();
-    return dst;
-}
 
-struct TileWithHalo {
+    PersistentRowPool(const PersistentRowPool &) = delete;
+    PersistentRowPool &operator=(const PersistentRowPool &) = delete;
+
+    ~PersistentRowPool() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopping_ = true;
+        }
+        start_cv_.notify_all();
+        for (auto &worker : workers_)
+            if (worker.joinable()) worker.join();
+    }
+
+    void step(const PackedGrid &src, PackedGrid &dst) {
+        if (src.h != row_count_ || dst.h != row_count_ ||
+            src.w != dst.w || src.h != dst.h)
+            throw std::invalid_argument("persistent row pool grid dimensions changed");
+
+        if (thread_count_ == 1) {
+            packed_rows(src, dst, 0, src.h);
+            return;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            src_ = &src;
+            dst_ = &dst;
+            completed_ = 0;
+            ++epoch_;
+        }
+        start_cv_.notify_all();
+
+        std::unique_lock<std::mutex> lock(mutex_);
+        done_cv_.wait(lock, [this] { return completed_ == thread_count_; });
+    }
+
+    unsigned thread_count() const { return thread_count_; }
+
+private:
+    void worker_loop(unsigned tid) {
+        std::uint64_t last_seen = 0;
+        for (;;) {
+            const PackedGrid *src = nullptr;
+            PackedGrid *dst = nullptr;
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                start_cv_.wait(lock, [this, &last_seen] {
+                    return stopping_ || epoch_ != last_seen;
+                });
+                if (stopping_) return;
+                last_seen = epoch_;
+                src = src_;
+                dst = dst_;
+            }
+
+            const std::size_t begin = row_count_ * tid / thread_count_;
+            const std::size_t end = row_count_ * (tid + 1) / thread_count_;
+            packed_rows(*src, *dst, begin, end);
+
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                ++completed_;
+                if (completed_ == thread_count_) done_cv_.notify_one();
+            }
+        }
+    }
+
+    unsigned thread_count_;
+    std::size_t row_count_;
+    std::vector<std::thread> workers_;
+    std::mutex mutex_;
+    std::condition_variable start_cv_, done_cv_;
+    bool stopping_ = false;
+    std::uint64_t epoch_ = 0;
+    unsigned completed_ = 0;
+    const PackedGrid *src_ = nullptr;
+    PackedGrid *dst_ = nullptr;
+};
+
+struct TileWithHalostruct TileWithHalo {
     std::size_t tile_w, tile_h;
     std::vector<std::uint8_t> cells; // (tile_w + 2) x (tile_h + 2)
     TileWithHalo(std::size_t tw, std::size_t th)
@@ -241,43 +318,102 @@ void test_partition_edges() {
 
 void test_thread_equivalence() {
     const auto initial = seeded_grid(256, 192, 0x4d46504U);
-    const auto packed = PackedGrid::pack(initial);
-    Grid one_thread = packed.unpack();
+    PackedGrid one = PackedGrid::pack(initial);
+    PackedGrid two = one;
+    PackedGrid four = one;
+    PackedGrid one_next(initial.w, initial.h);
+    PackedGrid two_next(initial.w, initial.h);
+    PackedGrid four_next(initial.w, initial.h);
+
+    PersistentRowPool pool_one(1, initial.h);
+    PersistentRowPool pool_two(2, initial.h);
+    PersistentRowPool pool_four(4, initial.h);
+
     for (unsigned gen = 1; gen <= 8; ++gen) {
-        const auto next_one = packed_step_parallel(PackedGrid::pack(one_thread), 1);
-        const auto next_two = packed_step_parallel(PackedGrid::pack(one_thread), 2);
-        const auto next_four = packed_step_parallel(PackedGrid::pack(one_thread), 4);
-        require(next_one.words == next_two.words, "packed 1-thread equals 2-thread at generation " + std::to_string(gen));
-        require(next_one.words == next_four.words, "packed 1-thread equals 4-thread at generation " + std::to_string(gen));
-        one_thread = next_one.unpack();
+        pool_one.step(one, one_next);
+        pool_two.step(two, two_next);
+        pool_four.step(four, four_next);
+        std::swap(one, one_next);
+        std::swap(two, two_next);
+        std::swap(four, four_next);
+        require(one.words == two.words,
+                "persistent 1-thread equals 2-thread at generation " + std::to_string(gen));
+        require(one.words == four.words,
+                "persistent 1-thread equals 4-thread at generation " + std::to_string(gen));
     }
 }
 
-void benchmark_threads(bool quick) {
-    const std::size_t size = quick ? 512 : 2048;
-    const unsigned generations = quick ? 3 : 8;
+void benchmark_threads(bool quick)void benchmark_threads(bool quick) {
+    // Large boards make each sample long enough to time reliably; no thread is
+    // created inside the generation loop.
+    const std::size_t size = quick ? 8192 : 16384;
+    const unsigned generations = quick ? 8 : 16;
+    const unsigned repeats = quick ? 3 : 5;
+    const unsigned warmup_generations = 2;
     const auto initial = seeded_grid(size, size, 0x4d46504U);
     const auto packed = PackedGrid::pack(initial);
-    std::cout << "\nTHREAD_BENCHMARK,size=" << size << "x" << size
-              << ",generations=" << generations << "\n";
-    std::cout << "threads,Mcells_per_second,seconds,exact_against_one_thread\n";
-    std::vector<std::uint64_t> reference;
+
+    PackedGrid reference = packed;
+    PackedGrid reference_next(size, size);
+    PersistentRowPool reference_pool(1, size);
+    for (unsigned gen = 0; gen < generations; ++gen) {
+        reference_pool.step(reference, reference_next);
+        std::swap(reference, reference_next);
+    }
+
+    std::cout << "\\nPERSISTENT_THREAD_BENCHMARK,size=" << size << "x" << size
+              << ",generations_per_sample=" << generations
+              << ",warmup_generations=" << warmup_generations
+              << ",repeats=" << repeats << "\\n";
+    std::cout << "threads,median_Mcells_per_second,median_seconds,min_seconds,max_seconds,speedup,exact\\n";
+
+    double baseline_seconds = 0.0;
     for (const unsigned threads : {1U, 2U, 4U}) {
-        auto state = packed;
-        const auto start = Clock::now();
-        for (unsigned gen = 0; gen < generations; ++gen)
-            state = packed_step_parallel(state, threads);
-        const double seconds = std::chrono::duration<double>(Clock::now() - start).count();
-        if (threads == 1) reference = state.words;
-        const bool exact = state.words == reference;
+        PersistentRowPool pool(threads, size);
+        std::vector<double> samples;
+        samples.reserve(repeats);
+        bool exact_all = true;
+
+        for (unsigned sample = 0; sample < repeats; ++sample) {
+            // Untimed warm-up exercises the same code path and pool.
+            auto warm_state = packed;
+            PackedGrid warm_next(size, size);
+            for (unsigned gen = 0; gen < warmup_generations; ++gen) {
+                pool.step(warm_state, warm_next);
+                std::swap(warm_state, warm_next);
+            }
+
+            auto state = packed;
+            PackedGrid next(size, size);
+            const auto start = Clock::now();
+            for (unsigned gen = 0; gen < generations; ++gen) {
+                pool.step(state, next);
+                std::swap(state, next);
+            }
+            const double seconds = std::chrono::duration<double>(Clock::now() - start).count();
+            samples.push_back(seconds);
+            exact_all = exact_all && (state.words == reference.words);
+        }
+
+        std::sort(samples.begin(), samples.end());
+        const double median = samples[samples.size() / 2];
+        const double minimum = samples.front();
+        const double maximum = samples.back();
+        if (threads == 1) baseline_seconds = median;
         const double updates = static_cast<double>(size) * size * generations;
+        const double rate = updates / median / 1.0e6;
+        const double speedup = baseline_seconds / median;
+
         std::cout << threads << ',' << std::fixed << std::setprecision(3)
-                  << (updates / seconds / 1.0e6) << ',' << seconds << ','
-                  << (exact ? "true" : "false") << '\n';
-        require(exact, "thread benchmark exact result for " + std::to_string(threads) + " thread(s)");
+                  << rate << ',' << std::setprecision(6) << median << ','
+                  << minimum << ',' << maximum << ','
+                  << std::setprecision(3) << speedup << ','
+                  << (exact_all ? "true" : "false") << '\\n';
+        require(exact_all, "persistent pool benchmark exact result for " +
+                           std::to_string(threads) + " thread(s), all samples");
     }
 }
-} // namespace mf
+} // namespace mf} // namespace mf
 
 int main(int argc, char **argv) {
     try {
