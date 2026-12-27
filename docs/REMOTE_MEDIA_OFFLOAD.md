@@ -108,3 +108,16 @@ The next communication investigation should therefore compare, using the same de
 4. GitHub Actions artifact handoff as a control-plane/storage relay baseline, not as a live transport.
 
 For every path, report connection establishment, RTT p50/p95, payload throughput, CPU time, integrity, and whether every worker performed assigned computation. Keep transport success separate from useful distributed speedup: a working relay does not prove that splitting a model across workers improves tokens per second.
+
+
+## Existing four-peer relay validation
+
+The successful four-peer Petals run on 2026-12-27 (run 52086956293) is an important control result:
+
+- All four peer jobs completed successfully and reported relay circuits: peer-0=7, peer-1=5, peer-2=6, peer-3=7.
+- The client reported `REMOTE_BLOCK_COVERAGE=24/24`, `REMOTE_WORKER_COUNT=4`, and `DISTRIBUTED_PETALS_FORWARD=PASS`.
+- Eight decode RPC steps completed and `TOKEN_GENERATION=PASS new_tokens=8`.
+
+This proves that the existing relay-based four-peer inference path is functional. It does not by itself prove that it is faster than a single worker; the run should be paired with a same-model, same-token-count single-runner baseline and explicit per-peer compute/transfer timing.
+
+The `matrixflow-two-cpu-messaging-lab.yml` workflow should not be confused with a live inter-runner TCP test: its Runner A to Runner B and B to A tile exchange is performed through GitHub Actions artifacts. Its local coordinator/package probes are separate from that artifact handoff. The Pinggy-backed `plain-tcp-fp4-baseline.yml` is the existing experiment that actually gives the second runner an outbound connection to a live TCP coordinator through a reverse tunnel.
