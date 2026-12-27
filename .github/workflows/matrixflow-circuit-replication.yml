@@ -6,6 +6,7 @@ on:
     branches: [matrixflow-cache-hunter-v1]
     paths:
       - "experiments/circuit_replication/matrix_circuit_replication.cpp"
+      - "experiments/circuit_replication/matrix_pipeline_benchmark.cpp"
       - ".github/workflows/matrixflow-circuit-replication.yml"
   workflow_dispatch:
 
@@ -29,6 +30,12 @@ jobs:
           g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread \
             experiments/circuit_replication/matrix_circuit_replication.cpp \
             -o matrix_circuit_replication
+
+      - name: Compile stateful ALU-register-bank-ALU pipeline
+        run: g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread experiments/circuit_replication/matrix_pipeline_benchmark.cpp -o matrix_pipeline_benchmark
+
+      - name: Verify stateful circuit pipeline
+        run: ./matrix_pipeline_benchmark --self-test
 
       - name: Run exhaustive and randomized correctness tests
         run: ./matrix_circuit_replication --self-test
