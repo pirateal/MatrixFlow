@@ -13,6 +13,14 @@ results are accepted.
   buffers, then reuses each decoded A value across the output-column tile and
   each decoded B value across the output-row tile. Sweeps 2x2, 2x4, 2x8,
   4x2, 4x4, 4x8, 8x2, 8x4 and 8x8 output tiles with K tiles of 32.
+- **Staged AVX2 multi-output INT4 GEMM:** stages B tiles in reduction-major order
+  and maps eight AVX2 lanes to eight output columns. Each A value is broadcast
+  once per reduction coordinate and multiplied against eight B values while
+  eight independent int32 accumulators remain in registers. The benchmark
+  compares the complete staged scalar and AVX2 paths, plus the packed reference,
+  across M tiles of 2/4/8 and K tiles of 32/64. It runs only on AVX2 workflow
+  variants and checks exact output equality before timing.
+
 - **Nonlinear 4D FP4 lattice transform:** a triangular cross-axis mapping over
   Z16. Each coordinate is a nibble; later axes depend nonlinearly on earlier
   axes. The inverse is applied in reverse order and exhaustively checked over
