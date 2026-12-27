@@ -130,7 +130,7 @@ int main(void) {
         clock_gettime(CLOCK_MONOTONIC, &b);
         elapsed = (double)(b.tv_sec-a.tv_sec) + (double)(b.tv_nsec-a.tv_nsec)/1e9;
     } while (elapsed < 1.0);
-    printf("%.0f\\n", (double)n / elapsed);
+    printf("%.0f\n", (double)n / elapsed);
     return x == 0;
 }
 '''
@@ -170,7 +170,7 @@ def probe(a):
       "checks":checks,"qualified":all(checks.values()),"probe_utc":utc(),
       "interpretation":"Guest-visible VM inventory plus a one-second native integer benchmark; not proof of exclusive physical host or cache isolation."
     }
-    pathlib.Path(a.output).write_text(json.dumps(report,indent=2)+"\\n")
+    pathlib.Path(a.output).write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2)); print("BEST_AVAILABLE_CPU_QUALIFIED="+str(report["qualified"]).lower(),flush=True)
     output("qualified",str(report["qualified"]).lower())
     return 0
@@ -219,7 +219,7 @@ def select(a):
             "target_count":a.target,"acquired_count":len(selected),
             "acquisition_window_seconds":a.timeout,"candidate_reports":len(reports),
             "selected_workers":selected,"created_utc":utc()}
-    p=pathlib.Path(a.output); p.parent.mkdir(parents=True,exist_ok=True); p.write_text(json.dumps(result,indent=2)+"\\n")
+    p=pathlib.Path(a.output); p.parent.mkdir(parents=True,exist_ok=True); p.write_text(json.dumps(result,indent=2)+"\n")
     print(json.dumps(result,indent=2),flush=True)
     if len(selected)<a.target:
         raise TimeoutError(f"Only {len(selected)}/{a.target} usable distinct CPU workers acquired within {a.timeout}s")
