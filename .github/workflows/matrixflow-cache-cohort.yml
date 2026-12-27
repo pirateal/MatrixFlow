@@ -1,0 +1,90 @@
+name: MatrixFlow four-node high-cache cohort
+on:
+  push:
+    branches: [mf-avx2-communication-unit]
+    paths:
+      - 'experiments/cache_fabric/*.cpp'
+      - '.github/workflows/matrixflow-cache-cohort.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cache_node:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - id: 0
+            runner: ubuntu-24.04
+          - id: 1
+            runner: ubuntu-24.04
+          - id: 2
+            runner: ubuntu-24.04
+          - id: 3
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile persistent L3 worker
+        run: g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/cache_fabric/cache_fabric_bench.cpp -o cache_fabric_bench
+      - name: Identify this runner and cache topology
+        run: |
+          lscpu
+          lscpu -e=CPU,CORE,SOCKET,NODE,CACHE,ONLINE || true
+      - name: Identify runner and run initial cache probe
+        run: |
+          lscpu
+          lscpu -e=CPU,CORE,SOCKET,NODE,CACHE,ONLINE || true
+          mkdir -p out
+          ./cache_fabric_bench ${{ matrix.id }} out/node-${{ matrix.id }}.txt 3 | tee out/probe.txt
+      - name: Keep qualifying node computing in its L3-sized working set
+        run: |
+          l3=$(awk '$1=="l3_bytes"{print $2}' out/node-${{ matrix.id }}.txt)
+          if [ "$l3" -ge 268435456 ]; then
+            echo "HIGH_CACHE_NODE_ACTIVE=PASS l3_bytes=$l3"
+            ./cache_fabric_bench ${{ matrix.id }} out/node-${{ matrix.id }}.txt 240 | tee out/fabric-compute.txt
+          else
+            echo "HIGH_CACHE_NODE_ACTIVE=NO l3_bytes=$l3"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cache-cohort-node-${{ matrix.id }}
+          path: out/
+          if-no-files-found: error
+  verify_four_node_cohort:
+    needs: cache_node
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cache-cohort-node-*
+          path: inbox
+          merge-multiple: false
+      - name: Verify four-node cache capacity and workload outputs
+        run: |
+          set -euo pipefail
+          : > cohort.tsv
+          for id in 0 1 2 3; do
+            f="inbox/cache-cohort-node-${id}/node-${id}.txt"
+            test -s "$f"
+            l3=$(awk '$1=="l3_bytes"{print $2}' "$f")
+            rate=$(awk '$1=="effective_read_GBps"{print $2}' "$f")
+            printf '%s\t%s\t%s\n' "$l3" "$id" "$rate" >> cohort.tsv
+          done
+          sort -rn cohort.tsv -o cohort.tsv
+          echo "--- Concurrent cohort: L3 bytes, node, effective GB/s ---"
+          cat cohort.tsv
+          count=$(awk '$1 >= 268435456 {n++} END {print n+0}' cohort.tsv)
+          total=$(awk '$1 >= 268435456 {sum += $1} END {print sum+0}' cohort.tsv)
+          echo "nodes_ge_256MiB=$count aggregate_qualifying_L3_bytes=$total"
+          if [ "$count" -eq 4 ]; then
+            echo "FOUR_NODE_HIGH_CACHE_COHORT=PASS"
+          else
+            echo "FOUR_NODE_HIGH_CACHE_COHORT=NOT_YET"
+            echo "Repeat another four-runner cohort to seek higher-cache hosts."
+          fi
+
+# Retry cohort 2: request four fresh independent hosted allocations.
+
+# Cohort 3: test the alternate hosted image allocation pool.

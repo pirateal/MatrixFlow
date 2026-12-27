@@ -1,0 +1,157 @@
+name: MatrixFlow MHRF Phase 3 - HTTPS relay data plane
+
+on:
+  push:
+    branches: [mhrf/phase3-relay-fabric]
+    paths:
+      - 'experiments/mhrf/mhrf_relay*.py'
+      - 'experiments/mhrf/test_mhrf_relay.py'
+      - '.github/workflows/mhrf-phase3-relay.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mhrf-phase3-relay-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  relay-hub:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start authenticated relay and temporary HTTPS tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y python3 curl
+          curl -fsSL --retry 3 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          secret=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+          nonce=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+          echo "::add-mask::$secret"
+          python3 -u experiments/mhrf/mhrf_relay.py --secret "$secret" --port 8767 >/tmp/mhrf-relay.log 2>&1 &
+          echo $! >/tmp/mhrf-relay.pid
+          for attempt in $(seq 1 30); do
+            if curl -fsS -H "Authorization: Bearer $secret" http://127.0.0.1:8767/ >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          cloudflared tunnel --url http://127.0.0.1:8767 --no-autoupdate >/tmp/mhrf-tunnel.log 2>&1 &
+          echo $! >/tmp/mhrf-tunnel.pid
+          tunnel_url=""
+          for attempt in $(seq 1 120); do
+            tunnel_url=$(grep -Eo 'https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.trycloudflare\.com' /tmp/mhrf-tunnel.log | head -n 1 || true)
+            if [[ -n "$tunnel_url" ]]; then break; fi
+            sleep 2
+          done
+          [[ -n "$tunnel_url" ]] || { cat /tmp/mhrf-tunnel.log; exit 1; }
+          echo "Checking tunnel DNS and public health before publishing worker config"
+          healthy=false
+          for attempt in $(seq 1 60); do
+            host=${tunnel_url#https://}
+            if getent ahostsv4 "$host" >/dev/null 2>&1 && curl -fsS --connect-timeout 5 --max-time 8 "$tunnel_url/health" >/tmp/mhrf-health.json 2>/dev/null; then
+              cat /tmp/mhrf-health.json
+              healthy=true
+              break
+            fi
+            sleep 2
+          done
+          [[ "$healthy" == "true" ]] || { echo "Tunnel hostname did not resolve and pass HTTPS health check"; cat /tmp/mhrf-tunnel.log; exit 1; }
+          mkdir -p relay-config
+          python3 - "$tunnel_url" "$secret" "$nonce" <<'PY'
+          import json,sys
+          json.dump({"base":sys.argv[1],"secret":sys.argv[2],"nonce":sys.argv[3]},
+                    open("relay-config/config.json","w"))
+          PY
+          echo "MHRF_HTTPS_RELAY_READY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mhrf-phase3-relay-config
+          path: relay-config/config.json
+          retention-days: 1
+      - name: Keep relay available while independent workers run
+        run: sleep 360
+      - name: Stop relay
+        if: always()
+        run: |
+          [[ ! -f /tmp/mhrf-tunnel.pid ]] || kill "$(cat /tmp/mhrf-tunnel.pid)" || true
+          [[ ! -f /tmp/mhrf-relay.pid ]] || kill "$(cat /tmp/mhrf-relay.pid)" || true
+      - name: Relay diagnostics
+        if: always()
+        run: cat /tmp/mhrf-relay.log || true
+
+  relay-workers:
+    needs: [preflight]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, role: sender }
+          - { runner: ubuntu-24.04-arm, role: receiver }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for relay configuration artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 150); do
+            response=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100")
+            found=$(printf '%s' "$response" | python3 -c 'import json,sys; print(str(any(x["name"]=="mhrf-phase3-relay-config" for x in json.load(sys.stdin).get("artifacts",[]))).lower())')
+            [[ "$found" == "true" ]] && break
+            sleep 2
+          done
+          [[ "$found" == "true" ]] || { echo "Relay config artifact unavailable"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          name: mhrf-phase3-relay-config
+          path: relay-config
+          run-id: ${{ github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify relay DNS and HTTPS health from this worker
+        run: |
+          set -euo pipefail
+          base=$(python3 -c 'import json; print(json.load(open("relay-config/config.json"))["base"])')
+          host=${base#https://}
+          healthy=false
+          for attempt in $(seq 1 45); do
+            if getent ahostsv4 "$host" >/dev/null 2>&1 && curl -fsS --connect-timeout 5 --max-time 8 "$base/health"; then
+              healthy=true
+              break
+            fi
+            sleep 2
+          done
+          [[ "$healthy" == "true" ]] || { echo "Relay DNS/HTTPS health check failed from worker: $host"; exit 1; }
+      - name: Exchange and verify payloads through relay
+        env:
+          ROLE: ${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          base=$(python3 -c 'import json; print(json.load(open("relay-config/config.json"))["base"])')
+          secret=$(python3 -c 'import json; print(json.load(open("relay-config/config.json"))["secret"])')
+          nonce=$(python3 -c 'import json; print(json.load(open("relay-config/config.json"))["nonce"])')
+          echo "::add-mask::$secret"
+          python3 experiments/mhrf/mhrf_relay_worker.py --role "$ROLE" --base "$base" --secret "$secret" --nonce "$nonce" | tee "relay-$ROLE.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mhrf-phase3-${{ matrix.role }}-result
+          path: relay-${{ matrix.role }}.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests and Python compile check
+        run: |
+          python3 -m py_compile experiments/mhrf/mhrf_relay.py experiments/mhrf/mhrf_relay_worker.py experiments/mhrf/test_mhrf_relay.py
+          cd experiments/mhrf
+          python3 test_mhrf_relay.py

@@ -1,0 +1,112 @@
+name: MatrixFlow Tailscale Runner-to-Runner TCP Lab
+
+on:
+  push:
+    branches: [matrixflow-two-runner-fabric-v2]
+    paths:
+      - ".github/workflows/matrixflow-tailscale-peer-tcp.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  peer-server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+      PEER_NAME: mf-peer-b-${{ github.run_id }}
+    steps:
+      - name: Check whether Tailscale credentials are configured
+        if: env.TS_AUTHKEY == ''
+        run: |
+          echo "::notice::TAILSCALE_AUTHKEY is not configured; live peer test cannot start."
+          echo "Configure a Tailscale auth key as repository Actions secret TAILSCALE_AUTHKEY."
+      - name: Join the temporary runner to the tailnet
+        if: env.TS_AUTHKEY != ''
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          args: --hostname=${{ env.PEER_NAME }} --accept-routes=false
+      - name: Start TCP echo service and keep peer alive
+        if: env.TS_AUTHKEY != ''
+        run: |
+          python - <<'PY' &
+          import socket
+          s = socket.socket()
+          s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+          s.bind(("0.0.0.0", 4764))
+          s.listen(10)
+          print("TCP echo service listening on 4764", flush=True)
+          while True:
+              c, a = s.accept()
+              with c:
+                  data = c.recv(4096)
+                  c.sendall(b"MF_PEER_B_OK:" + data)
+          PY
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 300); do
+            kill -0 "$SERVER_PID" || { echo "TCP server exited"; exit 1; }
+            sleep 1
+          done
+
+  peer-client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    needs: []
+    env:
+      TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+      PEER_NAME: mf-peer-b-${{ github.run_id }}
+    steps:
+      - name: Check whether Tailscale credentials are configured
+        if: env.TS_AUTHKEY == ''
+        run: |
+          echo "::notice::TAILSCALE_AUTHKEY is not configured; live peer test skipped."
+          echo "No credentials or network access were changed."
+      - name: Join the temporary runner to the tailnet
+        if: env.TS_AUTHKEY != ''
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          args: --hostname=mf-peer-a-${{ github.run_id }} --accept-routes=false
+      - name: Connect to runner B over the tailnet and verify TCP payload
+        if: env.TS_AUTHKEY != ''
+        run: |
+          python - <<'PY'
+          import socket, subprocess, time
+          host = "mf-peer-b-" + __import__("os").environ["GITHUB_RUN_ID"]
+          deadline = time.time() + 180
+          last = None
+          while time.time() < deadline:
+              try:
+                  p = subprocess.run(["tailscale", "ping", "--timeout=5s", host],
+                                     text=True, capture_output=True, timeout=8)
+                  if p.returncode == 0:
+                      print("TAILSCALE_PEER_REACHABLE")
+                      print(p.stdout.strip())
+                      break
+                  last = p.stderr or p.stdout
+              except Exception as e:
+                  last = str(e)
+              time.sleep(3)
+          else:
+              raise SystemExit("Could not reach peer over Tailscale: " + str(last))
+          payload = b"MatrixFlow FP4 tile handshake v1"
+          deadline = time.time() + 60
+          while time.time() < deadline:
+              try:
+                  with socket.create_connection((host, 4764), timeout=5) as s:
+                      s.sendall(payload)
+                      reply = s.recv(4096)
+                  assert reply == b"MF_PEER_B_OK:" + payload, repr(reply)
+                  print("LIVE_RUNNER_TO_RUNNER_TCP_OK")
+                  print("bytes_sent:", len(payload), "bytes_received:", len(reply))
+                  break
+              except OSError as e:
+                  last = e
+                  time.sleep(2)
+          else:
+              raise SystemExit("Tailscale peer reachable but TCP echo failed: " + str(last))
+          PY

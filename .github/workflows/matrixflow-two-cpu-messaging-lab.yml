@@ -1,0 +1,178 @@
+name: MatrixFlow Two-CPU Messaging Lab
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "experiments/two-cpu-messaging-lab/**"
+      - ".github/workflows/matrixflow-two-cpu-messaging-lab.yml"
+  push:
+    paths:
+      - "experiments/two-cpu-messaging-lab/**"
+      - ".github/workflows/matrixflow-two-cpu-messaging-lab.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-two-cpu-messaging-lab
+  cancel-in-progress: false
+
+jobs:
+  runner-a:
+    name: CPU runner A - package probes and send
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test MatrixFlow TCP coordinator and FP4 tile exchange
+        run: python experiments/two-cpu-messaging-lab/coordinator.py --rounds 5
+      - name: Start local NATS JetStream broker
+        run: |
+          docker run -d --name matrixflow-nats -p 4222:4222 nats:2.10-alpine -js
+          for i in $(seq 1 30); do
+            if docker logs matrixflow-nats 2>&1 | grep -q 'Server is ready'; then exit 0; fi
+            sleep 1
+          done
+          docker logs matrixflow-nats
+          exit 1
+      - name: Install native communication libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential openmpi-bin libopenmpi-dev libucx-dev ucx-utils
+      - name: Install Python packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyzmq mpi4py "dask[distributed]" ray nats-py
+      - name: Run package probes
+        env:
+          RUNNER_NAME: cpu-runner-a
+          REPORT_PATH: runner-a-report.json
+        run: python experiments/two-cpu-messaging-lab/probe.py
+      - name: Create outbound MatrixFlow tile envelope
+        run: |
+          python - <<'PY'
+          import hashlib, json, platform, time
+          payload = {
+              "protocol": "MF-TILE-ROUNDTRIP-v1",
+              "source_runner": "cpu-runner-a",
+              "created_unix": time.time(),
+              "shape": [16, 16],
+              "fp4_nodes": [i % 16 for i in range(256)],
+              "platform": platform.platform(),
+          }
+          raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+          envelope = {"payload": payload, "sha256": hashlib.sha256(raw).hexdigest()}
+          with open("runner-a-envelope.json", "w") as f:
+              json.dump(envelope, f, indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-runner-a-handoff
+          path: |
+            runner-a-envelope.json
+            runner-a-report.json
+          retention-days: 2
+
+  runner-b:
+    name: CPU runner B - receive, verify and reply
+    needs: runner-a
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test MatrixFlow TCP coordinator and FP4 tile exchange
+        run: python experiments/two-cpu-messaging-lab/coordinator.py --rounds 5
+      - name: Start local NATS JetStream broker
+        run: |
+          docker run -d --name matrixflow-nats -p 4222:4222 nats:2.10-alpine -js
+          for i in $(seq 1 30); do
+            if docker logs matrixflow-nats 2>&1 | grep -q 'Server is ready'; then exit 0; fi
+            sleep 1
+          done
+          docker logs matrixflow-nats
+          exit 1
+      - name: Install native communication libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential openmpi-bin libopenmpi-dev libucx-dev ucx-utils
+      - name: Install Python packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyzmq mpi4py "dask[distributed]" ray nats-py
+      - name: Receive runner A artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-runner-a-handoff
+      - name: Verify A tile and create B response tile
+        run: |
+          python - <<'PY'
+          import hashlib, json, time
+          envelope = json.load(open("runner-a-envelope.json"))
+          payload = envelope["payload"]
+          raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+          assert hashlib.sha256(raw).hexdigest() == envelope["sha256"], "A checksum mismatch"
+          assert payload["source_runner"] == "cpu-runner-a"
+          assert payload["shape"] == [16, 16] and len(payload["fp4_nodes"]) == 256
+          assert all(0 <= n <= 15 for n in payload["fp4_nodes"])
+          response = {
+              "protocol": "MF-TILE-ROUNDTRIP-v1",
+              "source_runner": "cpu-runner-b",
+              "reply_to_sha256": envelope["sha256"],
+              "received_nodes": len(payload["fp4_nodes"]),
+              "created_unix": time.time(),
+              "shape": [16, 16],
+              "fp4_nodes": [n ^ 15 for n in reversed(payload["fp4_nodes"])],
+          }
+          response_raw = json.dumps(response, sort_keys=True, separators=(",", ":")).encode()
+          out = {"payload": response, "sha256": hashlib.sha256(response_raw).hexdigest()}
+          json.dump(out, open("runner-b-response.json", "w"), indent=2)
+          print("RUNNER_A_TILE_VERIFIED")
+          print("nodes:", len(payload["fp4_nodes"]))
+          print("reply_to_sha256:", envelope["sha256"])
+          PY
+      - name: Run package probes
+        env:
+          RUNNER_NAME: cpu-runner-b
+          REPORT_PATH: runner-b-report.json
+        run: python experiments/two-cpu-messaging-lab/probe.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-runner-b-response
+          path: |
+            runner-b-response.json
+            runner-b-report.json
+          retention-days: 2
+
+  runner-a-return:
+    name: CPU runner A2 - verify B response
+    needs: runner-b
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download runner B response
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-runner-b-response
+      - name: Verify bidirectional MatrixFlow tile round trip
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          envelope = json.load(open("runner-b-response.json"))
+          payload = envelope["payload"]
+          raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+          assert hashlib.sha256(raw).hexdigest() == envelope["sha256"], "B checksum mismatch"
+          assert payload["protocol"] == "MF-TILE-ROUNDTRIP-v1"
+          assert payload["source_runner"] == "cpu-runner-b"
+          assert payload["received_nodes"] == 256
+          assert payload["shape"] == [16, 16]
+          assert len(payload["fp4_nodes"]) == 256
+          assert all(0 <= n <= 15 for n in payload["fp4_nodes"])
+          expected = [n ^ 15 for n in reversed([i % 16 for i in range(256)])]
+          assert payload["fp4_nodes"] == expected, "B transform mismatch"
+          print("BIDIRECTIONAL_ROUNDTRIP_OK")
+          print("response_nodes:", len(payload["fp4_nodes"]))
+          print("response_sha256:", envelope["sha256"])
+          PY

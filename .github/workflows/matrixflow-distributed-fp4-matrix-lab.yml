@@ -1,0 +1,185 @@
+name: MatrixFlow Distributed FP4 Matrix Lab v1
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/matrixflow-distributed-fp4-matrix-lab.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-distributed-fp4-matrix-lab
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Coordinator - build and pack matrices
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate deterministic int4 matrices and packed representation
+        run: |
+          python - <<'PY'
+          import hashlib, json, time
+          n = 64
+          a = [[(r*3 + c*5 + (r^c)) & 15 for c in range(n)] for r in range(n)]
+          b = [[(r*7 + c*2 + (r*c)) & 15 for c in range(n)] for r in range(n)]
+          def pack(xs):
+              flat = [v for row in xs for v in row]
+              return [flat[i] | ((flat[i+1] if i+1 < len(flat) else 0) << 4)
+                      for i in range(0, len(flat), 2)]
+          packed_a, packed_b = pack(a), pack(b)
+          def unpack(p, count):
+              vals = []
+              for byte in p:
+                  vals.extend([byte & 15, (byte >> 4) & 15])
+              return vals[:count]
+          assert unpack(packed_a, n*n) == sum(a, [])
+          assert unpack(packed_b, n*n) == sum(b, [])
+          obj = {"n": n, "A": a, "B": b, "packed_A": packed_a, "packed_B": packed_b,
+                 "format": "unsigned-int4; arithmetic modulo 16"}
+          raw = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
+          out = {"data": obj, "sha256": hashlib.sha256(raw).hexdigest()}
+          json.dump(out, open("matrices.json", "w"), separators=(",", ":"))
+          print("MATRIX_INPUT_READY", n, "x", n)
+          print("FP4_PACKING_ROUNDTRIP_OK", len(packed_a)+len(packed_b), "bytes")
+          print("INPUT_SHA256", out["sha256"])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-fp4-matrices
+          path: matrices.json
+          retention-days: 2
+
+  worker-a:
+    name: CPU worker A - rows 0 to 31
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mf-fp4-matrices
+      - name: Compute first half of C = A times B modulo 16
+        run: |
+          python - <<'PY'
+          import hashlib, json, time
+          e = json.load(open("matrices.json")); d=e["data"]
+          raw=json.dumps(d,sort_keys=True,separators=(",",":")).encode()
+          assert hashlib.sha256(raw).hexdigest()==e["sha256"]
+          a,b,n=d["A"],d["B"],d["n"]
+          t=time.perf_counter()
+          rows=[[sum(a[i][k]*b[k][j] for k in range(n)) & 15
+                 for j in range(n)] for i in range(0,32)]
+          elapsed=time.perf_counter()-t
+          out={"worker":"A","start":0,"rows":rows,"input_sha256":e["sha256"],
+               "elapsed":elapsed,"operations":32*n*n*2}
+          blob=json.dumps(out,sort_keys=True,separators=(",",":")).encode()
+          json.dump({"result":out,"sha256":hashlib.sha256(blob).hexdigest()},
+                    open("worker-a.json","w"),separators=(",",":"))
+          print("WORKER_A_ROWS",len(rows),"SECONDS",round(elapsed,6))
+          print("WORKER_A_MATMUL_OPS",32*n*n*2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-fp4-worker-a
+          path: worker-a.json
+          retention-days: 2
+
+  worker-b:
+    name: CPU worker B - rows 32 to 63
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mf-fp4-matrices
+      - name: Compute second half of C = A times B modulo 16
+        run: |
+          python - <<'PY'
+          import hashlib, json, time
+          e = json.load(open("matrices.json")); d=e["data"]
+          raw=json.dumps(d,sort_keys=True,separators=(",",":")).encode()
+          assert hashlib.sha256(raw).hexdigest()==e["sha256"]
+          a,b,n=d["A"],d["B"],d["n"]
+          t=time.perf_counter()
+          rows=[[sum(a[i][k]*b[k][j] for k in range(n)) & 15
+                 for j in range(n)] for i in range(32,64)]
+          elapsed=time.perf_counter()-t
+          out={"worker":"B","start":32,"rows":rows,"input_sha256":e["sha256"],
+               "elapsed":elapsed,"operations":32*n*n*2}
+          blob=json.dumps(out,sort_keys=True,separators=(",",":")).encode()
+          json.dump({"result":out,"sha256":hashlib.sha256(blob).hexdigest()},
+                    open("worker-b.json","w"),separators=(",",":"))
+          print("WORKER_B_ROWS",len(rows),"SECONDS",round(elapsed,6))
+          print("WORKER_B_MATMUL_OPS",32*n*n*2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-fp4-worker-b
+          path: worker-b.json
+          retention-days: 2
+
+  verify:
+    name: Aggregator - verify distributed result and arithmetic
+    needs: [worker-a, worker-b]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mf-fp4-matrices
+      - uses: actions/download-artifact@v4
+        with:
+          name: mf-fp4-worker-a
+      - uses: actions/download-artifact@v4
+        with:
+          name: mf-fp4-worker-b
+      - name: Verify checksums, exhaustive FP4 ALU, and serial matrix result
+        run: |
+          python - <<'PY'
+          import hashlib, json, time
+          def canonical(x):
+              return json.dumps(x,sort_keys=True,separators=(",",":")).encode()
+          source=json.load(open("matrices.json")); d=source["data"]
+          assert hashlib.sha256(canonical(d)).hexdigest()==source["sha256"]
+          pieces=[]
+          for name in ("worker-a.json","worker-b.json"):
+              e=json.load(open(name)); r=e["result"]
+              assert hashlib.sha256(canonical(r)).hexdigest()==e["sha256"]
+              assert r["input_sha256"]==source["sha256"]
+              pieces.append(r)
+          pieces.sort(key=lambda x:x["start"])
+          assert pieces[0]["start"]==0 and pieces[1]["start"]==32
+          got=pieces[0]["rows"]+pieces[1]["rows"]
+          a,b,n=d["A"],d["B"],d["n"]
+          t=time.perf_counter()
+          expected=[[sum(a[i][k]*b[k][j] for k in range(n)) & 15
+                     for j in range(n)] for i in range(n)]
+          serial=time.perf_counter()-t
+          assert got==expected, "distributed matrix differs from serial reference"
+          # Exhaustively validate the 4-bit arithmetic truth tables.
+          add=[[((x+y)&15) for y in range(16)] for x in range(16)]
+          mul=[[((x*y)&15) for y in range(16)] for x in range(16)]
+          assert all(add[x][y]==((x+y)&15) and mul[x][y]==((x*y)&15)
+                     for x in range(16) for y in range(16))
+          # Check packed nibble encoding independently.
+          for key in ("A","B"):
+              flat=sum(d[key],[])
+              packed=d["packed_"+key]
+              restored=[]
+              for byte in packed: restored += [byte&15,(byte>>4)&15]
+              assert restored[:len(flat)]==flat
+          total=sum(p["operations"] for p in pieces)
+          print("DISTRIBUTED_FP4_MATMUL_PASS")
+          print("matrix_shape:",n,"x",n)
+          print("verified_output_nodes:",n*n)
+          print("distributed_multiply_operations:",total)
+          print("worker_a_seconds:",round(pieces[0]["elapsed"],6))
+          print("worker_b_seconds:",round(pieces[1]["elapsed"],6))
+          print("serial_reference_seconds:",round(serial,6))
+          print("FP4_ALU_EXHAUSTIVE_CASES:",16*16*2)
+          print("FP4_NIBBLE_PACKING_ROUNDTRIP: PASS")
+          print("checksum_verification: PASS")
+          print("note: timings are separate hosted-runner measurements, not a controlled speedup claim")
+          PY

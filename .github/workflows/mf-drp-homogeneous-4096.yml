@@ -1,0 +1,296 @@
+name: MatrixFlow homogeneous Xeon 6975P-C 4096 INT4 scaling
+
+on:
+  push:
+    branches: [mf-avx2-communication-unit]
+    paths:
+      - 'experiments/mf_drp_scaling/distributed_int4_gemm_v2.cpp'
+      - 'experiments/mf_drp_scaling/cohort_v2.py'
+      - 'experiments/mf_drp_scaling/targets/xeon_6975p_c_480mib.json'
+      - '.github/workflows/mf-drp-homogeneous-4096.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Compile and validate binary shard protocol
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile v2 worker and coordinator
+        run: |
+          set -euo pipefail
+          g++ -O3 -march=native -DNDEBUG -std=c++17 -Wall -Wextra -Wpedantic \
+            experiments/mf_drp_scaling/distributed_int4_gemm_v2.cpp -o distributed_int4_gemm_v2
+      - name: Execute four small shards and verify binary reconstruction
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p smoke
+          for shard in 0 1 2 3; do
+            ./distributed_int4_gemm_v2 worker 128 "$shard" 4 500 "smoke/worker-$shard.bin"
+          done
+          ./distributed_int4_gemm_v2 verify smoke 4 128 | tee smoke/verification.txt
+          grep -q '^MF_DRP_INT4_V2_REFERENCE=EXACT' smoke/verification.txt
+          grep -q '^MF_DRP_INT4_V2=PASS' smoke/verification.txt
+          grep -q '^MF_DRP_INT4_V2_COMMON_OVERLAP=NOT_MET' smoke/verification.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-drp-v2-binary-protocol-smoke
+          path: smoke/
+          if-no-files-found: error
+
+  acquire:
+    name: Reacquire candidate ${{ matrix.candidate }} (Ubuntu 24.04)
+    needs: smoke
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include:
+          - { candidate: 0 }
+          - { candidate: 1 }
+          - { candidate: 2 }
+          - { candidate: 3 }
+          - { candidate: 4 }
+          - { candidate: 5 }
+          - { candidate: 6 }
+          - { candidate: 7 }
+          - { candidate: 8 }
+          - { candidate: 9 }
+          - { candidate: 10 }
+          - { candidate: 11 }
+          - { candidate: 12 }
+          - { candidate: 13 }
+          - { candidate: 14 }
+          - { candidate: 15 }
+          - { candidate: 16 }
+          - { candidate: 17 }
+          - { candidate: 18 }
+          - { candidate: 19 }
+          - { candidate: 20 }
+          - { candidate: 21 }
+          - { candidate: 22 }
+          - { candidate: 23 }
+          - { candidate: 24 }
+          - { candidate: 25 }
+          - { candidate: 26 }
+          - { candidate: 27 }
+          - { candidate: 28 }
+          - { candidate: 29 }
+          - { candidate: 30 }
+          - { candidate: 31 }
+          - { candidate: 32 }
+          - { candidate: 33 }
+          - { candidate: 34 }
+          - { candidate: 35 }
+          - { candidate: 36 }
+          - { candidate: 37 }
+          - { candidate: 38 }
+          - { candidate: 39 }
+          - { candidate: 40 }
+          - { candidate: 41 }
+          - { candidate: 42 }
+          - { candidate: 43 }
+          - { candidate: 44 }
+          - { candidate: 45 }
+          - { candidate: 46 }
+          - { candidate: 47 }
+          - { candidate: 48 }
+          - { candidate: 49 }
+          - { candidate: 50 }
+          - { candidate: 51 }
+          - { candidate: 52 }
+          - { candidate: 53 }
+          - { candidate: 54 }
+          - { candidate: 55 }
+          - { candidate: 56 }
+          - { candidate: 57 }
+          - { candidate: 58 }
+          - { candidate: 59 }
+          - { candidate: 60 }
+          - { candidate: 61 }
+          - { candidate: 62 }
+          - { candidate: 63 }
+          - { candidate: 64 }
+          - { candidate: 65 }
+          - { candidate: 66 }
+          - { candidate: 67 }
+          - { candidate: 68 }
+          - { candidate: 69 }
+          - { candidate: 70 }
+          - { candidate: 71 }
+          - { candidate: 72 }
+          - { candidate: 73 }
+          - { candidate: 74 }
+          - { candidate: 75 }
+          - { candidate: 76 }
+          - { candidate: 77 }
+          - { candidate: 78 }
+          - { candidate: 79 }
+          - { candidate: 80 }
+          - { candidate: 81 }
+          - { candidate: 82 }
+          - { candidate: 83 }
+          - { candidate: 84 }
+          - { candidate: 85 }
+          - { candidate: 86 }
+          - { candidate: 87 }
+          - { candidate: 88 }
+          - { candidate: 89 }
+          - { candidate: 90 }
+          - { candidate: 91 }
+          - { candidate: 92 }
+          - { candidate: 93 }
+          - { candidate: 94 }
+          - { candidate: 95 }
+          - { candidate: 96 }
+          - { candidate: 97 }
+          - { candidate: 98 }
+          - { candidate: 99 }
+          - { candidate: 100 }
+          - { candidate: 101 }
+          - { candidate: 102 }
+          - { candidate: 103 }
+          - { candidate: 104 }
+          - { candidate: 105 }
+          - { candidate: 106 }
+          - { candidate: 107 }
+          - { candidate: 108 }
+          - { candidate: 109 }
+          - { candidate: 110 }
+          - { candidate: 111 }
+          - { candidate: 112 }
+          - { candidate: 113 }
+          - { candidate: 114 }
+          - { candidate: 115 }
+          - { candidate: 116 }
+          - { candidate: 117 }
+          - { candidate: 118 }
+          - { candidate: 119 }
+          - { candidate: 120 }
+          - { candidate: 121 }
+          - { candidate: 122 }
+          - { candidate: 123 }
+          - { candidate: 124 }
+          - { candidate: 125 }
+          - { candidate: 126 }
+          - { candidate: 127 }
+          - { candidate: 128 }
+          - { candidate: 129 }
+          - { candidate: 130 }
+          - { candidate: 131 }
+          - { candidate: 132 }
+          - { candidate: 133 }
+          - { candidate: 134 }
+          - { candidate: 135 }
+          - { candidate: 136 }
+          - { candidate: 137 }
+          - { candidate: 138 }
+          - { candidate: 139 }
+          - { candidate: 140 }
+          - { candidate: 141 }
+          - { candidate: 142 }
+          - { candidate: 143 }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CANDIDATE_ID: ${{ matrix.candidate }}
+      RUNNER_LABEL: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe exact target fingerprint
+        id: probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          { date -u +%FT%TZ; hostname; uname -a; lscpu; g++ --version; } > out/host.txt
+          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic \
+            experiments/cpu_lattice_lab/int4_gemm_bench.cpp -o int4_gemm_bench
+          ./int4_gemm_bench 3 | tee out/baseline.csv
+          export TARGET_PROFILE_JSON="$(python3 -c 'import json; print(json.dumps(json.load(open("experiments/mf_drp_scaling/targets/xeon_6975p_c_480mib.json")), separators=(",", ":")))' )"
+          python3 experiments/mf_drp_scaling/runner_cohort.py profile \
+            --phase acquire --candidate "$CANDIDATE_ID" --runner "$RUNNER_LABEL" \
+            --benchmark out/baseline.csv --out out/profile.json
+          accepted=$(python3 -c 'import json; print(str(json.load(open("out/profile.json"))["accepted"]).lower())')
+          echo "accepted=$accepted" >> "$GITHUB_OUTPUT"
+          echo "MF_DRP_4096_CANDIDATE candidate=$CANDIDATE_ID accepted=$accepted"
+      - name: Reject different hardware
+        if: steps.probe.outputs.accepted != 'true'
+        shell: bash
+        run: |
+          echo "MF_DRP_4096_REJECTED candidate=$CANDIDATE_ID"
+      - name: Compile dimension-generic worker
+        if: steps.probe.outputs.accepted == 'true'
+        run: |
+          g++ -O3 -march=native -DNDEBUG -std=c++17 -Wall -Wextra -Wpedantic \
+            experiments/mf_drp_scaling/distributed_int4_gemm_v2.cpp -o distributed_int4_gemm_v2
+      - name: Compute one 4096 dimension output-row shard
+        if: steps.probe.outputs.accepted == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard=$((CANDIDATE_ID % 4))
+          ./distributed_int4_gemm_v2 worker 4096 "$shard" 4 30000 "out/worker-$shard.bin" \
+            | tee out/worker.log
+          grep -q 'correctness=PASS' out/worker.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mf-drp-4096-acquire-${{ matrix.candidate }}
+          path: out/
+          if-no-files-found: warn
+
+  aggregate:
+    name: Select homogeneous workers and verify 4096 GEMM
+    needs: [smoke, acquire]
+    if: always() && needs.smoke.result == 'success' && needs.acquire.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mf-drp-4096-acquire-*
+          path: inbox
+          merge-multiple: false
+      - name: Select four matching overlapping shard packets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p combined report
+          python3 experiments/mf_drp_scaling/cohort_v2.py select \
+            --inbox inbox \
+            --target experiments/mf_drp_scaling/targets/xeon_6975p_c_480mib.json \
+            --out-dir combined --report report/cohort-selection.md --dim 4096 --shards 4
+      - name: Reassemble and verify INT64 scalar reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -O3 -march=native -DNDEBUG -std=c++17 -Wall -Wextra -Wpedantic \
+            experiments/mf_drp_scaling/distributed_int4_gemm_v2.cpp -o distributed_int4_gemm_v2
+          ./distributed_int4_gemm_v2 verify combined 4 4096 | tee report/distributed-result.txt
+          grep -q '^MF_DRP_INT4_V2_REFERENCE=EXACT' report/distributed-result.txt
+          grep -q '^MF_DRP_INT4_V2_COMMON_OVERLAP=PASS' report/distributed-result.txt
+          grep -q '^MF_DRP_INT4_V2=PASS' report/distributed-result.txt
+          {
+            cat report/cohort-selection.md
+            echo
+            echo '## Numerical verification'
+            echo
+            cat report/distributed-result.txt
+            echo
+            echo 'This run reacquired fresh VMs against the previously validated CPU/cache target profile.'
+            echo 'The cohort used four separate GitHub-hosted VMs; cache topology is guest-visible, not reserved physical capacity.'
+            echo 'The compute-only comparison excludes discovery/probing, compilation, startup, artifact transport and reconstruction.'
+          } > report/MF_DRP_HOMOGENEOUS_4096.md
+          cat report/MF_DRP_HOMOGENEOUS_4096.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-drp-homogeneous-4096-results
+          path: report/
+          if-no-files-found: error

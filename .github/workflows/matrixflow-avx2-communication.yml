@@ -1,0 +1,55 @@
+name: MatrixFlow AVX2 Communication Unit
+on:
+  push:
+    branches: [mf-avx2-communication-unit]
+    paths:
+      - 'experiments/avx2_communication_engine/**'
+      - '.github/workflows/matrixflow-avx2-communication.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'experiments/avx2_communication_engine/**'
+      - '.github/workflows/matrixflow-avx2-communication.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build portable reference
+        run: g++ -O3 -std=c++17 -Wall -Wextra -pedantic experiments/avx2_communication_engine/mfcu_comm.cpp -o mfcu_portable
+      - name: Run correctness and bounded benchmark
+        run: ./mfcu_portable | tee mfcu-portable.txt
+      - name: Build loopback message transport
+        run: g++ -O3 -std=c++17 -pthread -Wall -Wextra -pedantic experiments/avx2_communication_engine/loopback_message_bench.cpp -o mfcu_loopback
+      - name: Run framed TCP loopback validation
+        run: ./mfcu_loopback | tee mfcu-loopback.txt
+      - name: Build independent-process transport benchmark
+        run: g++ -O3 -std=c++17 -Wall -Wextra -pedantic experiments/avx2_communication_engine/two_process_transport_bench.cpp -o mfcu_two_process
+      - name: Run independent-process transport benchmark
+        run: ./mfcu_two_process | tee mfcu-two-process.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfcu-portable-results
+          path: |
+            mfcu-portable.txt
+            mfcu-loopback.txt
+            mfcu-two-process.txt
+  avx2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check AVX2 support
+        run: grep -qw avx2 /proc/cpuinfo
+      - name: Build AVX2 backend
+        run: g++ -O3 -std=c++17 -mavx2 -Wall -Wextra -pedantic experiments/avx2_communication_engine/mfcu_comm.cpp -o mfcu_avx2
+      - name: Run exactness and bounded benchmark
+        run: ./mfcu_avx2 | tee mfcu-avx2.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfcu-avx2-results
+          path: mfcu-avx2.txt

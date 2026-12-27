@@ -1,0 +1,114 @@
+name: MatrixFlow CPU lattice lab
+on:
+  push:
+    branches: [mf-cpu-lattice-lab, mf-int4-tiled-gemm, mf-avx2-communication-unit]
+    paths:
+      - 'experiments/cpu_lattice_lab/*.cpp'
+      - '.github/workflows/matrixflow-cpu-lattice-lab.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - "experiments/cpu_lattice_lab/**"
+      - ".github/workflows/matrixflow-cpu-lattice-lab.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cpu-benchmark:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - label: Ubuntu 24.04 portable CPU
+            runner: ubuntu-24.04
+            flags: ''
+            suffix: ubuntu2404-portable
+          - label: Ubuntu 24.04 AVX2 CPU
+            runner: ubuntu-24.04
+            flags: '-mavx2 -DMF_AVX2'
+            suffix: ubuntu2404-avx2
+          - label: Ubuntu 22.04 portable CPU
+            runner: ubuntu-22.04
+            flags: ''
+            suffix: ubuntu2204-portable
+          - label: Ubuntu 22.04 AVX2 CPU
+            runner: ubuntu-22.04
+            flags: '-mavx2 -DMF_AVX2'
+            suffix: ubuntu2204-avx2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner hardware
+        run: |
+          uname -a
+          lscpu
+          g++ --version
+      - name: Compile packed INT4 baseline
+        run: |
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/packed_int4_dot.cpp -o packed_int4_dot
+      - name: Run packed INT4 correctness and cache-size sweep
+        run: |
+          for n in 65536 1048576 16777216; do
+            ./packed_int4_dot "$n" 5
+          done | tee cpu-lattice-${{ matrix.suffix }}.txt
+      - name: Compile existing tiled and decode-once baselines
+        run: |
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/tiled_int4_gemm.cpp -o tiled_int4_gemm
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/decoded_reuse_int4_gemm.cpp -o decoded_reuse_int4_gemm
+      - name: Run existing GEMM baselines
+        run: |
+          for n in 64 128 256; do
+            ./tiled_int4_gemm "$n" 3
+            ./decoded_reuse_int4_gemm "$n" 3
+          done | tee baseline-gemm-${{ matrix.suffix }}.txt
+      - name: Compile staged tile-reuse GEMM
+        run: |
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/cpu_lattice_lab/staged_reuse_int4_gemm.cpp -o staged_reuse_int4_gemm
+      - name: Run staged decode/reuse tile sweep
+        run: |
+          for n in 64 128 256; do
+            ./staged_reuse_int4_gemm "$n" 3
+          done | tee staged-reuse-${{ matrix.suffix }}.txt
+      - name: Compile and run staged AVX2 multi-output INT4 GEMM
+        if: matrix.flags != ''
+        run: |
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/staged_avx2_multioutput_int4_gemm.cpp -o staged_avx2_multioutput_int4_gemm
+          for n in 64 128 256; do
+            ./staged_avx2_multioutput_int4_gemm "$n" 3
+          done | tee staged-avx2-multioutput-${{ matrix.suffix }}.txt
+      - name: Compile packed INT4 AVX2 dot-product experiment
+        run: |
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/packed_int4_avx2_maddubs.cpp -o packed_int4_avx2_maddubs
+      - name: Run packed INT4 dot-product size sweep
+        run: |
+          for n in 65536 1048576 16777216; do
+            ./packed_int4_avx2_maddubs "$n" 5
+          done | tee packed-int4-avx2-${{ matrix.suffix }}.txt
+      - name: Compile fused AVX2 nibble-unpack dot kernel
+        run: |
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/fused_avx2_int4_dot.cpp -o fused_avx2_int4_dot
+      - name: Run fused AVX2 nibble-unpack dot size sweep
+        run: |
+          for n in 65536 1048576 16777216; do
+            ./fused_avx2_int4_dot "$n" 5
+          done | tee fused-avx2-dot-${{ matrix.suffix }}.txt
+      - name: Compile and exhaustively validate nonlinear 4D FP4 lattice
+        run: |
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/cpu_lattice_lab/cross_lattice_fp4.cpp -o cross_lattice_fp4
+          ./cross_lattice_fp4 | tee cross-lattice-${{ matrix.suffix }}.txt
+      - name: Upload short benchmark results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-short-lab-${{ matrix.suffix }}
+          path: |
+            cpu-lattice-${{ matrix.suffix }}.txt
+            baseline-gemm-${{ matrix.suffix }}.txt
+            staged-reuse-${{ matrix.suffix }}.txt
+            staged-avx2-multioutput-${{ matrix.suffix }}.txt
+            packed-int4-avx2-${{ matrix.suffix }}.txt
+            fused-avx2-dot-${{ matrix.suffix }}.txt
+            cross-lattice-${{ matrix.suffix }}.txt
+          if-no-files-found: error

@@ -1,0 +1,172 @@
+name: MatrixFlow direct worker tunnel smoke test
+
+on:
+  push:
+    branches: [mf-avx2-communication-unit]
+    paths:
+      - 'experiments/mf_drp_scaling/direct_tunnel_smoke_server.py'
+      - '.github/workflows/mf-drp-direct-tunnel-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  hub:
+    name: Start authenticated direct HTTP hub
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cloudflared and expose authenticated hub
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          secret=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+          echo "DIRECT_HUB_SECRET=$secret" >> "$GITHUB_ENV"
+          python3 experiments/mf_drp_scaling/direct_tunnel_smoke_server.py \
+            --secret "$secret" --port 8765 > /tmp/mf-hub.log 2>&1 &
+          echo $! > /tmp/mf-hub.pid
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 2 \
+              -H "Authorization: Bearer $secret" http://127.0.0.1:8765/health \
+              > /tmp/local-health.json; then
+              break
+            fi
+            sleep 1
+          done
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate \
+            > /tmp/cloudflared.log 2>&1 &
+          echo $! > /tmp/cloudflared.pid
+          tunnel_url=""
+          for attempt in $(seq 1 90); do
+            tunnel_url=$(grep -Eo 'https://[A-Za-z0-9-]+\.trycloudflare\.com' \
+              /tmp/cloudflared.log | head -n 1 || true)
+            if [[ -n "$tunnel_url" ]] && \
+              curl -fsS --max-time 8 -H "Authorization: Bearer $secret" \
+              "$tunnel_url/health" > /tmp/public-health.json; then
+              break
+            fi
+            tunnel_url=""
+            sleep 2
+          done
+          if [[ -z "$tunnel_url" ]]; then
+            cat /tmp/cloudflared.log || true
+            cat /tmp/mf-hub.log || true
+            echo "Cloudflare Quick Tunnel did not become reachable."
+            exit 1
+          fi
+          export DIRECT_HUB_URL="$tunnel_url"
+          export DIRECT_HUB_SECRET="$secret"
+          python3 - <<'PY'
+          import json, os
+          with open("hub-config.json", "w") as f:
+              json.dump({
+                  "url": os.environ["DIRECT_HUB_URL"],
+                  "secret": os.environ["DIRECT_HUB_SECRET"]
+              }, f)
+          PY
+          echo "MF_DRP_DIRECT_HUB_READY=$tunnel_url"
+          cat /tmp/public-health.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-drp-direct-hub-config
+          path: hub-config.json
+          if-no-files-found: error
+      - name: Keep the hub alive for the client job
+        shell: bash
+        run: |
+          set -euo pipefail
+          sleep 240
+      - name: Show hub request log
+        if: always()
+        run: cat /tmp/mf-hub.log || true
+
+  client:
+    name: Connect and transfer a binary payload
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait until hub configuration artifact is published
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          found=false
+          for attempt in $(seq 1 90); do
+            response=$(curl -fsS \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100")
+            found=$(printf '%s' "$response" | python3 -c \
+              'import json,sys; d=json.load(sys.stdin); print(str(any(x["name"]=="mf-drp-direct-hub-config" for x in d.get("artifacts",[]))).lower())')
+            if [[ "$found" == "true" ]]; then
+              break
+            fi
+            sleep 2
+          done
+          [[ "$found" == "true" ]] || { echo "Hub config artifact did not appear"; exit 1; }
+      - name: Download hub configuration from this live workflow run
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-drp-direct-hub-config
+          path: hub-config
+          run-id: ${{ github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify tunnel and send binary payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          hub_url=$(python3 -c 'import json; print(json.load(open("hub-config/hub-config.json"))["url"])')
+          hub_secret=$(python3 -c 'import json; print(json.load(open("hub-config/hub-config.json"))["secret"])')
+          curl -fsS --max-time 30 -H "Authorization: Bearer $hub_secret" \
+            "$hub_url/health" > health.json
+          grep -q '"status":"ready"' health.json
+          dd if=/dev/urandom of=payload.bin bs=1048576 count=1 status=none
+          local_sha=$(sha256sum payload.bin | awk '{print $1}')
+          echo "$local_sha" > local-sha.txt
+          curl -fsS --show-error --max-time 120 \
+            -H "Authorization: Bearer $hub_secret" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary @payload.bin \
+            -o response.json -w '%{time_total}\n' \
+            "$hub_url/echo" > transfer_seconds.txt
+          python3 - <<'PY'
+          import json
+          response=json.load(open("response.json"))
+          transfer=float(open("transfer_seconds.txt").read().strip())
+          size=response["bytes"]
+          if response.get("status") != "received" or size != 1048576:
+              raise SystemExit(f"bad direct response: {response}")
+          if response.get("sha256") != open("local-sha.txt").read().strip():
+              raise SystemExit("SHA-256 mismatch across direct tunnel")
+          rate=(size/1048576)/transfer if transfer else 0
+          with open("direct-transfer-report.md","w") as f:
+              f.write("# MatrixFlow direct tunnel smoke test\\n\\n")
+              f.write(f"- Tunnel health: PASS\\n- Payload size: {size} bytes\\n")
+              f.write(f"- SHA-256: {response['sha256']}\\n")
+              f.write(f"- HTTP transfer time: {transfer:.6f} seconds\\n")
+              f.write(f"- Payload throughput: {rate:.3f} MiB/s\\n")
+          print(f"MF_DRP_DIRECT_TRANSFER=PASS bytes={size} seconds={transfer:.6f} MiB_s={rate:.3f} sha256={response['sha256']}")
+          PY
+        # Keep the local hash in a file so the Python block can verify it.
+      - name: Prepare SHA check input
+        shell: bash
+        run: sha256sum payload.bin | awk '{print $1}' > local-sha.txt
+      - name: Confirm transfer report
+        run: cat direct-transfer-report.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-drp-direct-tunnel-smoke-results
+          path: |
+            health.json
+            direct-transfer-report.md
+            transfer_seconds.txt
+          if-no-files-found: error

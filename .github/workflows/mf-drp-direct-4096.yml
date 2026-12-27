@@ -1,0 +1,557 @@
+name: MatrixFlow direct homogeneous Xeon 4096 INT4 cohort
+
+on:
+  push:
+    branches: [mf-avx2-communication-unit]
+    paths:
+      - 'experiments/mf_drp_scaling/direct_worker_hub.py'
+      - 'experiments/mf_drp_scaling/distributed_int4_gemm_v2.cpp'
+      - 'experiments/mf_drp_scaling/cohort_v2.py'
+      - 'experiments/mf_drp_scaling/runner_cohort.py'
+      - 'experiments/mf_drp_scaling/targets/xeon_6975p_c_480mib.json'
+      - '.github/workflows/mf-drp-direct-4096.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  smoke:
+    name: Local direct hub and binary packet integration test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile MatrixFlow v2 worker
+        run: |
+          set -euo pipefail
+          g++ -O3 -march=native -DNDEBUG -std=c++17 -Wall -Wextra -Wpedantic \
+            experiments/mf_drp_scaling/distributed_int4_gemm_v2.cpp -o distributed_int4_gemm_v2
+      - name: Start local authenticated hub
+        shell: bash
+        run: |
+          set -euo pipefail
+          secret="mf-direct-local-smoke-secret"
+          target_fp=$(python3 -c 'import json; print(json.load(open("experiments/mf_drp_scaling/targets/xeon_6975p_c_480mib.json"))["fingerprint"])')
+          mkdir -p local-inbox local-verify
+          python3 -u experiments/mf_drp_scaling/direct_worker_hub.py \
+            --secret "$secret" --target-fingerprint "$target_fp" \
+            --directory local-inbox --port 8765 --max-matches-per-shard 4 \
+            --dimension 128 > local-hub.log 2>&1 &
+          hub_pid=$!
+          echo "$hub_pid" > hub.pid
+          ready=false
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 2 -H "Authorization: Bearer $secret" \
+              http://127.0.0.1:8765/health > local-health.json; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          [[ "$ready" == "true" ]] || { cat local-hub.log; exit 1; }
+      - name: Register four matching workers and deliver binary packets
+        shell: bash
+        run: |
+          set -euo pipefail
+          secret="mf-direct-local-smoke-secret"
+          for shard in 0 1 2 3; do
+            candidate=$shard
+            python3 - "$candidate" "$shard" <<'PY'
+          import json,sys
+          target=json.load(open("experiments/mf_drp_scaling/targets/xeon_6975p_c_480mib.json"))
+          candidate,shard=map(int,sys.argv[1:])
+          profile={
+              "candidate_id":candidate,"shard":shard,"phase":"acquire","accepted":True,
+              "fingerprint":target["fingerprint"],"signature":target["signature"],
+              "metrics":{
+                  "cpu_model":target["target_name"],
+                  "l3_bytes_total_vm_visible":target["l3_bytes_total_vm_visible"],
+                  "l2_bytes_total_vm_visible":target["l2_bytes_total_vm_visible"]
+              },
+              "int4_fused_avx2_gops":38.0,"runner_label":"local-smoke"
+          }
+          with open(f"profile-{candidate}.json","w") as f: json.dump(profile,f)
+          PY
+            curl -fsS --max-time 10 \
+              -H "Authorization: Bearer $secret" \
+              -H "Content-Type: application/json" \
+              --data-binary "@profile-$candidate.json" \
+              http://127.0.0.1:8765/register > "registration-$candidate.json"
+            grep -q '"accepted":true' "registration-$candidate.json"
+            ./distributed_int4_gemm_v2 worker 128 "$shard" 4 500 \
+              "worker-$shard.bin" | tee "worker-$shard.log"
+            gzip -1 -c "worker-$shard.bin" > "worker-$shard.bin.gz"
+            compressed_sha=$(sha256sum "worker-$shard.bin.gz" | awk '{print $1}')
+            curl -fsS --max-time 30 \
+              -H "Authorization: Bearer $secret" \
+              -H "Content-Encoding: gzip" \
+              -H "X-Payload-SHA256: $compressed_sha" \
+              --data-binary @"worker-$shard.bin.gz" \
+              "http://127.0.0.1:8765/submit/$candidate" \
+              > "receipt-$candidate.json"
+            grep -q '"status":"stored"' "receipt-$candidate.json"
+            cp "local-inbox/mf-drp-4096-acquire-$candidate/worker-$shard.bin" \
+              "local-verify/worker-$shard.bin"
+          done
+          ./distributed_int4_gemm_v2 verify local-verify 4 128 | tee local-verification.txt
+          grep -q '^MF_DRP_INT4_V2_REFERENCE=EXACT' local-verification.txt
+          grep -q '^MF_DRP_INT4_V2=PASS' local-verification.txt
+      - name: Stop local hub
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f hub.pid ]]; then kill "$(cat hub.pid)" 2>/dev/null || true; fi
+          cat local-hub.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mf-drp-direct-worker-protocol-smoke
+          path: |
+            local-health.json
+            local-hub.log
+            local-verification.txt
+            receipt-*.json
+          if-no-files-found: warn
+
+  hub:
+    name: Host direct worker ingress and verify 4096 GEMM
+    needs: smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start authenticated receiver and Cloudflare tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          secret=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+          echo "::add-mask::$secret"
+          echo "DIRECT_HUB_SECRET=$secret" >> "$GITHUB_ENV"
+          target_fp=$(python3 -c 'import json; print(json.load(open("experiments/mf_drp_scaling/targets/xeon_6975p_c_480mib.json"))["fingerprint"])')
+          mkdir -p live-inbox combined report
+          python3 -u experiments/mf_drp_scaling/direct_worker_hub.py \
+            --secret "$secret" --target-fingerprint "$target_fp" \
+            --directory live-inbox --port 8765 --max-matches-per-shard 5 \
+            --dimension 4096 > /tmp/mf-direct-hub.log 2>&1 &
+          echo $! > /tmp/mf-direct-hub.pid
+          local_ready=false
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 2 -H "Authorization: Bearer $secret" \
+              http://127.0.0.1:8765/health > /tmp/mf-local-health.json; then
+              local_ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$local_ready" != "true" ]]; then
+            cat /tmp/mf-direct-hub.log || true
+            echo "Local receiver did not become ready."
+            exit 1
+          fi
+          curl -fsSL --retry 3 \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate \
+            > /tmp/cloudflared-direct.log 2>&1 &
+          echo $! > /tmp/mf-cloudflared.pid
+          tunnel_url=""
+          for attempt in $(seq 1 120); do
+            tunnel_url=$(grep -Eo 'https://[A-Za-z0-9-]+\.trycloudflare\.com' \
+              /tmp/cloudflared-direct.log | head -n 1 || true)
+            if [[ -n "$tunnel_url" ]] && \
+              curl -fsS --max-time 8 -H "Authorization: Bearer $secret" \
+              "$tunnel_url/health" > /tmp/mf-public-health.json; then
+              break
+            fi
+            tunnel_url=""
+            sleep 2
+          done
+          if [[ -z "$tunnel_url" ]]; then
+            cat /tmp/cloudflared-direct.log || true
+            cat /tmp/mf-direct-hub.log || true
+            echo "Live tunnel did not resolve and pass receiver health."
+            exit 1
+          fi
+          export DIRECT_HUB_URL="$tunnel_url"
+          export DIRECT_HUB_SECRET="$secret"
+          python3 - <<'PY'
+          import json,os
+          with open("hub-config.json","w") as f:
+              json.dump({"url":os.environ["DIRECT_HUB_URL"],
+                         "secret":os.environ["DIRECT_HUB_SECRET"]},f)
+          PY
+          echo "MF_DRP_LIVE_HUB_READY=$tunnel_url"
+          cat /tmp/mf-public-health.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-drp-live-hub-config
+          path: hub-config.json
+          if-no-files-found: error
+      - name: Wait for all acquisition candidates to finish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          complete=false
+          for attempt in $(seq 1 90); do
+            for page in 1 2; do
+              curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100&page=$page" \
+                -o "/tmp/jobs-page$page.json"
+            done
+            complete=$(python3 - <<'PY'
+          import json,sys
+          jobs=[]
+          for path in ("/tmp/jobs-page1.json","/tmp/jobs-page2.json"):
+              jobs.extend(json.load(open(path)).get("jobs",[]))
+          workers=[j for j in jobs if j.get("name","").startswith("Acquire candidate ")]
+          done=len(workers)>=144 and all(j.get("status")=="completed" for j in workers)
+          print(str(done).lower())
+          print(f"observed_candidates={len(workers)}",file=sys.stderr)
+          PY
+          )
+            echo "candidate_batch_complete=$complete"
+            if [[ "$complete" == "true" ]]; then break; fi
+            sleep 10
+          done
+          [[ "$complete" == "true" ]] || { echo "Candidate batch did not complete."; exit 1; }
+      - name: Select live packets and verify complete 4096 GEMM
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsS -H "Authorization: Bearer $DIRECT_HUB_SECRET" \
+            http://127.0.0.1:8765/status > report/live-hub-status.json
+          cat /tmp/cloudflared-direct.log > report/cloudflared.log
+          cat /tmp/mf-direct-hub.log > report/hub-requests.log
+          python3 experiments/mf_drp_scaling/cohort_v2.py select \
+            --inbox live-inbox \
+            --target experiments/mf_drp_scaling/targets/xeon_6975p_c_480mib.json \
+            --out-dir combined --report report/cohort-selection.md --dim 4096 --shards 4
+          g++ -O3 -march=native -DNDEBUG -std=c++17 -Wall -Wextra -Wpedantic \
+            experiments/mf_drp_scaling/distributed_int4_gemm_v2.cpp -o distributed_int4_gemm_v2
+          ./distributed_int4_gemm_v2 verify combined 4 4096 | tee report/distributed-result.txt
+          grep -q '^MF_DRP_INT4_V2_REFERENCE=EXACT' report/distributed-result.txt
+          grep -q '^MF_DRP_INT4_V2_COMMON_OVERLAP=PASS' report/distributed-result.txt
+          grep -q '^MF_DRP_INT4_V2=PASS' report/distributed-result.txt
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          receipts=[json.loads(p.read_text()) for p in Path("live-inbox").glob("mf-drp-4096-acquire-*/receipt.json")]
+          total_compressed=sum(x["compressed_bytes"] for x in receipts)
+          total_raw=sum(x["packet_bytes"] for x in receipts)
+          with open("report/direct-transfer-summary.md","w") as f:
+              f.write("# MatrixFlow live worker-to-coordinator transfer\n\n")
+              f.write(f"- Binary packets received directly: {len(receipts)}\n")
+              f.write(f"- Compressed bytes over tunnel: {total_compressed}\n")
+              f.write(f"- Reconstructed packet bytes: {total_raw}\n")
+              f.write("- Each compressed body was SHA-256 verified before storage.\n")
+          print(f"MF_DRP_LIVE_PACKET_RECEIVE=PASS candidates={len(receipts)} compressed_bytes={total_compressed} raw_bytes={total_raw}")
+          PY
+          {
+            cat report/cohort-selection.md
+            echo
+            cat report/direct-transfer-summary.md
+            echo
+            echo '## Numerical verification'
+            cat report/distributed-result.txt
+            echo
+            echo 'Shard packets travelled directly over an authenticated temporary Cloudflare HTTP tunnel.'
+            echo 'The coordinator verified the full 4096 by 4096 output against its INT64 scalar reference.'
+            echo 'Compute-only speedup excludes input broadcast, packing, startup and tunnel transfer time.'
+            echo 'GitHub-hosted workers remain ephemeral; guest-visible L3 does not imply exclusive physical cache reservations.'
+          } > report/MF_DRP_DIRECT_HOMOGENEOUS_4096.md
+          cat report/MF_DRP_DIRECT_HOMOGENEOUS_4096.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Stop tunnel and receiver
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f /tmp/mf-cloudflared.pid ]]; then kill "$(cat /tmp/mf-cloudflared.pid)" 2>/dev/null || true; fi
+          if [[ -f /tmp/mf-direct-hub.pid ]]; then kill "$(cat /tmp/mf-direct-hub.pid)" 2>/dev/null || true; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mf-drp-direct-homogeneous-4096-results
+          path: report/
+          if-no-files-found: warn
+
+  workers:
+    name: Acquire candidate ${{ matrix.candidate }} and send direct shard
+    needs: smoke
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        include:
+          - { candidate: 0 }
+          - { candidate: 1 }
+          - { candidate: 2 }
+          - { candidate: 3 }
+          - { candidate: 4 }
+          - { candidate: 5 }
+          - { candidate: 6 }
+          - { candidate: 7 }
+          - { candidate: 8 }
+          - { candidate: 9 }
+          - { candidate: 10 }
+          - { candidate: 11 }
+          - { candidate: 12 }
+          - { candidate: 13 }
+          - { candidate: 14 }
+          - { candidate: 15 }
+          - { candidate: 16 }
+          - { candidate: 17 }
+          - { candidate: 18 }
+          - { candidate: 19 }
+          - { candidate: 20 }
+          - { candidate: 21 }
+          - { candidate: 22 }
+          - { candidate: 23 }
+          - { candidate: 24 }
+          - { candidate: 25 }
+          - { candidate: 26 }
+          - { candidate: 27 }
+          - { candidate: 28 }
+          - { candidate: 29 }
+          - { candidate: 30 }
+          - { candidate: 31 }
+          - { candidate: 32 }
+          - { candidate: 33 }
+          - { candidate: 34 }
+          - { candidate: 35 }
+          - { candidate: 36 }
+          - { candidate: 37 }
+          - { candidate: 38 }
+          - { candidate: 39 }
+          - { candidate: 40 }
+          - { candidate: 41 }
+          - { candidate: 42 }
+          - { candidate: 43 }
+          - { candidate: 44 }
+          - { candidate: 45 }
+          - { candidate: 46 }
+          - { candidate: 47 }
+          - { candidate: 48 }
+          - { candidate: 49 }
+          - { candidate: 50 }
+          - { candidate: 51 }
+          - { candidate: 52 }
+          - { candidate: 53 }
+          - { candidate: 54 }
+          - { candidate: 55 }
+          - { candidate: 56 }
+          - { candidate: 57 }
+          - { candidate: 58 }
+          - { candidate: 59 }
+          - { candidate: 60 }
+          - { candidate: 61 }
+          - { candidate: 62 }
+          - { candidate: 63 }
+          - { candidate: 64 }
+          - { candidate: 65 }
+          - { candidate: 66 }
+          - { candidate: 67 }
+          - { candidate: 68 }
+          - { candidate: 69 }
+          - { candidate: 70 }
+          - { candidate: 71 }
+          - { candidate: 72 }
+          - { candidate: 73 }
+          - { candidate: 74 }
+          - { candidate: 75 }
+          - { candidate: 76 }
+          - { candidate: 77 }
+          - { candidate: 78 }
+          - { candidate: 79 }
+          - { candidate: 80 }
+          - { candidate: 81 }
+          - { candidate: 82 }
+          - { candidate: 83 }
+          - { candidate: 84 }
+          - { candidate: 85 }
+          - { candidate: 86 }
+          - { candidate: 87 }
+          - { candidate: 88 }
+          - { candidate: 89 }
+          - { candidate: 90 }
+          - { candidate: 91 }
+          - { candidate: 92 }
+          - { candidate: 93 }
+          - { candidate: 94 }
+          - { candidate: 95 }
+          - { candidate: 96 }
+          - { candidate: 97 }
+          - { candidate: 98 }
+          - { candidate: 99 }
+          - { candidate: 100 }
+          - { candidate: 101 }
+          - { candidate: 102 }
+          - { candidate: 103 }
+          - { candidate: 104 }
+          - { candidate: 105 }
+          - { candidate: 106 }
+          - { candidate: 107 }
+          - { candidate: 108 }
+          - { candidate: 109 }
+          - { candidate: 110 }
+          - { candidate: 111 }
+          - { candidate: 112 }
+          - { candidate: 113 }
+          - { candidate: 114 }
+          - { candidate: 115 }
+          - { candidate: 116 }
+          - { candidate: 117 }
+          - { candidate: 118 }
+          - { candidate: 119 }
+          - { candidate: 120 }
+          - { candidate: 121 }
+          - { candidate: 122 }
+          - { candidate: 123 }
+          - { candidate: 124 }
+          - { candidate: 125 }
+          - { candidate: 126 }
+          - { candidate: 127 }
+          - { candidate: 128 }
+          - { candidate: 129 }
+          - { candidate: 130 }
+          - { candidate: 131 }
+          - { candidate: 132 }
+          - { candidate: 133 }
+          - { candidate: 134 }
+          - { candidate: 135 }
+          - { candidate: 136 }
+          - { candidate: 137 }
+          - { candidate: 138 }
+          - { candidate: 139 }
+          - { candidate: 140 }
+          - { candidate: 141 }
+          - { candidate: 142 }
+          - { candidate: 143 }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    env:
+      CANDIDATE_ID: ${{ matrix.candidate }}
+      RUNNER_LABEL: ubuntu-24.04
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for authenticated live hub configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          found=false
+          for attempt in $(seq 1 120); do
+            response=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100")
+            found=$(printf '%s' "$response" | python3 -c \
+              'import json,sys; d=json.load(sys.stdin); print(str(any(x["name"]=="mf-drp-live-hub-config" for x in d.get("artifacts",[]))).lower())')
+            if [[ "$found" == "true" ]]; then break; fi
+            sleep 2
+          done
+          [[ "$found" == "true" ]] || { echo "Live hub configuration did not appear"; exit 1; }
+      - name: Download live hub endpoint and token
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-drp-live-hub-config
+          path: hub-config
+          run-id: ${{ github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Load and mask hub credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          hub_url=$(python3 -c 'import json; print(json.load(open("hub-config/hub-config.json"))["url"])')
+          hub_secret=$(python3 -c 'import json; print(json.load(open("hub-config/hub-config.json"))["secret"])')
+          echo "::add-mask::$hub_secret"
+          echo "DIRECT_HUB_URL=$hub_url" >> "$GITHUB_ENV"
+          echo "DIRECT_HUB_SECRET=$hub_secret" >> "$GITHUB_ENV"
+          curl -fsS --retry 5 --retry-delay 3 --max-time 30 \
+            -H "Authorization: Bearer $hub_secret" "$hub_url/health" >/dev/null
+      - name: Probe exact Xeon CPU/cache fingerprint
+        id: probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          { date -u +%FT%TZ; hostname; uname -a; lscpu; g++ --version; } > out/host.txt
+          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic \
+            experiments/cpu_lattice_lab/int4_gemm_bench.cpp -o int4_gemm_bench
+          ./int4_gemm_bench 3 | tee out/baseline.csv
+          export TARGET_PROFILE_JSON="$(python3 -c 'import json; print(json.dumps(json.load(open("experiments/mf_drp_scaling/targets/xeon_6975p_c_480mib.json")), separators=(",", ":")))' )"
+          python3 experiments/mf_drp_scaling/runner_cohort.py profile \
+            --phase acquire --candidate "$CANDIDATE_ID" --runner "$RUNNER_LABEL" \
+            --benchmark out/baseline.csv --out out/profile.json
+          accepted=$(python3 -c 'import json; print(str(json.load(open("out/profile.json"))["accepted"]).lower())')
+          echo "accepted=$accepted" >> "$GITHUB_OUTPUT"
+          echo "MF_DRP_DIRECT_CANDIDATE candidate=$CANDIDATE_ID accepted=$accepted"
+      - name: Register matching CPU with live coordinator
+        id: admission
+        if: steps.probe.outputs.accepted == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=$(curl -sS --max-time 30 -o out/admission.json -w '%{http_code}' \
+            -H "Authorization: Bearer $DIRECT_HUB_SECRET" \
+            -H "Content-Type: application/json" \
+            --data-binary @out/profile.json "$DIRECT_HUB_URL/register")
+          admitted=$(python3 -c 'import json; print(str(json.load(open("out/admission.json")).get("accepted",False)).lower())')
+          echo "admitted=$admitted" >> "$GITHUB_OUTPUT"
+          echo "MF_DRP_DIRECT_ADMISSION candidate=$CANDIDATE_ID http=$status admitted=$admitted"
+          [[ "$status" == "200" || "$status" == "409" ]]
+      - name: Compute one 4096 output-row shard
+        id: compute
+        if: steps.admission.outputs.admitted == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -O3 -march=native -DNDEBUG -std=c++17 -Wall -Wextra -Wpedantic \
+            experiments/mf_drp_scaling/distributed_int4_gemm_v2.cpp -o distributed_int4_gemm_v2
+          shard=$((CANDIDATE_ID % 4))
+          ./distributed_int4_gemm_v2 worker 4096 "$shard" 4 30000 \
+            "out/worker-$shard.bin" | tee out/worker.log
+          grep -q 'correctness=PASS' out/worker.log
+      - name: Compress and deliver binary shard directly
+        id: submit
+        if: steps.compute.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shard=$((CANDIDATE_ID % 4))
+          gzip -1 -c "out/worker-$shard.bin" > "out/worker-$shard.bin.gz"
+          compressed_sha=$(sha256sum "out/worker-$shard.bin.gz" | awk '{print $1}')
+          seconds=$(curl -fsS --show-error --max-time 240 \
+            -H "Authorization: Bearer $DIRECT_HUB_SECRET" \
+            -H "Content-Encoding: gzip" \
+            -H "X-Payload-SHA256: $compressed_sha" \
+            --data-binary @"out/worker-$shard.bin.gz" \
+            -o out/direct-receipt.json -w '%{time_total}' \
+            "$DIRECT_HUB_URL/submit/$CANDIDATE_ID")
+          python3 - "$seconds" <<'PY'
+          import json,sys
+          r=json.load(open("out/direct-receipt.json"))
+          if r.get("status")!="stored":
+              raise SystemExit(f"direct packet was not acknowledged: {r}")
+          print(f"MF_DRP_DIRECT_PACKET_STORED candidate={r['candidate_id']} shard={r['shard']} compressed_bytes={r['compressed_bytes']} packet_bytes={r['packet_bytes']} seconds={float(sys.argv[1]):.6f} sha256={r['compressed_sha256']}")
+          PY
+      - name: Release reserved slot after worker failure
+        if: always() && steps.admission.outputs.admitted == 'true' && steps.submit.outcome != 'success'
+        shell: bash
+        run: |
+          curl -fsS --max-time 20 -H "Authorization: Bearer $DIRECT_HUB_SECRET" \
+            -X POST "$DIRECT_HUB_URL/release/$CANDIDATE_ID" || true
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.admission.outputs.admitted == 'true' && steps.submit.outcome == 'success'
+        with:
+          name: mf-drp-direct-audit-${{ matrix.candidate }}
+          path: |
+            out/profile.json
+            out/admission.json
+            out/worker.log
+            out/direct-receipt.json
+          if-no-files-found: warn

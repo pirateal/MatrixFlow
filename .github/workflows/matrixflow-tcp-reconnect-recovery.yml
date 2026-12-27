@@ -1,0 +1,224 @@
+name: MatrixFlow TCP Reconnect and Task Recovery
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-two-runner-fabric-v2
+    paths:
+      - .github/workflows/matrixflow-tcp-reconnect-recovery.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  coordinator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Start resumable FP4 task coordinator
+        shell: bash
+        run: |
+          cat > /tmp/mf_recover_server.py <<'PY'
+          import socket,threading
+          W=4; R=16; N=4096; PACKED=N//2
+          peers={}; progress={i:-1 for i in range(1,W+1)}
+          resumed=set(); errors=[]; tasks=0; connections=0
+          lock=threading.Lock()
+          def rx(c,n):
+              b=bytearray()
+              while len(b)<n:
+                  p=c.recv(n-len(b))
+                  if not p: raise ConnectionError(f"EOF {len(b)}/{n}")
+                  b.extend(p)
+              return bytes(b)
+          def pack(v):
+              return bytes((v[i]<<4)|v[i+1] for i in range(0,N,2))
+          def unpack(b):
+              a=[]
+              for x in b:a.extend((x>>4,x&15))
+              return a
+          def handle(c,addr):
+              nonlocal_dummy=None
+              global tasks,connections
+              wid=None
+              try:
+                  c.settimeout(90)
+                  h=rx(c,6)
+                  if h[:4]!=b"MF4H": raise ValueError("bad hello")
+                  wid,last=h[4],h[5]
+                  if not 1<=wid<=W: raise ValueError("bad worker id")
+                  claimed=-1 if last==255 else last
+                  with lock:
+                      connections+=1
+                      if claimed!=progress[wid]: raise ValueError(f"resume offset {claimed} != coordinator {progress[wid]}")
+                      if claimed>=0:
+                          resumed.add(wid)
+                          print("MF_RECOVERY_RESUMED",wid,"AFTER_ROUND",claimed,flush=True)
+                      print("MF_RECOVERY_CONNECTED",wid,"LAST_COMPLETED",claimed,"CONNECTION",connections,flush=True)
+                  start=claimed+1
+                  for seq in range(start,R):
+                      vals=[(i*7+wid*3+seq*5)%16 for i in range(N)]
+                      c.sendall(b"MF4Q"+bytes([wid,seq])+pack(vals))
+                      frame=rx(c,6+PACKED)
+                      if frame[:4]!=b"MF4R" or frame[4]!=wid or frame[5]!=seq: raise ValueError("bad result frame")
+                      got=unpack(frame[6:])
+                      expected=[(v*v+3*v+wid+seq)%16 for v in vals]
+                      if got!=expected: raise ValueError(f"FP4 result mismatch round {seq}")
+                      with lock:
+                          progress[wid]=seq
+                          tasks+=1
+                      import hashlib
+                      c.sendall(b"MF4A"+bytes([wid,seq])+hashlib.sha256(frame).digest())
+                      try: control=rx(c,4)
+                      except ConnectionError:
+                          if wid==2 and seq==2 and wid not in resumed:
+                              print("MF_RECOVERY_DROP_CONFIRMED",wid,"AFTER_ROUND",seq,flush=True)
+                              return
+                          raise
+                      if seq<R-1 and control!=b"MF4N": raise ValueError("expected next-task request")
+                      if seq==R-1:
+                          if control!=b"MF4D": raise ValueError("expected completion")
+                          c.sendall(b"MF4F"+bytes([wid]))
+                          print("MF_RECOVERY_WORKER_COMPLETE",wid,"ROUNDS",R,flush=True)
+                          return
+              except Exception as e:
+                  with lock: errors.append((wid,str(e))); print("MF_RECOVERY_ERROR",wid,repr(e),flush=True)
+              finally:
+                  try:c.close()
+                  except:pass
+          srv=socket.socket(); srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+          srv.bind(("127.0.0.1",8765)); srv.listen(8); srv.settimeout(120)
+          print("MF_RECOVERY_COORDINATOR_READY",flush=True)
+          threads=[]
+          for _ in range(5):
+              c,a=srv.accept(); t=threading.Thread(target=handle,args=(c,a),daemon=True); t.start(); threads.append(t)
+          for t in threads:t.join(timeout=120)
+          srv.close()
+          complete=sum(1 for x in progress.values() if x==R-1)
+          print("MF_RECOVERY_SUMMARY","WORKERS",complete,"TASKS",tasks,"EXPECTED_TASKS",W*R,"CONNECTIONS",connections,"RESUMED",sorted(resumed),"ERRORS",len(errors),flush=True)
+          if complete!=W or tasks!=W*R or connections!=W+1 or resumed!={2} or errors: raise SystemExit(1)
+          print("MF_TCP_RECONNECT_TASK_RECOVERY_PASS",flush=True)
+          PY
+          python3 -u /tmp/mf_recover_server.py > /tmp/mf-recover.log 2>&1 &
+          echo $! > /tmp/mf-recover.pid
+          for i in $(seq 1 20); do grep -q MF_RECOVERY_COORDINATOR_READY /tmp/mf-recover.log && break; sleep 1; done
+          cat /tmp/mf-recover.log
+      - name: Expose coordinator through reverse TCP
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-client
+          (ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -R0:127.0.0.1:8765 tcp@free.pinggy.io) > /tmp/mf-recover-pinggy.log 2>&1 &
+          echo $! > /tmp/mf-recover-pinggy.pid
+          for i in $(seq 1 90); do
+            grep -Eqi 'tcp://' /tmp/mf-recover-pinggy.log && break
+            if ! kill -0 "$(cat /tmp/mf-recover-pinggy.pid)" 2>/dev/null; then cat /tmp/mf-recover-pinggy.log; exit 1; fi
+            sleep 2
+          done
+          cat /tmp/mf-recover-pinggy.log
+          python3 - <<'PY'
+          import re,pathlib,sys
+          s=pathlib.Path("/tmp/mf-recover-pinggy.log").read_text(errors="replace")
+          m=re.search(r'tcp://([A-Za-z0-9.-]+):(\d{2,5})',s,re.I)
+          if not m: sys.exit("No public TCP endpoint")
+          pathlib.Path("endpoint.txt").write_text(m.group(1)+"\n"+m.group(2)+"\n")
+          print("MF_RECOVERY_ENDPOINT",m.group(1),m.group(2))
+          PY
+      - name: Publish recovery endpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-recovery-endpoint
+          path: endpoint.txt
+          retention-days: 1
+      - name: Verify reconnect and exact task resumption
+        shell: bash
+        run: |
+          for i in $(seq 1 180); do
+            grep -q MF_TCP_RECONNECT_TASK_RECOVERY_PASS /tmp/mf-recover.log && break
+            kill -0 "$(cat /tmp/mf-recover.pid)" 2>/dev/null || break
+            sleep 2
+          done
+          cat /tmp/mf-recover.log
+          kill "$(cat /tmp/mf-recover.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/mf-recover-pinggy.pid)" 2>/dev/null || true
+          grep -q MF_TCP_RECONNECT_TASK_RECOVERY_PASS /tmp/mf-recover.log
+
+  workers:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        worker_id: [1,2,3,4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Download coordinator endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for i in $(seq 1 120); do
+            URL=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-recovery-endpoint"),""))')
+            if [ -n "$URL" ]; then curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$URL" -o /tmp/r.zip; unzip -oq /tmp/r.zip -d /tmp/r; break; fi
+            sleep 2
+          done
+          test -f /tmp/r/endpoint.txt
+          sed -n '1p' /tmp/r/endpoint.txt > /tmp/host
+          sed -n '2p' /tmp/r/endpoint.txt > /tmp/port
+      - name: Compute tasks, drop one session, reconnect and resume
+        env:
+          WORKER_ID: ${{ matrix.worker_id }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import socket,pathlib,os,hashlib,sys,time
+          wid=int(os.environ["WORKER_ID"]); R=16; N=4096; PACKED=N//2
+          host=pathlib.Path("/tmp/host").read_text().strip(); port=int(pathlib.Path("/tmp/port").read_text().strip())
+          def rx(s,n):
+              b=bytearray()
+              while len(b)<n:
+                  p=s.recv(n-len(b))
+                  if not p: raise ConnectionError(f"EOF {len(b)}/{n}")
+                  b.extend(p)
+              return bytes(b)
+          def unpack(b):
+              a=[]
+              for x in b:a.extend((x>>4,x&15))
+              return a
+          last=255; dropped=False; complete=False; total=0
+          while not complete:
+              with socket.create_connection((host,port),timeout=60) as s:
+                  s.settimeout(60); s.sendall(b"MF4H"+bytes([wid,last]))
+                  while True:
+                      task=rx(s,6+PACKED)
+                      if task[:4]!=b"MF4Q" or task[4]!=wid: sys.exit("bad task frame")
+                      seq=task[5]
+                      if seq!=((0 if last==255 else last+1)): sys.exit("task sequence did not resume exactly")
+                      vals=unpack(task[6:])
+                      if len(vals)!=N: sys.exit("wrong task node count")
+                      out=[(v*v+3*v+wid+seq)%16 for v in vals]
+                      packed=bytes((out[i]<<4)|out[i+1] for i in range(0,N,2))
+                      frame=b"MF4R"+bytes([wid,seq])+packed
+                      s.sendall(frame)
+                      ack=rx(s,38)
+                      if ack[:6]!=b"MF4A"+bytes([wid,seq]) or ack[6:]!=hashlib.sha256(frame).digest(): sys.exit("bad task ACK")
+                      last=seq; total+=N
+                      if wid==2 and seq==2 and not dropped:
+                          dropped=True
+                          print("MF_WORKER_FORCED_DISCONNECT",wid,"AFTER",seq,flush=True)
+                          break
+                      if seq==R-1:
+                          s.sendall(b"MF4D")
+                          if rx(s,5)!=b"MF4F"+bytes([wid]): sys.exit("bad final completion")
+                          complete=True
+                          break
+                      s.sendall(b"MF4N")
+              if not complete:
+                  if wid==2 and dropped: time.sleep(1)
+                  else: sys.exit("unexpected disconnect")
+          print("MF_RECOVERY_WORKER_PASS",wid,"LAST_ROUND",last,"NODES",total,"RECONNECTED",dropped,flush=True)
+          PY

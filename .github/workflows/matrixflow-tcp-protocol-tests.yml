@@ -1,0 +1,24 @@
+name: MatrixFlow TCP Protocol Unit Tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-two-runner-fabric-v2
+    paths:
+      - experiments/distributed_tcp_fabric/**
+      - .github/workflows/matrixflow-tcp-protocol-tests.yml
+
+permissions:
+  contents: read
+
+jobs:
+  protocol-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run framing, integrity and FP4 packing tests
+        shell: bash
+        run: |
+          cd experiments/distributed_tcp_fabric
+          python3 -m unittest -v

@@ -1,0 +1,111 @@
+name: MatrixFlow MF-DRP silicon characterisation
+concurrency:
+  group: mf-drp-silicon-bench-${{ github.ref }}
+  cancel-in-progress: true
+on:
+  push:
+    branches: [mf-avx2-communication-unit]
+    paths:
+      - 'experiments/cache_fabric/cache_probe_bench.cpp'
+      - 'experiments/cpu_lattice_lab/int4_gemm_bench.cpp'
+      - '.github/workflows/mf-drp-silicon-bench.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  silicon_candidate:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - { id: 0, runner: ubuntu-22.04 }
+          - { id: 1, runner: ubuntu-24.04 }
+          - { id: 2, runner: ubuntu-22.04 }
+          - { id: 3, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture silicon identity and compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          { date -u +%FT%TZ; hostname; uname -a; lscpu; g++ --version; } > out/host.txt
+      - name: Compile cache and memory probe
+        run: g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/cache_fabric/cache_probe_bench.cpp -o cache_probe_bench
+      - name: Measure working-set bandwidth and dependent-load latency
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./cache_probe_bench 0.08 | tee out/cache.csv
+          grep -q '^CACHE_PROBE=PASS' out/cache.csv
+      - name: Compile packed INT4 matrix benchmark
+        run: g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/cpu_lattice_lab/int4_gemm_bench.cpp -o int4_gemm_bench
+      - name: Compare scalar, unpacked INT8 and fused packed AVX2
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./int4_gemm_bench 3 | tee out/int4_gemm.csv
+          grep -q '^INT4_GEMM=PASS' out/int4_gemm.csv
+          grep -q 'dim=512.*kernel=fused_packed_avx2.*correctness=PASS' out/int4_gemm.csv || grep -q 'dim=512.*kernel=fused_packed_avx2,status=SKIP' out/int4_gemm.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-drp-silicon-candidate-${{ matrix.id }}
+          path: out/
+          if-no-files-found: error
+  aggregate:
+    needs: silicon_candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mf-drp-silicon-candidate-*
+          path: inbox
+          merge-multiple: false
+      - name: Validate and publish combined silicon report
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p report
+          {
+            echo '# MatrixFlow hosted silicon benchmark results'
+            echo
+            echo "UTC aggregation time: $(date -u +%FT%TZ)"
+            echo
+            echo 'Each candidate is a separate hosted VM. All rates are per process and single-threaded.'
+            echo
+            for id in 0 1 2 3; do
+              d="inbox/mf-drp-silicon-candidate-${id}"
+              test -s "$d/host.txt"
+              test -s "$d/cache.csv"
+              test -s "$d/int4_gemm.csv"
+              grep -q '^CACHE_PROBE=PASS' "$d/cache.csv"
+              grep -q '^INT4_GEMM=PASS' "$d/int4_gemm.csv"
+              echo "## Candidate ${id}"
+              echo
+              echo '### Host'
+              echo '```text'
+              head -n 12 "$d/host.txt"
+              echo '```'
+              echo
+              echo '### 512 × 512 × 512 INT4 kernels'
+              grep '^GEMM,dim=512' "$d/int4_gemm.csv"
+              echo
+              echo '### Cache bandwidth at 256 MiB working set'
+              grep '^STREAM,268435456' "$d/cache.csv"
+              echo
+              echo '### Dependent-load latency'
+              grep '^LATENCY' "$d/cache.csv"
+              echo
+            done
+          } | tee report/MF_DRP_HOSTED_SILICON_RESULTS.md
+          echo 'MF_DRP_SILICON_AGGREGATION=PASS'
+          cat report/MF_DRP_HOSTED_SILICON_RESULTS.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-drp-hosted-silicon-results
+          path: report/MF_DRP_HOSTED_SILICON_RESULTS.md
+          if-no-files-found: error

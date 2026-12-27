@@ -1,0 +1,321 @@
+name: MatrixFlow Staged Hermes 3 8B CPU Worker v2
+run-name: MatrixFlow staged worker ${{ inputs.worker_id }} for controller ${{ inputs.controller_run_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      controller_run_id:
+        description: Parent coordinator run ID
+        required: true
+        type: string
+      active_branch:
+        description: Git ref used as coordinator lease
+        required: true
+        type: string
+      ready_branch:
+        description: Worker status Git ref
+        required: true
+        type: string
+      worker_id:
+        description: Worker index 0-3
+        required: true
+        type: string
+      block_range:
+        description: Exclusive Petals block range
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: matrixflow-hermes3-stage-v2-${{ inputs.controller_run_id }}-${{ inputs.worker_id }}
+  cancel-in-progress: false
+
+env:
+  MODEL_NAME: NousResearch/Hermes-3-Llama-3.1-8B
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+  MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY"
+  MFC_REQUIRE_RELAY_CIRCUIT: "0"
+  MF_WORKER_MAX_LENGTH: "256"
+  MF_WORKER_MAX_BATCH_TOKENS: "256"
+
+jobs:
+  serve:
+    name: Hermes 3 8B staged worker ${{ inputs.worker_id }} (${{ inputs.block_range }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      CONTROLLER_RUN_ID: ${{ inputs.controller_run_id }}
+      ACTIVE_BRANCH: ${{ inputs.active_branch }}
+      READY_BRANCH: ${{ inputs.ready_branch }}
+      WORKER_ID: ${{ inputs.worker_id }}
+      BLOCK_RANGE: ${{ inputs.block_range }}
+      DHT_PREFIX: matrixflow-hermes3-staged-${{ inputs.controller_run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Check coordinator lease before setup
+        id: lease_before
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code origin "refs/heads/$ACTIVE_BRANCH" >/dev/null 2>&1; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+            echo "COORDINATOR_LEASE=ACTIVE"
+          else
+            echo "active=false" >> "$GITHUB_OUTPUT"
+            echo "WORKER_START_ABORTED=PASS reason=coordinator_lease_missing"
+          fi
+
+      - name: Install pinned Petals CPU runtime
+        if: steps.lease_before.outputs.active == 'true'
+        timeout-minutes: 18
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools==79.0.1" wheel grpcio-tools
+          python -c "import pkg_resources; print('PKG_RESOURCES=AVAILABLE')"
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo "numpy==1.26.4" > /tmp/matrixflow-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt \
+            "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python -u - <<'PY'
+          import numpy, torch, petals, transformers, hivemind
+          torch.set_num_threads(1)
+          assert torch.tensor([1.0, 2.0]).numpy().tolist() == [1.0, 2.0]
+          print("PETALS_VERSION=" + str(petals.__version__))
+          print("TRANSFORMERS_VERSION=" + str(transformers.__version__))
+          print("HIVEMIND_VERSION=" + str(getattr(hivemind, "__version__", "installed")))
+          print("NUMPY_VERSION=" + numpy.__version__)
+          print("TORCH_NUMPY_BRIDGE=PASS")
+          PY
+
+      - name: Recheck coordinator lease after setup
+        id: lease_after
+        if: steps.lease_before.outputs.active == 'true'
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code origin "refs/heads/$ACTIVE_BRANCH" >/dev/null 2>&1; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+            echo "COORDINATOR_LEASE=ACTIVE_AFTER_INSTALL"
+          else
+            echo "active=false" >> "$GITHUB_OUTPUT"
+            echo "WORKER_START_ABORTED=PASS reason=lease_removed_during_install"
+          fi
+
+      - name: Validate static MatrixFlow relay multiaddresses
+        run: |
+          set -euo pipefail
+          python -u - <<'PY'
+          import os
+          from multiaddr import Multiaddr
+
+          addresses = [
+              item.strip()
+              for item in os.environ["MFC_STATIC_RELAY_ADDRESSES"].split(",")
+              if item.strip()
+          ]
+          if len(addresses) != 5:
+              raise RuntimeError(f"Expected five configured relays, found {len(addresses)}")
+          for index, address in enumerate(addresses, 1):
+              parsed = Multiaddr(address)
+              peer_id = parsed["p2p"]
+              if len(str(peer_id)) != 52:
+                  raise RuntimeError(f"Relay {index} has an unexpected peer ID length")
+              print(f"STATIC_RELAY_{index}=PASS peer={peer_id}")
+          print(f"STATIC_RELAY_MULTIADDR_PREFLIGHT=PASS count={len(addresses)}")
+          PY
+
+      - name: Validate assigned block shard
+        if: steps.lease_before.outputs.active == 'true' && steps.lease_after.outputs.active == 'true'
+        run: |
+          set -euo pipefail
+          case "$WORKER_ID:$BLOCK_RANGE" in
+            0:0:8|1:8:16|2:16:24|3:24:32) ;;
+            *) echo "INVALID_WORKER_BLOCK_ASSIGNMENT=$WORKER_ID:$BLOCK_RANGE"; exit 2 ;;
+          esac
+          echo "WORKER_ID=$WORKER_ID"
+          echo "CONTROLLER_RUN_ID=$CONTROLLER_RUN_ID"
+          echo "BLOCK_RANGE=$BLOCK_RANGE"
+          echo "CPU_THREADS=$(nproc)"
+          lscpu | grep -E 'Model name|CPU\(s\)|Thread|Socket' || true
+          free -h
+          df -h .
+
+      - name: Serve assigned blocks, publish Git-ref readiness, and watch coordinator lease
+        if: steps.lease_before.outputs.active == 'true' && steps.lease_after.outputs.active == 'true'
+        timeout-minutes: 145
+        shell: bash
+        run: |
+          set -euo pipefail
+          log_file="petals-hermes3-staged-worker-$WORKER_ID.log"
+          timeout --signal=INT --kill-after=20 138m \
+            python -u experiments/petals-eight-worker/run_server_hermes_stream_probe.py "$MODEL_NAME" \
+              --initial_peers "$BOOTSTRAP_PEER" \
+              --dht_prefix "$DHT_PREFIX" \
+              --public_name "matrixflow-hermes3-stage-$CONTROLLER_RUN_ID-worker-$WORKER_ID" \
+              --daemon_startup_timeout 240 \
+              --throughput 1.0 \
+              --device cpu \
+              --torch_dtype float32 \
+              --block_indices "$BLOCK_RANGE" \
+              --num_handlers 1 \
+              --sender_threads 1 \
+              --max_batch_size "$MF_WORKER_MAX_BATCH_TOKENS" \
+              --inference_max_length "$MF_WORKER_MAX_LENGTH" \
+              --max_disk_space 8GB \
+              --update_period 30 \
+              --expiration 180 \
+              --balance_quality 0 > >(tee -a "$log_file") 2>&1 &
+          server_pid=$!
+          ready=0
+          IFS=: read -r first_block last_block <<< "$BLOCK_RANGE"
+          for attempt in $(seq 1 360); do
+            if grep -Eqi 'Announced that blocks range' "$log_file" 2>/dev/null; then
+              all_blocks_loaded=1
+              for block in $(seq "$first_block" "$((last_block - 1))"); do
+                if ! grep -Fq "Loaded $MODEL_NAME block $block" "$log_file"; then
+                  all_blocks_loaded=0
+                  break
+                fi
+              done
+              if [ "$all_blocks_loaded" -eq 1 ]; then
+                echo "ALL_ASSIGNED_MODEL_BLOCKS_LOADED=PASS range=$BLOCK_RANGE"
+                ready=1
+                break
+              fi
+            fi
+            if (( attempt % 30 == 0 )); then
+              if ! git ls-remote --exit-code origin "refs/heads/$ACTIVE_BRANCH" >/dev/null 2>&1; then
+                echo "WORKER_STOPPED=PASS reason=coordinator_lease_removed_before_ready"
+                kill -TERM "$server_pid" 2>/dev/null || true
+                wait "$server_pid" || true
+                exit 0
+              fi
+            fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              set +e
+              wait "$server_pid"
+              server_status=$?
+              set -e
+              echo "SERVER_EXITED_BEFORE_READY status=$server_status"
+              tail -n 160 "$log_file" || true
+              exit 1
+            fi
+            sleep 5
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "WORKER_READY_TIMEOUT=FAIL worker=$WORKER_ID block_range=$BLOCK_RANGE wait_minutes=30"
+            tail -n 200 "$log_file" || true
+            kill -TERM "$server_pid" 2>/dev/null || true
+            wait "$server_pid" || true
+            exit 1
+          fi
+
+          host=$(hostname)
+          cpu=$(grep -m1 '^model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//')
+          boot_id=$(cat /proc/sys/kernel/random/boot_id)
+          ready_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          status_file=$(mktemp)
+          jq -n \
+            --arg state "ready" \
+            --arg controller_run_id "$CONTROLLER_RUN_ID" \
+            --arg child_run_id "$GITHUB_RUN_ID" \
+            --arg worker_id "$WORKER_ID" \
+            --arg blocks "$BLOCK_RANGE" \
+            --arg host "$host" \
+            --arg cpu "$cpu" \
+            --arg boot_id "$boot_id" \
+            --arg ready_at "$ready_at" \
+            '{state:$state,controller_run_id:$controller_run_id,child_run_id:$child_run_id,worker_id:$worker_id,blocks:$blocks,host:$host,cpu:$cpu,boot_id:$boot_id,ready_at:$ready_at}' > "$status_file"
+
+          # Build the status commit on top of main so the new ref only adds a
+          # JSON marker; it does not contain a feature-branch workflow diff.
+          git fetch --no-tags origin main >/dev/null
+          base_commit=$(git rev-parse FETCH_HEAD)
+          index_file=$(mktemp)
+          GIT_INDEX_FILE="$index_file" git read-tree "$base_commit"
+          blob=$(git hash-object -w --stdin < "$status_file")
+          status_path=".matrixflow/staged/$CONTROLLER_RUN_ID/worker-$WORKER_ID.json"
+          GIT_INDEX_FILE="$index_file" git update-index --add --cacheinfo 100644 "$blob" "$status_path"
+          tree=$(GIT_INDEX_FILE="$index_file" git write-tree)
+          commit=$(git -c user.name="MatrixFlow staged worker" -c user.email="matrixflow-actions@users.noreply.github.com" \
+            commit-tree "$tree" -p "$base_commit" -m "MatrixFlow staged worker $WORKER_ID ready for $CONTROLLER_RUN_ID")
+          rm -f "$index_file" "$status_file"
+          git push origin "$commit:refs/heads/$READY_BRANCH"
+          echo "STAGED_WORKER_GIT_READY=PASS worker=$WORKER_ID blocks=$BLOCK_RANGE"
+          echo "WORKER_RUN_ID=$GITHUB_RUN_ID"
+          echo "WORKER_CPU=$cpu"
+          echo "WORKER_BOOT_ID=$boot_id"
+
+          lease_checks=0
+          while kill -0 "$server_pid" 2>/dev/null; do
+            sleep 30
+            lease_checks=$((lease_checks + 1))
+            if (( lease_checks % 4 == 0 )); then
+              if ! git ls-remote --exit-code origin "refs/heads/$ACTIVE_BRANCH" >/dev/null 2>&1; then
+                echo "WORKER_STOPPED=PASS reason=coordinator_lease_removed"
+                kill -TERM "$server_pid" 2>/dev/null || true
+                wait "$server_pid" || true
+                exit 0
+              fi
+            fi
+          done
+          set +e
+          wait "$server_pid"
+          server_status=$?
+          set -e
+          echo "SERVER_EXIT=$server_status"
+          tail -n 100 "$log_file" || true
+          if [ "$server_status" -ne 0 ]; then
+            exit "$server_status"
+          fi
+
+      - name: Publish worker failure status as a Git ref
+        if: failure()
+        run: |
+          set -euo pipefail
+          if ! git ls-remote --exit-code origin "refs/heads/$ACTIVE_BRANCH" >/dev/null 2>&1; then
+            echo "FAILURE_STATUS_SKIP=coordinator_lease_removed"
+            exit 0
+          fi
+          status_file=$(mktemp)
+          jq -n \
+            --arg state "failed" \
+            --arg controller_run_id "$CONTROLLER_RUN_ID" \
+            --arg child_run_id "$GITHUB_RUN_ID" \
+            --arg worker_id "$WORKER_ID" \
+            --arg blocks "$BLOCK_RANGE" \
+            '{state:$state,controller_run_id:$controller_run_id,child_run_id:$child_run_id,worker_id:$worker_id,blocks:$blocks,failure:"worker_job_failed"}' > "$status_file"
+          git fetch --no-tags origin main >/dev/null
+          base_commit=$(git rev-parse FETCH_HEAD)
+          index_file=$(mktemp)
+          GIT_INDEX_FILE="$index_file" git read-tree "$base_commit"
+          blob=$(git hash-object -w --stdin < "$status_file")
+          status_path=".matrixflow/staged/$CONTROLLER_RUN_ID/worker-$WORKER_ID.json"
+          GIT_INDEX_FILE="$index_file" git update-index --add --cacheinfo 100644 "$blob" "$status_path"
+          tree=$(GIT_INDEX_FILE="$index_file" git write-tree)
+          commit=$(git -c user.name="MatrixFlow staged worker" -c user.email="matrixflow-actions@users.noreply.github.com" \
+            commit-tree "$tree" -p "$base_commit" -m "MatrixFlow staged worker $WORKER_ID failed for $CONTROLLER_RUN_ID")
+          rm -f "$index_file" "$status_file"
+          git push --force origin "$commit:refs/heads/$READY_BRANCH"
+
+      - name: Upload staged worker log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-hermes3-staged-worker-${{ inputs.worker_id }}-run-${{ github.run_id }}
+          path: petals-hermes3-staged-worker-$WORKER_ID.log
+          if-no-files-found: ignore
+          retention-days: 14

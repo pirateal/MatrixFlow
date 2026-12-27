@@ -1,0 +1,182 @@
+name: MatrixFlow Framed TCP Persistent Workers
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-two-runner-fabric-v2
+    paths:
+      - .github/workflows/matrixflow-framed-tcp-workers.yml
+      - experiments/distributed_tcp_fabric/mf_tcp_protocol.py
+      - experiments/distributed_tcp_fabric/mf_tcp_native.c
+      - experiments/distributed_tcp_fabric/test_mf_tcp_protocol.py
+      - experiments/distributed_tcp_fabric/test_mf_tcp_native.py
+      - experiments/distributed_tcp_fabric/test_mf_adaptive_scheduler.py
+      - experiments/distributed_tcp_fabric/bench_mf_tcp_transport.py
+      - experiments/distributed_tcp_fabric/mf_framed_worker.py
+      - experiments/distributed_tcp_fabric/mf_framed_coordinator.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  coordinator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+        with:
+          ref: matrixflow-two-runner-fabric-v2
+
+      - name: Build and verify native C transport
+        shell: bash
+        run: |
+          cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 -m unittest discover -s experiments/distributed_tcp_fabric -p 'test_mf_*.py' -v
+          PYTHONPATH=experiments/distributed_tcp_fabric python3 -c "from mf_tcp_protocol import NATIVE_ENABLED; print('MF_NATIVE_TRANSPORT_ENABLED', int(NATIVE_ENABLED)); assert NATIVE_ENABLED"
+          python3 experiments/distributed_tcp_fabric/bench_mf_tcp_transport.py --iterations 1000 --payload 256
+
+      - name: Start framed TCP coordinator and lease scheduler
+        shell: bash
+        run: |
+          python3 experiments/distributed_tcp_fabric/mf_framed_coordinator.py > /tmp/mf-framed.log 2>&1 &
+          echo $! > /tmp/mf-framed.pid
+          for i in $(seq 1 20); do
+            grep -q MF_FRAMED_COORDINATOR_READY /tmp/mf-framed.log && break
+            kill -0 "$(cat /tmp/mf-framed.pid)" 2>/dev/null || break
+            sleep 1
+          done
+          cat /tmp/mf-framed.log
+          grep -q MF_FRAMED_COORDINATOR_READY /tmp/mf-framed.log
+
+      - name: Expose coordinator through temporary reverse TCP tunnel
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-client
+          (ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -R0:127.0.0.1:8765 tcp@free.pinggy.io) > /tmp/mf-framed-pinggy.log 2>&1 &
+          echo $! > /tmp/mf-framed-pinggy.pid
+          for i in $(seq 1 90); do
+            grep -Eqi 'tcp://' /tmp/mf-framed-pinggy.log && break
+            if ! kill -0 "$(cat /tmp/mf-framed-pinggy.pid)" 2>/dev/null; then cat /tmp/mf-framed-pinggy.log; exit 1; fi
+            sleep 2
+          done
+          cat /tmp/mf-framed-pinggy.log
+          python3 - <<'PY'
+          import pathlib,re,sys
+          s=pathlib.Path("/tmp/mf-framed-pinggy.log").read_text(errors="replace")
+          m=re.search(r'tcp://([A-Za-z0-9.-]+):(\d{2,5})',s,re.I)
+          if not m: sys.exit("No public TCP endpoint discovered")
+          pathlib.Path("endpoint.txt").write_text(m.group(1)+"\n"+m.group(2)+"\n")
+          print("MF_FRAMED_ENDPOINT",m.group(1),m.group(2))
+          PY
+
+      - name: Publish temporary endpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-framed-endpoint
+          path: endpoint.txt
+          retention-days: 1
+
+      - name: Confirm all framed TCP tasks passed
+        shell: bash
+        run: |
+          for i in $(seq 1 240); do
+            grep -q MF_FRAMED_TCP_ADAPTIVE_RECOVERY_PASS /tmp/mf-framed.log && break
+            kill -0 "$(cat /tmp/mf-framed.pid)" 2>/dev/null || break
+            sleep 2
+          done
+          cat /tmp/mf-framed.log
+          kill "$(cat /tmp/mf-framed.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/mf-framed-pinggy.pid)" 2>/dev/null || true
+          grep -q MF_FRAMED_TCP_ADAPTIVE_RECOVERY_PASS /tmp/mf-framed.log
+
+  workers:
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        worker_id: [2,3,4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout MatrixFlow framed protocol
+        uses: actions/checkout@v4
+        with:
+          ref: matrixflow-two-runner-fabric-v2
+
+      - name: Build native C transport for worker
+        shell: bash
+        run: |
+          cc -O3 -Wall -Wextra -fPIC -shared experiments/distributed_tcp_fabric/mf_tcp_native.c -o experiments/distributed_tcp_fabric/libmf_tcp_native.so -lcrypto
+
+      - name: Download temporary TCP endpoint (attempt 1)
+        id: endpoint_download_1
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: mf-framed-endpoint
+          path: /tmp/mf-endpoint-1
+
+      - name: Wait before endpoint download retry 2
+        if: steps.endpoint_download_1.outcome != 'success'
+        run: sleep 5
+
+      - name: Download temporary TCP endpoint (attempt 2)
+        id: endpoint_download_2
+        if: steps.endpoint_download_1.outcome != 'success'
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: mf-framed-endpoint
+          path: /tmp/mf-endpoint-2
+
+      - name: Wait before endpoint download retry 3
+        if: steps.endpoint_download_1.outcome != 'success' && steps.endpoint_download_2.outcome != 'success'
+        run: sleep 8
+
+      - name: Download temporary TCP endpoint (attempt 3)
+        id: endpoint_download_3
+        if: steps.endpoint_download_1.outcome != 'success' && steps.endpoint_download_2.outcome != 'success'
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: mf-framed-endpoint
+          path: /tmp/mf-endpoint-3
+
+      - name: Wait before endpoint download retry 4
+        if: steps.endpoint_download_1.outcome != 'success' && steps.endpoint_download_2.outcome != 'success' && steps.endpoint_download_3.outcome != 'success'
+        run: sleep 12
+
+      - name: Download temporary TCP endpoint (attempt 4)
+        id: endpoint_download_4
+        if: steps.endpoint_download_1.outcome != 'success' && steps.endpoint_download_2.outcome != 'success' && steps.endpoint_download_3.outcome != 'success'
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: mf-framed-endpoint
+          path: /tmp/mf-endpoint-4
+
+      - name: Validate and load TCP endpoint
+        shell: bash
+        run: |
+          mkdir -p /tmp/e
+          for d in /tmp/mf-endpoint-1 /tmp/mf-endpoint-2 /tmp/mf-endpoint-3 /tmp/mf-endpoint-4; do
+            if [ -s "$d/endpoint.txt" ]; then cp "$d/endpoint.txt" /tmp/e/endpoint.txt; break; fi
+          done
+          test -s /tmp/e/endpoint.txt
+          sed -n '1p' /tmp/e/endpoint.txt > /tmp/host
+          sed -n '2p' /tmp/e/endpoint.txt > /tmp/port
+          test -s /tmp/host && test -s /tmp/port
+          echo "MF_FRAMED_ENDPOINT_DOWNLOADED"
+  
+      - name: Run persistent framed FP4 task session
+        env:
+          WORKER_ID: ${{ matrix.worker_id }}
+        shell: bash
+        run: |
+          export MF_TCP_HOST="$(cat /tmp/host)"
+          export MF_TCP_PORT="$(cat /tmp/port)"
+          python3 experiments/distributed_tcp_fabric/mf_framed_worker.py

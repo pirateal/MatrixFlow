@@ -1,0 +1,202 @@
+name: MatrixFlow Three-Runner TCP Fabric
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-two-runner-fabric-v2
+    paths:
+      - .github/workflows/matrixflow-three-runner-tcp-fabric.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  peer-a-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Start multi-peer MatrixFlow TCP server
+        shell: bash
+        run: |
+          cat > /tmp/mf_tcp_server.py <<'PY'
+          import socket, hashlib
+          s = socket.socket()
+          s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+          s.bind(("127.0.0.1", 8765))
+          s.listen(5)
+          print("MF_SERVER_LISTENING", flush=True)
+          for index in range(2):
+              conn, addr = s.accept()
+              with conn:
+                  print("MF_CLIENT_CONNECTED", index + 1, addr, flush=True)
+                  data = b""
+                  while len(data) < 260:
+                      chunk = conn.recv(260 - len(data))
+                      if not chunk:
+                          break
+                      data += chunk
+                  digest = hashlib.sha256(data).hexdigest()
+                  print("MF_CLIENT_BYTES", index + 1, len(data), flush=True)
+                  print("MF_CLIENT_SHA256", index + 1, digest, flush=True)
+                  reply = b"MF4|ACK|" + digest.encode()
+                  conn.sendall(reply)
+                  print("MF_REPLY_SENT", index + 1, len(reply), flush=True)
+          s.close()
+          PY
+          python3 -u /tmp/mf_tcp_server.py > /tmp/mf-server.log 2>&1 &
+          echo $! > /tmp/mf-server.pid
+          for i in $(seq 1 20); do
+            grep -q MF_SERVER_LISTENING /tmp/mf-server.log && break
+            sleep 1
+          done
+          cat /tmp/mf-server.log
+      - name: Open raw TCP reverse tunnel
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-client
+          (ssh -p 443 \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o ExitOnForwardFailure=yes \
+            -o ServerAliveInterval=30 \
+            -R0:127.0.0.1:8765 tcp@free.pinggy.io) > /tmp/pinggy.log 2>&1 &
+          echo $! > /tmp/pinggy.pid
+          for i in $(seq 1 90); do
+            grep -Eqi 'tcp://' /tmp/pinggy.log && break
+            if ! kill -0 "$(cat /tmp/pinggy.pid)" 2>/dev/null; then
+              cat /tmp/pinggy.log
+              exit 1
+            fi
+            sleep 2
+          done
+          cat /tmp/pinggy.log
+          python3 - <<'PY'
+          import re, pathlib, sys
+          log = pathlib.Path("/tmp/pinggy.log").read_text(errors="replace")
+          match = re.search(r'tcp://([A-Za-z0-9.-]+):(\d{2,5})', log, re.I)
+          if not match:
+              print("No public raw TCP endpoint was advertised.")
+              sys.exit(1)
+          host, port = match.group(1), match.group(2)
+          pathlib.Path("endpoint.txt").write_text(host + "\n" + port + "\n")
+          print("MF_PUBLIC_TCP_ENDPOINT", host, port)
+          PY
+      - name: Publish endpoint to both peers
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-three-runner-endpoint
+          path: endpoint.txt
+          retention-days: 1
+      - name: Keep relay alive for both peers
+        shell: bash
+        run: |
+          for i in $(seq 1 180); do
+            COUNT=$(grep -c MF_REPLY_SENT /tmp/mf-server.log || true)
+            [ "$COUNT" -ge 2 ] && break
+            sleep 2
+          done
+          cat /tmp/mf-server.log
+          kill "$(cat /tmp/mf-server.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/pinggy.pid)" 2>/dev/null || true
+          [ "$(grep -c MF_REPLY_SENT /tmp/mf-server.log || true)" -ge 2 ]
+
+  peer-b-connect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for i in $(seq 1 120); do
+            ARTIFACT_URL=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-three-runner-endpoint"), ""))')
+            if [ -n "$ARTIFACT_URL" ]; then
+              curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$ARTIFACT_URL" -o /tmp/endpoint.zip
+              unzip -oq /tmp/endpoint.zip -d /tmp/mf-endpoint
+              break
+            fi
+            sleep 2
+          done
+          test -f /tmp/mf-endpoint/endpoint.txt
+          sed -n '1p' /tmp/mf-endpoint/endpoint.txt > /tmp/mf-host
+          sed -n '2p' /tmp/mf-endpoint/endpoint.txt > /tmp/mf-port
+          echo "MF_PEER_B_CONNECTING_TO $(cat /tmp/mf-host):$(cat /tmp/mf-port)"
+      - name: Send FP4 packet and verify TCP acknowledgement
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import socket, hashlib, pathlib, sys
+          host = pathlib.Path("/tmp/mf-host").read_text().strip()
+          port = int(pathlib.Path("/tmp/mf-port").read_text().strip())
+          payload = bytes([0x4d,0x46,0x34,0x01]) + bytes((i * 7 + 3) & 0xff for i in range(256))
+          digest = hashlib.sha256(payload).hexdigest()
+          with socket.create_connection((host, port), timeout=30) as s:
+              s.settimeout(30)
+              s.sendall(payload)
+              reply = b""
+              while True:
+                  part = s.recv(1024)
+                  if not part: break
+                  reply += part
+          expected = b"MF4|ACK|" + digest.encode()
+          print("MF_PEER_B_SENT_BYTES", len(payload))
+          print("MF_PEER_B_REPLY", reply.decode(errors="replace"))
+          if reply != expected: sys.exit("MF_PEER_B_TCP_FAIL")
+          print("MF_PEER_B_TCP_PASS")
+          PY
+
+  peer-c-connect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for i in $(seq 1 120); do
+            ARTIFACT_URL=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-three-runner-endpoint"), ""))')
+            if [ -n "$ARTIFACT_URL" ]; then
+              curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$ARTIFACT_URL" -o /tmp/endpoint.zip
+              unzip -oq /tmp/endpoint.zip -d /tmp/mf-endpoint
+              break
+            fi
+            sleep 2
+          done
+          test -f /tmp/mf-endpoint/endpoint.txt
+          sed -n '1p' /tmp/mf-endpoint/endpoint.txt > /tmp/mf-host
+          sed -n '2p' /tmp/mf-endpoint/endpoint.txt > /tmp/mf-port
+          echo "MF_PEER_C_CONNECTING_TO $(cat /tmp/mf-host):$(cat /tmp/mf-port)"
+      - name: Send FP4 packet and verify TCP acknowledgement
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import socket, hashlib, pathlib, sys
+          host = pathlib.Path("/tmp/mf-host").read_text().strip()
+          port = int(pathlib.Path("/tmp/mf-port").read_text().strip())
+          payload = bytes([0x4d,0x46,0x34,0x02]) + bytes((i * 11 + 9) & 0xff for i in range(256))
+          digest = hashlib.sha256(payload).hexdigest()
+          with socket.create_connection((host, port), timeout=30) as s:
+              s.settimeout(30)
+              s.sendall(payload)
+              reply = b""
+              while True:
+                  part = s.recv(1024)
+                  if not part: break
+                  reply += part
+          expected = b"MF4|ACK|" + digest.encode()
+          print("MF_PEER_C_SENT_BYTES", len(payload))
+          print("MF_PEER_C_REPLY", reply.decode(errors="replace"))
+          if reply != expected: sys.exit("MF_PEER_C_TCP_FAIL")
+          print("MF_PEER_C_TCP_PASS")
+          PY

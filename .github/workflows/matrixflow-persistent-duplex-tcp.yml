@@ -1,0 +1,219 @@
+name: MatrixFlow Persistent Bidirectional TCP Fabric
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-two-runner-fabric-v2
+    paths:
+      - .github/workflows/matrixflow-persistent-duplex-tcp.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  coordinator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Start concurrent persistent TCP coordinator
+        shell: bash
+        run: |
+          cat > /tmp/mf_duplex_server.py <<'PY'
+          import socket, threading, hashlib, time
+          WORKERS, ROUNDS, N = 8, 16, 4096
+          PACKED = N // 2
+          counts = {}
+          errors = []
+          lock = threading.Lock()
+          def recv_exact(c, n):
+              b = bytearray()
+              while len(b) < n:
+                  p = c.recv(n-len(b))
+                  if not p: raise ConnectionError(f"EOF {len(b)}/{n}")
+                  b.extend(p)
+              return bytes(b)
+          def pack(v):
+              return bytes((v[i] << 4) | v[i+1] for i in range(0,N,2))
+          def unpack(b):
+              a=[]
+              for x in b: a.extend((x>>4,x&15))
+              return a
+          def serve(c, addr):
+              try:
+                  c.settimeout(90)
+                  hello=recv_exact(c,5)
+                  if hello[:4] != b"MF4H": raise ValueError("bad hello")
+                  wid=hello[4]
+                  if not 1 <= wid <= WORKERS: raise ValueError("bad worker id")
+                  print("MF_DUPLEX_CONNECTED",wid,addr,flush=True)
+                  for rnd in range(ROUNDS):
+                      ping=recv_exact(c,6)
+                      if ping != b"MF4P"+bytes([wid,rnd]): raise ValueError(f"bad ping {wid}/{rnd}")
+                      c.sendall(b"MF4O"+bytes([wid,rnd]))
+                      vals=[(i*7+wid*3+rnd*5)%16 for i in range(N)]
+                      task=b"MF4Q"+bytes([wid,rnd])+pack(vals)
+                      c.sendall(task)
+                      result=recv_exact(c,6+PACKED)
+                      if result[:4]!=b"MF4R" or result[4]!=wid or result[5]!=rnd:
+                          raise ValueError(f"bad result frame {wid}/{rnd}")
+                      got=unpack(result[6:])
+                      exp=[(v*v+3*v+wid+rnd)%16 for v in vals]
+                      if got!=exp: raise ValueError(f"compute mismatch {wid}/{rnd}")
+                      digest=hashlib.sha256(result).digest()
+                      c.sendall(b"MF4A"+bytes([wid,rnd])+digest)
+                      with lock:
+                          counts[wid]=counts.get(wid,0)+1
+                      print("MF_DUPLEX_ROUND_PASS",wid,rnd,"NODES",len(got),flush=True)
+                  c.sendall(b"MF4D"+bytes([wid,ROUNDS]))
+                  print("MF_DUPLEX_WORKER_DONE",wid,flush=True)
+              except Exception as e:
+                  with lock: errors.append((str(addr),str(e)))
+                  print("MF_DUPLEX_ERROR",addr,repr(e),flush=True)
+              finally: c.close()
+          srv=socket.socket()
+          srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+          srv.bind(("127.0.0.1",8765))
+          srv.listen(32)
+          print("MF_DUPLEX_READY",flush=True)
+          threads=[]
+          for _ in range(WORKERS):
+              c,a=srv.accept()
+              t=threading.Thread(target=serve,args=(c,a),daemon=True)
+              t.start(); threads.append(t)
+          for t in threads: t.join()
+          srv.close()
+          total=sum(counts.values())
+          print("MF_DUPLEX_SUMMARY","WORKERS",len(counts),"ROUNDS",total,"NODES",total*N,"ERRORS",len(errors),flush=True)
+          if len(counts)!=WORKERS or total!=WORKERS*ROUNDS or errors: raise SystemExit(1)
+          print("MF_PERSISTENT_BIDIRECTIONAL_TCP_PASS",flush=True)
+          PY
+          python3 -u /tmp/mf_duplex_server.py > /tmp/mf-duplex.log 2>&1 &
+          echo $! > /tmp/mf-duplex.pid
+          for i in $(seq 1 20); do
+            grep -q MF_DUPLEX_READY /tmp/mf-duplex.log && break
+            sleep 1
+          done
+          cat /tmp/mf-duplex.log
+      - name: Expose coordinator through reverse TCP tunnel
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-client
+          (ssh -p 443 \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o ExitOnForwardFailure=yes \
+            -o ServerAliveInterval=20 \
+            -R0:127.0.0.1:8765 tcp@free.pinggy.io) > /tmp/mf-duplex-pinggy.log 2>&1 &
+          echo $! > /tmp/mf-duplex-pinggy.pid
+          for i in $(seq 1 90); do
+            grep -Eqi 'tcp://' /tmp/mf-duplex-pinggy.log && break
+            if ! kill -0 "$(cat /tmp/mf-duplex-pinggy.pid)" 2>/dev/null; then
+              cat /tmp/mf-duplex-pinggy.log
+              exit 1
+            fi
+            sleep 2
+          done
+          cat /tmp/mf-duplex-pinggy.log
+          python3 - <<'PY'
+          import re,pathlib,sys
+          s=pathlib.Path("/tmp/mf-duplex-pinggy.log").read_text(errors="replace")
+          m=re.search(r'tcp://([A-Za-z0-9.-]+):(\d{2,5})',s,re.I)
+          if not m: sys.exit("No public TCP endpoint from relay")
+          pathlib.Path("endpoint.txt").write_text(m.group(1)+"\n"+m.group(2)+"\n")
+          print("MF_DUPLEX_ENDPOINT",m.group(1),m.group(2))
+          PY
+      - name: Publish temporary endpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-duplex-endpoint
+          path: endpoint.txt
+          retention-days: 1
+      - name: Verify persistent sessions
+        shell: bash
+        run: |
+          for i in $(seq 1 240); do
+            grep -q MF_PERSISTENT_BIDIRECTIONAL_TCP_PASS /tmp/mf-duplex.log && break
+            kill -0 "$(cat /tmp/mf-duplex.pid)" 2>/dev/null || break
+            sleep 2
+          done
+          cat /tmp/mf-duplex.log
+          kill "$(cat /tmp/mf-duplex.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/mf-duplex-pinggy.pid)" 2>/dev/null || true
+          grep -q MF_PERSISTENT_BIDIRECTIONAL_TCP_PASS /tmp/mf-duplex.log
+
+  workers:
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker_id: [1,2,3,4,5,6,7,8]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Obtain coordinator endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for i in $(seq 1 120); do
+            URL=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((a["archive_download_url"] for a in d.get("artifacts",[]) if a["name"]=="mf-duplex-endpoint"),""))')
+            if [ -n "$URL" ]; then
+              curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$URL" -o /tmp/ep.zip
+              unzip -oq /tmp/ep.zip -d /tmp/ep
+              break
+            fi
+            sleep 2
+          done
+          test -f /tmp/ep/endpoint.txt
+          sed -n '1p' /tmp/ep/endpoint.txt > /tmp/host
+          sed -n '2p' /tmp/ep/endpoint.txt > /tmp/port
+      - name: Run 16 bidirectional exchanges over one TCP connection
+        env:
+          WORKER_ID: ${{ matrix.worker_id }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import socket,hashlib,pathlib,os,sys,time
+          wid=int(os.environ["WORKER_ID"]); ROUNDS=16; N=4096; PACKED=N//2
+          host=pathlib.Path("/tmp/host").read_text().strip()
+          port=int(pathlib.Path("/tmp/port").read_text().strip())
+          def rx(s,n):
+              b=bytearray()
+              while len(b)<n:
+                  p=s.recv(n-len(b))
+                  if not p: raise ConnectionError(f"EOF {len(b)}/{n}")
+                  b.extend(p)
+              return bytes(b)
+          def unpack(b):
+              a=[]
+              for x in b:a.extend((x>>4,x&15))
+              return a
+          started=time.perf_counter()
+          with socket.create_connection((host,port),timeout=60) as s:
+              s.settimeout(60)
+              s.sendall(b"MF4H"+bytes([wid]))
+              for rnd in range(ROUNDS):
+                  s.sendall(b"MF4P"+bytes([wid,rnd]))
+                  if rx(s,6)!=b"MF4O"+bytes([wid,rnd]): sys.exit("heartbeat/pong mismatch")
+                  task=rx(s,6+PACKED)
+                  if task[:4]!=b"MF4Q" or task[4]!=wid or task[5]!=rnd: sys.exit("task header mismatch")
+                  vals=unpack(task[6:])
+                  if len(vals)!=N: sys.exit("wrong FP4 task size")
+                  out=[(v*v+3*v+wid+rnd)%16 for v in vals]
+                  packed=bytes((out[i]<<4)|out[i+1] for i in range(0,N,2))
+                  frame=b"MF4R"+bytes([wid,rnd])+packed
+                  s.sendall(frame)
+                  ack=rx(s,38)
+                  if ack[:6]!=b"MF4A"+bytes([wid,rnd]) or ack[6:]!=hashlib.sha256(frame).digest():
+                      sys.exit(f"ack/checksum mismatch round {rnd}")
+              done=rx(s,6)
+              if done!=b"MF4D"+bytes([wid,ROUNDS]): sys.exit("final completion frame mismatch")
+          elapsed=time.perf_counter()-started
+          print("MF_DUPLEX_WORKER",wid,"ROUNDS",ROUNDS,"NODES",ROUNDS*N,"SECONDS",round(elapsed,3))
+          print("MF_PERSISTENT_SESSION_PASS",flush=True)
+          PY
