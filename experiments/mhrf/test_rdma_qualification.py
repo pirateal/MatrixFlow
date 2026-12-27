@@ -52,6 +52,34 @@ class RDMATests(unittest.TestCase):
         ]
         self.assertEqual(probe.choose_gid(entries)["index"], 4)
 
+    def test_ibv_devinfo_gid_parser(self):
+        sample = """hca_id: mlx5_0
+        port: 1
+                link_layer: Ethernet
+                GID[  0]: fe80::1234:5678:abcd:1
+                GID[  1]: ::ffff:10.1.2.3
+"""
+        gids = probe.parse_ibv_devinfo_gids(sample, "mlx5_0", "eth0")
+        self.assertEqual([g["index"] for g in gids], [0, 1])
+        self.assertEqual(gids[0]["type"], "link-local (RoCE version unknown)")
+        self.assertIn("RoCE v2", gids[1]["type"])
+        self.assertNotIn("10.1.2.3", str(gids))
+
+    def test_linux_sysfs_port_state_normalization(self):
+        device = {
+            "name": "mana_0",
+            "listed_by_ibv_devices": True,
+            "ibv_devinfo_available": True,
+            "ports": [{"state": "4: ACTIVE", "physical_state": "5: LinkUp"}],
+            "gid_entries": [{"index": 0, "type": "RoCE v2", "netdev": "eth0"}],
+            "rdma_link": [],
+        }
+        result = probe.classify([device], {
+            "libmana_provider": False, "libmlx5_provider": False,
+            "librdmacm": True,
+        }, {"available": True})
+        self.assertEqual(result["state"], "LOCAL_RDMA_READY")
+
     def test_provider_library_detection(self):
         result = probe._provider_libraries(
             "libibverbs.so.1 libmana-rdmav34.so libmlx5-rdmav50.so librdmacm.so.1"
