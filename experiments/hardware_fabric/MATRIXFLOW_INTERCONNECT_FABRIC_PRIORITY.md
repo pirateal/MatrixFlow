@@ -161,3 +161,36 @@ Sources:
 - OpenUCX FAQ: https://openucx.readthedocs.io/en/master/faq.html
 - OpenUCX FAQ source: https://github.com/openucx/ucx/blob/master/docs/source/faq.md
 - NVIDIA MLNX-EN documentation (RoCE enablement and GID-table behavior): https://docs.nvidia.com/networking/display/mlnxenv230705/roce
+
+
+## UCX runner transport inventory — 27 December 2026
+
+The UCX workflow completed successfully on both runs:
+- Run 52068860363: two Linux x64 samples and one Linux ARM64 sample.
+- Run 52068868533: two Linux x64 samples and one Linux ARM64 sample.
+All six jobs completed successfully and uploaded probe artifacts. This is inventory evidence only; no peer connection or RDMA transfer was attempted.
+
+The artifacts show an important distinction between a verbs provider being installed and a usable RDMA transport being exposed to UCX:
+
+| Sample | UCX version | UCX network transports | RDMA finding |
+|---|---:|---|---|
+| Linux x64 sample 1 (run 3) | 1.20.0 | TCP on `enp39s0`, loopback; shared-memory transports | No RDMA device in UCX |
+| Linux x64 sample 2 (run 3) | 1.20.0 | TCP on `eth0`, loopback; shared-memory transports | No RDMA device in UCX |
+| Linux ARM64 sample 1 (run 3) | 1.16.0 | TCP on `eth0`, loopback; shared-memory transports | `mlx5_0` memory domain appears, but UCX reports **no supported devices found** |
+| Linux ARM64 sample 1 (run 4) | 1.16.0 | TCP on `eth0`, loopback; shared-memory transports | Microsoft MANA `mana_0:1` exposes `rc_verbs` and `ud_verbs` |
+| Linux x64 sample 1 (run 4) | 1.20.0 | TCP on `enp39s0`, loopback; shared-memory transports | No RDMA device in UCX |
+| Linux x64 sample 2 (run 4) | 1.20.0 | TCP on `eth0`, loopback; shared-memory transports | MANA is visible to the verbs inventory, but UCX does not enumerate a MANA transport |
+
+The strongest current candidate is the ARM64 MANA sample from run 52068868533. Its read-only inventory reports an ACTIVE Ethernet RDMA port, a 25 Gb/s reported rate, 16 GID slots with RoCE v2 entries, and UCX enumerates `rc_verbs` and `ud_verbs` on `mana_0:1`. The reported rate is not a benchmark, and the guest-visible MANA device does not prove a direct physical NIC path.
+
+The Mellanox result is more nuanced than the earlier zero-GID observation alone: in the UCX ARM64 sample from run 52068860363, UCX loads an `mlx5_0` memory domain but explicitly reports no supported devices. Thus UCX cannot currently select an mlx5 RDMA network device in that guest, even though the verbs/provider layer detects the device. The Mellanox port also has an empty GID table. This is a clear blocker for using that sample as an RDMA endpoint without provider-side changes, which we should not attempt on hosted infrastructure.
+
+### Engineering conclusion
+
+1. **Prioritise MANA/ARM64 as the first UCX-RDMA candidate**, not the Mellanox guest.
+2. Find a second authorised host with the same usable MANA RoCE transport and a known routable peer path. A single RDMA-capable runner is insufficient.
+3. Before any network test, record the selected device, port, GID type/index, netdev mapping, interface address family, route and UCX transport. Keep private IP/GID details out of public logs.
+4. On two approved endpoints, run a bounded UCX client/server transfer with the RDMA transport explicitly constrained, then a separate TCP-only control. Verify the received bytes and SHA-256. Do not accept a successful UCX connection if it silently selected TCP.
+5. If no second compatible and reachable host can be found, use the MANA runner only for local provider initialization tests and report that inter-host RDMA remains unproven.
+
+The UCX capability estimates printed by `ucx_info -d` are provider estimates, not measured throughput. The next acceptance gate remains a real remote write/read between two distinct hosts with independently verified data.
