@@ -29,6 +29,7 @@ import petals.client.routing.sequence_manager as sequence_manager_module
 sequence_manager_module.DHT = MatrixFlowIPFSDHT
 
 from petals import AutoDistributedModelForCausalLM
+from petals.client.inference_session import _ServerInferenceSession
 
 MODEL_NAME = os.environ.get("MODEL_NAME", "bigscience/bloom-560m")
 DHT_PREFIX = os.environ["MF_DHT_PREFIX"]
@@ -56,9 +57,61 @@ runtime: dict = {
     "last_metrics": None,
     "request_count": 0,
     "warmup_seconds": None,
+    "selected_route": [],
+    "peer_rtts_seconds": {},
+    "use_server_to_server": True,
+    "span_timings": [],
 }
 petals_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="matrixflow-petals")
 generation_lock = asyncio.Lock()
+
+# Time each remote span call at the client boundary. This includes transport,
+# serialization, remote execution and response delivery, while the worker-side
+# inference_step timer measures just the transformer kernel execution.
+_original_server_span_step = _ServerInferenceSession.step
+
+
+def _matrixflow_timed_server_span_step(self, inputs, prompts, hypo_ids, *, step_id):
+    started = time.perf_counter()
+    peer_id = str(self.span.peer_id)
+    position_before = int(self.position)
+    input_shape = list(inputs.shape)
+    input_bytes = int(inputs.numel() * inputs.element_size())
+    try:
+        output = _original_server_span_step(
+            self, inputs, prompts, hypo_ids, step_id=step_id
+        )
+    except BaseException as exc:
+        event = {
+            "peer_id": peer_id,
+            "blocks": [int(self.span.start), int(self.span.end)],
+            "position": position_before,
+            "input_shape": input_shape,
+            "input_bytes": input_bytes,
+            "seconds": round(time.perf_counter() - started, 6),
+            "status": "error",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+        runtime["span_timings"].append(event)
+        print("MFC_CLIENT_SPAN_STEP=" + json.dumps(event, sort_keys=True), flush=True)
+        raise
+    event = {
+        "peer_id": peer_id,
+        "blocks": [int(self.span.start), int(self.span.end)],
+        "position": position_before,
+        "input_shape": input_shape,
+        "input_bytes": input_bytes,
+        "output_shape": list(output.shape),
+        "output_bytes": int(output.numel() * output.element_size()),
+        "seconds": round(time.perf_counter() - started, 6),
+        "status": "pass",
+    }
+    runtime["span_timings"].append(event)
+    print("MFC_CLIENT_SPAN_STEP=" + json.dumps(event, sort_keys=True), flush=True)
+    return output
+
+
+_ServerInferenceSession.step = _matrixflow_timed_server_span_step
 
 
 def _is_online(server_info) -> bool:
@@ -152,6 +205,53 @@ def _load_distributed_model():
     print(
         f"MFC_API_RPC_CONFIG=request_timeout={RPC_REQUEST_TIMEOUT} "
         f"max_retries={manager.config.max_retries} ping_timeout={manager.config.ping_timeout}",
+        flush=True,
+    )
+
+    # Record the route actually selected by Petals' min-latency scheduler and
+    # its measured gateway-to-peer RTTs before the generation benchmark.
+    peer_rtts = manager.ping_aggregator.to_dict()
+    route_spans = manager.make_sequence(
+        0, block_count, mode="min_latency", cache_tokens_needed=MAX_SESSION_LENGTH
+    )
+    worker_names = {item["peer_id"]: item["name"] for item in workers}
+    route_summary = []
+    peer_rtts_summary = {}
+    for peer_id, rtt in peer_rtts.items():
+        peer_rtts_summary[str(peer_id)] = (
+            float(rtt) if isinstance(rtt, (int, float)) else None
+        )
+    for span in route_spans:
+        peer_key = str(span.peer_id)
+        next_pings = getattr(span.server_info, "next_pings", None) or {}
+        route_summary.append(
+            {
+                "peer_id": peer_key,
+                "worker": worker_names.get(peer_key, peer_key),
+                "blocks": [int(span.start), int(span.end)],
+                "gateway_rtt_seconds": peer_rtts_summary.get(peer_key),
+                "next_peer_rtts_seconds": {
+                    str(key): float(value)
+                    for key, value in next_pings.items()
+                    if isinstance(value, (int, float))
+                },
+            }
+        )
+    runtime["selected_route"] = route_summary
+    runtime["peer_rtts_seconds"] = peer_rtts_summary
+    runtime["use_server_to_server"] = bool(
+        getattr(manager.config, "use_server_to_server", False)
+    )
+    print(
+        "MFC_API_ROUTE_SELECTION="
+        + json.dumps(
+            {
+                "spans": route_summary,
+                "gateway_peer_rtts_seconds": peer_rtts_summary,
+                "use_server_to_server": runtime["use_server_to_server"],
+            },
+            sort_keys=True,
+        ),
         flush=True,
     )
 
@@ -308,6 +408,7 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
     if session is None or getattr(session, "_closed", False):
         raise RuntimeError("Petals KV session is not available")
 
+    runtime["span_timings"] = []
     generation_start = time.perf_counter()
     input_ids = tokenizer(prompt, return_tensors="pt").input_ids
     if input_ids.ndim != 2 or input_ids.shape[0] != 1:
@@ -406,6 +507,10 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
         "conversation_position_end": session_position_end,
         "conversation_capacity": MAX_SESSION_LENGTH,
         "generation_api_calls": 1,
+        "selected_route": runtime["selected_route"],
+        "peer_rtts_seconds": runtime["peer_rtts_seconds"],
+        "use_server_to_server": runtime["use_server_to_server"],
+        "span_timings": list(runtime["span_timings"]),
     }
     runtime["request_count"] += 1
     runtime["last_metrics"] = result
@@ -506,6 +611,9 @@ async def workers():
         "count": len(runtime["workers"]),
         "remote_blocks": runtime["remote_blocks"],
         "workers": runtime["workers"],
+        "selected_route": runtime["selected_route"],
+        "peer_rtts_seconds": runtime["peer_rtts_seconds"],
+        "use_server_to_server": runtime["use_server_to_server"],
     }
 
 
