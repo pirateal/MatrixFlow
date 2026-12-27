@@ -13,7 +13,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: mhrf-phase4-direct-tcp-${{ github.ref }}
+  group: mhrf-phase4-direct-tcp-v2-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
