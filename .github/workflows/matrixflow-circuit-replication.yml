@@ -12,7 +12,7 @@ on:
       - "experiments/circuit_replication/matrixflow_fp4_circuit_bridge.cpp"
       - ".github/workflows/matrixflow-circuit-replication.yml"
   workflow_dispatch:
-  inputs:
+    inputs:
     profile:
       description: Quick smoke test by default; full cache sweep only when explicitly selected
       type: choice
@@ -25,10 +25,25 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
+  actions: write
   contents: read
 
 jobs:
+  cancel-unintended-xeon-cohort:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, 'CANCEL_UNINTENDED_XEON_COHORT')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Cancel accidental full acquisition cohort
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api --method POST repos/$GITHUB_REPOSITORY/actions/runs/52134880652/cancel
+          echo "CANCEL_UNINTENDED_XEON_COHORT=REQUESTED"
+
   circuit-replication:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, 'CANCEL_UNINTENDED_XEON_COHORT')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
