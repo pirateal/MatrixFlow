@@ -268,11 +268,18 @@ static Tensor reference_graph() {
     Tensor transposed; transposed.rows=32; transposed.cols=16; transposed.values.resize(nonlinear.values.size());
     for (std::size_t r=0;r<16;++r) for (std::size_t c=0;c<32;++c)
         transposed.values[c*16+r]=nonlinear.values[r*32+c];
-    Tensor biased; biased.rows=32; biased.cols=16; biased.values.resize(transposed.values.size());
-    for (std::size_t i=0;i<biased.values.size();++i) biased.values[i]=static_cast<std::uint8_t>((transposed.values[i]+5u)&15u);
-    Tensor output; output.rows=32; output.cols=16; output.values.resize(biased.values.size());
+    Tensor keyed; keyed.rows=32; keyed.cols=16; keyed.values.resize(transposed.values.size());
+    for (std::size_t i=0;i<keyed.values.size();++i)
+        keyed.values[i]=static_cast<std::uint8_t>((transposed.values[i]^9u)&15u);
+    Tensor biased; biased.rows=32; biased.cols=16; biased.values.resize(keyed.values.size());
+    for (std::size_t i=0;i<biased.values.size();++i)
+        biased.values[i]=static_cast<std::uint8_t>((keyed.values[i]+5u)&15u);
+    Tensor summed; summed.rows=32; summed.cols=16; summed.values.resize(biased.values.size());
+    for (std::size_t i=0;i<summed.values.size();++i)
+        summed.values[i]=static_cast<std::uint8_t>((rotated.values[i]+biased.values[i])&15u);
+    Tensor output; output.rows=32; output.cols=16; output.values.resize(summed.values.size());
     for (std::size_t i=0;i<output.values.size();++i)
-        output.values[i]=static_cast<std::uint8_t>((rotated.values[i]^biased.values[i])&15u);
+        output.values[i]=static_cast<std::uint8_t>((summed.values[i]^rotated.values[i])&15u);
     return output;
 }
 
