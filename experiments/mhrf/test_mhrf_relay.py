@@ -38,9 +38,10 @@ class RelayTests(unittest.TestCase):
         self.store.publish("a"*32,"sender","receiver","b"*32,"forward",b"x")
         self.assertEqual(self.store.receive("a"*32,"intruder","b"*32,"forward")[0],403)
     def test_payload_and_capacity_limits(self):
-        self.assertEqual(self.store.publish("a"*32,"s","r","b"*32,"forward",b"x"*33)[0],413)
-        self.assertEqual(self.store.publish("a"*32,"s","r","b"*32,"forward",b"x"*32)[0],201)
-        self.assertEqual(self.store.publish("c"*32,"s","r","d"*32,"forward",b"y"*33)[0],413)
+        limited=RelayStore("secret",max_payload=40,max_total=64)
+        self.assertEqual(limited.publish("a"*32,"s","r","b"*32,"forward",b"x"*41)[0],413)
+        self.assertEqual(limited.publish("a"*32,"s","r","b"*32,"forward",b"x"*32)[0],201)
+        self.assertEqual(limited.publish("c"*32,"s","r","d"*32,"forward",b"y"*33)[0],429)
     def test_expiry(self):
         self.store.ttl=0
         self.store.publish("a"*32,"s","r","b"*32,"forward",b"x")
