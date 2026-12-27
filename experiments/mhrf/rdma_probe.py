@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""MHRF RDMA provider and port qualification probe.
+
+This probe separates kernel-visible RDMA devices, userspace verbs providers,
+GID/netdev mapping and readiness for an RDMA-CM perftest. A local ACTIVE link
+does not imply that a second worker is reachable.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import platform
+import re
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+def run(command: list[str], timeout: float = 10.0) -> dict[str, Any]:
+    try:
+        result = subprocess.run(command, text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, timeout=timeout, check=False)
+        return {"available": True, "returncode": result.returncode,
+                "stdout": result.stdout.strip(), "stderr": result.stderr.strip()}
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"available": False, "error": str(exc), "stdout": "", "stderr": ""}
+
+
+def read_text(path: Path) -> str | None:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return None
+
+
+def parse_rdma_link(text: str) -> list[dict[str, Any]]:
+    links = []
+    pattern = re.compile(
+        r"link\s+(?P<device>[^/\s]+)/(?P<port>\d+)\s+"
+        r"state\s+(?P<state>\S+)\s+physical_state\s+(?P<physical>\S+)"
+        r"(?:\s+netdev\s+(?P<netdev>\S+))?"
+    )
+    for line in text.splitlines():
+        match = pattern.search(line)
+        if match:
+            row = match.groupdict()
+            row["port"] = int(row["port"])
+            links.append(row)
+    return links
+
+
+def parse_ibv_devices(text: str) -> list[str]:
+    devices = []
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) >= 2 and fields[0].lower() not in ("device", "------"):
+            if re.fullmatch(r"[A-Za-z0-9_.-]+", fields[0]):
+                devices.append(fields[0])
+    return sorted(set(devices))
+
+
+def parse_gid_entries(device_root: Path) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    for port_dir in sorted((device_root / "ports").glob("*")):
+        port = port_dir.name
+        gid_dir = port_dir / "gids"
+        type_dir = port_dir / "gid_attrs/types"
+        netdev_dir = port_dir / "gid_attrs/ndevs"
+        for gid_path in sorted(gid_dir.glob("*"), key=lambda p: int(p.name) if p.name.isdigit() else 999999):
+            if not gid_path.name.isdigit():
+                continue
+            index = int(gid_path.name)
+            gid = read_text(gid_path) or ""
+            gid_type = read_text(type_dir / str(index)) or "unknown"
+            netdev = read_text(netdev_dir / str(index))
+            if not gid or gid in ("::", "0.0.0.0", "0000:0000:0000:0000:0000:0000:0000:0000"):
+                continue
+            entries.append({
+                "port": int(port) if port.isdigit() else port,
+                "index": index, "type": gid_type, "netdev": netdev,
+                "usable": True,
+            })
+    return entries
+
+
+def choose_gid(entries: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not entries:
+        return None
+
+    def score(item: dict[str, Any]) -> tuple[int, int, int]:
+        kind = str(item.get("type", "")).lower()
+        return (
+            3 if "roce v2" in kind else 2 if "roce v1" in kind else 1,
+            1 if item.get("netdev") else 0,
+            -int(item.get("index", 999999)),
+        )
+    return sorted(entries, key=score, reverse=True)[0]
+
+
+def _provider_libraries(ldconfig_text: str) -> dict[str, bool]:
+    text = ldconfig_text.lower()
+    return {
+        "libibverbs": "libibverbs.so" in text,
+        "libmana_provider": "libmana-rdmav" in text,
+        "libmlx5_provider": "libmlx5-rdmav" in text,
+        "librdmacm": "librdmacm.so" in text,
+    }
+
+
+def classify(devices: list[dict[str, Any]], libs: dict[str, bool],
+             perftest: dict[str, Any]) -> dict[str, Any]:
+    if not devices:
+        return {"state": "NO_KERNEL_RDMA_DEVICE",
+                "detail": "No RDMA device is visible in sysfs."}
+    usable = [d for d in devices if d.get("listed_by_ibv_devices")
+              and d.get("ibv_devinfo_available")]
+    if not usable:
+        return {"state": "KERNEL_DEVICE_USERSPACE_UNAVAILABLE",
+                "detail": "Kernel RDMA device exists but libibverbs could not open it."}
+    ready = []
+    for device in usable:
+        name = device["name"]
+        expected_provider = (
+            libs.get("libmana_provider") if name.startswith("mana")
+            else libs.get("libmlx5_provider") if name.startswith("mlx5")
+            else True
+        )
+        active = any(
+            (p.get("state") or "").lower() == "active"
+            and (p.get("physical_state") or "").lower().replace("_", "") == "linkup"
+            for p in device.get("ports", [])
+        ) or any(
+            (l.get("state") or "").lower() == "active"
+            and (l.get("physical") or "").lower().replace("_", "") == "linkup"
+            for l in device.get("rdma_link", [])
+        )
+        gid = choose_gid(device.get("gid_entries", []))
+        if expected_provider and active and gid:
+            ready.append({"device": name, "gid_index": gid["index"],
+                          "gid_type": gid["type"], "netdev": gid.get("netdev")})
+    if not ready:
+        return {"state": "VERBS_DEVICE_NO_ACTIVE_ROCE_GID",
+                "detail": "Userspace verbs opened a device, but no active port with a usable GID was found."}
+    if not perftest.get("available"):
+        return {"state": "VERBS_READY_PERFTEST_MISSING",
+                "detail": "A usable verbs/GID device exists, but ib_write_bw is unavailable.",
+                "candidate_devices": ready}
+    return {"state": "LOCAL_RDMA_READY",
+            "detail": "Userspace verbs opened an active device with a usable GID and perftest is installed.",
+            "candidate_devices": ready}
+
+
+def collect() -> dict[str, Any]:
+    rdma_links_result = run(["rdma", "link"])
+    ibv_devices_result = run(["ibv_devices"])
+    ibv_info = run(["ibv_devinfo", "-v"], timeout=20.0)
+    ldconfig = run(["ldconfig", "-p"])
+    provider_libraries = _provider_libraries(ldconfig.get("stdout", ""))
+    sys_devices = sorted(p.name for p in Path("/sys/class/infiniband").glob("*"))
+    verbs_devices = parse_ibv_devices(ibv_devices_result.get("stdout", ""))
+
+    devices: list[dict[str, Any]] = []
+    for name in sys_devices:
+        root = Path("/sys/class/infiniband") / name
+        driver_path = root / "device/driver"
+        try:
+            driver = driver_path.resolve().name if driver_path.exists() else None
+        except OSError:
+            driver = None
+        ports = []
+        for port_dir in sorted((root / "ports").glob("*")):
+            port = port_dir.name
+            ports.append({
+                "port": int(port) if port.isdigit() else port,
+                "state": read_text(port_dir / "state"),
+                "physical_state": read_text(port_dir / "phys_state"),
+                "link_layer": read_text(port_dir / "link_layer"),
+                "gid_table_length": read_text(port_dir / "gid_tbl_len"),
+            })
+        gids = parse_gid_entries(root)
+        device_info = run(["ibv_devinfo", "-d", name], timeout=15.0)
+        links = [x for x in parse_rdma_link(rdma_links_result.get("stdout", ""))
+                 if x["device"] == name]
+        devices.append({
+            "name": name, "kernel_driver": driver,
+            "rdma_link": links, "ports": ports,
+            "gid_entries": gids, "preferred_gid": choose_gid(gids),
+            "listed_by_ibv_devices": name in verbs_devices,
+            "ibv_devinfo_returncode": device_info.get("returncode"),
+            "ibv_devinfo_available": device_info.get("returncode") == 0,
+            "ibv_devinfo_stderr": device_info.get("stderr") or device_info.get("error"),
+            "ibv_devinfo_output": device_info.get("stdout"),
+        })
+
+    perftest_help = run(["ib_write_bw", "--help"], timeout=10.0)
+    help_text = (perftest_help.get("stdout", "") + "\n" + perftest_help.get("stderr", "")).lower()
+    perftest = {
+        "available": perftest_help.get("available", False)
+                     and perftest_help.get("returncode") in (0, 1),
+        "rdma_cm": "-r" in help_text or "rdma_cm" in help_text,
+        "gid_index": "-x" in help_text or "gid" in help_text,
+        "data_validation": "data_validation" in help_text,
+        "help_excerpt": "\n".join((perftest_help.get("stdout") or perftest_help.get("stderr") or "").splitlines()[:80]),
+    }
+
+    fmt = "$" + "{binary:Package}=" + "$" + "{Version}" + chr(10)
+    packages = run(["dpkg-query", "-W", "-f=" + fmt,
+                    "rdma-core", "ibverbs-providers", "ibverbs-utils", "perftest"])
+    modules = {
+        "mana_ib": run(["modinfo", "mana_ib"]),
+        "mlx5_ib": run(["modinfo", "mlx5_ib"]),
+        "mlx5_core": run(["modinfo", "mlx5_core"]),
+    }
+    lspci = run(["lspci", "-Dnnk"])
+    pci_lines = [
+        line for line in (lspci.get("stdout") or "").splitlines()
+        if any(term in line.lower() for term in
+               ("mellanox", "connectx", "microsoft corporation device", "1414:00ba"))
+    ]
+
+    return {
+        "schema_version": "mhrf.rdma-qualification.v1",
+        "captured_utc": datetime.now(timezone.utc).isoformat(),
+        "architecture": platform.machine(),
+        "kernel": run(["uname", "-r"]).get("stdout"),
+        "userspace_packages": packages.get("stdout"),
+        "provider_libraries": provider_libraries,
+        "verbs_devices": verbs_devices,
+        "sysfs_rdma_devices": sys_devices,
+        "rdma_links": parse_rdma_link(rdma_links_result.get("stdout", "")),
+        "rdma_link_command": rdma_links_result,
+        "ibv_devices_command": ibv_devices_result,
+        "ibv_devinfo_command": ibv_info,
+        "devices": devices,
+        "perftest": perftest,
+        "kernel_modules": modules,
+        "rdma_pci_devices": pci_lines,
+        "classification": classify(devices, provider_libraries, perftest),
+    }
+
+
+def self_test() -> int:
+    links = parse_rdma_link(
+        "link manae_0/1 state ACTIVE physical_state LINK_UP\n"
+        "link mana_0/1 state ACTIVE physical_state LINK_UP netdev eth0\n"
+        "link mlx5_0/1 state DOWN physical_state DISABLED netdev enp1s0\n"
+    )
+    assert len(links) == 3
+    assert links[1]["netdev"] == "eth0"
+    assert links[2]["state"] == "DOWN"
+    devices = parse_ibv_devices(
+        "    device                 node GUID\n"
+        "    ------                 ---------\n"
+        "    mana_0                 0011223344556677\n"
+        "    mlx5_0                 8899aabbccddeeff\n"
+    )
+    assert devices == ["mana_0", "mlx5_0"]
+    entries = [
+        {"index": 0, "type": "RoCE v1", "netdev": "eth0", "usable": True},
+        {"index": 4, "type": "RoCE v2", "netdev": "eth0", "usable": True},
+    ]
+    assert choose_gid(entries)["index"] == 4
+    assert _provider_libraries(
+        "libmana-rdmav34.so libmlx5-rdmav50.so libibverbs.so"
+    ) == {
+        "libibverbs": True, "libmana_provider": True,
+        "libmlx5_provider": True, "librdmacm": False,
+    }
+    print("MHRF_RDMA_PROBE_SELFTEST=PASS")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=("collect", "self-test"))
+    parser.add_argument("--output")
+    args = parser.parse_args()
+    if args.command == "self-test":
+        return self_test()
+    profile = collect()
+    if args.output:
+        output = Path(args.output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(profile, indent=2, sort_keys=True) + "\n")
+    print(json.dumps({
+        "MHRF_RDMA_PROBE": "COMPLETE",
+        "architecture": profile["architecture"],
+        "sysfs_devices": profile["sysfs_rdma_devices"],
+        "verbs_devices": profile["verbs_devices"],
+        "classification": profile["classification"]["state"],
+    }, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
