@@ -92,6 +92,7 @@ def make_handler(store):
 
         def do_POST(self):
             if not self.auth():
+                print("MHRF_RELAY_EVENT "+json.dumps({"method":"POST","path":self.path.split("?")[0],"status":403,"error":"forbidden","auth":"failed"}), flush=True)
                 self.send_json(403, {"error":"forbidden"}); return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -109,6 +110,8 @@ def make_handler(store):
                                              meta.get("nonce",""), meta.get("leg",""))
                 else:
                     code, result = 404, {"error":"not_found"}
+                if path in ("/ack", "/publish"):
+                    print("MHRF_RELAY_EVENT "+json.dumps({"method":"POST","path":path,"status":code,"error":result.get("error"),"auth":"ok"}), flush=True)
                 self.send_json(code, result)
             except Exception:
                 self.send_json(400, {"error":"bad_request"})
