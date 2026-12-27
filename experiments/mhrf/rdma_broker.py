@@ -48,6 +48,8 @@ class RDMABroker:
             "local_state": str(profile.get("local_state") or "")[:80],
             "provider_ready": bool(profile.get("provider_ready")),
             "gid_type": str(profile.get("gid_type") or "")[:40],
+            "gid_index": profile.get("gid_index"),
+            "gid_address_family": str(profile.get("gid_address_family") or "")[:24],
             "netdev": str(profile.get("netdev") or "")[:40],
             "perftest_version": str(profile.get("perftest_version") or "")[:80],
             "registered_unix": time.time(),
