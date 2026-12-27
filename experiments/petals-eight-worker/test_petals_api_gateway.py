@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-import urllib.request\nimport urllib.error
+import urllib.request
+import urllib.error
 
 import websockets
 
