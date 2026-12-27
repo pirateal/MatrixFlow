@@ -17,7 +17,7 @@ static inline int8_t get(const std::vector<uint8_t>& p,size_t i) {
 }
 static std::vector<uint8_t> packed(size_t n,uint32_t seed) {
     std::mt19937 r(seed); std::vector<uint8_t> v(n/2);
-    for(auto& x:v)x=uint8_t(r()); return v;
+    for(auto& x:v) { x=uint8_t(r()); }\n    return v;
 }
 static int64_t scalar(const std::vector<uint8_t>&a,const std::vector<uint8_t>&b,size_t n) {
     int64_t s=0; for(size_t i=0;i<n;++i)s+=int32_t(get(a,i))*int32_t(get(b,i)); return s;
