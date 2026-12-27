@@ -485,7 +485,8 @@ void benchmark_quick(const std::string& output_path) {
               << " scalar_nodes_per_second=" << chain_scalar_rate
               << " plane_resident_to_scalar_ratio=" << std::setprecision(3)
               << chain_scalar_s / chain_resident_s << " exact=true\n";
-    std::cout << "plane_input_encode_seconds=" << input_plane_encode_s
+    std::cout << "plane_input_encode_microseconds=" << std::fixed << std::setprecision(1)
+              << (input_plane_encode_s * 1.0e6)
               << " break_even_reuses=" << resident_break_even_reuses << "\n";
     std::cout << "Report written to " << output_path << "\n";
 }
