@@ -53,7 +53,7 @@ Useful starting points: [Matrix-chip-list](../Matrix-chip-list), [Matrix-chip-li
 
 ## 2. Cache Hunter and cache-resident computing
 
-<badge>Historical acquisition verified; performance qualification pending</badge>
+**Status:** historical acquisition verified; performance qualification pending.
 
 **Objective:** discover high-cache CPU workers, qualify them by measured capabilities, and keep useful MatrixFlow working sets local to each host.
 
@@ -70,7 +70,7 @@ Key files:
 
 ## 3. Cache-resident virtual circuit fabric (ICRB)
 
-<badge color="success">Native prototype implemented and locally validated</badge>
+**Status:** native prototype implemented and locally validated.
 
 **Objective:** instantiate large populations of logical MatrixFlow circuit instances in compact matrix/bit-plane representations, then execute those instances near the CPU cores while their working data remains cache-local.
 
