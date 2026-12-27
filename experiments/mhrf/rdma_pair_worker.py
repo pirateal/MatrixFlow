@@ -184,6 +184,8 @@ def main() -> int:
         "local_state": profile.get("classification", {}).get("state"),
         "provider_ready": bool(selected and private_ip),
         "gid_type": selected.get("gid_type") if selected else "",
+        "gid_index": selected.get("gid_index") if selected else "",
+        "gid_address_family": selected.get("address_family") if selected else "",
         "netdev": selected.get("netdev") if selected else "",
         "perftest_version": version,
     }
