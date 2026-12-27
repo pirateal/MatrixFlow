@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Direct TCP latency and throughput qualification for MatrixFlow MHRF."""
-import argparse, hashlib, json, math, platform, socket, struct, threading, time, urllib.request
+import argparse, hashlib, json, math, platform, socket, struct, threading, time, urllib.request, statistics
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 MAX_FRAME=2*1024*1024
@@ -44,6 +44,12 @@ def auth_post(url,secret,obj):
     with urllib.request.urlopen(req,timeout=10) as r: return json.loads(r.read())
 def pct(xs,p):
     ys=sorted(xs); return round(ys[min(len(ys)-1,max(0,math.ceil(p*len(ys))-1))]*1000,3)
+def socket_snapshot(sock):
+    try:
+        congestion=sock.getsockopt(socket.IPPROTO_TCP,getattr(socket,"TCP_CONGESTION",13),16).split(bytes([0]),1)[0].decode(errors="replace")
+    except OSError:
+        congestion="unavailable"
+    return {"send_buffer_bytes":sock.getsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF),"receive_buffer_bytes":sock.getsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF),"congestion_control":congestion}
 def latency(peer,port,nodelay,count=200):
     samples=[]; payload=b"MHRF-PING"
     with socket.create_connection((peer,port),timeout=5) as s:
@@ -52,7 +58,7 @@ def latency(peer,port,nodelay,count=200):
             t=time.perf_counter(); send_frame(s,payload); got=recv_frame(s)
             if got!=payload: raise RuntimeError("latency echo mismatch")
             samples.append(time.perf_counter()-t)
-        info={"tcp_nodelay":nodelay,"samples":count,"median_ms":pct(samples,.5),"p95_ms":pct(samples,.95),"p99_ms":pct(samples,.99),"min_ms":round(min(samples)*1000,3),"max_ms":round(max(samples)*1000,3)}
+        info={"tcp_nodelay":nodelay,"samples":count,"median_ms":pct(samples,.5),"p95_ms":pct(samples,.95),"p99_ms":pct(samples,.99),"min_ms":round(min(samples)*1000,3),"max_ms":round(max(samples)*1000,3),"jitter_mean_abs_delta_ms":round(statistics.mean(abs(b-a) for a,b in zip(samples,samples[1:]))*1000,4),**socket_snapshot(s)}
     return info
 def bulk_stream(peer,port,stream_mib,nodelay,seed):
     payload=bytes(((i*29+seed*13)&255) for i in range(1024*1024))
@@ -105,12 +111,19 @@ def main():
                 time.sleep(2)
             if not peer: raise RuntimeError("TCP server registration timed out")
             print("MHRF_TCP_PEER_SELECTED architecture="+peer.get("architecture","unknown"),flush=True)
-            report=benchmark(peer["private_ip"],int(peer["port"]))
-            report.update({"role":"client","worker_id":a.worker_id,"server_worker_id":peer["worker_id"],"transport":"direct_tcp","peer_private_ip_redacted":True})
+            try:
+                report=benchmark(peer["private_ip"],int(peer["port"]))
+                report.update({"status":"TCP_DIRECT_PASS","role":"client","worker_id":a.worker_id,"server_worker_id":peer["worker_id"],"transport":"direct_tcp","peer_private_ip_redacted":True})
+            except Exception as exc:
+                report={"status":"TCP_DIRECT_FAILED","role":"client","worker_id":a.worker_id,"server_worker_id":peer.get("worker_id"),"transport":"direct_tcp","peer_private_ip_redacted":True,"error":str(exc).replace(peer["private_ip"],"[private-ip-redacted]")[:400]}
             open(a.output,"w").write(json.dumps(report,indent=2)+"\n")
-            for row in report["latency"]: print("MHRF_TCP_LATENCY "+json.dumps(row,sort_keys=True),flush=True)
-            for row in report["bulk"]: print("MHRF_TCP_BULK "+json.dumps(row,sort_keys=True),flush=True)
-            print("MHRF_TCP_PASS",flush=True)
+            for row in report.get("latency",[]): print("MHRF_TCP_LATENCY "+json.dumps(row,sort_keys=True),flush=True)
+            for row in report.get("bulk",[]): print("MHRF_TCP_BULK "+json.dumps(row,sort_keys=True),flush=True)
+            if report["status"]=="TCP_DIRECT_PASS":
+                print("MHRF_TCP_PASS",flush=True)
+            else:
+                print("MHRF_TCP_FAIL "+report.get("error","unknown"),flush=True)
+                return 2
     finally:
         if srv: srv.close()
 if __name__=="__main__": main()
