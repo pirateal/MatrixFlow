@@ -26,8 +26,6 @@ jobs:
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
-        with:
-          ref: matrixflow-two-runner-fabric-v2
 
       - name: Build native transport and run ODC tests
         shell: bash
@@ -183,8 +181,6 @@ jobs:
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
-        with:
-          ref: matrixflow-two-runner-fabric-v2
 
       - name: Build native transport
         shell: bash
