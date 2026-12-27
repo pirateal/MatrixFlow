@@ -24,7 +24,7 @@ def main():
                   "phys_state":(p/"phys_state").read_text().strip() if (p/"phys_state").exists() else "",
                   "rate":(p/"rate").read_text().strip() if (p/"rate").exists() else "",
                   "link_layer":(p/"link_layer").read_text().strip() if (p/"link_layer").exists() else "",
-                  "gid_count":len(list((p/"gids").glob("*"))) if (p/"gids").exists() else 0})
+                  "gid_count":len(list((p/"gids").glob("*"))) if (p/"gids").exists() else 0,\n                  "gid_types":[x.read_text().strip() for x in sorted((p/"gid_attrs"/"types").glob("*"))] if (p/"gid_attrs"/"types").exists() else []})
             rdma.append({"device":d.name,"ports":ports})
     result={"sample_id":os.getenv("MFIF_SAMPLE_ID","local"),"utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),
       "platform":platform.platform(),"architecture":platform.machine(),
