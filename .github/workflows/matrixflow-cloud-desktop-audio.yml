@@ -24,32 +24,38 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             xfce4 xfce4-terminal dbus-x11 xvfb x11vnc novnc websockify nginx apache2-utils \
             pulseaudio pulseaudio-utils ffmpeg mesa-utils pciutils vainfo \
-            python3-venv python3-pip curl ca-certificates x11-utils
+            python3-venv python3-pip curl ca-certificates x11-utils x11-xserver-utils
           python3 -m venv /tmp/matrixflow-audio-venv
           /tmp/matrixflow-audio-venv/bin/pip install --disable-pip-version-check websockets
 
       - name: Start protected desktop, PulseAudio and browser audio bridge
         id: desktop
         shell: bash
+        env:
+          ALEX_PASSWORD: ${{ secrets.MATRIXFLOW_ALEX_PASSWORD }}
         run: |
           set -euo pipefail
-          GUEST_USER="guest"
-          GUEST_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')"
+          ALEX_USER="alex"
+          if [ -z "${ALEX_PASSWORD:-}" ]; then
+            echo "::error::Add the repository Actions secret MATRIXFLOW_ALEX_PASSWORD before running this workflow."
+            exit 1
+          fi
           AUDIO_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
-          echo "::add-mask::$GUEST_PASSWORD"
-          sudo useradd --create-home --shell /bin/bash "$GUEST_USER"
-          printf "%s:%s\n" "$GUEST_USER" "$GUEST_PASSWORD" | sudo chpasswd
-          sudo usermod -aG sudo "$GUEST_USER"
-          printf "%s\n" "$GUEST_USER ALL=(ALL:ALL) ALL" | sudo tee /etc/sudoers.d/matrixflow-guest >/dev/null
-          sudo chmod 440 /etc/sudoers.d/matrixflow-guest
-          sudo visudo -cf /etc/sudoers.d/matrixflow-guest
+          echo "::add-mask::$ALEX_PASSWORD"
+          sudo useradd --create-home --shell /bin/bash "$ALEX_USER"
+          printf "%s:%s\n" "$ALEX_USER" "$ALEX_PASSWORD" | sudo chpasswd
+          sudo usermod -aG sudo "$ALEX_USER"
+          printf "%s\n" "$ALEX_USER ALL=(ALL:ALL) ALL" | sudo tee /etc/sudoers.d/matrixflow-alex >/dev/null
+          sudo chmod 440 /etc/sudoers.d/matrixflow-alex
+          sudo visudo -cf /etc/sudoers.d/matrixflow-alex
           echo "::add-mask::$AUDIO_TOKEN"
           
           export DISPLAY=:99
           Xvfb :99 -screen 0 1600x900x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
           for i in $(seq 1 30); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 1; done
           xdpyinfo -display :99 >/dev/null 2>&1
-          dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
+          xhost +SI:localuser:"$ALEX_USER"
+          sudo -u "$ALEX_USER" env DISPLAY=:99 dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
           sleep 5
 
           pulseaudio --start --exit-idle-time=-1
@@ -91,7 +97,7 @@ jobs:
           asyncio.run(main())
           PY
           MATRIXFLOW_AUDIO_TOKEN="$AUDIO_TOKEN" /tmp/matrixflow-audio-venv/bin/python /tmp/matrixflow-audio-server.py >/tmp/matrixflow-audio.log 2>&1 &
-          sudo htpasswd -Bbc /etc/nginx/.matrixflow-users "$GUEST_USER" "$GUEST_PASSWORD"
+          sudo htpasswd -Bbc /etc/nginx/.matrixflow-users "$ALEX_USER" "$ALEX_PASSWORD"
           sudo chmod 640 /etc/nginx/.matrixflow-users
           sudo tee /etc/nginx/sites-available/default >/dev/null <<'NGINX'
           server {
@@ -139,8 +145,6 @@ jobs:
           fi
           curl -fsS http://127.0.0.1:8080/vnc.html >/dev/null
           curl -fsS http://127.0.0.1:8080/ | grep -q 'Enable desktop audio'
-          echo "GUEST_USER=$GUEST_USER" >> "$GITHUB_ENV"
-          echo "GUEST_PASSWORD=$GUEST_PASSWORD" >> "$GITHUB_ENV"
           echo "AUDIO_TOKEN=$AUDIO_TOKEN" >> "$GITHUB_ENV"
 
           {
@@ -180,16 +184,16 @@ jobs:
             echo
             echo "**Desktop URL:** $URL"
             echo
-            printf '**VNC password:** `%s`\n' "$VNC_PASSWORD"
+            printf '**Login username:** `%s`\n' "$ALEX_USER"
             echo
-            echo "Open the URL and enter the guest username/password at the HTTPS login prompt. The guest account has sudo; run `sudo -i` in a terminal for root access. Press **Enable desktop audio** to hear Linux application sound."
+            echo "Open the URL and enter the alex username and your configured password at the HTTPS login prompt. The alex desktop session has sudo; run `sudo -i` in a terminal for root access. Press **Enable desktop audio** to hear Linux application sound."
             echo
             echo "The URL and credentials are temporary. Keep them private; anyone with them can administer this runner."
             echo
             echo "**Graphics:** the runner's GPU/renderer diagnostics are above. The browser uses your local PC's GPU for page compositing; this does not imply a server-side NVIDIA GPU."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Tunnel ready: $URL"
-          echo "Guest login: $GUEST_USER (password is in the Actions run summary)"
+          echo "Login account: $ALEX_USER (password is stored as a GitHub Actions secret)"
           echo "MATRIXFLOW_DESKTOP_URL=$URL" >> "$GITHUB_ENV"
 
       - name: Keep desktop online
