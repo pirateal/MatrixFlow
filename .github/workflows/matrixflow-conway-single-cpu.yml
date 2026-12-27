@@ -19,20 +19,29 @@ jobs:
       - name: Check out MatrixFlow
         uses: actions/checkout@v4
 
-      - name: Compile native C++20 engine
+      - name: Compile native C++20 engines
         run: |
           g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic \
             experiments/conway_life/conway_life.cpp -o conway_life
+          g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread \
+            experiments/conway_life/conway_parallel_partition.cpp -o conway_parallel_partition
 
-      - name: Run correctness suite and quick benchmark
+      - name: Run original scalar/packed validation
         run: |
           set -o pipefail
-          ./conway_life --quick | tee conway-selftest.log
+          ./conway_life --quick | tee conway-single-cpu.log
 
-      - name: Preserve validation log
+      - name: Run threaded and partition-halo validation
+        run: |
+          set -o pipefail
+          ./conway_parallel_partition --quick | tee conway-parallel-partition.log
+
+      - name: Preserve validation logs
         uses: actions/upload-artifact@v4
         with:
           name: matrixflow-conway-single-cpu-validation
-          path: conway-selftest.log
+          path: |
+            conway-single-cpu.log
+            conway-parallel-partition.log
           if-no-files-found: error
           retention-days: 14
