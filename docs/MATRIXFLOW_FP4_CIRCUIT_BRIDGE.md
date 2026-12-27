@@ -118,3 +118,20 @@ The immediately preceding implementation measured 95.96 million nodes/s for the 
 **Interpretation:** retaining intermediate values in planes is functionally correct, but the measured end-to-end data path still pays enough input/output representation cost to lose against the scalar implementation for this three-operation workload. This is not a speedup result. These are CPU software rates on a GitHub-hosted runner, not physical gate throughput and not evidence of L3 residency.
 
 The next benchmark separates the end-to-end path from a plane-resident path in which four input tensors are transposed once before timing and remain in their 8×8 plane tiles during the operation chain. Both paths retain exact output checks. The separate resident-path measurement is intended to quantify the benefit of keeping MatrixFlow-native data in its working representation across stages; its result must be reported separately from the packed end-to-end result.
+
+
+## Plane-resident performance result (2026-12-27)
+
+GitHub Actions [run #33](https://github.com/pirateal/MatrixFlow/actions/runs/52140100659) passed compilation and all correctness checks. The JSON artifact records the same final output checksum for the exact plane-resident and scalar-reference comparison.
+
+| Path | Median time | Throughput |
+|---|---:|---:|
+| End-to-end packed → planes → 3 operations → packed | 0.280 ms | 234.19 M nodes/s |
+| Scalar packed reference | 0.159 ms | 411.50 M nodes/s |
+| Plane-resident input → 3 operations → packed output | 0.094 ms | 694.58 M nodes/s |
+
+The plane-resident path is 1.688× the scalar reference throughput (about 68.8% higher) for this three-operation workload. Its four input tensors were encoded to plane tiles before the timed section. The timed plane-resident path still includes the final packed-output allocation and reconstruction. The scalar reference reads packed inputs on each timed call. This is therefore a specific test of the MatrixFlow-native residency model, not a fully representation-neutral benchmark.
+
+The result supports the architectural hypothesis that MatrixFlow should keep tensors in plane/lattice form across adjacent operations and only cross to a conventional packed interface at a boundary. It does not establish a general speedup for arbitrary workloads: the conversion/setup cost must be amortized, and the input reuse pattern matters. Run #34 adds a measured one-time four-input plane-encoding duration and computes the number of resident-chain reuses needed to amortize it against the scalar path. That run is pending and its result must be added separately.
+
+All results are CPU software execution on a GitHub-hosted runner. They do not represent physical gate throughput or prove cache residency.
