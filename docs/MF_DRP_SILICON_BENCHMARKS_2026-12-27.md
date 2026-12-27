@@ -90,3 +90,51 @@ This is an isolated silicon-characterisation run. It does not yet claim distribu
 - Report kernel-only and end-to-end times separately.
 - Preserve warm-ups, median samples, CPU/ISA details, checksums and exact-reference comparisons.
 - Do not infer whole-model inference speedup from a matrix microbenchmark. MoE inference remains a separate validation stage.
+
+
+## Hosted run #1 — four independent silicon candidates
+
+GitHub Actions run [#52059785482](https://github.com/pirateal/MatrixFlow/actions/runs/52059785482) completed successfully on 27 December 2026. All four candidate VMs, the artifact uploads and the aggregation job passed. The workflow created one candidate artifact per VM plus a combined \`mf-drp-hosted-silicon-results\` artifact.
+
+All four candidates reported AVX2 and a 32 MiB L3 cache. The hosted VM model strings were:
+
+- Candidate 0: AMD EPYC 9V45 96-Core Processor.
+- Candidate 1: AMD EPYC 7763 64-Core Processor.
+- Candidates 2 and 3: AMD EPYC 9V74 80-Core Processor.
+
+The VM-visible L3 is 32 MiB on each; the marketing/core-count strings describe the processor model and must not be interpreted as the number of vCPUs allocated to the GitHub job.
+
+### 512³ compute comparison
+
+| Candidate / CPU | Pre-staged INT8 GOPS | Fused packed AVX2 GOPS | AVX2 vs INT8 | Fused median |
+|---|---:|---:|---:|---:|
+| 0 / EPYC 9V45 | 36.435 | 45.388 | 1.25× | 5.914 ms |
+| 1 / EPYC 7763 | 7.779 | 34.289 | 4.41× | 7.829 ms |
+| 2 / EPYC 9V74 | 17.920 | 38.754 | 2.16× | 6.927 ms |
+| 3 / EPYC 9V74 | 18.196 | 44.088 | 2.42× | 6.089 ms |
+
+The four fused kernels all produced checksum \`2836178762795063457\`, and each run performed full element-by-element comparison against the scalar packed reference.
+
+The pre-staged INT8 baseline varied substantially between VM CPU models. This is a useful result: the value of a MatrixFlow packed kernel is not just its own instruction throughput; it also depends on the quality of the native compiler baseline and the CPU execution characteristics. Candidate 0's INT8 loop was already fast, leaving only 1.25× for the fused kernel, while candidate 1's baseline was much slower and the fused kernel was 4.41× faster. Do not collapse these into one universal speedup number.
+
+### 256 MiB streaming results
+
+| Candidate | Copy GB/s | Triad GB/s |
+|---|---:|---:|
+| 0 / EPYC 9V45 | 43.52 | 40.77 |
+| 1 / EPYC 7763 | 40.90 | 26.08 |
+| 2 / EPYC 9V74 | 29.55 | 36.83 |
+| 3 / EPYC 9V74 | 29.12 | 35.28 |
+
+These are single-job STREAM-style measurements, not a theoretical peak and not four nodes sharing RAM. The dependent-load measurements show the expected rise with working-set size, but scheduler placement should use each worker's measured curve rather than one nominal latency number.
+
+### Current conclusion
+
+The first silicon-characterisation stage is complete. MatrixFlow now has:
+- a cache topology and working-set latency probe;
+- copy/triad bandwidth measurements distinct from arithmetic-heavy reductions;
+- a packed signed-INT4 512³ GEMM with scalar, staged INT8 and fused AVX2 implementations;
+- exact per-element numerical comparison across all tested hosts;
+- a reproducible four-VM Actions workflow and archived raw outputs.
+
+This proves that the AVX2 packed kernel can obtain materially different benefits on different x86 worker types. It does **not** yet prove a four-host speedup: each candidate ran the full benchmark independently. The next benchmark should assign one output-row shard to each host, use the same total 512³ workload, measure compute overlap, reassemble outputs, and compare against a single-host full-matrix run. Artifact transfer and coordination must be timed separately from kernel compute.
