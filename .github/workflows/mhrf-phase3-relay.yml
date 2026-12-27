@@ -49,6 +49,18 @@ jobs:
             sleep 2
           done
           [[ -n "$tunnel_url" ]] || { cat /tmp/mhrf-tunnel.log; exit 1; }
+          echo "Checking tunnel DNS and public health before publishing worker config"
+          healthy=false
+          for attempt in $(seq 1 60); do
+            host=${tunnel_url#https://}
+            if getent ahostsv4 "$host" >/dev/null 2>&1 && curl -fsS --connect-timeout 5 --max-time 8 "$tunnel_url/health" >/tmp/mhrf-health.json 2>/dev/null; then
+              cat /tmp/mhrf-health.json
+              healthy=true
+              break
+            fi
+            sleep 2
+          done
+          [[ "$healthy" == "true" ]] || { echo "Tunnel hostname did not resolve and pass HTTPS health check"; cat /tmp/mhrf-tunnel.log; exit 1; }
           mkdir -p relay-config
           python3 - "$tunnel_url" "$secret" "$nonce" <<'PY'
           import json,sys
@@ -102,6 +114,20 @@ jobs:
           path: relay-config
           run-id: ${{ github.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify relay DNS and HTTPS health from this worker
+        run: |
+          set -euo pipefail
+          base=$(python3 -c 'import json; print(json.load(open("relay-config/config.json"))["base"])')
+          host=${base#https://}
+          healthy=false
+          for attempt in $(seq 1 45); do
+            if getent ahostsv4 "$host" >/dev/null 2>&1 && curl -fsS --connect-timeout 5 --max-time 8 "$base/health"; then
+              healthy=true
+              break
+            fi
+            sleep 2
+          done
+          [[ "$healthy" == "true" ]] || { echo "Relay DNS/HTTPS health check failed from worker: $host"; exit 1; }
       - name: Exchange and verify payloads through relay
         env:
           ROLE: ${{ matrix.role }}
