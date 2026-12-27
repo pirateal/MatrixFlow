@@ -2,6 +2,10 @@ name: MatrixFlow 6975P-C Local Cache and FP4 Benchmarks
 run-name: MatrixFlow Xeon 6975P-C cache-compute benchmark cohort
 
 on:
+  push:
+    branches: [matrixflow-cache-hunter-v1]
+    paths:
+      - "experiments/xeon6975pc_bench/REACQUIRE_BENCHMARK.md"
   workflow_dispatch:
     inputs:
       quick:
