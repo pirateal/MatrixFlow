@@ -251,8 +251,18 @@ def parse_tool_call(generated_text: str):
 
 def main() -> int:
     global _ACTIVE_MANAGER
-    torch.set_num_threads(1)
+    torch_threads = max(1, int(os.environ.get("MFC_TORCH_THREADS", "4")))
+    torch.set_num_threads(torch_threads)
     torch.set_num_interop_threads(1)
+    try:
+        cpu_affinity = sorted(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpu_affinity = "unknown"
+    print(
+        f"MFC_CLIENT_CPU_CONFIG=torch_threads={torch.get_num_threads()} "
+        f"interop_threads=1 cpu_count={os.cpu_count()} affinity={cpu_affinity}",
+        flush=True,
+    )
 
     print("MODEL=" + MODEL_NAME, flush=True)
     print("DHT_PREFIX=" + DHT_PREFIX, flush=True)
