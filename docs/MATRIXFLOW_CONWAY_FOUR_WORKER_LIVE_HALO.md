@@ -127,3 +127,16 @@ Workflow run: [#52116105207](https://github.com/pirateal/MatrixFlow/actions/runs
 - The rendezvous/bootstrap job completed successfully.
 - At the last recorded status, the gateway and all four worker jobs were queued. No live cross-runner halo transfer or distributed performance result is claimed yet.
 
+
+
+## 10. Current live workflow status
+
+[Four-worker workflow run #52116105207](https://github.com/pirateal/MatrixFlow/actions/runs/52116105207):
+
+- Local four-worker halo verification: **PASS**.
+- Temporary rendezvous/bootstrap: **PASS**.
+- Gateway and the four live worker jobs: queued at the latest check.
+- No separate-host halo exchange, four-worker speedup, or network throughput result is claimed yet.
+
+The branch's single-CPU validation [#52115528721](https://github.com/pirateal/MatrixFlow/actions/runs/52115528721) also completed successfully, including compilation and correctness checks for both Conway C++ programs. Its short thread microbenchmark showed the 1-thread path faster than 2/4 threads; that result is recorded as inconclusive because the quick workload is too short and worker threads are recreated each generation.
+
