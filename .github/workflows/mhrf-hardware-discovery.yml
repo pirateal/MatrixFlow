@@ -1,0 +1,174 @@
+name: MatrixFlow MHRF Phase 1 - 144 worker hardware discovery
+
+on:
+  push:
+    branches:
+      - mf-avx2-communication-unit
+      - mhrf/phase1-hardware-discovery
+    paths:
+      - 'experiments/mhrf/**'
+      - '.github/workflows/mhrf-hardware-discovery.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: Validate MHRF probe and benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile portable benchmark
+        run: |
+          g++ -O3 -std=c++17 -march=native -Wall -Wextra -Wpedantic \
+            experiments/mhrf/bench.cpp -o mhrf_bench
+          ./mhrf_bench --duration-ms 80 --memory-mib 8
+      - name: Run probe and report tests
+        run: |
+          python3 experiments/mhrf/probe.py self-test
+          python3 experiments/mhrf/test_mhrf.py
+
+  discover:
+    name: Candidate ${{ matrix.candidate }} on ${{ matrix.runner }}
+    needs: preflight
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        runner:
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+        candidate:
+          - 0
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+          - 6
+          - 7
+          - 8
+          - 9
+          - 10
+          - 11
+          - 12
+          - 13
+          - 14
+          - 15
+          - 16
+          - 17
+          - 18
+          - 19
+          - 20
+          - 21
+          - 22
+          - 23
+          - 24
+          - 25
+          - 26
+          - 27
+          - 28
+          - 29
+          - 30
+          - 31
+          - 32
+          - 33
+          - 34
+          - 35
+          - 36
+          - 37
+          - 38
+          - 39
+          - 40
+          - 41
+          - 42
+          - 43
+          - 44
+          - 45
+          - 46
+          - 47
+          - 48
+          - 49
+          - 50
+          - 51
+          - 52
+          - 53
+          - 54
+          - 55
+          - 56
+          - 57
+          - 58
+          - 59
+          - 60
+          - 61
+          - 62
+          - 63
+          - 64
+          - 65
+          - 66
+          - 67
+          - 68
+          - 69
+          - 70
+          - 71
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile portable MHRF benchmark
+        run: |
+          g++ -O3 -std=c++17 -march=native -Wall -Wextra -Wpedantic \
+            experiments/mhrf/bench.cpp -o mhrf_bench
+      - name: Probe CPU, cache, memory, storage and network
+        shell: bash
+        env:
+          MHRF_DOWNLOAD_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/Architecture.png
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          python3 experiments/mhrf/probe.py collect \
+            --candidate '${{ matrix.candidate }}' \
+            --runner-label '${{ matrix.runner }}' \
+            --benchmark ./mhrf_bench \
+            --duration-ms 300 \
+            --memory-mib 64 \
+            --download-url "$MHRF_DOWNLOAD_URL" \
+            --output out/profile.json \
+            --raw-output out/host.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mhrf-candidate-${{ matrix.runner }}-${{ matrix.candidate }}
+          path: out/
+          if-no-files-found: warn
+          retention-days: 14
+
+  report:
+    name: Aggregate 144 worker profiles
+    needs: discover
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: mhrf-candidate-*
+          path: inbox
+          merge-multiple: false
+      - name: Build MHRF hardware discovery report
+        run: |
+          set -euo pipefail
+          mkdir -p report
+          python3 experiments/mhrf/aggregate.py --input inbox --output report
+          cat report/MHRF_PHASE1_DISCOVERY.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mhrf-phase1-discovery-report
+          path: report/
+          if-no-files-found: warn
+          retention-days: 30
