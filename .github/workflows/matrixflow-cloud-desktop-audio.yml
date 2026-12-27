@@ -31,7 +31,6 @@ jobs:
       - name: Start protected desktop, PulseAudio and browser audio bridge
         id: desktop
         shell: bash
-        env:
         run: |
           set -euo pipefail
           ALEX_USER="alex"
