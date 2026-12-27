@@ -1,0 +1,146 @@
+# MatrixFlow 20-Node Fast-Cache Compute Framework — Test Plan
+
+## The opportunity
+
+We have demonstrated a repeatable way to recruit **20 simultaneous Intel Xeon 6975P-C runner VMs**, each exposing **480 MiB of L3**. The arithmetic sum is **9.375 GiB of VM-visible L3**.
+
+The important architectural insight is to treat these as **20 independent fast-memory compute islands**, not as one 9.375 GiB unified cache. Each node should process the data that is resident in its own local cache. The network fabric should move compact FP4 tiles, metadata, and partial results only when necessary.
+
+With 480 MiB visible L3 per node, an initial 256 MiB working-set target gives 20 × 256 MiB = 5 GiB total distributed resident data as a test target. The remaining nominal 224 MiB per node is headroom for code, indexes, metadata, and other hot data. This is a starting point to test, not an assertion that all 256 MiB will remain resident.
+
+## Phase 1 — measure the memory hierarchy on all 20 nodes
+
+Run the native cache_fp4_bench.cpp harness on every exact-match runner.
+
+Working-set sweep:
+
+**32, 64, 128, 192, 256, 320, 384, 448, 480, 512, and 640 MiB.**
+
+For each size, measure:
+
+- Sequential hot-read bandwidth.
+- Sequential read/modify/write bandwidth.
+- Random gather throughput.
+- Dependent random pointer-chase latency at 32, 128, and 256 MiB.
+- Parallel read bandwidth at 1, 2, and 4 threads where the VM exposes those CPUs.
+
+**Question to answer:** where is the cache-residency knee? The reported 480 MiB capacity is not automatically the useful application working-set limit. Find the largest stable working set before latency rises or bandwidth drops sharply.
+
+Deliverable: 20 per-node JSON reports, median and tail distributions, per-node cache curves, and a machine ranking by measured speed rather than CPU label alone.
+
+## Phase 2 — validate MatrixFlow FP4 and algebraic kernels locally
+
+The benchmark harness implements reference prototypes for:
+
+1. **FP4 nibble packing/unpacking:** two 4-bit nodes per byte, with exact round-trip comparison over 32M logical nodes.
+2. **Z16 addition:** nibble-wise addition modulo 16.
+3. **GF(2) operation:** nibble-wise XOR.
+4. **Tiled int4-like GEMM:** deterministic values 0–15, int32 exact accumulation, 32×32 tile traversal, matrix sizes 64, 128, and 256, checked against an independent reference result.
+
+The full benchmark harness was compiled and passed locally before being added to the repository: zero FP4 reconstruction mismatches and exact GEMM reference matches. That validates the test logic only. It is **not** a performance result for the 20 target nodes and is not yet a measurement of the production MatrixFlow engine.
+
+Next integrate the tested kernels with the actual MatrixFlow FP4/lattice implementation. The desired data layout is multidimensional rather than only symmetric 2D matrices:
+
+**[output_cell, input_cell, local_output, local_input]**
+
+For the 6D experiment, extend this to nested block/cell/node coordinates, preserve exact address mapping, and compare every reconstructed output with a scalar reference. Test nonlinear mixing and feedback only after the reversible baseline is correct.
+
+## Phase 3 — build the MatrixFlow cache-aware compute island
+
+Each node registers:
+
+- CPU model and visible core count.
+- L1/L2/L3 cache groups and sharing masks.
+- Cache-latency and bandwidth curves from Phase 1.
+- SIMD features and RAM headroom.
+- Network RTT and throughput to the coordinator and selected peers.
+- Maximum working-set size that meets the chosen latency/bandwidth bound.
+
+The scheduler places a tile on the node that will execute it. Keep a tile's operands, intermediate FP4 state, lookup tables, and feedback state local for as many operations as possible. Do not repeatedly ship a 256 MiB tile over the network.
+
+Proposed runtime structure:
+
+1. **Resource registry:** 20 measured node records, not guessed hardware profiles.
+2. **Lattice tile planner:** assign output/input cells and local matrix fragments to nodes.
+3. **Local FP4 kernel:** unpack, transform, multiply/accumulate or apply GF(2)/Z16 operators, then re-pack.
+4. **Feedback engine:** keep recurrent/nonlinear state next to the tile owner.
+5. **Communication scheduler:** transmit packed inputs, deltas, and partial outputs only when needed.
+6. **Integrity layer:** per-tile version, sequence number, and SHA-256/BLAKE3 or CRC validation as appropriate.
+7. **Adaptive scheduler:** shift work away from slow or congested nodes based on measured latency, not nominal cache size.
+
+## Phase 4 — measure communication separately from cache
+
+Run a transport ladder:
+
+- 4-node correctness baseline.
+- 8-node star.
+- 16-node star.
+- 20-node star.
+- 20-node selected all-to-all only after the star test is stable.
+
+Payload sweep: 64 KiB, 1 MiB, 4 MiB, 16 MiB, then 64 MiB.
+
+Record per-edge RTT, connection setup, raw bytes, end-to-end goodput, queue time, CPU time spent in checksums, retries, fanout, and p50/p95/p99 transfer latency.
+
+Start with the existing authenticated reverse-tunnel/Chisel bridge and a single coordinator/relay. The existing GitHub artifact exchange is a correctness and store-and-forward baseline, not a direct network throughput result. Do not call remote L3 access: data is transported over the network, not accessed as another machine's local cache.
+
+## Phase 5 — distributed MatrixFlow tile scaling
+
+Use a deterministic GEMM/tensor-contraction workload and compare:
+
+**1, 2, 4, 8, 16, and 20 workers.**
+
+Run both:
+
+- **Strong scaling:** fixed total problem size, increase the worker count.
+- **Weak scaling:** keep per-worker tile size fixed, increase total problem size with worker count.
+
+Report:
+
+- Exact output match to serial reference.
+- Compute time, transfer time, scheduling time, and total wall time separately.
+- Useful operations/s and packed bytes/s.
+- Speedup = single-worker time / N-worker time.
+- Parallel efficiency = speedup / worker count.
+- Data replication and network overhead.
+
+Do not claim 20× speedup from 20 cache domains. A fast local L3 can improve local tile execution; inter-node data movement may still dominate.
+
+## Phase 6 — MoE and LLM experiment
+
+Start with a synthetic top-k MoE so routing, packing, and aggregation are fully controlled. Assign experts or expert blocks to node-local cache partitions; route token batches to owner nodes; run local FP4 tile kernels; return compact outputs and merge them.
+
+Then evaluate a small Hugging Face MoE checkpoint already covered by the MatrixFlow expert-axis work. Measure:
+
+- Tokens/s and time-to-first-token.
+- Expert-cache hit/locality rate.
+- Bytes transferred per generated token.
+- Router time, expert compute time, and merge time.
+- Numerical agreement against a single-node reference.
+- Quality/perplexity or task-score change if any quantization or approximation is enabled.
+
+A 480 MiB cache does not hold an entire modern model. The hypothesis is that a routed active expert block, lookup structure, or tile working set can stay hot locally. Prove this with traces before designing around it.
+
+## Proposed acceptance gates
+
+| Gate | Pass condition |
+|---|---|
+| Hardware identity | 20 live exact 6975P-C / 480 MiB reports, 20 distinct runner IDs |
+| Cache curve | Per-node curve complete for all requested sizes; stable residency knee identified |
+| FP4 integrity | 32M-node pack/unpack round trip has zero mismatches |
+| Algebra kernels | Z16/GF(2) deterministic outputs match the reference |
+| Tile GEMM | All tested matrix sizes match exact int32 reference |
+| Communication | Every tested edge passes length and digest verification |
+| Distributed scaling | Correctness preserved; compute/network/scheduling times reported separately |
+| MoE | Same model outputs within defined tolerance; tokens/s and network bytes/token reported |
+
+## Suggested order
+
+1. Full 20-node local cache/FP4 benchmark.
+2. Per-node ranking and cache-knee report.
+3. Four-node authenticated live transport.
+4. Twenty-node star transport and small tile exchange.
+5. Distributed 2D/4D/6D MatrixFlow tile operations.
+6. Synthetic MoE, then real expert weights.
+
+This gives us a measured foundation for a MatrixFlow CPU-first computational framework. The objective is not to pretend 20 local caches are one large cache; it is to keep computation close to the data, use FP4/lattice operations to reduce working-set and transfer size where correctness allows, and schedule tiles across all 20 independent memory domains.
