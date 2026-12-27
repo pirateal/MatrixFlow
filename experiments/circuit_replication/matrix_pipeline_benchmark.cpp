@@ -263,17 +263,169 @@ void self_test() {
     std::cout << "PASS: distinct opcodes, both carry outputs and all register states match scalar reference\n";
 }
 
+std::uint64_t pipeline_checksum(const std::vector<PipelineWord> &words) {
+    std::uint64_t hash = 0x9e3779b97f4a7c15ULL;
+    auto mix = [&hash](std::uint64_t value) {
+        hash ^= value + 0x517cc1b727220a95ULL + (hash << 6) + (hash >> 2);
+    };
+    for (const auto &word : words) {
+        for (auto value : word.stage0_y) mix(value);
+        for (auto value : word.output) mix(value);
+        for (const auto &reg : word.registers)
+            for (auto value : reg) mix(value);
+        mix(word.carry0);
+        mix(word.carry1);
+    }
+    return hash;
+}
+
+double duration_seconds(Clock::time_point start, Clock::time_point stop) {
+    return std::chrono::duration<double>(stop - start).count();
+}
+
+double median(std::vector<double> values) {
+    std::sort(values.begin(), values.end());
+    return values[values.size() / 2];
+}
+
+void reset_and_populate(std::vector<PipelineWord> &words, std::uint64_t seed) {
+    std::fill(words.begin(), words.end(), PipelineWord{});
+    populate_all(words, seed);
+}
+
+void benchmark(bool quick, const std::string &output_path) {
+    const std::vector<unsigned> sizes_mib = quick
+        ? std::vector<unsigned>{1, 4, 16, 32}
+        : std::vector<unsigned>{16, 64, 128, 256, 384, 448, 480, 512};
+    const unsigned repeats = quick ? 3 : 5;
+    const unsigned passes = quick ? 8 : 4;
+    std::ofstream report(output_path);
+    if (!report) throw std::runtime_error("cannot open report output: " + output_path);
+
+    report << "{\n  \"schema\": \"matrixflow.pipeline.v1\",\n"
+           << "  \"topology\": \"ALU0 -> 4x4-bit lane-local register bank -> ALU1\",\n"
+           << "  \"lanes_per_word\": " << kLanes << ",\n"
+           << "  \"pipeline_word_bytes\": " << sizeof(PipelineWord) << ",\n"
+           << "  \"read_after_write\": \"stage-1 register read occurs after stage-0 write\",\n"
+           << "  \"results\": [\n";
+
+    bool first_result = true;
+    for (const auto mib : sizes_mib) {
+        const std::size_t target_bytes = static_cast<std::size_t>(mib) * 1024 * 1024;
+        const std::size_t count = target_bytes / sizeof(PipelineWord);
+        if (count == 0) throw std::runtime_error("pipeline working set too small");
+        const auto actual_bytes = count * sizeof(PipelineWord);
+        const auto circuit_instances = count * kLanes;
+        std::vector<PipelineWord> words(count);
+        const std::uint64_t seed = 0x4d465f5049504555ULL + mib;
+
+        reset_and_populate(words, seed);
+        for (auto &word : words) evaluate_bit_sliced(word);
+        verify(words, "pipeline benchmark warm-up");
+
+        std::vector<double> bit_times, scalar_times;
+        bit_times.reserve(repeats);
+        scalar_times.reserve(repeats);
+        for (unsigned repeat = 0; repeat < repeats; ++repeat) {
+            reset_and_populate(words, seed);
+            if ((repeat & 1U) == 0) {
+                auto start = Clock::now();
+                for (unsigned pass = 0; pass < passes; ++pass)
+                    for (auto &word : words) evaluate_bit_sliced(word);
+                auto stop = Clock::now();
+                bit_times.push_back(duration_seconds(start, stop));
+
+                reset_and_populate(words, seed);
+                start = Clock::now();
+                for (unsigned pass = 0; pass < passes; ++pass)
+                    for (auto &word : words) evaluate_scalar(word);
+                stop = Clock::now();
+                scalar_times.push_back(duration_seconds(start, stop));
+            } else {
+                auto start = Clock::now();
+                for (unsigned pass = 0; pass < passes; ++pass)
+                    for (auto &word : words) evaluate_scalar(word);
+                auto stop = Clock::now();
+                scalar_times.push_back(duration_seconds(start, stop));
+
+                reset_and_populate(words, seed);
+                start = Clock::now();
+                for (unsigned pass = 0; pass < passes; ++pass)
+                    for (auto &word : words) evaluate_bit_sliced(word);
+                stop = Clock::now();
+                bit_times.push_back(duration_seconds(start, stop));
+            }
+        }
+
+        reset_and_populate(words, seed);
+        for (unsigned pass = 0; pass < passes; ++pass)
+            for (auto &word : words) evaluate_scalar(word);
+        verify(words, "pipeline scalar benchmark result");
+        const auto scalar_hash = pipeline_checksum(words);
+
+        reset_and_populate(words, seed);
+        for (unsigned pass = 0; pass < passes; ++pass)
+            for (auto &word : words) evaluate_bit_sliced(word);
+        verify(words, "pipeline bit-sliced benchmark result");
+        const auto bit_hash = pipeline_checksum(words);
+        require(scalar_hash == bit_hash, "pipeline scalar/bit-sliced state checksums differ");
+
+        const double bit_median = median(bit_times);
+        const double scalar_median = median(scalar_times);
+        const double evaluations = static_cast<double>(circuit_instances) * passes;
+        const double bit_rate = evaluations / bit_median;
+        const double scalar_rate = evaluations / scalar_median;
+        const double speedup = scalar_median / bit_median;
+
+        std::cout << "pipeline_working_set_mib=" << mib
+                  << " actual_bytes=" << actual_bytes
+                  << " circuit_instances=" << circuit_instances
+                  << " passes=" << passes
+                  << " bit_sliced_median_seconds=" << std::fixed << std::setprecision(6) << bit_median
+                  << " scalar_median_seconds=" << scalar_median
+                  << " bit_sliced_evaluations_per_second=" << std::setprecision(3) << bit_rate
+                  << " scalar_evaluations_per_second=" << scalar_rate
+                  << " speedup=" << speedup
+                  << " checksum=" << bit_hash << " exact=true\n";
+
+        if (!first_result) report << ",\n";
+        first_result = false;
+        report << "    {\"target_mib\":" << mib
+               << ",\"actual_bytes\":" << actual_bytes
+               << ",\"circuit_instances\":" << circuit_instances
+               << ",\"passes_per_sample\":" << passes
+               << ",\"repeats\":" << repeats
+               << ",\"bit_sliced_median_seconds\":" << std::setprecision(9) << bit_median
+               << ",\"scalar_median_seconds\":" << scalar_median
+               << ",\"bit_sliced_evaluations_per_second\":" << std::setprecision(3) << bit_rate
+               << ",\"scalar_evaluations_per_second\":" << scalar_rate
+               << ",\"speedup\":" << speedup
+               << ",\"checksum\":" << bit_hash
+               << ",\"exact\":true}";
+    }
+    report << "\n  ],\n  \"interpretation\": \"Stateful software-emulated ALU/register-bank/ALU circuit population. Requested working set is not proof of L3 residency; no physical silicon replication is claimed.\"\n}\n";
+    std::cout << "Pipeline benchmark report written to " << output_path << "\n";
+}
+
 } // namespace mf_pipeline
 
 int main(int argc, char **argv) {
     try {
-        if (argc > 1 && std::string(argv[1]) != "--self-test" && std::string(argv[1]) != "--help")
-            throw std::invalid_argument("Usage: matrix_pipeline_benchmark [--self-test]");
-        if (argc > 1 && std::string(argv[1]) == "--help") {
-            std::cout << "Usage: matrix_pipeline_benchmark [--self-test]\n";
-            return 0;
+        bool quick = false, full = false, run_benchmark = false;
+        std::string output = "matrixflow-pipeline-report.json";
+        for (int i = 1; i < argc; ++i) {
+            const std::string arg = argv[i];
+            if (arg == "--self-test") {}
+            else if (arg == "--quick") { quick = true; run_benchmark = true; }
+            else if (arg == "--full") { full = true; run_benchmark = true; }
+            else if (arg == "--output" && i + 1 < argc) output = argv[++i];
+            else if (arg == "--help") {
+                std::cout << "Usage: matrix_pipeline_benchmark [--self-test] [--quick|--full] [--output FILE]\\n";
+                return 0;
+            } else throw std::invalid_argument("unknown argument: " + arg);
         }
         mf_pipeline::self_test();
+        if (run_benchmark) mf_pipeline::benchmark(quick && !full, output);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
