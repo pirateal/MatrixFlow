@@ -108,3 +108,14 @@ GitHub Actions [run #33](https://github.com/pirateal/MatrixFlow/actions/runs/521
 - Plane-resident input → chain → packed output: 694.58M nodes/s (1.688× scalar).
 
 For the resident case, the four input tensors were encoded before timing and kept in plane form. The timed operation still reconstructs the final packed output. This is evidence for the intended MatrixFlow-native residency model when the input planes already exist; it is not an end-to-end speedup once setup cost is included. A follow-up CI run measures that setup cost and its reuse break-even.
+
+
+### Plane encoding amortization — run #34
+
+GitHub Actions [run #34](https://github.com/pirateal/MatrixFlow/actions/runs/52140785462) passed. Its JSON artifact measured:
+- Four-input plane encoding setup: 0.226 ms.
+- Plane-resident three-op chain: 0.108 ms per execution (606.58M nodes/s).
+- Scalar packed reference: 0.158 ms per execution (415.27M nodes/s).
+- Calculated setup break-even: 5 reuses.
+
+At five reuses, estimated cumulative time is 0.766 ms for setup + resident execution versus 0.790 ms for scalar, only about 3% ahead. The break-even is therefore a narrow threshold result, not a robust speedup guarantee. Run #33 was faster in the resident case (694.58M nodes/s), so variation between hosted CI runs is visible. Repeat on pinned, known CPU hardware with controlled frequency, compiler and cache counters before drawing stronger conclusions. Run #34's packed end-to-end chain was 217.57M nodes/s, still slower than scalar.
