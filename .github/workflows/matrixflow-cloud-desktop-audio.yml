@@ -22,7 +22,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xfce4 xfce4-terminal dbus-x11 xvfb x11vnc novnc websockify nginx \
+            xfce4 xfce4-terminal dbus-x11 xvfb x11vnc novnc websockify nginx apache2-utils \
             pulseaudio pulseaudio-utils ffmpeg mesa-utils pciutils vainfo \
             python3-venv python3-pip curl ca-certificates x11-utils
           python3 -m venv /tmp/matrixflow-audio-venv
@@ -33,13 +33,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VNC_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(12))')"
+          GUEST_USER="guest"
+          GUEST_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')"
           AUDIO_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
-          echo "::add-mask::$VNC_PASSWORD"
+          echo "::add-mask::$GUEST_PASSWORD"
+          sudo useradd --create-home --shell /bin/bash "$GUEST_USER"
+          printf "%s:%s\n" "$GUEST_USER" "$GUEST_PASSWORD" | sudo chpasswd
+          sudo usermod -aG sudo "$GUEST_USER"
+          printf "%s\n" "$GUEST_USER ALL=(ALL:ALL) ALL" | sudo tee /etc/sudoers.d/matrixflow-guest >/dev/null
+          sudo chmod 440 /etc/sudoers.d/matrixflow-guest
+          sudo visudo -cf /etc/sudoers.d/matrixflow-guest
           echo "::add-mask::$AUDIO_TOKEN"
-          x11vnc -storepasswd "$VNC_PASSWORD" /tmp/matrixflow-vnc.pass >/dev/null
-          chmod 600 /tmp/matrixflow-vnc.pass
-
+          
           export DISPLAY=:99
           Xvfb :99 -screen 0 1600x900x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
           for i in $(seq 1 30); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 1; done
@@ -86,10 +91,14 @@ jobs:
           asyncio.run(main())
           PY
           MATRIXFLOW_AUDIO_TOKEN="$AUDIO_TOKEN" /tmp/matrixflow-audio-venv/bin/python /tmp/matrixflow-audio-server.py >/tmp/matrixflow-audio.log 2>&1 &
+          sudo htpasswd -Bbc /etc/nginx/.matrixflow-users "$GUEST_USER" "$GUEST_PASSWORD"
+          sudo chmod 640 /etc/nginx/.matrixflow-users
           sudo tee /etc/nginx/sites-available/default >/dev/null <<'NGINX'
           server {
             listen 127.0.0.1:8080;
             server_name _;
+            auth_basic "MatrixFlow Guest Login";
+            auth_basic_user_file /etc/nginx/.matrixflow-users;
             location = / {
               default_type text/html;
               return 200 '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MatrixFlow Linux Desktop</title><style>body{margin:0;background:#17191d;color:#eee;font:14px system-ui}header{height:auto;padding:10px 14px;background:#252a32;display:flex;gap:14px;align-items:center;flex-wrap:wrap}button{padding:9px 14px;border:0;border-radius:6px;background:#3978c6;color:white;font-weight:700}#status{opacity:.8}iframe{width:100%;height:calc(100vh - 58px);border:0}</style></head><body><header><b>MatrixFlow Ubuntu 24.04</b><button id="audio">Enable desktop audio</button><span id="status">Audio starts after you click Enable (browser autoplay protection).</span><span id="gpu">Checking client graphics…</span></header><iframe src="/vnc.html?autoconnect=true&resize=scale" title="Linux desktop"></iframe><script>const token="__AUDIO_TOKEN__";let ctx,ws,next=0;document.getElementById("audio").onclick=async()=>{try{ctx=new AudioContext({sampleRate:48000});await ctx.resume();ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/audio/"+token);ws.binaryType="arraybuffer";ws.onmessage=e=>{const v=new Int16Array(e.data),b=ctx.createBuffer(2,v.length/2,48000),l=b.getChannelData(0),r=b.getChannelData(1);for(let i=0;i<l.length;i++){l[i]=v[i*2]/32768;r[i]=v[i*2+1]/32768}const s=ctx.createBufferSource();s.buffer=b;s.connect(ctx.destination);const t=Math.max(ctx.currentTime+.03,next);s.start(t);next=t+b.duration};ws.onopen=()=>document.getElementById("status").textContent="Audio connected. Linux desktop sound is being streamed to this browser.";ws.onerror=()=>document.getElementById("status").textContent="Audio bridge error; check workflow logs.";ws.onclose=()=>document.getElementById("status").textContent="Audio stream closed.";document.getElementById("audio").textContent="Audio enabled"}catch(e){document.getElementById("status").textContent="Audio error: "+e}};let gl=document.createElement("canvas").getContext("webgl");let renderer="WebGL unavailable";if(gl){let ext=gl.getExtension("WEBGL_debug_renderer_info");renderer=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER)}document.getElementById("gpu").textContent="Browser/client GPU: "+renderer;</script></body></html>';
@@ -130,7 +139,8 @@ jobs:
           fi
           curl -fsS http://127.0.0.1:8080/vnc.html >/dev/null
           curl -fsS http://127.0.0.1:8080/ | grep -q 'Enable desktop audio'
-          echo "VNC_PASSWORD=$VNC_PASSWORD" >> "$GITHUB_ENV"
+          echo "GUEST_USER=$GUEST_USER" >> "$GITHUB_ENV"
+          echo "GUEST_PASSWORD=$GUEST_PASSWORD" >> "$GITHUB_ENV"
           echo "AUDIO_TOKEN=$AUDIO_TOKEN" >> "$GITHUB_ENV"
 
           {
@@ -179,6 +189,7 @@ jobs:
             echo "**Graphics:** the runner's GPU/renderer diagnostics are above. The browser uses your local PC's GPU for page compositing; this does not imply a server-side NVIDIA GPU."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Tunnel ready: $URL"
+          echo "Guest login: $GUEST_USER (password is in the Actions run summary)"
           echo "MATRIXFLOW_DESKTOP_URL=$URL" >> "$GITHUB_ENV"
 
       - name: Keep desktop online
