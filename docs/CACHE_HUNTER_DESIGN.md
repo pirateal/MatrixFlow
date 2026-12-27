@@ -12,6 +12,7 @@
 - [Acquisition implementation](../experiments/xeon_6975p_hunter/acquire.py)
 - [Native cache/FP4 benchmark](../experiments/xeon6975pc_bench/cache_fp4_bench.cpp)
 - [20-node benchmark workflow](../.github/workflows/matrixflow-6975pc-cache-bench.yml)
+- [Research and engineering project register](MATRIXFLOW_RESEARCH_PROJECT_REGISTER.md)
 - [Cache-resident virtual circuit fabric architecture](MATRIXFLOW_CACHE_CIRCUIT_FABRIC.md)
 - [ICRB native implementation](../experiments/circuit_replication/matrix_circuit_replication.cpp)
 - [Circuit replication validation workflow](../.github/workflows/matrixflow-circuit-replication.yml)
