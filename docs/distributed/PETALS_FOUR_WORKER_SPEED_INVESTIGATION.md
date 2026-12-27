@@ -200,3 +200,23 @@ The next diagnostic commit adds:
 These traces are necessary because setting `use_server_to_server=true` and inserting a metadata adapter are not proof that forwarding happened. A successful test requires observed client-side eligible downstream sessions, nonzero output push attempts, nonzero receiving `rpc_push` events, correct generated tokens, and all four peers executing the required steps.
 
 The diagnostic changes are in commits [`0ed1502`](https://github.com/pirateal/MatrixFlow/commit/0ed150284651e1ce42d597f7b7647cc825d1925d) and [`ecf97f0`](https://github.com/pirateal/MatrixFlow/commit/ecf97f039299336ae5a8df7fe2a7d70d79ebde76). The resulting workflow run is [#52095521791](https://github.com/pirateal/MatrixFlow/actions/runs/52095521791), which was active when this update was recorded. No server-to-server forwarding success is claimed until that run's artifacts contain the required markers.
+
+
+## Completed diagnostic run #52095521791 — downstream sessions ready, but forwarding metadata still absent
+
+[Run #52095521791](https://github.com/pirateal/MatrixFlow/actions/runs/52095521791) completed. All 12 peer-worker jobs passed, but all three model-generation client jobs failed with connection resets, so there are no valid speed results from this run.
+
+The new traces narrowed the server-to-server forwarding problem:
+
+- The client session chain was linked correctly. By the decode phase, downstream sessions showed `stepped=true`, and the source span saw 1–3 eligible downstream servers.
+- Despite that, there were no `MFC_CLIENT_S2S_PUSH_PLAN` events in the gateway artifacts.
+- Server-side `MFC_SERVER_PUSH_OUTPUTS` events reported `next_server_count=0`.
+- There were zero successful `MFC_SERVER_RPC_PUSH=PASS` events.
+
+This is useful: session creation and downstream-session eligibility are no longer the missing part. The forwarding information is not reaching Petals' server output stage. The run also continued to show `ConnectionResetError: Connection lost` during generation, after 5 tokens on SmolLM/BLOOM and 7 tokens on TinyLlama.
+
+### Latest correction
+
+Commit [`45bd2d9`](https://github.com/pirateal/MatrixFlow/commit/45bd2d9ee7b694fc5d300474268d9c535562d347) changes the client adapter to always replace `next_servers` with the currently linked downstream sessions whenever they are eligible. It also records the previous metadata field's type/count, final key list, serialized metadata byte size and exact advertised targets. This removes the earlier conditional that could leave an existing value untouched.
+
+The rerun is [#52096798458](https://github.com/pirateal/MatrixFlow/actions/runs/52096798458). It is the decisive check for this correction: the expected sequence is client `MFC_CLIENT_S2S_PUSH_PLAN` with nonzero targets, server `MFC_SERVER_PUSH_OUTPUTS` with nonzero `next_server_count`, receiving `MFC_SERVER_RPC_PUSH=PASS`, successful token generation, and all four workers processing all generated steps. Until these markers line up, server-to-server activation forwarding remains unverified.
