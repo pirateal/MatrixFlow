@@ -16,7 +16,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 
-GROUPS = ("x86_64", "aarch64")
+GROUPS = tuple(
+    [f"x86_64_{index}" for index in range(4)]
+    + [f"aarch64_{index}" for index in range(4)]
+)
 
 
 class RDMABroker:
