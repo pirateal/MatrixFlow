@@ -1,4 +1,5 @@
 name: MatrixFlow homogeneous runner cohort
+# CPU throughput/baseline extraction is pinned to the 512x512x512 fused AVX2 result.
 
 concurrency:
   group: mf-drp-homogeneous-cohort-${{ github.ref }}
