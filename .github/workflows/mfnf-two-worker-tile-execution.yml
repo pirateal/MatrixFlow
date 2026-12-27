@@ -1,0 +1,88 @@
+name: MFNF two-worker INT4 tile execution
+on:
+  push:
+    branches: [mfnf-two-worker-tile-execution-v1]
+    paths:
+      - "experiments/distributed_tcp_fabric/mfnf_two_worker_tile.py"
+      - "experiments/distributed_tcp_fabric/test_mfnf_two_worker_tile.py"
+      - "experiments/distributed_tcp_fabric/mfnf_tile_envelope.py"
+      - "experiments/distributed_tcp_fabric/mf_tcp_protocol.py"
+      - ".github/workflows/mfnf-two-worker-tile-execution.yml"
+  pull_request:
+    paths:
+      - "experiments/distributed_tcp_fabric/mfnf_two_worker_tile.py"
+      - "experiments/distributed_tcp_fabric/test_mfnf_two_worker_tile.py"
+      - "experiments/distributed_tcp_fabric/mfnf_tile_envelope.py"
+      - "experiments/distributed_tcp_fabric/mf_tcp_protocol.py"
+      - ".github/workflows/mfnf-two-worker-tile-execution.yml"
+permissions:
+  contents: read
+jobs:
+  worker-a-produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Produce packed INT4 tile inside MF4 frame
+        working-directory: experiments/distributed_tcp_fabric
+        run: python mfnf_two_worker_tile.py produce --output tile.mf4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfnf-worker-a-tile
+          path: experiments/distributed_tcp_fabric/tile.mf4
+          if-no-files-found: error
+          retention-days: 3
+  worker-b-compute:
+    needs: worker-a-produce
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: mfnf-worker-a-tile
+          path: experiments/distributed_tcp_fabric/inbox
+      - name: Decode MF4 and execute INT4 tile on worker B
+        working-directory: experiments/distributed_tcp_fabric
+        run: python mfnf_two_worker_tile.py compute --input inbox/tile.mf4 --output result.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfnf-worker-b-result
+          path: experiments/distributed_tcp_fabric/result.json
+          if-no-files-found: error
+          retention-days: 3
+  independent-validator:
+    needs: worker-b-compute
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: mfnf-worker-b-result
+          path: experiments/distributed_tcp_fabric/inbox
+      - name: Independently recompute reference and compare result
+        working-directory: experiments/distributed_tcp_fabric
+        run: python mfnf_two_worker_tile.py validate --input inbox/result.json
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run protocol and arithmetic tests
+        working-directory: experiments/distributed_tcp_fabric
+        env:
+          PYTHONPATH: .
+        run: python -m unittest -v test_mfnf_tile_envelope.py test_mf_tcp_protocol.py test_mfnf_two_worker_tile.py
