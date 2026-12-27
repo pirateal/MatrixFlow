@@ -34,3 +34,13 @@ The artifact service is the store-and-forward message transport between ephemera
 - Each run reassembled 512/512 rows, checked all four shard checksums, and independently recomputed all 262,144 matrix elements. Both reported `exact_reference=PASS coverage=PASS result=PASS` with the same combined checksum.
 
 This is a correctness proof of cross-runner store-and-forward communication. It is not yet a speedup claim: the current experiment does not time artifact upload/download separately or compare parallel wall time with a single-runner execution. It also does not establish direct socket connectivity between ephemeral GitHub runners.
+
+## All-to-all peer fan-out validation
+
+Run [#52050504656](https://github.com/pirateal/MatrixFlow/actions/runs/52050504656) passed the expanded topology:
+
+1. Four workers independently computed and uploaded their disjoint matrix-row shards.
+2. Four separate peer-receiver jobs each downloaded the complete set of four worker artifacts and validated every shard against the serial reference.
+3. A final aggregator repeated the full reconstruction and correctness check.
+
+All four peer receivers reported `received_and_verified=4`; the final aggregator passed with 512/512 rows and 262,144 matrix elements. This is an all-to-all logical message fan-out through the GitHub artifact relay: each worker's output becomes visible to every peer receiver. It is not a direct socket mesh. The next gate is to measure transfer volume and latency, then compare 1/2/4 workers and add a compact INT4 message format.
