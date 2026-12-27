@@ -58,7 +58,7 @@ jobs:
           name: mf-native-b-response
           path: peer-response/
       - name: Verify B response
-        run: python experiments/github_native_fabric/github_artifact_exchange.py verify-response --role a --peer-dir peer-response
+        run: python experiments/github_native_fabric/github_artifact_exchange.py verify-response --role a --peer-dir peer-response --own-dir out
 
   runner-b:
     name: Independent CPU runner B
@@ -101,4 +101,4 @@ jobs:
           name: mf-native-a-response
           path: peer-response/
       - name: Verify A response
-        run: python experiments/github_native_fabric/github_artifact_exchange.py verify-response --role b --peer-dir peer-response
+        run: python experiments/github_native_fabric/github_artifact_exchange.py verify-response --role b --peer-dir peer-response --own-dir out
