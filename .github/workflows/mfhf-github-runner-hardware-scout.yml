@@ -69,16 +69,14 @@ jobs:
       matrix:
         sample: [01, 02]
     steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: experiments/hardware_fabric
-        with:
-          sparse-checkout: experiments/hardware_fabric
+      - name: Fetch standalone hardware probe
+        shell: pwsh
+        run: Invoke-WebRequest -Uri "https://raw.githubusercontent.com/pirateal/MatrixFlow/mfhf-github-runner-hardware-scout-v1/experiments/hardware_fabric/mfhf_runner_probe.py" -OutFile mfhf_runner_probe.py
       - name: Probe visible hardware topology
         env:
           MFHF_SAMPLE_ID: windows-x64-${{ matrix.sample }}
         shell: pwsh
-        run: python experiments/hardware_fabric/mfhf_runner_probe.py --output hardware-profile.json
+        run: python mfhf_runner_probe.py --output hardware-profile.json
       - uses: actions/upload-artifact@v4
         with:
           name: mfhf-profile-windows-x64-${{ matrix.sample }}
