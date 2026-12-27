@@ -217,3 +217,21 @@ Both runs reported `fabric_workers=4 rows_verified=512 matrix_elements=262144 ex
 ## Fused AVX2 nibble-unpack dot kernel — validation queued
 
 A new kernel was added at `experiments/cpu_lattice_lab/fused_avx2_int4_dot.cpp`. It expands low and high signed nibbles directly into AVX2 registers, performs pairwise multiply-accumulate in vector registers, and avoids a decoded scratch buffer. Workflow run [#52050377596](https://github.com/pirateal/MatrixFlow/actions/runs/52050377596) is queued/running to compile and test 65,536, 1,048,576 and 16,777,216 values on the portable and AVX2 runner variants. No performance claim is made until that run completes.
+
+
+## Fused AVX2 in-register INT4 unpack + dot — run 34 preliminary result
+
+Run: GitHub Actions run [`52050377596`](https://github.com/pirateal/MatrixFlow/actions/runs/52050377596). All four runner jobs completed successfully; both AVX2 jobs compiled the fused kernel and all three sizes matched the scalar checksum exactly.
+
+| Runner | Values | Scalar packed dot | Fused AVX2 | Measured ratio |
+|---|---:|---:|---:|---:|
+| Ubuntu 22.04 AVX2 | 65,536 | 0.314368 ms | 0.003507 ms | 89.64× |
+| Ubuntu 22.04 AVX2 | 1,048,576 | 5.08129 ms | 0.056084 ms | 90.60× |
+| Ubuntu 22.04 AVX2 | 16,777,216 | 81.3854 ms | 0.905402 ms | 89.89× |
+| Ubuntu 24.04 AVX2 | 65,536 | 0.312638 ms | 0.003782 ms | 82.66× |
+| Ubuntu 24.04 AVX2 | 1,048,576 | 5.1279 ms | 0.059852 ms | 85.68× |
+| Ubuntu 24.04 AVX2 | 16,777,216 | 82.3738 ms | 1.01407 ms | 81.23× |
+
+The fused kernel expands low/high signed nibbles in AVX2 registers, accumulates pairwise products in vector registers, and avoids decoded scratch arrays. All six AVX2 comparisons report `correctness=PASS` with checksums identical to scalar. The portable jobs correctly report the AVX2 path as not built.
+
+These are unusually large gains for this packed-dot microbenchmark, so treat them as a promising primitive result, not a general 80–90× application speedup. The scalar baseline performs per-element nibble extraction and is not an optimized vector baseline; next compare against pre-unpacked compiler-vectorized INT8/INT16 dot kernels and measure a fused multi-output GEMM. Run 34 emitted two compiler warnings (misleading indentation and an unused constant); both are being cleaned up, and a warm-up is being added before the next repeat. The next run must confirm the ratios before they are promoted as stable.
