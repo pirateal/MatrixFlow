@@ -134,3 +134,37 @@ Local build and test results:
 This layer is a scalar graph interpreter and dependency scheduler. It is not yet AVX2-compiled, distributed across workers, or a learned neural operator. The 2D cross-mix stencil is explicitly not claimed to be reversible.
 
 The coordinator workflow was also corrected to check out the repository before compiling source files. A new Actions run triggered by the graph-runtime commit must validate the graph in the hosted environment. The earlier distributed arithmetic run remains a separate result and must not be confused with this new graph-runtime validation.
+
+
+## Executable graph-runtime prototype
+
+A first version of the MatrixFlow graph front-end and scalar runtime has been
+added:
+
+- Source: `experiments/mf_drp_graph/mf_graph.cpp`
+- Example descriptor: `experiments/mf_drp_graph/examples/fp4_fanout_reduce.mfg`
+- Test command: `mf_graph graph-selftest`
+- Example command: `mf_graph run experiments/mf_drp_graph/examples/fp4_fanout_reduce.mfg graph-result.txt`
+
+The v1 graph format has typed nodes for packed FP4 input, the nonlinear
+four-nibble cell, signed-INT4 unpacking, signed-INT4 scalar multiplication,
+INT32 branch addition, and checked INT64 reduction. A seven-node graph forks
+one INT4 vector into two multiply paths, joins those results, then reduces.
+The test compares the result against a separate scalar oracle and checks that
+an invalid forward reference is rejected.
+
+Local verification completed before publication:
+
+- Optimized x86 build with `-O3 -march=native`: PASS.
+- Graph self-test and independent scalar comparison: PASS.
+- Example descriptor execution: PASS.
+- AddressSanitizer + UndefinedBehaviorSanitizer build and self-test: PASS.
+- Deterministic scalar output: `-3585`; checksum:
+  `14296769516952327481`.
+
+The graph runtime is currently a scalar interpreter and type-checking front-end.
+It does not yet emit AVX2 machine code, schedule graph nodes across multiple
+hosts, or use direct peer-to-peer transport. The updated Actions workflow will
+run the graph self-test and example on every candidate and again on the
+coordinator. Cache-residency dwell is bounded to 30 seconds rather than four
+minutes.
