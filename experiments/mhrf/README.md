@@ -28,8 +28,9 @@ profiles supplied by the two architecture pools.
 | Accelerators | nvidia-smi and lspci output where available | inventory only; no GPU benchmark in Phase 1 |
 
 The worker probe is unprivileged and does not install packages or alter host
-configuration. Missing measurements remain null or carry an error; they are
-not converted to zero.
+configuration. On ARM64, CPU model and visible core topology are recovered from
+lscpu when procfs omits those fields. Missing measurements remain null or carry
+an error; they are not converted to zero.
 
 ## Run locally
 
