@@ -136,3 +136,8 @@ fallback for workers outside that fabric.
 ## Dynamic cross-architecture pairing
 
 The current qualification batch uses a shared `roce_fabric` candidate pool. Any ready server can be claimed by one ready client regardless of CPU architecture. The server's selected GID must be RoCE v2 and mapped to a netdev with private IPv4. The broker reserves each server for at most one client and collects an individual result per client.
+
+
+## GID selection correction
+
+The first dynamic cross-architecture attempts reached the server rendezvous but failed during RDMA-CM address resolution (`ADDR_ERROR`). The local probe exposed two RoCE v2 GID entries on the same MANA interface, while the previous selection policy chose the lowest index without distinguishing IPv6 link-local from IPv4-mapped GIDs. The probe now records only the GID address family (never the raw GID), and prefers an IPv4-mapped RoCE v2 entry when present. Qualification reports include the selected GID index and family. This is a hypothesis-driven correction; only the next successful direct RDMA WRITE can validate it.
