@@ -85,7 +85,7 @@ jobs:
           set -euo pipefail
           g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp.cpp -o mf_drp
           ./mf_drp selftest
-          printf '%s\\n' '512 4 20261227' > manifest.txt
+          echo '512 4 20261227' > manifest.txt
           for shard in 0 1 2 3; do
             echo "MF_DRP_SHARD_START candidate=${{ matrix.id }} shard=$shard epoch=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             ./mf_drp worker "$shard" manifest.txt "out/partial-${{ matrix.id }}-$shard.txt"
@@ -116,7 +116,7 @@ jobs:
             l3=$(awk '$1=="l3_bytes"{v=$2} END{if(v!="") print v}' "$f")
             rate=$(awk '$1=="effective_read_GBps"{v=$2} END{if(v!="") print v}' "$f")
             rc=$(awk '$1=="benchmark_exit_code"{v=$2} END{if(v!="") print v}' "$f")
-            printf '%s\\t%s\\t%s\\t%s\\n' "${l3:-0}" "$id" "${rate:-NA}" "${rc:-NA}" >> candidates.tsv
+            echo "${l3:-0} $id ${rate:-NA} ${rc:-NA}" >> candidates.tsv
           done
           sort -rn candidates.tsv -o candidates.tsv
           echo '--- Candidate ranking: L3 bytes, candidate, effective GB/s, benchmark exit ---'
