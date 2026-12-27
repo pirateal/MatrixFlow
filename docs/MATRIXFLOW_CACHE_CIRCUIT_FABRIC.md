@@ -136,6 +136,7 @@ The scalar path is both a correctness oracle and a throughput baseline. Its thro
 - One untimed warm-up pass.
 - Two measured passes per sample.
 - Three samples; report the median.
+- Alternate which implementation runs first to reduce cache-order bias.
 - Run both bit-sliced and lane-by-lane scalar versions.
 
 `--full` profile:
@@ -174,9 +175,9 @@ Observed local quick-profile results:
 
 | Working set | Circuit instances | Bit-sliced evaluations/s | Scalar lane evaluations/s | Ratio |
 |---:|---:|---:|---:|---:|
-| 1 MiB | 524,288 | 14.07 billion | 105.14 million | 133.79× |
-| 4 MiB | 2,097,152 | 12.64 billion | 106.13 million | 119.07× |
-| 16 MiB | 8,388,608 | 13.15 billion | 105.26 million | 124.92× |
+| 1 MiB | 524,288 | 11.49 billion | 100.33 million | 114.55× |
+| 4 MiB | 2,097,152 | 12.97 billion | 100.33 million | 129.26× |
+| 16 MiB | 8,388,608 | 12.39 billion | 105.64 million | 117.28× |
 
 All cases reported exact output equality. These results are an initial local proof that bit-sliced lanes can amortise the logical circuit work. They are not measurements on the Xeon 6975P-C target, they do not establish L3 residency, and the ratio is specific to this scalar baseline and container/compiler configuration. Re-run on the target CPUs before drawing hardware conclusions.
 
