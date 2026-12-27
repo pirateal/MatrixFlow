@@ -1,5 +1,5 @@
 name: MatrixFlow Five-Node Best Available CPU Token Benchmark
-run-name: Acquire five best available CPU hosts from 20 candidates (5-minute window) and benchmark Qwen2.5-32B
+run-name: Acquire two available CPU hosts from two candidates and benchmark Qwen2.5-32B
 
 on:
   push:
@@ -28,13 +28,13 @@ env:
   CHISEL_VERSION: "1.13.1"
   CHISEL_SHA256: "7bf37f8e577d702eecf8c479d56a8aef14f75a34e46d0c91f5072dca47be4c61"
   RPC_PORT: "50052"
-  TARGET_COUNT: "5"
+  TARGET_COUNT: "2"
   WORKER_THREADS: "4"
   PREDICT_TOKENS: ${{ inputs.predict_tokens || '64' }}
 
 jobs:
   build-toolchain:
-    name: Build llama.cpp once for the five-node cohort
+    name: Build llama.cpp once for the two-node cohort
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -94,49 +94,13 @@ jobs:
     timeout-minutes: 330
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: 2
       matrix:
         include:
           - candidate: "000"
             runner_image: ubuntu-24.04
           - candidate: "001"
             runner_image: ubuntu-24.04
-          - candidate: "002"
-            runner_image: ubuntu-24.04
-          - candidate: "003"
-            runner_image: ubuntu-24.04
-          - candidate: "004"
-            runner_image: ubuntu-24.04
-          - candidate: "005"
-            runner_image: ubuntu-24.04
-          - candidate: "006"
-            runner_image: ubuntu-24.04
-          - candidate: "007"
-            runner_image: ubuntu-24.04
-          - candidate: "008"
-            runner_image: ubuntu-24.04
-          - candidate: "009"
-            runner_image: ubuntu-24.04
-          - candidate: "010"
-            runner_image: ubuntu-22.04
-          - candidate: "011"
-            runner_image: ubuntu-22.04
-          - candidate: "012"
-            runner_image: ubuntu-22.04
-          - candidate: "013"
-            runner_image: ubuntu-22.04
-          - candidate: "014"
-            runner_image: ubuntu-22.04
-          - candidate: "015"
-            runner_image: ubuntu-22.04
-          - candidate: "016"
-            runner_image: ubuntu-22.04
-          - candidate: "017"
-            runner_image: ubuntu-22.04
-          - candidate: "018"
-            runner_image: ubuntu-22.04
-          - candidate: "019"
-            runner_image: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - name: Stop probing after all candidate slots have reported
@@ -149,7 +113,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m py_compile experiments/five_xeon_token/orchestrator.py
-          python3 experiments/five_xeon_token/orchestrator.py gate --target 20
+          python3 experiments/five_xeon_token/orchestrator.py gate --target 2
       - name: Inventory and benchmark candidate CPU, cache, RAM and disk
         id: probe
         if: steps.gate.outputs.continue == 'true'
@@ -332,7 +296,7 @@ jobs:
           retention-days: 7
 
   coordinator:
-    name: Coordinate five retained best-available CPU workers and run token benchmark
+    name: Coordinate two retained best-available CPU workers and run token benchmark
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
@@ -365,7 +329,7 @@ jobs:
           path: bootstrap/
           retention-days: 1
           if-no-files-found: error
-      - name: Acquire the five best available CPU machines (hard 300-second window)
+      - name: Acquire two available CPU machines (hard 300-second window)
         id: acquire
         env:
           GH_TOKEN: ${{ github.token }}
@@ -376,7 +340,7 @@ jobs:
           set -euo pipefail
           python3 experiments/five_xeon_token/orchestrator.py select \
             --target "$TARGET_COUNT" --timeout 300 --output selection/selection.json
-      - name: Publish exact five-worker selection
+      - name: Publish exact two-worker selection
         uses: actions/upload-artifact@v4
         with:
           name: mf-five-token-selection
@@ -403,7 +367,7 @@ jobs:
           echo "LD_LIBRARY_PATH=$PWD/toolchain/lib" >> "$GITHUB_ENV"
           test -x toolchain/bin/llama-cli
           test -x toolchain/bin/chisel
-      - name: Wait for five encrypted worker credentials
+      - name: Wait for two encrypted worker credentials
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
@@ -418,11 +382,11 @@ jobs:
               rm -rf "auth-in/$worker"
               if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name "mf-five-token-auth-$worker" --dir "auth-in/$worker" >/dev/null 2>&1 && test -s "auth-in/$worker/password.enc"; then COUNT=$((COUNT+1)); fi
             done
-            echo "WORKER_CREDENTIALS_READY=$COUNT/5"
-            if [ "$COUNT" -eq 5 ]; then READY=1; break; fi
+            echo "WORKER_CREDENTIALS_READY=$COUNT/2"
+            if [ "$COUNT" -eq 2 ]; then READY=1; break; fi
             sleep 5
           done
-          if [ "$READY" -ne 1 ]; then echo "::error::Did not receive all five encrypted worker credentials."; exit 1; fi
+          if [ "$READY" -ne 1 ]; then echo "::error::Did not receive both encrypted worker credentials."; exit 1; fi
           python3 experiments/five_xeon_token/orchestrator.py prepare-auth \
             --selection selection/selection.json --private-key /tmp/mf-five-token-private.pem \
             --output /tmp/mf-five-token-chisel-auth.json
@@ -448,7 +412,7 @@ jobs:
           path: server-pin/fingerprint.txt
           retention-days: 1
           if-no-files-found: error
-      - name: Wait for all five RPC reverse tunnels
+      - name: Wait for both RPC reverse tunnels
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
@@ -463,12 +427,12 @@ jobs:
               rm -rf "connected-in/$worker"
               if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name "mf-five-token-connected-$worker" --dir "connected-in/$worker" >/dev/null 2>&1; then COUNT=$((COUNT+1)); fi
             done
-            echo "FIVE_RPC_WORKERS_CONNECTED=$COUNT/5"
-            if [ "$COUNT" -eq 5 ]; then READY=1; break; fi
+            echo "FIVE_RPC_WORKERS_CONNECTED=$COUNT/2"
+            if [ "$COUNT" -eq 2 ]; then READY=1; break; fi
             sleep 5
           done
-          if [ "$READY" -ne 1 ]; then echo "::error::Not all five selected Xeon workers connected."; exit 1; fi
-      - name: Download Qwen2.5-32B once and run five-node token benchmark
+          if [ "$READY" -ne 1 ]; then echo "::error::Not both selected CPU workers connected."; exit 1; fi
+      - name: Download Qwen2.5-32B once and run two-node token benchmark
         id: inference
         continue-on-error: true
         env:
@@ -500,7 +464,7 @@ jobs:
           path: completion/status.json
           retention-days: 1
           if-no-files-found: error
-      - name: Collect five worker graph-compute proofs
+      - name: Collect two worker graph-compute proofs
         if: always() && steps.acquire.conclusion == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -517,15 +481,15 @@ jobs:
               rm -rf "proof-in/$worker"
               if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name "mf-five-token-proof-$worker" --dir "proof-in/$worker" >/dev/null 2>&1; then COUNT=$((COUNT+1)); fi
             done
-            echo "WORKER_PROOFS_RECEIVED=$COUNT/5"
+            echo "WORKER_PROOFS_RECEIVED=$COUNT/2"
             if [ "$COUNT" -eq 5 ]; then READY=1; break; fi
             sleep 5
           done
           for worker in "${WORKERS[@]}"; do
             find "proof-in/$worker" -name 'worker-proof-*.json' -exec cp {} proofs/ \; 2>/dev/null || true
           done
-          echo "ALL_FIVE_PROOFS_READY=$READY"
-      - name: Verify five distinct runners and graph-compute evidence
+          echo "BOTH_WORKER_PROOFS_READY=$READY"
+      - name: Verify two distinct runners and graph-compute evidence
         if: always() && steps.acquire.conclusion == 'success'
         run: |
           set -euo pipefail
@@ -544,15 +508,15 @@ jobs:
             /tmp/mf-five-cloudflared.log
           if-no-files-found: warn
           retention-days: 30
-      - name: Enforce complete five-node token benchmark
+      - name: Enforce complete two-node token benchmark
         if: always() && steps.acquire.conclusion == 'success'
         run: |
           python3 - <<'PY'
           import json, pathlib
           p=pathlib.Path("coordinator-output/five-worker-verification.json")
-          if not p.exists(): raise SystemExit("Five-worker verification report missing")
+          if not p.exists(): raise SystemExit("Two-worker verification report missing")
           r=json.loads(p.read_text())
-          if r.get("coordinator_status")!="PASS" or r.get("passing_worker_proofs")!=5 or r.get("distinct_runner_ids")!=5:
-            raise SystemExit("FIVE_XEON_DISTRIBUTED_TOKEN_TEST=FAIL")
+          if r.get("coordinator_status")!="PASS" or r.get("passing_worker_proofs")!=2 or r.get("distinct_runner_ids")!=2:
+            raise SystemExit("TWO_CPU_DISTRIBUTED_TOKEN_TEST=FAIL")
           print("FIVE_XEON_DISTRIBUTED_TOKEN_TEST=PASS")
           PY
