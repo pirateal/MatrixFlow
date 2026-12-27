@@ -26,3 +26,11 @@ The artifact service is the store-and-forward message transport between ephemera
 2. Compare 1, 2, and 4 workers against a single-runner baseline.
 3. Add a compact MatrixFlow INT4 payload and compare bytes transferred against an ordinary int32 result format.
 4. Investigate a relay-based live transport only after the artifact-backed protocol is reliable. GitHub-hosted runners should not be assumed to accept inbound peer connections.
+
+## First two hosted-runner validations
+
+- Run [#52050167435](https://github.com/pirateal/MatrixFlow/actions/runs/52050167435): all coordinator, four worker, and aggregator jobs passed.
+- Run [#52050170994](https://github.com/pirateal/MatrixFlow/actions/runs/52050170994): independently repeated the same four-worker exchange; all jobs passed.
+- Each run reassembled 512/512 rows, checked all four shard checksums, and independently recomputed all 262,144 matrix elements. Both reported `exact_reference=PASS coverage=PASS result=PASS` with the same combined checksum.
+
+This is a correctness proof of cross-runner store-and-forward communication. It is not yet a speedup claim: the current experiment does not time artifact upload/download separately or compare parallel wall time with a single-runner execution. It also does not establish direct socket connectivity between ephemeral GitHub runners.
