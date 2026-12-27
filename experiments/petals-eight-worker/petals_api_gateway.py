@@ -204,7 +204,7 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
     tokenizer = runtime["tokenizer"]
     model = runtime["model"]
     session = runtime.get("session")
-    if session is None or session.closed:
+    if session is None or getattr(session, "_closed", False):
         raise RuntimeError("Petals KV session is not available")
 
     generation_start = time.perf_counter()
