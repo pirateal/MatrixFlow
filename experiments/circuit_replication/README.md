@@ -46,4 +46,4 @@ The full sweep targets 16, 64, 128, 256, 384, 448, 480 and 512 MiB. It compares 
 - A local single-host benchmark is not evidence of distributed speedup.
 - This is a first Boolean/bit-sliced circuit mapping, not yet the full multidimensional FP4 MatrixFlow lattice compiler.
 
-See [docs/MATRIXFLOW_CACHE_CIRCUIT_FABRIC.md](../../docs/MATRIXFLOW_CACHE_CIRCUIT_FABRIC.md) for the architecture, measurement rules and next milestones.
+See [docs/MATRIXFLOW_CACHE_CIRCUIT_FABRIC.md](../../docs/MATRIXFLOW_CACHE_CIRCUIT_FABRIC.md) for the architecture, measurement rules and next milestones. The connected stateful ALU → register-bank → ALU pipeline is implemented in [matrix_pipeline_benchmark.cpp](matrix_pipeline_benchmark.cpp) and included in the same CI workflow.
