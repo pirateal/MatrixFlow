@@ -102,6 +102,63 @@ void set_plane_lane(Fp4PlaneWord& word, std::size_t lane, std::uint8_t value) {
         if ((value >> bit) & 1U) word.bit[bit] |= mask;
 }
 
+constexpr auto make_packed_byte_plane_lut() {
+    std::array<std::array<std::uint8_t, 256>, 4> lut{};
+    for (unsigned packed = 0; packed < 256; ++packed) {
+        const auto lo = static_cast<std::uint8_t>(packed & 0x0fU);
+        const auto hi = static_cast<std::uint8_t>(packed >> 4);
+        for (unsigned bit = 0; bit < 4; ++bit) {
+            if ((lo >> bit) & 1U) lut[bit][packed] |= 0x01U;
+            if ((hi >> bit) & 1U) lut[bit][packed] |= 0x02U;
+        }
+    }
+    return lut;
+}
+constexpr auto kPackedBytePlaneLut = make_packed_byte_plane_lut();
+
+// Transpose packed bytes (two FP4 nodes each) into four lane planes using a
+// small byte lookup table. The final odd node is handled without over-reading.
+Fp4PlaneWord encode_packed_tile(const std::vector<std::uint8_t>& packed,
+                                std::size_t base, std::size_t active) {
+    if (active > kLanes || (base & 1U) != 0)
+        throw std::invalid_argument("invalid packed FP4 tile bounds");
+    Fp4PlaneWord word{};
+    const auto pair_count = active / 2;
+    const auto byte_base = base / 2;
+    for (std::size_t byte_index = 0; byte_index < pair_count; ++byte_index) {
+        const auto value = packed[byte_base + byte_index];
+        const auto shift = static_cast<unsigned>(byte_index * 2);
+        for (unsigned bit = 0; bit < 4; ++bit)
+            word.bit[bit] |= static_cast<std::uint64_t>(kPackedBytePlaneLut[bit][value]) << shift;
+    }
+    if ((active & 1U) != 0)
+        set_plane_lane(word, active - 1, get_nibble(packed, base + active - 1));
+    return word;
+}
+
+// Re-interleave adjacent lanes directly into packed output bytes.
+void pack_plane_tile(const Fp4PlaneWord& word, std::vector<std::uint8_t>& output,
+                     std::size_t base, std::size_t active) {
+    const auto pair_count = active / 2;
+    const auto byte_base = base / 2;
+    for (std::size_t pair = 0; pair < pair_count; ++pair) {
+        const auto lane = pair * 2;
+        std::uint8_t packed = 0;
+        for (unsigned bit = 0; bit < 4; ++bit) {
+            packed |= static_cast<std::uint8_t>(((word.bit[bit] >> lane) & 1ULL) << bit);
+            packed |= static_cast<std::uint8_t>(((word.bit[bit] >> (lane + 1)) & 1ULL) << (bit + 4));
+        }
+        output[byte_base + pair] = packed;
+    }
+    if ((active & 1U) != 0) {
+        std::uint8_t value = 0;
+        const auto lane = active - 1;
+        for (unsigned bit = 0; bit < 4; ++bit)
+            value |= static_cast<std::uint8_t>(((word.bit[bit] >> lane) & 1ULL) << bit);
+        set_nibble(output, base + lane, value);
+    }
+}
+
 // Keep all intermediate values in the 8x8 bit-plane tile. Only the final result
 // is reconstructed to packed FP4. Operation chain:
 // T0 = (A + B) mod 16; T1 = T0 XOR C; Y = (T1 + D) mod 16.
@@ -115,20 +172,14 @@ std::vector<std::uint8_t> execute_matrixflow_chain(
     std::vector<std::uint8_t> output(bytes, 0);
     for (std::size_t base = 0; base < count; base += kLanes) {
         const auto active = std::min(kLanes, count - base);
-        Fp4PlaneWord a{}, b{}, c{}, d{};
-        for (std::size_t lane = 0; lane < active; ++lane) {
-            const auto index = base + lane;
-            set_plane_lane(a, lane, get_nibble(pa, index));
-            set_plane_lane(b, lane, get_nibble(pb, index));
-            set_plane_lane(c, lane, get_nibble(pc, index));
-            set_plane_lane(d, lane, get_nibble(pd, index));
-        }
+        const auto a = encode_packed_tile(pa, base, active);
+        const auto b = encode_packed_tile(pb, base, active);
+        const auto c = encode_packed_tile(pc, base, active);
+        const auto d = encode_packed_tile(pd, base, active);
         const auto t0 = z16_add(a, b);
         const auto t1 = gf2_xor(t0, c);
         const auto y = z16_add(t1, d);
-        const auto reconstructed = decode_planes(y);
-        for (std::size_t lane = 0; lane < active; ++lane)
-            set_nibble(output, base + lane, reconstructed[lane]);
+        pack_plane_tile(y, output, base, active);
     }
     return output;
 }
@@ -356,6 +407,7 @@ void benchmark_quick(const std::string& output_path) {
            << "    \"scalar_path_median_seconds\": " << chain_scalar_s << ",\n"
            << "    \"plane_nodes_per_second\": " << chain_matrix_rate << ",\n"
            << "    \"scalar_nodes_per_second\": " << chain_scalar_rate << ",\n"
+           << "    \"plane_to_scalar_ratio\": " << (chain_scalar_s / chain_matrix_s) << ",\n"
            << "    \"output_checksum\": " << checksum(warm_matrix) << ",\n"
            << "    \"exact\": true\n"
            << "  },\n"
@@ -364,7 +416,8 @@ void benchmark_quick(const std::string& output_path) {
               << " scalar_nodes_per_second=" << pair_scalar_rate << " exact=true\n";
     std::cout << "persistent_chain_plane_nodes_per_second=" << chain_matrix_rate
               << " scalar_nodes_per_second=" << chain_scalar_rate
-              << " plane_to_scalar_ratio=" << chain_scalar_s / chain_matrix_s << " exact=true\n";
+              << " plane_to_scalar_ratio=" << std::setprecision(3)
+              << chain_scalar_s / chain_matrix_s << " exact=true\n";
     std::cout << "Report written to " << output_path << "\n";
 }
 } // namespace mf_fp4_bridge
