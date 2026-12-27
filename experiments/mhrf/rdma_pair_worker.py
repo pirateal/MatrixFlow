@@ -17,22 +17,58 @@ from rdma_probe import collect
 
 
 def request_json(url: str, secret: str, payload: dict[str, Any] | None = None,
-                 timeout: float = 8.0) -> tuple[int, dict[str, Any]]:
+                 timeout: float = 8.0, attempts: int = 5) -> tuple[int, dict[str, Any]]:
     data = json.dumps(payload).encode() if payload is not None else None
-    req = urllib.request.Request(
-        url, data=data, method="POST" if payload is not None else "GET",
-        headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as response:
-            return response.status, json.loads(response.read(65536) or b"{}")
-    except urllib.error.HTTPError as exc:
+    last_code, last_response = 0, {"error": "request_not_attempted"}
+    for attempt in range(attempts):
+        req = urllib.request.Request(
+            url, data=data, method="POST" if payload is not None else "GET",
+            headers={"Authorization": f"Bearer {secret}",
+                     "Content-Type": "application/json",
+                     "Cache-Control": "no-store"},
+        )
         try:
-            return exc.code, json.loads(exc.read(65536) or b"{}")
-        except Exception:
-            return exc.code, {"error": str(exc)}
-    except Exception as exc:
-        return 0, {"error": str(exc)}
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                return response.status, json.loads(response.read(65536) or b"{}")
+        except urllib.error.HTTPError as exc:
+            last_code = exc.code
+            try:
+                last_response = json.loads(exc.read(65536) or b"{}")
+            except Exception:
+                last_response = {"error": str(exc)}
+            if exc.code not in (500, 502, 503, 504, 530):
+                return last_code, last_response
+        except Exception as exc:
+            last_code, last_response = 0, {"error": str(exc)}
+        if attempt + 1 < attempts:
+            time.sleep(min(2.0, 0.25 * (2 ** attempt)))
+    return last_code, last_response
+
+
+def interface_private_ipv4(interface: str | None) -> str | None:
+    if not interface:
+        return None
+    try:
+        result = subprocess.run(["ip", "-j", "-4", "addr", "show", "dev", interface],
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=5, check=False)
+        if result.returncode != 0:
+            return None
+        rows = json.loads(result.stdout or "[]")
+        for row in rows:
+            for item in row.get("addr_info", []):
+                if item.get("family") != "inet":
+                    continue
+                value = item.get("local")
+                try:
+                    address = ipaddress.ip_address(value)
+                except ValueError:
+                    continue
+                if address.version == 4 and address.is_private and not address.is_loopback:
+                    return str(address)
+    except Exception:
+        return None
+    return None
 
 
 def route_source() -> str | None:
@@ -121,7 +157,8 @@ def main() -> int:
         json.dumps(profile, indent=2, sort_keys=True) + "\n"
     )
     selected = choose_local_device(profile, args.group)
-    private_ip = route_source()
+    rdma_netdev = selected.get("netdev") if selected else None
+    private_ip = interface_private_ipv4(rdma_netdev) or route_source()
     version_cmd = subprocess.run(
         ["dpkg-query", "-W", "-f=" + "$" + "{Version}", "perftest"],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False
@@ -133,6 +170,9 @@ def main() -> int:
     )
     base_profile = {
         "worker_id": args.worker_id,
+        "device_family": ("mana" if (selected and selected["device"].startswith("mana"))
+                          else "mlx5" if (selected and selected["device"].startswith("mlx5"))
+                          else "other"),
         "device": selected.get("device") if selected else "",
         "kernel_driver": device_details.get("kernel_driver") or "",
         "local_state": profile.get("classification", {}).get("state"),
