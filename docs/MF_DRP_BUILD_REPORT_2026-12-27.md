@@ -182,3 +182,56 @@ Local validation on an AVX2-capable host:
 - Both backends produce checksum \`2188098810294502337\`.
 
 The Actions coordinator now builds and tests the scalar binary, conditionally builds the AVX2 binary when the runner reports AVX2 support, and rejects any checksum difference. No speedup is claimed: this step verifies an AVX2 execution path only. The current representation still stores one FP4 symbol per byte; packed two-nibbles-per-byte storage and a fair end-to-end benchmark are separate tasks.
+
+
+## 2D FP4 graph and hybrid AVX2 update
+
+The primary configurable graph implementation is now
+`experiments/mf_drp/mf_drp_graph.cpp`, with the descriptor
+`experiments/mf_drp/graphs/demo.mfg`.
+
+The demo declares a 16×32 FP4 tensor and intentionally lists nodes in a
+scrambled order. The runtime resolves dependencies into an execution schedule.
+The graph covers the reversible four-symbol FP4 transform, 2D cross-neighbour
+mixing, transpose, constant XOR/add, branch addition and final XOR. The result
+is a 32×16 tensor (512 nibble elements).
+
+The AVX2 build uses 256-bit operations for four elementwise operation classes:
+constant XOR, constant add, elementwise XOR and elementwise add. The nonlinear
+cell, cross-neighbour stage and transpose remain scalar. The representation
+currently stores one nibble per byte, so this is not yet a packed-INT4 memory
+format. No AVX2 speedup is claimed.
+
+A review of the independent reference path found that it omitted the graph's
+constant-XOR and add/join stages. Commit
+`ef8aeb5088bc11e01f8a2619f1af1e91831ee9c5` corrected the reference to replay
+all graph stages. The corrected expected output checksum is
+`2188098810294502337`. The next Actions run is the hosted scalar/AVX2
+revalidation for that exact revision.
+
+## Cache cohort evidence and coordinator correction
+
+Run [#52055946345](https://github.com/pirateal/MatrixFlow/actions/runs/52055946345)
+ranked five successful candidates at 503,316,480 bytes of L3 each (480 MiB).
+The scheduler selected four distinct candidate runners, each reporting
+503,316,480 bytes: 1,920 MiB (1.875 GiB) aggregate reported L3 across four
+separate cache domains.
+
+That run did not complete the distributed numerical verification: the
+coordinator had not checked out the repository before trying to compile the
+verifier. The current coordinator job now explicitly checks out the source
+before building. This was a workflow setup failure, not a failed arithmetic
+comparison. A fresh corrected run is required before claiming the complete
+four-runner circuit passed.
+
+## Current validation state
+
+- The basic graph front-end was compiled and executed on a hosted runner; its
+  seven-node fan-out/join/reduction test and scalar oracle passed.
+- The newer 2D graph runtime and AVX2 comparison are included in the updated
+  coordinator workflow.
+- The latest reference-corrected Actions run is
+  [#52057073568](https://github.com/pirateal/MatrixFlow/actions/runs/52057073568);
+  it had not completed when this report was updated.
+- The four-runner artifact path remains GitHub Actions store-and-forward. It
+  does not provide direct TCP/peer transport or a coherent shared cache.
