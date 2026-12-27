@@ -1,0 +1,46 @@
+name: MatrixFlow UCX Transport Discovery
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mfhf-interconnect-fabric-priority-v1]
+    paths:
+      - "experiments/hardware_fabric/ucx_transport_probe.py"
+      - ".github/workflows/mfif-ucx-transport-discovery.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    name: UCX transport inventory ${{ matrix.os }} ${{ matrix.arch }} ${{ matrix.sample }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - { os: linux, arch: x64, sample: "01", runner: ubuntu-latest }
+          - { os: linux, arch: x64, sample: "02", runner: ubuntu-latest }
+          - { os: linux, arch: arm64, sample: "01", runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install UCX and RDMA diagnostics
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ucx-utils libucx-dev rdma-core ibverbs-utils
+      - name: Inspect UCX devices and compile probe
+        env:
+          MFIF_SAMPLE_ID: ${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.sample }}
+        run: |
+          ucx_info -v
+          ucx_info -d > ucx-devices.txt
+          python3 experiments/hardware_fabric/ucx_transport_probe.py
+          cat ucx-probe.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfif-ucx-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.sample }}
+          path: |
+            ucx-devices.txt
+            ucx-probe.json
+          retention-days: 7
