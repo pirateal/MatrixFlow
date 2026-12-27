@@ -24,7 +24,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             xfce4 xfce4-terminal dbus-x11 xvfb x11vnc novnc websockify nginx \
             pulseaudio pulseaudio-utils ffmpeg mesa-utils pciutils vainfo \
-            python3-venv python3-pip curl ca-certificates
+            python3-venv python3-pip curl ca-certificates x11-utils
           python3 -m venv /tmp/matrixflow-audio-venv
           /tmp/matrixflow-audio-venv/bin/pip install --disable-pip-version-check websockets
 
