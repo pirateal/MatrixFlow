@@ -23,6 +23,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run parser, security and broker tests
         run: |
+          sudo apt-get update
+          sudo apt-get install -y libibverbs-dev
+          gcc -O2 -Wall -Wextra -Werror \
+            experiments/mhrf/rdma_gid_probe.c -o rdma_gid_probe -libverbs
+          ./rdma_gid_probe
           python3 experiments/mhrf/rdma_probe.py self-test
           python3 experiments/mhrf/test_rdma_qualification.py
 
@@ -170,8 +175,10 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y \
-            rdma-core ibverbs-providers ibverbs-utils perftest \
+            rdma-core ibverbs-providers ibverbs-utils libibverbs-dev perftest \
             iproute2 pciutils ethtool
+          gcc -O2 -Wall -Wextra -Werror \
+            experiments/mhrf/rdma_gid_probe.c -o rdma_gid_probe -libverbs
           command -v ibv_devices
           command -v ibv_devinfo
           command -v ib_write_bw
@@ -181,6 +188,7 @@ jobs:
           set -euo pipefail
           mkdir -p out
           python3 experiments/mhrf/rdma_probe.py collect \
+            --gid-tool ./rdma_gid_probe \
             --output out/rdma-qualification.json
           cat out/rdma-qualification.json
       - name: Wait for this run's rendezvous configuration
