@@ -1,0 +1,37 @@
+name: MatrixFlow Research Engine v1
+on:
+  push:
+    branches:
+      - matrixflow-research-engine-v1
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  research-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install numerical dependency
+        run: python -m pip install --upgrade pip numpy pytest
+      - name: Unit tests
+        run: pytest -q experiments/research_engine_v1/tests
+      - name: Run research suite
+        run: python experiments/research_engine_v1/engine.py
+      - name: Publish summary
+        if: always()
+        run: |
+          if [ -f matrixflow-research-results/summary.md ]; then
+            cat matrixflow-research-results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload raw results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-research-engine-v1
+          path: matrixflow-research-results/
+          if-no-files-found: warn
+          retention-days: 90
