@@ -1,7 +1,7 @@
 # MatrixFlow Cache Hunter — Design and Experiment Record
 
 **Branch:** `matrixflow-cache-hunter-v1`  
-**Status:** v1 pilot implemented and executed successfully. Verified runs include 2-, 12-, and 21-candidate cohorts. See [CACHE_HUNTER_PILOT_RESULTS.md](CACHE_HUNTER_PILOT_RESULTS.md) for run IDs, measured overlap, cache inventory, and concurrency interpretation.  
+**Status:** v1 pilot implemented and executed successfully. The follow-on acquisition has now verified 20 simultaneously active Intel Xeon 6975P-C runners, each reporting exactly 480 MiB of VM-visible L3, for 9.375 GiB aggregate. See [XEON_6975PC_20_RUNNER_ACQUISITION.md](XEON_6975PC_20_RUNNER_ACQUISITION.md) and [CACHE_HUNTER_PILOT_RESULTS.md](CACHE_HUNTER_PILOT_RESULTS.md).  
 **Objective:** determine the maximum legitimate number of simultaneously active GitHub-hosted workers and their unique VM-visible L3 cache capacity, then qualify and retain the best available candidates for bounded experiments.
 
 ## 1. Target and terminology
@@ -64,7 +64,7 @@ The predecessor also exposes a design limitation we should improve: its candidat
 4. Calculate the maximum observed simultaneous workers from overlapping job intervals, not from matrix size or configured `max-parallel`.
 5. Stop increasing batch size when queueing, rate limits, quota, or policy constraints make the experiment inefficient.
 
-The 21-candidate test demonstrates why matrix size is not concurrency: while four existing MatrixFlow RPC jobs were active, Cache Hunter reached a peak of 16 candidates and the remaining five ran in a later wave. Across the workloads, 20 GitHub Actions jobs were concurrently active. GitHub currently documents standard-runner limits of 20/40/60/500 total jobs for Free/Pro/Team/Enterprise, respectively; the connected repository does not expose the account's plan tier. Treat 20 as the observed effective boundary under this loaded experiment, not a verified account entitlement. A clean 21-candidate run after the RPC jobs complete is the next isolation test.
+The 21-candidate test demonstrated why matrix size is not concurrency: while four existing MatrixFlow RPC jobs were active, Cache Hunter reached a peak of 16 candidates and the remaining five ran in a later wave. A later isolated 21-candidate test reached 20 simultaneously active candidate jobs, with the 21st queued until a slot opened. The observed effective concurrency boundary is 20 standard GitHub-hosted jobs in this workload; the connected repository does not expose the account's billing tier. The subsequent exact-model acquisition successfully filled those 20 concurrent slots with 20 distinct Intel Xeon 6975P-C / 480 MiB L3 runners across three workflows.
 
 ### Phase B — candidate inventory and qualification
 
@@ -183,9 +183,27 @@ See [CACHE_HUNTER_PILOT_RESULTS.md](CACHE_HUNTER_PILOT_RESULTS.md) for the compl
 3. If 20 is confirmed and the account tier permits more, test the next bounded step (for example 32 or 40) and keep measuring actual job overlap, queue delay, and qualified L3.
 4. Do not launch a 70-job cohort until the plan's permitted concurrency and a need for that scale are established.
 
+## 9. Exact 20-runner 6975P-C acquisition — achieved
+
+At **2026-12-27 12:51:43.771 UTC**, a live audit across three concurrent workflows found **20 active exact-target runners**, all with distinct GitHub runner IDs:
+
+- Batch A: 7 matches — [run 52110738702](https://github.com/pirateal/MatrixFlow/actions/runs/52110738702)
+- Batch B: 12 matches — [run 52110738581](https://github.com/pirateal/MatrixFlow/actions/runs/52110738581)
+- Cache Hunter batch C: 1 match — [run 52110844804](https://github.com/pirateal/MatrixFlow/actions/runs/52110844804)
+
+All A/B jobs were in their exact-match retention step, whose condition is only true when the CPU is Intel Xeon 6975P-C and deduplicated visible L3 is exactly 480 MiB. C's qualifier uses the same strict model and byte-count check. All 20 jobs were active in the same GitHub API snapshot, with no completed timestamps and no duplicate runner IDs.
+
+**Measured result:** 20 × 480 MiB = **9,600 MiB = 9.375 GiB = 10,066,329,600 bytes**. The latest of the 20 jobs began at 12:50:51 UTC; the audit at 12:51:43.771 UTC therefore proves at least **52.771 seconds** of common active overlap.
+
+This is a combined set across three workflow runs; do not attribute all 20 to any one workflow. The full runner/job inventory is documented in [XEON_6975PC_20_RUNNER_ACQUISITION.md](XEON_6975PC_20_RUNNER_ACQUISITION.md).
+
+The machines are ephemeral GitHub-hosted VMs and their reported L3 is VM-visible. The result does not prove exclusive physical cache ownership, physical-host independence, a coherent shared cache, or persistent availability after the Actions jobs end. It does prove the requested simultaneous 20-runner VM-visible cache inventory.
+
+**Operational caution:** the A/B matrices each contain 256 candidates and the C matrix contains 100. Their current runs do not share one global stop condition. A future acquisition workflow should coordinate across candidate runs and stop further recruitment immediately when the aggregate target is reached.
+
 ## 8. Safety, quota, and operational boundaries
 
 Use only normal GitHub Actions scheduling and the concurrency/usage limits available to the repository and account. Do not attempt to bypass plan limits, create persistent unauthorized runners, or keep jobs alive beyond the stated experiment window. Each workflow must have a finite timeout and a clear cleanup path.
 
 ---
-**Current conclusion:** Cache Hunter has verified 12 simultaneous candidates and later a peak of 16 Cache Hunter candidates while four other MatrixFlow RPC jobs were active, for 20 total GitHub Actions jobs. The 21-candidate cohort was split into two waves; its combined 3,156 MiB cache figure is historical inventory, not simultaneous capacity. The successful first-wave cache total was 1,864 MiB visible L3, of which 1,480 MiB qualified at 256 MiB per worker. These are guest-visible cache reports, not proof of independent physical cache domains or a unified pool. A clean 21-candidate cohort after the RPC workflow finishes is needed before treating 20 as the isolated account boundary. The 64 GiB and 70-runner goals remain unproven.
+**Current conclusion:** MatrixFlow has verified 20 simultaneously active, distinct GitHub runner VMs reporting Intel Xeon 6975P-C and exactly 480 MiB of VM-visible L3 each. The measured aggregate is **9.375 GiB**, with at least **52.771 seconds** of common active overlap at the audit snapshot. This achieves the 20-machine acquisition target. Physical cache independence, sustained MatrixFlow performance, and the larger 64 GiB target remain unproven.
