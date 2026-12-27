@@ -13,7 +13,7 @@ The MF-DRP prototype now has three independently testable pieces:
 
 Most importantly, the four-host MatrixFlow tile test has now passed with **four selected shard computations running concurrently on four distinct x86 runner machines**. The coordinator measured an overlap of **2.155884663 seconds** between the four selected worker intervals, then verified the combined output exactly against the serial reference.
 
-The branch also contains a row-sharded version of the 2D FP4 lattice graph, including halo packets and exact coordinator reconstruction. That newer graph-distribution path is committed but its latest hosted validation is still queued/in progress; it is not yet included in the validated claims below.
+The row-sharded 2D FP4 lattice graph has also passed hosted validation: four distinct candidate machines supplied row partitions and the coordinator reconstructed the complete output with exact halo and serial-reference checks. This is a distributed correctness proof; the selected graph-shard intervals did not overlap in that run.
 
 ## 1. What is implemented
 
@@ -87,7 +87,7 @@ Twelve candidate runner jobs measured their CPU/cache topology and executed four
 
 Each selected runner exposed four CPUs to its job. The four selected L3 capacities total **1,260 MiB (1.2305 GiB)** across four separate cache domains.
 
-Each worker process executed its designated shard for approximately 30 seconds. The candidate logs show between 31,520 and 42,068 passes for the selected shard processes. The four selected start/finish intervals overlapped by **2,155,884,663 ns (2.156 s)**. The coordinator emitted:
+Each worker process executed its designated shard for approximately 30 seconds. The candidate logs show between 31,520 and 42,068 passes for the selected shard processes. The four selected start/finish intervals overlapped by **2,155,884,663 ns (2.156 s)** in this run. A second validated run, [#52057635865](https://github.com/pirateal/MatrixFlow/actions/runs/52057635865), selected three 480 MiB-L3 hosts and one 260 MiB-L3 host and measured **22.327 seconds** of overlap. The coordinator emitted:
 
 \`\`\`text
 MF_DRP_SIMULTANEOUS_SHARDS=PASS overlap_ns=2155884663
@@ -123,7 +123,7 @@ This earlier corrected run passed the coordinator verification after the worker 
 
 The typed arithmetic graph was also compiled and self-tested on the candidate jobs and coordinator. It produced \`-3585\` with checksum \`14296769516952327481\`, exact scalar-oracle comparison and invalid-graph rejection.
 
-## 4. Row-sharded 2D graph: implemented, hosted validation pending
+## 4. Row-sharded 2D graph: hosted validation PASS
 
 The lattice runtime now includes:
 
@@ -144,9 +144,13 @@ The packet records the graph-input checksum, shard index/count, global tensor di
 
 For the 16×32 demo and four row partitions, the payload is 1,024 bytes of nonlinear/mixed row values plus 128 bytes of halo values, before packet metadata and artifact packaging.
 
-This code is committed, but it is not yet labelled validated. The latest related hosted runs when this report was written were:
-- [#52057757008](https://github.com/pirateal/MatrixFlow/actions/runs/52057757008) — packet-bound hardening run, in progress.
-- [#52057760515](https://github.com/pirateal/MatrixFlow/actions/runs/52057760515) — workflow validation for the row-sharded graph, queued.
+<badge color="success">PASS</badge> [GitHub Actions run #52057760515](https://github.com/pirateal/MatrixFlow/actions/runs/52057760515)
+
+All 12 candidate jobs and the coordinator completed successfully. The coordinator selected four distinct candidate machines (three reporting 480 MiB L3 and one reporting 260 MiB L3; 1,700 MiB aggregate across four local cache domains), loaded all four row packets, verified exact row coverage and halo values, then executed the six graph-suffix nodes. The final output was 32×16 with checksum `2188098810294502337`; the log reported `halo_checks=PASS row_coverage=EXACT scalar_reference=EXACT`.
+
+The coordinator reported `halo_exchange_bytes=128` and `logical_artifact_payload_bytes=1152` (before text encoding, headers and artifact packaging). This establishes that the 2D FP4 graph prefix was computed on four distinct candidate machines and reconstructed exactly.
+
+**Concurrency qualification:** in this run the four selected graph-shard intervals did not overlap. The graph-distribution result is therefore a correctness/partitioning pass, not proof of simultaneous graph-node execution or a parallel speedup. The selected matrix-tile intervals in this particular run also did not overlap, although separate matrix-tile runs [#52057635865](https://github.com/pirateal/MatrixFlow/actions/runs/52057635865) and [#52057593935](https://github.com/pirateal/MatrixFlow/actions/runs/52057593935) did pass the four-host overlap test.
 
 ## 5. What this build does not yet prove
 
@@ -162,7 +166,7 @@ This code is committed, but it is not yet labelled validated. The latest related
 
 ## 6. Next engineering steps
 
-1. Finish and inspect the row-sharded graph hosted validation, including halo corruption, missing-row and malformed-packet negative tests.
+1. Expand the row-shard negative tests to cover corrupted halo data, missing rows, duplicate rows and malformed packet sections.
 2. Unify the typed arithmetic graph and 2D lattice graph around one typed tensor/graph IR.
 3. Add packed-nibble AVX2 operators and safe runtime CPU-feature dispatch.
 4. Build a cache-aware graph partitioner that estimates compute, working-set size, data movement and synchronization cost.
@@ -219,9 +223,7 @@ did not overlap in this run. The same is true of the selected long-running
 matrix shard intervals. Therefore, this run proves that distinct hosted
 machines computed distinct graph partitions and that the coordinator
 reconstructed them exactly, but it does not yet prove simultaneous four-host
-graph execution or a parallel speedup. A later run with corrected
-nanosecond-resolution graph timing and controlled workflow concurrency is
-queued for a cleaner overlap measurement.
+graph execution or a parallel speedup. A follow-up hosted run [#52058060239](https://github.com/pirateal/MatrixFlow/actions/runs/52058060239) is currently exercising nanosecond-resolution graph-shard timestamps after a workflow serialization/timing correction. Until its logs show an actual intersection, simultaneous graph-shard execution remains unproven.
 
 The worker graph currently computes the nonlinear and cross-mix prefix.
 Transpose and the six dependent suffix nodes run at the coordinator after

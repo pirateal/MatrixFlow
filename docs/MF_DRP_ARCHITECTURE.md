@@ -107,7 +107,7 @@ The first portable reference tile now lives in `experiments/mf_drp/mf_drp.cpp`.
 
 The cache-fabric workflow now lets every candidate runner calculate all four possible shards. The coordinator ranks successful runners by measured L3 size, selects four distinct candidate jobs, assigns one unique shard to each and verifies the combined result. This decouples worker selection from the candidate-ID-to-shard mapping.
 
-The implementation is a portable scalar correctness reference. It is not yet an AVX2 implementation, a graph compiler, direct peer transport, or a shared cache. The new Actions run must pass before this implementation is considered validated on hosted runners.
+The distributed 512×512 FP4/INT4 matrix tile remains a portable scalar correctness reference; the matrix tile itself is not yet AVX2-accelerated. Its hosted multi-worker execution and exact reduction have passed. A separate 2D lattice graph has a hybrid AVX2 path for four elementwise operators, but has no measured speedup. The project still has no direct peer transport or coherent shared cache.
 
 
 ## Configurable graph runtime v1
@@ -240,7 +240,7 @@ These capacities total 1,260 MiB (1.2305 GiB), across four independent L3 cache 
 
 The 2D lattice graph scalar and AVX2-hybrid builds also passed hosted exact-output verification in [run #52057234267](https://github.com/pirateal/MatrixFlow/actions/runs/52057234267), with checksum \`2188098810294502337\`. The AVX2 path vectorizes four elementwise operations; no speedup is claimed.
 
-A separate row-sharded graph path now distributes the \`fp4_forward -> cross_mix2d\` prefix with a one-row halo, validates packet checksums and row coverage, and compares the reassembled output with the serial graph. That feature is committed but its current hosted validation remains pending in [run #52057760515](https://github.com/pirateal/MatrixFlow/actions/runs/52057760515).
+A separate row-sharded graph path distributes the \`fp4_forward -> cross_mix2d\` prefix with a one-row halo. It passed hosted validation in [run #52057760515](https://github.com/pirateal/MatrixFlow/actions/runs/52057760515): packet checksums, exact row coverage, halo equality and the serial 32×16 output all passed. The graph-shard intervals did not overlap in that run, so concurrent graph execution is not claimed.
 
 The matrix-tile test uses redundant speculative execution on ephemeral Actions runners and store-and-forward artifacts. It validates simultaneous computation, not a live peer-to-peer network. Aggregate cache capacity remains several local cache domains, not one shared cache.
 
@@ -260,3 +260,8 @@ shard intervals did not overlap in this run, so no simultaneous execution or
 speedup is claimed. The graph prefix is distributed, but its transpose and
 suffix still execute at the coordinator. Input is deterministically
 regenerated on each host and results return through GitHub artifact relay.
+
+
+### Repeated four-host matrix-tile overlap
+
+A later hosted repetition [run #52057635865](https://github.com/pirateal/MatrixFlow/actions/runs/52057635865) selected three 480 MiB-L3 runners and one 260 MiB-L3 runner, and measured 22.327 seconds of overlap between the four selected 30-second matrix-shard processes. The distributed 512-row output still matched the serial reference. This confirms that the earlier two-second overlap was not the only successful four-host concurrent tile run.
