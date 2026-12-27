@@ -59,6 +59,20 @@ jobs:
           for n in 64 128 256; do
             ./tiled_int4_gemm $n 5
           done | tee tiled-gemm-${{ matrix.suffix }}.txt
+      - name: Compile decode-once reuse GEMM
+        run: |
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/decoded_reuse_int4_gemm.cpp -o decoded_reuse_int4_gemm
+      - name: Run decode-once reuse GEMM correctness and timings
+        run: |
+          for n in 64 128 256; do
+            ./decoded_reuse_int4_gemm "$n" 7
+          done | tee decoded-reuse-${{ matrix.suffix }}.txt
+      - name: Upload decode-once reuse results
+        uses: actions/upload-artifact@v4
+        with:
+          name: decoded-reuse-${{ matrix.suffix }}
+          path: decoded-reuse-${{ matrix.suffix }}.txt
+          if-no-files-found: error
       - name: Two-hour correctness and performance endurance run
         shell: bash
         run: |
