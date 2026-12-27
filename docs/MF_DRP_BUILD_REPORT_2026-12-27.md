@@ -247,9 +247,7 @@ each candidate host, with a 30-second bound. The coordinator still selects
 four distinct cache-ranked candidates and measures the chosen shard intervals
 in nanoseconds.
 
-This is deliberately bounded rather than an endurance run. The new workflow
-revision is [#52058337732](https://github.com/pirateal/MatrixFlow/actions/runs/52058337732);
-hosted validation is pending. The prior graph proof remains valid, but the
+This is deliberately bounded rather than an endurance run. The first workflow revision [#52058337732](https://github.com/pirateal/MatrixFlow/actions/runs/52058337732) was cancelled while overlapping candidate runs were being reconciled. The hardened revision is now [#52058464453](https://github.com/pirateal/MatrixFlow/actions/runs/52058464453); it is queued behind an older runner job. Hosted validation is pending. The prior graph proof remains valid, but the
 simultaneous-four-host claim remains unproven until the selected intervals
 overlap in the new run.
 
@@ -269,9 +267,8 @@ completed successfully with nanosecond graph-shard timestamps.
 
 The selected graph shard intervals still did not overlap. The new bounded-repeat
 implementation is intended to measure actual concurrent shard computation
-rather than the few milliseconds needed for a single tiny row tile. Its next
-validation is queued as
-[#52058337732](https://github.com/pirateal/MatrixFlow/actions/runs/52058337732).
+rather than the few milliseconds needed for a single tiny row tile. Its hardened validation is queued as
+[#52058464453](https://github.com/pirateal/MatrixFlow/actions/runs/52058464453).
 
 
 ## Repeated row-shard execution hardening
@@ -279,3 +276,15 @@ validation is queued as
 The timed row-shard loop now uses pass-dependent row traversal and a volatile per-pass checksum sink. This prevents an \`-O3\` build from treating repeated deterministic passes as unobservable work. The resulting packet still contains the same deterministic rows, so the coordinator's halo, checksum and full serial-output checks remain unchanged.
 
 The workflow now rejects a selected graph shard if it reports fewer than two compute passes. Each candidate starts all four 30-second graph-shard workers concurrently and records nanosecond start/finish boundaries. The new hosted run must pass its simultaneous-interval calculation and the existing packet/halo/reference checks before simultaneous graph execution is claimed.
+
+
+## Latest runner scheduling state
+
+The current timed-repetition revision is commit
+`1a9d55124925cfe0a4f53df72f982313ce0b763e`. Its Actions run is
+[#52058464453](https://github.com/pirateal/MatrixFlow/actions/runs/52058464453).
+At report update time the run is pending with no candidate jobs started; an
+older run has one job still reported in progress after the other candidate
+jobs were cancelled. This is a hosted-runner scheduling blockage, not a new
+numerical failure. No simultaneous-execution result is claimed until the
+queued run actually completes.
