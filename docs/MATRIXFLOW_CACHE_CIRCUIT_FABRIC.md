@@ -275,8 +275,8 @@ ICRB is complementary: it measures the population and execution of logical circu
 ### Gate B — actual target L3 behaviour
 
 - Reacquire exact-target Xeon 6975P-C candidates using the existing bounded Cache Hunter method.
-- The exact-target workflow now runs ICRB, stateful pipeline and recurrent feedback quick/full profiles plus the existing cache/FP4 benchmark on each accepted host; collect its per-host artifacts from [run 52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105).
-- Run full profiles on multiple candidates.
+- The exact-target workflow runs ICRB, stateful pipeline and recurrent feedback quick/full profiles on accepted hosts. In [run 52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105), four exact CPU/L3 matches were identified (004, 006, 009, 018); candidate 004 completed ALU and pipeline sweeps but hit the 35-minute job timeout during feedback. Three other target sweeps were active at the latest audit. Candidate 004's raw log includes exact ALU and pipeline results, but no packaged per-host artifact was produced.
+- Increase the job timeout or split the full sweeps into separate bounded stages, then rerun the feedback benchmark and collect complete per-host artifacts.
 - Correlate throughput knees with cache-miss counters and pointer-chase latency.
 - Identify a safe per-node cache working-set target.
 
@@ -284,7 +284,7 @@ ICRB is complementary: it measures the population and execution of logical circu
 
 - **Two-stage ALU-to-ALU cascade is implemented and exact-tested** (the second ALU consumes the first stage's 4-bit output and the original A operand).
 - **Stateful ALU → four-register bank → ALU pipeline is implemented and CI-tested**, with independent stage opcodes and per-lane read/write selectors. The GitHub-hosted quick profile measured 4.29–4.44 billion bit-sliced circuit evaluations/s over 1–32 MiB; this is not target Xeon evidence.
-- **Two-ALU recurrent feedback prototype is implemented** with ordered state writes and explicit same-tick read-after-write/write-conflict semantics; multi-cycle scalar-equivalence CI is queued.
+- **Two-ALU recurrent feedback prototype is implemented and exact-tested** with ordered state writes, same-tick read-after-write/write-conflict semantics, and 65,536 randomized circuits across 32 consecutive ticks; the standalone correctness tests passed on GitHub-hosted and exact-target Xeon jobs. Its target-host full performance sweep remains outstanding because candidate 004 reached the 35-minute workflow timeout.
 - Run full cache sweeps on the 6975P-C cohort, then extend to larger register banks and additional pipeline stages.
 - Test deterministic dependency order and state update semantics.
 - Compare full output state against a scalar circuit interpreter.
