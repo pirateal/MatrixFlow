@@ -1,101 +1,136 @@
-# MatrixFlow Hardware Resource Fabric (MHRF)
+# MHRF Phase 2 — direct two-worker RDMA qualification
 
-## Phase 1: 144-candidate hardware discovery
+## Objective
 
-This experiment adds a resource inventory layer beside the existing
-mf-drp-direct-4096 homogeneous-worker packet experiment. It does not replace
-the existing coordinator, packet format, admission gate or exact GEMM verifier.
+Prove or disprove that two separate GitHub-hosted worker VMs can perform a real
+hardware-verbs transfer through the RDMA devices found in MHRF Phase 1.
 
-The first discovery sample is split across:
+Phase 1 exposed two principal hardware families:
 
-- 72 ubuntu-24.04 x86-64 hosted runner allocations.
-- 72 ubuntu-24.04-arm ARM64 hosted runner allocations.
+- x86-64 ConnectX virtual functions using the `mlx5` verbs provider.
+- ARM64 Microsoft Azure Network Adapter devices using the `mana` verbs provider.
 
-Candidate numbers repeat across the two runner labels; the unique worker key
-is runner-label plus candidate-id. Jobs are fresh hosted runner allocations,
-not reusable machines. The goal is to compare the guest-visible resource
-profiles supplied by the two architecture pools.
+The prior Phase 1 profiles had the RDMA kernel links visible, but `ibv_devinfo`
+was not installed. That means those profiles did not establish userspace verbs
+access or a peer transfer.
 
-## Collected capabilities
+## What this phase does
 
-| Resource | Inventory | Measurement |
-|---|---|---|
-| CPU | architecture, model, vendor, visible cores/threads, sockets, instruction features | portable integer-kernel iterations/s |
-| Cache | deduplicated sysfs cache instances, level, type, capacity, shared CPU list, line size, associativity | guest-visible L2/L3 totals |
-| RAM | total/available RAM, swap, NUMA node CPU/memory layout | same 64 MiB read/write working-set benchmark |
-| Storage | lsblk, filesystems, mounts, workspace/root capacity and free space | bounded 16 MiB sequential temporary-file write + read |
-| Network | visible interfaces, MTU, link state/speed where exposed, route, visible InfiniBand/RDMA devices | TCP 443 connect latency to GitHub endpoints and one external HTTPS download |
-| Accelerators | nvidia-smi and lspci output where available | inventory only; no GPU benchmark in Phase 1 |
+The workflow now runs four independent server/client pairs per runner pool:
 
-The worker probe is unprivileged and does not install packages or alter host
-configuration. On ARM64, CPU model and visible core topology are recovered from
-lscpu when procfs omits those fields. Missing measurements remain null or carry
-an error; they are not converted to zero.
+| Pair slots | Server runner | Client runner | Candidate providers |
+|---|---|---|---|
+| x86-64 0–3 | ubuntu-24.04 | ubuntu-24.04 | mlx5 and MANA where exposed |
+| ARM64 0–3 | ubuntu-24.04-arm | ubuntu-24.04-arm | MANA and mlx5 where exposed |
 
-## Run locally
+Allocations are ephemeral and may expose different RNIC families even under
+the same runner label. Each pair is independently qualified and reported.
+
+Each worker installs the Ubuntu RDMA userspace stack and collects:
+
+- kernel-visible RDMA device and port state;
+- `ibv_devices` and `ibv_devinfo` provider access;
+- installed `libmana` / `libmlx5` provider libraries and `librdmacm`;
+- RoCE GID table entries, GID type and associated netdev;
+- perftest support and version;
+- RDMA kernel driver and PCI identification.
+
+The server starts `ib_write_bw` in RDMA-CM mode and privately registers its
+RFC1918 endpoint with the rendezvous broker. The other worker receives that
+endpoint and runs an RDMA WRITE benchmark with `ib_write_bw -R`. When the
+installed perftest supports it, data validation is also enabled.
+
+The rendezvous service uses an authenticated, temporary HTTP tunnel for
+metadata only. It does **not** forward the RDMA data path and its throughput is
+never included in the RDMA measurement.
+
+## Pass criteria
+
+A pair is only marked `RDMA_WRITE_PASS` when:
+
+1. the selected kernel device is visible;
+2. `ibv_devices` lists it and `ibv_devinfo` can open it;
+3. the expected userspace provider is installed;
+4. an active port and usable RoCE GID are available;
+5. the second independent worker can reach the server through its private address;
+6. the `ib_write_bw` client exits successfully and reports a measured bandwidth result.
+
+An active `rdma link` without steps 2–6 is not a peer RDMA pass.
+
+## Result meanings
+
+| Result | Meaning |
+|---|---|
+| `LOCAL_RDMA_READY` | Local verbs provider, active port, GID and perftest appear usable. |
+| `KERNEL_DEVICE_USERSPACE_UNAVAILABLE` | Kernel exposes an RDMA device but userspace verbs cannot open it. |
+| `VERBS_DEVICE_NO_ACTIVE_ROCE_GID` | Verbs opens the device, but there is no usable active GID. |
+| `PRIVATE_PATH_UNREACHABLE` | The second VM could not complete the direct private endpoint path. This is not proof of a broken HCA. |
+| `RDMA_CM_FAILED` / `PERFTEST_FAILED` | A direct RDMA-CM/perftest attempt failed; inspect the worker log. |
+| `RDMA_WRITE_PASS` | An actual RDMA WRITE benchmark completed between two separate workers. |
+
+## Local diagnostic
+
+On an Ubuntu 24.04 worker:
 
 ~~~bash
-g++ -O3 -std=c++17 -march=native -Wall -Wextra -Wpedantic \
-  experiments/mhrf/bench.cpp -o mhrf_bench
-python3 experiments/mhrf/probe.py self-test
-python3 experiments/mhrf/test_mhrf.py
-python3 experiments/mhrf/probe.py collect \
-  --candidate 0 \
-  --runner-label local-linux \
-  --benchmark ./mhrf_bench \
-  --download-url https://raw.githubusercontent.com/pirateal/MatrixFlow/mf-avx2-communication-unit/Architecture.png \
-  --output out/profile.json \
-  --raw-output out/host.txt
-python3 experiments/mhrf/aggregate.py --input out --output report
+sudo apt-get update
+sudo apt-get install -y rdma-core ibverbs-providers ibverbs-utils perftest iproute2 pciutils ethtool
+
+ibv_devices
+ibv_devinfo -v
+rdma link
+ib_write_bw --help
+
+python3 experiments/mhrf/rdma_probe.py self-test
+python3 experiments/mhrf/rdma_probe.py collect --output rdma-profile.json
 ~~~
 
-## Workflow output
+The script intentionally does not modify IP addressing, routes, MTU, PFC,
+congestion control or kernel modules. It only inspects the current allocation.
 
-The Phase 1 workflow uploads one immutable artifact per candidate. The aggregator
-produces MHRF_PHASE1_DISCOVERY.md, hardware-capabilities.csv and
-hardware-inventory.json as the mhrf-phase1-discovery-report artifact.
+## Important network limits
 
-## Measurement boundaries
+The standard GitHub-hosted workers are isolated, ephemeral VMs. A private
+address and active RDMA port do not guarantee the workers share a routable
+RoCE fabric. The direct peer test is deliberately attempted rather than
+assuming that the VMs share a subnet.
 
-GitHub-hosted runner jobs execute in isolated, ephemeral VMs. This project
-records what the guest can see and what bounded tests measure. A guest-visible
-CPU model, socket count, L3 cache or block-device name does not prove physical
-host placement, exclusive cache ownership, physical socket topology, dedicated
-NIC bandwidth or direct worker-to-worker reachability.
+If the direct path fails, the report distinguishes:
+- local HCA/provider failure;
+- missing GID/netdev configuration;
+- missing route or blocked private peer path;
+- RDMA-CM/perftest negotiation failure.
 
-The network test in Phase 1 measures runner egress to GitHub services only. It
-does not claim RDMA, RoCE, NVLink-like connectivity or peer-to-peer bandwidth.
-Those require a later controlled worker/coordinator transfer experiment using
-the established MatrixFlow binary packet protocol.
+A Cloudflare tunnel cannot substitute for RoCE. It is used only for short-lived
+control-plane rendezvous. RDMA packets must travel directly through the
+underlying network path between the two RNICs.
 
-The disk benchmark is a small temporary sequential I/O test. Read throughput
-can still be influenced by page cache. It is not evidence that a runner's
-ephemeral disk is persistent across jobs. Important checkpoints and datasets
-must live in separately managed persistent storage.
+A positive GitHub-hosted result is a transient proof for that pair of runner
+allocations. It is not a guarantee that later allocations will share the same
+network path or that those VMs can be kept alive.
 
-## Phase 2: RDMA provider and two-worker qualification
+## Security and data handling
 
-See [MHRF Phase 2 — direct two-worker RDMA qualification](MHRF_PHASE2_RDMA.md).
-The phase installs rdma-core/perftest, checks MANA and Mellanox userspace
-providers, then attempts a real RDMA-CM RDMA WRITE between independent workers.
-The Cloudflare rendezvous path carries metadata only and is never counted as
-RDMA data transport.
+The rendezvous bearer token is generated per workflow run, masked from logs,
+and shared only through a one-day workflow artifact so the two worker jobs can
+register. It authorizes only the small metadata API in the temporary broker;
+it is not a GitHub token and grants no repository or cloud permissions.
 
-## Next stages
+The worker artifacts redact private IPv4 addresses and omit raw GID values,
+MAC addresses and QP secrets. The broker's final status/report endpoints
+expose only worker IDs, device names, state and transfer results. Private
+endpoints are kept in the in-memory broker only for the duration of the run.
 
-1. Complete RDMA provider and two-worker qualification for MANA and Mellanox.
-2. Add a live capability registry with heartbeat, expiry and worker lifecycle.
-3. Verify direct RDMA/RoCE where a compatible private fabric exists; preserve
-   TCP/QUIC relay fallback for arbitrary networks.
-4. Add distributed memory and storage placement policies.
-5. Add a locality-aware scheduler and compare scaling against the 4-worker
-   exact-result baseline.
+## Next step after this test
+
+If either provider has local readiness but GitHub workers cannot reach one
+another, move the same pair harness to two controlled Azure/AWS VMs attached to
+a common RDMA-capable private network. That is the environment where MANA or
+ConnectX hardware can be configured with the required private addressing,
+routing and, where necessary, fabric QoS. Retain TCP/QUIC as the transport
+fallback for workers outside that fabric.
 
 
-## Phase 2 pair sampling
+## Dynamic cross-architecture RDMA pairing
 
-The RDMA qualification workflow samples four independent server/client pairs
-per architecture (x86-64 and ARM64). Each pair has its own broker slot. A worker
-is eligible only when the userspace provider opened the HCA, a usable RoCE GID
-was queried through libibverbs, and the GID-associated netdev has a private IPv4
-address. A local RDMA link without those requirements is not selected.
+MHRF Phase 2 now samples multiple x86-64 and ARM64 servers/clients into a shared RoCE v2 pool. A worker is eligible only if libibverbs opens the HCA, the native GID probe returns a RoCE v2 GID, and the associated netdev has a private IPv4 address. The broker matches any ready client to an unclaimed server across architectures; it carries metadata only, while `ib_write_bw -R` tests the direct private endpoint.
