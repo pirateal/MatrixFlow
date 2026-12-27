@@ -1,6 +1,6 @@
 # MatrixFlow Cache-Resident Virtual Circuit Fabric
 
-**Status:** all three circuit prototypes pass correctness tests; target Xeon 6975P-C testing has produced partial full-sweep data for the isolated ALU and ALU/register pipeline. Candidate 004 reached the 35-minute GitHub job timeout before recurrent-feedback results and final packaging. Candidates 006, 009 and 018 were still running at the latest status check. The corrected cache/FP4 harness v2 self-test has passed.  
+**Status:** all three circuit prototypes pass correctness tests; the full Xeon cohort was user-cancelled after eight distinct exact-target machines qualified. Four completed full ALU and register-pipeline sweeps, while recurrent-feedback sweeps were interrupted. No target jobs remain active. The corrected cache/FP4 harness v2 self-test passed. A new packed-FP4-to-circuit bridge now shares the original 64-lane ALU kernel and passes local exactness tests; its first CI validation is in progress.  
 **Branch:** `matrixflow-cache-hunter-v1`  
 **Primary implementation:** `experiments/circuit_replication/matrix_circuit_replication.cpp`  
 **Benchmark name:** MatrixFlow Integrated Circuit Replication Benchmark (ICRB)
@@ -358,3 +358,10 @@ The corrected cache/FP4 harness self-test [52126342531](https://github.com/pirat
 ## 10. Packed FP4 circuit bridge — first integration step
 
 The new [packed FP4 to circuit bridge](MATRIXFLOW_FP4_CIRCUIT_BRIDGE.md) is the first direct interface from packed MatrixFlow FP4-like nodes into the 64-lane circuit representation. The original ICRB and the bridge now share `matrixflow_bitplane_alu.hpp`; the duplicate ALU kernel was removed from the original ICRB source. The bridge verifies pack/unpack, all 256 input pairs for Z16 and GF(2), 65,539 seeded nodes through 64-lane planes and exact packed reconstruction. Its local quick path is slower than the scalar packed reference because conversion overhead dominates. The next performance experiment is to retain plane-form tiles across several consecutive MatrixFlow operations, rather than unpacking/repacking around every operator.
+
+
+## 11. Cohort cancellation and quick-test policy
+
+The full acquisition run 52125607105 was cancelled by the user because the 256-candidate full-sweep test was taking too long. GitHub confirmed all 256 jobs terminal (36 success, 220 cancelled, no queued or active jobs). Eight distinct exact-target Xeon 6975P-C / 480 MiB L3 candidate reports were captured; all eight passed compilation and the three circuit correctness tests. Four completed the full ALU and pipeline sweeps, but the recurrent-feedback sweeps and final combined packaging did not complete. Keep those as partial per-host log evidence, not full validated reports.
+
+To prevent a repeat, the Xeon acquisition workflow is now manual-only, limited to candidates 000 and 001, with at most two concurrent jobs and quick mode selected by default. Ordinary pushes no longer launch the acquisition cohort. The circuit validation workflow also defaults to quick mode; a full local sweep requires explicit selection.
