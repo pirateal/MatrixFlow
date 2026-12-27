@@ -121,3 +121,8 @@ Copy
 Edit
 Embedding-Based GPU Computation • Low-Energy Matrix Flow • Software-Defined Chips
 MatrixFlow: Reimagining computation at the intersection of mathematics, physics and next-gen hardware.
+
+
+## Browser Linux Desktop
+
+The confirmed GitHub Actions XFCE + noVNC browser desktop setup is documented in [docs/REMOTE_DESKTOP.md](docs/REMOTE_DESKTOP.md). Launch it from the [MatrixFlow XFCE Browser Desktop workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-xfce-desktop.yml).
