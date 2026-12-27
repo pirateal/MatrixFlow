@@ -18,8 +18,8 @@ Working-set sweep:
 
 For each size, measure:
 
-- Sequential hot-read bandwidth.
-- Sequential read/modify/write bandwidth.
+- Sequential cache-line-footprint read bandwidth, using the cache-line size discovered from Linux sysfs.
+- Read/modify/write useful-payload bandwidth, reported separately from cache-line footprint so the two rates are not confused.
 - Random gather throughput.
 - Dependent random pointer-chase latency at 32, 128, and 256 MiB.
 - Parallel read bandwidth at 1, 2, and 4 threads where the VM exposes those CPUs.
@@ -37,7 +37,7 @@ The benchmark harness implements reference prototypes for:
 3. **GF(2) operation:** nibble-wise XOR.
 4. **Tiled int4-like GEMM:** deterministic values 0–15, int32 exact accumulation, 32×32 tile traversal, matrix sizes 64, 128, and 256, checked against an independent reference result.
 
-An earlier local prototype of this test sequence passed its FP4 round-trip and exact GEMM checks. The committed C++ harness is a later implementation and its GitHub self-test is currently queued; it must not be treated as validated until that run completes. No cache or FP4 performance measurements have yet been collected on the 20 target Xeon nodes. Even after the harness self-test passes, it will validate the benchmark code and reference results only—not performance of the production MatrixFlow engine.
+An earlier local prototype of this test sequence passed its FP4 round-trip and exact GEMM checks. The committed C++ harness is a later implementation; its GitHub self-test workflow has been added, but the observed self-test jobs remain queued and it must not be treated as CI-validated until a run completes. No cache or FP4 performance measurements have yet been collected on the 20 target Xeon nodes. Even after the harness self-test passes, it will validate the benchmark code and reference results only—not performance of the production MatrixFlow engine.
 
 Next integrate the tested kernels with the actual MatrixFlow FP4/lattice implementation. The desired data layout is multidimensional rather than only symmetric 2D matrices:
 
