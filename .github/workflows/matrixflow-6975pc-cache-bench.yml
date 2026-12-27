@@ -16,7 +16,7 @@ on:
         description: Run reduced smoke-test sizes instead of the full cache sweep
         type: boolean
         required: true
-        default: false
+        default: true
       hold_seconds:
         description: Keep exact-match runners active after benchmarking (60..1800 seconds)
         required: false
