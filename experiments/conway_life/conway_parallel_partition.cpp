@@ -343,7 +343,7 @@ void test_thread_equivalence() {
     }
 }
 
-void benchmark_threads(bool quick)void benchmark_threads(bool quick) {
+void benchmark_threads(bool quick) {
     // Large boards make each sample long enough to time reliably; no thread is
     // created inside the generation loop.
     const std::size_t size = quick ? 8192 : 16384;
@@ -361,11 +361,11 @@ void benchmark_threads(bool quick)void benchmark_threads(bool quick) {
         std::swap(reference, reference_next);
     }
 
-    std::cout << "\\nPERSISTENT_THREAD_BENCHMARK,size=" << size << "x" << size
+    std::cout << "\nPERSISTENT_THREAD_BENCHMARK,size=" << size << "x" << size
               << ",generations_per_sample=" << generations
               << ",warmup_generations=" << warmup_generations
-              << ",repeats=" << repeats << "\\n";
-    std::cout << "threads,median_Mcells_per_second,median_seconds,min_seconds,max_seconds,speedup,exact\\n";
+              << ",repeats=" << repeats << "\n";
+    std::cout << "threads,median_Mcells_per_second,median_seconds,min_seconds,max_seconds,speedup,exact\n";
 
     double baseline_seconds = 0.0;
     for (const unsigned threads : {1U, 2U, 4U}) {
@@ -408,7 +408,7 @@ void benchmark_threads(bool quick)void benchmark_threads(bool quick) {
                   << rate << ',' << std::setprecision(6) << median << ','
                   << minimum << ',' << maximum << ','
                   << std::setprecision(3) << speedup << ','
-                  << (exact_all ? "true" : "false") << '\\n';
+                  << (exact_all ? "true" : "false") << '\n';
         require(exact_all, "persistent pool benchmark exact result for " +
                            std::to_string(threads) + " thread(s), all samples");
     }
