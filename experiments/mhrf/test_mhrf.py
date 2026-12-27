@@ -83,8 +83,8 @@ Features : fp asimd aes sha1 sha2 crc32 atomics sve
 
     def test_cpuinfo_without_core_topology_does_not_guess_physical_cores(self):
         result = probe.parse_cpuinfo(
-            "processor : 0\\nFeatures : fp asimd\\n\\n"
-            "processor : 1\\nFeatures : fp asimd\\n",
+            "processor : 0\nFeatures : fp asimd\n\n"
+            "processor : 1\nFeatures : fp asimd\n",
             "aarch64"
         )
         self.assertEqual(result["logical_cpus"], 2)
