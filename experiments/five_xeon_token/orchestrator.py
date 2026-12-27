@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Five-node exact Xeon 6975P-C acquisition and distributed Qwen2.5-32B benchmark."""
+"""Five-node best-available CPU acquisition and distributed Qwen2.5-32B benchmark."""
 from __future__ import annotations
 import argparse, csv, hashlib, json, os, pathlib, platform, random, re, shutil, socket, subprocess, time, urllib.error, urllib.request
 from datetime import datetime, timezone
@@ -11,7 +11,7 @@ MODEL_REPO="bartowski/Qwen2.5-32B-Instruct-GGUF"
 MODEL_REVISION="main"
 MODEL_FILE="Qwen2.5-32B-Instruct-Q4_K_M.gguf"
 MODEL_MIN_BYTES=18_000_000_000
-HIT_PREFIX="mf-five-token-hit-"
+HIT_PREFIX="mf-five-token-candidate-"
 AUTH_PREFIX="mf-five-token-auth-"
 CONNECTED_PREFIX="mf-five-token-connected-"
 PROOF_PREFIX="mf-five-token-proof-"
@@ -110,73 +110,120 @@ def output(k,v):
     if f:
         with open(f,"a") as s: s.write(f"{k}={v}\n")
 
+def cpu_microbenchmark():
+    """Run a short native integer-mixing benchmark; return operations/second."""
+    src = r'''
+#include <stdint.h>
+#include <stdio.h>
+#include <time.h>
+int main(void) {
+    volatile uint64_t x = 0x9e3779b97f4a7c15ULL;
+    uint64_t n = 0;
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    double elapsed = 0.0;
+    do {
+        for (uint64_t i = 0; i < 1000000ULL; ++i) {
+            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+        }
+        n += 1000000ULL;
+        clock_gettime(CLOCK_MONOTONIC, &b);
+        elapsed = (double)(b.tv_sec-a.tv_sec) + (double)(b.tv_nsec-a.tv_nsec)/1e9;
+    } while (elapsed < 1.0);
+    printf("%.0f\\n", (double)n / elapsed);
+    return x == 0;
+}
+'''
+    root=pathlib.Path("/tmp/mf-cpu-probe"); root.mkdir(exist_ok=True)
+    c=root/"probe.c"; exe=root/"probe"
+    c.write_text(src)
+    build=subprocess.run(["gcc","-O3","-o",str(exe),str(c)],capture_output=True,text=True,timeout=15)
+    if build.returncode: return 0.0, "compile_failed: "+build.stderr[-300:]
+    run=subprocess.run([str(exe)],capture_output=True,text=True,timeout=8)
+    if run.returncode: return 0.0, "run_failed: "+run.stderr[-300:]
+    try: return float(run.stdout.strip()), "native_64bit_integer_mix_1s"
+    except ValueError: return 0.0, "invalid_benchmark_output"
+
 def probe(a):
     cpu=subprocess.run(["lscpu"],capture_output=True,text=True,timeout=15).stdout
     model=next((x.split(":",1)[1].strip() for x in cpu.splitlines() if x.lower().startswith("model name:")),"unknown")
+    arch=platform.machine().lower()
     l3,total_l3=l3_inventory()
     mem,usable,limit=memory_info()
     disk=shutil.disk_usage("/")
     logical=os.cpu_count() or 0
+    bench,bench_method=cpu_microbenchmark()
     checks={
-      "exact_cpu_model":("intel" in model.casefold() and "6975p-c" in model.casefold()),
-      "exact_480_mib_l3":total_l3==480*MIB,
+      "x86_64_architecture":arch in ("x86_64","amd64"),
       "at_least_four_logical_cpus":logical>=4,
-      "at_least_14_gib_usable_ram":usable>=14*GIB,
+      "at_least_8_gib_usable_ram":usable>=8*GIB,
       "at_least_10_gib_free_disk":disk.free>=10*GIB,
     }
     report={
-      "schema":"matrixflow.five-xeon-candidate.v1","worker_id":a.worker_id,
+      "schema":"matrixflow.best-available-cpu-candidate.v1","worker_id":a.worker_id,
       "runner_name":os.getenv("RUNNER_NAME"),"runner_os":os.getenv("RUNNER_OS"),"runner_arch":os.getenv("RUNNER_ARCH"),
       "cpu_model":model,"logical_cpus":logical,"memory_total_bytes":mem.get("MemTotal"),
       "memory_usable_bytes":usable,"memory_available_bytes":mem.get("MemAvailable"),
       "cgroup_memory_limit_bytes":limit,"root_disk_free_bytes":disk.free,
       "l3_groups":l3,"unique_visible_l3_bytes":total_l3,"unique_visible_l3_mib":round(total_l3/MIB,2),
+      "cpu_benchmark_ops_per_second":bench,"cpu_benchmark_method":bench_method,
       "checks":checks,"qualified":all(checks.values()),"probe_utc":utc(),
-      "interpretation":"Guest-visible VM CPU/cache inventory; not proof of exclusive physical host or cache isolation."
+      "interpretation":"Guest-visible VM inventory plus a one-second native integer benchmark; not proof of exclusive physical host or cache isolation."
     }
-    pathlib.Path(a.output).write_text(json.dumps(report,indent=2)+"\n")
-    print(json.dumps(report,indent=2)); print("FIVE_XEON_QUALIFIED="+str(report["qualified"]).lower(),flush=True)
+    pathlib.Path(a.output).write_text(json.dumps(report,indent=2)+"\\n")
+    print(json.dumps(report,indent=2)); print("BEST_AVAILABLE_CPU_QUALIFIED="+str(report["qualified"]).lower(),flush=True)
     output("qualified",str(report["qualified"]).lower())
     return 0
 
 def gate(a):
-    hits=[x for x in artifacts() if x.get("name","").startswith(HIT_PREFIX)]
-    proceed=len(hits)<a.target
-    print(f"EXACT_6975P_C_HITS={len(hits)}/{a.target}")
+    reports=[x for x in artifacts() if x.get("name","").startswith(HIT_PREFIX)]
+    proceed=len(reports)<a.target
+    print(f"CPU_CANDIDATE_REPORTS={len(reports)}/{a.target}",flush=True)
     output("continue",str(proceed).lower())
     return 0
 
 def select(a):
     deadline=time.monotonic()+a.timeout
-    selected=None
     while time.monotonic()<deadline:
-        hits=[x for x in artifacts() if x.get("name","").startswith(HIT_PREFIX)]
-        print(f"EXACT_6975P_C_HITS={len(hits)}/{a.target}",flush=True)
-        if len(hits)>=a.target:
-            js={j["name"]:j for j in jobs()}
-            hits.sort(key=lambda x:(x.get("created_at",""),x.get("name","")))
-            selected=[]; seen=set()
-            for h in hits:
-                wid=h["name"][len(HIT_PREFIX):]
-                job=js.get(f"Candidate {wid} (ubuntu-24.04)")
-                if not job or job.get("runner_id") is None or job["runner_id"] in seen: continue
-                tmp=pathlib.Path(a.temp)/("hit-"+wid)
-                gh_download(h["name"],tmp)
-                reports=list(tmp.glob("*.json"))
-                if not reports: continue
-                hw=json.loads(reports[0].read_text())
-                if not hw.get("qualified"): continue
-                seen.add(job["runner_id"])
-                selected.append({"worker_id":wid,"runner_id":job["runner_id"],"runner_name":job.get("runner_name"),
-                                 "job_id":job["id"],"hardware":hw})
-                if len(selected)==a.target: break
-            if len(selected)==a.target: break
-        time.sleep(15)
-    if not selected or len(selected)<a.target: raise TimeoutError("Could not acquire five distinct qualified Xeon 6975P-C runners")
+        reports=[x for x in artifacts() if x.get("name","").startswith(HIT_PREFIX)]
+        elapsed=a.timeout-max(0,deadline-time.monotonic())
+        print(f"CPU_ACQUISITION elapsed={int(elapsed)}s reports={len(reports)} target={a.target}",flush=True)
+        time.sleep(min(10,max(1,deadline-time.monotonic())))
+    js={j["name"]:j for j in jobs()}
+    candidates=[]; seen=set()
+    reports=[x for x in artifacts() if x.get("name","").startswith(HIT_PREFIX)]
+    for h in reports:
+        wid=h["name"][len(HIT_PREFIX):]
+        job=js.get(f"Candidate {wid} (ubuntu-24.04)")
+        if not job or job.get("runner_id") is None or job["runner_id"] in seen: continue
+        tmp=pathlib.Path(a.temp)/("candidate-"+wid)
+        try:
+            gh_download(h["name"],tmp)
+            files=list(tmp.glob("*.json"))
+            if not files: continue
+            hw=json.loads(files[0].read_text())
+        except Exception as e:
+            print(f"CANDIDATE_REPORT_ERROR worker={wid} error={e}",flush=True); continue
+        if not hw.get("qualified"): continue
+        seen.add(job["runner_id"])
+        candidates.append({"worker_id":wid,"runner_id":job["runner_id"],"runner_name":job.get("runner_name"),
+                           "job_id":job["id"],"hardware":hw})
+    candidates.sort(key=lambda w:(float(w["hardware"].get("cpu_benchmark_ops_per_second",0)),
+                                  int(w["hardware"].get("logical_cpus",0)),
+                                  int(w["hardware"].get("memory_usable_bytes",0)),
+                                  int(w["hardware"].get("unique_visible_l3_bytes",0))),reverse=True)
+    selected=candidates[:a.target]
     for i,w in enumerate(selected,1): w["remote_port"]=51000+i
-    result={"schema":"matrixflow.five-xeon-selection.v1","status":"PASS","target_count":a.target,"selected_workers":selected,"created_utc":utc()}
-    p=pathlib.Path(a.output); p.parent.mkdir(parents=True,exist_ok=True); p.write_text(json.dumps(result,indent=2)+"\n")
-    print(json.dumps(result,indent=2)); print("FIVE_EXACT_XEON_WORKERS_SELECTED=PASS",flush=True)
+    result={"schema":"matrixflow.best-available-cpu-selection.v1",
+            "status":"PASS" if len(selected)==a.target else "INSUFFICIENT",
+            "target_count":a.target,"acquired_count":len(selected),
+            "acquisition_window_seconds":a.timeout,"candidate_reports":len(reports),
+            "selected_workers":selected,"created_utc":utc()}
+    p=pathlib.Path(a.output); p.parent.mkdir(parents=True,exist_ok=True); p.write_text(json.dumps(result,indent=2)+"\\n")
+    print(json.dumps(result,indent=2),flush=True)
+    if len(selected)<a.target:
+        raise TimeoutError(f"Only {len(selected)}/{a.target} usable distinct CPU workers acquired within {a.timeout}s")
+    print("FIVE_BEST_AVAILABLE_CPU_WORKERS_SELECTED=PASS",flush=True)
     return 0
 
 def worker_select(a):
@@ -248,7 +295,7 @@ def download_model(path,timeout):
 
 def benchmark(a):
     out=pathlib.Path(a.output_dir);out.mkdir(parents=True,exist_ok=True)
-    status={"schema":"matrixflow.five-xeon-token-benchmark.v1","status":"FAIL","timestamp_utc":utc(),
+    status={"schema":"matrixflow.best-available-cpu-token-benchmark.v1","status":"FAIL","timestamp_utc":utc(),
             "model_repo":MODEL_REPO,"model_revision":MODEL_REVISION,"model_file":MODEL_FILE,
             "worker_count":TARGET,"worker_threads_per_node":4,"distributed_worker_threads":20,
             "coordinator_client_threads":1,"requested_tokens":a.tokens,"context_size":a.context}
@@ -305,7 +352,7 @@ def benchmark(a):
         if rc:raise RuntimeError(f"llama-cli exited with code {rc}; inspect inference log")
         if not em or int(em.group(2))<1:raise RuntimeError("No generated-token timing line found")
         status["status"]="PASS"
-        status["interpretation"]="Five selected Xeon 6975P-C RPC workers executed one Qwen2.5-32B Q4 model; verify each worker GRAPH_COMPUTE proof."
+        status["interpretation"]="Five highest-ranked available CPU RPC workers executed one Qwen2.5-32B Q4 model; verify each worker GRAPH_COMPUTE proof."
     except Exception as e:status["error"]=str(e)
     finally:(out/"status.json").write_text(json.dumps(status,indent=2)+"\n")
     print(json.dumps(status,indent=2),flush=True)
@@ -317,7 +364,7 @@ def make_proof(a):
     text=pathlib.Path(a.log).read_text(errors="replace")
     count=sum("GRAPH_COMPUTE" in line.upper() for line in text.splitlines())
     hw=w.get("hardware",{})
-    proof={"schema":"matrixflow.five-xeon-worker-proof.v1","worker_id":a.worker_id,"runner_id":w.get("runner_id"),
+    proof={"schema":"matrixflow.best-available-cpu-worker-proof.v1","worker_id":a.worker_id,"runner_id":w.get("runner_id"),
         "cpu_model":hw.get("cpu_model"),"logical_cpus":hw.get("logical_cpus"),
         "unique_visible_l3_mib":hw.get("unique_visible_l3_mib"),"coordinator_status":status.get("status"),
         "graph_compute_commands":count,"proof":"PASS" if status.get("status")=="PASS" and count>0 else "FAIL"}
@@ -336,7 +383,7 @@ def verify(a):
         "distinct_runner_ids":len(set(ids)),"target_workers":TARGET}
     print(json.dumps(report,indent=2))
     ok=status.get("status")=="PASS" and len(passed)==TARGET and len(set(ids))==TARGET and int(status.get("generated_tokens") or 0)>0
-    print("FIVE_XEON_DISTRIBUTED_TOKEN_TEST="+("PASS" if ok else "FAIL"))
+    print("FIVE_NODE_DISTRIBUTED_TOKEN_TEST="+("PASS" if ok else "FAIL"))
     pathlib.Path(a.output).write_text(json.dumps(report,indent=2)+"\n")
     return 0 if ok else 1
 
