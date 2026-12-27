@@ -16,12 +16,15 @@ access or a peer transfer.
 
 ## What this phase does
 
-The workflow runs two independent workers for each pool:
+The workflow now runs four independent server/client pairs per runner pool:
 
-| Pair | Server runner | Client runner | Expected provider |
+| Pair slots | Server runner | Client runner | Candidate providers |
 |---|---|---|---|
-| x86-64 | ubuntu-24.04 | ubuntu-24.04 | mlx5 |
-| ARM64 | ubuntu-24.04-arm | ubuntu-24.04-arm | mana |
+| x86-64 0–3 | ubuntu-24.04 | ubuntu-24.04 | mlx5 and MANA where exposed |
+| ARM64 0–3 | ubuntu-24.04-arm | ubuntu-24.04-arm | MANA and mlx5 where exposed |
+
+Allocations are ephemeral and may expose different RNIC families even under
+the same runner label. Each pair is independently qualified and reported.
 
 Each worker installs the Ubuntu RDMA userspace stack and collects:
 
