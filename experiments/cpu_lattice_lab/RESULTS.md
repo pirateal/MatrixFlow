@@ -162,3 +162,29 @@ The warning cleanup and artifact correction are committed after run 22 and requi
 ### Engineering decision
 
 Keep the multi-output AVX2 path as a measured candidate, not yet the default. The next optimization should reduce staging overhead and improve B/A tile reuse while preserving eight independent output accumulators. Then test irregular dimensions and a representative neural projection. The current benchmark uses square matrices, deterministic synthetic INT4 data, and hosted virtual CPUs; it is not a transformer/MoE benchmark.
+
+
+## Packed INT4 AVX2 maddubs dot-product experiment — run 26
+
+Run: GitHub Actions run `52049684546`, commit `6ad268ea41add80a0ff5977f0e6a7259d7829c06`. All four jobs completed successfully. The portable jobs built only the scalar path; both AVX2 jobs built and ran the AVX2 path. All outputs matched exactly (`correctness=PASS`).
+
+The AVX2 experiment maps signed INT4 A values into unsigned bytes, uses `VPMADDUBSW` and `VPMADDWD`, and corrects the A offset. The current implementation still performs scalar nibble unpacking into scratch arrays before SIMD arithmetic.
+
+| Runner | Values | Scalar median | AVX2 median | AVX2/scalar |
+|---|---:|---:|---:|---:|
+| Ubuntu 22.04 AVX2 | 65,536 | 0.356601 ms | 0.566684 ms | 0.63× |
+| Ubuntu 22.04 AVX2 | 1,048,576 | 5.73305 ms | 9.20545 ms | 0.62× |
+| Ubuntu 22.04 AVX2 | 16,777,216 | 91.6501 ms | 146.933 ms | 0.62× |
+| Ubuntu 24.04 AVX2 | 65,536 | 0.253407 ms | 0.480536 ms | 0.53× |
+| Ubuntu 24.04 AVX2 | 1,048,576 | 4.15865 ms | 7.90993 ms | 0.53× |
+| Ubuntu 24.04 AVX2 | 16,777,216 | 66.7938 ms | 121.55 ms | 0.55× |
+
+### Interpretation and decision
+
+- The AVX2 path is slower than scalar at every tested size on both runners. Do not select it as an acceleration path in its current form.
+- Exact equality validates the arithmetic transformation, but correctness does not imply performance.
+- Scalar nibble extraction and temporary-buffer writes likely dominate enough to erase the SIMD multiply/accumulate benefit. This is a hypothesis to test with profiling, not a proven attribution.
+- Next experiment: vectorize nibble extraction and sign extension (load packed bytes, mask low/high nibbles, widen and interleave), fuse this with multiply/accumulate where practical, and avoid writing a full decoded scratch array. Compare complete packed-input dot-product latency against the scalar baseline, with exact checks and multiple working-set sizes.
+- Keep the previous staged multi-output GEMM as the stronger current direction; do not conflate its results with this slower standalone dot-product kernel.
+
+This is a bounded microbenchmark, not a transformer or MoE inference result. Only within-runner ratios are compared.
