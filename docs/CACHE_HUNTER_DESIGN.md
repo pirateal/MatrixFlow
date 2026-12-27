@@ -39,6 +39,21 @@ The other worker jobs uploaded reports later. This proves the fixed-delay coordi
 
 **Correction:** never use a fixed sleep as proof that all workers have been acquired. A coordinator must verify the expected report set and the actual worker-active window. A worker report uploaded after its worker has exited is historical inventory, not active capacity.
 
+### Recovered predecessor: rotating cache candidates
+
+The earlier `runner-platform` branch contains the acquisition pattern the user was recalling:
+
+- `.github/workflows/matrixflow-cache-fabric.yml` requests a 12-candidate matrix, alternating `ubuntu-22.04` and `ubuntu-24.04`, with `max-parallel: 12`.
+- Each candidate interrogates CPU/cache topology and runs a bounded cache benchmark.
+- The workflow records the candidate's visible L3 and benchmark status.
+- The selection job ranks candidates and selects the best four distinct workers.
+- It uses a 256 MiB visible-L3 threshold as a high-cache target, but still selects the best four for functional distributed-compute validation when fewer than four meet that threshold.
+- `.github/workflows/matrixflow-cache-cohort.yml` separately defines a four-worker high-cache cohort and keeps a candidate doing L3-sized work only when its visible L3 is at least 256 MiB. Its comments explicitly refer to retrying additional cohorts.
+
+This is the same **acquire → inspect → rank → retain the best → retry another cohort** strategy, not a new idea. It is the predecessor to Cache Hunter and should be reused. I have not yet found evidence proving that this specific workflow acquired 70 distinct workers in one run or 70 simultaneously; that exact count still needs to be recovered from older run records or artifacts.
+
+The predecessor also exposes a design limitation we should improve: its candidate benchmark and top-four selection are useful, but a completed workflow artifact alone does not prove that selected workers were all active together at the coordinator's measurement point. Cache Hunter adds explicit overlap accounting.
+
 ## 3. Cache Hunter acquisition protocol
 
 ### Phase A — establish the real concurrency ceiling
