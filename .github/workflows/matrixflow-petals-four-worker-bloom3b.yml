@@ -1,0 +1,215 @@
+name: MatrixFlow Petals Four-Worker BLOOM-3B Trial
+
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-petals-four-worker-bloom3b.yml
+      - experiments/petals-eight-worker/test_petals_four_peer_api.py
+      - experiments/petals-eight-worker/petals_api_gateway.py
+      - experiments/petals-eight-worker/run_server_ipfs.py
+      - experiments/petals-eight-worker/run_worker_supervised.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-petals-four-worker-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  MFC_TORCH_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+  MFC_REQUIRE_RELAY_CIRCUIT: "1"
+  MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY"
+
+jobs:
+  petals-peer:
+    name: bloom3b / ${{ matrix.peer_name }} (blocks ${{ matrix.peer_blocks }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - { peer_name: peer-0, peer_blocks: "0:8" }
+          - { peer_name: peer-1, peer_blocks: "8:16" }
+          - { peer_name: peer-2, peer_blocks: "16:23" }
+          - { peer_name: peer-3, peer_blocks: "23:30" }
+    env:
+      MODEL_NAME: bigscience/bloom-3b
+      MF_DHT_PREFIX: matrixflow-four-peer-${{ github.run_id }}-bloom3b
+      MF_EXPECTED_BLOCKS: "30"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals CPU runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo 'numpy==1.26.4' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import torch, petals, hivemind
+          torch.set_num_threads(1)
+          print("PETALS_VERSION=" + petals.__version__)
+          print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "installed"))
+          print("TORCH_VERSION=" + torch.__version__)
+          PY
+      - name: Record worker hardware and model partition
+        run: |
+          echo "MODEL=$MODEL_NAME"
+          echo "DHT_PREFIX=$MF_DHT_PREFIX"
+          echo "BLOCK_RANGE=${{ matrix.peer_blocks }}"
+          echo "CPU_THREADS=$(nproc)"
+          lscpu | grep -E 'Model name|CPU\(s\)|Architecture' || true
+          cat /sys/fs/cgroup/cpu.max 2>/dev/null || true
+          free -h
+          df -h .
+      - name: Load assigned BLOOM-3B blocks and serve the four-peer inference client
+        timeout-minutes: 21
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          MF_CLIENT_JOB_NAME: "Generate bloom3b through four Petals CPU peers"
+        run: |
+          set -euo pipefail
+          LOG_FILE="petals-bloom3b-${{ matrix.peer_name }}.log"
+          SERVER_CMD=(
+            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME"
+            --initial_peers "$BOOTSTRAP_PEER"
+            --dht_prefix "$MF_DHT_PREFIX"
+            --public_name "bloom3b-${{ matrix.peer_name }}"
+            --daemon_startup_timeout 360
+            --throughput 1.0
+            --device cpu
+            --torch_dtype float32
+            --block_indices "${{ matrix.peer_blocks }}"
+            --num_handlers 1
+            --sender_threads 1
+            --max_batch_size 16
+            --inference_max_length 64
+            --max_disk_space 8GB
+            --update_period 15
+            --expiration 180
+            --balance_quality 0
+          )
+          set +e
+          timeout --foreground --signal=TERM --kill-after=12s 1230s \
+            python -u experiments/petals-eight-worker/run_worker_supervised.py \
+              --poll-interval 10 \
+              --max-runtime 1200 \
+              --client-job-name "$MF_CLIENT_JOB_NAME" \
+              -- "${SERVER_CMD[@]}" 2>&1 | tee "$LOG_FILE"
+          server_status=${PIPESTATUS[0]}
+          set -e
+          echo "PEER_SUPERVISOR_EXIT=$server_status"
+          grep -Ei "MFC_WORKER_SUPERVISOR_STOP|Announced that blocks range|Loaded .* block|Running a server|accessible via relays|peer|relay|DHT" "$LOG_FILE" || true
+          if ! grep -q "MFC_PETALS_TRANSPORT_CIRCUITS=" "$LOG_FILE"; then
+            echo "PETALS_RELAY_TRANSPORT=FAIL no transport circuit diagnostic"
+            exit 1
+          fi
+          if ! grep -Eq "MFC_PETALS_TRANSPORT_CIRCUITS=[1-9]" "$LOG_FILE"; then
+            echo "PETALS_RELAY_TRANSPORT=FAIL no inbound relay circuit"
+            exit 1
+          fi
+          echo "PETALS_RELAY_TRANSPORT=PASS"
+          if ! grep -Eqi "Loaded .* block" "$LOG_FILE"; then
+            echo "PETALS_PEER_BLOCK_LOAD=FAIL"
+            exit 1
+          fi
+          if [ "$server_status" -ne 0 ] && [ "$server_status" -ne 124 ] && [ "$server_status" -ne 137 ]; then
+            exit "$server_status"
+          fi
+          echo "PETALS_PEER_BLOCK_LOAD=PASS"
+      - name: Upload BLOOM-3B worker log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-four-peer-bloom3b-${{ matrix.peer_name }}-log
+          path: petals-bloom3b-${{ matrix.peer_name }}.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+  distributed-generation:
+    name: Generate bloom3b through four Petals CPU peers
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    env:
+      MODEL_NAME: bigscience/bloom-3b
+      MF_DHT_PREFIX: matrixflow-four-peer-${{ github.run_id }}-bloom3b
+      MF_EXPECTED_BLOCKS: "30"
+      MF_EXPECTED_WORKERS: "4"
+      MF_ROUTE_TIMEOUT: "600"
+      MF_MAX_SESSION_LENGTH: "64"
+      MF_TEST_GENERATION_TOKENS: "8"
+      MFC_TORCH_THREADS: "1"
+      MFC_API_HOST: "127.0.0.1"
+      MFC_API_PORT: "8000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals client and HTTP gateway
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo 'numpy==1.26.4' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python -m pip install "fastapi==0.103.2" "uvicorn==0.34.0" "pydantic==1.10.27" "websockets==13.1"
+          python -m py_compile experiments/petals-eight-worker/petals_api_gateway.py experiments/petals-eight-worker/test_petals_four_peer_api.py
+      - name: Launch the API, verify all 30 remote blocks, and generate tokens
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          echo "MODEL=$MODEL_NAME"
+          echo "EXPECTED_WORKERS=$MF_EXPECTED_WORKERS"
+          echo "EXPECTED_BLOCKS=$MF_EXPECTED_BLOCKS"
+          echo "CPU_THREADS=$(nproc)"
+          lscpu | grep -E 'Model name|CPU\(s\)|Architecture' || true
+          free -h
+          python -u experiments/petals-eight-worker/petals_api_gateway.py > petals-bloom3b-api-gateway.log 2>&1 &
+          API_PID=$!
+          cleanup() {
+            if kill -0 "$API_PID" 2>/dev/null; then
+              kill -TERM "$API_PID" || true
+              wait "$API_PID" || true
+            fi
+          }
+          trap cleanup EXIT
+          python -u experiments/petals-eight-worker/test_petals_four_peer_api.py 2>&1 | tee petals-bloom3b-api-test.log
+          grep -q "MFC_FOUR_PEER_BLOCK_COVERAGE=PASS" petals-bloom3b-api-test.log
+          grep -q "MFC_FOUR_PEER_HTTP_TEST=PASS" petals-bloom3b-api-test.log
+          echo "PETALS_FOUR_PEER_BLOOM3B=PASS"
+      - name: Upload four-peer model benchmark and gateway logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-four-peer-bloom3b-api-benchmark
+          path: |
+            petals_four_peer_bloom3b_benchmark.json
+            petals_api_last_metrics.json
+            petals-bloom3b-api-gateway.log
+            petals-bloom3b-api-test.log
+          if-no-files-found: ignore
+          retention-days: 30
