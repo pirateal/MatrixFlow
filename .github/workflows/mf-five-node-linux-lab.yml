@@ -98,7 +98,7 @@ jobs:
               print("MPI_LOCAL_PASS", gathered)
           PY
           sudo apt-get install -y --no-install-recommends python3-mpi4py
-          mpirun --allow-run-as-root -np 4 python3 /tmp/mpi_smoke.py
+          mpirun --allow-run-as-root --oversubscribe -np 4 python3 /tmp/mpi_smoke.py
       - name: Verify ZeroMQ request/reply messaging
         run: |
           python3 - <<'PY'
