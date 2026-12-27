@@ -135,3 +135,21 @@ The plane-resident path is 1.688× the scalar reference throughput (about 68.8% 
 The result supports the architectural hypothesis that MatrixFlow should keep tensors in plane/lattice form across adjacent operations and only cross to a conventional packed interface at a boundary. It does not establish a general speedup for arbitrary workloads: the conversion/setup cost must be amortized, and the input reuse pattern matters. Run #34 adds a measured one-time four-input plane-encoding duration and computes the number of resident-chain reuses needed to amortize it against the scalar path. That run is pending and its result must be added separately.
 
 All results are CPU software execution on a GitHub-hosted runner. They do not represent physical gate throughput or prove cache residency.
+
+
+## Conversion amortization measurement (2026-12-27)
+
+GitHub Actions [run #34](https://github.com/pirateal/MatrixFlow/actions/runs/52140785462) passed the complete quick workflow, including compile, exhaustive FP4 chain checks, randomized odd-length reconstruction and all circuit benchmarks.
+
+The JSON artifact measured the four-input plane encoding setup at **0.226 ms**. For the 65,536-node three-operation chain, the median per-execution costs were **0.108 ms** for plane-resident execution and **0.158 ms** for scalar packed execution. Using the benchmark's measured setup and per-run medians:
+
+[
+N_{break-even}=
+leftlceilrac{0.226}{0.158-0.108}ightceil=5
+]
+
+Thus, five reuses are the calculated break-even under this exact benchmark's input-reuse and timing model. At five runs, the cumulative estimated times are about 0.766 ms for plane encoding plus five resident executions versus 0.790 ms for five scalar executions — only about a 3% advantage at the threshold. The margin grows with additional reuses, but setup time and all three per-run medians are very small and subject to hosted-runner timing noise.
+
+The run #34 resident path measured 606.58M nodes/s versus 415.27M nodes/s scalar (1.461×), while the packed end-to-end path measured 217.57M nodes/s. The prior run #33 resident measurement was 694.58M nodes/s (1.688×), indicating run-to-run variation. Treat this as promising evidence for the resident-representation approach, not a stable performance guarantee. Repeated measurements on controlled hardware are required.
+
+The console output was updated in commit `d314c76` to report the encoding setup in microseconds, avoiding a misleading rounded `0.000` second display. The JSON remains the authoritative source for precise seconds. This is a CPU software benchmark; it does not prove physical gate throughput or cache residency.
