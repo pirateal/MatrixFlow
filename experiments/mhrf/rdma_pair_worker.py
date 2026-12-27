@@ -86,12 +86,20 @@ def choose_local_device(profile: dict[str, Any], group: str) -> dict[str, Any] |
     candidates = (profile.get("classification") or {}).get("candidate_devices") or []
     if not candidates:
         return None
-    # Allocations can expose a different provider family than the original
-    # Phase 1 sample. Prefer the pool's historical provider, but accept any
-    # HCA that userspace verbs actually opened and qualified.
-    prefix = "mana" if group == "aarch64" else "mlx5"
-    matching = [item for item in candidates if item.get("device", "").startswith(prefix)]
-    return matching[0] if matching else candidates[0]
+    # Each independent pair follows the hardware actually allocated to it.
+    # Prefer a populated RoCE v2 GID mapped to a private IPv4 netdev, then a
+    # mapped RoCE v2 GID, then any remaining qualified candidate.
+    arch = "aarch64" if group.startswith("aarch64_") else "x86_64"
+    preferred = "mana" if arch == "aarch64" else "mlx5"
+    def score(item: dict[str, Any]):
+        kind = str(item.get("gid_type", "")).lower()
+        return (
+            1 if item.get("private_ipv4_assigned") else 0,
+            1 if "roce v2" in kind else 0,
+            1 if item.get("netdev") else 0,
+            1 if item.get("device", "").startswith(preferred) else 0,
+        )
+    return max(candidates, key=score)
 
 
 def perftest_command(device: str, gid_index: int, port: int,
@@ -142,7 +150,7 @@ def post_result(args: argparse.Namespace, payload: dict[str, Any]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--role", choices=("server", "client"), required=True)
-    parser.add_argument("--group", choices=("x86_64", "aarch64"), required=True)
+    parser.add_argument("--group", required=True)
     parser.add_argument("--worker-id", required=True)
     parser.add_argument("--broker-url", required=True)
     parser.add_argument("--secret", required=True)
