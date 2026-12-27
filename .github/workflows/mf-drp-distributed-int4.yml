@@ -1,6 +1,6 @@
 name: MatrixFlow MF-DRP distributed INT4 scaling
 concurrency:
-  group: mf-drp-distributed-int4-\${{ github.ref }}
+  group: mf-drp-distributed-int4-${{ github.ref }}
   cancel-in-progress: true
 on:
   push:
@@ -23,7 +23,7 @@ jobs:
           - { id: 1, runner: ubuntu-24.04 }
           - { id: 2, runner: ubuntu-22.04 }
           - { id: 3, runner: ubuntu-24.04 }
-    runs-on: \${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -45,7 +45,7 @@ jobs:
           baseline_ms=$(sed -n 's/.*kernel=fused_packed_avx2,median_ms=\([^,]*\).*/\1/p' out/baseline.csv | tail -n1)
           test -n "$baseline_ms"
           echo "$baseline_ms" > out/full_host_baseline_ms.txt
-          echo "MF_DRP_FULL_HOST_BASELINE candidate=\${{ matrix.id }} median_ms=$baseline_ms"
+          echo "MF_DRP_FULL_HOST_BASELINE candidate=${{ matrix.id }} median_ms=$baseline_ms"
       - name: Build the distributed row-shard processor
         run: g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp_scaling/distributed_int4_gemm.cpp -o distributed_int4_gemm
       - name: Compute exactly one output-row shard
@@ -53,11 +53,11 @@ jobs:
         run: |
           set -euo pipefail
           baseline_ms=$(cat out/full_host_baseline_ms.txt)
-          ./distributed_int4_gemm shard "\${{ matrix.id }}" 4 5000 "out/worker-\${{ matrix.id }}.txt" "$baseline_ms" | tee out/shard.log
+          ./distributed_int4_gemm shard "${{ matrix.id }}" 4 5000 "out/worker-${{ matrix.id }}.txt" "$baseline_ms" | tee out/shard.log
           grep -q 'correctness=PASS' out/shard.log
       - uses: actions/upload-artifact@v4
         with:
-          name: mf-drp-int4-shard-\${{ matrix.id }}
+          name: mf-drp-int4-shard-${{ matrix.id }}
           path: out/
           if-no-files-found: error
   aggregate:
@@ -83,10 +83,10 @@ jobs:
             echo "Four separate hosted VMs each computed one disjoint 128-row shard of the same 512 × 512 × 512 INT4 matrix multiplication."
             echo
             for id in 0 1 2 3; do
-              d="inbox/mf-drp-int4-shard-\${id}"
+              d="inbox/mf-drp-int4-shard-${id}"
               test -s "$d/host.txt"
               test -s "$d/baseline.csv"
-              test -s "$d/worker-\${id}.txt"
+              test -s "$d/worker-${id}.txt"
               test -s "$d/shard.log"
               test "$(cat "$d/full_host_baseline_ms.txt")" != ""
               line=$(grep '^GEMM,dim=512.*kernel=fused_packed_avx2' "$d/baseline.csv")
@@ -94,8 +94,8 @@ jobs:
               test -n "$checksum"
               if [ -z "$baseline_checksum" ]; then baseline_checksum="$checksum"; fi
               test "$checksum" = "$baseline_checksum"
-              cp "$d/worker-\${id}.txt" "combined/worker-\${id}.txt"
-              echo "## Worker \${id}"
+              cp "$d/worker-${id}.txt" "combined/worker-${id}.txt"
+              echo "## Worker ${id}"
               echo
               echo '---'
               grep -E 'Model name:|CPU\(s\):|Thread|Core|Socket|NUMA node' "$d/host.txt" | head -n 12 || true
