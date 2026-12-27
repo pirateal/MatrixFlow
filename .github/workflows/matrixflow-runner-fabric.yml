@@ -3,7 +3,7 @@ on:
   push:
     branches: [mf-avx2-communication-unit]
     paths:
-      - 'experiments/runner_fabric/**'
+      - 'experiments/runner_fabric/*.cpp'
       - '.github/workflows/matrixflow-runner-fabric.yml'
   workflow_dispatch:
 permissions:
