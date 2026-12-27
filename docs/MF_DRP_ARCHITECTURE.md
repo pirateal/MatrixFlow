@@ -194,3 +194,33 @@ The typed arithmetic prototype uses \`MFGRAPH 1\`; the 2D tensor-lattice prototy
 The distributed worker has an optional duration parameter. During a bounded execution window it repeatedly computes its actual FP4-input / INT4 coefficient tile, preserving the final exact partial result for the coordinator. The workflow launches four shard processes concurrently per candidate host and records start/end timestamps. The coordinator selects four distinct hosts and checks whether the four selected shard intervals overlap before reporting a simultaneous-shard pass.
 
 This is intentionally redundant candidate execution: ephemeral GitHub Actions runners cannot be retained and re-assigned after cache discovery. It is a concurrency proof using artifact-relayed output, not live inter-worker messaging. The duration is bounded to 30 seconds.
+
+
+## Distributed graph row tiles
+
+The first distributed graph split targets the dependency prefix
+`input → fp4_forward → cross_mix2d`. Rows are assigned as contiguous ranges.
+Because the cross-mix operator reads the following row, each tile carries the
+one-row transformed halo at the end of its range; the final partition wraps to
+row zero to preserve the graph's toroidal boundary rule.
+
+Each packet contains graph-input identity, shard index/count, global shape,
+owned row range, halo row, payload lengths and checksums for nonlinear,
+cross-mix and halo data. The coordinator rejects missing or duplicate rows,
+invalid dimensions, checksum errors and mismatched halos. It reassembles the
+two tensors, runs the graph suffix, and compares the final output exactly
+against the serial interpreter.
+
+The current hosted workflow has each candidate calculate all four possible
+row partitions, then selects four distinct cache-ranked candidates for the
+four logical shards. This is a practical workaround for ephemeral hosted
+runners, not an efficient final scheduler. Input values are currently
+deterministically regenerated from the descriptor seed on each worker.
+GitHub Actions artifacts provide store-and-forward transfer to the coordinator;
+there is not yet peer-to-peer halo exchange or a live worker fabric.
+
+The current 16×32 graph demo moves 1,024 bytes of owned tensor values and 128
+bytes of halo values across the logical result packets, excluding headers and
+artifact packaging. Larger graph shapes, externally supplied tensor transport,
+live message links, and distributed execution of the graph suffix remain
+future work.
