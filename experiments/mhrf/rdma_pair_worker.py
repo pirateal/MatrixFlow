@@ -47,10 +47,15 @@ def route_source() -> str | None:
 
 
 def choose_local_device(profile: dict[str, Any], group: str) -> dict[str, Any] | None:
-    prefix = "mana" if group == "aarch64" else "mlx5"
     candidates = (profile.get("classification") or {}).get("candidate_devices") or []
+    if not candidates:
+        return None
+    # Allocations can expose a different provider family than the original
+    # Phase 1 sample. Prefer the pool's historical provider, but accept any
+    # HCA that userspace verbs actually opened and qualified.
+    prefix = "mana" if group == "aarch64" else "mlx5"
     matching = [item for item in candidates if item.get("device", "").startswith(prefix)]
-    return matching[0] if matching else None
+    return matching[0] if matching else candidates[0]
 
 
 def perftest_command(device: str, gid_index: int, port: int,
@@ -58,6 +63,7 @@ def perftest_command(device: str, gid_index: int, port: int,
     command = [
         "ib_write_bw", "-R", "-F", "-d", device, "-i", "1",
         "-x", str(gid_index), "-p", str(port), "-s", "65536", "-n", "4096",
+        "--report_gbits",
     ]
     if validation:
         command.append("--data_validation")
@@ -69,12 +75,12 @@ def perftest_command(device: str, gid_index: int, port: int,
 def parse_bandwidth_gbps(output: str) -> float | None:
     match = re.search(r"BW average[^:\n]*:\s*([0-9]+(?:\.[0-9]+)?)", output, re.I)
     if match:
-        return float(match.group(1)) * 8.0 / 1000.0
+        return float(match.group(1))
     rows = [line.split() for line in output.splitlines()
             if re.match(r"^\s*65536\s+\d+", line)]
     if rows:
         try:
-            return float(rows[-1][3]) * 8.0 / 1000.0
+            return float(rows[-1][3]) / 119.2
         except (IndexError, ValueError):
             return None
     return None
@@ -216,6 +222,15 @@ def main() -> int:
         if code == 200 and response.get("ready"):
             peer = response.get("peer")
             break
+        _, state = request_json(f"{args.broker_url}/status", args.secret)
+        prior = (state.get("groups") or {}).get(args.group, {}).get("result") or {}
+        if prior.get("status") == "SERVER_PROVIDER_UNAVAILABLE":
+            post_result(args, {
+                "status": "SERVER_PROVIDER_UNAVAILABLE", "worker_id": args.worker_id,
+                "device": selected["device"],
+                "error": prior.get("error", "server worker has no userspace RDMA provider"),
+            })
+            return 0
         time.sleep(3)
     if not peer:
         post_result(args, {
