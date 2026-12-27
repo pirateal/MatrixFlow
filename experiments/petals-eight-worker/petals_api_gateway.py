@@ -75,7 +75,7 @@ _original_server_span_step = _ServerInferenceSession.step
 def _matrixflow_timed_server_span_step(self, inputs, prompts, hypo_ids, *, step_id):
     started = time.perf_counter()
     peer_id = str(self.span.peer_id)
-    position_before = int(self.position)
+    position_before = int(self._position)
     input_shape = list(inputs.shape)
     input_bytes = int(inputs.numel() * inputs.element_size())
     try:
@@ -207,6 +207,20 @@ def _load_distributed_model():
         f"MFC_API_RPC_CONFIG=request_timeout={RPC_REQUEST_TIMEOUT} "
         f"max_retries={manager.config.max_retries} ping_timeout={manager.config.ping_timeout}",
         flush=True,
+    )
+
+    # Explicitly ping every advertised worker. Petals' default refresh samples
+    # only a subset of peers; a missing gateway RTT would otherwise be replaced
+    # by a generic routing estimate and can hide a slow or unmeasured first hop.
+    all_online_peer_ids = {
+        peer_id
+        for block_info in manager.state.sequence_info.block_infos
+        for peer_id, server_info in block_info.servers.items()
+        if _is_online(server_info)
+    }
+    manager.ping_aggregator.ping(
+        list(all_online_peer_ids),
+        wait_timeout=max(10, float(manager.config.ping_timeout)),
     )
 
     # Record the route actually selected by Petals' min-latency scheduler and
