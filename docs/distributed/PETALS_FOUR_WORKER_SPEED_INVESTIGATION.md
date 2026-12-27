@@ -119,3 +119,62 @@ The measured peer RTTs are high enough to make network latency a serious candida
 ## Acceptance criteria
 
 A four-peer speed result is valid only when all four distinct worker IDs are in the chosen route, every peer processes the decode steps, each assigned local block executes, output tokens are correct/non-empty, and the run captures per-peer span and block-compute timings. A claimed MatrixFlow networking improvement additionally requires evidence that Petals used the MatrixFlow direct path, plus before/after measurements under the same model, partition, prompt, token count and CPU settings.
+
+
+## 2026-12-27 corrected profiler run #52093413858
+
+[Four-worker multi-model run #52093413858](https://github.com/pirateal/MatrixFlow/actions/runs/52093413858) completed with mixed results. It is the first completed run with both client-side span timers and worker-side block-kernel timers.
+
+### SmolLM-135M — valid four-worker generation
+
+All four workers executed all eight generated decode steps and all 30 transformer blocks were covered. The worker-side logs record eight measured block calls per block. The generation returned eight tokens successfully.
+
+| Metric | Result |
+|---|---:|
+| End-to-end generation speed | 0.839 tokens/s |
+| Decode-only generation speed | 1.069 tokens/s |
+| Time to first token | 2.986 s |
+| Generation time | 9.538 s |
+| Client span steps per peer | 8 |
+
+Mean client-side span call time per token:
+
+| Worker blocks | Mean span call | Mean kernel time per block | Sum of assigned block kernels per call |
+|---|---:|---:|---:|
+| 0:8 | 401.6 ms | 1.34 ms | 10.6 ms |
+| 8:16 | 186.0 ms | 1.63 ms | 13.2 ms |
+| 16:23 | 279.0 ms | 1.75 ms | 12.4 ms |
+| 23:30 | 145.2 ms | 1.60 ms | 11.2 ms |
+
+The span call measures the full client-observed RPC step (serialization, transport, queueing/server work, response and client-side handling). The block timers measure the actual transformer block kernel calls only. Comparing the mean span time with the corresponding summed block-kernel times gives approximately 91.5%–97.4% of observed span time outside the measured transformer kernels. That residual is **not pure network latency**: it also includes serialization, RPC handling, queue wait, scheduling, and client work. Still, it shows that the transformer block kernels are not the dominant component of per-token span latency in this run.
+
+The route's one-off Hivemind/libp2p ping RTTs were 333–1,174 ms from the gateway to workers, and 501/580 ms on two of the worker-to-worker paths. These are peer ping RTTs, not activation transfer timing. Taken together with the span-vs-kernel gap, network/RPC path and orchestration overhead are strong optimization targets.
+
+### BLOOM-1B1 and TinyLlama — route passed, generation failed
+
+Both models reached full four-worker route discovery and warmup, and each assigned partition was loaded on its worker. Generation then failed with HTTP 500 / `ConnectionResetError: Connection lost` after the first generated token. These are not valid throughput results.
+
+- BLOOM-1B1: worker route and all 24 blocks verified; warmup 0.838 s. The failing span was the final worker's blocks 18:24.
+- TinyLlama-1.1B: worker route and all 22 blocks verified; warmup 1.306 s. The failing span was worker 1's blocks 6:12.
+
+Do not count these failed tests as model-speed measurements. The stream-reset failure remains an unresolved reliability issue.
+
+### Server-to-server forwarding was configured but not active
+
+The workers emitted zero `MFC_SERVER_RPC_PUSH=PASS` events in this run. The client configuration reported `use_server_to_server=true`, but this flag alone did not prove any activations were being pushed peer-to-peer.
+
+Source inspection of Petals' inference session found that its normal client-side code attaches `next_servers` metadata only when the session position is `None`, whereas the session starts at position 0. This is consistent with the observed zero push calls.
+
+## Follow-up experiment: explicitly advertise downstream sessions
+
+Commit [`8d1751b`](https://github.com/pirateal/MatrixFlow/commit/8d1751b9bfb5840d46a7ea7fe68d708c438b5cbe) adds a gateway adapter at the serialized RPC boundary. When downstream span sessions are already stepped, it attaches the existing downstream session chain to the request metadata, records `MFC_CLIENT_S2S_PUSH_PLAN`, and exposes the plan in generation metrics. This preserves Petals' normal client RPC path as a fallback while enabling the server's existing `rpc_push` mechanism to be exercised.
+
+The new four-worker multi-model test is [run #52094395284](https://github.com/pirateal/MatrixFlow/actions/runs/52094395284). At the time this note was written, all three client jobs had completed dependency installation and were running the four-peer inference test; several peer workers were also active, while the remaining matrix jobs were queued. No server-to-server push success is claimed until the worker artifacts show nonzero `MFC_SERVER_RPC_PUSH=PASS` events and the generation assertions pass.
+
+This experiment still uses Petals/Hivemind/libp2p for model activations. It does **not** yet carry activations over MatrixFlow MVTCP/MFC1 or a dedicated MatrixFlow direct TCP/QUIC data transport.
+
+## Transport engineering direction
+
+The separate MatrixFlow MVTCP prototype has validated real IPv4 TCP/UDP over two Linux TUN endpoints using an authenticated MFC1 HTTPS relay. It has also tested batching and ACK piggybacking. The latest documented eight-flow 1 MiB-per-flow transfer measured roughly 0.062 MiB/s at the sender and 0.076 MiB/s at the receiver in one run. This is a correctness milestone for the packet relay, not evidence of a suitable low-latency transformer activation channel.
+
+Do not route Petals token activations through the current polling/mailbox MFC1 path as-is. The next transport for inference should be a separate persistent outbound TLS or QUIC framed stream with binary tensor payloads, bounded queues, sequence IDs, backpressure, integrity checks, reconnect/fallback behavior, and directly measured p50/p95 latency and throughput. Hivemind/libp2p can remain the rendezvous and fallback path while the MatrixFlow stream is integrated at the activation RPC boundary.
