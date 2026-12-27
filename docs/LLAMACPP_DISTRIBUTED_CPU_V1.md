@@ -73,7 +73,7 @@ The original baseline JSON had null throughput fields because llama-cli printed 
 
 ## Large-model capacity trial — Qwen2.5 32B Instruct Q4_K_M
 
-This is the active capacity test on the same four 4-thread CPU RPC workers. The original 32B test was too large as a first download/load trial, so the initial target has been reduced to a 32B model that is still larger than the RAM of one runner.
+This is the active capacity test on the same four 4-thread CPU RPC workers. The earlier 70B target was replaced with a smaller 32B first capacity trial; this model is still larger than the RAM of one runner.
 
 ### Measured runner resources
 
