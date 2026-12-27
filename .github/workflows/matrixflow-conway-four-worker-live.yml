@@ -40,7 +40,7 @@ jobs:
       issue_number: ${{ steps.box.outputs.issue_number }}
     steps:
       - id: box
-        env: { GH_TOKEN: ${{ secrets.GITHUB_TOKEN }} }
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
         run: |
           set -euo pipefail
           result=$(gh api --method POST "repos/$GITHUB_REPOSITORY/issues" \
@@ -123,7 +123,7 @@ jobs:
           test -n "$URL"
           echo "url=$URL" >> "$GITHUB_OUTPUT"
       - name: Publish temporary relay URL
-        env: { MFC_URL: ${{ steps.tunnel.outputs.url }} }
+        env: { MFC_URL: "${{ steps.tunnel.outputs.url }}" }
         run: |
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" \
             -f body="CONWAY_${GITHUB_RUN_ID}_GATEWAY url=$MFC_URL" >/dev/null
@@ -196,7 +196,7 @@ jobs:
           test -n "$URL"
           echo "url=$URL" >> "$GITHUB_OUTPUT"
       - name: Request per-worker GitHub OIDC token
-        env: { ROLE: ${{ matrix.role }} }
+        env: { ROLE: "${{ matrix.role }}" }
         run: |
           set -euo pipefail
           oidc=$(curl --fail --silent --show-error \
