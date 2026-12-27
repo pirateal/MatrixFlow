@@ -108,6 +108,7 @@ jobs:
           GH_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          python3 -m py_compile experiments/five_xeon_token/orchestrator.py
           python3 experiments/five_xeon_token/orchestrator.py gate --target 100
       - name: Inventory and benchmark candidate CPU, cache, RAM and disk
         id: probe
