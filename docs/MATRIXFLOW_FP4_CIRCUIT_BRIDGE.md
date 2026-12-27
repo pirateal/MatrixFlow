@@ -82,3 +82,20 @@ g++ -std=c++20 -O3 -Wall -Wextra -Wpedantic -Werror \
 ## CI policy
 
 `.github/workflows/matrixflow-circuit-replication.yml` compiles and self-tests the bridge and runs its small quick baseline on code pushes. Manual runs now default to `quick`; the longer ICRB/pipeline/feedback full profiles require explicitly choosing `full`. The separate Xeon acquisition workflow is not triggered by this bridge.
+
+
+## Persistent 8×8 FP4 operation chain — next integration step
+
+The bridge now has a second data path that amortizes representation conversion across multiple operations. Each 64-lane word is interpreted as an 8×8 row-major tile (`lane = row * 8 + column`). Four input matrices are packed as FP4, loaded once into four bit-plane words, then processed without reconstructing intermediate values:
+
+[
+T_0=(A+B)\bmod16,\qquad
+T_1=T_0\oplus C,\qquad
+Y=(T_1+D)\bmod16.
+]
+
+Only the final (Y) tile is decoded and packed. The scalar reference consumes the same four packed inputs, executes the same three operations lane by lane, and writes the same packed output.
+
+The self-test now exhausts all (16^4=65,536) possible four-input nibble combinations and checks a second 65,539-node randomized case to exercise multiple tiles and the final odd nibble. It also checks the row-major 8×8 tile mapping.
+
+The quick JSON schema is now `matrixflow.fp4-circuit-bridge.v2`. It retains the old two-operation conversion baseline and adds a persistent three-operation comparison with alternating execution order and median timings. Both paths include initial packed-input decode and final packed-output reconstruction; only the MatrixFlow path keeps its intermediate state in planes. No performance conclusion should be made until the new CI report is collected.
