@@ -1,9 +1,10 @@
 # MatrixFlow Cache Hunter — Pilot Results
 
 **Branch:** `matrixflow-cache-hunter-v1`  
-**Latest workflow implementation:** `ba97c325c31c1c033884d117bf5f5918505dd441`  
+**Latest Cache Hunter implementation:** `0c9ea817b25f4a3745c8f535209ddcae4e02addc`  
+**20-runner acquisition evidence:** [XEON_6975PC_20_RUNNER_ACQUISITION.md](XEON_6975PC_20_RUNNER_ACQUISITION.md)  
 **Date:** 2026-12-27  
-**Status:** Successful 2-, 12-, and 21-candidate experiments. Twelve candidates were proven simultaneous in one run. The 21-candidate run established a 16-candidate peak while four other MatrixFlow RPC jobs occupied the remaining observed job slots.
+**Status:** Successful 2-, 12-, and 21-candidate experiments, followed by a verified acquisition of **20 simultaneously active Intel Xeon 6975P-C runners**, each exposing exactly 480 MiB L3, across three cooperating workflow runs.
 
 ## Executive result
 
@@ -95,6 +96,36 @@ These five machines were not simultaneous with the first wave and must not be ad
 
 The 3,156 MiB and 2,740 MiB figures are useful acquisition-distribution measurements, not simultaneously acquired cache totals.
 
+## Exact 20 × Xeon 6975P-C acquisition
+
+<badge>Verified 2026-12-27 12:51:43.771 UTC</badge>
+
+The exact target was subsequently achieved by combining three active candidate runs:
+
+| Workflow batch | Run | Exact 6975P-C / 480 MiB workers active |
+|---|---|---:|
+| A | [52110738702](https://github.com/pirateal/MatrixFlow/actions/runs/52110738702) | 7 |
+| B | [52110738581](https://github.com/pirateal/MatrixFlow/actions/runs/52110738581) | 12 |
+| Cache Hunter C | [52110844804](https://github.com/pirateal/MatrixFlow/actions/runs/52110844804) | 1 |
+| **Total** | **Three concurrent runs** | **20** |
+
+A/B enter their 45-minute retention step only when the candidate script confirms Intel Xeon 6975P-C and exactly 480 MiB of deduplicated L3. C uses the same strict model/capacity rule and performs a 256 MiB cache workload while waiting. At the audit snapshot, all 20 candidate jobs were in their respective qualified retention/benchmark steps.
+
+**Simultaneous evidence at the audit snapshot:**
+
+- active exact-target jobs: **20**
+- unique GitHub runner IDs: **20**, with no duplicates
+- latest candidate start: 12:50:51 UTC
+- audit observation: 12:51:43.771 UTC
+- common active overlap lower bound: **52.771 seconds**
+- aggregate VM-visible L3: **9,600 MiB = 9.375 GiB = 10,066,329,600 bytes**
+
+This is a true simultaneous active set, not 20 machines accumulated across different times. The full per-runner IDs, job IDs, timestamps and interpretation are recorded in [XEON_6975PC_20_RUNNER_ACQUISITION.md](XEON_6975PC_20_RUNNER_ACQUISITION.md).
+
+**Important qualification:** the 20 runners were assembled across three workflow runs; none of the three per-run coordinators independently reports a 20-worker cohort. The aggregate was verified by joining the three GitHub Actions job lists, selecting only jobs in their strict-match hold steps, and proving 20 unique runner IDs were active in the same API snapshot.
+
+The run C workflow was designed to collect 20 matches inside its own run; it contributed one exact worker to the combined global set. Its local coordinator may therefore fail its own 20-in-one-run assertion even though the cross-run target was reached. This does not invalidate the 20-runner aggregate.
+
 ## Concurrency-limit interpretation
 
 Official GitHub documentation currently lists the following total concurrency limits for standard GitHub-hosted jobs:
@@ -125,7 +156,7 @@ The 20-job account-wide concurrency observed during the Cache Hunter + llama.cpp
 
 ## Recommended next experiment
 
-After the existing four-worker RPC run has completed, rerun the 21-candidate cohort without competing workflows. This isolates the Cache Hunter demand from other jobs and will test whether the account can sustain 20 simultaneous standard runners. If the clean run confirms 20, the next step is a cache-aware rotating-cohort acquisition strategy that retains high-L3 candidates and records replacements, not an immediate 70-job launch.
+Use the acquired 20-runner set for a bounded MatrixFlow distributed cache workload and verify actual L3-resident working sets, per-runner cache latency/bandwidth, and inter-runner transfer overhead. Do not infer performance from capacity alone. The current A/B/C matrices also have queued candidates; they do not share a single global stop condition, so stop unnecessary additional acquisition once the required measurement window has been captured.
 
 ---
-**Conclusion:** Cache Hunter has now proven 12 simultaneous candidate VMs in one verified cohort and 16 in a later cohort while the account was sharing capacity with four active RPC jobs. The observed total of 20 concurrent Actions jobs matches GitHub's documented Free-plan standard-runner limit, but the account tier remains unverified. The 64 GiB target remains a longer-term feasibility question, not an achieved result.
+**Conclusion:** MatrixFlow has now verified **20 simultaneously active Intel Xeon 6975P-C runner VMs**, each reporting exactly **480 MiB L3**, across three workflow runs. The aggregate is **9.375 GiB of VM-visible L3**. The account's effective 20-job concurrency boundary was observed in these experiments, but the account's billing tier remains unverified. The 64 GiB target remains a longer-term feasibility question, not an achieved result.
