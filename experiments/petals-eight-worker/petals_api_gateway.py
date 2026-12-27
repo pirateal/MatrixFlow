@@ -64,6 +64,7 @@ runtime: dict = {
     "use_server_to_server": True,
     "span_timings": [],
     "s2s_push_plans": [],
+    "s2s_session_checks": [],
 }
 petals_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="matrixflow-petals")
 generation_lock = asyncio.Lock()
@@ -126,8 +127,30 @@ _original_server_span_rpc_step = _ServerInferenceSession._step
 
 
 async def _matrixflow_server_span_rpc_step(self, inputs_serialized):
-    if bool(getattr(self.config, "use_server_to_server", False)):
-        next_servers = self._collect_next_servers()
+    use_s2s = bool(getattr(self.config, "use_server_to_server", False))
+    linked_sessions = []
+    next_session = getattr(self, "next_session", None)
+    while next_session is not None:
+        linked_sessions.append({
+            "peer_id": str(next_session.span.peer_id),
+            "blocks": [int(next_session.span.start), int(next_session.span.end)],
+            "stepped": bool(next_session.stepped),
+            "position": int(next_session._position),
+        })
+        next_session = next_session.next_session
+
+    next_servers = self._collect_next_servers() if use_s2s else []
+    if use_s2s:
+        check = {
+            "source_peer_id": str(self.span.peer_id),
+            "source_blocks": [int(self.span.start), int(self.span.end)],
+            "position": int(self._position),
+            "linked_sessions": linked_sessions,
+            "eligible_next_server_count": len(next_servers),
+        }
+        runtime["s2s_session_checks"].append(check)
+        print("MFC_CLIENT_S2S_SESSION_CHECK=" + json.dumps(check, sort_keys=True), flush=True)
+
         if next_servers:
             metadata = (
                 MSGPackSerializer.loads(inputs_serialized.metadata)
@@ -472,6 +495,7 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
 
     runtime["span_timings"] = []
     runtime["s2s_push_plans"] = []
+    runtime["s2s_session_checks"] = []
     generation_start = time.perf_counter()
     input_ids = tokenizer(prompt, return_tensors="pt").input_ids
     if input_ids.ndim != 2 or input_ids.shape[0] != 1:
@@ -575,6 +599,7 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
         "use_server_to_server": runtime["use_server_to_server"],
         "span_timings": list(runtime["span_timings"]),
         "server_to_server_push_plans": list(runtime["s2s_push_plans"]),
+        "server_to_server_session_checks": list(runtime["s2s_session_checks"]),
     }
     runtime["request_count"] += 1
     runtime["last_metrics"] = result
