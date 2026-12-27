@@ -291,6 +291,7 @@ def main() -> int:
                 f"input={'prompt' if step == 0 else 'cached-session'}",
                 flush=True,
             )
+            step_start = time.perf_counter()
             with torch.inference_mode():
                 step_output = model.generate(
                     step_input,
@@ -344,9 +345,16 @@ def main() -> int:
     metrics.update({
         "test": "distributed BLOOM causal-LM generation",
         "prompt": prompt,
-        "generated_tokens": int(new_tokens.numel()),
+        "generated_tokens": measured_tokens,
         "generated_text": generated_text,
         "generation_seconds": generation_elapsed,
+        "time_to_first_token_seconds": first_token_seconds,
+        "tokens_per_second_including_first_token": tokens_per_second,
+        "decode_tokens_per_second_excluding_first_token": decode_tokens_per_second,
+        "per_token_latency_seconds": decode_latencies,
+        "decode_latency_median_seconds": statistics.median(decode_latencies) if decode_latencies else None,
+        "decode_latency_min_seconds": min(decode_latencies) if decode_latencies else None,
+        "decode_latency_max_seconds": max(decode_latencies) if decode_latencies else None,
         "time_to_first_token_seconds": first_token_seconds,
         "end_to_end_tokens_per_second": tokens_per_second,
         "decode_step_seconds": decode_step_seconds,
