@@ -16,23 +16,19 @@ form{border:1px solid var(--line);background:#111a2b;border-radius:18px;padding:
 textarea{resize:none;flex:1;background:transparent;color:var(--text);border:0;outline:0;font:inherit;padding:9px;max-height:180px;min-height:44px}
 button{border:0;border-radius:12px;background:var(--accent);color:#061329;font-weight:700;padding:12px 18px;cursor:pointer}button:disabled{opacity:.45;cursor:wait}
 footer{padding:10px;text-align:center;color:var(--muted);font-size:11px}
-#gate{position:fixed;inset:0;background:#080d18;display:grid;place-items:center;padding:20px}#gate section{width:min(390px,100%);background:var(--panel);border:1px solid var(--line);padding:26px;border-radius:18px}#gate input{width:100%;padding:13px;background:#0b1020;border:1px solid var(--line);border-radius:10px;color:white;margin:12px 0}
-#error{color:#ff9d9d;min-height:20px;font-size:13px}
 </style></head>
 <body>
 <header><div class="logo">M</div><div><h1>MatrixFlow · Ollama Chat</h1><small id="model">Connecting to runner…</small></div><div class="status" id="status">● Runner starting</div></header>
 <main><div id="messages"><div class="welcome"><h2>Your rolling AI conversation</h2><p>Ollama stays loaded on the GitHub CPU runner. Continue the same conversation turn by turn.</p></div></div>
 <form id="form"><textarea id="prompt" placeholder="Message the model…" rows="1"></textarea><button id="send">Send</button></form>
-<footer>Conversation stays in this browser tab. The model runs on the GitHub Actions CPU runner.</footer></main>
-<div id="gate"><section><h2>Connect to MatrixFlow</h2><p>Enter the chat access password configured in GitHub repository secrets.</p><input id="password" type="password" placeholder="Chat access password"><button id="connect">Connect</button><div id="error"></div></section></div>
+<footer>Open testing session · No username or password · Anyone with this temporary link can use the model.</footer></main>
 <script>
-let token="",history=[],busy=false;
+let history=[],busy=false;
 const $=id=>document.getElementById(id);
 function add(role,text){const welcome=document.querySelector(".welcome");if(welcome)welcome.remove();const el=document.createElement("div");el.className="msg "+role;el.textContent=text;$("messages").appendChild(el);$("messages").scrollTop=$("messages").scrollHeight;return el}
-async function connect(){token=$("password").value;try{const r=await fetch("/api/models",{headers:{Authorization:"Bearer "+token}});if(!r.ok)throw Error("Password not accepted");const d=await r.json();$("model").textContent="Model: "+d.model+" · CPU runner";$("status").textContent="● Connected";$("gate").remove()}catch(e){$("error").textContent=e.message}}
-$("connect").onclick=connect;$("password").addEventListener("keydown",e=>{if(e.key==="Enter")connect()});
+fetch("/api/models").then(r=>r.json()).then(d=>{$("model").textContent="Model: "+d.model+" · CPU runner";$("status").textContent="● Connected"}).catch(()=>$("status").textContent="● Connection error");
 $("form").addEventListener("submit",async e=>{e.preventDefault();if(busy)return;const text=$("prompt").value.trim();if(!text)return;$("prompt").value="";history.push({role:"user",content:text});add("user",text);const bubble=add("assistant","");busy=true;$("send").disabled=true;$("status").textContent="● Generating…";
-try{const r=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({messages:history})});if(!r.ok)throw Error((await r.json()).error||"Chat request failed");const reader=r.body.getReader(),decoder=new TextDecoder();let buffer="",answer="";
+try{const r=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:history})});if(!r.ok)throw Error((await r.json()).error||"Chat request failed");const reader=r.body.getReader(),decoder=new TextDecoder();let buffer="",answer="";
 while(true){const {value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});const events=buffer.split("\n\n");buffer=events.pop();for(const ev of events){const line=ev.split("\n").find(x=>x.startsWith("data: "));if(!line)continue;const data=JSON.parse(line.slice(6));if(data.token){answer+=data.token;bubble.textContent=answer;$("messages").scrollTop=$("messages").scrollHeight}}}
 history.push({role:"assistant",content:answer});if(!answer)bubble.textContent="(No response)";
 }catch(err){bubble.textContent="Error: "+err.message;history.pop()}finally{busy=false;$("send").disabled=false;$("status").textContent="● Connected";$("prompt").focus()}
