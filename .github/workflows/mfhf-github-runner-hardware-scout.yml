@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   probe-linux-x64:
-    name: Linux x64 sample \${{ matrix.sample }}
+    name: Linux x64 sample ${{ matrix.sample }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -24,16 +24,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Probe visible hardware topology
         env:
-          MFHF_SAMPLE_ID: linux-x64-\${{ matrix.sample }}
+          MFHF_SAMPLE_ID: linux-x64-${{ matrix.sample }}
         run: python3 experiments/hardware_fabric/mfhf_runner_probe.py --output hardware-profile.json
       - uses: actions/upload-artifact@v4
         with:
-          name: mfhf-profile-linux-x64-\${{ matrix.sample }}
+          name: mfhf-profile-linux-x64-${{ matrix.sample }}
           path: hardware-profile.json
           retention-days: 7
 
   probe-linux-arm64:
-    name: Linux ARM64 sample \${{ matrix.sample }}
+    name: Linux ARM64 sample ${{ matrix.sample }}
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
@@ -44,16 +44,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Probe visible hardware topology
         env:
-          MFHF_SAMPLE_ID: linux-arm64-\${{ matrix.sample }}
+          MFHF_SAMPLE_ID: linux-arm64-${{ matrix.sample }}
         run: python3 experiments/hardware_fabric/mfhf_runner_probe.py --output hardware-profile.json
       - uses: actions/upload-artifact@v4
         with:
-          name: mfhf-profile-linux-arm64-\${{ matrix.sample }}
+          name: mfhf-profile-linux-arm64-${{ matrix.sample }}
           path: hardware-profile.json
           retention-days: 7
 
   probe-windows-x64:
-    name: Windows x64 sample \${{ matrix.sample }}
+    name: Windows x64 sample ${{ matrix.sample }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -64,12 +64,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Probe visible hardware topology
         env:
-          MFHF_SAMPLE_ID: windows-x64-\${{ matrix.sample }}
+          MFHF_SAMPLE_ID: windows-x64-${{ matrix.sample }}
         shell: pwsh
         run: python experiments/hardware_fabric/mfhf_runner_probe.py --output hardware-profile.json
       - uses: actions/upload-artifact@v4
         with:
-          name: mfhf-profile-windows-x64-\${{ matrix.sample }}
+          name: mfhf-profile-windows-x64-${{ matrix.sample }}
           path: hardware-profile.json
           retention-days: 7
 
