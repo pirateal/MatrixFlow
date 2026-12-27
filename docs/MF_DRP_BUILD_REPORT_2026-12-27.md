@@ -262,3 +262,45 @@ The new workflow:
 This is a stronger concurrency experiment, but it deliberately computes all four shard alternatives on each candidate machine before selection. It is redundant speculative work used because Actions runners are ephemeral; the coordinator cannot send a new shard assignment to a runner after topology discovery. The artifact path remains store-and-forward, not live peer-to-peer communication.
 
 The updated workflow has been committed; its run must pass before claiming four-way simultaneous MatrixFlow shard execution. The older successful run [#52057234267](https://github.com/pirateal/MatrixFlow/actions/runs/52057234267) remains the validated baseline: four distinct 480 MiB-L3 candidate jobs were selected from five cache-qualified hosts, and distributed arithmetic verification passed. In that prior run, selected shard calculations were staggered, which is why this duration-bounded test was added.
+
+
+## Distributed row-sharded 2D FP4 graph prototype
+
+The 2D lattice runtime now has two additional commands:
+
+`mf_drp_graph shard GRAPH SHARD_INDEX SHARD_COUNT OUTPUT`
+
+Each candidate runner can produce any of four row partitions. The worker computes
+the nonlinear FP4 rows and the dependent two-dimensional cross-mix rows for its
+owned range. It also emits one transformed halo row, representing the next
+row needed at the lower edge of its partition. The source input is regenerated
+from the tensor dimensions and seed in the graph descriptor, and its checksum
+is included in every packet.
+
+`mf_drp_graph distributed-verify GRAPH SHARD_DIRECTORY SHARD_COUNT`
+
+The coordinator validates packet headers, graph-input checksum, shard identity,
+row ranges, payload dimensions and per-packet checksums. It reassembles the
+nonlinear and cross-mix tensors, confirms every global row is present exactly
+once, and checks each worker's halo against the corresponding row supplied by
+the next partition. It then executes the remaining graph nodes and compares the
+final tensor exactly with a full serial graph execution.
+
+The workflow now has each candidate produce all four possible graph shards.
+After cache ranking, the coordinator chooses four distinct candidate runners,
+selects one shard result from each, and assembles the lattice graph. This is
+redundant speculative execution because the ephemeral runners cannot be
+re-assigned after discovery. It is still artifact store-and-forward, not direct
+worker-to-worker communication. The graph input is regenerated from its seed
+on each machine rather than broadcast as an external tensor.
+
+For the 16×32 demo graph with four row partitions, the logical output payload is
+1,024 bytes (nonlinear plus cross-mix rows) plus 128 bytes of one-row halo
+payload, before artifact packaging and metadata. The final expected graph
+checksum remains `2188098810294502337`.
+
+The new hosted validation is run
+[#52057757008](https://github.com/pirateal/MatrixFlow/actions/runs/52057757008).
+It must pass before the distributed graph stage is marked validated. This is
+the first experiment that computes part of the actual 2D graph on candidate
+workers rather than running that graph only at the coordinator.
