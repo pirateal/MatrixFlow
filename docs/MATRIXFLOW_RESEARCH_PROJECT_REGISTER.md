@@ -53,7 +53,7 @@ Useful starting points: [Matrix-chip-list](../Matrix-chip-list), [Matrix-chip-li
 
 ## 2. Cache Hunter and cache-resident computing
 
-**Status:** historical acquisition verified; performance qualification pending.
+**Status:** 20-runner historical acquisition verified; exact-target per-host circuit and cache/FP4 benchmarking workflow launched and queued (run [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105)).
 
 **Objective:** discover high-cache CPU workers, qualify them by measured capabilities, and keep useful MatrixFlow working sets local to each host.
 
@@ -66,15 +66,15 @@ Key files:
 - [20-runner acquisition result](CACHE_HUNTER_20_XEON_6975PC_RESULTS_2026-12-27.md)
 - [Native cache/FP4 benchmark](../experiments/xeon6975pc_bench/cache_fp4_bench.cpp)
 
-**Next gate:** reacquire target runners through the bounded acquisition workflow, run per-node cache curves and identify the practical working-set knee using throughput, dependent-load latency and hardware counters. A requested allocation size is not proof of L3 residency.
+**Current execution:** the 6975P-C cache benchmark cohort workflow tests up to 20 candidates in parallel, strictly filters for the exact CPU model and 480 MiB of VM-visible L3, and runs local cache/FP4 and all three circuit profiles on each match. Per-host reports include topology and benchmark evidence. **Next gate:** aggregate the reports from run [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105), confirm distinct runner identities, and identify the measured cache knee. A requested allocation size is not proof of L3 residency.
 
 ## 3. Cache-resident virtual circuit fabric (ICRB)
 
-**Status:** native isolated-ALU and stateful ALU-register-bank-ALU prototypes implemented; correctness CI passed; target-cache throughput validation pending.
+**Status:** isolated ALU, stateful ALU/register pipeline and recurrent two-ALU feedback prototypes implemented; all correctness and quick-profile CI passed; exact-target Xeon circuit benchmark workflow queued.
 
 **Objective:** instantiate large populations of logical MatrixFlow circuit instances in compact matrix/bit-plane representations, then execute those instances near the CPU cores while their working data remains cache-local.
 
-The first native ICRB prototype stores 64 independent 4-bit ALUs in one aligned 128-byte word. Each bit in a 64-bit plane is one logical circuit lane. It implements ADD with carry, XOR, AND and OR. The exhaustive 1,024-case truth table and 65,536 seeded lanes pass exact comparison with an independent scalar ALU reference. A two-stage ALU-to-ALU cascade also passes exhaustive and seeded tests. A separate stateful ALU → four-register bank → ALU pipeline has now been implemented, with independent stage opcodes, per-lane register selectors, write-through semantics and scalar-reference tests for all 16 read/write selector pairs plus 65,536 seeded lanes.
+The first native ICRB prototype stores 64 independent 4-bit ALUs in one aligned 128-byte word. Each bit in a 64-bit plane is one logical circuit lane. It implements ADD with carry, XOR, AND and OR. The exhaustive 1,024-case truth table and 65,536 seeded lanes pass exact comparison with an independent scalar ALU reference. A two-stage ALU-to-ALU cascade also passes exhaustive and seeded tests. A separate stateful ALU → four-register bank → ALU pipeline has been implemented, with independent stage opcodes, per-lane register selectors, write-through semantics and scalar-reference tests for all 16 read/write selector pairs plus 65,536 seeded lanes. A recurrent two-ALU feedback circuit now performs ordered register writes and inter-tick state propagation; CI covers all 256 selector combinations and 65,536 randomized circuits over 32 ticks.
 
 Local quick-profile tests on a 3-vCPU AMD EPYC 9V74 VM with 32 MiB VM-visible L3 passed. The observed bit-sliced/scalar lane-by-lane ratios ranged from approximately 114.6× to 129.3× for 1, 4 and 16 MiB working sets. These are local representation-level results, not target Xeon data, not proof of full L3 residency and not a comparison against an optimised commercial ALU.
 
@@ -85,9 +85,13 @@ Files:
 - [ICRB README](../experiments/circuit_replication/README.md)
 - [ICRB CI workflow](../.github/workflows/matrixflow-circuit-replication.yml)
 - [ALU-register-bank-ALU pipeline source](../experiments/circuit_replication/matrix_pipeline_benchmark.cpp)
+- [Recurrent feedback source](../experiments/circuit_replication/matrix_feedback_benchmark.cpp)
+- [Per-host report packager](../experiments/circuit_replication/package_host_report.py)
+- [Exact-target Xeon cache/circuit benchmark workflow](../.github/workflows/matrixflow-6975pc-cache-bench.yml)
+- [Latest exact-target benchmark run](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105)
 - [Tracking issue #525](https://github.com/pirateal/MatrixFlow/issues/525)
 
-**Next gate:** complete GitHub CI; add a stateful pipeline throughput/cache working-set profile; run the 16–512 MiB tests on reacquired 6975P-C hosts; correlate throughput with cache misses and latency; then extend the circuit template toward matrix memory, multi-stage feedback and richer FP4/MatrixFlow lowering.
+**Next gate:** collect and aggregate the exact-target per-host reports from run [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105), verify distinct runner IDs and exact CPU/L3 identity, and correlate all three circuit working-set curves with the existing cache/FP4 results. Then extend the circuit template toward matrix memory, additional feedback stages and richer FP4/MatrixFlow lowering.
 
 Terminology: this is **virtual logical circuit replication in software**. It does not physically replicate transistors or fabricate an integrated circuit. FPGA/ASIC synthesis is a separate later stage.
 
