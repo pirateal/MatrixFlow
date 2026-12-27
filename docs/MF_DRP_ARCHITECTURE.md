@@ -92,3 +92,19 @@ The randomized GitHub Actions cache hunt measures per-runner candidates. A simul
 - Exact combined result against a serial reference.
 - Total time and bytes for compute, pack, transfer, staging and reduction.
 - Comparison against a single-worker baseline.
+
+
+## Executable reference implementation (27 December 2026)
+
+The first portable reference tile now lives in `experiments/mf_drp/mf_drp.cpp`.
+
+- A four-symbol nonlinear FP4 transform uses a triangular dependency chain over Z16.
+- Its inverse is evaluated in reverse dependency order.
+- The self-test checks all 65,536 possible four-nibble inputs and confirms a one-to-one output mapping.
+- A deterministic 512×512 signed-INT4 matrix/vector tile uses transformed FP4 inputs and 64-bit accumulation.
+- Four workers each compute one quarter of the input reduction axis.
+- The coordinator validates shard headers and checksums, reduces the partials, and compares every output against a serial scalar reference.
+
+The cache-fabric workflow now lets every candidate runner calculate all four possible shards. The coordinator ranks successful runners by measured L3 size, selects four distinct candidate jobs, assigns one unique shard to each and verifies the combined result. This decouples worker selection from the candidate-ID-to-shard mapping.
+
+The implementation is a portable scalar correctness reference. It is not yet an AVX2 implementation, a graph compiler, direct peer transport, or a shared cache. The new Actions run must pass before this implementation is considered validated on hosted runners.
