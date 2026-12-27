@@ -91,8 +91,8 @@ jobs:
           cat /tmp/mhrf-relay-v2.log || true
 
   relay-workers:
-    needs: [preflight, relay-hub]
-    if: always() && needs.preflight.result == 'success' && needs.relay-hub.result == 'success'
+    needs: [preflight]
+    if: needs.preflight.result == 'success'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 18
     strategy:
