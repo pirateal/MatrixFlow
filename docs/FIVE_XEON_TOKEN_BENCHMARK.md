@@ -1,13 +1,13 @@
 # MatrixFlow Two-Node Best-Available CPU Token Benchmark
 
-**Workflow:** [MatrixFlow Two-Node Best-Available CPU Token Benchmark](../.github/workflows/matrixflow-two-xeon-token.yml)  
-**Branch:** `matrixflow-two-xeon-token-v1`  
+**Workflow:** [MatrixFlow Two-Node Best-Available CPU Token Benchmark](../.github/workflows/matrixflow-five-xeon-token.yml)  
+**Branch:** `matrixflow-five-xeon-token-v1`  
 **Acquisition window:** hard 300-second selection window  
 **Target cohort:** two distinct x86-64 CPU runner VMs, ranked by a short native CPU benchmark.
 
 ## Objective
 
-Acquire the best two available CPU machines from a maximum of two candidates within two minutes. Do not wait for one exact Xeon SKU or cache size. Inventory every candidate that reports during the window, rank eligible machines, and select the two distinct runner allocations.
+Acquire the best two available CPU machines from a maximum of two candidates within five minutes. Do not wait for one exact Xeon SKU or cache size. Inventory every candidate that reports during the window, rank eligible machines, and select the two distinct runner allocations.
 
 ## Qualification and ranking
 
