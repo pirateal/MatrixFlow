@@ -11,7 +11,7 @@ from mfnf_tile_envelope import TileEnvelope, to_mf4_frame, from_mf4_frame
 from mf_tcp_protocol import encode_frame, recv_frame
 
 A = (1, 2, 3, 4)
-B = (5, 6, 7, 8)
+B = (5, 6, 7, 7)
 SHAPE = (2, 2, 2)
 
 def pack_i4(values):
