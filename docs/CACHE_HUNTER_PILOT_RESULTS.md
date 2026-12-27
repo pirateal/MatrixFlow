@@ -98,7 +98,7 @@ The 3,156 MiB and 2,740 MiB figures are useful acquisition-distribution measurem
 
 ## Exact 20 × Xeon 6975P-C acquisition
 
-<badge>Verified 2026-12-27 12:51:43.771 UTC</badge>
+**Audit snapshot:** 2026-12-27 12:51:43.771 UTC
 
 The exact target was subsequently achieved by combining three active candidate runs:
 
