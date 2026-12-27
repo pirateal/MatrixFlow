@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
@@ -176,12 +175,12 @@ CircuitWord encode_cases(const std::array<std::uint8_t, 64> &a,
 void self_test() {
     // Exhaustively cover every input pair and all four ALU operations.
     std::vector<CircuitWord> exhaustive;
+    std::array<std::uint8_t, 64> lane_a{}, lane_b{}, lane_op{};
+    unsigned fill = 0;
     for (unsigned op = 0; op < 4; ++op) {
         for (unsigned a = 0; a < 16; ++a) {
             for (unsigned b = 0; b < 16; ++b) {
                 // Build 64-lane words from the complete 1,024-case truth table.
-                static std::array<std::uint8_t, 64> lane_a{}, lane_b{}, lane_op{};
-                static unsigned fill = 0;
                 lane_a[fill] = static_cast<std::uint8_t>(a);
                 lane_b[fill] = static_cast<std::uint8_t>(b);
                 lane_op[fill] = static_cast<std::uint8_t>(op);
@@ -223,11 +222,6 @@ double elapsed_seconds(Clock::time_point start, Clock::time_point stop) {
     return std::chrono::duration<double>(stop - start).count();
 }
 
-struct Sample {
-    double seconds{};
-    std::uint64_t checksum{};
-};
-
 void benchmark(bool quick, const std::string &output_path) {
     const std::vector<unsigned> sizes_mib = quick
         ? std::vector<unsigned>{1, 4, 16}
@@ -266,17 +260,33 @@ void benchmark(bool quick, const std::string &output_path) {
         bit_sliced_times.reserve(repeats);
         scalar_times.reserve(repeats);
         for (unsigned repeat = 0; repeat < repeats; ++repeat) {
-            auto start = Clock::now();
-            for (unsigned pass = 0; pass < passes_per_sample; ++pass)
-                for (auto &word : words) evaluate_word(word);
-            auto stop = Clock::now();
-            bit_sliced_times.push_back(elapsed_seconds(start, stop));
+            // Alternate execution order so neither implementation always inherits
+            // the other implementation's cache warming.
+            if ((repeat & 1U) == 0) {
+                auto start = Clock::now();
+                for (unsigned pass = 0; pass < passes_per_sample; ++pass)
+                    for (auto &word : words) evaluate_word(word);
+                auto stop = Clock::now();
+                bit_sliced_times.push_back(elapsed_seconds(start, stop));
 
-            start = Clock::now();
-            for (unsigned pass = 0; pass < passes_per_sample; ++pass)
-                for (auto &word : words) evaluate_word_scalar(word);
-            stop = Clock::now();
-            scalar_times.push_back(elapsed_seconds(start, stop));
+                start = Clock::now();
+                for (unsigned pass = 0; pass < passes_per_sample; ++pass)
+                    for (auto &word : words) evaluate_word_scalar(word);
+                stop = Clock::now();
+                scalar_times.push_back(elapsed_seconds(start, stop));
+            } else {
+                auto start = Clock::now();
+                for (unsigned pass = 0; pass < passes_per_sample; ++pass)
+                    for (auto &word : words) evaluate_word_scalar(word);
+                auto stop = Clock::now();
+                scalar_times.push_back(elapsed_seconds(start, stop));
+
+                start = Clock::now();
+                for (unsigned pass = 0; pass < passes_per_sample; ++pass)
+                    for (auto &word : words) evaluate_word(word);
+                stop = Clock::now();
+                bit_sliced_times.push_back(elapsed_seconds(start, stop));
+            }
         }
 
         // Verify the complete scalar output set against the independently computed
