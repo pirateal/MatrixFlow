@@ -25,7 +25,7 @@ jobs:
           ffmpeg -version | head -n 1
       - name: Generate 720p and 1080p H.264 clips
         env:
-          SECONDS: ${{ inputs.seconds }}
+          CLIP_SECONDS: ${{ inputs.seconds }}
           FPS: ${{ inputs.fps }}
         run: |
           set -euo pipefail
@@ -34,7 +34,7 @@ jobs:
             NAME=${SIZE%x*}p
             ffmpeg -hide_banner -loglevel error -y \
               -f lavfi -i "testsrc2=size=${SIZE}:rate=${FPS}" \
-              -t "${SECONDS}" -an -c:v libx264 -preset ultrafast \
+              -t "${CLIP_SECONDS}" -an -c:v libx264 -preset ultrafast \
               -crf 23 -pix_fmt yuv420p -threads 4 "media/${NAME}.mp4"
             ffprobe -v error -count_frames -select_streams v:0 \
               -show_entries stream=width,height,r_frame_rate,nb_read_frames \
@@ -70,7 +70,7 @@ jobs:
           path: received
       - name: Verify and benchmark received media
         env:
-          SECONDS: ${{ inputs.seconds }}
+          CLIP_SECONDS: ${{ inputs.seconds }}
           FPS: ${{ inputs.fps }}
         run: |
           set -euo pipefail
