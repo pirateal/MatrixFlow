@@ -33,61 +33,6 @@ env:
   PREDICT_TOKENS: ${{ inputs.predict_tokens || '64' }}
 
 jobs:
-  build-toolchain:
-    name: Build llama.cpp once for the two-node cohort
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install build dependencies
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake curl git libcurl4-openssl-dev
-      - name: Compile pinned CPU and RPC binaries once
-        timeout-minutes: 30
-        run: |
-          set -euo pipefail
-          git clone --filter=blob:none https://github.com/ggml-org/llama.cpp.git /tmp/llama.cpp
-          git -C /tmp/llama.cpp checkout "$LLAMA_CPP_COMMIT"
-          test "$(git -C /tmp/llama.cpp rev-parse HEAD)" = "$LLAMA_CPP_COMMIT"
-          cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build \
-            -DCMAKE_BUILD_TYPE=Release -DGGML_RPC=ON -DGGML_NATIVE=OFF \
-            -DGGML_OPENMP=ON -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF \
-            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
-            -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON \
-            -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF
-          cmake --build /tmp/llama.cpp/build --target llama-cli ggml-rpc-server --config Release -j4
-          test -x /tmp/llama.cpp/build/bin/llama-cli
-          test -x /tmp/llama.cpp/build/bin/ggml-rpc-server
-      - name: Package binaries, dependencies and pinned Chisel
-        run: |
-          set -euo pipefail
-          mkdir -p toolchain/bin toolchain/lib
-          cp /tmp/llama.cpp/build/bin/llama-cli toolchain/bin/
-          cp /tmp/llama.cpp/build/bin/ggml-rpc-server toolchain/bin/
-          find /tmp/llama.cpp/build -type f -name '*.so*' -exec cp -L {} toolchain/lib/ \;
-          CHISEL_ARCHIVE="chisel_$CHISEL_VERSION"_linux_amd64.gz
-          curl -fsSL "https://github.com/jpillora/chisel/releases/download/v$CHISEL_VERSION/$CHISEL_ARCHIVE" -o /tmp/chisel.gz
-          echo "$CHISEL_SHA256  /tmp/chisel.gz" | sha256sum -c -
-          gzip -dc /tmp/chisel.gz > toolchain/bin/chisel
-          chmod 0755 toolchain/bin/*
-          export LD_LIBRARY_PATH="$PWD/toolchain/lib"
-          ldd toolchain/bin/llama-cli | tee llama-cli-ldd.txt
-          ldd toolchain/bin/ggml-rpc-server | tee rpc-server-ldd.txt
-          if grep -q "not found" llama-cli-ldd.txt rpc-server-ldd.txt; then exit 1; fi
-          tar -czf toolchain.tar.gz toolchain
-          sha256sum toolchain.tar.gz > toolchain.sha256
-          du -h toolchain.tar.gz
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mf-five-token-toolchain
-          path: |
-            toolchain.tar.gz
-            toolchain.sha256
-          retention-days: 1
-          if-no-files-found: error
-
   candidates:
     name: Candidate ${{ matrix.candidate }} (${{ matrix.runner_image }})
     runs-on: ${{ matrix.runner_image }}
@@ -376,6 +321,51 @@ jobs:
           echo "LD_LIBRARY_PATH=$PWD/toolchain/lib" >> "$GITHUB_ENV"
           test -x toolchain/bin/llama-cli
           test -x toolchain/bin/chisel
+      - name: Install build dependencies and compile pinned llama.cpp RPC toolchain
+        timeout-minutes: 35
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake curl git libcurl4-openssl-dev
+          git clone --filter=blob:none https://github.com/ggml-org/llama.cpp.git /tmp/llama.cpp
+          git -C /tmp/llama.cpp checkout "$LLAMA_CPP_COMMIT"
+          test "$(git -C /tmp/llama.cpp rev-parse HEAD)" = "$LLAMA_CPP_COMMIT"
+          cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build \\
+            -DCMAKE_BUILD_TYPE=Release -DGGML_RPC=ON -DGGML_NATIVE=OFF \\
+            -DGGML_OPENMP=ON -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF \\
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \\
+            -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON \\
+            -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF
+          cmake --build /tmp/llama.cpp/build --target llama-cli ggml-rpc-server --config Release -j4
+          test -x /tmp/llama.cpp/build/bin/llama-cli
+          test -x /tmp/llama.cpp/build/bin/ggml-rpc-server
+      - name: Package binaries, dependencies and pinned Chisel
+        run: |
+          set -euo pipefail
+          mkdir -p toolchain/bin toolchain/lib
+          cp /tmp/llama.cpp/build/bin/llama-cli toolchain/bin/
+          cp /tmp/llama.cpp/build/bin/ggml-rpc-server toolchain/bin/
+          find /tmp/llama.cpp/build -type f -name '*.so*' -exec cp -L {} toolchain/lib/ \\\;
+          CHISEL_ARCHIVE="chisel_$CHISEL_VERSION"_linux_amd64.gz
+          curl -fsSL "https://github.com/jpillora/chisel/releases/download/v$CHISEL_VERSION/$CHISEL_ARCHIVE" -o /tmp/chisel.gz
+          echo "$CHISEL_SHA256  /tmp/chisel.gz" | sha256sum -c -
+          gzip -dc /tmp/chisel.gz > toolchain/bin/chisel
+          chmod 0755 toolchain/bin/*
+          export LD_LIBRARY_PATH="$PWD/toolchain/lib"
+          ldd toolchain/bin/llama-cli | tee llama-cli-ldd.txt
+          ldd toolchain/bin/ggml-rpc-server | tee rpc-server-ldd.txt
+          if grep -q "not found" llama-cli-ldd.txt rpc-server-ldd.txt; then exit 1; fi
+          tar -czf toolchain.tar.gz toolchain
+          sha256sum toolchain.tar.gz > toolchain.sha256
+          du -h toolchain.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-five-token-toolchain
+          path: |
+            toolchain.tar.gz
+            toolchain.sha256
+          retention-days: 1
+          if-no-files-found: error
       - name: Wait for two encrypted worker credentials
         env:
           GH_TOKEN: ${{ github.token }}
