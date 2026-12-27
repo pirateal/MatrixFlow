@@ -281,6 +281,7 @@ def classify(devices: list[dict[str, Any]], libs: dict[str, bool],
         if active and gid:
             ready.append({"device": name, "gid_index": gid["index"],
                           "gid_type": gid["type"], "netdev": gid.get("netdev"),
+                          "private_ipv4_assigned": bool(gid.get("private_ipv4_assigned")),
                           "provider_opened_by_ibv_devinfo": True})
     if not ready:
         return {"state": "VERBS_DEVICE_NO_ACTIVE_ROCE_GID",
