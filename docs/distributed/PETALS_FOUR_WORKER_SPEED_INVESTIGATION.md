@@ -178,3 +178,25 @@ This experiment still uses Petals/Hivemind/libp2p for model activations. It does
 The separate MatrixFlow MVTCP prototype has validated real IPv4 TCP/UDP over two Linux TUN endpoints using an authenticated MFC1 HTTPS relay. It has also tested batching and ACK piggybacking. The latest documented eight-flow 1 MiB-per-flow transfer measured roughly 0.062 MiB/s at the sender and 0.076 MiB/s at the receiver in one run. This is a correctness milestone for the packet relay, not evidence of a suitable low-latency transformer activation channel.
 
 Do not route Petals token activations through the current polling/mailbox MFC1 path as-is. The next transport for inference should be a separate persistent outbound TLS or QUIC framed stream with binary tensor payloads, bounded queues, sequence IDs, backpressure, integrity checks, reconnect/fallback behavior, and directly measured p50/p95 latency and throughput. Hivemind/libp2p can remain the rendezvous and fallback path while the MatrixFlow stream is integrated at the activation RPC boundary.
+
+
+## Follow-up result: activation push metadata patch did not activate
+
+The first follow-up run using commit [`8d1751b`](https://github.com/pirateal/MatrixFlow/commit/8d1751b9bfb5840d46a7ea7fe68d708c438b5cbe), [run #52094395284](https://github.com/pirateal/MatrixFlow/actions/runs/52094395284), completed with mixed model results:
+
+- SmolLM-135M generated eight tokens successfully across all four peers at 1.760 end-to-end tokens/s and 1.872 decode-only tokens/s.
+- BLOOM-1B1 and TinyLlama completed route discovery and worker warmup but failed generation with HTTP 500 / `ConnectionResetError: Connection lost`. Neither is a valid speed result.
+- The SmolLM metrics artifact contained an empty `server_to_server_push_plans` list. Every worker log had zero `MFC_SERVER_RPC_PUSH=PASS` markers. Therefore the adapter did **not** activate server-to-server forwarding. The higher SmolLM speed in this one run cannot be attributed to the S2S patch; it is an uncontrolled measurement and may reflect runner/network variation.
+
+The per-span timings still reveal the slowest partition clearly: SmolLM blocks 16:23 averaged about 303 ms per client RPC step, compared with roughly 76–98 ms for the other peers. The model generated correctly, but most of this peer's measured time is still outside the transformer block kernels. This makes worker-specific network path and/or RPC scheduling variation a practical target for route balancing.
+
+### Added diagnostic instrumentation
+
+The next diagnostic commit adds:
+- `MFC_CLIENT_S2S_SESSION_CHECK`: records the source span, every linked downstream session, each downstream session's stepped state and position, and the number of eligible next servers.
+- `MFC_SERVER_PUSH_OUTPUTS`: records whether the Petals server's output path actually receives `next_servers` metadata before it attempts a peer push.
+- Existing `MFC_SERVER_RPC_PUSH=PASS` remains the decisive receiver-side confirmation that a pushed activation reaches the next peer.
+
+These traces are necessary because setting `use_server_to_server=true` and inserting a metadata adapter are not proof that forwarding happened. A successful test requires observed client-side eligible downstream sessions, nonzero output push attempts, nonzero receiving `rpc_push` events, correct generated tokens, and all four peers executing the required steps.
+
+The diagnostic changes are in commits [`0ed1502`](https://github.com/pirateal/MatrixFlow/commit/0ed150284651e1ce42d597f7b7647cc825d1925d) and [`ecf97f0`](https://github.com/pirateal/MatrixFlow/commit/ecf97f039299336ae5a8df7fe2a7d70d79ebde76). The resulting workflow run is [#52095521791](https://github.com/pirateal/MatrixFlow/actions/runs/52095521791), which was active when this update was recorded. No server-to-server forwarding success is claimed until that run's artifacts contain the required markers.
