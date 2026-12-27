@@ -1,0 +1,67 @@
+name: MatrixFlow Intel macOS Runner Probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - experiments/macos-runner-probe
+    paths:
+      - .github/workflows/matrixflow-macos-intel-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  intel-macos-probe:
+    name: Inspect Intel x86-64 macOS runner
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Collect Intel macOS hardware and toolchain information
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p runner-report
+          {
+            echo "MATRIXFLOW INTEL macOS RUNNER PROBE"
+            echo "Timestamp (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo
+            echo "=== macOS ==="
+            sw_vers
+            echo
+            echo "=== Kernel / architecture ==="
+            uname -a
+            uname -m
+            echo
+            echo "=== CPU ==="
+            sysctl -n machdep.cpu.brand_string || true
+            sysctl -n hw.ncpu
+            sysctl -n hw.memsize
+            echo
+            echo "=== SIMD capabilities ==="
+            sysctl -a | grep -E 'machdep.cpu.(features|leaf7_features)' || true
+            echo
+            echo "=== Disk ==="
+            df -h /
+            echo
+            echo "=== Developer tools ==="
+            xcodebuild -version || true
+            clang --version | head -n 2 || true
+            echo
+            echo "=== Python ==="
+            python3 --version
+            python3 -c 'import platform; print(platform.platform()); print(platform.machine())'
+            echo
+            echo "=== MatrixFlow checkout ==="
+            git rev-parse --short HEAD
+          } | tee runner-report/macos-intel-runner-report.txt
+
+      - name: Upload diagnostic report
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-macos-intel-runner-report
+          path: runner-report/macos-intel-runner-report.txt
+          retention-days: 7
