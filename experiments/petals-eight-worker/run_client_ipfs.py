@@ -280,8 +280,11 @@ def main() -> int:
         flush=True,
     )
     generation_start = time.perf_counter()
+    decode_step_seconds = []
+    first_token_seconds = None
     with model.inference_session(max_length=session_max_length) as session:
         for step in range(max_new_tokens):
+            step_start = time.perf_counter()
             step_input = input_ids if step == 0 else None
             print(
                 f"KV_DECODE_STEP={step + 1} RPC=START "
@@ -305,9 +308,13 @@ def main() -> int:
             next_token = step_output[:, -1:]
             generated_ids = torch.cat((generated_ids, next_token), dim=1)
             token_id = int(next_token.item())
+            step_elapsed = time.perf_counter() - step_start
+            decode_step_seconds.append(step_elapsed)
+            if first_token_seconds is None:
+                first_token_seconds = time.perf_counter() - generation_start
             print(
                 f"KV_DECODE_STEP={step + 1} RPC=PASS token_id={token_id} "
-                f"session_position={session.position}",
+                f"session_position={session.position} seconds={step_elapsed:.6f}",
                 flush=True,
             )
             if tokenizer.eos_token_id is not None and token_id == tokenizer.eos_token_id:
@@ -321,7 +328,18 @@ def main() -> int:
     generated_text = tokenizer.decode(generated_ids[0], skip_special_tokens=True)
     print(f"TOKEN_GENERATION=PASS new_tokens={new_tokens.numel()}", flush=True)
     print(f"GENERATED_TEXT={generated_text!r}", flush=True)
+    measured_tokens = int(new_tokens.numel())
+    tokens_per_second = measured_tokens / generation_elapsed if generation_elapsed > 0 else 0.0
+    decode_only = decode_step_seconds[1:]
+    decode_tokens_per_second = (
+        len(decode_only) / sum(decode_only) if decode_only and sum(decode_only) > 0 else None
+    )
     print(f"GENERATION_SECONDS={generation_elapsed:.6f}", flush=True)
+    print(f"TIME_TO_FIRST_TOKEN_SECONDS={first_token_seconds:.6f}", flush=True)
+    print(f"END_TO_END_TOKENS_PER_SECOND={tokens_per_second:.6f}", flush=True)
+    if decode_tokens_per_second is not None:
+        print(f"DECODE_ONLY_TOKENS_PER_SECOND={decode_tokens_per_second:.6f}", flush=True)
+    print("DECODE_STEP_SECONDS=" + json.dumps(decode_step_seconds), flush=True)
 
     metrics.update({
         "test": "distributed BLOOM causal-LM generation",
@@ -329,6 +347,11 @@ def main() -> int:
         "generated_tokens": int(new_tokens.numel()),
         "generated_text": generated_text,
         "generation_seconds": generation_elapsed,
+        "time_to_first_token_seconds": first_token_seconds,
+        "end_to_end_tokens_per_second": tokens_per_second,
+        "decode_step_seconds": decode_step_seconds,
+        "decode_only_tokens_per_second": decode_tokens_per_second,
+        "measurement_note": "Single short run; includes first-token/prefill overhead in end-to-end rate. Decode-only rate excludes first step and is reported only when at least two tokens are generated.",
     })
     Path("petals_distributed_metrics.json").write_text(
         json.dumps(metrics, indent=2) + "\n", encoding="utf-8"
