@@ -1,4 +1,5 @@
 name: MatrixFlow Cache Hunter v1 pilot
+# Isolated boundary rerun after the four-worker RPC cohort completed.
 
 on:
   push:
