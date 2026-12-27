@@ -131,7 +131,7 @@ jobs:
           path: candidate-${{ matrix.candidate }}.json
           retention-days: 1
           if-no-files-found: error
-      - name: Wait for five-host selection while retaining this machine
+      - name: Wait for two-host selection while retaining this machine
         id: selection-wait
         if: steps.probe.outputs.qualified == 'true'
         env:
@@ -147,7 +147,7 @@ jobs:
               READY=1
               break
             fi
-            if (( attempt % 12 == 0 )); then echo "Waiting for five-host selection: elapsed_seconds=$((attempt * 5))"; fi
+            if (( attempt % 12 == 0 )); then echo "Waiting for two-host selection: elapsed_seconds=$((attempt * 5))"; fi
             sleep 5
           done
           if [ "$READY" -ne 1 ]; then echo "::error::Timed out waiting for selection."; exit 1; fi
@@ -193,17 +193,17 @@ jobs:
           grep -q "Starting RPC server" /tmp/mf-five-rpc-server.log
           ss -lnt | grep -q "127.0.0.1:$RPC_PORT"
           cat /tmp/mf-five-rpc-server.log
-          echo "FIVE_XEON_RPC_SERVER_READY=true threads=$WORKER_THREADS"
+          echo "TWO_CPU_RPC_SERVER_READY=true threads=$WORKER_THREADS"
       - name: Create encrypted one-time tunnel credential
         if: steps.worker-select.outputs.selected == 'true'
         run: |
           set -euo pipefail
-          USERNAME="mf-five-worker-${{ matrix.candidate }}"
+          USERNAME="mf-two-worker-${{ matrix.candidate }}"
           PASSWORD="$(openssl rand -hex 32)"
-          printf '%s' "$PASSWORD" > /tmp/mf-five-worker-password
-          chmod 0600 /tmp/mf-five-worker-password
+          printf '%s' "$PASSWORD" > /tmp/mf-two-worker-password
+          chmod 0600 /tmp/mf-two-worker-password
           openssl pkeyutl -encrypt -pubin -inkey bootstrap/bootstrap-public.pem \
-            -in /tmp/mf-five-worker-password -out password.enc \
+            -in /tmp/mf-two-worker-password -out password.enc \
             -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
           printf '%s\n' "$USERNAME" > username.txt
       - name: Publish encrypted worker credential
@@ -237,7 +237,7 @@ jobs:
         run: |
           set -euo pipefail
           USERNAME="$(cat username.txt)"
-          PASSWORD="$(cat /tmp/mf-five-worker-password)"
+          PASSWORD="$(cat /tmp/mf-two-worker-password)"
           URL="$(cat bootstrap/rendezvous-url.txt)"
           PORT="${{ steps.worker-select.outputs.remote_port }}"
           nohup env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" toolchain/bin/chisel client \
@@ -249,7 +249,7 @@ jobs:
             sleep 2
           done
           grep -q "Connected" /tmp/mf-five-chisel-client.log
-          echo "FIVE_XEON_TUNNEL_CONNECTED worker=${{ matrix.candidate }} port=$PORT"
+          echo "TWO_CPU_TUNNEL_CONNECTED worker=${{ matrix.candidate }} port=$PORT"
       - name: Publish connected-worker marker
         if: steps.worker-select.outputs.selected == 'true'
         uses: actions/upload-artifact@v4
@@ -427,7 +427,7 @@ jobs:
               rm -rf "connected-in/$worker"
               if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name "mf-five-token-connected-$worker" --dir "connected-in/$worker" >/dev/null 2>&1; then COUNT=$((COUNT+1)); fi
             done
-            echo "FIVE_RPC_WORKERS_CONNECTED=$COUNT/2"
+            echo "TWO_RPC_WORKERS_CONNECTED=$COUNT/2"
             if [ "$COUNT" -eq 2 ]; then READY=1; break; fi
             sleep 5
           done
@@ -444,7 +444,7 @@ jobs:
             --model-dir model-cache --output-dir coordinator-output \
             --tokens "$PREDICT_TOKENS" --context 512 \
             --endpoint-timeout 600 --download-timeout 5400 --inference-timeout 7200
-          echo "FIVE_NODE_BENCHMARK_EXIT_CODE=$?"
+          echo "TWO_NODE_BENCHMARK_EXIT_CODE=$?"
           exit 0
       - name: Publish completion status to retained workers
         if: always()
@@ -482,7 +482,7 @@ jobs:
               if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name "mf-five-token-proof-$worker" --dir "proof-in/$worker" >/dev/null 2>&1; then COUNT=$((COUNT+1)); fi
             done
             echo "WORKER_PROOFS_RECEIVED=$COUNT/2"
-            if [ "$COUNT" -eq 5 ]; then READY=1; break; fi
+            if [ "$COUNT" -eq 2 ]; then READY=1; break; fi
             sleep 5
           done
           for worker in "${WORKERS[@]}"; do
@@ -495,7 +495,7 @@ jobs:
           set -euo pipefail
           python3 experiments/five_xeon_token/orchestrator.py verify \
             --status completion/status.json --proofs proofs \
-            --output coordinator-output/five-worker-verification.json
+            --output coordinator-output/two-worker-verification.json
       - name: Upload full benchmark report
         if: always()
         uses: actions/upload-artifact@v4
@@ -513,10 +513,10 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, pathlib
-          p=pathlib.Path("coordinator-output/five-worker-verification.json")
+          p=pathlib.Path("coordinator-output/two-worker-verification.json")
           if not p.exists(): raise SystemExit("Two-worker verification report missing")
           r=json.loads(p.read_text())
           if r.get("coordinator_status")!="PASS" or r.get("passing_worker_proofs")!=2 or r.get("distinct_runner_ids")!=2:
             raise SystemExit("TWO_CPU_DISTRIBUTED_TOKEN_TEST=FAIL")
-          print("FIVE_XEON_DISTRIBUTED_TOKEN_TEST=PASS")
+          print("TWO_CPU_DISTRIBUTED_TOKEN_TEST=PASS")
           PY
