@@ -237,7 +237,7 @@ void self_test() {
     std::cout << "PASS: exhaustive 4-bit ALU truth table (1,024 cases)\n";
     std::cout << "PASS: seeded randomized matrix-circuit lanes (65,536 cases)\n";
     std::cout << "PASS: bit-sliced outputs exactly match scalar reference\n";
-    std::cout << "PASS: two-stage ALU-to-ALU cascade matches scalar reference\\n";
+    std::cout << "PASS: two-stage ALU-to-ALU cascade matches scalar reference\n";
 }
 
 std::uint64_t checksum(const std::vector<CircuitWord> &words) {
