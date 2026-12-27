@@ -252,3 +252,11 @@ The following order maximises reuse between projects:
 - Candidates 004, 006, 009 and 018 completed full ALU and ALU/register pipeline cache-size sweeps with exact output checksums. Their recurrent-feedback performance sweeps were interrupted. Candidates 033, 038, 040 and 043 did not complete full circuit performance sweeps.
 - The corrected cache/FP4 harness v2 self-test passed separately; the cohort itself used the older v1 cache/FP4 harness, so its affected bandwidth/throughput fields remain excluded.
 - Future MatrixFlow hardware tests should start small: 1–2 workers, quick 1/4/16/32 MiB profiles, early report upload, then staged expansion. The manual workflow now defaults to the quick profile; full sweeps remain opt-in.
+
+## 2026-12-28 — Packed FP4 circuit bridge
+
+- Added `experiments/circuit_replication/matrixflow_fp4_circuit_bridge.cpp` and shared kernel `matrixflow_bitplane_alu.hpp`; the original ICRB now uses the same ALU primitive.
+- Validated FP4 packing, odd-length handling, all 256 Z16/GF(2) input pairs and 65,539 random node exact reconstruction locally with GCC `-Werror`.
+- The initial bridge path is slower than scalar packed arithmetic (about 31–33M vs 225–233M nodes/s) because it converts to planes and immediately reconstructs. The next experiment should preserve bit-plane state across multiple operations to amortize conversion.
+- Circuit CI now runs the bridge self-test and small baseline; manual dispatch defaults to quick mode and full sweeps require explicit selection.
+- Detailed design: `docs/MATRIXFLOW_FP4_CIRCUIT_BRIDGE.md`.
