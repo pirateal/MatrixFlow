@@ -2,6 +2,7 @@
 // Portable scalar backend and correctness reference for later SIMD implementations.
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -377,7 +378,8 @@ static std::vector<std::uint8_t> read_values(std::istream& in,std::size_t count,
     return values;
 }
 static int run_graph_shard(const std::string& graph_path,unsigned shard,
-                           unsigned shard_count,const std::string& output_path) {
+                           unsigned shard_count,const std::string& output_path,
+                           std::uint64_t duration_ms=0) {
     const Graph g=parse_graph(graph_path);
     if(g.inputs.size()!=1) throw std::runtime_error("row-sharded graph v1 requires exactly one source tensor");
     if(shard_count==0 || shard_count>1024 || shard>=shard_count)
@@ -398,20 +400,31 @@ static int run_graph_shard(const std::string& graph_path,unsigned shard,
     Tensor mixed_part; mixed_part.rows=owned; mixed_part.cols=input.cols;
     mixed_part.values.reserve(owned*input.cols);
     const unsigned immediate=static_cast<unsigned>(mix.immediate)&15u;
-    for(std::size_t row=start;row<end;++row) {
-        const Tensor current=transform_row_fp4(input,row);
-        const Tensor below=transform_row_fp4(input,(row+1)%input.rows);
-        nonlinear_part.values.insert(nonlinear_part.values.end(),
-                                     current.values.begin(),current.values.end());
-        for(std::size_t c=0;c<input.cols;++c) {
-            const unsigned here=current.values[c];
-            const unsigned right=current.values[(c+1)%input.cols];
-            const unsigned down=below.values[c];
-            const unsigned nonlinear=(right*5u+down*3u+immediate+
-                                      static_cast<unsigned>((row+c)&15u))&15u;
-            mixed_part.values.push_back(static_cast<std::uint8_t>((here^nonlinear)&15u));
+    const auto compute_partition=[&]() {
+        nonlinear_part.values.clear();
+        mixed_part.values.clear();
+        for(std::size_t row=start;row<end;++row) {
+            const Tensor current=transform_row_fp4(input,row);
+            const Tensor below=transform_row_fp4(input,(row+1)%input.rows);
+            nonlinear_part.values.insert(nonlinear_part.values.end(),
+                                         current.values.begin(),current.values.end());
+            for(std::size_t c=0;c<input.cols;++c) {
+                const unsigned here=current.values[c];
+                const unsigned right=current.values[(c+1)%input.cols];
+                const unsigned down=below.values[c];
+                const unsigned nonlinear=(right*5u+down*3u+immediate+
+                                          static_cast<unsigned>((row+c)&15u))&15u;
+                mixed_part.values.push_back(static_cast<std::uint8_t>((here^nonlinear)&15u));
+            }
         }
-    }
+    };
+    const auto compute_start=std::chrono::steady_clock::now();
+    const auto compute_deadline=compute_start+std::chrono::milliseconds(duration_ms);
+    std::uint64_t compute_passes=0;
+    do {
+        compute_partition();
+        ++compute_passes;
+    } while(duration_ms!=0 && std::chrono::steady_clock::now()<compute_deadline);
     const Tensor halo=transform_row_fp4(input,halo_row);
     std::ofstream out(output_path);
     if(!out) throw std::runtime_error("cannot write graph shard: "+output_path);
@@ -437,7 +450,9 @@ static int run_graph_shard(const std::string& graph_path,unsigned shard,
              <<" halo_bytes="<<input.cols<<" payload_bytes="
              <<(2*owned*input.cols+input.cols)
              <<" nonlinear_checksum="<<checksum(nonlinear_part)
-             <<" mixed_checksum="<<checksum(mixed_part)<<" RESULT=PASS\n";
+             <<" mixed_checksum="<<checksum(mixed_part)
+             <<" compute_passes="<<compute_passes
+             <<" duration_ms="<<duration_ms<<" RESULT=PASS\n";
     return 0;
 }
 struct GraphShardPacket {
@@ -580,10 +595,16 @@ int main(int argc,char** argv) {
         if (argc==3 && std::string(argv[1])=="run") return mfdrp::run(argv[2]);
         if (argc==6 && std::string(argv[1])=="shard")
             return mfdrp::run_graph_shard(argv[2],static_cast<unsigned>(std::stoul(argv[3])),
-                                          static_cast<unsigned>(std::stoul(argv[4])),argv[5]);
+                                          static_cast<unsigned>(std::stoul(argv[4])),argv[5],0);
+        if (argc==7 && std::string(argv[1])=="shard") {
+            const auto duration=static_cast<std::uint64_t>(std::stoull(argv[6]));
+            if(duration>60000) throw std::runtime_error("shard duration is capped at 60000 ms");
+            return mfdrp::run_graph_shard(argv[2],static_cast<unsigned>(std::stoul(argv[3])),
+                                          static_cast<unsigned>(std::stoul(argv[4])),argv[5],duration);
+        }
         if (argc==5 && std::string(argv[1])=="distributed-verify")
             return mfdrp::verify_graph_shards(argv[2],argv[3],static_cast<unsigned>(std::stoul(argv[4])));
-        std::cerr << "usage: mf_drp_graph selftest <graph.mfg> | run <graph.mfg> | shard <graph.mfg> <index> <count> <output> | distributed-verify <graph.mfg> <dir> <count>\n";
+        std::cerr << "usage: mf_drp_graph selftest <graph.mfg> | run <graph.mfg> | shard <graph.mfg> <index> <count> <output> [duration_ms] | distributed-verify <graph.mfg> <dir> <count>\n";
         return 1;
     } catch (const std::exception& e) {
         std::cerr << "MF_DRP_GRAPH_ERROR: " << e.what() << "\n";
