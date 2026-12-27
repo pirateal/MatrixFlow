@@ -7,7 +7,7 @@ on:
       - "experiments/distributed_tcp_fabric/test_mfnf_tile_envelope.py"
       - "experiments/distributed_tcp_fabric/mf_tcp_protocol.py"
       - "experiments/distributed_tcp_fabric/mfnf_two_worker_tile.py"
-      - "experiments/distributed_tcp_fabric/test_mfnf_two_worker_tile.py"
+      - "experiments/distributed_tcp_fabric/test_mfnf_two_worker_tile.py"\n      - "experiments/distributed_tcp_fabric/mfnf_loopback_relay.py"\n      - "experiments/distributed_tcp_fabric/test_mfnf_loopback_relay.py"
       - ".github/workflows/mfnf-tile-envelope-tests.yml"
   pull_request:
     paths:
@@ -87,4 +87,18 @@ jobs:
         working-directory: experiments/distributed_tcp_fabric
         env:
           PYTHONPATH: .
-        run: python -m unittest -v test_mfnf_tile_envelope.py test_mf_tcp_protocol.py test_mfnf_two_worker_tile.py
+        run: python -m unittest -v test_mfnf_tile_envelope.py test_mf_tcp_protocol.py test_mfnf_two_worker_tile.py test_mfnf_loopback_relay.py
+
+  authenticated-loopback-relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run two authenticated worker TCP sessions through local relay
+        working-directory: experiments/distributed_tcp_fabric
+        env:
+          PYTHONPATH: .
+        run: python mfnf_loopback_relay.py
