@@ -42,3 +42,11 @@ Use the **MatrixFlow Remote Media CPU Baseline** workflow from GitHub Actions, o
     python experiments/remote_media/benchmark_ffmpeg.py --seconds 15 --width 1280 --height 720 --fps 30 --threads 4
 
 The script emits JSON metrics to stdout. Compare runs on equivalent runner types and settings.
+
+## Cross-runner transfer benchmark
+
+The **MatrixFlow Remote Media Cross-Runner Transfer** workflow creates synthetic H.264 clips at 720p and 1080p on Runner A, uploads them as a short-lived GitHub Actions artifact, then downloads and decodes them on Runner B. It verifies SHA-256 checksums and records the payload size, transfer-window duration, approximate payload throughput, and per-resolution decode FPS.
+
+Run it from GitHub Actions with the default 10-second duration and 30 FPS, or adjust those inputs. Results are uploaded as the `matrixflow-cross-runner-results` artifact.
+
+**Interpretation:** this measures a cross-runner transfer through GitHub's artifact service. The transfer window includes the artifact download step and immediate workflow overhead, so its throughput is an approximate payload rate, not a clean network-link benchmark. It is not direct runner-to-runner TCP, QUIC, or WebRTC. The next transport experiment should use a controlled relay or reachable endpoint and separately measure connection setup, first-byte time, sustained bitrate, jitter, and end-to-end frame latency.
