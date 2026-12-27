@@ -27,9 +27,11 @@ env:
   MODEL_NAME: NousResearch/Hermes-3-Llama-3.1-8B
   MODEL_BLOCKS: "32"
   BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
-  OPENBLAS_NUM_THREADS: "1"
-  OMP_NUM_THREADS: "1"
-  MKL_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "4"
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+  NUMEXPR_NUM_THREADS: "4"
+  MFC_TORCH_THREADS: "4"
   TOKENIZERS_PARALLELISM: "false"
   HF_HUB_DISABLE_TELEMETRY: "1"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -202,9 +204,12 @@ jobs:
             "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
           python -u - <<'PY'
-          import numpy, torch, petals, transformers, hivemind
+          import os, numpy, torch, petals, transformers, hivemind
           assert torch.tensor([1.0, 2.0]).numpy().tolist() == [1.0, 2.0]
-          torch.set_num_threads(1)
+          torch.set_num_threads(max(1, int(os.environ.get("MFC_TORCH_THREADS", "4"))))
+          torch.set_num_interop_threads(1)
+          print("WORKER_TORCH_THREADS=" + str(torch.get_num_threads()))
+          print("WORKER_CPU_AFFINITY=" + str(sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else "unknown"))
           print("PETALS_VERSION=" + str(petals.__version__))
           print("TRANSFORMERS_VERSION=" + str(transformers.__version__))
           print("HIVEMIND_VERSION=" + str(getattr(hivemind, "__version__", "installed")))
@@ -217,7 +222,11 @@ jobs:
           echo "MODEL=$MODEL_NAME"
           echo "DHT_PREFIX=$MF_DHT_PREFIX"
           echo "BLOCK_RANGE=${{ matrix.worker.blocks }}"
-          echo "CPU_THREADS=$(nproc)"
+          echo "NPROC_EFFECTIVE=$(nproc)"
+          echo "NPROC_ONLINE=$(nproc --all)"
+          grep -E "Cpus_allowed_list|Mems_allowed_list" /proc/self/status || true
+          for f in /sys/fs/cgroup/cpu.max /sys/fs/cgroup/cpu/cpu.cfs_quota_us /sys/fs/cgroup/cpu/cpu.cfs_period_us /sys/fs/cgroup/cpuset.cpus.effective /sys/fs/cgroup/cpuset/cpuset.cpus; do if [ -r "$f" ]; then echo "$f=$(cat "$f")"; fi; done
+          lscpu | grep -E 'Model name|CPU\(s\)|Architecture|Thread|Core' || true
           free -h
           df -h .
       - name: Serve eight Hermes 3 8B transformer blocks (stop when client finishes)
@@ -280,8 +289,9 @@ jobs:
       MF_EXPECTED_BLOCKS: "32"
       MF_EXPECTED_WORKERS: "4"
       MF_ROUTE_TIMEOUT: "1150"
-      MF_REQUEST_TIMEOUT: "150"
+      MF_REQUEST_TIMEOUT: "300"
       MF_MAX_RETRIES: "1"
+      MFC_TORCH_THREADS: "4"
       MF_WORKER_MAX_LENGTH: "256"
       MF_GENERATION_TOKENS: "48"
       MF_DIAGNOSTIC_PROMPT_TOKENS: "0"
