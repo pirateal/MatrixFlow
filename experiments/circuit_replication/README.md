@@ -57,4 +57,4 @@ g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread \\
 ./matrix_feedback_benchmark --quick --output feedback-quick.json
 ```
 
-The recurrent feedback CI profile has been added to the workflow; its first result is pending. Do not treat it as validated until the run passes.
+The recurrent feedback CI profile has been added to the workflow. Run [52125046584](https://github.com/pirateal/MatrixFlow/actions/runs/52125046584) has passed compilation and the full multi-cycle correctness test; its quick performance sweep is still running.
