@@ -116,3 +116,14 @@ It does not yet answer how fast a persistent QUIC/TCP data plane or direct trans
 3. Add a persistent-stream transport option and compare it against MFC1 polling with the same seeds and payloads.
 4. Benchmark temporal blocking with wider halos (2, 4 and 8 cells) and several local generations per exchange.
 5. Scale the same protocol from four to 20 workers in a larger 2D process grid only after the four-worker tests are proven.
+
+## 9. First GitHub Actions execution
+
+Workflow run: [#52116105207](https://github.com/pirateal/MatrixFlow/actions/runs/52116105207).
+
+- The local four-way halo self-test completed successfully.
+- It passed all six scenarios for 24 generations each (144 global reference generations).
+- It verified 252 boundary cells per tile perimeter and rejected invalid sender/generation examples.
+- The rendezvous/bootstrap job completed successfully.
+- At the last recorded status, the gateway and all four worker jobs were queued. No live cross-runner halo transfer or distributed performance result is claimed yet.
+
