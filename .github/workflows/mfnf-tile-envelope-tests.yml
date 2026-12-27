@@ -1,7 +1,7 @@
 name: MFNF two-worker tile and protocol validation
 on:
   push:
-    branches: [mfnf-two-worker-tile-execution-v1]
+    branches: [mfnf-two-worker-tile-execution-v1, mfnf-coordinator-service-v1]
     paths:
       - "experiments/distributed_tcp_fabric/mfnf_tile_envelope.py"
       - "experiments/distributed_tcp_fabric/test_mfnf_tile_envelope.py"
@@ -14,8 +14,6 @@ on:
       - "experiments/distributed_tcp_fabric/test_mfnf_worker_session.py"
       - "experiments/distributed_tcp_fabric/mfnf_coordinator.py"
       - "experiments/distributed_tcp_fabric/test_mfnf_coordinator.py"
-      - "experiments/distributed_tcp_fabric/mfnf_worker_session.py"
-      - "experiments/distributed_tcp_fabric/test_mfnf_worker_session.py"
       - ".github/workflows/mfnf-tile-envelope-tests.yml"
   pull_request:
     paths:
@@ -112,7 +110,7 @@ jobs:
         working-directory: experiments/distributed_tcp_fabric
         env:
           PYTHONPATH: .
-        run: python -m unittest -v test_mfnf_tile_envelope.py test_mf_tcp_protocol.py test_mfnf_two_worker_tile.py test_mfnf_loopback_relay.py
+        run: python -m unittest -v test_mfnf_tile_envelope.py test_mf_tcp_protocol.py test_mfnf_two_worker_tile.py test_mfnf_loopback_relay.py test_mfnf_worker_session.py test_mfnf_coordinator.py
   authenticated-loopback-relay:
     runs-on: ubuntu-latest
     timeout-minutes: 5
