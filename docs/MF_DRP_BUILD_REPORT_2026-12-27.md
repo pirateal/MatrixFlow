@@ -185,3 +185,46 @@ This code is committed, but it is not yet labelled validated. The latest related
 MF-DRP has progressed beyond an architecture sketch. It has an executable FP4 logic cell, a deterministic INT4 tile, a four-host simultaneous execution proof, two graph-runtime prototypes and an AVX2-hybrid graph backend with exact output checks.
 
 The next step is to turn those separate proofs into one general-purpose execution system: common graph IR, safe kernel dispatch, cost-aware partitioning, explicit transport and fair full-path benchmarks. Until those are measured, the prototype should be described as a correctness-validated distributed compute fabric—not as a demonstrated speedup for neural-network inference.
+
+
+## First distributed 2D graph validation — PASS
+
+Run [#52057760515](https://github.com/pirateal/MatrixFlow/actions/runs/52057760515)
+completed successfully.
+
+- All 12 candidate runner jobs completed; each compiled the lattice graph
+  program and generated four possible row partitions.
+- The coordinator selected four distinct candidates: three with 480 MiB L3
+  and one with 260 MiB L3 (1,700 MiB / 1.66 GiB aggregate reported L3).
+- All four selected row-shard packets were read and validated.
+- The four owned row ranges covered the 16-row input exactly once.
+- The four 32-byte halo rows matched their corresponding reassembled boundary
+  rows.
+- The coordinator reassembled the nonlinear and cross-mix tensors, ran the six
+  remaining graph nodes and compared the final 32×16 tensor against a complete
+  serial execution.
+- Distributed output checksum: `2188098810294502337`.
+- Logical packet payload: 1,024 bytes of owned nonlinear/mixed values plus
+  128 bytes of halo data, excluding text encoding, headers and artifact
+  packaging.
+- Scalar and AVX2-hybrid complete-graph paths also produced the exact same
+  checksum.
+
+The coordinator reported `MF_DRP_DISTRIBUTED_GRAPH=PASS`,
+`halo_checks=PASS`, `row_coverage=EXACT` and
+`scalar_reference=EXACT`.
+
+**Concurrency qualification:** the selected four graph-shard time intervals
+did not overlap in this run. The same is true of the selected long-running
+matrix shard intervals. Therefore, this run proves that distinct hosted
+machines computed distinct graph partitions and that the coordinator
+reconstructed them exactly, but it does not yet prove simultaneous four-host
+graph execution or a parallel speedup. A later run with corrected
+nanosecond-resolution graph timing and controlled workflow concurrency is
+queued for a cleaner overlap measurement.
+
+The worker graph currently computes the nonlinear and cross-mix prefix.
+Transpose and the six dependent suffix nodes run at the coordinator after
+reassembly. Input values are regenerated from the graph seed on each worker;
+they are not yet broadcast from an external tensor source. Artifact
+store-and-forward is still the transport, not a direct peer fabric.
