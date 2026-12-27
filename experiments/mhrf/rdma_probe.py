@@ -142,6 +142,10 @@ def classify(devices: list[dict[str, Any]], libs: dict[str, bool],
     if not ready:
         return {"state": "VERBS_DEVICE_NO_ACTIVE_ROCE_GID",
                 "detail": "Userspace verbs opened a device, but no active port with a usable GID was found."}
+    if not libs.get("librdmacm"):
+        return {"state": "VERBS_READY_RDMACM_MISSING",
+                "detail": "The userspace verbs provider is available but librdmacm is missing.",
+                "candidate_devices": ready}
     if not perftest.get("available"):
         return {"state": "VERBS_READY_PERFTEST_MISSING",
                 "detail": "A usable verbs/GID device exists, but ib_write_bw is unavailable.",
@@ -190,7 +194,7 @@ def collect() -> dict[str, Any]:
             "ibv_devinfo_returncode": device_info.get("returncode"),
             "ibv_devinfo_available": device_info.get("returncode") == 0,
             "ibv_devinfo_stderr": device_info.get("stderr") or device_info.get("error"),
-            "ibv_devinfo_output": device_info.get("stdout"),
+            "ibv_devinfo_output": None,
         })
 
     perftest_help = run(["ib_write_bw", "--help"], timeout=10.0)
@@ -230,8 +234,16 @@ def collect() -> dict[str, Any]:
         "sysfs_rdma_devices": sys_devices,
         "rdma_links": parse_rdma_link(rdma_links_result.get("stdout", "")),
         "rdma_link_command": rdma_links_result,
-        "ibv_devices_command": ibv_devices_result,
-        "ibv_devinfo_command": ibv_info,
+        "ibv_devices_command": {
+            "available": ibv_devices_result.get("available"),
+            "returncode": ibv_devices_result.get("returncode"),
+            "device_count": len(verbs_devices),
+        },
+        "ibv_devinfo_command": {
+            "available": ibv_info.get("available"),
+            "returncode": ibv_info.get("returncode"),
+            "stderr": ibv_info.get("stderr") or ibv_info.get("error"),
+        },
         "devices": devices,
         "perftest": perftest,
         "kernel_modules": modules,
