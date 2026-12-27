@@ -23,6 +23,9 @@ jobs:
           - { os: linux, arch: x64, sample: "01", runner: ubuntu-latest }
           - { os: linux, arch: x64, sample: "02", runner: ubuntu-latest }
           - { os: linux, arch: arm64, sample: "01", runner: ubuntu-24.04-arm }
+          - { os: linux, arch: arm64, sample: "02", runner: ubuntu-24.04-arm }
+          - { os: linux, arch: arm64, sample: "03", runner: ubuntu-24.04-arm }
+          - { os: linux, arch: arm64, sample: "04", runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@v4
       - name: Install UCX and RDMA diagnostics
