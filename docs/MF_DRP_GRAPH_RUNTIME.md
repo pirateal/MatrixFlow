@@ -123,3 +123,16 @@ This implementation passed hosted validation in [run #52057760515](https://githu
 ## Status boundary
 
 The scalar and AVX2-hybrid single-process graph runtimes passed hosted checks in [run #52057234267](https://github.com/pirateal/MatrixFlow/actions/runs/52057234267). The four-host matrix-tile concurrency test passed in [run #52057635865](https://github.com/pirateal/MatrixFlow/actions/runs/52057635865), with 22.327 seconds of selected-shard overlap. The row-sharded graph packet/halo coordinator test passed in [run #52057760515](https://github.com/pirateal/MatrixFlow/actions/runs/52057760515), but its selected graph-shard intervals did not overlap. The graph proof is distributed correctness, not simultaneous execution.
+
+
+## Timed distributed graph execution
+
+The \`shard\` command accepts an optional duration:
+
+\`\`\`text
+mf_drp_graph shard GRAPH SHARD_INDEX SHARD_COUNT OUTPUT [DURATION_MS]
+\`\`\`
+
+For a nonzero duration, the worker repeats the FP4 transform and cross-mix prefix until the deadline. Each pass rotates row traversal order and updates a volatile checksum from the generated tensors. This forces the repeated operator work to remain observable in optimized builds while preserving identical final tensor values and packet checksums.
+
+The hosted workflow starts all four graph-shard processes concurrently on each candidate for 30 seconds. It records nanosecond-resolution execution windows. The coordinator requires more than one compute pass for every selected shard, then checks whether the selected four-host intervals overlap before reporting a simultaneous graph pass. Hosted validation for this refinement is pending.

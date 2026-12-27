@@ -395,34 +395,45 @@ static int run_graph_shard(const std::string& graph_path,unsigned shard,
     const std::size_t end=input.rows*(shard+1)/shard_count;
     const std::size_t owned=end-start;
     const std::size_t halo_row=end%input.rows;
+    if(duration_ms>60000) throw std::runtime_error("graph shard duration is capped at 60000 ms");
     Tensor nonlinear_part; nonlinear_part.rows=owned; nonlinear_part.cols=input.cols;
-    nonlinear_part.values.reserve(owned*input.cols);
+    nonlinear_part.values.resize(owned*input.cols);
     Tensor mixed_part; mixed_part.rows=owned; mixed_part.cols=input.cols;
-    mixed_part.values.reserve(owned*input.cols);
+    mixed_part.values.resize(owned*input.cols);
     const unsigned immediate=static_cast<unsigned>(mix.immediate)&15u;
-    const auto compute_partition=[&]() {
-        nonlinear_part.values.clear();
-        mixed_part.values.clear();
-        for(std::size_t row=start;row<end;++row) {
+    const auto compute_partition=[&](std::uint64_t pass_index) {
+        // Rotate row traversal each pass. Every pass writes the same global row
+        // positions, but the iteration order depends on pass_index so the
+        // optimiser cannot replace the timed loop with one invariant pass.
+        const std::size_t rotation=static_cast<std::size_t>(pass_index%owned);
+        for(std::size_t step=0;step<owned;++step) {
+            const std::size_t local=(step+rotation)%owned;
+            const std::size_t row=start+local;
             const Tensor current=transform_row_fp4(input,row);
             const Tensor below=transform_row_fp4(input,(row+1)%input.rows);
-            nonlinear_part.values.insert(nonlinear_part.values.end(),
-                                         current.values.begin(),current.values.end());
+            const std::size_t base=local*input.cols;
             for(std::size_t c=0;c<input.cols;++c) {
+                nonlinear_part.values[base+c]=current.values[c];
                 const unsigned here=current.values[c];
                 const unsigned right=current.values[(c+1)%input.cols];
                 const unsigned down=below.values[c];
                 const unsigned nonlinear=(right*5u+down*3u+immediate+
                                           static_cast<unsigned>((row+c)&15u))&15u;
-                mixed_part.values.push_back(static_cast<std::uint8_t>((here^nonlinear)&15u));
+                mixed_part.values[base+c]=static_cast<std::uint8_t>((here^nonlinear)&15u);
             }
         }
     };
     const auto compute_start=std::chrono::steady_clock::now();
     const auto compute_deadline=compute_start+std::chrono::milliseconds(duration_ms);
     std::uint64_t compute_passes=0;
+    volatile std::uint64_t work_checksum=1469598103934665603ull;
     do {
-        compute_partition();
+        compute_partition(compute_passes);
+        // Consume this pass's output. The volatile update makes the repeated
+        // transformation/checksum observable even in an -O3 build.
+        const std::uint64_t pass_digest=checksum(nonlinear_part)^
+            (checksum(mixed_part)+(compute_passes*0x9e3779b97f4a7c15ull));
+        work_checksum=work_checksum^pass_digest;
         ++compute_passes;
     } while(duration_ms!=0 && std::chrono::steady_clock::now()<compute_deadline);
     const Tensor halo=transform_row_fp4(input,halo_row);
@@ -452,7 +463,9 @@ static int run_graph_shard(const std::string& graph_path,unsigned shard,
              <<" nonlinear_checksum="<<checksum(nonlinear_part)
              <<" mixed_checksum="<<checksum(mixed_part)
              <<" compute_passes="<<compute_passes
-             <<" duration_ms="<<duration_ms<<" RESULT=PASS\n";
+             <<" duration_ms="<<duration_ms
+             <<" work_checksum="<<static_cast<std::uint64_t>(work_checksum)
+             <<" RESULT=PASS\n";
     return 0;
 }
 struct GraphShardPacket {

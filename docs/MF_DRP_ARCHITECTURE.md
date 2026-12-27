@@ -265,3 +265,10 @@ regenerated on each host and results return through GitHub artifact relay.
 ### Repeated four-host matrix-tile overlap
 
 A later hosted repetition [run #52057635865](https://github.com/pirateal/MatrixFlow/actions/runs/52057635865) selected three 480 MiB-L3 runners and one 260 MiB-L3 runner, and measured 22.327 seconds of overlap between the four selected 30-second matrix-shard processes. The distributed 512-row output still matched the serial reference. This confirms that the earlier two-second overlap was not the only successful four-host concurrent tile run.
+
+
+### Timed graph-shard execution
+
+The graph shard worker now accepts a bounded duration of up to 60 seconds. In the hosted concurrency test, four row shards are launched as separate processes concurrently on each candidate. Every 30-second pass changes row traversal order and contributes its output to a volatile checksum sink, while writing the same deterministic final shard packet. The coordinator requires multiple passes and calculates the intersection of the four selected hosts' nanosecond start/end intervals.
+
+This refinement addresses the distinction between a process being alive and the graph operators actually being executed repeatedly. Its hosted run must pass before simultaneous distributed graph execution is claimed.

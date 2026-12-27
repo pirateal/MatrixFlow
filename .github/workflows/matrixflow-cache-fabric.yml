@@ -232,6 +232,9 @@ jobs:
             start_ns=$(awk '/MF_DRP_GRAPH_SHARD_START/{for(i=1;i<=NF;i++) if($i ~ /^start_ns=/){sub(/^start_ns=/,"",$i); print $i}}' "$graph_log")
             finish_ns=$(awk '/MF_DRP_GRAPH_SHARD_FINISH/{for(i=1;i<=NF;i++) if($i ~ /^finish_ns=/){sub(/^finish_ns=/,"",$i); print $i}}' "$graph_log")
             test -n "$start_ns" && test -n "$finish_ns"
+            compute_passes=$(awk '/MF_DRP_GRAPH_SHARD shard=/{for(i=1;i<=NF;i++) if($i ~ /^compute_passes=/){sub(/^compute_passes=/,"",$i); print $i}}' "$graph_log")
+            test "${compute_passes:-0}" -gt 1
+            echo "MF_DRP_GRAPH_COMPUTE_PASSES shard=$shard candidate=$id passes=$compute_passes"
             echo "$start_ns $finish_ns $shard $id $l3" >> graph-shard-intervals.tsv
             echo "MF_DRP_GRAPH_SHARD_SELECTED shard=$shard candidate=$id l3_bytes=$l3 start_ns=$start_ns finish_ns=$finish_ns"
           done

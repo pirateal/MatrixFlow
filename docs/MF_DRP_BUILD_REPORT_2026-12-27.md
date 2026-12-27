@@ -223,7 +223,9 @@ did not overlap in this run. The same is true of the selected long-running
 matrix shard intervals. Therefore, this run proves that distinct hosted
 machines computed distinct graph partitions and that the coordinator
 reconstructed them exactly, but it does not yet prove simultaneous four-host
-graph execution or a parallel speedup. A follow-up hosted run [#52058060239](https://github.com/pirateal/MatrixFlow/actions/runs/52058060239) is currently exercising nanosecond-resolution graph-shard timestamps after a workflow serialization/timing correction. Until its logs show an actual intersection, simultaneous graph-shard execution remains unproven.
+graph execution or a parallel speedup. The follow-up hosted run [#52058060239](https://github.com/pirateal/MatrixFlow/actions/runs/52058060239) completed successfully. It measured **11.346 seconds** of overlap for the four 30-second matrix-tile workers, and the row-sharded graph again reconstructed exactly. Its four graph-shard intervals still did not overlap, so simultaneous graph-prefix execution remains a separate, unproven property.
+
+A new bounded graph-shard execution run is being triggered by this update. Each graph worker now repeats the nonlinear FP4 plus 2D cross-mix calculation for 30 seconds, changes its row traversal order on every pass, and folds every pass output into a volatile checksum. The coordinator also requires more than one compute pass per selected graph shard. This is intended to make the graph concurrency measurement reflect repeated operator execution, not a short packet-generation interval.
 
 The worker graph currently computes the nonlinear and cross-mix prefix.
 Transpose and the six dependent suffix nodes run at the coordinator after
@@ -270,3 +272,10 @@ implementation is intended to measure actual concurrent shard computation
 rather than the few milliseconds needed for a single tiny row tile. Its next
 validation is queued as
 [#52058337732](https://github.com/pirateal/MatrixFlow/actions/runs/52058337732).
+
+
+## Repeated row-shard execution hardening
+
+The timed row-shard loop now uses pass-dependent row traversal and a volatile per-pass checksum sink. This prevents an \`-O3\` build from treating repeated deterministic passes as unobservable work. The resulting packet still contains the same deterministic rows, so the coordinator's halo, checksum and full serial-output checks remain unchanged.
+
+The workflow now rejects a selected graph shard if it reports fewer than two compute passes. Each candidate starts all four 30-second graph-shard workers concurrently and records nanosecond start/finish boundaries. The new hosted run must pass its simultaneous-interval calculation and the existing packet/halo/reference checks before simultaneous graph execution is claimed.
