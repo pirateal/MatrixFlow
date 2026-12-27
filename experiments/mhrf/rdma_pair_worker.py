@@ -371,7 +371,7 @@ def main() -> int:
         post_result(args, {
             "status": "PRIVATE_PATH_UNREACHABLE", "role": "client", "worker_id": args.worker_id,
             "server_worker_id": peer.get("worker_id"),
-            "device": selected["device"], "tcp_private_path": "no-route",
+            "device": selected["device"], "tcp_private_path": tcp_probe_status,
             "error": scrub(route.stderr or "no route to peer private address", peer_ip),
         })
         return 0
