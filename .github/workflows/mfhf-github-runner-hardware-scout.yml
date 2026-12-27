@@ -22,6 +22,8 @@ jobs:
         sample: [01, 02, 03, 04, 05, 06, 07, 08]
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: experiments/hardware_fabric
       - name: Probe visible hardware topology
         env:
           MFHF_SAMPLE_ID: linux-x64-${{ matrix.sample }}
@@ -42,6 +44,8 @@ jobs:
         sample: [01, 02]
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: experiments/hardware_fabric
       - name: Probe visible hardware topology
         env:
           MFHF_SAMPLE_ID: linux-arm64-${{ matrix.sample }}
@@ -62,6 +66,8 @@ jobs:
         sample: [01, 02]
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: experiments/hardware_fabric
       - name: Probe visible hardware topology
         env:
           MFHF_SAMPLE_ID: windows-x64-${{ matrix.sample }}
@@ -80,6 +86,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: experiments/hardware_fabric
       - uses: actions/download-artifact@v4
         with:
           pattern: mfhf-profile-*
