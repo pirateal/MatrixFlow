@@ -58,3 +58,29 @@ g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread \\
 ```
 
 The recurrent feedback CI profile is active. Run [52125046584](https://github.com/pirateal/MatrixFlow/actions/runs/52125046584) passed compilation, selector/opcode coverage and 65,536 circuits over 32 exact recurrent ticks. Its 1/4/16/32 MiB quick profile measured 1.35–1.61 billion circuit-ticks/s, 50.8×–57.0× versus the scalar reference, with exact checksums.
+
+
+## Packed FP4 to shared circuit-ALU bridge
+
+The new `matrixflow_fp4_circuit_bridge.cpp` connects a conventional packed FP4 buffer (two unsigned 4-bit values per byte) to the same reusable 64-lane bit-plane ALU used by the original ICRB executable. Shared logic is in `matrixflow_bitplane_alu.hpp`; the original ALU benchmark now calls this shared header too, so the FP4 path is not testing a duplicate arithmetic implementation.
+
+The bridge currently implements:
+- FP4 nibble packing/unpacking, including odd element counts.
+- 64-value plane encoding and exact reconstruction.
+- Z16 addition modulo 16 (discard final carry).
+- GF(2) nibble XOR.
+- An independent packed-input/packed-output scalar reference.
+
+Run the focused tests:
+
+```bash
+g++ -std=c++20 -O3 -Wall -Wextra -Wpedantic -Werror matrixflow_fp4_circuit_bridge.cpp -o matrixflow_fp4_circuit_bridge
+./matrixflow_fp4_circuit_bridge --self-test
+./matrixflow_fp4_circuit_bridge --quick --output fp4-circuit-bridge.json
+```
+
+The self-test exhaustively validates all 256 input pairs for both operators, then processes 65,539 seeded FP4 nodes through packed input, shared bit-plane ALU execution and packed reconstruction. This also exercises the final partial word and odd high-nibble boundary. The quick baseline uses 65,536 nodes, validates output against a scalar implementation with the same packed interface, and writes checksums to JSON.
+
+**Initial local result (GCC, CPU):** correctness passed. The end-to-end bit-plane path was about 31–33 million nodes/s against about 225–233 million nodes/s for the scalar packed reference. This is not an acceleration result. It shows that converting packed data into planes and immediately reconstructing it costs more than the two simple scalar operators. The next optimization should retain data in the bit-plane form across multiple MatrixFlow operations and reconstruct only at an interface boundary; then compare equivalent multi-operation workloads. No L3 residency or hardware-gate throughput is implied.
+
+The circuit workflow now compiles and tests this bridge on each push. Manual workflow dispatch defaults to the quick profile; a full cache sweep requires explicitly selecting `full`.
