@@ -412,7 +412,7 @@ jobs:
           path: server-pin/fingerprint.txt
           retention-days: 1
           if-no-files-found: error
-      - name: Wait for both RPC reverse tunnels
+      - name: Wait for all selected RPC reverse tunnels
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
@@ -420,6 +420,7 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t WORKERS < <(python3 -c 'import json;print("\n".join(x["worker_id"] for x in json.load(open("selection/selection.json"))["selected_workers"]))')
+          EXPECTED="${#WORKERS[@]}"
           READY=0
           for attempt in $(seq 1 720); do
             COUNT=0
@@ -464,7 +465,7 @@ jobs:
           path: completion/status.json
           retention-days: 1
           if-no-files-found: error
-      - name: Collect two worker graph-compute proofs
+      - name: Collect selected worker graph-compute proofs
         if: always() && steps.acquire.conclusion == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -473,6 +474,7 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t WORKERS < <(python3 -c 'import json;print("\n".join(x["worker_id"] for x in json.load(open("selection/selection.json"))["selected_workers"]))')
+          EXPECTED="${#WORKERS[@]}"
           mkdir -p proofs
           READY=0
           for attempt in $(seq 1 720); do
