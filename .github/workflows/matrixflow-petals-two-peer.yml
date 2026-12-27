@@ -18,7 +18,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: matrixflow-petals-\${{ github.ref }}
+  group: matrixflow-petals-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -36,7 +36,7 @@ env:
 
 jobs:
   petals-peer:
-    name: \${{ matrix.model_key }} / \${{ matrix.peer_name }} (\${{ matrix.peer_blocks }})
+    name: ${{ matrix.model_key }} / ${{ matrix.peer_name }} (${{ matrix.peer_blocks }})
     runs-on: ubuntu-latest
     timeout-minutes: 17
     strategy:
@@ -51,9 +51,9 @@ jobs:
           - { model_key: tinyllama11b, model_name: TinyLlama/TinyLlama-1.1B-Chat-v1.0, total_blocks: 22, peer_name: peer-0, peer_blocks: "0:11" }
           - { model_key: tinyllama11b, model_name: TinyLlama/TinyLlama-1.1B-Chat-v1.0, total_blocks: 22, peer_name: peer-1, peer_blocks: "11:22" }
     env:
-      MODEL_NAME: \${{ matrix.model_name }}
-      MF_DHT_PREFIX: matrixflow-two-peer-\${{ github.run_id }}-\${{ matrix.model_key }}
-      MF_EXPECTED_BLOCKS: \${{ matrix.total_blocks }}
+      MODEL_NAME: ${{ matrix.model_name }}
+      MF_DHT_PREFIX: matrixflow-two-peer-${{ github.run_id }}-${{ matrix.model_key }}
+      MF_EXPECTED_BLOCKS: ${{ matrix.total_blocks }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -79,44 +79,43 @@ jobs:
         run: |
           echo "MODEL=$MODEL_NAME"
           echo "DHT_PREFIX=$MF_DHT_PREFIX"
-          echo "BLOCK_RANGE=\${{ matrix.peer_blocks }}"
+          echo "BLOCK_RANGE=${{ matrix.peer_blocks }}"
           echo "RELAY_CIRCUIT_REQUIRED=$MFC_REQUIRE_RELAY_CIRCUIT"
           echo "CPU_THREADS=$(nproc)"
-          lscpu | grep -E 'Model name|CPU\\(s\\)|Architecture' || true
+          lscpu | grep -E 'Model name|CPU\(s\)|Architecture' || true
           free -h
       - name: Establish inbound relay circuit, load assigned blocks, and serve until inference completes
         timeout-minutes: 14
         env:
-          GITHUB_TOKEN: \${{ github.token }}
-          GITHUB_REPOSITORY: \${{ github.repository }}
-          GITHUB_RUN_ID: \${{ github.run_id }}
-          MF_CLIENT_JOB_NAME: "Generate \${{ matrix.model_key }} through two Petals CPU peers"
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          MF_CLIENT_JOB_NAME: "Generate ${{ matrix.model_key }} through two Petals CPU peers"
         run: |
           set +e
-          LOG_FILE="petals-\${{ matrix.model_key }}-\${{ matrix.peer_name }}.log"
-          timeout --foreground --signal=TERM --kill-after=12s 780s \\
-            python -u experiments/petals-eight-worker/run_worker_supervised.py \\
-              --max-runtime 750 \\
-              --client-job-name "$MF_CLIENT_JOB_NAME" \\
-              -- \\
-            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \\
-              --initial_peers "$BOOTSTRAP_PEER" \\
-              --dht_prefix "$MF_DHT_PREFIX" \\
-              --public_name "\${{ matrix.model_key }}-\${{ matrix.peer_name }}" \\
-              --daemon_startup_timeout 240 \\
-              --throughput 1.0 \\
-              --device cpu \\
-              --torch_dtype float32 \\
-              --block_indices "\${{ matrix.peer_blocks }}" \\
-              --num_handlers 1 \\
-              --sender_threads 1 \\
-              --max_batch_size 1 \\
-              --inference_max_length 64 \\
-              --max_disk_space 3GB \\
-              --update_period 15 \\
-              --expiration 180 \\
-              --balance_quality 0 2>&1 | tee "$LOG_FILE"
-          server_status=\${PIPESTATUS[0]}
+          LOG_FILE="petals-${{ matrix.model_key }}-${{ matrix.peer_name }}.log"
+          SERVER_CMD=(
+            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME"
+            --initial_peers "$BOOTSTRAP_PEER"
+            --dht_prefix "$MF_DHT_PREFIX"
+            --public_name "${{ matrix.model_key }}-${{ matrix.peer_name }}"
+            --daemon_startup_timeout 240
+            --throughput 1.0
+            --device cpu
+            --torch_dtype float32
+            --block_indices "${{ matrix.peer_blocks }}"
+            --num_handlers 1
+            --sender_threads 1
+            --max_batch_size 1
+            --inference_max_length 64
+            --max_disk_space 3GB
+            --update_period 15
+            --expiration 180
+            --balance_quality 0
+          )
+          set +e
+          timeout --foreground --signal=TERM --kill-after=12s 780s python -u experiments/petals-eight-worker/run_worker_supervised.py --max-runtime 750 --client-job-name "$MF_CLIENT_JOB_NAME" -- "${SERVER_CMD[@]}" 2>&1 | tee "$LOG_FILE"
+          server_status=${PIPESTATUS[0]}
           set -e
           echo "PEER_SUPERVISOR_EXIT=$server_status"
           grep -Ei "MFC_WORKER_SUPERVISOR_STOP|Announced that blocks range|Loaded .* block|Running a server|accessible via relays|peer|relay|DHT" "$LOG_FILE" || true
@@ -141,13 +140,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: petals-two-peer-\${{ matrix.model_key }}-\${{ matrix.peer_name }}-log
-          path: petals-\${{ matrix.model_key }}-\${{ matrix.peer_name }}.log
+          name: petals-two-peer-${{ matrix.model_key }}-${{ matrix.peer_name }}-log
+          path: petals-${{ matrix.model_key }}-${{ matrix.peer_name }}.log
           if-no-files-found: ignore
           retention-days: 7
 
   distributed-generation:
-    name: Generate \${{ matrix.model_key }} through two Petals CPU peers
+    name: Generate ${{ matrix.model_key }} through two Petals CPU peers
     runs-on: ubuntu-latest
     timeout-minutes: 17
     strategy:
@@ -159,9 +158,9 @@ jobs:
           - { model_key: smollm135m, model_name: HuggingFaceTB/SmolLM-135M-Instruct, total_blocks: 30 }
           - { model_key: tinyllama11b, model_name: TinyLlama/TinyLlama-1.1B-Chat-v1.0, total_blocks: 22 }
     env:
-      MODEL_NAME: \${{ matrix.model_name }}
-      MF_DHT_PREFIX: matrixflow-two-peer-\${{ github.run_id }}-\${{ matrix.model_key }}
-      MF_EXPECTED_BLOCKS: \${{ matrix.total_blocks }}
+      MODEL_NAME: ${{ matrix.model_name }}
+      MF_DHT_PREFIX: matrixflow-two-peer-${{ github.run_id }}-${{ matrix.model_key }}
+      MF_EXPECTED_BLOCKS: ${{ matrix.total_blocks }}
       MF_EXPECTED_WORKERS: "2"
       MF_ROUTE_TIMEOUT: "480"
       MF_MAX_SESSION_LENGTH: "64"
@@ -208,7 +207,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: petals-two-peer-api-benchmark-\${{ matrix.model_key }}
+          name: petals-two-peer-api-benchmark-${{ matrix.model_key }}
           path: |
             petals_api_benchmark.json
             petals_api_last_metrics.json
