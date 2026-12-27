@@ -1,0 +1,391 @@
+name: MatrixFlow 6975P-C Local Cache and FP4 Benchmarks
+run-name: MatrixFlow Xeon 6975P-C cache-compute benchmark cohort
+
+on:
+  workflow_dispatch:
+    inputs:
+      quick:
+        description: Run reduced smoke-test sizes instead of the full cache sweep
+        type: boolean
+        required: true
+        default: false
+      hold_seconds:
+        description: Keep exact-match runners active after benchmarking (60..1800 seconds)
+        required: false
+        default: "600"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  benchmark:
+    name: Cache/FP4 candidate ${{ matrix.id }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        id:
+          - "000"
+          - "001"
+          - "002"
+          - "003"
+          - "004"
+          - "005"
+          - "006"
+          - "007"
+          - "008"
+          - "009"
+          - "010"
+          - "011"
+          - "012"
+          - "013"
+          - "014"
+          - "015"
+          - "016"
+          - "017"
+          - "018"
+          - "019"
+          - "020"
+          - "021"
+          - "022"
+          - "023"
+          - "024"
+          - "025"
+          - "026"
+          - "027"
+          - "028"
+          - "029"
+          - "030"
+          - "031"
+          - "032"
+          - "033"
+          - "034"
+          - "035"
+          - "036"
+          - "037"
+          - "038"
+          - "039"
+          - "040"
+          - "041"
+          - "042"
+          - "043"
+          - "044"
+          - "045"
+          - "046"
+          - "047"
+          - "048"
+          - "049"
+          - "050"
+          - "051"
+          - "052"
+          - "053"
+          - "054"
+          - "055"
+          - "056"
+          - "057"
+          - "058"
+          - "059"
+          - "060"
+          - "061"
+          - "062"
+          - "063"
+          - "064"
+          - "065"
+          - "066"
+          - "067"
+          - "068"
+          - "069"
+          - "070"
+          - "071"
+          - "072"
+          - "073"
+          - "074"
+          - "075"
+          - "076"
+          - "077"
+          - "078"
+          - "079"
+          - "080"
+          - "081"
+          - "082"
+          - "083"
+          - "084"
+          - "085"
+          - "086"
+          - "087"
+          - "088"
+          - "089"
+          - "090"
+          - "091"
+          - "092"
+          - "093"
+          - "094"
+          - "095"
+          - "096"
+          - "097"
+          - "098"
+          - "099"
+          - "100"
+          - "101"
+          - "102"
+          - "103"
+          - "104"
+          - "105"
+          - "106"
+          - "107"
+          - "108"
+          - "109"
+          - "110"
+          - "111"
+          - "112"
+          - "113"
+          - "114"
+          - "115"
+          - "116"
+          - "117"
+          - "118"
+          - "119"
+          - "120"
+          - "121"
+          - "122"
+          - "123"
+          - "124"
+          - "125"
+          - "126"
+          - "127"
+          - "128"
+          - "129"
+          - "130"
+          - "131"
+          - "132"
+          - "133"
+          - "134"
+          - "135"
+          - "136"
+          - "137"
+          - "138"
+          - "139"
+          - "140"
+          - "141"
+          - "142"
+          - "143"
+          - "144"
+          - "145"
+          - "146"
+          - "147"
+          - "148"
+          - "149"
+          - "150"
+          - "151"
+          - "152"
+          - "153"
+          - "154"
+          - "155"
+          - "156"
+          - "157"
+          - "158"
+          - "159"
+          - "160"
+          - "161"
+          - "162"
+          - "163"
+          - "164"
+          - "165"
+          - "166"
+          - "167"
+          - "168"
+          - "169"
+          - "170"
+          - "171"
+          - "172"
+          - "173"
+          - "174"
+          - "175"
+          - "176"
+          - "177"
+          - "178"
+          - "179"
+          - "180"
+          - "181"
+          - "182"
+          - "183"
+          - "184"
+          - "185"
+          - "186"
+          - "187"
+          - "188"
+          - "189"
+          - "190"
+          - "191"
+          - "192"
+          - "193"
+          - "194"
+          - "195"
+          - "196"
+          - "197"
+          - "198"
+          - "199"
+          - "200"
+          - "201"
+          - "202"
+          - "203"
+          - "204"
+          - "205"
+          - "206"
+          - "207"
+          - "208"
+          - "209"
+          - "210"
+          - "211"
+          - "212"
+          - "213"
+          - "214"
+          - "215"
+          - "216"
+          - "217"
+          - "218"
+          - "219"
+          - "220"
+          - "221"
+          - "222"
+          - "223"
+          - "224"
+          - "225"
+          - "226"
+          - "227"
+          - "228"
+          - "229"
+          - "230"
+          - "231"
+          - "232"
+          - "233"
+          - "234"
+          - "235"
+          - "236"
+          - "237"
+          - "238"
+          - "239"
+          - "240"
+          - "241"
+          - "242"
+          - "243"
+          - "244"
+          - "245"
+          - "246"
+          - "247"
+          - "248"
+          - "249"
+          - "250"
+          - "251"
+          - "252"
+          - "253"
+          - "254"
+          - "255"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Stop searching after 20 exact benchmark nodes have reported
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_API_URL: ${{ github.api_url }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.request
+          base=os.environ["GH_API_URL"].rstrip("/")
+          repo=os.environ["GH_REPOSITORY"]
+          run=os.environ["GH_RUN_ID"]
+          req=urllib.request.Request(
+              f"{base}/repos/{repo}/actions/runs/{run}/artifacts?per_page=100",
+              headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],
+                       "Accept":"application/vnd.github+json"})
+          with urllib.request.urlopen(req, timeout=20) as response:
+              data=json.load(response)
+          count=sum(1 for a in data.get("artifacts", [])
+                    if a.get("name","").startswith("mf6975pc-bench-hit-")
+                    and not a.get("expired",False))
+          proceed=count<20
+          print(f"EXACT_BENCH_NODES_REPORTED={count}/20")
+          print(f"CONTINUE_PROBING={str(proceed).lower()}")
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+              f.write("continue="+("true" if proceed else "false")+"\n")
+          PY
+
+      - name: Probe exact Xeon 6975P-C and 480 MiB L3
+        id: probe
+        if: steps.gate.outputs.continue == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 experiments/xeon_6975p_hunter/acquire.py --batch A \
+            --worker-id "${{ matrix.id }}" --hold-seconds 0 \
+            --output "candidate-${{ matrix.id }}.json"
+
+      - name: Upload exact-match hardware report
+        if: steps.probe.outputs.target_match == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf6975pc-bench-hit-${{ matrix.id }}
+          path: candidate-${{ matrix.id }}.json
+          retention-days: 2
+          if-no-files-found: error
+
+      - name: Compile native benchmark
+        if: steps.probe.outputs.target_match == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ --version
+          g++ -std=c++20 -O3 -march=native -pthread \
+            experiments/xeon6975pc_bench/cache_fp4_bench.cpp \
+            -o cache_fp4_bench
+
+      - name: Run local L3 working-set and MatrixFlow FP4 tests
+        if: steps.probe.outputs.target_match == 'true'
+        shell: bash
+        env:
+          QUICK: ${{ inputs.quick }}
+        run: |
+          set -euo pipefail
+          if [ "$QUICK" = "true" ]; then
+            ./cache_fp4_bench --quick --output "bench-${{ matrix.id }}.json"
+          else
+            ./cache_fp4_bench --output "bench-${{ matrix.id }}.json"
+          fi
+          python3 - <<'PY'
+          import json
+          report=json.load(open("bench-${{ matrix.id }}.json"))
+          assert report["fp4_packing_z16_gf2"]["roundtrip_mismatches"] == 0
+          assert all(x["exact"] for x in report["tiled_int4_like_gemm"])
+          print("CACHE_FP4_BENCH_CORRECTNESS=PASS")
+          PY
+
+      - name: Upload benchmark report
+        if: steps.probe.outputs.target_match == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf6975pc-bench-result-${{ matrix.id }}
+          path: bench-${{ matrix.id }}.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Keep the tested runner available for cohort verification
+        if: steps.probe.outputs.target_match == 'true'
+        env:
+          HOLD_SECONDS: ${{ inputs.hold_seconds || '600' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$HOLD_SECONDS" in ''|*[!0-9]*) echo "hold_seconds must be numeric"; exit 2 ;; esac
+          if [ "$HOLD_SECONDS" -lt 60 ] || [ "$HOLD_SECONDS" -gt 1800 ]; then
+            echo "hold_seconds must be between 60 and 1800"; exit 2
+          fi
+          echo "BENCHMARK_NODE_RETAINED_FOR=${HOLD_SECONDS}s"
+          sleep "$HOLD_SECONDS"
