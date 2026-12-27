@@ -1,0 +1,38 @@
+name: MatrixFlow Conway Single-CPU Validation
+
+on:
+  push:
+    branches:
+      - matrixflow-cache-hunter-v1
+    paths:
+      - "experiments/conway_life/**"
+      - ".github/workflows/matrixflow-conway-single-cpu.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  conway-correctness-and-quick-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Compile native C++20 engine
+        run: |
+          g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic \
+            experiments/conway_life/conway_life.cpp -o conway_life
+
+      - name: Run correctness suite and quick benchmark
+        run: |
+          set -o pipefail
+          ./conway_life --quick | tee conway-selftest.log
+
+      - name: Preserve validation log
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-conway-single-cpu-validation
+          path: conway-selftest.log
+          if-no-files-found: error
+          retention-days: 14
