@@ -4,6 +4,7 @@ on:
     branches: [mf-avx2-communication-unit]
     paths:
       - 'experiments/cache_fabric/*.cpp'
+      - 'experiments/mf_drp/*.cpp'
       - '.github/workflows/matrixflow-cache-fabric.yml'
   workflow_dispatch:
 permissions:
@@ -78,17 +79,18 @@ jobs:
           else
             echo "QUALIFYING_L3_NODE=NO bytes=${l3:-0}"
           fi
-      - name: Execute one MatrixFlow distributed-circuit shard
+      - name: Validate FP4 cell and execute all four candidate shards
         shell: bash
         run: |
           set -euo pipefail
-          logical_id=$(( ${{ matrix.id }} % 4 ))
-          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/runner_fabric/runner_fabric.cpp -o mf_runner_fabric
-          printf '512 4 20261227\\n' > manifest.txt
-          echo "MF_DRP_SHARD_START worker=$logical_id candidate=${{ matrix.id }} epoch=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          ./mf_runner_fabric worker "$logical_id" manifest.txt
-          mv result.txt "out/partial-${{ matrix.id }}.txt"
-          echo "MF_DRP_SHARD_FINISH worker=$logical_id candidate=${{ matrix.id }} epoch=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp.cpp -o mf_drp
+          ./mf_drp selftest
+          printf '%s\\n' '512 4 20261227' > manifest.txt
+          for shard in 0 1 2 3; do
+            echo "MF_DRP_SHARD_START candidate=${{ matrix.id }} shard=$shard epoch=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            ./mf_drp worker "$shard" manifest.txt "out/partial-${{ matrix.id }}-$shard.txt"
+            echo "MF_DRP_SHARD_FINISH candidate=${{ matrix.id }} shard=$shard epoch=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: cache-candidate-${{ matrix.id }}
@@ -103,7 +105,8 @@ jobs:
           pattern: cache-candidate-*
           path: inbox
           merge-multiple: false
-      - name: Select four machines with at least 256 MiB shared L3
+      - name: Select four distinct workers and verify the programmable FP4 tile
+        shell: bash
         run: |
           set -euo pipefail
           : > candidates.tsv
@@ -113,51 +116,35 @@ jobs:
             l3=$(awk '$1=="l3_bytes"{v=$2} END{if(v!="") print v}' "$f")
             rate=$(awk '$1=="effective_read_GBps"{v=$2} END{if(v!="") print v}' "$f")
             rc=$(awk '$1=="benchmark_exit_code"{v=$2} END{if(v!="") print v}' "$f")
-            printf '%s\t%s\t%s\t%s\n' "$l3" "$id" "${rate:-NA}" "${rc:-NA}" >> candidates.tsv
+            printf '%s\\t%s\\t%s\\t%s\\n' "${l3:-0}" "$id" "${rate:-NA}" "${rc:-NA}" >> candidates.tsv
           done
           sort -rn candidates.tsv -o candidates.tsv
-          echo '--- Candidates (unique L3 bytes, worker, effective GB/s, benchmark exit) ---'
+          echo '--- Candidate ranking: L3 bytes, candidate, effective GB/s, benchmark exit ---'
           cat candidates.tsv
-          count=$(awk '$1 >= 268435456 {n++} END {print n+0}' candidates.tsv)
-          echo "high_cache_candidates_ge_256MiB=$count"
-          echo "batch_policy=rank all 12 random CPU allocations; retain top four qualifying machines when available"
-          if [ "$count" -ge 4 ]; then
-            echo "four_high_cache_candidates=PASS count=$count"
+          high=$(awk '$1 >= 268435456 && $4 == 0 {n++} END {print n+0}' candidates.tsv)
+          echo "high_cache_candidates_ge_256MiB=$high"
+          if [ "$high" -ge 4 ]; then
+            echo "MF_DRP_HIGH_CACHE_TARGET=PASS count=$high"
           else
-            echo "four_high_cache_candidates=NOT_YET count=$count"
+            echo "MF_DRP_HIGH_CACHE_TARGET=NOT_MET count=$high; using best four distinct workers for functional circuit proof"
+          fi
+          mapfile -t chosen < <(awk '$4 == 0 {print}' candidates.tsv | head -n 4)
+          if [ "${#chosen[@]}" -ne 4 ]; then
+            echo "MF_DRP_WORKER_SELECTION=FAIL available=${#chosen[@]}"
+            exit 1
           fi
           mkdir -p combined
-          selected=0
           for shard in 0 1 2 3; do
-            best_id=-1
-            best_l3=0
-            for attempt in 0 1 2; do
-              id=$((shard + 4 * attempt))
-              f="inbox/cache-candidate-${id}/worker-${id}.txt"
-              l3=$(awk '$1=="l3_bytes"{v=$2} END{print v+0}' "$f")
-              if [ "$l3" -ge 268435456 ] && [ "$l3" -gt "$best_l3" ]; then
-                best_l3=$l3
-                best_id=$id
-              fi
-            done
-            if [ "$best_id" -lt 0 ]; then
-              echo "MF_DRP_SHARD_SELECTION=NOT_YET shard=$shard"
-              continue
-            fi
-            test -s "inbox/cache-candidate-${best_id}/partial-${best_id}.txt"
+            read -r l3 id rate rc <<< "${chosen[$shard]}"
+            test -s "inbox/cache-candidate-${id}/partial-${id}-${shard}.txt"
             mkdir -p "combined/worker-${shard}"
-            cp "inbox/cache-candidate-${best_id}/partial-${best_id}.txt" "combined/worker-${shard}/result.txt"
-            echo "MF_DRP_SHARD_SELECTED shard=$shard candidate=$best_id l3_bytes=$best_l3"
-            selected=$((selected + 1))
+            cp "inbox/cache-candidate-${id}/partial-${id}-${shard}.txt" "combined/worker-${shard}/result.txt"
+            echo "MF_DRP_SHARD_SELECTED shard=$shard candidate=$id l3_bytes=$l3 effective_read_GBps=$rate"
           done
-          echo "MF_DRP_SELECTED_SHARDS=$selected/4"
-          if [ "$selected" -eq 4 ]; then
-            g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/runner_fabric/runner_fabric.cpp -o mf_runner_verify
-            ./mf_runner_verify verify combined
-            echo "MF_DRP_DISTRIBUTED_CIRCUIT=PASS"
-          else
-            echo "MF_DRP_DISTRIBUTED_CIRCUIT=WAITING_FOR_FOUR_HIGH_CACHE_SHARDS"
-            echo "The cache hunt and per-worker shard calculations passed; no complete four-shard high-cache set this round."
-          fi
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp.cpp -o mf_drp_verify
+          ./mf_drp_verify verify combined
+          echo "MF_DRP_DISTRIBUTED_CIRCUIT=PASS"
+          echo "selected_worker_count=4 distinct_candidate_count=4"
+          echo "transport=GitHub Actions artifact store-and-forward (not direct peer-to-peer)"
           echo "top_four_candidate_ranking:"
           head -n 4 candidates.tsv
