@@ -1,0 +1,34 @@
+name: MatrixFlow Ubuntu cloud desktop validation
+on:
+  push:
+    branches: [matrixflow/ubuntu-cloud-desktop]
+    paths:
+      - 'experiments/ubuntu-cloud-desktop/**'
+      - '.github/workflows/matrixflow-ubuntu-cloud-desktop-validation.yml'
+  pull_request:
+    paths:
+      - 'experiments/ubuntu-cloud-desktop/**'
+      - '.github/workflows/matrixflow-ubuntu-cloud-desktop-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate shell syntax
+        run: bash -n experiments/ubuntu-cloud-desktop/setup-ubuntu-cloud-desktop.sh
+      - name: Check deployment safety invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          SCRIPT=experiments/ubuntu-cloud-desktop/setup-ubuntu-cloud-desktop.sh
+          grep -q -- '-localhost' "$SCRIPT"
+          grep -q -- '-rfbauth' "$SCRIPT"
+          grep -q 'listen 127.0.0.1:8080' "$SCRIPT"
+          grep -q 'CLOUDFLARE_TUNNEL_TOKEN' "$SCRIPT"
+          grep -q 'MATRIXFLOW_VNC_PASSWORD' "$SCRIPT"
+          ! grep -Eq 'listen 0\.0\.0\.0|listen \*:|--bind 0\.0\.0\.0' "$SCRIPT"
+          echo "Shell syntax and localhost/password/tunnel safety checks passed."
