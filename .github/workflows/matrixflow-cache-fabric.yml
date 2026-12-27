@@ -101,6 +101,18 @@ jobs:
           g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp_graph/mf_graph.cpp -o mf_graph
           ./mf_graph graph-selftest
           ./mf_graph run experiments/mf_drp_graph/examples/fp4_fanout_reduce.mfg out/graph-result-${{ matrix.id }}.txt
+      - name: Execute four row-sharded 2D FP4 graph alternatives
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp_graph.cpp -o mf_drp_lattice
+          mkdir -p out/lattice
+          for shard in 0 1 2 3; do
+            start_ms=$(date +%s%3N)
+            ./mf_drp_lattice shard experiments/mf_drp/graphs/demo.mfg "$shard" 4 "out/lattice-shard-${{ matrix.id }}-$shard.txt"
+            finish_ms=$(date +%s%3N)
+            printf 'MF_DRP_GRAPH_SHARD_START shard=%s start_ms=%s\nMF_DRP_GRAPH_SHARD_FINISH shard=%s finish_ms=%s\n' "$shard" "$start_ms" "$shard" "$finish_ms" > "out/lattice/shard-$shard.log"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: cache-candidate-${{ matrix.id }}
@@ -195,7 +207,33 @@ jobs:
           echo "transport=GitHub Actions artifact store-and-forward (not direct peer-to-peer)"
           echo "top_four_candidate_ranking:"
           head -n 4 candidates.tsv
-
+          mkdir -p lattice-shards
+          : > graph-shard-intervals.tsv
+          for shard in 0 1 2 3; do
+            read -r l3 id rate rc <<< "${chosen[$shard]}"
+            graph_part="inbox/cache-candidate-${id}/lattice-shard-${id}-$shard.txt"
+            test -s "$graph_part"
+            cp "$graph_part" "lattice-shards/shard-$shard.txt"
+            graph_log="inbox/cache-candidate-${id}/lattice/shard-$shard.log"
+            test -s "$graph_log"
+            start_ms=$(awk '/MF_DRP_GRAPH_SHARD_START/{for(i=1;i<=NF;i++) if($i ~ /^start_ms=/){sub(/^start_ms=/,"",$i); print $i}}' "$graph_log")
+            finish_ms=$(awk '/MF_DRP_GRAPH_SHARD_FINISH/{for(i=1;i<=NF;i++) if($i ~ /^finish_ms=/){sub(/^finish_ms=/,"",$i); print $i}}' "$graph_log")
+            test -n "$start_ms" && test -n "$finish_ms"
+            echo "$start_ms $finish_ms $shard $id $l3" >> graph-shard-intervals.tsv
+            echo "MF_DRP_GRAPH_SHARD_SELECTED shard=$shard candidate=$id l3_bytes=$l3 start_ms=$start_ms finish_ms=$finish_ms"
+          done
+          graph_latest_start=$(awk 'BEGIN{m=0} $1>m{m=$1} END{print m}' graph-shard-intervals.tsv)
+          graph_earliest_finish=$(awk 'NR==1 || $2<m{m=$2} END{print m}' graph-shard-intervals.tsv)
+          if [ "$graph_earliest_finish" -gt "$graph_latest_start" ]; then
+            graph_overlap_ms=$((graph_earliest_finish-graph_latest_start))
+            echo "MF_DRP_GRAPH_SIMULTANEOUS_SHARDS=PASS overlap_ms=$graph_overlap_ms"
+          else
+            echo "MF_DRP_GRAPH_SIMULTANEOUS_SHARDS=NOT_MET latest_start_ms=$graph_latest_start earliest_finish_ms=$graph_earliest_finish"
+          fi
+          ./mf_drp_graph_scalar distributed-verify experiments/mf_drp/graphs/demo.mfg lattice-shards 4
+          echo "MF_DRP_DISTRIBUTED_GRAPH=PASS"
+          echo "MF_DRP_GRAPH_TRANSPORT=GitHub Actions artifact store-and-forward"
+      
       - uses: actions/upload-artifact@v4
         with:
           name: mf-drp-graph-runtime-result
