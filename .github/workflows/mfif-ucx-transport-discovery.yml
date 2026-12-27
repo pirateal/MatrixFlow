@@ -34,7 +34,8 @@ jobs:
           MFIF_SAMPLE_ID: ${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.sample }}
         run: |
           ucx_info -v
-          ucx_info -d > ucx-devices.txt
+          ucx_info -d > ucx-devices.txt 2>&1 || true
+          python3 -m py_compile experiments/hardware_fabric/ucx_transport_probe.py
           python3 experiments/hardware_fabric/ucx_transport_probe.py
           cat ucx-probe.json
       - uses: actions/upload-artifact@v4
