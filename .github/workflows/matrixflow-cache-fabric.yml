@@ -85,10 +85,10 @@ jobs:
           declare -a pids=()
           for shard in 0 1 2 3; do
             (
-              start_ns=$(date +%s%N)
+              start_ms=$(date +%s%3N)
               printf 'MF_DRP_SHARD_START candidate=${{ matrix.id }} shard=%s start_ms=%s\n' "$shard" "$start_ms" > "out/shard-$shard.log"
               ./mf_drp worker "$shard" manifest.txt "out/partial-${{ matrix.id }}-$shard.txt" "$duration_ms" >> "out/shard-$shard.log" 2>&1
-              finish_ns=$(date +%s%N)
+              finish_ms=$(date +%s%3N)
               printf 'MF_DRP_SHARD_FINISH candidate=${{ matrix.id }} shard=%s finish_ms=%s\n' "$shard" "$finish_ms" >> "out/shard-$shard.log"
             ) &
             pids[$shard]=$!
@@ -188,9 +188,9 @@ jobs:
             test -s "$log"
             start_ms=$(awk '/MF_DRP_SHARD_START/{for(i=1;i<=NF;i++) if($i ~ /^start_ms=/){sub(/^start_ms=/,"",$i); print $i}}' "$log")
             finish_ms=$(awk '/MF_DRP_SHARD_FINISH/{for(i=1;i<=NF;i++) if($i ~ /^finish_ms=/){sub(/^finish_ms=/,"",$i); print $i}}' "$log")
-            test -n "$start_ns" && test -n "$finish_ns"
+            test -n "$start_ms" && test -n "$finish_ms"
             echo "$start_ms $finish_ms $shard $id $l3" >> selected-intervals.tsv
-            echo "MF_DRP_SHARD_SELECTED shard=$shard candidate=$id l3_bytes=$l3 effective_read_GBps=$rate start_ns=$start_ns finish_ns=$finish_ns"
+            echo "MF_DRP_SHARD_SELECTED shard=$shard candidate=$id l3_bytes=$l3 effective_read_GBps=$rate start_ms=$start_ms finish_ms=$finish_ms"
           done
           latest_start=$(awk 'BEGIN{m=0} $1>m{m=$1} END{print m}' selected-intervals.tsv)
           earliest_finish=$(awk 'NR==1 || $2<m{m=$2} END{print m}' selected-intervals.tsv)
