@@ -188,7 +188,10 @@ def select(a):
         reports=[x for x in artifacts() if x.get("name","").startswith(HIT_PREFIX)]
         elapsed=a.timeout-max(0,deadline-time.monotonic())
         print(f"CPU_ACQUISITION elapsed={int(elapsed)}s reports={len(reports)} target={a.target}",flush=True)
-        time.sleep(min(10,max(1,deadline-time.monotonic())))
+        if len(reports)>=a.target:
+            print(f"CPU_ACQUISITION_COMPLETE reports={len(reports)}; selecting immediately",flush=True)
+            break
+        time.sleep(min(5,max(1,deadline-time.monotonic())))
     js={j["name"]:j for j in jobs()}
     candidates=[]; seen=set()
     reports=[x for x in artifacts() if x.get("name","").startswith(HIT_PREFIX)]
@@ -301,7 +304,7 @@ def benchmark(a):
             "coordinator_client_threads":1,"requested_tokens":a.tokens,"context_size":a.context}
     try:
         sel=json.loads(pathlib.Path(a.selection).read_text())
-        if sel.get("status")!="PASS" or len(sel.get("selected_workers",[]))!=TARGET: raise RuntimeError("Five qualified worker selection unavailable")
+        if sel.get("status")!="PASS" or len(sel.get("selected_workers",[]))!=TARGET: raise RuntimeError("Two qualified worker selection unavailable")
         endpoints=[f"127.0.0.1:{w['remote_port']}" for w in sel["selected_workers"]]
         status["selected_workers"]=sel["selected_workers"];status["rpc_endpoints"]=endpoints
         missing=set(endpoints);deadline=time.monotonic()+a.endpoint_timeout
@@ -313,7 +316,7 @@ def benchmark(a):
                 except OSError:pass
             if missing:time.sleep(2)
         if missing:raise TimeoutError("RPC endpoints unavailable: "+",".join(sorted(missing)))
-        status["five_rpc_endpoints_ready"]=True
+        status["two_rpc_endpoints_ready"]=True
         model=pathlib.Path(a.model_dir)/MODEL_FILE
         status["model_download"]=download_model(model,a.download_timeout)
         status["model_bytes"]=model.stat().st_size
@@ -321,7 +324,7 @@ def benchmark(a):
         status["model_sha256"]=sha256(model)
         cli=pathlib.Path(a.llama_cli)
         if not cli.is_file():raise FileNotFoundError(cli)
-        prompt=("Explain how five independent Intel Xeon CPUs can cooperate over RPC to run "
+        prompt=("Explain how two independent CPU workers can cooperate over RPC to run "
                 "one 32-billion-parameter language model. Describe weight placement and network synchronization.")
         cmd=[str(cli),"-m",str(model),"-p",prompt,"-n",str(a.tokens),"-c",str(a.context),
              "--temp","0","--no-display-prompt","-t","1","-ngl","99","--rpc",",".join(endpoints),
@@ -352,7 +355,7 @@ def benchmark(a):
         if rc:raise RuntimeError(f"llama-cli exited with code {rc}; inspect inference log")
         if not em or int(em.group(2))<1:raise RuntimeError("No generated-token timing line found")
         status["status"]="PASS"
-        status["interpretation"]="Five highest-ranked available CPU RPC workers executed one Qwen2.5-32B Q4 model; verify each worker GRAPH_COMPUTE proof."
+        status["interpretation"]="Two highest-ranked available CPU RPC workers executed one Qwen2.5-32B Q4 model; verify each worker GRAPH_COMPUTE proof."
     except Exception as e:status["error"]=str(e)
     finally:(out/"status.json").write_text(json.dumps(status,indent=2)+"\n")
     print(json.dumps(status,indent=2),flush=True)

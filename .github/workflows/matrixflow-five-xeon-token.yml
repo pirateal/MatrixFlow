@@ -1,4 +1,4 @@
-name: MatrixFlow Five-Node Best Available CPU Token Benchmark
+name: MatrixFlow Two-Node Best Available CPU Token Benchmark
 run-name: Acquire two available CPU hosts from two candidates and benchmark Qwen2.5-32B
 
 on:
@@ -186,12 +186,21 @@ jobs:
             toolchain/bin/ggml-rpc-server --host 127.0.0.1 --port "$RPC_PORT" \
             --threads "$WORKER_THREADS" --cache >/tmp/mf-five-rpc-server.log 2>&1 &
           echo "$!" > /tmp/mf-five-rpc-server.pid
-          for attempt in $(seq 1 90); do
-            if grep -q "Starting RPC server" /tmp/mf-five-rpc-server.log && ss -lnt | grep -q "127.0.0.1:$RPC_PORT"; then break; fi
-            sleep 2
+          READY=0
+          for attempt in $(seq 1 30); do
+            if ss -lnt | grep -Fq "127.0.0.1:$RPC_PORT"; then READY=1; break; fi
+            if ! kill -0 "$(cat /tmp/mf-five-rpc-server.pid)" 2>/dev/null; then
+              echo "::error::RPC server process exited before opening its loopback port."
+              cat /tmp/mf-five-rpc-server.log
+              exit 1
+            fi
+            sleep 1
           done
-          grep -q "Starting RPC server" /tmp/mf-five-rpc-server.log
-          ss -lnt | grep -q "127.0.0.1:$RPC_PORT"
+          if [ "$READY" -ne 1 ]; then
+            echo "::error::RPC server did not open 127.0.0.1:$RPC_PORT within 30 seconds."
+            cat /tmp/mf-five-rpc-server.log
+            exit 1
+          fi
           cat /tmp/mf-five-rpc-server.log
           echo "TWO_CPU_RPC_SERVER_READY=true threads=$WORKER_THREADS"
       - name: Create encrypted one-time tunnel credential
