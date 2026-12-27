@@ -374,6 +374,7 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t WORKERS < <(python3 -c 'import json;print("\n".join(x["worker_id"] for x in json.load(open("selection/selection.json"))["selected_workers"]))')
+          EXPECTED="${#WORKERS[@]}"
           READY=0
           for attempt in $(seq 1 720); do
             COUNT=0
@@ -381,11 +382,11 @@ jobs:
               rm -rf "auth-in/$worker"
               if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name "mf-five-token-auth-$worker" --dir "auth-in/$worker" >/dev/null 2>&1 && test -s "auth-in/$worker/password.enc"; then COUNT=$((COUNT+1)); fi
             done
-            echo "WORKER_CREDENTIALS_READY=$COUNT/2"
-            if [ "$COUNT" -eq 2 ]; then READY=1; break; fi
+            echo "WORKER_CREDENTIALS_READY=$COUNT/$EXPECTED"
+            if [ "$COUNT" -eq "$EXPECTED" ]; then READY=1; break; fi
             sleep 5
           done
-          if [ "$READY" -ne 1 ]; then echo "::error::Did not receive both encrypted worker credentials."; exit 1; fi
+          if [ "$READY" -ne 1 ]; then echo "::error::Did not receive credentials from every selected worker."; exit 1; fi
           python3 experiments/five_xeon_token/orchestrator.py prepare-auth \
             --selection selection/selection.json --private-key /tmp/mf-five-token-private.pem \
             --output /tmp/mf-five-token-chisel-auth.json
@@ -426,12 +427,12 @@ jobs:
               rm -rf "connected-in/$worker"
               if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name "mf-five-token-connected-$worker" --dir "connected-in/$worker" >/dev/null 2>&1; then COUNT=$((COUNT+1)); fi
             done
-            echo "TWO_RPC_WORKERS_CONNECTED=$COUNT/2"
-            if [ "$COUNT" -eq 2 ]; then READY=1; break; fi
+            echo "RPC_WORKERS_CONNECTED=$COUNT/$EXPECTED"
+            if [ "$COUNT" -eq "$EXPECTED" ]; then READY=1; break; fi
             sleep 5
           done
-          if [ "$READY" -ne 1 ]; then echo "::error::Not both selected CPU workers connected."; exit 1; fi
-      - name: Download Qwen2.5-32B once and run two-node token benchmark
+          if [ "$READY" -ne 1 ]; then echo "::error::Not every selected CPU worker connected."; exit 1; fi
+      - name: Download Qwen2.5-32B once and run best-available CPU token benchmark
         id: inference
         continue-on-error: true
         env:
@@ -443,7 +444,7 @@ jobs:
             --model-dir model-cache --output-dir coordinator-output \
             --tokens "$PREDICT_TOKENS" --context 512 \
             --endpoint-timeout 600 --download-timeout 5400 --inference-timeout 7200
-          echo "TWO_NODE_BENCHMARK_EXIT_CODE=$?"
+          echo "CPU_TOKEN_BENCHMARK_EXIT_CODE=$?"
           exit 0
       - name: Publish completion status to retained workers
         if: always()
@@ -480,15 +481,15 @@ jobs:
               rm -rf "proof-in/$worker"
               if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name "mf-five-token-proof-$worker" --dir "proof-in/$worker" >/dev/null 2>&1; then COUNT=$((COUNT+1)); fi
             done
-            echo "WORKER_PROOFS_RECEIVED=$COUNT/2"
-            if [ "$COUNT" -eq 2 ]; then READY=1; break; fi
+            echo "WORKER_PROOFS_RECEIVED=$COUNT/$EXPECTED"
+            if [ "$COUNT" -eq "$EXPECTED" ]; then READY=1; break; fi
             sleep 5
           done
           for worker in "${WORKERS[@]}"; do
             find "proof-in/$worker" -name 'worker-proof-*.json' -exec cp {} proofs/ \; 2>/dev/null || true
           done
           echo "BOTH_WORKER_PROOFS_READY=$READY"
-      - name: Verify two distinct runners and graph-compute evidence
+      - name: Verify selected distinct runners and graph-compute evidence
         if: always() && steps.acquire.conclusion == 'success'
         run: |
           set -euo pipefail
