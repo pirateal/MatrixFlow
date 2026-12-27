@@ -3,7 +3,7 @@ on:
   push:
     branches: [mf-cpu-lattice-lab, mf-int4-tiled-gemm, mf-avx2-communication-unit]
     paths:
-      - 'experiments/cpu_lattice_lab/**'
+      - 'experiments/cpu_lattice_lab/*.cpp'
       - '.github/workflows/matrixflow-cpu-lattice-lab.yml'
   pull_request:
     branches: [main]
