@@ -113,10 +113,9 @@ jobs:
               http://127.0.0.1:8766/status >/tmp/mhrf-rdma-status.json
             complete=$(python3 - <<'PY'
           import json
-          groups=json.load(open("/tmp/mhrf-rdma-status.json")).get("groups",{})
-          expected=[f"{arch}_{i}" for arch in ("x86_64","aarch64") for i in range(4)]
-          print(str(all(groups.get(k,{}).get("result") is not None
-                        for k in expected)).lower())
+          state=json.load(open("/tmp/mhrf-rdma-status.json"))["groups"]["roce_fabric"]
+          clients=[x for x in state.get("results",[]) if x.get("role")=="client"]
+          print(str(len(clients) >= 8).lower())
           PY
           )
             if [[ "$complete" == "true" ]]; then break; fi
@@ -156,29 +155,29 @@ jobs:
           retention-days: 30
 
   workers:
-    name: ${{ matrix.group }} ${{ matrix.role }} RDMA worker
+    name: ${{ matrix.runner }} ${{ matrix.role }} RDMA candidate ${{ strategy.job-index }}
     needs: preflight
     strategy:
       fail-fast: false
       max-parallel: 16
       matrix:
         include:
-          - { group: x86_64_0, runner: ubuntu-24.04, role: server }
-          - { group: x86_64_0, runner: ubuntu-24.04, role: client }
-          - { group: x86_64_1, runner: ubuntu-24.04, role: server }
-          - { group: x86_64_1, runner: ubuntu-24.04, role: client }
-          - { group: x86_64_2, runner: ubuntu-24.04, role: server }
-          - { group: x86_64_2, runner: ubuntu-24.04, role: client }
-          - { group: x86_64_3, runner: ubuntu-24.04, role: server }
-          - { group: x86_64_3, runner: ubuntu-24.04, role: client }
-          - { group: aarch64_0, runner: ubuntu-24.04-arm, role: server }
-          - { group: aarch64_0, runner: ubuntu-24.04-arm, role: client }
-          - { group: aarch64_1, runner: ubuntu-24.04-arm, role: server }
-          - { group: aarch64_1, runner: ubuntu-24.04-arm, role: client }
-          - { group: aarch64_2, runner: ubuntu-24.04-arm, role: server }
-          - { group: aarch64_2, runner: ubuntu-24.04-arm, role: client }
-          - { group: aarch64_3, runner: ubuntu-24.04-arm, role: server }
-          - { group: aarch64_3, runner: ubuntu-24.04-arm, role: client }
+          - { runner: ubuntu-24.04, role: server }
+          - { runner: ubuntu-24.04, role: server }
+          - { runner: ubuntu-24.04, role: server }
+          - { runner: ubuntu-24.04, role: server }
+          - { runner: ubuntu-24.04-arm, role: server }
+          - { runner: ubuntu-24.04-arm, role: server }
+          - { runner: ubuntu-24.04-arm, role: server }
+          - { runner: ubuntu-24.04-arm, role: server }
+          - { runner: ubuntu-24.04, role: client }
+          - { runner: ubuntu-24.04, role: client }
+          - { runner: ubuntu-24.04, role: client }
+          - { runner: ubuntu-24.04, role: client }
+          - { runner: ubuntu-24.04-arm, role: client }
+          - { runner: ubuntu-24.04-arm, role: client }
+          - { runner: ubuntu-24.04-arm, role: client }
+          - { runner: ubuntu-24.04-arm, role: client }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     steps:
@@ -204,7 +203,6 @@ jobs:
           python3 experiments/mhrf/rdma_probe.py collect \
             --gid-tool ./rdma_gid_probe \
             --output out/rdma-qualification.json
-          cat out/rdma-qualification.json
       - name: Wait for this run's rendezvous configuration
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -233,7 +231,7 @@ jobs:
           path: hub-config
           run-id: ${{ github.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Run direct RDMA WRITE pair endpoint
+      - name: Run dynamic direct RDMA WRITE endpoint
         shell: bash
         run: |
           set -euo pipefail
@@ -242,15 +240,15 @@ jobs:
           echo "::add-mask::$secret"
           python3 experiments/mhrf/rdma_pair_worker.py \
             --role '${{ matrix.role }}' \
-            --group '${{ matrix.group }}' \
-            --worker-id '${{ matrix.role }}-${{ matrix.group }}-${{ github.run_id }}' \
+            --group 'roce_fabric' \
+            --worker-id '${{ matrix.role }}-${{ matrix.runner }}-${{ github.run_id }}-${{ strategy.job-index }}' \
             --broker-url "$broker_url" \
             --secret "$secret" \
             --output-dir out
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mhrf-rdma-${{ matrix.group }}-${{ matrix.role }}
+          name: mhrf-rdma-${{ matrix.runner }}-${{ matrix.role }}-${{ strategy.job-index }}
           path: out/
           if-no-files-found: warn
           retention-days: 14
