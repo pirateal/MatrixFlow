@@ -43,7 +43,7 @@ def entropy(x):
 
 def run_fp4_campaign():
     sizes = [2, 16, 256, 4096, 65536, 1_000_000]
-    return [dict(symbols=n, **fp4_pack_roundtrip(n)) for n in sizes]
+    return [fp4_pack_roundtrip(n) for n in sizes]
 
 def run_matmul_campaign():
     rows = []
