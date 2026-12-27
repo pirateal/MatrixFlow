@@ -156,27 +156,41 @@ async def _matrixflow_server_span_rpc_step(self, inputs_serialized):
                 MSGPackSerializer.loads(inputs_serialized.metadata)
                 if inputs_serialized.metadata else {}
             )
-            if not metadata.get("next_servers"):
-                metadata["next_servers"] = next_servers
-                inputs_serialized.metadata = MSGPackSerializer.dumps(metadata)
-                event = {
-                    "source_peer_id": str(self.span.peer_id),
-                    "source_blocks": [int(self.span.start), int(self.span.end)],
-                    "position": int(self._position),
-                    "step_id": str(metadata.get("step_id", "")),
-                    "targets": [
-                        {
-                            "peer_id": str(peer_id),
-                            "blocks": [int(start), int(end)],
-                        }
-                        for peer_id, _session_id, start, end in next_servers
-                    ],
-                }
-                runtime["s2s_push_plans"].append(event)
-                print(
-                    "MFC_CLIENT_S2S_PUSH_PLAN=" + json.dumps(event, sort_keys=True),
-                    flush=True,
-                )
+            existing_next_servers = metadata.get("next_servers")
+            existing_count = (
+                len(existing_next_servers)
+                if isinstance(existing_next_servers, (list, tuple))
+                else -1 if existing_next_servers is not None else 0
+            )
+            # Always replace any prior/stale value with the current downstream
+            # sessions. The diagnostic run showed eligible linked sessions but
+            # no server-side pushes; logging the existing field separately
+            # helps identify whether metadata was being retained across steps.
+            metadata["next_servers"] = next_servers
+            encoded_metadata = MSGPackSerializer.dumps(metadata)
+            inputs_serialized.metadata = encoded_metadata
+            event = {
+                "source_peer_id": str(self.span.peer_id),
+                "source_blocks": [int(self.span.start), int(self.span.end)],
+                "position": int(self._position),
+                "step_id": str(metadata.get("step_id", "")),
+                "metadata_keys": sorted(metadata.keys()),
+                "existing_next_server_count": existing_count,
+                "advertised_next_server_count": len(next_servers),
+                "metadata_bytes": len(encoded_metadata),
+                "targets": [
+                    {
+                        "peer_id": str(peer_id),
+                        "blocks": [int(start), int(end)],
+                    }
+                    for peer_id, _session_id, start, end in next_servers
+                ],
+            }
+            runtime["s2s_push_plans"].append(event)
+            print(
+                "MFC_CLIENT_S2S_PUSH_PLAN=" + json.dumps(event, sort_keys=True),
+                flush=True,
+            )
     return await _original_server_span_rpc_step(self, inputs_serialized)
 
 
