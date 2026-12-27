@@ -65,6 +65,17 @@ class RDMATests(unittest.TestCase):
         self.assertIn("RoCE v2", gids[1]["type"])
         self.assertNotIn("10.1.2.3", str(gids))
 
+    def test_libibverbs_gid_tool_parser_preserves_only_metadata(self):
+        payload = json.dumps({"devices": [{
+            "name": "mana_0",
+            "gids": [{"port": 1, "index": 2, "type": "RoCE v2",
+                      "netdev": "eth0", "ifindex": 4}]
+        }]})
+        parsed = probe.parse_gid_tool_output(payload)
+        self.assertEqual(parsed["mana_0"][0]["index"], 2)
+        self.assertEqual(parsed["mana_0"][0]["type"], "RoCE v2")
+        self.assertNotIn("gid", str(parsed).lower())
+
     def test_ibv_devinfo_extended_gid_table(self):
         sample = """Device GID GID Type Net Type MAC Address Net Address
 mlx5_0 fe80::1234:5678:abcd:1 RoCE v2 IPv6 00:11:22:33:44:55 -
