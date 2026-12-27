@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check AVX2 support
-        run: grep -m1 -o '\\bavx2\\b' /proc/cpuinfo
+        run: grep -qw avx2 /proc/cpuinfo
       - name: Build AVX2 backend
         run: g++ -O3 -std=c++17 -mavx2 -Wall -Wextra -pedantic experiments/avx2_communication_engine/mfcu_comm.cpp -o mfcu_avx2
       - name: Run exactness and bounded benchmark
