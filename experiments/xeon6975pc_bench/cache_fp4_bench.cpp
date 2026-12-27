@@ -1,0 +1,41 @@
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <numeric>
+#include <random>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+using Clock=std::chrono::steady_clock;
+constexpr size_t M=1024*1024;
+double secs(Clock::time_point a,Clock::time_point b){return std::chrono::duration<double>(b-a).count();}
+uint64_t rngstep(uint64_t&x){x^=x<<13;x^=x>>7;x^=x<<17;return x;}
+std::string cpu(){std::ifstream f("/proc/cpuinfo");std::string s;while(std::getline(f,s)){auto p=s.find("model name");if(p!=s.npos)return s.substr(s.find(':')+2);}return "unknown";}
+void memory_point(size_t mib,double d,std::ostringstream&o){
+ size_t n=mib*M/8;std::vector<uint64_t>a(n);uint64_t seed=0x9e3779b97f4a7c15ull;for(auto&x:a)x=rngstep(seed);
+ uint64_t passes=0,sum=0;auto t=Clock::now();do{for(size_t i=0;i<n;i+=8)sum+=a[i];++passes;}while(secs(t,Clock::now())<d);auto e=Clock::now();double read=double(passes)*double(n)/secs(t,e)/1e9;
+ passes=0;t=Clock::now();do{for(size_t i=0;i<n;i+=8){a[i]+=17;sum^=a[i];}++passes;}while(secs(t,Clock::now())<d);e=Clock::now();double write=double(passes)*double(n)*2/secs(t,e)/1e9;
+ std::vector<uint32_t>idx(1<<20);for(auto&x:idx)x=uint32_t(rngstep(seed)%n);passes=0;t=Clock::now();do{for(auto x:idx)sum+=a[x];++passes;}while(secs(t,Clock::now())<d);e=Clock::now();double random=double(passes)*idx.size()/secs(t,e)/1e6;
+ o<<"{\"working_set_mib\":"<<mib<<",\"seq_read_gbs\":"<<read<<",\"read_modify_write_gbs\":"<<write<<",\"random_gather_mops\":"<<random<<"}";
+}
+void pointer_point(size_t mib,double d,std::ostringstream&o){
+ size_t n=mib*M/4;std::vector<uint32_t>p(n);std::iota(p.begin(),p.end(),0u);std::mt19937 gen(1234+mib);std::shuffle(p.begin(),p.end(),gen);std::vector<uint32_t>next(n);for(size_t i=0;i<n;i++)next[p[i]]=p[(i+1)%n];volatile uint32_t at=p[0];uint64_t steps=0;auto t=Clock::now();do{for(int i=0;i<1000000;i++)at=next[at];steps+=1000000;}while(secs(t,Clock::now())<d);o<<"{\"working_set_mib\":"<<mib<<",\"dependent_load_ns\":"<<secs(t,Clock::now())*1e9/steps<<"}";
+}
+std::string fp4(double d){
+ size_t n=32*M;std::vector<uint8_t>v(n),p(n/2),r(n);uint64_t seed=987654321;for(auto&x:v)x=uint8_t(rngstep(seed)&15);auto t=Clock::now();for(size_t i=0;i<n;i+=2)p[i/2]=uint8_t(v[i]|(v[i+1]<<4));double pack=secs(t,Clock::now());t=Clock::now();for(size_t i=0;i<n;i+=2){uint8_t b=p[i/2];r[i]=b&15;r[i+1]=(b>>4)&15;}double unpack=secs(t,Clock::now());size_t bad=0;for(size_t i=0;i<n;i++)if(v[i]!=r[i])bad++;
+ std::vector<uint8_t>b(p.size()),z(p.size()),g(p.size());for(auto&x:b)x=uint8_t(rngstep(seed));uint64_t rounds=0; t=Clock::now();do{for(size_t i=0;i<p.size();i++){unsigned a=p[i]&15,h=p[i]>>4,c=b[i]&15,e=b[i]>>4;z[i]=uint8_t(((a+c)&15)|(((h+e)&15)<<4));g[i]=uint8_t((a^c)|((h^e)<<4));}rounds++;}while(secs(t,Clock::now())<d);double rate=double(rounds)*p.size()*4/secs(t,Clock::now());
+ std::ostringstream o;o<<"{\"nodes\":"<<n<<",\"packed_bytes\":"<<p.size()<<",\"pack_seconds\":"<<pack<<",\"unpack_seconds\":"<<unpack<<",\"roundtrip_mismatches\":"<<bad<<",\"z16_gf2_node_ops_s\":"<<rate<<"}";return o.str();
+}
+std::string gemm(){
+ std::ostringstream o;o<<"[";bool first=true;for(int n:{64,128,256}){std::vector<uint8_t>a(n*n),b(n*n);uint64_t seed=42;for(auto&x:a)x=uint8_t(rngstep(seed)&15);for(auto&x:b)x=uint8_t(rngstep(seed)&15);std::vector<int32_t>ref(n*n),c(n*n);for(int i=0;i<n;i++)for(int k=0;k<n;k++)for(int j=0;j<n;j++)ref[i*n+j]+=a[i*n+k]*b[k*n+j];double best=1e9;for(int rep=0;rep<3;rep++){std::fill(c.begin(),c.end(),0);auto t=Clock::now();for(int ii=0;ii<n;ii+=32)for(int jj=0;jj<n;jj+=32)for(int kk=0;kk<n;kk+=32)for(int i=ii;i<std::min(ii+32,n);i++)for(int k=kk;k<std::min(kk+32,n);k++)for(int j=jj;j<std::min(jj+32,n);j++)c[i*n+j]+=a[i*n+k]*b[k*n+j];best=std::min(best,secs(t,Clock::now()));}bool ok=c==ref;if(!first)o<<",";first=false;o<<"{\"n\":"<<n<<",\"tile\":32,\"seconds\":"<<best<<",\"mac_s\":"<<double(n)*n*n/best<<",\"exact\":"<<(ok?"true":"false")<<"}";if(!ok)return "[]";}o<<"]";return o.str();
+}
+int main(int argc,char**argv){
+ bool quick=false;std::string file="cache-bench-report.json";for(int i=1;i<argc;i++){std::string s=argv[i];if(s=="--quick")quick=true;else if(s=="--output"&&i+1<argc)file=argv[++i];else return 2;}
+ double d=quick?.08:.35;std::vector<int>sizes=quick?std::vector<int>{32,128,256}:std::vector<int>{32,64,128,192,256,320,384,448,480,512,640};std::ostringstream mem,ch;mem<<"[";for(size_t i=0;i<sizes.size();i++){if(i)mem<<",";memory_point(sizes[i],d,mem);}mem<<"]";ch<<"[";std::vector<int>ps=quick?std::vector<int>{16}:std::vector<int>{32,128,256};for(size_t i=0;i<ps.size();i++){if(i)ch<<",";pointer_point(ps[i],d,ch);}ch<<"]";
+ std::string f=fp4(d),g=gemm();std::ostringstream r;r<<"{\"schema\":\"matrixflow.6975pc.cache-bench.v1\",\"cpu_model\":\""<<cpu()<<"\",\"logical_cpus\":"<<std::thread::hardware_concurrency()<<",\"working_set_sweep\":"<<mem.str()<<",\"dependent_random_latency\":"<<ch.str()<<",\"fp4_packing_z16_gf2\":"<<f<<",\"tiled_int4_like_gemm\":"<<g<<",\"interpretation\":\"Local guest-visible cache/compute microbenchmark; no distributed speedup claim.\"}";
+ std::ofstream out(file);if(!out)return 2;out<<r.str()<<"\n";std::cout<<r.str()<<"\n";if(r.str().find("\"roundtrip_mismatches\":0")==std::string::npos||r.str().find("\"exact\":true")==std::string::npos)return 1;return 0;
+}
