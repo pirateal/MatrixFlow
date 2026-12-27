@@ -24,39 +24,6 @@ sequence_manager_module.DHT = MatrixFlowIPFSDHT
 
 from petals import AutoDistributedModelForCausalLM
 
-from petals.client.inference_session import _ServerInferenceSession
-
-
-async def _matrixflow_trace_inference_inputs(queue, input_timeout=None):
-    """Log whether Petals actually yields each queued request into its P2P stream."""
-    sequence = 0
-    while True:
-        print(
-            f"MFC_CLIENT_STREAM_WAIT sequence={sequence + 1}",
-            flush=True,
-        )
-        request = await asyncio.wait_for(queue.get(), input_timeout)
-        sequence += 1
-        print(
-            f"MFC_CLIENT_STREAM_YIELD sequence={sequence} "
-            f"uid={request.uid!r} tensors={len(request.tensors)} "
-            f"metadata_bytes={len(request.metadata)}",
-            flush=True,
-        )
-        yield request
-        if not request.uid and not request.tensors:
-            print("MFC_CLIENT_STREAM_END=PASS", flush=True)
-            break
-
-
-# Keep Petals' session logic intact; instrument only its queue-to-stream adapter.
-_ServerInferenceSession._read_inputs_from_queue = staticmethod(
-    _matrixflow_trace_inference_inputs
-)
-print("MFC_CLIENT_STREAM_DIAGNOSTICS=INSTALLED", flush=True)
-
-
-
 MODEL_NAME = os.environ.get("MODEL_NAME", "bigscience/bloom-560m")
 DHT_PREFIX = os.environ["MF_DHT_PREFIX"]
 BOOTSTRAP = (
@@ -332,6 +299,7 @@ def main() -> int:
     measured_tokens = int(new_tokens.numel())
     tokens_per_second = measured_tokens / generation_elapsed if generation_elapsed > 0 else 0.0
     decode_only = decode_step_seconds[1:]
+    decode_latencies = decode_only
     decode_tokens_per_second = (
         len(decode_only) / sum(decode_only) if decode_only and sum(decode_only) > 0 else None
     )
