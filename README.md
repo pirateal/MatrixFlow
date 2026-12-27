@@ -126,3 +126,10 @@ MatrixFlow: Reimagining computation at the intersection of mathematics, physics 
 ## Browser Linux Desktop
 
 The confirmed GitHub Actions XFCE + noVNC browser desktop setup is documented in [docs/REMOTE_DESKTOP.md](docs/REMOTE_DESKTOP.md). Launch it from the [MatrixFlow XFCE Browser Desktop workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-xfce-desktop.yml).
+
+
+## Remote Media Offload
+
+MatrixFlow's remote desktop remains the lightweight XFCE + noVNC control plane. Video acceleration is being developed as a separate media plane so browser playback can use the viewer's local hardware decoder where supported.
+
+See [Remote Media Offload architecture and milestones](docs/REMOTE_MEDIA_OFFLOAD.md) and run the [Remote Media CPU Baseline workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-remote-media-baseline.yml) to measure conventional FFmpeg CPU encode/decode performance.
