@@ -31,7 +31,6 @@ static inline __m256i signed_nibbles(__m256i x) {
     return _mm256_sub_epi16(_mm256_xor_si256(x,sign),sign);
 }
 static int64_t fused_avx2(const std::vector<uint8_t>&a,const std::vector<uint8_t>&b,size_t n) {
-    const __m256i ones=_mm256_set1_epi16(1);
     const __m256i mask=_mm256_set1_epi16(15);
     __m256i acc_lo=_mm256_setzero_si256(), acc_hi=_mm256_setzero_si256();
     for(size_t i=0;i<n;i+=32) {
