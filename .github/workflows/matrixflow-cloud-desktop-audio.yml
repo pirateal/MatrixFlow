@@ -172,14 +172,14 @@ jobs:
             echo
             echo "**Desktop URL:** $URL"
             echo
-            echo "The desktop runs as the Linux user `alex`. In a terminal, run `sudo -i` for root access. The unique Cloudflare Quick Tunnel URL is the access credential; keep it private. Press **Enable desktop audio** to hear Linux application sound."
+            printf '%s\n' "The desktop runs as Linux user alex. Open a terminal and run sudo -i for root access. Keep this temporary Cloudflare URL private. Press Enable desktop audio to hear Linux application sound."
             echo
             echo "The URL and credentials are temporary. Keep them private; anyone with them can administer this runner."
             echo
             echo "**Graphics:** the runner's GPU/renderer diagnostics are above. The browser uses your local PC's GPU for page compositing; this does not imply a server-side NVIDIA GPU."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Tunnel ready: $URL"
-          echo "Desktop session user: $ALEX_USER (sudo administrator)"
+          echo "Desktop session user: alex (sudo administrator)"
           echo "MATRIXFLOW_DESKTOP_URL=$URL" >> "$GITHUB_ENV"
 
       - name: Keep desktop online
