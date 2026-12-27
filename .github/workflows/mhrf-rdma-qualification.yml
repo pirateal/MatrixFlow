@@ -163,10 +163,22 @@ jobs:
       max-parallel: 16
       matrix:
         include:
-          - { group: x86_64, runner: ubuntu-24.04, role: server }
-          - { group: x86_64, runner: ubuntu-24.04, role: client }
-          - { group: aarch64, runner: ubuntu-24.04-arm, role: server }
-          - { group: aarch64, runner: ubuntu-24.04-arm, role: client }
+          - { group: x86_64_0, runner: ubuntu-24.04, role: server }
+          - { group: x86_64_0, runner: ubuntu-24.04, role: client }
+          - { group: x86_64_1, runner: ubuntu-24.04, role: server }
+          - { group: x86_64_1, runner: ubuntu-24.04, role: client }
+          - { group: x86_64_2, runner: ubuntu-24.04, role: server }
+          - { group: x86_64_2, runner: ubuntu-24.04, role: client }
+          - { group: x86_64_3, runner: ubuntu-24.04, role: server }
+          - { group: x86_64_3, runner: ubuntu-24.04, role: client }
+          - { group: aarch64_0, runner: ubuntu-24.04-arm, role: server }
+          - { group: aarch64_0, runner: ubuntu-24.04-arm, role: client }
+          - { group: aarch64_1, runner: ubuntu-24.04-arm, role: server }
+          - { group: aarch64_1, runner: ubuntu-24.04-arm, role: client }
+          - { group: aarch64_2, runner: ubuntu-24.04-arm, role: server }
+          - { group: aarch64_2, runner: ubuntu-24.04-arm, role: client }
+          - { group: aarch64_3, runner: ubuntu-24.04-arm, role: server }
+          - { group: aarch64_3, runner: ubuntu-24.04-arm, role: client }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     steps:
