@@ -1,6 +1,6 @@
 # MatrixFlow llama.cpp Four-Runner Distributed CPU Inference v1
 
-**Status:** implementation staged on `matrixflow-llamacpp-rpc-v1`; four-runner validation will be recorded from the first workflow execution.  
+**Status:** end-to-end four-runner execution validated on 2026-12-27; all four GitHub Actions jobs passed in [run 52109137305](https://github.com/pirateal/MatrixFlow/actions/runs/52109137305).  
 **Purpose:** prove that one GGUF model can load and generate through four independent CPU-backed GGML RPC devices over MatrixFlow's authenticated Chisel transport.
 
 ## Design
@@ -31,6 +31,43 @@ The planned resource target is 4 runners × 4 threads and approximately 64 GB ag
 - Inference: greedy decode, bounded context, 24 generated tokens by default
 
 The model is downloaded only on Runner 0. Every worker exposes a CPU device through RPC; model weights and the KV cache are allocated across the four RPC devices.
+
+## Verified run 2 — 2026-12-27
+
+Run: [52109137305](https://github.com/pirateal/MatrixFlow/actions/runs/52109137305) — workflow conclusion **success**, with all four runner jobs successful.
+
+### Measured hardware
+
+| Runner | CPU reported by guest OS | Visible CPUs | Guest-visible RAM |
+|---|---|---:|---:|
+| 0 | Intel Xeon 6975P-C | 4 | 15.33 GiB |
+| 1 | AMD EPYC 9V74 80-Core Processor | 4 | 15.61 GiB |
+| 2 | AMD EPYC 7763 64-Core Processor | 4 | 15.61 GiB |
+| 3 | Intel Xeon 6975P-C | 4 | 15.33 GiB |
+
+Aggregate guest-visible allocation: **16 vCPUs and 61.89 GiB RAM**. The inventory did not expose cgroup CPU or memory limits in this run, so these figures are the OS-visible guest resources, not claims about physical host capacity.
+
+### Model and correctness evidence
+
+- Model: `ggml-org/gemma-3-1b-it-GGUF`, revision `f9c28bc`, file `gemma-3-1b-it-Q4_K_M.gguf`.
+- File size: 806,058,240 bytes.
+- SHA-256: `8ccc5cd1f1b3602548715ae25a66ed73fd5dc68a210412eea643eb20eb75a135`.
+- All four RPC endpoints were seen by the coordinator: `127.0.0.1:50052`, `:51001`, `:51002`, and `:51003`.
+- Each runner's proof file recorded **10 GRAPH_COMPUTE commands** (40 total). Each server was confirmed started and loopback-only.
+- The distributed generation completed with 24 generated tokens. Coordinator status was `PASS`.
+
+### Initial performance result
+
+| Measurement | Single-runner CPU baseline | Four-runner RPC |
+|---|---:|---:|
+| Client/server threads | 4 local CPU threads | 1 coordinator client thread + 4 threads on each RPC server |
+| Prompt throughput | 75.1 tokens/s | 2.19 tokens/s |
+| Decode throughput | 22.1 tokens/s | 5.58 tokens/s |
+| Process wall time | 2.042 s | 54.559 s |
+
+The first distributed run therefore demonstrated **correct multi-host model execution, not acceleration**. Decode was about 4.0× slower than the local baseline; prompt processing was about 34× slower. The distributed wall time includes model loading and inference after the model was downloaded. These results are a first correctness/latency baseline, not a tuned benchmark.
+
+The original baseline JSON had null throughput fields because llama-cli printed its baseline rates in an interactive summary (`Prompt: … t/s | Generation: … t/s`) rather than the detailed `prompt eval time` / `eval time` lines. The parser now accepts both formats, so the next run will store those baseline rates directly in `status.json`.
 
 ## Test sequence
 

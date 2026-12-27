@@ -72,15 +72,29 @@ def run_command(command: list[str], env: dict[str, str], log_path: pathlib.Path,
         output,
         flags=re.IGNORECASE,
     )
+    # llama-cli's interactive summary is the fallback used by the local CPU baseline.
+    # The RPC run emits the more detailed prompt/eval timing lines parsed above.
+    interactive_match = re.search(
+        r"\\[\\s*Prompt:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*t/s\\s*\\|\\s*"
+        r"Generation:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*t/s\\s*\\]",
+        output,
+        flags=re.IGNORECASE,
+    )
     return {
         "return_code": return_code,
         "timed_out": timed_out,
         "wall_seconds": round(elapsed, 3),
         "prompt_eval_ms": float(prompt_match.group(1)) if prompt_match else None,
-        "prompt_tokens_per_second": float(prompt_match.group(4)) if prompt_match else None,
+        "prompt_tokens_per_second": (float(prompt_match.group(4)) if prompt_match else
+                                      float(interactive_match.group(1)) if interactive_match else None),
         "decode_eval_ms": float(eval_match.group(1)) if eval_match else None,
         "generated_tokens": int(eval_match.group(2)) if eval_match else None,
-        "decode_tokens_per_second": float(eval_match.group(4)) if eval_match else None,
+        "decode_tokens_per_second": (float(eval_match.group(4)) if eval_match else
+                                     float(interactive_match.group(2)) if interactive_match else None),
+        "prompt_metrics_source": ("llama_print_timings" if prompt_match else
+                                  "llama_cli_interactive_summary" if interactive_match else None),
+        "decode_metrics_source": ("llama_print_timings" if eval_match else
+                                  "llama_cli_interactive_summary" if interactive_match else None),
         "log_file": str(log_path),
         "log_bytes": log_path.stat().st_size,
     }
