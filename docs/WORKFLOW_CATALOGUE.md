@@ -95,3 +95,10 @@ The branch contains the following copied GitHub Actions workflow definitions. Or
 ## Dispatch limitation
 
 These workflow files currently exist only on the `runner-platform` branch. GitHub requires a `workflow_dispatch` workflow to exist on the repository's default branch before it can receive manual dispatch events. The default branch remains `main` to protect the original MatrixFlow project. Move this standalone tree to a new repository and set its project branch as default to activate the full Actions interface.
+
+
+## Project-branch portability
+
+The Open Distributed Computer and Virtual Integrated Circuit workflows originally pinned their checkout to `matrixflow-two-runner-fabric-v2`. Those hard-coded checkout refs have been removed so they use the branch/ref that launches the workflow. Existing source-branch filters in some `push` triggers are retained; update those filters to the destination default branch if automatic push-triggered testing is wanted after migration.
+
+The two four-runner GitHub-native workflows are included but are not validated yet. Their latest observed runs on the source MatrixFlow main branch failed before jobs were listed; see [VALIDATION_STATUS.md](VALIDATION_STATUS.md).
