@@ -39,6 +39,7 @@ BOOTSTRAP = (
 EXPECTED_BLOCKS = int(os.environ.get("MF_EXPECTED_BLOCKS", "24"))
 EXPECTED_WORKERS = int(os.environ.get("MF_EXPECTED_WORKERS", "2"))
 ROUTE_TIMEOUT = int(os.environ.get("MF_ROUTE_TIMEOUT", "480"))
+RPC_REQUEST_TIMEOUT = int(os.environ.get("MF_RPC_REQUEST_TIMEOUT", "120"))
 MAX_SESSION_LENGTH = int(os.environ.get("MF_MAX_SESSION_LENGTH", "64"))
 TORCH_THREADS = max(1, int(os.environ.get("MFC_TORCH_THREADS", "1")))
 
@@ -145,9 +146,14 @@ def _load_distributed_model():
             f"missing={missing}, workers={len(workers)}/{EXPECTED_WORKERS}"
         )
 
-    manager.config.request_timeout = 120
+    manager.config.request_timeout = RPC_REQUEST_TIMEOUT
     manager.config.max_retries = 1
-    manager.config.ping_timeout = 5
+    manager.config.ping_timeout = 10
+    print(
+        f"MFC_API_RPC_CONFIG=request_timeout={RPC_REQUEST_TIMEOUT} "
+        f"max_retries={manager.config.max_retries} ping_timeout={manager.config.ping_timeout}",
+        flush=True,
+    )
 
     # Verify the full distributed route before declaring the HTTP API ready.
     hidden_size = int(model.config.hidden_size)
