@@ -230,3 +230,23 @@ Transpose and the six dependent suffix nodes run at the coordinator after
 reassembly. Input values are regenerated from the graph seed on each worker;
 they are not yet broadcast from an external tensor source. Artifact
 store-and-forward is still the transport, not a direct peer fabric.
+
+
+## Bounded concurrent graph-shard execution mode
+
+The row-shard command now accepts an optional bounded compute duration:
+
+`mf_drp_graph shard GRAPH SHARD_INDEX SHARD_COUNT OUTPUT [duration_ms]`
+
+When a duration is supplied, the worker recomputes its actual nonlinear FP4
+and cross-mix partition until the deadline, then writes the last exact packet.
+The workflow starts all four alternative row-shard processes concurrently on
+each candidate host, with a 30-second bound. The coordinator still selects
+four distinct cache-ranked candidates and measures the chosen shard intervals
+in nanoseconds.
+
+This is deliberately bounded rather than an endurance run. The new workflow
+revision is [#52058337732](https://github.com/pirateal/MatrixFlow/actions/runs/52058337732);
+hosted validation is pending. The prior graph proof remains valid, but the
+simultaneous-four-host claim remains unproven until the selected intervals
+overlap in the new run.
