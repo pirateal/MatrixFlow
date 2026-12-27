@@ -21,6 +21,8 @@ jobs:
         run: pytest -q experiments/research_engine_v1/tests
       - name: Run research suite
         run: python experiments/research_engine_v1/engine.py
+      - name: Run lattice and baseline sweep
+        run: python experiments/research_engine_v1/sweep.py
       - name: Publish summary
         if: always()
         run: |
