@@ -1,48 +1,116 @@
 # MatrixFlow Secure RPC Transport Bridge
 
-## Purpose
+Status: **transport bridge verified on four independent GitHub-hosted CPU runners**. The bridge is the transport prerequisite for a later llama.cpp RPC experiment; it does not itself execute llama.cpp.
 
-Provide a private transport path for experimental `llama.cpp` RPC between independent GitHub Actions CPU runners without exposing the llama.cpp RPC listener to the public Internet.
+## Why this exists
 
-The first workflow validates the transport only. It does not yet build llama.cpp or claim distributed inference.
+The earlier MatrixFlow GitHub-native bidirectional test proved that independent CPU runner jobs can exchange verified binary payloads in both directions using GitHub Actions artifacts. That path is useful for control messages and bulk hand-off, but it is asynchronous store-and-forward—not a live socket.
 
-## Four-runner topology
+llama.cpp RPC expects a reachable TCP endpoint for each remote backend. Its RPC server must not be exposed directly on a public network. This bridge creates authenticated reverse TCP paths while keeping the RPC listeners bound to loopback.
 
-- Runner 0 is the rendezvous host and local inference host.
-- Runners 1–3 each expose a local TCP service on `127.0.0.1:50052`.
-- Each worker initiates an outbound Chisel reverse tunnel over HTTPS/WebSocket.
-- The rendezvous host receives the reverse endpoints on loopback ports `51001`, `51002`, and `51003`.
-- Later, the coordinator will build llama.cpp with `GGML_RPC=ON` and pass those loopback endpoints to `--rpc`. Runner 0 contributes its own local CPU backend.
+## Verified earlier milestone: two-runner bidirectional exchange
 
-## Security design
+The GitHub-native exchange is recorded in [MATRIXFLOW_GITHUB_NATIVE_BIDIRECTIONAL_FABRIC.md](MATRIXFLOW_GITHUB_NATIVE_BIDIRECTIONAL_FABRIC.md):
 
-1. `ggml-rpc-server` must bind only to `127.0.0.1`; never bind it to a public interface.
-2. Chisel is pinned to a release and its published checksum is verified before execution.
-3. Runner 0 creates a short-lived RSA key pair for bootstrap.
-4. The public key and Cloudflare Quick Tunnel URL are published as a run-scoped bootstrap artifact. Workers generate independent random Chisel passwords and encrypt them to the bootstrap public key using RSA-OAEP/SHA-256.
-5. Only encrypted credentials are uploaded as artifacts. Runner 0 decrypts them locally and creates a temporary Chisel auth file.
-6. Chisel server's SSH host-key fingerprint is published separately. Workers pin that fingerprint when connecting.
-7. Chisel reverse listeners bind to `127.0.0.1` on runner 0. The RPC ports are not exposed through Cloudflare.
-8. Credentials, private keys, logs, and generated auth files are temporary runner-local data. Artifacts have one-day retention; they contain only the bootstrap public key, URL, encrypted worker credentials, or server fingerprint.
+- [Run #2 — 52101879486](https://github.com/pirateal/MatrixFlow/actions/runs/52101879486)
+- [Run #1 — 52101680267)
 
-Cloudflare Quick Tunnel provides the public HTTPS ingress only. Chisel provides client authentication, SSH transport encryption, and host-key pinning end-to-end between Chisel peers.
+Both runs passed. Runner A and Runner B each sent a 4 MiB payload and verified a 4 MiB response from the peer. The workflow produced four expected artifacts per run and checked peer identity, length, SHA-256, and exact transformed bytes.
 
-## Validation workflow
+**Transport boundary:** this test used the GitHub Actions artifact service as a store-and-forward relay. It proves bidirectional inter-runner message exchange and integrity, not live TCP streaming, direct sockets, RDMA, or network goodput.
 
-Run **MatrixFlow Secure RPC Transport Bridge** manually from GitHub Actions.
+## Four-runner secure topology
 
-The workflow:
-- starts one rendezvous endpoint and three worker echo services;
-- establishes three authenticated reverse tunnels;
-- sends a 2 MiB binary payload through each tunnel;
-- verifies exact byte count and SHA-256 on return;
-- reports per-path throughput and successful path count.
+- Runner 0 is the rendezvous host and later llama.cpp client.
+- Runners 1–3 each run a local test service on `127.0.0.1:50052`.
+- Each worker initiates an outbound Chisel reverse-tunnel connection.
+- Runner 0 receives loopback-only reverse endpoints on `127.0.0.1:51001`, `51002`, and `51003`.
+- For the inference stage, each echo service will be replaced by `ggml-rpc-server`, still bound to loopback. Runner 0's llama.cpp client will connect to the three loopback endpoints and also use its own local CPU backend.
 
-A successful bridge test proves authenticated encrypted transport and byte integrity. It does not prove llama.cpp RPC compatibility, model sharding, or faster token generation. Those are the next stage after this transport is validated.
+```text
+Runner 1: 127.0.0.1:50052 --Runner 2: 127.0.0.1:50052 ---- outbound authenticated Chisel --> Runner 0
+Runner 3: 127.0.0.1:50052 --/                         |
+                                                     +-- 127.0.0.1:51001
+                                                     +-- 127.0.0.1:51002
+                                                     +-- 127.0.0.1:51003
+                                                     |
+                                                llama.cpp client
+```
 
-## Known limitations
+All four jobs are separate runner VMs. Their advertised capacity is a pool, not shared memory.
 
-- Chisel and llama.cpp RPC are experimental components; keep this workflow limited to disposable test runners and non-sensitive data.
-- Cloudflare Quick Tunnel is a temporary relay, not a high-throughput private network. Its latency and bandwidth may dominate inference.
-- The public tunnel URL is not itself a secret. Access control is enforced by Chisel authentication and pinned host identity.
-- Four runners provide four separate 4-vCPU / 16-GB environments, not one shared 16-vCPU / 64-GB machine.
+## Security design implemented
+
+1. The worker echo service binds only to `127.0.0.1:50052`.
+2. Chisel is pinned to version 1.13.1; the downloaded release archive is checksum-verified before execution.
+3. Runner 0 generates a run-scoped RSA key pair. Only the public key is distributed.
+4. Each worker generates a unique random password and encrypts it with RSA-OAEP/SHA-256 before publishing it as a short-lived workflow artifact.
+5. Runner 0 decrypts worker credentials locally and creates a temporary Chisel auth file.
+6. Workers pin the Chisel server SSH host-key fingerprint when connecting.
+7. Cloudflare Quick Tunnel exposes only the Chisel rendezvous endpoint over HTTPS/WebSocket. The Chisel server binds to loopback on Runner 0.
+8. Reverse RPC-style listeners bind to Runner 0's loopback interface. No llama.cpp RPC port is published through Cloudflare.
+9. Temporary credentials and private-key material are removed during runner cleanup; GitHub-hosted runners are disposable.
+
+Cloudflare provides the reachable HTTPS/WebSocket rendezvous. Chisel provides the authenticated, encrypted SSH tunnel between the Chisel peers and the pinned server identity. The RPC service itself remains private behind that tunnel.
+
+## Verified secure bridge result
+
+Workflow: [MatrixFlow Secure RPC Transport Bridge](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-secure-rpc-bridge.yml)
+
+Successful run: [Run #4 — 52105870129](https://github.com/pirateal/MatrixFlow/actions/runs/52105870129)
+
+Commit tested: `cd9759dbf38ecf88c07e7fe678762b977e290a60`
+
+Recorded result:
+
+| Measurement | Runner 1 | Runner 2 | Runner 3 |
+|---|---:|---:|---:|
+| Chisel connection latency | 69.195 ms | 44.332 ms | 64.554 ms |
+| 2 MiB echo round-trip | PASS | PASS | PASS |
+| Measured transaction rate | 4.08 MiB/s | 7.06 MiB/s | 4.83 MiB/s |
+| SHA-256 integrity | PASS | PASS | PASS |
+
+- All four workflow jobs completed successfully.
+- All three reverse listeners appeared on Runner 0.
+- Each worker returned exactly 2,097,152 bytes.
+- Total verified payload returned: 6 MiB.
+- All three payload SHA-256 digests matched.
+- Each worker log recorded a successful Chisel connection.
+- The RPC service ports were not publicly exposed.
+
+The rates are calculated from one 2 MiB echo transaction per remote path. They are small-sample end-to-end observations, **not sustained network goodput** and not model inference performance. The connection latency is the Chisel connection measurement reported in the worker log.
+
+## Files
+
+- Workflow: `.github/workflows/matrixflow-secure-rpc-bridge.yml`
+- Echo service: `runner-rpc/echo_worker.py`
+- Binary integrity test: `runner-rpc/verify_bridge.py`
+- This document: `docs/SECURE_RPC_BRIDGE.md`
+- Earlier GitHub-native bidirectional exchange: `docs/MATRIXFLOW_GITHUB_NATIVE_BIDIRECTIONAL_FABRIC.md`
+
+## What this proves—and what remains unproven
+
+**Proven:**
+- Four independent GitHub-hosted CPU runner jobs can coordinate a secure Chisel rendezvous.
+- Three worker-initiated authenticated reverse tunnels can be established concurrently.
+- Runner 0 can send binary data through each reverse tunnel and receive the exact bytes back.
+- Payload integrity survives the tested path.
+
+**Not yet proven:**
+- That the endpoints interoperate with the llama.cpp RPC protocol.
+- That a single model is allocated across four CPU backends.
+- That the full advertised 64 GB can be used as model memory.
+- That distributed inference is faster than one runner.
+- That the measured 2 MiB rates represent sustained transport capacity.
+
+## Next stage: actual llama.cpp RPC
+
+1. Build a pinned llama.cpp revision with `GGML_RPC=ON` on all four runners.
+2. Replace the three remote echo processes with `ggml-rpc-server`, each bound to loopback.
+3. Keep the Chisel credentials, host-key pinning, and reverse listeners unchanged.
+4. On Runner 0, enumerate the remote CPU devices and verify that all three register.
+5. Run a small CPU-compatible GGUF model with an explicit split over local and remote devices.
+6. Capture layer/device allocation, prompt processing, time to first token, decode tokens/s, per-worker CPU and memory, network bytes, and correctness against a single-runner baseline.
+7. Only claim distributed execution if the logs prove the same model's layers are actually assigned to multiple CPU backends.
+
+The llama.cpp RPC backend is experimental. Keep this as a disposable test environment and do not expose its unauthenticated RPC listener to untrusted networks.
