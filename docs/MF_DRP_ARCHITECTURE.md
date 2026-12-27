@@ -123,7 +123,7 @@ Initial operators:
 
 The checked-in demo composes a 16×32 tensor through nonlinear FP4 mapping, 2D neighbour mixing, transpose, a second branch and recombination. Its full 512-element result is compared against an independent scalar reference. Local C++17 compilation and self-test pass.
 
-This is the graph interpreter/scheduler milestone, not a native-code graph compiler. It currently runs in one process using scalar code. Worker placement, AVX2 kernel registration, cost-based tiling, distributed graph messages and 3D/4D shape metadata remain future steps.
+This is the graph interpreter/scheduler milestone, not a native-code graph compiler. The typed arithmetic graph remains a single-process scalar reference. A separate 2D lattice graph runtime has an AVX2-hybrid build for four elementwise nibble operators. Unified graph IR, worker placement, cost-based tiling, distributed graph messages and 3D/4D shape metadata remain future steps.
 
 
 ## Executable graph descriptor v1
@@ -182,3 +182,8 @@ The graph is presently executed locally by the coordinator. The separate
 four-runner matrix tile still uses artifact relay. Mapping graph tiles onto
 worker processes and replacing artifact staging with direct transport are
 the next integration milestones.
+
+
+### Separate graph descriptor grammars
+
+The typed arithmetic prototype uses \`MFGRAPH 1\`; the 2D tensor-lattice prototype uses \`MFLATTICE 1\`. They are intentionally distinct formats because their node types and tensor semantics differ. A future integration should normalize both to a shared typed IR rather than mixing the parser grammars.

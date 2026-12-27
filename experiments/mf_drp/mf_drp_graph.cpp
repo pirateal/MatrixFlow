@@ -80,8 +80,8 @@ static Graph parse_graph(const std::string& path) {
         if (!(ss >> kind)) continue;
         if (!header) {
             std::string version, extra;
-            if (kind!="MFGRAPH" || !(ss>>version) || version!="1" || (ss>>extra))
-                throw std::runtime_error("line " + std::to_string(line_no) + ": expected MFGRAPH 1");
+            if (kind!="MFLATTICE" || !(ss>>version) || version!="1" || (ss>>extra))
+                throw std::runtime_error("line " + std::to_string(line_no) + ": expected MFLATTICE 1");
             header=true;
             continue;
         }
@@ -118,7 +118,7 @@ static Graph parse_graph(const std::string& path) {
             throw std::runtime_error("line " + std::to_string(line_no) + ": unknown declaration " + kind);
         }
     }
-    if (!header) throw std::runtime_error("empty graph or missing MFGRAPH 1 header");
+    if (!header) throw std::runtime_error("empty graph or missing MFLATTICE 1 header");
     if (g.output.empty()) throw std::runtime_error("graph must declare exactly one output tensor");
     return g;
 }

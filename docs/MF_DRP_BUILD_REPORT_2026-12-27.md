@@ -131,7 +131,7 @@ Local build and test results:
 - Full output comparison against an independent scalar reference: exact PASS.
 - Deterministic demo output checksum: \`2188098810294502337\`.
 
-This layer is a scalar graph interpreter and dependency scheduler. It is not yet AVX2-compiled, distributed across workers, or a learned neural operator. The 2D cross-mix stencil is explicitly not claimed to be reversible.
+This is the single-process 2D lattice graph runtime. A separately compiled AVX2-hybrid build now vectorizes four nibble-wise operators; the graph is not yet partitioned across workers or connected to learned neural operators. The 2D cross-mix stencil is explicitly not claimed to be reversible.
 
 The coordinator workflow was also corrected to check out the repository before compiling source files. A new Actions run triggered by the graph-runtime commit must validate the graph in the hosted environment. The earlier distributed arithmetic run remains a separate result and must not be confused with this new graph-runtime validation.
 
@@ -235,3 +235,13 @@ four-runner circuit passed.
   it had not completed when this report was updated.
 - The four-runner artifact path remains GitHub Actions store-and-forward. It
   does not provide direct TCP/peer transport or a coherent shared cache.
+
+
+## Graph prototype boundaries
+
+Two complementary graph prototypes are present and deliberately use different descriptor headers:
+
+- \`MFGRAPH 1\` in \`experiments/mf_drp_graph/mf_graph.cpp\` is a typed arithmetic graph: packed FP4 input, nonlinear four-nibble transform, signed-INT4 unpacking and multiplication, INT32 branch join, and checked INT64 reduction.
+- \`MFLATTICE 1\` in \`experiments/mf_drp/mf_drp_graph.cpp\` is a 2D nibble-lattice graph: row/column neighbour mixing, transpose, branches and recombination, with scalar and AVX2-hybrid elementwise execution.
+
+These are separate prototypes, not yet one unified compiler/runtime. Their eventual integration should use a common typed tensor/graph IR while retaining the appropriate operator backends.

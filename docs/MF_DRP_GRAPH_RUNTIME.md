@@ -1,4 +1,4 @@
-# MatrixFlow MF-DRP Graph Runtime v1
+# MatrixFlow MF-DRP 2D Lattice Graph Runtime v1
 
 ## Purpose
 
@@ -14,7 +14,7 @@ It is an interpreter plus a dependency scheduler, not yet a native-code compiler
 
 ## Graph description
 
-A graph begins with \`MFGRAPH 1\`. Input tensors are declared with a name, row count, column count and deterministic test-data seed:
+A graph begins with \`MFLATTICE 1\`. Input tensors are declared with a name, row count, column count and deterministic test-data seed:
 
 \`\`\`text
 MFGRAPH 1
@@ -91,3 +91,8 @@ Each result is masked to the low four bits, preserving the nibble arithmetic con
 The workflow builds a portable scalar binary and, when \`/proc/cpuinfo\` advertises AVX2, a separate AVX2-targeted binary. Both run the exhaustive FP4 test and the graph reference comparison. The workflow requires their final checksums to match exactly.
 
 This is a correctness-validated hybrid kernel path, not yet evidence of a measured speedup. It stores one nibble per byte in this prototype; packed two-nibbles-per-byte execution is a separate optimization still to be implemented. The AVX2 executable is build-target-specific; a production single-binary runtime should add safe CPU-feature dispatch before selecting the AVX2 path.
+
+
+## Relationship to the typed arithmetic graph
+
+This descriptor is named \`MFLATTICE 1\` to distinguish it from the separate typed arithmetic graph format, \`MFGRAPH 1\`, implemented in \`experiments/mf_drp_graph/mf_graph.cpp\`. The formats are not interchangeable. The lattice runtime is focused on 2D nibble layouts and neighbourhood transforms; the typed arithmetic runtime is focused on packed FP4 to INT4 arithmetic and reductions. A shared graph IR is a future integration task.
