@@ -1,6 +1,7 @@
 // MatrixFlow Distributed Reconfigurable Processor (MF-DRP) reference tile.
 // Portable scalar implementation: correctness oracle for later AVX2 backends.
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -112,29 +113,53 @@ static int selftest() {
              <<" unique_outputs=65536 shard_signatures=distinct reversible=PASS\n";
     return 0;
 }
-static int worker(int shard,const char* manifest,const char* output) {
+static int worker(int shard,const char* manifest,const char* output,int duration_ms) {
     std::ifstream m(manifest);
     int n=0,w=0,seed=0;
     if(!(m>>n>>w>>seed) || n!=N || w!=WORKERS || seed!=SEED) {
         std::cerr<<"invalid manifest\n"; return 2;
     }
     if(shard<0 || shard>=WORKERS) return 3;
+    if(duration_ms<0 || duration_ms>60000) {
+        std::cerr<<"duration_ms must be between 0 and 60000\n"; return 9;
+    }
     const int begin=N*shard/WORKERS, end=N*(shard+1)/WORKERS;
+    std::vector<int64_t> final_partials(N);
+    std::uint64_t work_checksum=1469598103934665603ull;
+    std::uint64_t passes=0;
+    const auto started=std::chrono::steady_clock::now();
+    do {
+        for(int i=0;i<N;++i) {
+            int64_t partial=0;
+            for(int j=begin;j<end;++j)
+                partial += int64_t(weight(i,j))*input_value(j);
+            final_partials[static_cast<std::size_t>(i)]=partial;
+            work_checksum=mix(work_checksum,
+                uint64_t(partial)^uint64_t(i)^(passes*0x9e3779b97f4a7c15ull));
+        }
+        ++passes;
+    } while(duration_ms>0 &&
+            std::chrono::steady_clock::now()-started <
+                std::chrono::milliseconds(duration_ms));
+    const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now()-started).count();
+
     std::ofstream out(output);
     if(!out) return 4;
     uint64_t checksum=1469598103934665603ull;
     out<<shard<<" "<<begin<<" "<<(end-begin)<<"\n";
     for(int i=0;i<N;++i) {
-        int64_t partial=0;
-        for(int j=begin;j<end;++j)
-            partial += int64_t(weight(i,j))*input_value(j);
-        checksum=mix(checksum,uint64_t(partial)^uint64_t(i));
-        out<<i<<" "<<partial<<"\n";
+        const auto value=final_partials[static_cast<std::size_t>(i)];
+        checksum=mix(checksum,uint64_t(value)^uint64_t(i));
+        out<<i<<" "<<value<<"\n";
     }
     out<<"checksum "<<checksum<<"\n";
     std::cout<<"MF_DRP_TILE shard="<<shard<<" rows="<<N
              <<" input_columns="<<begin<<".."<<(end-1)
-             <<" nonlinear_fp4=ON checksum="<<checksum<<" PASS\n";
+             <<" nonlinear_fp4=ON passes="<<passes
+             <<" active_ms="<<elapsed
+             <<" work_checksum="<<work_checksum
+             <<" result_checksum="<<checksum<<" PASS\n";
     return 0;
 }
 static int verify(const char* dir) {
@@ -180,8 +205,10 @@ static int verify(const char* dir) {
 int main(int argc,char**argv) {
     if(argc==2 && std::string(argv[1])=="selftest") return mf::selftest();
     if(argc==5 && std::string(argv[1])=="worker")
-        return mf::worker(std::atoi(argv[2]),argv[3],argv[4]);
+        return mf::worker(std::atoi(argv[2]),argv[3],argv[4],0);
+    if(argc==6 && std::string(argv[1])=="worker")
+        return mf::worker(std::atoi(argv[2]),argv[3],argv[4],std::atoi(argv[5]));
     if(argc==3 && std::string(argv[1])=="verify") return mf::verify(argv[2]);
-    std::cerr<<"usage: mf_drp selftest | worker <shard> <manifest> <output> | verify <directory>\n";
+    std::cerr<<"usage: mf_drp selftest | worker <shard> <manifest> <output> [duration_ms] | verify <directory>\n";
     return 1;
 }

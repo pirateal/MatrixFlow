@@ -71,27 +71,28 @@ jobs:
           done
           printf 'l3_bytes %s\nbenchmark_exit_code %s\n' "$max_l3" "$bench_rc" >> out/worker-${{ matrix.id }}.txt
           echo "worker=${{ matrix.id }} unique_l3_bytes=$max_l3 benchmark_exit_code=$bench_rc"
-      - name: Sustain compute on qualifying large-L3 nodes
-        shell: bash
-        run: |
-          l3=$(awk '$1=="l3_bytes"{print $2}' out/worker-${{ matrix.id }}.txt | tail -n1)
-          if [ "${l3:-0}" -ge 268435456 ]; then
-            echo "QUALIFYING_L3_NODE=YES bytes=$l3; bounded cache-resident compute for 30 seconds"
-            ./cache_fabric_bench ${{ matrix.id }} out/sustained-${{ matrix.id }}.txt 30 | tee out/sustained-console.txt
-          else
-            echo "QUALIFYING_L3_NODE=NO bytes=${l3:-0}"
-          fi
-      - name: Validate FP4 cell and execute all four candidate shards
+      - name: Run four MatrixFlow shards concurrently
         shell: bash
         run: |
           set -euo pipefail
           g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp.cpp -o mf_drp
           ./mf_drp selftest
           echo '512 4 20261227' > manifest.txt
+          duration_ms=30000
+          declare -a pids=()
           for shard in 0 1 2 3; do
-            echo "MF_DRP_SHARD_START candidate=${{ matrix.id }} shard=$shard epoch=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            ./mf_drp worker "$shard" manifest.txt "out/partial-${{ matrix.id }}-$shard.txt"
-            echo "MF_DRP_SHARD_FINISH candidate=${{ matrix.id }} shard=$shard epoch=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            (
+              start_ns=$(date +%s%N)
+              printf 'MF_DRP_SHARD_START candidate=${{ matrix.id }} shard=%s start_ns=%s\n' "$shard" "$start_ns" > "out/shard-$shard.log"
+              ./mf_drp worker "$shard" manifest.txt "out/partial-${{ matrix.id }}-$shard.txt" "$duration_ms" >> "out/shard-$shard.log" 2>&1
+              finish_ns=$(date +%s%N)
+              printf 'MF_DRP_SHARD_FINISH candidate=${{ matrix.id }} shard=%s finish_ns=%s\n' "$shard" "$finish_ns" >> "out/shard-$shard.log"
+            ) &
+            pids[$shard]=$!
+          done
+          for shard in 0 1 2 3; do
+            wait "${pids[$shard]}"
+            cat "out/shard-$shard.log"
           done
       - name: Compile and validate the programmable graph runtime
         shell: bash
@@ -168,8 +169,22 @@ jobs:
             read -r l3 id rate rc <<< "${chosen[$shard]}"
             test -s "inbox/cache-candidate-${id}/partial-${id}-${shard}.txt"
             cp "inbox/cache-candidate-${id}/partial-${id}-${shard}.txt" "combined/worker-${shard}.txt"
-            echo "MF_DRP_SHARD_SELECTED shard=$shard candidate=$id l3_bytes=$l3 effective_read_GBps=$rate"
+            log="inbox/cache-candidate-${id}/shard-${shard}.log"
+            test -s "$log"
+            start_ns=$(awk '/MF_DRP_SHARD_START/{for(i=1;i<=NF;i++) if($i ~ /^start_ns=/){sub(/^start_ns=/,"",$i); print $i}}' "$log")
+            finish_ns=$(awk '/MF_DRP_SHARD_FINISH/{for(i=1;i<=NF;i++) if($i ~ /^finish_ns=/){sub(/^finish_ns=/,"",$i); print $i}}' "$log")
+            test -n "$start_ns" && test -n "$finish_ns"
+            echo "$start_ns $finish_ns $shard $id $l3" >> selected-intervals.tsv
+            echo "MF_DRP_SHARD_SELECTED shard=$shard candidate=$id l3_bytes=$l3 effective_read_GBps=$rate start_ns=$start_ns finish_ns=$finish_ns"
           done
+          latest_start=$(awk 'BEGIN{m=0} $1>m{m=$1} END{print m}' selected-intervals.tsv)
+          earliest_finish=$(awk 'NR==1 || $2<m{m=$2} END{print m}' selected-intervals.tsv)
+          if [ "$earliest_finish" -gt "$latest_start" ]; then
+            overlap_ns=$((earliest_finish-latest_start))
+            echo "MF_DRP_SIMULTANEOUS_SHARDS=PASS overlap_ns=$overlap_ns"
+          else
+            echo "MF_DRP_SIMULTANEOUS_SHARDS=NOT_MET latest_start_ns=$latest_start earliest_finish_ns=$earliest_finish"
+          fi
           g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp.cpp -o mf_drp_verify
           ./mf_drp_verify verify combined
           g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp_graph/mf_graph.cpp -o mf_graph_verify

@@ -187,3 +187,10 @@ the next integration milestones.
 ### Separate graph descriptor grammars
 
 The typed arithmetic prototype uses \`MFGRAPH 1\`; the 2D tensor-lattice prototype uses \`MFLATTICE 1\`. They are intentionally distinct formats because their node types and tensor semantics differ. A future integration should normalize both to a shared typed IR rather than mixing the parser grammars.
+
+
+### Concurrent tile execution
+
+The distributed worker has an optional duration parameter. During a bounded execution window it repeatedly computes its actual FP4-input / INT4 coefficient tile, preserving the final exact partial result for the coordinator. The workflow launches four shard processes concurrently per candidate host and records start/end timestamps. The coordinator selects four distinct hosts and checks whether the four selected shard intervals overlap before reporting a simultaneous-shard pass.
+
+This is intentionally redundant candidate execution: ephemeral GitHub Actions runners cannot be retained and re-assigned after cache discovery. It is a concurrency proof using artifact-relayed output, not live inter-worker messaging. The duration is bounded to 30 seconds.

@@ -245,3 +245,20 @@ Two complementary graph prototypes are present and deliberately use different de
 - \`MFLATTICE 1\` in \`experiments/mf_drp/mf_drp_graph.cpp\` is a 2D nibble-lattice graph: row/column neighbour mixing, transpose, branches and recombination, with scalar and AVX2-hybrid elementwise execution.
 
 These are separate prototypes, not yet one unified compiler/runtime. Their eventual integration should use a common typed tensor/graph IR while retaining the appropriate operator backends.
+
+
+## Four-way sustained MatrixFlow tile test
+
+A follow-up implementation changes the candidate stage from a short sequential partial calculation to four independent MatrixFlow worker processes launched concurrently on each runner. The worker command accepts an optional bounded duration; each process repeatedly executes its actual FP4-input / signed-INT4 tile reduction and retains the exact final partial vector for coordinator verification.
+
+The new workflow:
+- Starts four shard processes concurrently on every candidate host.
+- Runs each for 30 seconds, rather than using a separate cache-only sustain loop.
+- Records nanosecond start and finish timestamps in a sidecar log for each shard.
+- Selects the four best distinct physical runner jobs using their reported L3 capacity.
+- Checks the four selected intervals and emits \`MF_DRP_SIMULTANEOUS_SHARDS=PASS\` only if all four overlap.
+- Still verifies all selected partials against the unchanged serial scalar reference.
+
+This is a stronger concurrency experiment, but it deliberately computes all four shard alternatives on each candidate machine before selection. It is redundant speculative work used because Actions runners are ephemeral; the coordinator cannot send a new shard assignment to a runner after topology discovery. The artifact path remains store-and-forward, not live peer-to-peer communication.
+
+The updated workflow has been committed; its run must pass before claiming four-way simultaneous MatrixFlow shard execution. The older successful run [#52057234267](https://github.com/pirateal/MatrixFlow/actions/runs/52057234267) remains the validated baseline: four distinct 480 MiB-L3 candidate jobs were selected from five cache-qualified hosts, and distributed arithmetic verification passed. In that prior run, selected shard calculations were staggered, which is why this duration-bounded test was added.
