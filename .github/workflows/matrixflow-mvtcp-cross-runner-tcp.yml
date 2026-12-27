@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - cache-aware-matrixflow-lab
+      - mvtcp/phase-next-batch-tuning
     paths:
       - ".github/workflows/matrixflow-mvtcp-cross-runner-tcp.yml"
       - "experiments/network_controller/agent.py"
