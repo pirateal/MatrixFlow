@@ -34,7 +34,7 @@ jobs:
           BASE="https://github.com/jpillora/chisel/releases/download/v${VERSION}"
           curl -fsSL "${BASE}/chisel_${VERSION}_linux_amd64.gz" -o /tmp/chisel.gz
           curl -fsSL "${BASE}/chisel_${VERSION}_checksums.txt" -o /tmp/chisel_checksums.txt
-          grep "chisel_${VERSION}_linux_amd64.gz" /tmp/chisel_checksums.txt | sha256sum -c -
+          (cd /tmp && grep "chisel_${VERSION}_linux_amd64.gz" /tmp/chisel_checksums.txt | sha256sum -c -)
           gzip -dc /tmp/chisel.gz > /tmp/chisel
           chmod 0755 /tmp/chisel
           /tmp/chisel --help >/dev/null
