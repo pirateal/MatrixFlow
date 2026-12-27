@@ -114,7 +114,7 @@ Features : fp asimd aes sha1 sha2 crc32 atomics sve
         })
         self.assertIsNone(row["cpu_model"])
         self.assertIsNone(row["memory_read_gbs"])
-        self.assertIsNone(row["github_tcp_median_ms"])
+        self.assertIsNone(row["github_tcp_connect_dns_ms"])
 
     def test_report_generation_empty_and_single_profile(self):
         with tempfile.TemporaryDirectory() as temp:
