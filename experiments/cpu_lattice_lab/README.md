@@ -1,42 +1,55 @@
 # MatrixFlow CPU Lattice Lab
 
-This experiment establishes a low-level CPU baseline for packed signed INT4
-lattice arithmetic. It separates correctness from speed claims.
+This lab separates exact arithmetic, representation transforms, and performance
+claims. Every optimized path is checked against an exact reference before timing
+results are accepted.
 
-## Implemented
-- Two signed 4-bit values per byte (two's-complement nibble encoding).
-- Scalar packed-dot-product reference.
-- Optional AVX2 path: unpack 32 signed nibbles per loop, widen to 16-bit
-  lanes, multiply, pairwise accumulate into 32-bit lanes, reduce to 64-bit.
-- Exact output comparison before speedup is reported.
-- GitHub Actions matrix with two independent CPU jobs: portable and AVX2.
+## Implemented CPU paths
+
+- Packed signed INT4 dot-product reference (two's-complement nibbles).
+- Optional AVX2 packed dot-product and tiled GEMM baselines.
+- Decode-once INT4 GEMM baseline, including full unpack cost.
+- **Staged tile-reuse INT4 GEMM:** decodes active A and B tiles into scratch
+  buffers, then reuses each decoded A value across the output-column tile and
+  each decoded B value across the output-row tile. Sweeps 2x2, 2x4, 2x8,
+  4x2, 4x4, 4x8, 8x2, 8x4 and 8x8 output tiles with K tiles of 32.
+- **Nonlinear 4D FP4 lattice transform:** a triangular cross-axis mapping over
+  Z16. Each coordinate is a nibble; later axes depend nonlinearly on earlier
+  axes. The inverse is applied in reverse order and exhaustively checked over
+  all 16^4 = 65,536 possible cells.
+
+The 4D experiment is a structural correctness proof, not a performance or
+compression claim. It establishes an exactly reversible nonlinear coordinate
+mixing primitive that can be used as a building block for subsequent
+lattice-compute experiments.
 
 ## Run locally
-Portable:
-```bash
-g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/cpu_lattice_lab/packed_int4_dot.cpp -o packed_int4_dot
-./packed_int4_dot 1048576 11
-```
-AVX2 on a compatible x86 CPU:
-```bash
-g++ -O3 -mavx2 -DMF_AVX2 -std=c++17 experiments/cpu_lattice_lab/packed_int4_dot.cpp -o packed_int4_dot
-./packed_int4_dot 1048576 11
-```
 
-## Interpretation and limitations
-This is one primitive, not end-to-end neural-network inference. It does not yet
-include FP4 E2M1, matrix tiling, activation fusion, attention, cache-blocked GEMM,
-expert routing, or model-quality evaluation. The speedup compares AVX2 packed
-arithmetic against scalar packed arithmetic on the same runner. Retain lscpu
-output with each result because hosted CPU models and load can vary.
+~~~~
+g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/cpu_lattice_lab/staged_reuse_int4_gemm.cpp -o staged_reuse_int4_gemm
+./staged_reuse_int4_gemm 128 5
 
-Next experiments: SIMD unpack + dot; pre-unpacked SIMD dot; tiled packed GEMM;
-fused dequantise/multiply/accumulate; expert-axis shared-basis reconstruction
-including reconstruction cost. A compact representation is only an acceleration
-if the complete load/decode/compute/store path is faster or reduces data traffic.
+g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/cpu_lattice_lab/cross_lattice_fp4.cpp -o cross_lattice_fp4
+./cross_lattice_fp4
+~~~~
+
+The existing packed and AVX2 baselines can be built using the commands in the
+source files and the workflow.
+
+## Measurement rules
+
+- Compare speed only within the same runner and build.
+- Include decode/staging cost; do not compare a pre-decoded kernel alone with a
+  packed end-to-end path.
+- Keep hardware details and working-set sizes with each result.
+- Treat exactness and speed as separate outcomes.
+- A representation is useful for acceleration only if the complete
+  load/decode/compute/store path improves latency or data movement.
 
 ## CI execution
-The workflow is installed on the default branch and runs two independent
-GitHub-hosted Ubuntu CPU jobs in parallel. Each job records CPU details, checks
-exact arithmetic, measures median latency, and uploads a text artifact.
-Benchmark numbers are only accepted after the correctness check passes.
+
+Four GitHub-hosted Ubuntu jobs run portable and AVX2 builds on Ubuntu 22.04 and
+24.04. Each job has a 15-minute hard timeout, runs bounded correctness and
+benchmark sweeps, and uploads compact text artifacts. The previous two-hour
+soak loop has been removed from this workflow; endurance testing is a separate,
+opt-in activity rather than part of normal development.
