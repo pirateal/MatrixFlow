@@ -15,30 +15,18 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - id: 0
-            runner: ubuntu-22.04
-          - id: 1
-            runner: ubuntu-24.04
-          - id: 2
-            runner: ubuntu-22.04
-          - id: 3
-            runner: ubuntu-24.04
-          - id: 4
-            runner: ubuntu-22.04
-          - id: 5
-            runner: ubuntu-24.04
-          - id: 6
-            runner: ubuntu-22.04
-          - id: 7
-            runner: ubuntu-24.04
-          - id: 8
-            runner: ubuntu-22.04
-          - id: 9
-            runner: ubuntu-24.04
-          - id: 10
-            runner: ubuntu-22.04
-          - id: 11
-            runner: ubuntu-24.04
+          - { id: 0, runner: ubuntu-22.04 }
+          - { id: 1, runner: ubuntu-24.04 }
+          - { id: 2, runner: ubuntu-22.04 }
+          - { id: 3, runner: ubuntu-24.04 }
+          - { id: 4, runner: ubuntu-22.04 }
+          - { id: 5, runner: ubuntu-24.04 }
+          - { id: 6, runner: ubuntu-22.04 }
+          - { id: 7, runner: ubuntu-24.04 }
+          - { id: 8, runner: ubuntu-22.04 }
+          - { id: 9, runner: ubuntu-24.04 }
+          - { id: 10, runner: ubuntu-22.04 }
+          - { id: 11, runner: ubuntu-24.04 }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -48,10 +36,38 @@ jobs:
         run: |
           lscpu
           lscpu -e=CPU,CORE,SOCKET,NODE,CACHE,ONLINE || true
-      - name: Run 32 MiB cache-reuse workload
+      - name: Run bounded cache-reuse workload and save topology
+        shell: bash
         run: |
           mkdir -p out
-          ./cache_fabric_bench ${{ matrix.id }} out/worker-${{ matrix.id }}.txt | tee out/console.txt
+          set +e
+          ./cache_fabric_bench ${{ matrix.id }} out/worker-${{ matrix.id }}.txt 2>&1 | tee out/console.txt
+          bench_rc=${PIPESTATUS[0]}
+          set -e
+          touch out/worker-${{ matrix.id }}.txt
+          declare -A seen=()
+          max_l3=0
+          for idx in /sys/devices/system/cpu/cpu[0-9]*/cache/index*; do
+            [ -f "$idx/level" ] || continue
+            [ "$(cat "$idx/level")" = "3" ] || continue
+            id="$(cat "$idx/id" 2>/dev/null || echo unknown)"
+            shared="$(cat "$idx/shared_cpu_list" 2>/dev/null || echo unknown)"
+            size="$(cat "$idx/size" 2>/dev/null || echo 0)"
+            key="$id|$shared|$size"
+            [ -z "${seen[$key]+x}" ] || continue
+            seen[$key]=1
+            number="${size%[KMG]}"
+            unit="${size: -1}"
+            case "$unit" in
+              K) bytes=$((number * 1024));;
+              M) bytes=$((number * 1024 * 1024));;
+              G) bytes=$((number * 1024 * 1024 * 1024));;
+              *) bytes=$number;;
+            esac
+            (( bytes > max_l3 )) && max_l3=$bytes
+          done
+          printf 'l3_bytes %s\nbenchmark_exit_code %s\n' "$max_l3" "$bench_rc" >> out/worker-${{ matrix.id }}.txt
+          echo "worker=${{ matrix.id }} unique_l3_bytes=$max_l3 benchmark_exit_code=$bench_rc"
       - uses: actions/upload-artifact@v4
         with:
           name: cache-candidate-${{ matrix.id }}
@@ -75,10 +91,11 @@ jobs:
             test -s "$f"
             l3=$(awk '$1=="l3_bytes"{print $2}' "$f")
             rate=$(awk '$1=="effective_read_GBps"{print $2}' "$f")
-            printf '%s\t%s\t%s\n' "$l3" "$id" "$rate" >> candidates.tsv
+            rc=$(awk '$1=="benchmark_exit_code"{print $2}' "$f")
+            printf '%s\t%s\t%s\t%s\n' "$l3" "$id" "${rate:-NA}" "${rc:-NA}" >> candidates.tsv
           done
           sort -rn candidates.tsv -o candidates.tsv
-          echo '--- Highest-cache candidates (bytes, worker, effective GB/s) ---'
+          echo '--- Candidates (unique L3 bytes, worker, effective GB/s, benchmark exit) ---'
           cat candidates.tsv
           count=$(awk '$1 >= 268435456 {n++} END {print n+0}' candidates.tsv)
           echo "high_cache_candidates_ge_256MiB=$count"
@@ -87,5 +104,5 @@ jobs:
             head -n 4 candidates.tsv
           else
             echo "selected_four_nodes=NOT_YET available_candidates=$count required=4"
-            echo "This batch did not find four >=256 MiB hosts; repeat the bounded candidate hunt."
+            exit 1
           fi
