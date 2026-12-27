@@ -47,9 +47,11 @@ class CoordinatorIntegrationTests(unittest.TestCase):
         server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         server_context.load_cert_chain(os.environ["MFNF_TLS_CERT"],
                                        os.environ["MFNF_TLS_KEY"])
-        coordinator = Coordinator(b"secret", server_context, max_pending=1)
-        self.assertEqual(coordinator.max_pending, 1)
-        coordinator.close()
+        coordinator = Coordinator(b"secret", server_context, max_pending=1).start()
+        try:
+            self.assertEqual(coordinator.max_pending, 1)
+        finally:
+            coordinator.close()
 
 
 if __name__ == "__main__":
