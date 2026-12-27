@@ -127,3 +127,5 @@ int main(int argc, char** argv) {
               << " checksum=" << checksum << " status=PASS\n";
     return std::isfinite(checksum) && seconds > 0.0 ? 0 : 5;
 }
+
+// Fresh allocation retry marker: benchmark remains deterministic across cohorts.
