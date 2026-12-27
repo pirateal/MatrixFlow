@@ -84,6 +84,15 @@ jobs:
           for n in 65536 1048576 16777216; do
             ./packed_int4_avx2_maddubs "$n" 5
           done | tee packed-int4-avx2-${{ matrix.suffix }}.txt
+            fused-avx2-dot-${{ matrix.suffix }}.txt
+      - name: Compile fused AVX2 nibble-unpack dot kernel
+        run: |
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/fused_avx2_int4_dot.cpp -o fused_avx2_int4_dot
+      - name: Run fused AVX2 nibble-unpack dot size sweep
+        run: |
+          for n in 65536 1048576 16777216; do
+            ./fused_avx2_int4_dot "$n" 5
+          done | tee fused-avx2-dot-${{ matrix.suffix }}.txt
       - name: Compile and exhaustively validate nonlinear 4D FP4 lattice
         run: |
           g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/cpu_lattice_lab/cross_lattice_fp4.cpp -o cross_lattice_fp4
