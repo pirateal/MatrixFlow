@@ -5,11 +5,25 @@ The coordinator authenticates a signed tile packet and forwards it to its
 destination. This is a localhost transport test, not a WAN/NAT test.
 """
 from __future__ import annotations
-import base64, hashlib, hmac, json, socket, struct, threading, time
+import base64, hashlib, hmac, json, os, socket, ssl, struct, threading, time
 from mfnf_tile_envelope import TileEnvelope, to_mf4_frame, from_mf4_frame
 from mf_tcp_protocol import encode_frame, recv_frame
 
 TOKEN = b"ephemeral-test-token-generated-per-run"
+
+def tls_contexts():
+    """Build verified TLS contexts from ephemeral CI-generated test material."""
+    cert = os.environ["MFNF_TLS_CERT"]
+    key = os.environ["MFNF_TLS_KEY"]
+    ca = os.environ["MFNF_TLS_CA"]
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.minimum_version = ssl.TLSVersion.TLSv1_2
+    server.load_cert_chain(certfile=cert, keyfile=key)
+    client = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=ca)
+    client.minimum_version = ssl.TLSVersion.TLSv1_2
+    client.check_hostname = True
+    client.verify_mode = ssl.CERT_REQUIRED
+    return server, client
 A=(1,2,3,4); B=(5,6,7,7)
 
 def send_record(sock, record):
@@ -33,7 +47,8 @@ def signature(frame_bytes):
     return hmac.new(TOKEN,frame_bytes,hashlib.sha256).hexdigest()
 
 class Relay:
-    def __init__(self):
+    def __init__(self, tls_server_context):
+        self.tls_server_context = tls_server_context
         self.server=socket.socket()
         self.server.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
         self.server.bind(("127.0.0.1",0)); self.server.listen()
@@ -49,6 +64,7 @@ class Relay:
         except Exception as e: self.errors.append(str(e))
     def handle(self,conn):
         try:
+            conn = self.tls_server_context.wrap_socket(conn, server_side=True)
             hello=recv_record(conn)
             worker=hello["worker"]
             expected=hmac.new(TOKEN,("register:"+worker).encode(),hashlib.sha256).hexdigest()
@@ -81,8 +97,9 @@ class Relay:
         try: self.server.close()
         except OSError: pass
 
-def worker(worker_id, port, output, ready, start_event):
-    s=socket.create_connection(("127.0.0.1",port),timeout=5)
+def worker(worker_id, port, output, ready, start_event, tls_client_context):
+    raw = socket.create_connection(("127.0.0.1",port),timeout=5)
+    s = tls_client_context.wrap_socket(raw, server_hostname="localhost")
     auth=hmac.new(TOKEN,("register:"+worker_id).encode(),hashlib.sha256).hexdigest()
     send_record(s,{"worker":worker_id,"auth":auth})
     ready.set(); start_event.wait(5)
@@ -114,11 +131,12 @@ def worker(worker_id, port, output, ready, start_event):
     s.close()
 
 def run():
-    relay=Relay(); relay.start()
+    tls_server_context, tls_client_context = tls_contexts()
+    relay=Relay(tls_server_context); relay.start()
     ready_a=threading.Event(); ready_b=threading.Event(); go=threading.Event()
     output={}
-    a=threading.Thread(target=worker,args=("worker-a",relay.port,output,ready_a,go))
-    b=threading.Thread(target=worker,args=("worker-b",relay.port,output,ready_b,go))
+    a=threading.Thread(target=worker,args=("worker-a",relay.port,output,ready_a,go,tls_client_context))
+    b=threading.Thread(target=worker,args=("worker-b",relay.port,output,ready_b,go,tls_client_context))
     started=time.perf_counter(); a.start(); b.start()
     if not ready_a.wait(5) or not ready_b.wait(5): raise RuntimeError("workers did not connect")
     if not relay.registered.wait(5): raise RuntimeError("relay did not authenticate both workers")
@@ -128,8 +146,8 @@ def run():
     expected=[19,20,43,46]
     if output.get("result")!=expected: raise AssertionError(f"{output.get('result')} != {expected}")
     if relay.errors: raise RuntimeError("; ".join(relay.errors))
-    print(json.dumps({"passed":True,"transport":"live TCP loopback via authenticated relay",
+    print(json.dumps({"passed":True,"transport":"TLS 1.2+ live TCP loopback via authenticated relay",
         "workers":2,"result":output["result"],"elapsed_ms":elapsed,
-        "payload_bytes":4,"hmac_sha256":True},sort_keys=True))
+        "payload_bytes":4,"tls_verified":True,"hmac_sha256":True},sort_keys=True))
 
 if __name__=="__main__": run()
