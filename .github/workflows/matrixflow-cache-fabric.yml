@@ -99,9 +99,9 @@ jobs:
           for id in $(seq 0 11); do
             f="inbox/cache-candidate-${id}/worker-${id}.txt"
             test -s "$f"
-            l3=$(awk '$1=="l3_bytes"{print $2}' "$f")
-            rate=$(awk '$1=="effective_read_GBps"{print $2}' "$f")
-            rc=$(awk '$1=="benchmark_exit_code"{print $2}' "$f")
+            l3=$(awk '$1=="l3_bytes"{v=$2} END{if(v!="") print v}' "$f")
+            rate=$(awk '$1=="effective_read_GBps"{v=$2} END{if(v!="") print v}' "$f")
+            rc=$(awk '$1=="benchmark_exit_code"{v=$2} END{if(v!="") print v}' "$f")
             printf '%s\t%s\t%s\t%s\n' "$l3" "$id" "${rate:-NA}" "${rc:-NA}" >> candidates.tsv
           done
           sort -rn candidates.tsv -o candidates.tsv
@@ -111,7 +111,9 @@ jobs:
           echo "high_cache_candidates_ge_256MiB=$count"
           echo "batch_policy=rank all 12 random CPU allocations; retain top four qualifying machines when available"
           if [ "$count" -ge 4 ]; then
-            echo "selected_four_nodes=PASS aggregate_reported_L3_at_least_1GiB=PASS"
+            echo "selected_four_nodes=PASS"
+            echo "top_four_aggregate_L3_bytes=$(head -n 4 candidates.tsv | awk '{s+=$1} END{printf "%.0f",s}')"
+            echo "top_four_aggregate_L3_MiB=$(head -n 4 candidates.tsv | awk '{s+=$1} END{printf "%.2f",s/1048576}')"
             head -n 4 candidates.tsv
           else
             echo "selected_four_nodes=NOT_YET available_candidates=$count required=4"
