@@ -158,15 +158,23 @@ This gives us a measured foundation for a MatrixFlow CPU-first computational fra
 
 The MatrixFlow chip catalog's ALU, matrix memory, logic synthesis, virtualization and scheduler concepts now have a concrete native software benchmark: [MatrixFlow Cache-Resident Virtual Circuit Fabric](MATRIXFLOW_CACHE_CIRCUIT_FABRIC.md).
 
-The first implementation, [ICRB](../experiments/circuit_replication/matrix_circuit_replication.cpp), encodes 64 independent 4-bit ALUs in aligned bit-plane words. It verifies ADD-with-carry, XOR, AND and OR exactly against an independent scalar implementation. It includes exhaustive truth-table tests, seeded randomized tests, a quick profile, and a full working-set sweep from 16 MiB through 512 MiB.
+The native circuit family now contains three exact-reference implementations:
 
-This is **virtual logical circuit replication**, not physical transistor replication. The working-set sizes are allocations, not proof of cache residency. The next target-host run must correlate throughput with cache-miss counters, latency and the actual cache topology.
+1. [ICRB isolated ALU population](../experiments/circuit_replication/matrix_circuit_replication.cpp): 64 independent 4-bit ALUs per bit-plane word, ADD-with-carry, XOR, AND and OR.
+2. [Stateful ALU/register-bank/ALU pipeline](../experiments/circuit_replication/matrix_pipeline_benchmark.cpp): independent per-lane stage opcodes and register selectors, with explicit same-cycle read-after-write behavior.
+3. [Recurrent two-ALU feedback circuit](../experiments/circuit_replication/matrix_feedback_benchmark.cpp): two sequential register writes per tick, four registers per lane, defined write conflicts and inter-tick state feedback.
+
+All three pass GitHub CI on the scalar-equivalence path. The feedback suite checks all 256 source/destination selector combinations and 65,536 seeded lanes over 32 consecutive state ticks. GitHub-hosted quick benchmarks completed with exact checksums; those results are representation-level baselines, not target Xeon measurements. See the [circuit fabric engineering record](MATRIXFLOW_CACHE_CIRCUIT_FABRIC.md).
+
+**Exact-target acquisition and measurement are now wired into the existing Xeon benchmark workflow.** [Run 52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105) was created by the workflow update and is currently queued. Its 256-candidate matrix runs up to 20 candidates in parallel, rejects anything other than Intel Xeon 6975P-C with exactly 480 MiB of guest-visible L3, compiles all three circuit programs on each match, runs their self-tests, and executes quick or full cache working-set profiles (default full: 16–512 MiB). Each exact-match host packages its CPU/cache/compiler metadata and all three result JSON files into a per-host artifact. It also retains existing cache/FP4 benchmarking for correlation. No target-host circuit measurement is claimed until this run uploads validated per-host reports.
+
+This is **virtual logical circuit replication**, not physical transistor replication. Requested working-set sizes are allocations, not proof of cache residency or dedicated physical cache ownership.
 
 Next work:
 
-1. Run the full ICRB profile on reacquired exact-target 6975P-C workers.
-2. Identify the practical L3 working-set knee rather than assuming all 480 MiB is usable.
-3. Add connected ALU/register-bank pipelines and compare them with a scalar circuit interpreter.
+1. Collect exact-target per-host reports and verify distinct runner IDs, CPU model, visible L3 and completion.
+2. Compare per-node ICRB, pipeline and feedback throughput with the cache/FP4 curves; identify the practical L3 working-set knee rather than assuming all 480 MiB is usable.
+3. Correlate throughput with hardware counters and dependent-load latency where the hosted VM exposes them; report unavailable counters rather than infer cache residency.
 4. Lower richer FP4, GF(2), Z16 and multidimensional MatrixFlow structures into the circuit template.
 5. Test distributed circuit-tile ownership and compact dependency transfers on four hosts before scaling toward 20.
 
