@@ -55,6 +55,48 @@ def _ram_bytes() -> int | None:
     return None
 
 
+
+def _cpu_capacity() -> tuple[float, str]:
+    """Return CPU capacity available to this process, respecting affinity and cgroups."""
+    logical = max(1, os.cpu_count() or 1)
+    capacity = float(logical)
+    sources = ["os.cpu_count"]
+    try:
+        affinity = len(os.sched_getaffinity(0))
+        if affinity > 0:
+            capacity = min(capacity, float(affinity))
+            sources.append("process-affinity")
+    except (AttributeError, OSError):
+        pass
+    try:
+        with open("/sys/fs/cgroup/cpu.max", encoding="ascii") as handle:
+            quota_text = handle.read().strip().split()
+        if len(quota_text) == 2 and quota_text[0] != "max":
+            quota, period = int(quota_text[0]), int(quota_text[1])
+            if quota > 0 and period > 0:
+                capacity = min(capacity, quota / period)
+                sources.append("cgroup-v2-quota")
+    except (OSError, ValueError, IndexError):
+        try:
+            with open("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", encoding="ascii") as qf:
+                quota = int(qf.read().strip())
+            with open("/sys/fs/cgroup/cpu/cpu.cfs_period_us", encoding="ascii") as pf:
+                period = int(pf.read().strip())
+            if quota > 0 and period > 0:
+                capacity = min(capacity, quota / period)
+                sources.append("cgroup-v1-quota")
+        except (OSError, ValueError):
+            pass
+    return max(0.1, capacity), "+".join(sources)
+
+
+def _physical_cpu_count() -> int | None:
+    try:
+        import psutil
+        return psutil.cpu_count(logical=False)
+    except Exception:
+        return None
+
 def _gpu_info() -> list[dict]:
     gpus: list[dict] = []
     try:
@@ -95,16 +137,19 @@ def _gpu_info() -> list[dict]:
 
 def collect_hardware(role: str = "runner") -> dict:
     logical = os.cpu_count() or 1
-    physical = None
-    try:
-        import psutil
-        physical = psutil.cpu_count(logical=False)
-    except Exception:
-        pass
+    capacity, capacity_source = _cpu_capacity()
+    available_threads = max(1, min(logical, int(capacity)))
+    physical = _physical_cpu_count()
     host = socket.gethostname()
-    identity = f"{host}|{platform.system()}|{platform.machine()}"
+    identity = str(host) + "|" + str(platform.system()) + "|" + str(platform.machine())
     node_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, identity))
     gpus = _gpu_info()
+    cuda_visible = any(gpu.get("backend") == "CUDA/PyTorch" for gpu in gpus)
+    capabilities = ["matrixflow-discovery-v1", "cpu-visible"]
+    if gpus:
+        capabilities.append("gpu-visible")
+    if cuda_visible:
+        capabilities.append("cuda-visible")
     return {
         "node_id": node_id,
         "hostname": host,
@@ -115,12 +160,18 @@ def collect_hardware(role: str = "runner") -> dict:
         "cpu": platform.processor() or platform.machine(),
         "logical_cores": logical,
         "physical_cores": physical,
+        "available_cpu_capacity": round(capacity, 3),
+        "available_cpu_threads": available_threads,
+        "cpu_capacity_source": capacity_source,
+        "recommended_compute_threads": available_threads,
         "ram_bytes": _ram_bytes(),
         "gpus": gpus,
-        "capabilities": ["matrixflow-discovery-v1"] + (["cuda-visible"] if any(gpu.get("backend") == "CUDA/PyTorch" for gpu in gpus) else []),
+        "gpu_count": len(gpus),
+        "cuda_available": cuda_visible,
+        "compute_backends": ["cpu"] + (["cuda"] if cuda_visible else []),
+        "capabilities": capabilities,
         "reported_at": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
-
 
 def register_node(node: dict) -> None:
     required = ("node_id", "hostname", "os", "architecture", "logical_cores")
