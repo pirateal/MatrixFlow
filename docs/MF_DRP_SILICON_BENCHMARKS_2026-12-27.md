@@ -212,7 +212,7 @@ The scout selected an Intel Xeon 6975P-C cohort after the exact fingerprint appe
 - 480 MiB VM-visible unified L3, shared across guest logical CPUs 0–3.
 - AVX2 present; optional AVX-512/VNNI feature-mask bits recorded as diagnostics, not identity gates.
 
-Each selected VM was a separate Ubuntu 24.04 GitHub-hosted runner. The four VMs therefore exposed 1.875 GiB of aggregate L3 capacity across four separate cache domains. This is not one coherent shared cache, and the guest-visible topology does not reserve the physical cache for the workflow.
+Each selected VM was a separate Ubuntu 24.04 GitHub-hosted runner. Each guest reported 480 MiB of L3, giving an arithmetic sum of 1.875 GiB across the four VM reports. GitHub does not expose physical hypervisor placement, so this sum is not proof of four non-overlapping physical LLCs or exclusive cache reservations. It is not one coherent shared cache.
 
 The workflow sampled 144 acquisition VMs. Eighteen matched the full CPU/cache fingerprint: three assigned to shard 0, four to shard 1, seven to shard 2 and four to shard 3. The coordinator selected four workers with a common execution overlap of **20.527895 seconds**.
 
