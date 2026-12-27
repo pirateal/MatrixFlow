@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
@@ -384,12 +385,16 @@ void benchmark_quick(const std::string& output_path) {
     const double pair_matrix_s = std::chrono::duration<double>(pair_matrix_stop - pair_matrix_start).count();
     const double pair_scalar_s = std::chrono::duration<double>(pair_scalar_stop - pair_matrix_stop).count();
 
-    // Pre-encode a MatrixFlow-native residency set once. This separates the
-    // one-time representation conversion from repeated plane-resident execution.
+    // Pre-encode a MatrixFlow-native residency set once. Measure this setup
+    // separately so repeated-use break-even can be calculated explicitly.
+    const auto input_encode_start = Clock::now();
     const auto plane_a = encode_packed_tiles(pa, count);
     const auto plane_b = encode_packed_tiles(pb, count);
     const auto plane_c = encode_packed_tiles(pc, count);
     const auto plane_d = encode_packed_tiles(pd, count);
+    const auto input_encode_stop = Clock::now();
+    const double input_plane_encode_s =
+        std::chrono::duration<double>(input_encode_stop - input_encode_start).count();
 
     const auto warm_matrix = execute_matrixflow_chain(pa, pb, pc, pd, count);
     const auto warm_native = execute_matrixflow_chain_planes(plane_a, plane_b, plane_c, plane_d, count);
@@ -434,6 +439,10 @@ void benchmark_quick(const std::string& output_path) {
     const double chain_matrix_rate = static_cast<double>(count) / chain_matrix_s;
     const double chain_resident_rate = static_cast<double>(count) / chain_resident_s;
     const double chain_scalar_rate = static_cast<double>(count) / chain_scalar_s;
+    const double resident_savings_per_reuse = chain_scalar_s - chain_resident_s;
+    const auto resident_break_even_reuses = resident_savings_per_reuse > 0.0
+        ? static_cast<std::size_t>(std::ceil(input_plane_encode_s / resident_savings_per_reuse))
+        : std::size_t{0};
 
     std::ofstream report(output_path);
     if (!report) throw std::runtime_error("cannot write report: " + output_path);
@@ -460,6 +469,8 @@ void benchmark_quick(const std::string& output_path) {
            << "    \"plane_resident_median_seconds\": " << chain_resident_s << ",\n"
            << "    \"plane_resident_nodes_per_second\": " << chain_resident_rate << ",\n"
            << "    \"plane_resident_to_scalar_ratio\": " << (chain_scalar_s / chain_resident_s) << ",\n"
+           << "    \"plane_input_encode_seconds\": " << input_plane_encode_s << ",\n"
+           << "    \"plane_resident_break_even_reuses\": " << resident_break_even_reuses << ",\n"
            << "    \"output_checksum\": " << checksum(warm_matrix) << ",\n"
            << "    \"exact\": true\n"
            << "  },\n"
@@ -473,7 +484,9 @@ void benchmark_quick(const std::string& output_path) {
     std::cout << "plane_resident_chain_nodes_per_second=" << chain_resident_rate
               << " scalar_nodes_per_second=" << chain_scalar_rate
               << " plane_resident_to_scalar_ratio=" << std::setprecision(3)
-              << chain_scalar_s / chain_resident_s << " exact=true\\n";
+              << chain_scalar_s / chain_resident_s << " exact=true\n";
+    std::cout << "plane_input_encode_seconds=" << input_plane_encode_s
+              << " break_even_reuses=" << resident_break_even_reuses << "\n";
     std::cout << "Report written to " << output_path << "\n";
 }
 } // namespace mf_fp4_bridge
