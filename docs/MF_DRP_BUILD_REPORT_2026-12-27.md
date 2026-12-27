@@ -288,3 +288,23 @@ older run has one job still reported in progress after the other candidate
 jobs were cancelled. This is a hosted-runner scheduling blockage, not a new
 numerical failure. No simultaneous-execution result is claimed until the
 queued run actually completes.
+
+
+## Current active validation — 27 December 2026
+
+To clear the stale concurrency lock left by the earlier cancelled run, the
+workflow was moved to a fresh concurrency group. The corrected workflow commit
+is `b0e044a7522839af9989285037e36b8b7bead40e`.
+
+The new Actions run is
+[#52058613202](https://github.com/pirateal/MatrixFlow/actions/runs/52058613202).
+At the time this report update was committed, ten of twelve candidate jobs
+were active and two were queued. The active jobs had passed cache interrogation
+and were progressing through the concurrent matrix and/or graph-shard stages.
+The coordinator had not begun. No result from the 30-second repeated graph
+execution test is claimed yet.
+
+The previous validated result remains run #52058060239 for scalar/AVX2 equality
+and distributed graph packet reconstruction, with the limitation that the
+selected graph intervals did not overlap. The active run is intended to close
+that concurrency gap.
