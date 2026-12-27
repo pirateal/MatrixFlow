@@ -24,7 +24,7 @@ apt-get install -y --no-install-recommends \
 id matrixflow >/dev/null 2>&1 || useradd --create-home --shell /bin/bash matrixflow
 install -d -o matrixflow -g matrixflow /home/matrixflow
 install -d -m 0700 /etc/matrixflow
-printf '%s\n' "$MATRIXFLOW_VNC_PASSWORD" | x11vnc -storepasswd /dev/stdin /etc/matrixflow/vnc.pass
+x11vnc -storepasswd "$MATRIXFLOW_VNC_PASSWORD" /etc/matrixflow/vnc.pass
 chmod 0600 /etc/matrixflow/vnc.pass
 
 # Install Cloudflare's connector. The tunnel's public hostname and Access policy
