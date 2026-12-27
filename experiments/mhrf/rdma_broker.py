@@ -198,13 +198,16 @@ def handler_for(broker: RDMABroker):
             if self.path in ("/health", "/status"):
                 self._send(200, broker.status())
                 return
+            if self.path == "/report":
+                self._send(200, {"markdown": broker.report()})
+                return
             match = re.fullmatch(r"/peer/(x86_64|aarch64)", self.path)
             if match:
                 peer = broker.get_peer(match.group(1))
-                self._send(200, {"ready": True, "peer": peer} if peer
-                           else (404, {"ready": False})[1])
                 if not peer:
+                    self._send(404, {"ready": False})
                     return
+                self._send(200, {"ready": True, "peer": peer})
                 return
             self._send(404, {"error": "not_found"})
 
