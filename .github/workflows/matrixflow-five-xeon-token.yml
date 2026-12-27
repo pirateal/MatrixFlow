@@ -1,5 +1,5 @@
 name: MatrixFlow Five-Node Best Available CPU Token Benchmark
-run-name: Acquire five best available CPU hosts (5-minute window) and benchmark Qwen2.5-32B
+run-name: Acquire five best available CPU hosts from 20 candidates (5-minute window) and benchmark Qwen2.5-32B
 
 on:
   push:
@@ -89,14 +89,54 @@ jobs:
           if-no-files-found: error
 
   candidates:
-    name: Candidate ${{ matrix.candidate }} (ubuntu-24.04)
-    runs-on: ubuntu-24.04
+    name: Candidate ${{ matrix.candidate }} (${{ matrix.runner_image }})
+    runs-on: ${{ matrix.runner_image }}
     timeout-minutes: 330
     strategy:
       fail-fast: false
       max-parallel: 20
       matrix:
-        candidate: ["000", "001", "002", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014", "015", "016", "017", "018", "019", "020", "021", "022", "023", "024", "025", "026", "027", "028", "029", "030", "031", "032", "033", "034", "035", "036", "037", "038", "039", "040", "041", "042", "043", "044", "045", "046", "047", "048", "049", "050", "051", "052", "053", "054", "055", "056", "057", "058", "059", "060", "061", "062", "063", "064", "065", "066", "067", "068", "069", "070", "071", "072", "073", "074", "075", "076", "077", "078", "079", "080", "081", "082", "083", "084", "085", "086", "087", "088", "089", "090", "091", "092", "093", "094", "095", "096", "097", "098", "099"]
+        include:
+          - candidate: "000"
+            runner_image: ubuntu-24.04
+          - candidate: "001"
+            runner_image: ubuntu-24.04
+          - candidate: "002"
+            runner_image: ubuntu-24.04
+          - candidate: "003"
+            runner_image: ubuntu-24.04
+          - candidate: "004"
+            runner_image: ubuntu-24.04
+          - candidate: "005"
+            runner_image: ubuntu-24.04
+          - candidate: "006"
+            runner_image: ubuntu-24.04
+          - candidate: "007"
+            runner_image: ubuntu-24.04
+          - candidate: "008"
+            runner_image: ubuntu-24.04
+          - candidate: "009"
+            runner_image: ubuntu-24.04
+          - candidate: "010"
+            runner_image: ubuntu-22.04
+          - candidate: "011"
+            runner_image: ubuntu-22.04
+          - candidate: "012"
+            runner_image: ubuntu-22.04
+          - candidate: "013"
+            runner_image: ubuntu-22.04
+          - candidate: "014"
+            runner_image: ubuntu-22.04
+          - candidate: "015"
+            runner_image: ubuntu-22.04
+          - candidate: "016"
+            runner_image: ubuntu-22.04
+          - candidate: "017"
+            runner_image: ubuntu-22.04
+          - candidate: "018"
+            runner_image: ubuntu-22.04
+          - candidate: "019"
+            runner_image: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - name: Stop probing after all candidate slots have reported
@@ -109,7 +149,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m py_compile experiments/five_xeon_token/orchestrator.py
-          python3 experiments/five_xeon_token/orchestrator.py gate --target 100
+          python3 experiments/five_xeon_token/orchestrator.py gate --target 20
       - name: Inventory and benchmark candidate CPU, cache, RAM and disk
         id: probe
         if: steps.gate.outputs.continue == 'true'
