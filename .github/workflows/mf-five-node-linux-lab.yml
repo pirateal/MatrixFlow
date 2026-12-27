@@ -31,6 +31,8 @@ jobs:
           WORKER_ID: ${{ matrix.worker }}
           MATRIX_SIZE: ${{ inputs.matrix_size || '768' }}
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-numpy
           mkdir -p results
           python3 - <<'PY'
           import json, os, platform, subprocess, time
@@ -65,7 +67,7 @@ jobs:
               "checksum": int(C.astype(np.int64).sum()),
               "result_bytes": int(C.nbytes),
           }
-          Path("results/worker-${worker}.json").write_text(json.dumps(result, indent=2))
+          Path(f"results/worker-{worker}.json").write_text(json.dumps(result, indent=2))
           print(json.dumps(result, indent=2))
           PY
       - uses: actions/upload-artifact@v4
