@@ -7,6 +7,7 @@ on:
     paths:
       - "experiments/circuit_replication/matrix_circuit_replication.cpp"
       - "experiments/circuit_replication/matrix_pipeline_benchmark.cpp"
+      - "experiments/circuit_replication/matrix_feedback_benchmark.cpp"
       - ".github/workflows/matrixflow-circuit-replication.yml"
   workflow_dispatch:
 
@@ -36,6 +37,20 @@ jobs:
 
       - name: Verify stateful circuit pipeline
         run: ./matrix_pipeline_benchmark --self-test
+
+      - name: Compile recurrent feedback circuit benchmark
+        run: g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread experiments/circuit_replication/matrix_feedback_benchmark.cpp -o matrix_feedback_benchmark
+
+      - name: Verify recurrent feedback circuit
+        run: ./matrix_feedback_benchmark --self-test
+
+      - name: Benchmark recurrent feedback circuit
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            ./matrix_feedback_benchmark --full --output matrixflow-feedback-report.json | tee matrixflow-feedback.log
+          else
+            ./matrix_feedback_benchmark --quick --output matrixflow-feedback-report.json | tee matrixflow-feedback.log
+          fi
 
       - name: Benchmark stateful pipeline
         run: |
@@ -67,5 +82,7 @@ jobs:
             matrixflow-icrb.log
             matrixflow-pipeline-report.json
             matrixflow-pipeline.log
+            matrixflow-feedback-report.json
+            matrixflow-feedback.log
           if-no-files-found: error
           retention-days: 14
