@@ -98,8 +98,6 @@ def machine_signature() -> tuple[dict[str, Any], dict[str, Any]]:
         "visible_physical_cores": len(core_ids),
         "visible_sockets": len(socket_ids),
         "avx2": "avx2" in flags,
-        "avx512f": "avx512f" in flags,
-        "avx512_vnni": "avx512_vnni" in flags,
         "caches": caches,
     }
     l3_bytes = sum(c["size_bytes"] for c in caches if c["level"] == 3)
@@ -110,6 +108,8 @@ def machine_signature() -> tuple[dict[str, Any], dict[str, Any]]:
         "l3_bytes_total_vm_visible": l3_bytes,
         "l2_bytes_total_vm_visible": l2_bytes,
         "microcode_versions": microcodes,
+        "avx512f_visible": "avx512f" in flags,
+        "avx512_vnni_visible": "avx512_vnni" in flags,
         "avx_vnni_visible": "avx_vnni" in flags,
         "flags": sorted(flags),
     }
