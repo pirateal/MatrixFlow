@@ -52,7 +52,7 @@ int main(void) {
             struct ibv_port_attr port_attr;
             if (ibv_query_port(ctx, port, &port_attr) != 0) continue;
 
-            for (uint32_t index = 0; index < port_attr.gid_tbl_len; ++index) {
+            for (uint32_t index = 0; index < (uint32_t)port_attr.gid_tbl_len; ++index) {
                 struct ibv_gid_entry entry;
                 memset(&entry, 0, sizeof(entry));
                 if (ibv_query_gid_ex(ctx, port, index, &entry, 0) != 0) continue;
