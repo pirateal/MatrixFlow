@@ -21,10 +21,11 @@ concurrency:
 
 env:
   BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
-  OPENBLAS_NUM_THREADS: "1"
-  OMP_NUM_THREADS: "1"
-  MKL_NUM_THREADS: "1"
-  MFC_TORCH_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "4"
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+  NUMEXPR_NUM_THREADS: "4"
+  MFC_TORCH_THREADS: "4"
   TOKENIZERS_PARALLELISM: "false"
   HF_HUB_DISABLE_TELEMETRY: "1"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -66,7 +67,12 @@ jobs:
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
           python - <<'PY'
           import torch, petals, hivemind
-          torch.set_num_threads(1)
+          import os
+          worker_threads = max(1, int(os.environ.get("MFC_TORCH_THREADS", "4")))
+          torch.set_num_threads(worker_threads)
+          torch.set_num_interop_threads(1)
+          print("WORKER_TORCH_THREADS=" + str(torch.get_num_threads()))
+          print("WORKER_CPU_AFFINITY=" + str(sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else "unknown"))
           print("PETALS_VERSION=" + petals.__version__)
           print("HIVEMIND_VERSION=" + getattr(hivemind, "__version__", "installed"))
           print("TORCH_VERSION=" + torch.__version__)
@@ -158,8 +164,10 @@ jobs:
       MF_EXPECTED_WORKERS: "4"
       MF_ROUTE_TIMEOUT: "600"
       MF_MAX_SESSION_LENGTH: "64"
-      MF_TEST_GENERATION_TOKENS: "8"
-      MFC_TORCH_THREADS: "1"
+      MF_TEST_GENERATION_TOKENS: "4"
+      MF_EXTENDED_GENERATION_TOKENS: "8"
+      MFC_TORCH_THREADS: "2"
+      MF_RPC_REQUEST_TIMEOUT: "300"
       MFC_API_HOST: "127.0.0.1"
       MFC_API_PORT: "8000"
     steps:
