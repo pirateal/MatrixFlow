@@ -1,0 +1,74 @@
+name: MatrixFlow independent CPU runner fabric
+on:
+  push:
+    branches: [mf-avx2-communication-unit]
+    paths:
+      - 'experiments/runner_fabric/**'
+      - '.github/workflows/matrixflow-runner-fabric.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  coordinator:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build shared work manifest
+        run: |
+          mkdir -p manifest
+          printf '512 4 20261227\n' > manifest/work.txt
+          cat manifest/work.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fabric-manifest
+          path: manifest/work.txt
+          if-no-files-found: error
+  worker:
+    needs: coordinator
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - id: 0
+            runner: ubuntu-22.04
+          - id: 1
+            runner: ubuntu-24.04
+          - id: 2
+            runner: ubuntu-22.04
+          - id: 3
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fabric-manifest
+          path: inbox
+      - name: Compile worker
+        run: g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/runner_fabric/runner_fabric.cpp -o runner_fabric
+      - name: Process assigned matrix rows
+        run: |
+          mkdir -p out
+          ./runner_fabric worker ${{ matrix.id }} inbox/work.txt
+          mv result.txt out/result.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: worker-${{ matrix.id }}
+          path: out/result.txt
+          if-no-files-found: error
+  aggregator:
+    needs: worker
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: worker-*
+          path: inbox
+          merge-multiple: false
+      - name: Compile independent verifier
+        run: g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/runner_fabric/runner_fabric.cpp -o runner_fabric
+      - name: Reassemble and verify distributed result
+        run: ./runner_fabric verify inbox
