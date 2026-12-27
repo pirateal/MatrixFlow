@@ -330,7 +330,7 @@ GitHub Actions run [#52062754487](https://github.com/pirateal/MatrixFlow/actions
 - Guest-visible topology per VM: 4 logical CPUs, 2 visible cores.
 - Guest-visible L2 per VM: 4 MiB.
 - Guest-visible unified L3 per VM: 480 MiB, shared across all four guest logical CPUs.
-- Aggregate L3 across four independent cache domains: 1.875 GiB. This is not a shared or coherent cache pool.
+- Arithmetic sum of guest-visible L3 reports across four VMs: 1.875 GiB. GitHub does not expose physical hypervisor placement, so this is not proof of four non-overlapping physical LLCs, exclusive per-VM cache reservations, or a shared/coherent cache pool.
 
 The scout saw the selected fingerprint three times. The bounded acquisition stage probed 144 fresh VMs and found 18 exact matches. The coordinator selected one matching worker for each 128-row output shard, requiring an actual common execution interval; the four selected windows overlapped for 20.527895 seconds.
 
