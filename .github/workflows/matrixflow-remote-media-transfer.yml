@@ -39,7 +39,7 @@ jobs:
             ffprobe -v error -count_frames -select_streams v:0 \
               -show_entries stream=width,height,r_frame_rate,nb_read_frames \
               -of json "media/${NAME}.mp4" > "media/${NAME}.probe.json"
-            sha256sum "media/${NAME}.mp4" >> media/SHA256SUMS
+            (cd media && sha256sum "${NAME}.mp4" >> SHA256SUMS)
             stat -c '%n %s bytes' "media/${NAME}.mp4"
           done
           date +%s.%N > media/producer_finished_epoch.txt
@@ -75,7 +75,7 @@ jobs:
         run: |
           set -euo pipefail
           date +%s.%N > transfer-finished.txt
-          sha256sum -c received/SHA256SUMS
+          (cd received && sha256sum -c SHA256SUMS)
           python3 - <<'PY'
           import json, os, pathlib, subprocess, time
           start = float(pathlib.Path("transfer-start.txt").read_text())
