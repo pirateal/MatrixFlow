@@ -9,7 +9,9 @@ from hivemind.proto import runtime_pb2
 from hivemind.proto.p2pd_pb2 import RPCError
 import time
 import os
+import json
 import torch
+from collections import defaultdict
 
 # The runner exposes four online CPUs. Make PyTorch use the worker's full
 # configured CPU allotment instead of inheriting the previous one-thread cap.
@@ -36,8 +38,76 @@ print(
 
 from petals.server import server as petals_server_module
 from petals.server.handler import TransformerConnectionHandler
+from petals.server.backend import TransformerBackend
 
 from ipfs_hivemind_patch import MatrixFlowIPFSDHT
+
+# Profile the actual transformer block kernels, separately from time spent
+# waiting for RPC requests or sending tensors over libp2p.
+_backend_profile_stats = defaultdict(lambda: {"calls": 0, "seconds": 0.0})
+_original_backend_inference_step = TransformerBackend.inference_step
+
+
+def _matrixflow_profile_backend_inference_step(self, hidden_states, hypo_ids, inference_info):
+    started = time.perf_counter()
+    try:
+        return _original_backend_inference_step(self, hidden_states, hypo_ids, inference_info)
+    finally:
+        elapsed = time.perf_counter() - started
+        block_uid = str(getattr(inference_info, "uid", getattr(self, "name", "unknown")))
+        stats = _backend_profile_stats[block_uid]
+        stats["calls"] += 1
+        stats["seconds"] += elapsed
+        print(
+            "MFC_SERVER_BLOCK_COMPUTE=PASS "
+            + json.dumps(
+                {
+                    "block": block_uid,
+                    "seconds": round(elapsed, 6),
+                    "calls_for_block": stats["calls"],
+                    "shape": list(hidden_states.shape),
+                    "dtype": str(hidden_states.dtype),
+                },
+                sort_keys=True,
+            ),
+            flush=True,
+        )
+
+
+TransformerBackend.inference_step = _matrixflow_profile_backend_inference_step
+
+# Count server-to-server tensor pushes. A zero count means the model is
+# forwarding activations through the client rather than using rpc_push hops.
+_original_rpc_push = TransformerConnectionHandler.rpc_push
+
+
+async def _matrixflow_profile_rpc_push(self, request, context):
+    started = time.perf_counter()
+    try:
+        result = await _original_rpc_push(self, request, context)
+    except BaseException as exc:
+        print(
+            f"MFC_SERVER_RPC_PUSH=ERROR type={type(exc).__name__} message={exc}",
+            flush=True,
+        )
+        raise
+    print(
+        "MFC_SERVER_RPC_PUSH=PASS "
+        + json.dumps(
+            {
+                "uid": request.uid,
+                "tensors": len(request.tensors),
+                "protobuf_bytes": len(request.SerializeToString()),
+                "seconds": round(time.perf_counter() - started, 6),
+            },
+            sort_keys=True,
+        ),
+        flush=True,
+    )
+    return result
+
+
+TransformerConnectionHandler.rpc_push = _matrixflow_profile_rpc_push
 
 # Preserve the exact annotations required by Hivemind's RPC handler registry.
 # The wrapper only observes stream dispatch and delegates unchanged.
