@@ -14,3 +14,18 @@
 1. CPU v1: [PR #17](https://github.com/pirateal/MatrixFlow/pull/17) remains draft; independent architecture review [#22](https://github.com/pirateal/MatrixFlow/pull/22), PPA audit [#23](https://github.com/pirateal/MatrixFlow/pull/23), and external memory backend [#24](https://github.com/pirateal/MatrixFlow/pull/24) need human review and explicit acceptance of remaining limitations.
 2. Computational fabric: [multidimensional RTL tile PR #25](https://github.com/pirateal/MatrixFlow/pull/25) remains draft; require separate control/data-path evidence and an integrated benchmark against scalar/reference baselines.
 3. Research: prioritize Pass46/47 break-even reuse and held-out validation; do not confuse the green six-job factory batch with an end-to-end NPU speedup.
+
+## Verification refresh — 2026-12-28
+
+- [x] [Von Neumann CPU run #584](https://github.com/pirateal/MatrixFlow/actions/runs/52020883514) passed both jobs (`cpu-reference`, `rtl-simulation`) on CPU branch commit `bf28dbc9035341e1485a5a1a1cfd651893e24dcb`. Mapping artifacts were uploaded.
+- [x] [Research Factory run #68](https://github.com/pirateal/MatrixFlow/actions/runs/52020895348) completed all six jobs successfully: logic, lattice, DNA, holographic, controller and aggregate results.
+- [x] [MatrixLTO CPU validation run #9](https://github.com/pirateal/MatrixFlow/actions/runs/52020895330) passed its Ubuntu CPU correctness job.
+- [x] Previous [Research Factory run #67](https://github.com/pirateal/MatrixFlow/actions/runs/51859963621) also passed all six jobs. These six-job batches are smoke/validation campaigns, not evidence that every candidate improves performance.
+- [ ] Computational-architecture implementation validation remains [run #381](https://github.com/pirateal/MatrixFlow/actions/runs/51732926395), which passed CPU reference and Windows MSVC on code commit `e21737ea`. The newer branch commit `671d08a6` is documentation-only and has not been validated as an implementation change.
+- [ ] Do not promote apply-only projection results. Require deterministic paired baselines, setup-inclusive end-to-end timing, memory traffic, peak/persistent storage, held-out quality and independent-runner repeatability.
+- [ ] No candidate promotion is authorized by run #68 alone. Retain historical failed/cancelled runs; run #50's core correctness failure was followed by a passing corresponding gate in #51, but the original cause was not conclusively isolated.
+
+## Immediate blockers
+1. CPU v1: [PR #17](https://github.com/pirateal/MatrixFlow/pull/17) remains draft. Independent review [#22](https://github.com/pirateal/MatrixFlow/pull/22), PPA audit [#23](https://github.com/pirateal/MatrixFlow/pull/23), and external-memory backend [#24](https://github.com/pirateal/MatrixFlow/pull/24) require human review and explicit acceptance of documented limitations.
+2. Computational fabric: [multidimensional RTL tile PR #25](https://github.com/pirateal/MatrixFlow/pull/25) remains draft. Require separate symbolic-control and numerical-datapath evidence, then integrated comparison with scalar/reference baselines.
+3. Research: continue break-even/reuse and held-out validation. Do not confuse green worker completion with end-to-end NPU speedup.
