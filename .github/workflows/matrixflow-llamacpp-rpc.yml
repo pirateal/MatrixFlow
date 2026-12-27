@@ -44,7 +44,7 @@ jobs:
   runner:
     name: CPU RPC runner ${{ matrix.node }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -214,16 +214,26 @@ jobs:
           NODE: ${{ matrix.node }}
         run: |
           set -euo pipefail
-          for i in $(seq 1 180); do
+          BOOTSTRAP_READY=0
+          for attempt in $(seq 1 720); do
             rm -rf bootstrap
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
-              --name mf-llama-rpc-bootstrap --dir bootstrap >/dev/null 2>&1; then
+              --name mf-llama-rpc-bootstrap --dir bootstrap >/dev/null 2>&1 && \
+               [ -s bootstrap/bootstrap-public.pem ] && \
+               [ -s bootstrap/rendezvous-url.txt ]; then
+              BOOTSTRAP_READY=1
+              echo "MF_BOOTSTRAP_READY=1 after_attempt=$attempt"
               break
             fi
-            sleep 2
+            if (( attempt % 12 == 0 )); then
+              echo "Waiting for Runner 0 bootstrap: elapsed_seconds=$((attempt * 5))"
+            fi
+            sleep 5
           done
-          test -s bootstrap/bootstrap-public.pem
-          test -s bootstrap/rendezvous-url.txt
+          if [ "$BOOTSTRAP_READY" -ne 1 ]; then
+            echo "::error::Timed out waiting 60 minutes for Runner 0 bootstrap artifact."
+            exit 1
+          fi
           mkdir -p worker-auth
           USERNAME="mf-llama-worker-$NODE"
           PASSWORD=$(openssl rand -hex 32)
@@ -252,18 +262,38 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p auth-in server-pin
-          for node in 1 2 3; do
-            ok=0
-            for attempt in $(seq 1 180); do
-              rm -rf "auth-in/$node"
-              if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
-                --name "mf-llama-rpc-auth-$node" --dir "auth-in/$node" >/dev/null 2>&1; then
-                ok=1
-                break
+          declare -A credential_ready=([1]=0 [2]=0 [3]=0)
+          ALL_CREDENTIALS_READY=0
+          for attempt in $(seq 1 720); do
+            ALL_CREDENTIALS_READY=1
+            for node in 1 2 3; do
+              if [ "${credential_ready[$node]}" -eq 0 ]; then
+                rm -rf "auth-in/$node"
+                if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
+                  --name "mf-llama-rpc-auth-$node" --dir "auth-in/$node" >/dev/null 2>&1 && \
+                   [ -s "auth-in/$node/password.enc" ] && \
+                   [ -s "auth-in/$node/username.txt" ]; then
+                  credential_ready[$node]=1
+                  echo "MF_WORKER_CREDENTIAL_READY=node_$node"
+                fi
               fi
-              sleep 2
+              if [ "${credential_ready[$node]}" -eq 0 ]; then
+                ALL_CREDENTIALS_READY=0
+              fi
             done
-            test "$ok" = 1
+            if [ "$ALL_CREDENTIALS_READY" -eq 1 ]; then
+              break
+            fi
+            if (( attempt % 12 == 0 )); then
+              echo "Waiting for worker credentials: elapsed_seconds=$((attempt * 5)) ready_nodes=${!credential_ready[*]}"
+            fi
+            sleep 5
+          done
+          if [ "$ALL_CREDENTIALS_READY" -ne 1 ]; then
+            echo "::error::Timed out waiting 60 minutes for all remote worker credentials."
+            exit 1
+          fi
+          for node in 1 2 3; do
             openssl pkeyutl -decrypt -inkey /tmp/mf-rpc-bootstrap-private.pem \
               -in "auth-in/$node/password.enc" -out "/tmp/mf-rpc-password-$node" \
               -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
@@ -308,15 +338,24 @@ jobs:
           NODE: ${{ matrix.node }}
         run: |
           set -euo pipefail
-          for i in $(seq 1 180); do
+          PIN_READY=0
+          for attempt in $(seq 1 720); do
             rm -rf server-pin
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
-              --name mf-llama-rpc-server-pin --dir server-pin >/dev/null 2>&1; then
+              --name mf-llama-rpc-server-pin --dir server-pin >/dev/null 2>&1 && \
+               [ -s server-pin/fingerprint.txt ]; then
+              PIN_READY=1
               break
             fi
-            sleep 2
+            if (( attempt % 12 == 0 )); then
+              echo "Waiting for Runner 0 Chisel fingerprint: elapsed_seconds=$((attempt * 5))"
+            fi
+            sleep 5
           done
-          test -s server-pin/fingerprint.txt
+          if [ "$PIN_READY" -ne 1 ]; then
+            echo "::error::Timed out waiting 60 minutes for Chisel server fingerprint."
+            exit 1
+          fi
           USERNAME=$(cat worker-auth/username.txt)
           PASSWORD=$(cat /tmp/mf-rpc-worker-password)
           URL=$(cat worker-auth/rendezvous-url.txt)
@@ -444,15 +483,21 @@ jobs:
           NODE: ${{ matrix.node }}
         run: |
           set -euo pipefail
-          for i in $(seq 1 540); do
+          for i in $(seq 1 900); do
             rm -rf completion
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
               --name mf-llama-rpc-final-status --dir completion >/dev/null 2>&1; then
               break
             fi
+            if (( i % 12 == 0 )); then
+              echo "Waiting for coordinator inference result: elapsed_seconds=$((i * 5))"
+            fi
             sleep 5
           done
-          test -s completion/status.json
+          if [ ! -s completion/status.json ]; then
+            echo "::error::Timed out waiting 75 minutes for coordinator inference result."
+            exit 1
+          fi
           mkdir -p worker-output
           python3 runner-rpc/check_rpc_worker.py \
             --node "$NODE" --log "/tmp/mf-rpc-server-$NODE.log" \

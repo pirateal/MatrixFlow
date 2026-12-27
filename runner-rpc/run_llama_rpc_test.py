@@ -93,6 +93,72 @@ def run_command(command: list[str], env: dict[str, str], log_path: pathlib.Path,
     }
 
 
+
+
+def download_with_progress(command: list[str], env: dict[str, str],
+                           log_path: pathlib.Path, target_path: pathlib.Path,
+                           timeout_seconds: int) -> dict:
+    """Download a large model while emitting periodic progress into Actions logs."""
+    started = time.perf_counter()
+    last_sample = started
+    last_size = target_path.stat().st_size if target_path.exists() else 0
+    timed_out = False
+
+    with log_path.open("w") as log_stream:
+        process = subprocess.Popen(
+            command,
+            env=env,
+            stdout=log_stream,
+            stderr=subprocess.STDOUT,
+        )
+        while process.poll() is None:
+            time.sleep(15)
+            now = time.perf_counter()
+            current_size = target_path.stat().st_size if target_path.exists() else 0
+            interval = max(now - last_sample, 0.001)
+            rate = max(current_size - last_size, 0) / interval
+            elapsed = now - started
+            print(
+                "MODEL_DOWNLOAD_PROGRESS "
+                f"bytes={current_size} "
+                f"gib={current_size / (1024 ** 3):.2f} "
+                f"rate_mib_s={rate / (1024 ** 2):.2f} "
+                f"elapsed_seconds={int(elapsed)}",
+                flush=True,
+            )
+            last_sample = now
+            last_size = current_size
+            if elapsed > timeout_seconds:
+                timed_out = True
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+                break
+
+        return_code = process.wait()
+
+    elapsed = time.perf_counter() - started
+    final_size = target_path.stat().st_size if target_path.exists() else 0
+    print(
+        "MODEL_DOWNLOAD_FINISHED "
+        f"return_code={return_code} timed_out={timed_out} "
+        f"bytes={final_size} gib={final_size / (1024 ** 3):.2f} "
+        f"elapsed_seconds={elapsed:.1f}",
+        flush=True,
+    )
+    return {
+        "return_code": return_code if not timed_out else 124,
+        "timed_out": timed_out,
+        "wall_seconds": round(elapsed, 3),
+        "downloaded_bytes": final_size,
+        "downloaded_gib": round(final_size / (1024 ** 3), 3),
+        "log_file": str(log_path),
+        "log_bytes": log_path.stat().st_size,
+    }
+
 def sha256_file(path: pathlib.Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -159,11 +225,19 @@ def main() -> None:
         if not model_path.is_file() or model_path.stat().st_size < args.min_model_bytes:
             download_log = output_dir / "model-download.log"
             command = [
-                "curl", "-fL", "--retry", "4", "--retry-all-errors",
-                "--retry-delay", "2", model_url, "-o", str(model_path),
+                "curl", "-fL", "--continue-at", "-",
+                "--retry", "8", "--retry-all-errors",
+                "--retry-delay", "3", model_url, "-o", str(model_path),
             ]
-            downloaded = run_command(command, dict(__import__("os").environ),
-                                     download_log, args.timeout)
+            print(
+                f"MODEL_DOWNLOAD_STARTED file={args.model_file} "
+                f"minimum_bytes={args.min_model_bytes}",
+                flush=True,
+            )
+            downloaded = download_with_progress(
+                command, dict(__import__("os").environ), download_log,
+                model_path, args.timeout,
+            )
             status["model_download"] = downloaded
             if downloaded["return_code"] != 0:
                 raise RuntimeError("Model download failed; inspect model-download.log")

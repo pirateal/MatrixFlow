@@ -75,6 +75,23 @@ The original baseline JSON had null throughput fields because llama-cli printed 
 
 This is the active capacity test on the same four 4-thread CPU RPC workers. The earlier 70B target was replaced with a smaller 32B first capacity trial; this model is still larger than the RAM of one runner.
 
+
+### Runner scheduling and startup reliability
+
+A prior attempt exposed a coordinator/worker startup race: a remote worker could be scheduled before Runner 0, then wait only six minutes for Runner 0 to publish the bootstrap artifact. In the observed run, Runner 1 built llama.cpp and started its RPC server successfully, but failed after the six-minute bootstrap poll expired while Runner 0 remained queued. This was a workflow timeout, not a model-load failure.
+
+The workflow now:
+- Allows up to 60 minutes for remote workers to receive Runner 0's bootstrap artifact.
+- Has Runner 0 poll for all three encrypted worker credentials concurrently, for up to 60 minutes total rather than six minutes per worker sequentially.
+- Allows up to 60 minutes for workers to receive the pinned Chisel host-key fingerprint.
+- Allows workers to wait up to 75 minutes for the coordinator's final inference status.
+- Sets the overall runner-job timeout to 180 minutes so queue delay does not immediately consume the whole execution window.
+- Emits periodic wait messages so the Actions log shows which handoff is pending.
+
+The large-model downloader now resumes an interrupted partial file where the server supports HTTP range requests and prints a 15-second download heartbeat with bytes received, throughput and elapsed time. This makes a large download visibly active in the Actions log instead of appearing stalled while subprocess output is buffered.
+
+These changes improve resilience and observability; they do not increase GitHub's runner allocation priority or guarantee a faster external download.
+
 ### Measured runner resources
 
 The previous successful four-runner inventory measured:
