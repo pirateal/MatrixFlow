@@ -71,3 +71,9 @@ Petals 2.2 supports BLOOM model architecture. This experiment deliberately keeps
 all profiles in that architecture family to avoid conflating a model-family
 conversion problem with a speed comparison. The next follow-up can add a Llama
 or Falcon profile after the BLOOM sweep establishes a reliable baseline.
+## Coordinated reruns
+
+The two peer jobs and their matching API client are one experiment unit. Do not
+rerun only an individual peer job: the run-scoped DHT prefix and the worker
+supervisor are tied to the matching client job. Restart the full workflow so
+both workers and the client are created in the same run attempt.
