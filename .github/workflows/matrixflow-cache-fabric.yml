@@ -114,7 +114,7 @@ jobs:
             start_ns=$(date +%s%N)
             ./mf_drp_lattice shard experiments/mf_drp/graphs/demo.mfg "$shard" 4 "out/lattice-shard-${{ matrix.id }}-$shard.txt"
             finish_ns=$(date +%s%N)
-            printf 'MF_DRP_GRAPH_SHARD_START shard=%s start_ms=%s\nMF_DRP_GRAPH_SHARD_FINISH shard=%s finish_ms=%s\n' "$shard" "$start_ns" "$shard" "$finish_ns" > "out/lattice/shard-$shard.log"
+            printf 'MF_DRP_GRAPH_SHARD_START shard=%s start_ns=%s\nMF_DRP_GRAPH_SHARD_FINISH shard=%s finish_ns=%s\n' "$shard" "$start_ns" "$shard" "$finish_ns" > "out/lattice/shard-$shard.log"
           done
       - uses: actions/upload-artifact@v4
         with:
