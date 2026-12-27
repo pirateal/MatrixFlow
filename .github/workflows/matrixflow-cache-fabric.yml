@@ -28,6 +28,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compile cache benchmark
         run: g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/cache_fabric/cache_fabric_bench.cpp -o cache_fabric_bench
+      - name: Interrogate runner CPU and cache topology
+        run: |
+          echo '--- lscpu ---'
+          lscpu
+          echo '--- CPU topology and cache sharing ---'
+          lscpu -e=CPU,CORE,SOCKET,NODE,CACHE,ONLINE || true
       - name: Run 32 MiB cache-reuse workload
         run: |
           mkdir -p out
