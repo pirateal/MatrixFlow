@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -61,6 +62,33 @@ Features : fp asimd aes sha1 sha2 crc32 atomics sve
         self.assertEqual(result["vendor"], "0x41")
         self.assertTrue(result["features"]["asimd"])
         self.assertTrue(result["features"]["sve"])
+
+    def test_lscpu_summary_fills_arm_model_and_core_topology(self):
+        result = probe.parse_lscpu_summary({
+            "returncode": 0,
+            "stdout": json.dumps({"lscpu": [
+                {"field": "Architecture:", "data": "aarch64"},
+                {"field": "Vendor ID:", "data": "ARM"},
+                {"field": "Model name:", "data": "Neoverse-V3"},
+                {"field": "Core(s) per socket:", "data": "4"},
+                {"field": "Socket(s):", "data": "1"},
+                {"field": "Thread(s) per core:", "data": "1"},
+                {"field": "Flags:", "data": "asimd sve sve2 i8mm"}
+            ]})
+        })
+        self.assertEqual(result["model_name"], "Neoverse-V3")
+        self.assertEqual(result["visible_physical_cores"], 4)
+        self.assertEqual(result["visible_sockets"], 1)
+        self.assertIn("sve2", result["features"])
+
+    def test_cpuinfo_without_core_topology_does_not_guess_physical_cores(self):
+        result = probe.parse_cpuinfo(
+            "processor : 0\\nFeatures : fp asimd\\n\\n"
+            "processor : 1\\nFeatures : fp asimd\\n",
+            "aarch64"
+        )
+        self.assertEqual(result["logical_cpus"], 2)
+        self.assertIsNone(result["visible_physical_cores"])
 
     def test_meminfo(self):
         result = probe.parse_meminfo(
