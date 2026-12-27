@@ -37,6 +37,14 @@ jobs:
       - name: Verify stateful circuit pipeline
         run: ./matrix_pipeline_benchmark --self-test
 
+      - name: Benchmark stateful pipeline
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            ./matrix_pipeline_benchmark --full --output matrixflow-pipeline-report.json | tee matrixflow-pipeline.log
+          else
+            ./matrix_pipeline_benchmark --quick --output matrixflow-pipeline-report.json | tee matrixflow-pipeline.log
+          fi
+
       - name: Run exhaustive and randomized correctness tests
         run: ./matrix_circuit_replication --self-test
 
@@ -57,5 +65,7 @@ jobs:
           path: |
             matrixflow-icrb-report.json
             matrixflow-icrb.log
+            matrixflow-pipeline-report.json
+            matrixflow-pipeline.log
           if-no-files-found: error
           retention-days: 14
