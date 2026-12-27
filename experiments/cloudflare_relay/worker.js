@@ -6,8 +6,14 @@
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname !== "/health") return new Response("Not found", { status: 404 });
-    return Response.json({ service: "matrixflow-cloudflare-relay", status: "ok" });
+    if (url.pathname === "/health") {
+      return Response.json({ service: "matrixflow-cloudflare-relay", status: "ok" });
+    }
+    if (url.pathname === "/connect") {
+      const id = env.RELAY.idFromName("matrixflow-default-room");
+      return env.RELAY.get(id).fetch(request);
+    }
+    return new Response("Not found", { status: 404 });
   }
 };
 
@@ -35,11 +41,15 @@ export class MatrixFlowRelay {
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
+    const existing = this.state.getWebSockets();
     this.state.acceptWebSocket(server, [peer]);
     server.serializeAttachment({ peer, connectedAt: Date.now() });
     server.send(JSON.stringify({ type: "ready", peer }));
-    for (const socket of this.state.getWebSockets()) {
-      if (socket !== server) {
+    // Inform the new peer about existing peers and notify existing peers.
+    for (const socket of existing) {
+      const existingPeer = socket.deserializeAttachment()?.peer;
+      if (existingPeer && existingPeer !== peer) {
+        try { server.send(JSON.stringify({ type: "peer_joined", peer: existingPeer })); } catch (_) {}
         try { socket.send(JSON.stringify({ type: "peer_joined", peer })); } catch (_) {}
       }
     }
