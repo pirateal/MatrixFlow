@@ -340,6 +340,10 @@ async def health():
         "remote_blocks": runtime["remote_blocks"],
         "expected_workers": EXPECTED_WORKERS,
         "expected_blocks": EXPECTED_BLOCKS,
+        "conversation_position": (
+            runtime["session"].position if runtime.get("session") is not None else 0
+        ),
+        "conversation_capacity": MAX_SESSION_LENGTH,
     }
 
 
