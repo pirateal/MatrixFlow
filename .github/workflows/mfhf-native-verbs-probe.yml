@@ -1,0 +1,45 @@
+name: MatrixFlow Native Verbs Capability Probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mfhf-interconnect-fabric-priority-v1]
+    paths:
+      - "experiments/hardware_fabric/mfhf_verbs_probe.c"
+      - "experiments/hardware_fabric/mfhf_verbs_probe.py"
+      - ".github/workflows/mfhf-native-verbs-probe.yml"
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: Native verbs ${{ matrix.arch }} ${{ matrix.sample }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - { arch: x64, sample: "01", runner: ubuntu-latest }
+          - { arch: x64, sample: "02", runner: ubuntu-latest }
+          - { arch: arm64, sample: "01", runner: ubuntu-24.04-arm }
+          - { arch: arm64, sample: "02", runner: ubuntu-24.04-arm }
+          - { arch: arm64, sample: "03", runner: ubuntu-24.04-arm }
+          - { arch: arm64, sample: "04", runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native verbs development tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential libibverbs-dev ibverbs-utils rdma-core
+      - name: Compile and run local verbs probe
+        env:
+          MFIF_SAMPLE_ID: ${{ matrix.arch }}-${{ matrix.sample }}
+        run: |
+          gcc -O2 -Wall -Wextra experiments/hardware_fabric/mfhf_verbs_probe.c -libverbs -o mfhf_verbs_probe
+          python3 -m py_compile experiments/hardware_fabric/mfhf_verbs_probe.py
+          python3 experiments/hardware_fabric/mfhf_verbs_probe.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfhf-native-verbs-${{ matrix.arch }}-${{ matrix.sample }}
+          path: mfhf-verbs-probe.json
+          retention-days: 7
