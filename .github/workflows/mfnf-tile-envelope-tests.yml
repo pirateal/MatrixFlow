@@ -9,7 +9,9 @@ on:
       - "experiments/distributed_tcp_fabric/mfnf_two_worker_tile.py"
       - "experiments/distributed_tcp_fabric/test_mfnf_two_worker_tile.py"
       - "experiments/distributed_tcp_fabric/mfnf_loopback_relay.py"
-      - "experiments/distributed_tcp_fabric/test_mfnf_loopback_relay.py"
+      - "experiments/distributed_tcp_fabric/test_mfnf_loopback_relay.py test_mfnf_worker_session.py"
+      - "experiments/distributed_tcp_fabric/mfnf_worker_session.py"
+      - "experiments/distributed_tcp_fabric/test_mfnf_worker_session.py"
       - ".github/workflows/mfnf-tile-envelope-tests.yml"
   pull_request:
     paths:
