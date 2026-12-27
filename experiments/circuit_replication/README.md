@@ -35,6 +35,7 @@ The full sweep targets 16, 64, 128, 256, 384, 448, 480 and 512 MiB. It compares 
 - The bit-plane representation correctly evaluates 64 independent 4-bit ALU instances per word.
 - All 1,024 possible input/opcode combinations pass exhaustive checking.
 - A seeded 65,536-lane test passes exact comparison.
+- A two-stage ALU-to-ALU cascade passes exhaustive and seeded exact comparison against an independent scalar cascade reference.
 - The same logical circuit template can be evaluated over a large instance population using compact matrix-style wire planes.
 
 ## What it does not prove
