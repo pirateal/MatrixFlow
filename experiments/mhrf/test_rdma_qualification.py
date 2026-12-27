@@ -129,7 +129,7 @@ mlx5_0 ::ffff:10.1.2.3 RoCE v2 IPv4 00:11:22:33:44:55 10.1.2.3
 
     def test_broker_rejects_public_endpoint(self):
         broker = broker_module.RDMABroker("a" * 64)
-        ok, reason = broker.register("server", "aarch64", {
+        ok, reason = broker.register("server", "aarch64_0", {
             "worker_id": "server-arm",
             "device": "mana_0",
             "provider_ready": True,
@@ -142,7 +142,7 @@ mlx5_0 ::ffff:10.1.2.3 RoCE v2 IPv4 00:11:22:33:44:55 10.1.2.3
 
     def test_broker_status_does_not_expose_private_ip(self):
         broker = broker_module.RDMABroker("b" * 64)
-        ok, _ = broker.register("server", "aarch64", {
+        ok, _ = broker.register("server", "aarch64_0", {
             "worker_id": "server-arm", "device": "mana_0",
             "provider_ready": True, "private_ip": "10.1.0.20",
             "port": 18515, "gid_index": 3, "gid_type": "RoCE v2",
@@ -155,7 +155,7 @@ mlx5_0 ::ffff:10.1.2.3 RoCE v2 IPv4 00:11:22:33:44:55 10.1.2.3
 
     def test_broker_result_and_report(self):
         broker = broker_module.RDMABroker("c" * 64)
-        ok = broker.add_result("x86_64", {
+        ok = broker.add_result("x86_64_0", {
             "status": "RDMA_WRITE_PASS", "worker_id": "client-x64",
             "device": "mlx5_0", "bandwidth_gbps": 42.5,
         })
