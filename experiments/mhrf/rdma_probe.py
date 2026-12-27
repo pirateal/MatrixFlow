@@ -112,44 +112,72 @@ def _provider_libraries(ldconfig_text: str) -> dict[str, bool]:
 
 def parse_ibv_devinfo_gids(text: str, device_name: str,
                            fallback_netdev: str | None = None) -> list[dict[str, Any]]:
-    """Parse only GID indexes/types from ibv_devinfo; never retain raw GID/IP values."""
-    current_device = None
-    current_port = 1
+    """Parse GID metadata from ibv_devinfo -v or -e without retaining GID values."""
+    import ipaddress
+
     gids: list[dict[str, Any]] = []
+    current_device: str | None = None
+    current_port = 1
+    table_index = 0
+    seen: set[tuple[int, str]] = set()
+
+    def add(index: int, raw_gid: str, line: str) -> None:
+        try:
+            parsed = ipaddress.ip_address(raw_gid.strip().strip(",;"))
+        except ValueError:
+            return
+        if parsed.is_unspecified:
+            return
+        lower = line.lower()
+        if "roce v2" in lower:
+            gid_type = "RoCE v2"
+        elif "roce v1" in lower or "ib/roce v1" in lower:
+            gid_type = "RoCE v1"
+        elif isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+            gid_type = "RoCE v2 (IPv4-mapped GID; inferred)"
+        elif isinstance(parsed, ipaddress.IPv6Address) and parsed.is_link_local:
+            gid_type = "link-local (RoCE version unknown)"
+        else:
+            gid_type = "unknown"
+        key = (index, str(parsed))
+        if key in seen:
+            return
+        seen.add(key)
+        gids.append({
+            "port": current_port, "index": index, "type": gid_type,
+            "netdev": fallback_netdev, "usable": True,
+        })
+
     for line in text.splitlines():
         match = re.search(r"\bhca_id:\s*(\S+)", line)
         if match:
             current_device = match.group(1)
+            table_index = 0
             continue
-        if current_device != device_name:
+        if re.search(r"\bport:\s*(\d+)", line):
+            port_match = re.search(r"\bport:\s*(\d+)", line)
+            if port_match:
+                current_port = int(port_match.group(1))
             continue
-        match = re.search(r"\bport:\s*(\d+)", line)
-        if match:
-            current_port = int(match.group(1))
+
+        # Verbose format: GID[ 0]: <address>
+        indexed = re.search(r"GID\[\s*(\d+)\s*\]:\s*(\S+)", line, re.I)
+        if indexed and current_device in (None, device_name):
+            if current_device is None:
+                current_device = device_name
+            add(int(indexed.group(1)), indexed.group(2), line)
             continue
-        match = re.search(r"GID\[\s*(\d+)\s*\]:\s*(\S+)", line, re.I)
-        if not match:
-            continue
-        index = int(match.group(1))
-        raw_gid = match.group(2).strip().strip(",")
-        try:
-            import ipaddress
-            parsed = ipaddress.ip_address(raw_gid)
-        except ValueError:
-            continue
-        if parsed.is_unspecified:
-            continue
-        inferred_type = "unknown"
-        if isinstance(parsed, ipaddress.IPv6Address):
-            if parsed.ipv4_mapped is not None:
-                inferred_type = "RoCE v2 (IPv4-mapped GID; inferred)"
-            elif parsed.is_link_local:
-                inferred_type = "link-local (RoCE version unknown)"
-        gids.append({
-            "port": current_port, "index": index,
-            "type": inferred_type, "netdev": fallback_netdev,
-            "usable": True,
-        })
+
+        # Extended (-e) format prints rows with the device name and a GID,
+        # followed by optional type and interface metadata; row order is GID index.
+        fields = line.split()
+        if fields and fields[0] == device_name:
+            gid_token = next((field.strip(",;") for field in fields[1:]
+                              if ":" in field and not field.lower().startswith("gid")), None)
+            if gid_token:
+                add(table_index, gid_token, line)
+                table_index += 1
+
     return gids
 
 
@@ -251,7 +279,9 @@ def collect() -> dict[str, Any]:
                 "gid_table_length": read_text(port_dir / "gid_tbl_len"),
             })
         gids = parse_gid_entries(root)
-        device_info = run(["ibv_devinfo", "-v", "-d", name], timeout=15.0)
+        # -e asks rdma-core to print the extended GID table. -v alone is not
+        # sufficient on every provider/kernel combination.
+        device_info = run(["ibv_devinfo", "-v", "-e", "-d", name], timeout=15.0)
         links = [x for x in parse_rdma_link(rdma_links_result.get("stdout", ""))
                  if x["device"] == name]
         if not gids and device_info.get("returncode") == 0:
