@@ -194,7 +194,7 @@ def select(a):
     reports=[x for x in artifacts() if x.get("name","").startswith(HIT_PREFIX)]
     for h in reports:
         wid=h["name"][len(HIT_PREFIX):]
-        job=js.get(f"Candidate {wid} (ubuntu-24.04)")
+        job=next((j for name,j in js.items() if name.startswith(f"Candidate {wid} (")),None)
         if not job or job.get("runner_id") is None or job["runner_id"] in seen: continue
         tmp=pathlib.Path(a.temp)/("candidate-"+wid)
         try:
