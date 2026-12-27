@@ -1,4 +1,4 @@
-name: MatrixFlow high-cache runner hunt and cache fabric benchmark
+name: MatrixFlow rotating high-cache CPU hunt and cache fabric benchmark
 on:
   push:
     branches: [mf-avx2-communication-unit]
@@ -109,6 +109,7 @@ jobs:
           cat candidates.tsv
           count=$(awk '$1 >= 268435456 {n++} END {print n+0}' candidates.tsv)
           echo "high_cache_candidates_ge_256MiB=$count"
+          echo "batch_policy=rank all 12 random CPU allocations; retain top four qualifying machines when available"
           if [ "$count" -ge 4 ]; then
             echo "selected_four_nodes=PASS aggregate_reported_L3_at_least_1GiB=PASS"
             head -n 4 candidates.tsv
