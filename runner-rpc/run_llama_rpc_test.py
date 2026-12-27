@@ -14,12 +14,12 @@ import traceback
 from datetime import datetime, timezone
 
 
-MODEL_REPO = "bartowski/Llama-3.3-70B-Instruct-GGUF"
+MODEL_REPO = "bartowski/Qwen2.5-32B-Instruct-GGUF"
 MODEL_REVISION = "main"
-MODEL_FILE = "Llama-3.3-70B-Instruct-Q4_K_M.gguf"
-MODEL_MIN_BYTES = 40_000_000_000
+MODEL_FILE = "Qwen2.5-32B-Instruct-Q4_K_M.gguf"
+MODEL_MIN_BYTES = 18_000_000_000
 PROMPT = (
-    "Explain how four separate computers can cooperate to run a 70-billion-parameter "
+    "Explain how four separate computers can cooperate to run a 32-billion-parameter "
     "language model. Describe how model weights and the KV cache are divided, and "
     "what limits token generation speed across a network."
 )
@@ -147,7 +147,7 @@ def main() -> None:
         "requested_generation_tokens": args.predict,
         "single_runner_baseline": {
             "status": "SKIPPED",
-            "reason": "The 70B model is intentionally too large for one 16 GB runner."
+            "reason": "The 32B Q4 model file is larger than one runner’s measured RAM; the four-runner test intentionally skips a single-runner baseline."
         } if args.skip_baseline else None,
     }
 

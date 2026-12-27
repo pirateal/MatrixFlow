@@ -33,11 +33,11 @@ env:
   RPC_PORT: "50052"
   CPU_THREADS: ${{ inputs.cpu_threads || '4' }}
   PREDICT_TOKENS: ${{ inputs.predict_tokens || '64' }}
-  MODEL_REPO: "bartowski/Llama-3.3-70B-Instruct-GGUF"
+  MODEL_REPO: "bartowski/Qwen2.5-32B-Instruct-GGUF"
   MODEL_REVISION: "main"
-  MODEL_FILE: "Llama-3.3-70B-Instruct-Q4_K_M.gguf"
-  MODEL_MIN_BYTES: "40000000000"
-  MODEL_ESTIMATED_BYTES: "42520000000"
+  MODEL_FILE: "Qwen2.5-32B-Instruct-Q4_K_M.gguf"
+  MODEL_MIN_BYTES: "18000000000"
+  MODEL_ESTIMATED_BYTES: "19850000000"
   MODEL_CONTEXT: "512"
 
 jobs:
@@ -87,10 +87,10 @@ jobs:
           headroom = total - model_bytes / 4
           disk_free = int(d.get("root_disk_free_bytes") or 0)
           min_headroom = 4 * 1024**3
-          min_disk = (60 if node == 0 else 20) * 1024**3
+          min_disk = (40 if node == 0 else 15) * 1024**3
           print(f"runner={node} usable_memory={total/1024**3:.2f}GiB estimated_weight_share={model_bytes/4/1024**3:.2f}GiB headroom_before_runtime={headroom/1024**3:.2f}GiB disk_free={disk_free/1024**3:.2f}GiB")
           if headroom < min_headroom:
-              raise SystemExit("Insufficient memory headroom for the 70B Q4 allocation")
+              raise SystemExit("Insufficient memory headroom for the 32B Q4 allocation")
           if disk_free < min_disk:
               raise SystemExit("Insufficient free disk for model/cache staging")
           PY
