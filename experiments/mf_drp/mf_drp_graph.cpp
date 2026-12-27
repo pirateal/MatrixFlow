@@ -1,5 +1,6 @@
 // MatrixFlow Distributed Reconfigurable Processor: configurable graph runtime.
 // Portable scalar backend and correctness reference for later SIMD implementations.
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <fstream>
@@ -330,13 +331,256 @@ static int run(const std::string& graph_path) {
     for (const auto& s:r.schedule) std::cout << "  " << s << "\n";
     return 0;
 }
+
+static Tensor transform_row_fp4(const Tensor& input,std::size_t row) {
+    if(row>=input.rows || input.cols%4!=0)
+        throw std::runtime_error("FP4 row transform requires an in-range row and columns divisible by four");
+    Tensor out; out.rows=1; out.cols=input.cols; out.values.resize(input.cols);
+    const std::size_t base=row*input.cols;
+    for(std::size_t c=0;c<input.cols;c+=4) {
+        Four x{{input.values[base+c],input.values[base+c+1],
+                input.values[base+c+2],input.values[base+c+3]}};
+        const Four y=fp4_forward(x);
+        for(std::size_t k=0;k<4;++k) out.values[c+k]=y.v[k];
+    }
+    return out;
+}
+static const Node& find_node_output(const Graph& g,const std::string& op,
+                                    const std::string* input_name=nullptr) {
+    const Node* found=nullptr;
+    for(const Node& n:g.nodes) {
+        if(n.op!=op) continue;
+        if(input_name && n.a!=*input_name) continue;
+        if(found) throw std::runtime_error("distributed graph expects one "+op+" node");
+        found=&n;
+    }
+    if(!found) throw std::runtime_error("distributed graph is missing "+op+" node");
+    return *found;
+}
+static void write_values(std::ostream& out,const std::vector<std::uint8_t>& values) {
+    for(std::uint8_t v:values) out << unsigned(v) << ' ';
+    out << '\n';
+}
+static std::vector<std::uint8_t> read_values(std::istream& in,std::size_t count,
+                                             const std::string& label) {
+    std::string section;
+    if(!(in>>section) || section!=label)
+        throw std::runtime_error("missing graph shard section "+label);
+    std::vector<std::uint8_t> values(count);
+    for(std::size_t i=0;i<count;++i) {
+        unsigned value=0;
+        if(!(in>>value) || value>15u)
+            throw std::runtime_error("invalid FP4 value in graph shard section "+label);
+        values[i]=static_cast<std::uint8_t>(value);
+    }
+    return values;
+}
+static int run_graph_shard(const std::string& graph_path,unsigned shard,
+                           unsigned shard_count,const std::string& output_path) {
+    const Graph g=parse_graph(graph_path);
+    if(g.inputs.size()!=1) throw std::runtime_error("row-sharded graph v1 requires exactly one source tensor");
+    if(shard_count==0 || shard_count>1024 || shard>=shard_count)
+        throw std::runtime_error("invalid shard index/count");
+    const Tensor& input=g.inputs.begin()->second;
+    if(shard_count>input.rows || input.cols%4!=0)
+        throw std::runtime_error("shard count must not exceed rows; FP4 row width must be divisible by four");
+    const Node& fp4=find_node_output(g,"fp4_forward");
+    const Node& mix=find_node_output(g,"cross_mix2d",&fp4.out);
+    if(fp4.a!=g.inputs.begin()->first || fp4.b!="-" || mix.b!="-")
+        throw std::runtime_error("row-sharded prefix must be input -> fp4_forward -> cross_mix2d");
+    const std::size_t start=input.rows*shard/shard_count;
+    const std::size_t end=input.rows*(shard+1)/shard_count;
+    const std::size_t owned=end-start;
+    const std::size_t halo_row=end%input.rows;
+    Tensor nonlinear_part; nonlinear_part.rows=owned; nonlinear_part.cols=input.cols;
+    nonlinear_part.values.reserve(owned*input.cols);
+    Tensor mixed_part; mixed_part.rows=owned; mixed_part.cols=input.cols;
+    mixed_part.values.reserve(owned*input.cols);
+    const unsigned immediate=static_cast<unsigned>(mix.immediate)&15u;
+    for(std::size_t row=start;row<end;++row) {
+        const Tensor current=transform_row_fp4(input,row);
+        const Tensor below=transform_row_fp4(input,(row+1)%input.rows);
+        nonlinear_part.values.insert(nonlinear_part.values.end(),
+                                     current.values.begin(),current.values.end());
+        for(std::size_t c=0;c<input.cols;++c) {
+            const unsigned here=current.values[c];
+            const unsigned right=current.values[(c+1)%input.cols];
+            const unsigned down=below.values[c];
+            const unsigned nonlinear=(right*5u+down*3u+immediate+
+                                      static_cast<unsigned>((row+c)&15u))&15u;
+            mixed_part.values.push_back(static_cast<std::uint8_t>((here^nonlinear)&15u));
+        }
+    }
+    const Tensor halo=transform_row_fp4(input,halo_row);
+    std::ofstream out(output_path);
+    if(!out) throw std::runtime_error("cannot write graph shard: "+output_path);
+    out<<"MFDRP_GRAPH_SHARD 1\n"
+       <<"shard "<<shard<<"\n"
+       <<"shard_count "<<shard_count<<"\n"
+       <<"global_rows "<<input.rows<<"\n"
+       <<"columns "<<input.cols<<"\n"
+       <<"start_row "<<start<<"\n"
+       <<"owned_rows "<<owned<<"\n"
+       <<"halo_row "<<halo_row<<"\n"
+       <<"halo_columns "<<input.cols<<"\n"
+       <<"input_checksum "<<checksum(input)<<"\n"
+       <<"nonlinear_checksum "<<checksum(nonlinear_part)<<"\n"
+       <<"mixed_checksum "<<checksum(mixed_part)<<"\n"
+       <<"halo_checksum "<<checksum(halo)<<"\n"
+       <<"nonlinear\n";
+    write_values(out,nonlinear_part.values);
+    out<<"mixed\n"; write_values(out,mixed_part.values);
+    out<<"halo\n"; write_values(out,halo.values);
+    std::cout<<"MF_DRP_GRAPH_SHARD shard="<<shard<<" shards="<<shard_count
+             <<" rows="<<start<<".."<<(end-1)<<" halo_row="<<halo_row
+             <<" halo_bytes="<<input.cols<<" payload_bytes="
+             <<(2*owned*input.cols+input.cols)
+             <<" nonlinear_checksum="<<checksum(nonlinear_part)
+             <<" mixed_checksum="<<checksum(mixed_part)<<" RESULT=PASS\n";
+    return 0;
+}
+struct GraphShardPacket {
+    unsigned shard{},shard_count{};
+    std::size_t global_rows{},columns{},start_row{},owned_rows{},halo_row{},halo_columns{};
+    std::uint64_t input_checksum{},nonlinear_checksum{},mixed_checksum{},halo_checksum{};
+    std::vector<std::uint8_t> nonlinear,mixed,halo;
+};
+static GraphShardPacket read_graph_shard(const std::string& path) {
+    std::ifstream in(path);
+    if(!in) throw std::runtime_error("cannot open graph shard "+path);
+    GraphShardPacket p;
+    std::string magic; unsigned version=0;
+    if(!(in>>magic>>version)||magic!="MFDRP_GRAPH_SHARD"||version!=1)
+        throw std::runtime_error("invalid graph shard header: "+path);
+    auto field=[&](const char* expected,auto& value) {
+        std::string key;
+        if(!(in>>key>>value)||key!=expected)
+            throw std::runtime_error("invalid/missing "+std::string(expected)+" in "+path);
+    };
+    field("shard",p.shard); field("shard_count",p.shard_count);
+    field("global_rows",p.global_rows); field("columns",p.columns);
+    field("start_row",p.start_row); field("owned_rows",p.owned_rows);
+    field("halo_row",p.halo_row); field("halo_columns",p.halo_columns);
+    field("input_checksum",p.input_checksum);
+    field("nonlinear_checksum",p.nonlinear_checksum);
+    field("mixed_checksum",p.mixed_checksum); field("halo_checksum",p.halo_checksum);
+    if(p.owned_rows==0 || p.global_rows==0 || p.columns==0 ||
+       p.owned_rows>p.global_rows || p.columns>1'000'000)
+        throw std::runtime_error("invalid graph shard dimensions: "+path);
+    p.nonlinear=read_values(in,p.owned_rows*p.columns,"nonlinear");
+    p.mixed=read_values(in,p.owned_rows*p.columns,"mixed");
+    p.halo=read_values(in,p.halo_columns,"halo");
+    Tensor n;n.rows=p.owned_rows;n.cols=p.columns;n.values=p.nonlinear;
+    Tensor m;m.rows=p.owned_rows;m.cols=p.columns;m.values=p.mixed;
+    Tensor h;h.rows=1;h.cols=p.halo_columns;h.values=p.halo;
+    if(checksum(n)!=p.nonlinear_checksum || checksum(m)!=p.mixed_checksum ||
+       checksum(h)!=p.halo_checksum)
+        throw std::runtime_error("graph shard checksum mismatch: "+path);
+    return p;
+}
+static int verify_graph_shards(const std::string& graph_path,
+                               const std::string& directory,unsigned shard_count) {
+    const Graph g=parse_graph(graph_path);
+    if(g.inputs.size()!=1 || shard_count==0 || shard_count>1024)
+        throw std::runtime_error("invalid graph/shard configuration");
+    const Tensor& input=g.inputs.begin()->second;
+    if(shard_count>input.rows || input.cols%4!=0)
+        throw std::runtime_error("invalid shard count or FP4 row width");
+    const Node& fp4=find_node_output(g,"fp4_forward");
+    const Node& mix=find_node_output(g,"cross_mix2d",&fp4.out);
+    if(fp4.a!=g.inputs.begin()->first || fp4.b!="-" || mix.b!="-")
+        throw std::runtime_error("unsupported distributed graph prefix");
+    Tensor nonlinear; nonlinear.rows=input.rows; nonlinear.cols=input.cols;
+    nonlinear.values.resize(input.values.size());
+    Tensor mixed; mixed.rows=input.rows; mixed.cols=input.cols;
+    mixed.values.resize(input.values.size());
+    std::vector<unsigned> row_coverage(input.rows,0);
+    std::vector<GraphShardPacket> packets; packets.reserve(shard_count);
+    std::uint64_t logical_payload=0,halo_payload=0;
+    for(unsigned s=0;s<shard_count;++s) {
+        const auto path=directory+"/shard-"+std::to_string(s)+".txt";
+        GraphShardPacket p=read_graph_shard(path);
+        const std::size_t expected_start=input.rows*s/shard_count;
+        const std::size_t expected_end=input.rows*(s+1)/shard_count;
+        if(p.shard!=s || p.shard_count!=shard_count ||
+           p.global_rows!=input.rows || p.columns!=input.cols ||
+           p.start_row!=expected_start || p.owned_rows!=expected_end-expected_start ||
+           p.halo_row!=expected_end%input.rows || p.halo_columns!=input.cols ||
+           p.input_checksum!=checksum(input))
+            throw std::runtime_error("graph shard metadata mismatch: "+path);
+        for(std::size_t local=0;local<p.owned_rows;++local) {
+            const std::size_t global=p.start_row+local;
+            if(++row_coverage[global]!=1)
+                throw std::runtime_error("duplicate distributed graph row");
+            const std::size_t dst=global*input.cols,src=local*input.cols;
+            std::copy(p.nonlinear.begin()+static_cast<std::ptrdiff_t>(src),
+                      p.nonlinear.begin()+static_cast<std::ptrdiff_t>(src+input.cols),
+                      nonlinear.values.begin()+static_cast<std::ptrdiff_t>(dst));
+            std::copy(p.mixed.begin()+static_cast<std::ptrdiff_t>(src),
+                      p.mixed.begin()+static_cast<std::ptrdiff_t>(src+input.cols),
+                      mixed.values.begin()+static_cast<std::ptrdiff_t>(dst));
+        }
+        logical_payload+=p.nonlinear.size()+p.mixed.size()+p.halo.size();
+        halo_payload+=p.halo.size();
+        packets.push_back(std::move(p));
+    }
+    for(unsigned count:row_coverage) if(count!=1)
+        throw std::runtime_error("distributed graph has missing rows");
+    for(const GraphShardPacket& p:packets) {
+        const std::size_t base=p.halo_row*input.cols;
+        for(std::size_t c=0;c<input.cols;++c)
+            if(p.halo[c]!=nonlinear.values[base+c])
+                throw std::runtime_error("halo mismatch at shard "+std::to_string(p.shard));
+    }
+    auto tensors=g.inputs;
+    tensors[fp4.out]=std::move(nonlinear);
+    tensors[mix.out]=std::move(mixed);
+    std::vector<bool> done(g.nodes.size(),false);
+    std::size_t remaining=0;
+    for(std::size_t i=0;i<g.nodes.size();++i) {
+        if(tensors.find(g.nodes[i].out)!=tensors.end()) done[i]=true;
+        else ++remaining;
+    }
+    std::size_t executed=0;
+    while(remaining) {
+        bool progress=false;
+        for(std::size_t i=0;i<g.nodes.size();++i) {
+            if(done[i] || !ready(g.nodes[i],tensors)) continue;
+            Tensor value=execute_node(g.nodes[i],tensors);
+            tensors.emplace(g.nodes[i].out,std::move(value));
+            done[i]=true;--remaining;++executed;progress=true;
+        }
+        if(!progress) throw std::runtime_error("unresolved dependency in graph suffix after shard reassembly");
+    }
+    const auto output=tensors.find(g.output);
+    if(output==tensors.end()) throw std::runtime_error("distributed graph output was not produced");
+    const Tensor serial=execute_graph(g).output;
+    if(output->second.rows!=serial.rows || output->second.cols!=serial.cols ||
+       output->second.values!=serial.values)
+        throw std::runtime_error("distributed graph output differs from serial reference");
+    std::cout<<"MF_DRP_DISTRIBUTED_GRAPH shards="<<shard_count
+             <<" input_shape="<<input.rows<<"x"<<input.cols
+             <<" halo_exchange_bytes="<<halo_payload
+             <<" logical_artifact_payload_bytes="<<logical_payload
+             <<" suffix_nodes="<<executed
+             <<" output_shape="<<output->second.rows<<"x"<<output->second.cols
+             <<" checksum="<<checksum(output->second)
+             <<" halo_checks=PASS row_coverage=EXACT scalar_reference=EXACT RESULT=PASS\n";
+    return 0;
+}
+
 }
 
 int main(int argc,char** argv) {
     try {
         if (argc==3 && std::string(argv[1])=="selftest") return mfdrp::selftest(argv[2]);
         if (argc==3 && std::string(argv[1])=="run") return mfdrp::run(argv[2]);
-        std::cerr << "usage: mf_drp_graph selftest <graph.mfg> | run <graph.mfg>\n";
+        if (argc==6 && std::string(argv[1])=="shard")
+            return mfdrp::run_graph_shard(argv[2],static_cast<unsigned>(std::stoul(argv[3])),
+                                          static_cast<unsigned>(std::stoul(argv[4])),argv[5]);
+        if (argc==5 && std::string(argv[1])=="distributed-verify")
+            return mfdrp::verify_graph_shards(argv[2],argv[3],static_cast<unsigned>(std::stoul(argv[4])));
+        std::cerr << "usage: mf_drp_graph selftest <graph.mfg> | run <graph.mfg> | shard <graph.mfg> <index> <count> <output> | distributed-verify <graph.mfg> <dir> <count>\n";
         return 1;
     } catch (const std::exception& e) {
         std::cerr << "MF_DRP_GRAPH_ERROR: " << e.what() << "\n";
