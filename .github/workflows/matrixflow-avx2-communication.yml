@@ -23,10 +23,16 @@ jobs:
         run: g++ -O3 -std=c++17 -Wall -Wextra -pedantic experiments/avx2_communication_engine/mfcu_comm.cpp -o mfcu_portable
       - name: Run correctness and bounded benchmark
         run: ./mfcu_portable | tee mfcu-portable.txt
+      - name: Build loopback message transport
+        run: g++ -O3 -std=c++17 -pthread -Wall -Wextra -pedantic experiments/avx2_communication_engine/loopback_message_bench.cpp -o mfcu_loopback
+      - name: Run framed TCP loopback validation
+        run: ./mfcu_loopback | tee mfcu-loopback.txt
       - uses: actions/upload-artifact@v4
         with:
           name: mfcu-portable-results
-          path: mfcu-portable.txt
+          path: |
+            mfcu-portable.txt
+            mfcu-loopback.txt
   avx2:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
