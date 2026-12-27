@@ -25,23 +25,44 @@ static std::string read_text(const fs::path& p) {
     return s;
 }
 static void report_cache() {
-    std::cout << "cache_hierarchy_begin\n";
-    const fs::path root("/sys/devices/system/cpu/cpu0/cache");
-    if (fs::exists(root)) {
-        for (const auto& e : fs::directory_iterator(root)) {
-            if (!e.is_directory()) continue;
-            const auto level = read_text(e.path() / "level");
-            const auto type = read_text(e.path() / "type");
-            const auto size = read_text(e.path() / "size");
-            const auto line = read_text(e.path() / "coherency_line_size");
-            if (!level.empty())
-                std::cout << "cache level=" << level << " type=" << type
-                          << " size=" << size << " line_bytes=" << line << "\n";
+    std::cout << "topology_probe_begin\n";
+    std::cout << "online_processors=" << read_text("/sys/devices/system/cpu/online") << "\n";
+    {
+        std::ifstream cpuinfo("/proc/cpuinfo");
+        std::string line;
+        while (std::getline(cpuinfo, line)) {
+            if (line.rfind("model name", 0) == 0 || line.rfind("Hardware", 0) == 0) {
+                std::cout << "cpu_identity=" << line << "\n";
+                break;
+            }
         }
-    } else {
-        std::cout << "cache_detection=unavailable\n";
     }
-    std::cout << "cache_hierarchy_end\n";
+    const fs::path cpu_root("/sys/devices/system/cpu");
+    if (fs::exists(cpu_root)) {
+        for (const auto& cpu : fs::directory_iterator(cpu_root)) {
+            const auto name = cpu.path().filename().string();
+            if (name.rfind("cpu", 0) != 0 || name.size() <= 3 ||
+                !std::all_of(name.begin()+3, name.end(), [](unsigned char c){ return std::isdigit(c); }))
+                continue;
+            const auto cache_root = cpu.path() / "cache";
+            if (!fs::exists(cache_root)) continue;
+            for (const auto& idx : fs::directory_iterator(cache_root)) {
+                if (!idx.is_directory()) continue;
+                const auto level = read_text(idx.path() / "level");
+                const auto type = read_text(idx.path() / "type");
+                const auto size = read_text(idx.path() / "size");
+                const auto line = read_text(idx.path() / "coherency_line_size");
+                const auto shared = read_text(idx.path() / "shared_cpu_list");
+                const auto id = read_text(idx.path() / "id");
+                if (!level.empty())
+                    std::cout << "cpu=" << name.substr(3) << " cache_id=" << id
+                              << " level=" << level << " type=" << type
+                              << " size=" << size << " line_bytes=" << line
+                              << " shared_cpus=" << shared << "\n";
+            }
+        }
+    }
+    std::cout << "topology_probe_end\n";
 }
 static double run_bytes(std::size_t total_bytes, int passes, double& checksum) {
     const std::size_t each = std::max<std::size_t>(1, total_bytes / (2 * sizeof(float)));
