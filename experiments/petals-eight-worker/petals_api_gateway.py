@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import threading
 import time
@@ -219,7 +220,9 @@ def _load_distributed_model():
     peer_rtts_summary = {}
     for peer_id, rtt in peer_rtts.items():
         peer_rtts_summary[str(peer_id)] = (
-            float(rtt) if isinstance(rtt, (int, float)) else None
+            float(rtt)
+            if isinstance(rtt, (int, float)) and math.isfinite(float(rtt))
+            else None
         )
     for span in route_spans:
         peer_key = str(span.peer_id)
@@ -233,7 +236,7 @@ def _load_distributed_model():
                 "next_peer_rtts_seconds": {
                     str(key): float(value)
                     for key, value in next_pings.items()
-                    if isinstance(value, (int, float))
+                    if isinstance(value, (int, float)) and math.isfinite(float(value))
                 },
             }
         )
