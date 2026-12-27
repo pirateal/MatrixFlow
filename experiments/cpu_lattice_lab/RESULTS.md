@@ -267,3 +267,10 @@ Run [`52050660748`](https://github.com/pirateal/MatrixFlow/actions/runs/52050660
 | Ubuntu 24.04 AVX2 | 87.02× | 88.45× | 89.34× |
 
 These are ratios against the scalar packed-nibble reference on the same runner, with warm-up excluded from timing. They validate the fused kernel's arithmetic and repeatability on these hosted CPUs. They are not yet a fair comparison to an optimized unpacked SIMD dot product or end-to-end GEMM; those are the next comparison gates.
+
+
+## Four-runner split-K all-reduce — run 6
+
+Run [`52050716387`](https://github.com/pirateal/MatrixFlow/actions/runs/52050716387) completed successfully. The distributed workload now partitions the reduction axis: each of four workers computes partial dot products for all 512 output rows over its own 128-column slice. Four peer-receiver jobs each download all four partial-result artifacts, reduce them, and independently verify the complete output against the serial reference. A separate aggregator repeats the reduction.
+
+All four worker jobs, all four peer-receiver jobs, and the aggregator succeeded. Each peer reported `received_and_verified=4`; the reducer reported `rows_reduced=512 partial_terms=262144 exact_reference=PASS all_shards=PASS result=PASS`. This is a stronger distributed-compute proof than the earlier disjoint-row split because the final result requires partial contributions from every worker. Transport remains artifact-backed store-and-forward; no direct peer TCP or speedup claim is made yet.
