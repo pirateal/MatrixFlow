@@ -286,3 +286,34 @@ The strongest repeatable local candidate remains Microsoft MANA `mana_0` on ARM6
 The next safe technical gate is a bounded local MANA RC self-test: create two QPs, register small buffers, exchange QP metadata locally, attempt the supported state transitions, and test a same-host loopback send or RDMA write if the provider permits it. This will test more of the native verbs path without pretending to be an inter-host result. In parallel, identify a stable, explicitly authorised two-node RoCE environment. A real two-host test must remain separate and must not start public listeners, reverse tunnels, or external services without explicit approval.
 
 No listener, peer connection, remote memory operation, or data transfer was started in run 52070005482.
+
+
+## Local RDMA self-test results — run 52070735437
+
+The six-runner native-verbs workflow completed successfully after the missing-executable issue was corrected. All six jobs compiled and ran the local self-test and uploaded artifacts. A successful workflow means the diagnostic ran; it does **not** mean the RDMA operation passed.
+
+Observed results from the six artifacts:
+
+| Sample | Device | Self-test result |
+|---|---|---|
+| x64-01 | Microsoft MANA mana_0 + manae_0 | mana_0: buffer registration and two RC QPs pass; both QPs reach INIT; transition to RTR fails with EPROTO (71). manae_0 has no usable GID. |
+| x64-02 | No RDMA device | No local self-test possible (device_count=0). |
+| arm64-01 | Mellanox mlx5_0 | No GID is available (EADDRNOTAVAIL, 99); self-test stops before QP creation. Separate capability probe still reports RC/UC/UD QP creation failures with EINVAL (22). |
+| arm64-02 | Microsoft MANA mana_0 + manae_0 | mana_0: buffer registration and two RC QPs pass; both reach INIT; first RTR transition fails with EPROTO (71). manae_0 has no usable GID. |
+| arm64-03 | Mellanox mlx5_0 | No GID is available (EADDRNOTAVAIL, 99); self-test stops before QP creation. Separate capability probe reports RC/UC/UD QP creation failures with EINVAL (22). |
+| arm64-04 | Microsoft MANA mana_0 + manae_0 | mana_0: buffer registration and two RC QPs pass; both reach INIT; first RTR transition fails with EPROTO (71). manae_0 has no usable GID. |
+
+### What this establishes
+
+- The workflow now genuinely compiles and executes the self-test binary.
+- Three independent MANA guests progressed beyond device discovery: they registered two 4 KiB memory regions, created two RC QPs and transitioned both to INIT.
+- The test did **not** reach RTR, RTS, post a work request, receive a completion, or verify remote memory. Therefore no RDMA WRITE has passed.
+- The MANA test selected GID index 0, which ibv_devinfo identifies as a link-local RoCE v2 GID. The same MANA devices expose an IPv4-mapped RoCE v2 GID at index 1. The first RTR failure may be caused by using the link-local GID for this same-host addressing experiment; it is not proof that MANA cannot perform RDMA.
+- The Mellanox guests have an empty GID table, so this test cannot address an RC QP on those devices. This is an addressing/configuration blocker in the guest-visible provider state, not a measured network failure.
+- The x64 sample without a verbs device is simply ineligible for this test.
+
+### Follow-up correction
+
+Commit 689fa170c1b9a81d7b6477c207a103bbf3868fca changes GID selection to prefer an IPv4-mapped GID (the MANA index-1 form observed in ibv_devinfo) and only fall back to the first nonzero GID. GID values are not printed. The next run will show whether the corrected GID allows the local QPs to reach RTR. Even if it succeeds, a same-host self-target is only a provider diagnostic; it is not a substitute for a connection between two separate hosts.
+
+Workflow run: https://github.com/pirateal/MatrixFlow/actions/runs/52070735437
