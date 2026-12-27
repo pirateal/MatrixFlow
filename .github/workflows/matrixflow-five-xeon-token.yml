@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   group: matrixflow-five-xeon-token-cohort
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   LLAMA_CPP_COMMIT: "3c13a6e30951f860e91391cc898ed1407daa3c73"
