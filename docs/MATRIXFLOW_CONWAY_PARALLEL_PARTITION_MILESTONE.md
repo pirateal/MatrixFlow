@@ -94,6 +94,9 @@ Commit: [f442301](https://github.com/pirateal/MatrixFlow/commit/f44230115bd640c0
 - Expanded equivalence tests to compare persistent 1-thread, 2-thread and 4-thread outputs for eight generations.
 - Reworked timings to use warm-up, repeated samples and median/minimum/maximum reporting on larger boards.
 - The new C++ CI run [#52117584904](https://github.com/pirateal/MatrixFlow/actions/runs/52117584904) is queued. No new benchmark measurements are available yet.
-- The four-host halo workflow remains blocked at relay discovery: local verification and rendezvous bootstrap passed, but the gateway job is queued while worker D is still discovering the relay URL. No cross-runner halo exchange has been verified.
+- The four-host halo workflow did not reach relay discovery success: local verification and rendezvous bootstrap passed, but worker D exhausted its 120-poll URL-discovery loop because the gateway job never started. Workers A/B/C and the gateway remained queued. The worker log confirms no OIDC token request or halo exchange occurred. No cross-runner halo exchange has been verified.
 
 Do not claim multicore speedup or distributed speedup until the relevant jobs complete and exactness plus timings are recorded.
+
+
+The Actions queue currently contains multiple pending MatrixFlow workloads (including the Conway benchmark, the Conway four-worker workflow, and other runner-acquisition / distributed-inference workflows). The current evidence is consistent with runner scheduling contention. Keep this separate from application-level transport correctness: the experiment has not yet exercised MFC1 between four hosts.
