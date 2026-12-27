@@ -1,6 +1,6 @@
 # MatrixFlow Cache-Resident Virtual Circuit Fabric
 
-**Status:** architecture defined; first native bit-sliced ALU replication prototype implemented and locally validated; GitHub CI and target Xeon cache sweep pending.  
+**Status:** bit-sliced ALU and connected ALU/register pipeline implemented; GitHub correctness and quick benchmark CI passed; recurrent feedback prototype committed with CI validation queued; target Xeon cache sweep pending.  
 **Branch:** `matrixflow-cache-hunter-v1`  
 **Primary implementation:** `experiments/circuit_replication/matrix_circuit_replication.cpp`  
 **Benchmark name:** MatrixFlow Integrated Circuit Replication Benchmark (ICRB)
@@ -151,9 +151,39 @@ Pipeline semantics are intentionally explicit:
 
 The self-test deliberately covers all 16 destination/source selector pairs, with each of the four opcode values used at both ALU stages, then validates 65,536 seeded random lanes. This tests circuit connectivity, register-state updates and per-lane selection, not merely repeated copies of an isolated ALU.
 
-**CI evidence:** GitHub Actions run [52123849108](https://github.com/pirateal/MatrixFlow/actions/runs/52123849108) completed successfully. Both native C++ programs compiled; the stateful pipeline selector/random tests and the original ICRB truth-table/random/cascade tests passed. That run also completed the original ICRB quick benchmark. The newer stateful-pipeline throughput sweep is in [run 52124041876](https://github.com/pirateal/MatrixFlow/actions/runs/52124041876), which was still queued at the latest status check.
+**CI evidence:** the stateful pipeline correctness and quick-profile run [52124041876](https://github.com/pirateal/MatrixFlow/actions/runs/52124041876) completed successfully. It compiled both native C++ programs, passed the pipeline selector/random tests and the original ICRB truth-table/random/cascade tests, and archived all four JSON/log files.
 
-The 384-byte size is the data-structure footprint per 64 circuit lanes; it is not the number of physical gates or a transistor-level layout. The pipeline source includes a throughput benchmark with warm-up, seeded resets, alternating scalar/bit-sliced measurement order, median timings, full state checks and a cache working-set sweep. Quick mode covers 1, 4, 16 and 32 MiB; full mode covers 16, 64, 128, 256, 384, 448, 480 and 512 MiB. The workflow runs quick mode on pushes and full mode when manually dispatched. No target Xeon performance result has yet been collected.
+The pipeline quick-profile measurements from that GitHub-hosted runner were:
+
+| Working set | Circuit instances | Bit-sliced circuit evaluations/s | Scalar evaluations/s | Ratio |
+|---:|---:|---:|---:|---:|
+| 1 MiB | 174,720 | 4.442 billion | 40.30 million | 110.22× |
+| 4 MiB | 699,008 | 4.335 billion | 40.40 million | 107.30× |
+| 16 MiB | 2,796,160 | 4.335 billion | 40.44 million | 107.21× |
+| 32 MiB | 5,592,384 | 4.291 billion | 40.33 million | 106.37× |
+
+The standalone ICRB quick profile in the same run measured 13.61–14.09 billion bit-sliced lane evaluations/s against about 109 million scalar lane evaluations/s, with 124.82–129.58× ratios at 1–32 MiB. Every point reported exact checksum agreement. These ratios compare the bit-sliced population implementation with its intentionally simple lane-by-lane scalar reference; they are not comparisons with optimised vendor hardware or a hand-vectorised scalar implementation.
+
+These are GitHub-hosted runner results, not measurements on the Xeon 6975P-C Cache Hunter machines. The requested working-set size does not prove L3 residency. The 384-byte pipeline record is a data-structure footprint for 64 lanes, not a physical gate count or transistor layout. The pipeline benchmark uses seeded resets, alternating scalar/bit-sliced order, median timing, complete result-state checks and 1/4/16/32 MiB quick or 16/64/128/256/384/448/480/512 MiB full working-set sweeps.
+
+### 6.1 Recurrent two-ALU feedback circuit (initial prototype)
+
+Source: [experiments/circuit_replication/matrix_feedback_benchmark.cpp](../experiments/circuit_replication/matrix_feedback_benchmark.cpp).
+
+This extends the connected datapath from a one-step pipeline to a recurrent circuit population. Each aligned 384-byte FeedbackWord holds 64 independent circuits, with two 4-bit input buses, two 2-bit ALU opcodes, four independent two-bit register selectors, four 4-bit registers per lane, both stage outputs and carry planes. Its nominal data footprint is six 64-byte cache lines, or 6 bytes per logical circuit lane including inputs, control, state and outputs.
+
+One circuit tick has explicit state-transition semantics:
+
+1. Read the selected source register for ALU 0 from the state at the beginning of the tick.
+2. Compute ALU0(R[src0], B, op0) and write the result to R[dst0].
+3. Read the selected source for ALU 1 from the updated register bank. Therefore src1 == dst0 observes the stage-0 write in the same tick.
+4. Compute ALU1(R[src1], C, op1) and write the result to R[dst1].
+5. If dst1 == dst0, stage 1 writes last and wins the same-register write conflict.
+6. The resulting four-register state becomes the input state for the next tick.
+
+This gives two genuine feedback paths: stage 1 can feed a register that stage 0 reads on the next tick, and either stage can feed stage 1 according to its source selector. The scalar implementation applies the same ordered state transition one lane at a time. The bit-sliced implementation applies the selector masks, ALUs and register writes to all 64 lanes in parallel.
+
+The new self-test is designed to cover all 256 combinations of four source/destination selectors, all 16 opcode pairs and write-collision cases, then 65,536 seeded random circuits over 32 consecutive state ticks. It compares every register plane, both stage outputs and both carry planes against the scalar reference at each tick. The CI workflow compiles this separate recurrent benchmark, runs its correctness suite and archives a 1/4/16/32 MiB quick profile on pushes; manual dispatch selects the larger working-set sweep. **The first CI run for this new prototype is queued; no feedback benchmark result is claimed yet.**
 
 ## 7. Cache-size benchmark protocol
 
@@ -239,8 +269,9 @@ ICRB is complementary: it measures the population and execution of logical circu
 ### Gate C — connected circuit networks
 
 - **Two-stage ALU-to-ALU cascade is implemented and exact-tested** (the second ALU consumes the first stage's 4-bit output and the original A operand).
-- **Stateful ALU → four-register bank → ALU pipeline is implemented and CI-tested**, with independent stage opcodes and per-lane read/write selectors.
-- Run quick/full pipeline throughput and cache working-set profiles; then extend to larger register banks and additional pipeline stages.
+- **Stateful ALU → four-register bank → ALU pipeline is implemented and CI-tested**, with independent stage opcodes and per-lane read/write selectors. The GitHub-hosted quick profile measured 4.29–4.44 billion bit-sliced circuit evaluations/s over 1–32 MiB; this is not target Xeon evidence.
+- **Two-ALU recurrent feedback prototype is implemented** with ordered state writes and explicit same-tick read-after-write/write-conflict semantics; multi-cycle scalar-equivalence CI is queued.
+- Run full cache sweeps on the 6975P-C cohort, then extend to larger register banks and additional pipeline stages.
 - Test deterministic dependency order and state update semantics.
 - Compare full output state against a scalar circuit interpreter.
 - Measure instances/second, state bytes/instance and dependency/branch cost.
