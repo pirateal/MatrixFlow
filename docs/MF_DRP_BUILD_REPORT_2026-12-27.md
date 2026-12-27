@@ -1,0 +1,99 @@
+# MF-DRP Build Report — 27 December 2026
+
+## Objective
+
+Move MatrixFlow from a cache-aware distributed matrix-vector proof of concept toward a programmable, FPGA-inspired x86 execution fabric.
+
+## What has now been added
+
+### 1. Portable FP4 nonlinear logic cell
+
+Source: `experiments/mf_drp/mf_drp.cpp`
+
+The new reference cell accepts four 4-bit symbols and applies a triangular nonlinear transform over Z16. Each output depends on the current and earlier symbols. The inverse reconstructs the original symbols in reverse dependency order.
+
+The `selftest` command:
+- Enumerates all 65,536 possible four-nibble inputs.
+- Checks exact forward/inverse reconstruction.
+- Checks that all 65,536 outputs are unique.
+
+This is a reversible logic-cell correctness test. It does not claim compression, information amplification, or a speedup.
+
+### 2. A programmable tile workload
+
+The reference tile:
+- Generates a deterministic 512-element FP4 input vector.
+- Applies the nonlinear four-nibble cell to each group of four input values.
+- Interprets the transformed nibbles as signed INT4 values.
+- Multiplies them by deterministic signed INT4 matrix coefficients.
+- Accumulates into 64-bit partial sums.
+
+The scalar implementation is deliberately the correctness oracle for later SIMD implementations.
+
+### 3. Four-worker execution and deterministic reduction
+
+Each worker computes one quarter of the input-column reduction for all 512 output rows. The coordinator:
+- Receives four worker result files through GitHub Actions artifacts.
+- Checks shard identity, ranges, row ordering and per-shard checksums.
+- Reduces the four partial sums.
+- Compares every output row with an independently calculated serial reference.
+
+The workflow now asks each candidate runner to calculate all four possible shards. The coordinator can therefore choose four distinct physical runner jobs by measured cache capacity and assign a different shard to each selected runner. This removes the previous accidental coupling between candidate ID modulo four and logical shard ID.
+
+Transport remains GitHub Actions artifact store-and-forward. It is not direct peer-to-peer networking, shared memory, or a coherent pooled cache.
+
+## First integrated-run findings
+
+Run [#52055237735](https://github.com/pirateal/MatrixFlow/actions/runs/52055237735) completed successfully at workflow level.
+
+- All 12 candidate jobs completed.
+- Two candidates reported at least 256 MiB of L3: 480 MiB and 260 MiB.
+- Both qualifying candidates belonged to the same logical shard group under the old assignment rule.
+- The coordinator therefore selected only 1 of 4 high-cache shards.
+- The high-cache distributed circuit was correctly reported as waiting, not passed.
+- The ordinary per-candidate matrix shard computations passed.
+
+This was a scheduler/assignment limitation, not a numerical mismatch.
+
+## Current workflow update
+
+The workflow now:
+1. Compiles the new MF-DRP reference program on every candidate runner.
+2. Exhaustively tests the FP4 logic cell.
+3. Computes all four shard alternatives on each candidate.
+4. Ranks candidates by measured L3 capacity.
+5. Selects four distinct successful candidate jobs, preferring the largest-cache machines.
+6. Assigns one unique shard to each selected job.
+7. Verifies the combined result against the serial reference.
+
+The updated workflow commit is `73089f37121ed939f84bc595f6e73f299a94f4dd`. Its Actions run must complete before the new implementation can be called validated. A separate run from the preceding workflow commit may still be queued; do not confuse it with the corrected run.
+
+## What is proven vs. what remains
+
+**Implemented, pending the new Actions run**
+- Reversible nonlinear four-nibble reference cell.
+- Exhaustive 65,536-state test.
+- Four-shard nonlinear-FP4/INT4 tile workload.
+- Per-shard checksums and deterministic coordinator reduction.
+- Cache-ranked selection of four distinct runner jobs.
+
+**Not yet proven**
+- Successful end-to-end execution of this new code on the hosted runners.
+- Four selected workers executing the same logical phase concurrently.
+- Direct inter-worker messaging or low-latency transport.
+- AVX2 acceleration of the new nonlinear tile.
+- End-to-end speedup over a tuned single-worker baseline.
+- A shared or reservable 1 GiB cache. The workers have separate cache domains; their capacities can only be aggregated as a scheduling metric.
+
+## Next engineering steps
+
+1. Confirm the new workflow's compile, exhaustive cell test and exact distributed verification.
+2. Record the four selected CPUs, cache topology, ISA flags, runner timestamps and working-set sizes.
+3. Add an AVX2 backend for the tile while retaining the scalar oracle.
+4. Measure compute-only and full workflow costs separately, including packing, artifact staging, transfer and reduction.
+5. Replace artifact relay with a direct transport experiment only where runner networking permits it.
+6. Add a small graph descriptor so cells and tiles can be connected and scheduled without hard-coding the workload into the worker program.
+
+## Engineering interpretation
+
+The current implementation is a software-defined, reconfigurable dataflow prototype running on ordinary x86 machines. Its FPGA analogy is now executable at the logic-cell and tile levels, but it is not yet a hardware FPGA and does not reconfigure CPU silicon. The next major milestone is a graph compiler/runtime that maps configurable MatrixFlow cells to scalar or AVX2 kernels and routes tile data across worker processes.
