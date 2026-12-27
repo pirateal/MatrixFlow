@@ -64,8 +64,6 @@ class Coordinator:
             request_queue_size = 64
 
         self._server = Server((bind_host, port), Handler)
-        self._server.socket = tls_context.wrap_socket(
-            self._server.socket, server_side=True)
         self.port = self._server.server_address[1]
         self._thread = threading.Thread(target=self._server.serve_forever,
                                         name="mfnf-coordinator", daemon=True)
@@ -78,7 +76,7 @@ class Coordinator:
         worker_id = None
         conn = None
         try:
-            conn = raw_sock
+            conn = self.tls_context.wrap_socket(raw_sock, server_side=True)
             hello = recv_record(conn)
             if (hello.get("kind") != "register"
                     or hello.get("version") != PROTOCOL_VERSION
