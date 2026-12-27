@@ -188,3 +188,14 @@ The corrected cache/FP4 benchmark self-test [52126342531](https://github.com/pir
 The exact-target circuit cohort [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105) qualified four distinct Xeon runner IDs (004, 006, 009 and 018). Candidate 004 completed the ALU and pipeline full sweeps; the feedback sweep was cut short at the workflow's 35-minute timeout, so the host report was not packaged. The retained 480 MiB log points are 8.796B ALU evaluations/s (87.33× the scalar reference) and 1.659B pipeline evaluations/s (140.52× the scalar reference). They are software bit-sliced-vs-scalar figures and do not establish L3 residency.
 
 Candidates 006, 009 and 018 were in progress at the latest check. The next workflow revision must raise the job timeout so all three circuit families can finish and upload complete per-host evidence. No second 20-worker cohort should be started until the current run releases its runners.
+## Final outcome — user-cancelled cohort, 2026-12-28
+
+The user cancelled cohort [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105) because the full test was taking too long. The cancellation is complete: all 256 jobs are terminal, with **zero queued and zero running**. GitHub reports 36 jobs successful and 220 cancelled; the successful jobs include non-matching candidate probes, so this is not 36 target hosts.
+
+Eight separate candidate jobs produced exact Xeon 6975P-C / 480 MiB L3 qualification artifacts: 004, 006, 009, 018, 033, 038, 040 and 043. Each candidate job used a distinct GitHub runner ID, and all eight completed compilation and the three circuit self-tests. Candidate 004's circuit run had already reached the former 35-minute timeout before the overall cohort was cancelled.
+
+Four qualified hosts (004, 006, 009, 018) completed the full ALU and ALU/register-pipeline 16–512 MiB sweeps with exact checksums. Their recurrent-feedback full sweeps were interrupted before completion. The other four qualified hosts (033, 038, 040, 043) completed qualification, benchmark compilation and circuit self-tests, but their full circuit performance sweeps did not run to completion.
+
+The per-host logs are retained with the GitHub Actions run. The combined circuit-report packaging step did not execute on these cancelled jobs, so do not treat the log results as uploaded validated per-host reports. The original 120-minute timeout correction remains in the workflow for a future explicitly requested full run, but the manual dispatch now defaults to `quick=true` so the next run is a short smoke profile unless full mode is deliberately selected.
+
+Next test strategy: start with 1–2 exact-match workers, run only the quick 1/4/16/32 MiB profile, verify report upload and elapsed time, then expand the worker count or working-set sizes in separate stages. Do not automatically launch the 256-candidate full cohort.
