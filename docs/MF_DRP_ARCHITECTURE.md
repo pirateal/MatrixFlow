@@ -272,3 +272,25 @@ A later hosted repetition [run #52057635865](https://github.com/pirateal/MatrixF
 The graph shard worker now accepts a bounded duration of up to 60 seconds. In the hosted concurrency test, four row shards are launched as separate processes concurrently on each candidate. Every 30-second pass changes row traversal order and contributes its output to a volatile checksum sink, while writing the same deterministic final shard packet. The coordinator requires multiple passes and calculates the intersection of the four selected hosts' nanosecond start/end intervals.
 
 This refinement addresses the distinction between a process being alive and the graph operators actually being executed repeatedly. Its hosted run must pass before simultaneous distributed graph execution is claimed.
+
+
+### Four-host simultaneous graph validation
+
+Run [#52058613202](https://github.com/pirateal/MatrixFlow/actions/runs/52058613202) passed the bounded concurrent graph
+experiment. Four distinct selected hosts computed graph shards with a
+measured common execution overlap of 14.209 seconds. Their reported L3
+capacities were 480, 480, 260 and 48 MiB (1,268 MiB aggregate across separate
+cache domains). All four selected tasks completed millions of repeated
+partition passes within their 30-second execution windows.
+
+The coordinator verified packet checksums, exact row ownership, all four
+halo boundaries, and the remaining graph suffix. The assembled 32×16 result
+matched the serial reference exactly at checksum
+`2188098810294502337`. Scalar and AVX2-hybrid graph checksums matched as
+well.
+
+This is now a demonstrated four-host concurrent graph-prefix execution, not
+just selection of four cache-rich machines. It still uses artifact relay,
+regenerates the graph input from the descriptor seed on each host, and runs
+the graph suffix at the coordinator. It is not a coherent pooled cache and
+does not yet show end-to-end speedup.
