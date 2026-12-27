@@ -1,0 +1,30 @@
+name: MatrixFlow Hardware Resource Fabric - Worker Discovery
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Inventory Ubuntu CPU worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hardware-resource-fabric-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run bounded hardware discovery
+        run: python experiments/hardware_resource_fabric/probe_worker.py --output hardware-report.json
+      - name: Validate report JSON
+        run: python -m json.tool hardware-report.json > /dev/null
+      - name: Upload hardware inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-hwrf-worker-${{ github.run_id }}
+          path: hardware-report.json
+          retention-days: 30
