@@ -226,3 +226,34 @@ This is a critical refinement: **MANA is enumerated by UCX, but the UCX verbs tr
 ### Next engineering step
 
 Build a small, read-only MANA capability diagnostic that captures provider/device attributes and the exact verbs capability failure, then research Microsoft's documented MANA RDMA support model and Azure VM SKU constraints. In parallel, search for an authorised, controllable two-node environment with a supported ConnectX or other known-good RoCE/InfiniBand adapter. Keep the MFIF transport API unchanged: UCX remains a candidate backend, but the first real RDMA test should use a host pair where both endpoints pass a local verbs initialization check and a peer path is explicitly available. TCP remains the proven fallback.
+
+
+## Native libibverbs capability results — run 52069580649
+
+The six-job native verbs probe completed successfully and all six diagnostic artifacts were inspected. "Workflow success" means the diagnostic compiled and ran; the device capability results vary by sample.
+
+| Sample | Device | Device query / PD / CQ | RC QP without SRQ | Interpretation |
+|---|---|---|---|---|
+| x64-01 | Mellanox `mlx5_0` | Pass | Fail | Device opens and reports capabilities, but local RC QP creation fails |
+| x64-02 | MANA `mana_0` | Pass | **Pass** | Local RC QP creation works; `manae_0` fails |
+| arm64-01 | Mellanox `mlx5_0` | Pass | Fail | Same local RC QP failure |
+| arm64-02 | Mellanox `mlx5_0` | Pass | Fail | Same local RC QP failure |
+| arm64-03 | MANA `mana_0` | Pass | **Pass** | Local RC QP creation works; `manae_0` fails |
+| arm64-04 | MANA `mana_0` | Pass | **Pass** | Local RC QP creation works; `manae_0` fails |
+
+### Important result
+
+Three separate MANA guests (one x64 and two ARM64) successfully opened the device, queried it, allocated a protection domain, created a completion queue, and created a reliable-connected QP **without an SRQ**. The MANA device reports `max_srq=0`, which aligns with UCX's earlier `ibv_create_srq(): Operation not supported` error.
+
+This changes our diagnosis: the MANA provider is not wholly unusable. A minimal native verbs RC QP can be created when the application does not require an SRQ. UCX's current RC transport initialization appears incompatible with this provider capability profile. This is a local object-creation result only; the QP has not been transitioned to RTS, connected to a peer, or used to transfer data.
+
+The Mellanox guests also open and query `mlx5_0`, allocate PDs and CQs, but fail local RC QP creation. The probe does not yet capture provider errno for `ibv_create_qp`, so this failure needs a focused diagnostic before further interpretation.
+
+### Next gated experiment
+
+1. Improve the native probe to capture errno and test supported QP types/capabilities without requesting SRQ.
+2. Investigate a minimal MANA RC connection using two authorised, routable endpoints, with small registered buffers and bounded transfer size. This must remain a separate explicitly approved network test; current GitHub runner evidence does not establish peer reachability or a shared RoCE fabric.
+3. In parallel, test UCX configuration/version compatibility with MANA's `max_srq=0` capability. Do not label UCX operational until an actual transfer is confirmed to use RDMA rather than TCP.
+4. Keep Mellanox as a separate provider investigation because its local RC QP creation currently fails.
+
+No listeners, tunnels, peer connections, or data transfers were started by run 52069580649.
