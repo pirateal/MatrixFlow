@@ -74,11 +74,10 @@ jobs:
           curl -fsS http://127.0.0.1:11434/api/generate -d "$(jq -n --arg model "$MODEL" --argjson ctx "$OLLAMA_NUM_CTX" --argjson threads "$OLLAMA_NUM_THREADS" '{model:$model,prompt:"",keep_alive:-1,options:{num_ctx:$ctx,num_thread:$threads}}')" >/dev/null
 
       - name: Start open rolling chat web app
-        env:
-          OLLAMA_MODEL: ${{ env.MODEL }}
-          OLLAMA_NUM_THREADS: ${{ env.OLLAMA_NUM_THREADS }}
-          OLLAMA_NUM_CTX: ${{ env.OLLAMA_NUM_CTX }}
         run: |
+          export OLLAMA_MODEL="$MODEL"
+          export OLLAMA_NUM_THREADS="$OLLAMA_NUM_THREADS"
+          export OLLAMA_NUM_CTX="$OLLAMA_NUM_CTX"
           nohup python3 runner-chat/server.py > /tmp/matrixflow-chat.log 2>&1 &
           for i in $(seq 1 30); do
             curl -fsS http://127.0.0.1:8080/health >/dev/null && break
