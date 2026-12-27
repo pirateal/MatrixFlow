@@ -145,3 +145,19 @@ The four samples are separate hosted VMs. We have not established that their RDM
 5. Only then attempt peer connection, and only on an explicitly authorised network where both endpoints are known to be reachable.
 
 The 100 Gb/s report is an advertised device/port rate, not a measured application throughput result.
+
+## UCX implementation research update
+
+The official UCX FAQ confirms that UCX can enumerate available devices with `ucx_info -d`, select devices automatically using bandwidth, latency and NUMA locality, and explicitly bind an RDMA endpoint with `UCX_NET_DEVICES=mlx5_0:1`. It supports TCP sockets when RDMA is unavailable and supports multiple rails (default selection of up to two; configurable up to four in the documented implementation). For RoCE, `UCX_IB_GID_INDEX` selects the GID index. We should not force a GID index until the selected port exposes a valid GID and the network path is known.
+
+This reinforces the proposed split:
+- Let UCX select a usable transport by default for normal operation.
+- Pin `UCX_NET_DEVICES` and `UCX_IB_GID_INDEX` only in controlled diagnostic runs.
+- Record UCX's selected device/transport in benchmark metadata.
+- Explicitly test TCP-only and RDMA-only modes separately so TCP fallback cannot be mistaken for an RDMA result.
+- Evaluate multi-rail only after single-rail correctness and repeatability are established.
+
+Sources:
+- OpenUCX FAQ: https://openucx.readthedocs.io/en/master/faq.html
+- OpenUCX FAQ source: https://github.com/openucx/ucx/blob/master/docs/source/faq.md
+- NVIDIA MLNX-EN documentation (RoCE enablement and GID-table behavior): https://docs.nvidia.com/networking/display/mlnxenv230705/roce
