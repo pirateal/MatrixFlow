@@ -14,13 +14,42 @@ class DiscoveryTests(unittest.TestCase):
         with NODES_LOCK:
             NODES.clear()
 
-    def test_hardware_report_has_cpu_and_gpu_fields(self):
-        with patch("mf_discovery._gpu_info", return_value=[{"index": 0, "name": "Test GPU", "memory_bytes": 123}]):
+    def test_hardware_report_with_cuda_visible_gpu(self):
+        gpu = {"index": 0, "name": "Test GPU", "memory_bytes": 123,
+               "backend": "CUDA/PyTorch"}
+        with patch("mf_discovery._gpu_info", return_value=[gpu]):
             report = collect_hardware()
         self.assertIn("logical_cores", report)
         self.assertIn("ram_bytes", report)
         self.assertEqual(report["gpus"][0]["name"], "Test GPU")
+        self.assertEqual(report["gpu_count"], 1)
+        self.assertTrue(report["cuda_available"])
         self.assertIn("cuda-visible", report["capabilities"])
+        self.assertIn("cpu", report["compute_backends"])
+        self.assertIn("cuda", report["compute_backends"])
+
+    def test_cpu_only_runner_is_valid_compute_node(self):
+        with patch("mf_discovery._gpu_info", return_value=[]):
+            report = collect_hardware()
+        self.assertEqual(report["gpus"], [])
+        self.assertEqual(report["gpu_count"], 0)
+        self.assertFalse(report["cuda_available"])
+        self.assertNotIn("gpu-visible", report["capabilities"])
+        self.assertNotIn("cuda-visible", report["capabilities"])
+        self.assertIn("cpu-visible", report["capabilities"])
+        self.assertEqual(report["compute_backends"], ["cpu"])
+        self.assertGreaterEqual(report["available_cpu_capacity"], 0.1)
+        self.assertGreaterEqual(report["available_cpu_threads"], 1)
+        self.assertEqual(report["recommended_compute_threads"], report["available_cpu_threads"])
+
+    def test_cpu_capacity_respects_reported_affinity(self):
+        with patch("mf_discovery.os.sched_getaffinity", return_value={0, 1}):
+            with patch("mf_discovery.os.cpu_count", return_value=8):
+                with patch("builtins.open", side_effect=OSError("no cgroup files")):
+                    from mf_discovery import _cpu_capacity
+                    capacity, source = _cpu_capacity()
+        self.assertEqual(capacity, 2.0)
+        self.assertIn("process-affinity", source)
 
     def test_register_and_list_node(self):
         node = {"node_id": "node-1", "hostname": "runner-a", "os": "Linux",
