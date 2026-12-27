@@ -138,3 +138,61 @@ The first silicon-characterisation stage is complete. MatrixFlow now has:
 - a reproducible four-VM Actions workflow and archived raw outputs.
 
 This proves that the AVX2 packed kernel can obtain materially different benefits on different x86 worker types. It does **not** yet prove a four-host speedup: each candidate ran the full benchmark independently. The next benchmark should assign one output-row shard to each host, use the same total 512³ workload, measure compute overlap, reassemble outputs, and compare against a single-host full-matrix run. Artifact transfer and coordination must be timed separately from kernel compute.
+
+
+## Hosted run #2 — controlled four-host distributed INT4 GEMM
+
+GitHub Actions run [#52060282625](https://github.com/pirateal/MatrixFlow/actions/runs/52060282625) completed successfully on 27 December 2026. All four worker jobs and the coordinator aggregation job passed.
+
+This is the first controlled distributed compute-scaling test in MF-DRP:
+
+- Each VM measured its own single-threaded full 512×512×512 fused packed-AVX2 GEMM baseline.
+- Each VM then ran exactly one worker process for one disjoint 128-row output shard.
+- Four workers ran concurrently on four distinct VMs.
+- The coordinator validated all four shard packets and reassembled the complete 512×512 output.
+- The entire assembled result was compared element-by-element with the full scalar packed-INT4 reference.
+
+### Hosted worker topology
+
+Each hosted VM exposed four logical CPUs (two cores with two threads per core) to the job. The worker benchmark itself is single-threaded.
+
+| Worker / shard | VM CPU model | Full single-host baseline | Shard kernel time per pass |
+|---|---|---:|---:|
+| 0 / rows 0–127 | AMD EPYC 9V74 80-Core | 6.947743 ms | 2.115161 ms |
+| 1 / rows 128–255 | AMD EPYC 7763 64-Core | 7.880636 ms | 2.057313 ms |
+| 2 / rows 256–383 | AMD EPYC 9V74 80-Core | 6.949795 ms | 2.124563 ms |
+| 3 / rows 384–511 | Intel Xeon 6975P-C | 7.011802 ms | 1.733595 ms |
+
+The full-host baselines are the median fused-AVX2 measurements from the same benchmark executable on each machine. The shard measurement times only the same fused kernel call on its assigned rows, including output allocation. Input generation and packing are performed before the timed region; checksum validation is outside it.
+
+### Scaling result
+
+The coordinator measured a common wall-clock execution interval of **3.020954 seconds** across all four selected workers. Each worker accumulated at least five seconds of kernel-only time across repeated shard passes; the measured common interval proves the selected worker execution windows overlapped.
+
+The slowest shard was worker 2 at **2.124563 ms per pass**. Its own full-matrix baseline was **6.949795 ms**.
+
+\[
+\text{compute-only speedup} =
+\frac{6.949795\ \text{ms}}{2.124563\ \text{ms}}
+= 3.2712\times
+\]
+
+For four worker processes this corresponds to approximately **81.8% parallel efficiency** against the matched single-host baseline. The median of the four single-host full-matrix baselines was 6.980799 ms. The coordinator also reported approximately 470.69 full-matrix-equivalent compute passes per second at the slowest-shard rate.
+
+This is a measured compute-only result for this INT4 GEMM and these hosted VMs. It is not a general 3.27× application speedup claim. It is also not a comparison against a four-thread single-host implementation: both the full-host baseline and each distributed worker are single-threaded.
+
+### Exactness and data movement boundaries
+
+The complete output checksum was **\`2836178762795063457\`**, matching the earlier single-host and silicon-characterisation runs. All four row ranges were present exactly once, all per-shard packet checksums passed, each worker matched its own scalar shard reference, and the coordinator matched every element of the assembled output against the full scalar reference.
+
+The run uses GitHub Actions artifact store-and-forward for the four output packets. Each VM deterministically regenerates the same test inputs locally from the fixed seed, so this run does not yet test input broadcasting, network distribution of model weights, peer-to-peer communication, or transport-inclusive application latency. Artifact transfer, worker startup, local input generation/packing and coordinator validation are excluded from the compute-only speedup.
+
+Cross-host overlap is calculated from worker wall-clock timestamps. It is useful orchestration evidence, but depends on the hosted VMs' clocks being sufficiently synchronized; the numerical correctness result does not depend on those clocks.
+
+### Engineering conclusion
+
+MF-DRP has now demonstrated both:
+1. SIMD acceleration within an x86 worker, with fused packed INT4 AVX2 beating a pre-staged INT8 baseline on all four measured VMs.
+2. Distributed compute across four distinct VMs, with one logical shard per host, exact output reassembly and 3.27× compute-only scaling against the matched single-host baseline.
+
+The next test should introduce real input/weight distribution and measure the cost of packing, staging, transfer, reduction and output reconstruction separately. A following MoE test can then determine whether routing experts to these worker resources improves end-to-end token throughput, rather than only matrix-kernel throughput.
