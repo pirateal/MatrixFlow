@@ -1,0 +1,104 @@
+name: MatrixFlow GitHub-Native Bidirectional Runner Exchange
+
+on:
+  workflow_dispatch:
+    inputs:
+      payload_mib:
+        description: Binary payload per runner (MiB)
+        required: true
+        default: "4"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: matrixflow-github-native-bidirectional
+  cancel-in-progress: false
+
+jobs:
+  runner-a:
+    name: Independent CPU runner A
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create A binary payload
+        run: python experiments/github_native_fabric/github_artifact_exchange.py prepare --role a --size-mib "${{ inputs.payload_mib }}" --out out
+      - name: Publish A payload through GitHub Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-native-a-payload
+          path: out/
+          retention-days: 1
+      - name: Wait for B payload
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python experiments/github_native_fabric/github_artifact_exchange.py wait --name mf-native-b-payload --timeout 240
+      - name: Download B payload
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-native-b-payload
+          path: peer/
+      - name: Verify B payload and compute response
+        run: python experiments/github_native_fabric/github_artifact_exchange.py respond --role a --peer-dir peer --out response
+      - name: Publish A response to B
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-native-a-response
+          path: response/
+          retention-days: 1
+      - name: Wait for B response
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python experiments/github_native_fabric/github_artifact_exchange.py wait --name mf-native-b-response --timeout 240
+      - name: Download B response
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-native-b-response
+          path: peer-response/
+      - name: Verify B response
+        run: python experiments/github_native_fabric/github_artifact_exchange.py verify-response --role a --peer-dir peer-response
+
+  runner-b:
+    name: Independent CPU runner B
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create B binary payload
+        run: python experiments/github_native_fabric/github_artifact_exchange.py prepare --role b --size-mib "${{ inputs.payload_mib }}" --out out
+      - name: Publish B payload through GitHub Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-native-b-payload
+          path: out/
+          retention-days: 1
+      - name: Wait for A payload
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python experiments/github_native_fabric/github_artifact_exchange.py wait --name mf-native-a-payload --timeout 240
+      - name: Download A payload
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-native-a-payload
+          path: peer/
+      - name: Verify A payload and compute response
+        run: python experiments/github_native_fabric/github_artifact_exchange.py respond --role b --peer-dir peer --out response
+      - name: Publish B response to A
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-native-b-response
+          path: response/
+          retention-days: 1
+      - name: Wait for A response
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python experiments/github_native_fabric/github_artifact_exchange.py wait --name mf-native-a-response --timeout 240
+      - name: Download A response
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-native-a-response
+          path: peer-response/
+      - name: Verify A response
+        run: python experiments/github_native_fabric/github_artifact_exchange.py verify-response --role b --peer-dir peer-response
