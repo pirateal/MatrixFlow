@@ -308,3 +308,40 @@ The previous validated result remains run #52058060239 for scalar/AVX2 equality
 and distributed graph packet reconstruction, with the limitation that the
 selected graph intervals did not overlap. The active run is intended to close
 that concurrency gap.
+
+
+## Repeated-work cohort measurements — candidate artifacts received
+
+All 12 candidate jobs in run
+[#52058613202](https://github.com/pirateal/MatrixFlow/actions/runs/52058613202)
+have completed successfully and uploaded their artifacts.
+
+Every candidate ran all four alternative 2D graph row partitions concurrently
+for the configured 30,000 ms window. The shard output records
+`duration_ms=30000` and between approximately 18.8 million and 33.6 million
+complete partition passes per shard, depending on the runner. All shard
+commands returned `RESULT=PASS`.
+
+From the complete candidate artifacts, the four highest-L3 candidates are:
+- Candidate 7: 480 MiB L3.
+- Candidate 9: 480 MiB L3.
+- Candidate 2: 260 MiB L3.
+- Candidate 11: 48 MiB L3.
+
+Aggregate reported L3 is 1,268 MiB (about 1.24 GiB) across four independent
+cache domains. Three of the four candidates meet the individual 256 MiB
+threshold; the fourth is selected because it is the next-highest successful
+candidate and the aggregate capacity remains above 1 GiB.
+
+Using the four selected candidate jobs' nanosecond start/end records, their
+execution intervals have approximately 14.2 seconds of common overlap. This
+is computed from candidate artifact timestamps and is a provisional
+measurement; the coordinator job is still queued and has not yet emitted its
+own selection/overlap result or run the final distributed packet verifier.
+
+Pending coordinator result: run
+[#52058613202](https://github.com/pirateal/MatrixFlow/actions/runs/52058613202).
+The complete distributed-graph claim requires the coordinator to confirm
+`MF_DRP_GRAPH_SIMULTANEOUS_SHARDS=PASS` and
+`MF_DRP_DISTRIBUTED_GRAPH=PASS` with the expected checksum
+`2188098810294502337`.
