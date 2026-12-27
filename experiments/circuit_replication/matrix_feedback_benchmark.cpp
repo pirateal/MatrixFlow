@@ -412,7 +412,7 @@ void benchmark(bool quick, const std::string &output_path) {
                << ",\"checksum\":" << bit_hash
                << ",\"exact\":true}";
     }
-    report << "\n  ],\n  \"interpretation\": \"Software-emulated recurrent circuit population. The measured working set is an allocation size, not proof of cache residency or physical silicon replication.\\"\n}\n";
+    report << "\n  ],\n  \"interpretation\": \"Software-emulated recurrent circuit population. The measured working set is an allocation size, not proof of cache residency or physical silicon replication.\"\n}\n";
     std::cout << "Feedback benchmark report written to " << output_path << "\n";
 }
 
