@@ -1,6 +1,14 @@
 name: MatrixFlow Petals 1-2-4 Peer Scaling Benchmark
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/matrixflow-petals-scaling.yml
+      - experiments/petals-eight-worker/run_client_ipfs.py
+      - experiments/petals-eight-worker/run_server_ipfs.py
+      - experiments/petals-eight-worker/run_worker_supervised.py
+      - experiments/petals-eight-worker/ipfs_hivemind_patch.py
   push:
     branches: [matrixflow-petals-scaling-benchmark]
     paths:
