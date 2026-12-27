@@ -110,11 +110,21 @@ jobs:
           set -euo pipefail
           g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp_graph.cpp -o mf_drp_lattice
           mkdir -p out/lattice
+          graph_duration_ms=30000
+          declare -a graph_pids=()
           for shard in 0 1 2 3; do
-            start_ns=$(date +%s%N)
-            ./mf_drp_lattice shard experiments/mf_drp/graphs/demo.mfg "$shard" 4 "out/lattice-shard-${{ matrix.id }}-$shard.txt"
-            finish_ns=$(date +%s%N)
-            printf 'MF_DRP_GRAPH_SHARD_START shard=%s start_ns=%s\nMF_DRP_GRAPH_SHARD_FINISH shard=%s finish_ns=%s\n' "$shard" "$start_ns" "$shard" "$finish_ns" > "out/lattice/shard-$shard.log"
+            (
+              start_ns=$(date +%s%N)
+              printf 'MF_DRP_GRAPH_SHARD_START shard=%s start_ns=%s\n' "$shard" "$start_ns" > "out/lattice/shard-$shard.log"
+              ./mf_drp_lattice shard experiments/mf_drp/graphs/demo.mfg "$shard" 4 "out/lattice-shard-${{ matrix.id }}-$shard.txt" "$graph_duration_ms" >> "out/lattice/shard-$shard.log" 2>&1
+              finish_ns=$(date +%s%N)
+              printf 'MF_DRP_GRAPH_SHARD_FINISH shard=%s finish_ns=%s\n' "$shard" "$finish_ns" >> "out/lattice/shard-$shard.log"
+            ) &
+            graph_pids[$shard]=$!
+          done
+          for shard in 0 1 2 3; do
+            wait "${graph_pids[$shard]}"
+            cat "out/lattice/shard-$shard.log"
           done
       - uses: actions/upload-artifact@v4
         with:
