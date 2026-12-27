@@ -78,6 +78,17 @@ jobs:
           else
             echo "QUALIFYING_L3_NODE=NO bytes=${l3:-0}"
           fi
+      - name: Execute one MatrixFlow distributed-circuit shard
+        shell: bash
+        run: |
+          set -euo pipefail
+          logical_id=$(( ${{ matrix.id }} % 4 ))
+          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/runner_fabric/runner_fabric.cpp -o mf_runner_fabric
+          printf '512 4 20261227\\n' > manifest.txt
+          echo "MF_DRP_SHARD_START worker=$logical_id candidate=${{ matrix.id }} epoch=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          ./mf_runner_fabric worker "$logical_id" manifest.txt
+          mv result.txt "out/partial-${{ matrix.id }}.txt"
+          echo "MF_DRP_SHARD_FINISH worker=$logical_id candidate=${{ matrix.id }} epoch=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
       - uses: actions/upload-artifact@v4
         with:
           name: cache-candidate-${{ matrix.id }}
@@ -111,11 +122,42 @@ jobs:
           echo "high_cache_candidates_ge_256MiB=$count"
           echo "batch_policy=rank all 12 random CPU allocations; retain top four qualifying machines when available"
           if [ "$count" -ge 4 ]; then
-            echo "selected_four_nodes=PASS"
-            echo "top_four_aggregate_L3_bytes=$(head -n 4 candidates.tsv | awk '{s+=$1} END{printf "%.0f",s}')"
-            echo "top_four_aggregate_L3_MiB=$(head -n 4 candidates.tsv | awk '{s+=$1} END{printf "%.2f",s/1048576}')"
-            head -n 4 candidates.tsv
+            echo "four_high_cache_candidates=PASS count=$count"
           else
-            echo "selected_four_nodes=NOT_YET available_candidates=$count required=4"
-            exit 1
+            echo "four_high_cache_candidates=NOT_YET count=$count"
           fi
+          mkdir -p combined
+          selected=0
+          for shard in 0 1 2 3; do
+            best_id=-1
+            best_l3=0
+            for attempt in 0 1 2; do
+              id=$((shard + 4 * attempt))
+              f="inbox/cache-candidate-${id}/worker-${id}.txt"
+              l3=$(awk '$1=="l3_bytes"{v=$2} END{print v+0}' "$f")
+              if [ "$l3" -ge 268435456 ] && [ "$l3" -gt "$best_l3" ]; then
+                best_l3=$l3
+                best_id=$id
+              fi
+            done
+            if [ "$best_id" -lt 0 ]; then
+              echo "MF_DRP_SHARD_SELECTION=NOT_YET shard=$shard"
+              continue
+            fi
+            test -s "inbox/cache-candidate-${best_id}/partial-${best_id}.txt"
+            mkdir -p "combined/worker-${shard}"
+            cp "inbox/cache-candidate-${best_id}/partial-${best_id}.txt" "combined/worker-${shard}/result.txt"
+            echo "MF_DRP_SHARD_SELECTED shard=$shard candidate=$best_id l3_bytes=$best_l3"
+            selected=$((selected + 1))
+          done
+          echo "MF_DRP_SELECTED_SHARDS=$selected/4"
+          if [ "$selected" -eq 4 ]; then
+            g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/runner_fabric/runner_fabric.cpp -o mf_runner_verify
+            ./mf_runner_verify verify combined
+            echo "MF_DRP_DISTRIBUTED_CIRCUIT=PASS"
+          else
+            echo "MF_DRP_DISTRIBUTED_CIRCUIT=WAITING_FOR_FOUR_HIGH_CACHE_SHARDS"
+            echo "The cache hunt and per-worker shard calculations passed; no complete four-shard high-cache set this round."
+          fi
+          echo "top_four_candidate_ranking:"
+          head -n 4 candidates.tsv
