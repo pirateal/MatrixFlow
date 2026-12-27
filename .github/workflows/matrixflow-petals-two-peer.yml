@@ -146,36 +146,51 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"
-      - name: Install pinned Petals CPU client
+      - name: Install pinned Petals client and API gateway
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install "setuptools<81" wheel grpcio-tools
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
-          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          printf 'numpy==1.26.4\\n' > /tmp/petals-constraints.txt
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
-      - name: Discover both peers, run cross-peer forward, and generate text
+          python -m pip install "fastapi==0.115.12" "uvicorn==0.34.0" "pydantic==2.11.1" "websockets==13.1"
+      - name: Start persistent API, issue HTTP and WebSocket inference requests, and measure token speed
         timeout-minutes: 13
         env:
           MF_EXPECTED_BLOCKS: "24"
           MF_EXPECTED_WORKERS: "2"
           MF_ROUTE_TIMEOUT: "480"
-          MF_GENERATION_TOKENS: "32"
+          MF_MAX_SESSION_LENGTH: "64"
           MFC_REQUIRE_RELAY_CIRCUIT: "0"
+          MFC_API_HOST: "127.0.0.1"
+          MFC_API_PORT: "8000"
         run: |
           set -euo pipefail
-          python -u experiments/petals-eight-worker/run_client_ipfs.py 2>&1 | tee petals-two-peer-client.log
-          grep -q "DISTRIBUTED_PETALS_FORWARD=PASS" petals-two-peer-client.log
-          grep -q "TOKEN_GENERATION=PASS" petals-two-peer-client.log
-          echo "PETALS_TWO_PEER_INFERENCE=PASS"
-      - name: Upload inference metrics and client log
+          python -u experiments/petals-eight-worker/petals_api_gateway.py > petals-api-gateway.log 2>&1 &
+          API_PID=$!
+          cleanup() {
+            if kill -0 "$API_PID" 2>/dev/null; then
+              kill -TERM "$API_PID" || true
+              wait "$API_PID" || true
+            fi
+          }
+          trap cleanup EXIT
+          python -u experiments/petals-eight-worker/test_petals_api_gateway.py 2>&1 | tee petals-api-test.log
+          grep -q "MFC_API_HTTP_TEST=PASS" petals-api-test.log
+          grep -q "MFC_API_WEBSOCKET_TEST=PASS" petals-api-test.log
+          grep -q "MFC_API_END_TO_END_TEST=PASS" petals-api-test.log
+          echo "PETALS_TWO_PEER_API=PASS"
+      - name: Upload API benchmark, gateway log, and test log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: petals-two-peer-inference
+          name: petals-two-peer-api-benchmark
           path: |
-            petals_distributed_metrics.json
-            petals-two-peer-client.log
+            petals_api_benchmark.json
+            petals_api_last_metrics.json
+            petals-api-gateway.log
+            petals-api-test.log
           if-no-files-found: ignore
           retention-days: 30
