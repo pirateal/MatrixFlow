@@ -29,10 +29,10 @@ The exact signature includes:
 - Architecture and vendor ID.
 - CPU family, model, stepping and model-name string.
 - Number of visible logical CPUs, visible physical cores and sockets.
-- AVX2, AVX-512F, AVX-512 VNNI and AVX-VNNI availability.
+- AVX2, AVX-512F and AVX-512 VNNI availability.
 - Each unique cache descriptor exposed in Linux sysfs: level, type, size, shared-CPU list, line size and associativity.
 
-The probe also records microcode versions, processor flags, VM-visible aggregate L2/L3 sizes and a fused packed-INT4 AVX2 performance baseline. Microcode and instantaneous performance are recorded but are not part of the exact hardware fingerprint.
+The probe also records microcode versions, the complete processor flag list, AVX-VNNI visibility, VM-visible aggregate L2/L3 sizes and a fused packed-INT4 AVX2 performance baseline. AVX-VNNI visibility is diagnostic only, not part of the exact identity fingerprint: the current MatrixFlow worker kernel requires AVX2 and does not execute AVX-VNNI instructions. Treating this virtualised feature-mask bit as an identity requirement rejected VMs with otherwise identical CPU/cache topology. Microcode and instantaneous performance are also recorded but are not part of the exact hardware fingerprint.
 
 ## Interpretation and limits
 
