@@ -128,6 +128,30 @@ jobs:
           - { candidate: 21, runner: ubuntu-24.04 }
           - { candidate: 22, runner: ubuntu-22.04 }
           - { candidate: 23, runner: ubuntu-24.04 }
+          - { candidate: 24, runner: ubuntu-22.04 }
+          - { candidate: 25, runner: ubuntu-24.04 }
+          - { candidate: 26, runner: ubuntu-22.04 }
+          - { candidate: 27, runner: ubuntu-24.04 }
+          - { candidate: 28, runner: ubuntu-22.04 }
+          - { candidate: 29, runner: ubuntu-24.04 }
+          - { candidate: 30, runner: ubuntu-22.04 }
+          - { candidate: 31, runner: ubuntu-24.04 }
+          - { candidate: 32, runner: ubuntu-22.04 }
+          - { candidate: 33, runner: ubuntu-24.04 }
+          - { candidate: 34, runner: ubuntu-22.04 }
+          - { candidate: 35, runner: ubuntu-24.04 }
+          - { candidate: 36, runner: ubuntu-22.04 }
+          - { candidate: 37, runner: ubuntu-24.04 }
+          - { candidate: 38, runner: ubuntu-22.04 }
+          - { candidate: 39, runner: ubuntu-24.04 }
+          - { candidate: 40, runner: ubuntu-22.04 }
+          - { candidate: 41, runner: ubuntu-24.04 }
+          - { candidate: 42, runner: ubuntu-22.04 }
+          - { candidate: 43, runner: ubuntu-24.04 }
+          - { candidate: 44, runner: ubuntu-22.04 }
+          - { candidate: 45, runner: ubuntu-24.04 }
+          - { candidate: 46, runner: ubuntu-22.04 }
+          - { candidate: 47, runner: ubuntu-24.04 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
@@ -170,7 +194,7 @@ jobs:
           set -euo pipefail
           shard=$((CANDIDATE_ID % 4))
           baseline_ms=$(python3 -c 'import json; print(json.load(open("out/profile.json"))["full_matrix_baseline_ms"])')
-          ./distributed_int4_gemm shard "$shard" 4 15000 \
+          ./distributed_int4_gemm shard "$shard" 4 30000 \
             "out/worker-$((CANDIDATE_ID % 4)).txt" "$baseline_ms" | tee out/shard.log
           grep -q 'correctness=PASS' out/shard.log
       - uses: actions/upload-artifact@v4
