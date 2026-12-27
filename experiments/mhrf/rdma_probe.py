@@ -108,6 +108,65 @@ def _provider_libraries(ldconfig_text: str) -> dict[str, bool]:
     }
 
 
+
+
+def parse_ibv_devinfo_gids(text: str, device_name: str,
+                           fallback_netdev: str | None = None) -> list[dict[str, Any]]:
+    """Parse only GID indexes/types from ibv_devinfo; never retain raw GID/IP values."""
+    current_device = None
+    current_port = 1
+    gids: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        match = re.search(r"\bhca_id:\s*(\S+)", line)
+        if match:
+            current_device = match.group(1)
+            continue
+        if current_device != device_name:
+            continue
+        match = re.search(r"\bport:\s*(\d+)", line)
+        if match:
+            current_port = int(match.group(1))
+            continue
+        match = re.search(r"GID\[\s*(\d+)\s*\]:\s*(\S+)", line, re.I)
+        if not match:
+            continue
+        index = int(match.group(1))
+        raw_gid = match.group(2).strip().strip(",")
+        try:
+            import ipaddress
+            parsed = ipaddress.ip_address(raw_gid)
+        except ValueError:
+            continue
+        if parsed.is_unspecified:
+            continue
+        inferred_type = "unknown"
+        if isinstance(parsed, ipaddress.IPv6Address):
+            if parsed.ipv4_mapped is not None:
+                inferred_type = "RoCE v2 (IPv4-mapped GID; inferred)"
+            elif parsed.is_link_local:
+                inferred_type = "link-local (RoCE version unknown)"
+        gids.append({
+            "port": current_port, "index": index,
+            "type": inferred_type, "netdev": fallback_netdev,
+            "usable": True,
+        })
+    return gids
+
+
+def provider_files() -> dict[str, bool]:
+    roots = [Path("/usr/lib"), Path("/lib")]
+    paths = []
+    for root in roots:
+        paths.extend(root.glob("*/libibverbs/libmana-rdmav*.so*"))
+        paths.extend(root.glob("*/libibverbs/libmlx5-rdmav*.so*"))
+        paths.extend(root.glob("libibverbs/libmana-rdmav*.so*"))
+        paths.extend(root.glob("libibverbs/libmlx5-rdmav*.so*"))
+    names = [p.name for p in paths]
+    return {
+        "libmana_provider": any("libmana-rdmav" in n for n in names),
+        "libmlx5_provider": any("libmlx5-rdmav" in n for n in names),
+    }
+
 def classify(devices: list[dict[str, Any]], libs: dict[str, bool],
              perftest: dict[str, Any]) -> dict[str, Any]:
     if not devices:
@@ -121,11 +180,10 @@ def classify(devices: list[dict[str, Any]], libs: dict[str, bool],
     ready = []
     for device in usable:
         name = device["name"]
-        expected_provider = (
-            libs.get("libmana_provider") if name.startswith("mana")
-            else libs.get("libmlx5_provider") if name.startswith("mlx5")
-            else True
-        )
+        # ibv_devices listing plus a successful device-specific ibv_devinfo
+        # call proves that libibverbs found and opened a userspace provider.
+        # Provider .so lookup is diagnostic only; ldconfig does not always index
+        # provider plug-ins installed in libibverbs subdirectories.
         active = any(
             (p.get("state") or "").lower() == "active"
             and (p.get("physical_state") or "").lower().replace("_", "") == "linkup"
@@ -136,9 +194,10 @@ def classify(devices: list[dict[str, Any]], libs: dict[str, bool],
             for l in device.get("rdma_link", [])
         )
         gid = choose_gid(device.get("gid_entries", []))
-        if expected_provider and active and gid:
+        if active and gid:
             ready.append({"device": name, "gid_index": gid["index"],
-                          "gid_type": gid["type"], "netdev": gid.get("netdev")})
+                          "gid_type": gid["type"], "netdev": gid.get("netdev"),
+                          "provider_opened_by_ibv_devinfo": True})
     if not ready:
         return {"state": "VERBS_DEVICE_NO_ACTIVE_ROCE_GID",
                 "detail": "Userspace verbs opened a device, but no active port with a usable GID was found."}
@@ -161,6 +220,7 @@ def collect() -> dict[str, Any]:
     ibv_info = run(["ibv_devinfo", "-v"], timeout=20.0)
     ldconfig = run(["ldconfig", "-p"])
     provider_libraries = _provider_libraries(ldconfig.get("stdout", ""))
+    provider_libraries.update(provider_files())
     sys_devices = sorted(p.name for p in Path("/sys/class/infiniband").glob("*"))
     verbs_devices = parse_ibv_devices(ibv_devices_result.get("stdout", ""))
 
@@ -183,9 +243,12 @@ def collect() -> dict[str, Any]:
                 "gid_table_length": read_text(port_dir / "gid_tbl_len"),
             })
         gids = parse_gid_entries(root)
-        device_info = run(["ibv_devinfo", "-d", name], timeout=15.0)
+        device_info = run(["ibv_devinfo", "-v", "-d", name], timeout=15.0)
         links = [x for x in parse_rdma_link(rdma_links_result.get("stdout", ""))
                  if x["device"] == name]
+        if not gids and device_info.get("returncode") == 0:
+            fallback_netdev = next((x.get("netdev") for x in links if x.get("netdev")), None)
+            gids = parse_ibv_devinfo_gids(device_info.get("stdout", ""), name, fallback_netdev)
         devices.append({
             "name": name, "kernel_driver": driver,
             "rdma_link": links, "ports": ports,
