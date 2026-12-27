@@ -166,7 +166,8 @@ def main() -> int:
     )
     selected = choose_local_device(profile, args.group)
     rdma_netdev = selected.get("netdev") if selected else None
-    private_ip = interface_private_ipv4(rdma_netdev) or route_source()
+    # The peer IP must be assigned to the netdev associated with this GID.
+    private_ip = interface_private_ipv4(rdma_netdev)
     version_cmd = subprocess.run(
         ["dpkg-query", "-W", "-f=" + "$" + "{Version}", "perftest"],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False
