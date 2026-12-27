@@ -179,7 +179,7 @@ class MatrixFlowHub:
             cdir = self.candidate_dir(candidate)
             if not (cdir / "profile.json").exists():
                 return False
-            if (cdir / "worker-" + str(candidate % self.shards) + ".bin").exists():
+            if (cdir / f"worker-{candidate % self.shards}.bin").exists():
                 return False
             import shutil
             shutil.rmtree(cdir, ignore_errors=True)
