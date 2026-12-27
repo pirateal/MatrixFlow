@@ -1,0 +1,58 @@
+name: MatrixFlow 4-node cache-resident fabric benchmark
+on:
+  push:
+    branches: [mf-avx2-communication-unit]
+    paths:
+      - 'experiments/cache_fabric/*.cpp'
+      - '.github/workflows/matrixflow-cache-fabric.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cache_worker:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - id: 0
+            runner: ubuntu-22.04
+          - id: 1
+            runner: ubuntu-24.04
+          - id: 2
+            runner: ubuntu-22.04
+          - id: 3
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile cache benchmark
+        run: g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/cache_fabric/cache_fabric_bench.cpp -o cache_fabric_bench
+      - name: Run 32 MiB cache-reuse workload
+        run: |
+          mkdir -p out
+          ./cache_fabric_bench ${{ matrix.id }} out/worker-${{ matrix.id }}.txt | tee out/console.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cache-worker-${{ matrix.id }}
+          path: out/
+          if-no-files-found: error
+  fabric_summary:
+    needs: cache_worker
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cache-worker-*
+          path: inbox
+          merge-multiple: false
+      - name: Verify four independent worker results
+        run: |
+          set -euo pipefail
+          for id in 0 1 2 3; do
+            test -s "inbox/cache-worker-${id}/worker-${id}.txt"
+            grep -qx "worker ${id}" "inbox/cache-worker-${id}/worker-${id}.txt"
+            grep -qx "working_set_bytes 33554432" "inbox/cache-worker-${id}/worker-${id}.txt"
+            cat "inbox/cache-worker-${id}/worker-${id}.txt"
+          done
+          echo "fabric_workers=4 working_set_per_worker=32MiB aggregate_working_sets=128MiB result=PASS"
