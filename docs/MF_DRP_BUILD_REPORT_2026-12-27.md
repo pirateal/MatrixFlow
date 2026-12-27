@@ -345,3 +345,68 @@ The complete distributed-graph claim requires the coordinator to confirm
 `MF_DRP_GRAPH_SIMULTANEOUS_SHARDS=PASS` and
 `MF_DRP_DISTRIBUTED_GRAPH=PASS` with the expected checksum
 `2188098810294502337`.
+
+
+## Four-host simultaneous graph execution — PASS
+
+Run [#52058613202](https://github.com/pirateal/MatrixFlow/actions/runs/52058613202) completed successfully on commit
+`b0e044a7522839af9989285037e36b8b7bead40e`.
+
+All 12 candidate jobs passed. Each candidate:
+- Interrogated its CPU/cache topology.
+- Ran the bounded cache-reuse and four-worker matrix stages.
+- Compiled the 2D FP4 graph runtime.
+- Launched four row-shard alternatives concurrently.
+- Recomputed the actual nonlinear FP4 and cross-mix partition for 30 seconds.
+- Uploaded its final row packets and nanosecond execution intervals.
+
+The coordinator selected four distinct candidate hosts:
+
+| Graph shard | Candidate | Reported L3 | Repeated 30-second shard passes |
+|---:|---:|---:|---:|
+| 0 | 9 | 480 MiB | 27,610,035 |
+| 1 | 7 | 480 MiB | 27,317,649 |
+| 2 | 2 | 260 MiB | 18,845,273 |
+| 3 | 11 | 48 MiB | 19,067,126 |
+
+Aggregate reported L3 was 1,268 MiB (1.238 GiB) across four separate cache
+domains. Three candidates met the individual 256 MiB threshold; the fourth
+did not. The aggregate exceeded the 1 GiB target.
+
+**Simultaneous execution:** the coordinator computed the intersection of the
+four selected shard execution intervals from their nanosecond start/finish
+records. It reported
+`MF_DRP_GRAPH_SIMULTANEOUS_SHARDS=PASS overlap_ns=14209390572`, or about
+14.209 seconds of common overlap across the four distinct hosts.
+
+**Distributed graph reconstruction:** the coordinator reported
+`MF_DRP_DISTRIBUTED_GRAPH=PASS` with:
+- Four row shards covering all 16 input rows exactly once.
+- All four boundary halo rows verified.
+- 128 bytes of halo values and 1,152 bytes of logical packet payload
+  (excluding text-format expansion, packet headers and artifact packaging).
+- Six remaining graph nodes executed after reassembly.
+- Final output shape 32×16.
+- Exact checksum `2188098810294502337`.
+- `halo_checks=PASS`, `row_coverage=EXACT`,
+  `scalar_reference=EXACT`.
+
+The same coordinator run also reconfirmed:
+- Scalar and AVX2-hybrid graph executions agree exactly at checksum
+  `2188098810294502337`, after exhaustive testing of all 65,536 FP4 states.
+- Four-worker matrix tile exact verification: 262,144 partial products,
+  combined checksum `1408535668497956135`.
+- Seven-node typed graph self-test and independent scalar oracle: output
+  `-3585`, checksum `14296769516952327481`.
+
+**What this proves:** four distinct hosted x86 machines simultaneously
+recomputed different partitions of the same deterministic 2D FP4 lattice
+graph; their results were collected, checked and reassembled into the exact
+serial graph output.
+
+**What it does not yet prove:** direct peer-to-peer communication, a coherent
+or reservable shared cache, distributed execution of the graph suffix, or
+end-to-end acceleration over an optimized single-host implementation. The
+worker inputs are deterministically regenerated from the graph descriptor,
+and partials are transferred through GitHub Actions artifact
+store-and-forward. The suffix still executes at the coordinator.
