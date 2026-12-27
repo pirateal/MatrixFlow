@@ -194,3 +194,35 @@ The Mellanox result is more nuanced than the earlier zero-GID observation alone:
 5. If no second compatible and reachable host can be found, use the MANA runner only for local provider initialization tests and report that inter-host RDMA remains unproven.
 
 The UCX capability estimates printed by `ucx_info -d` are provider estimates, not measured throughput. The next acceptance gate remains a real remote write/read between two distinct hosts with independently verified data.
+
+
+## Expanded ARM64 UCX candidate sweep — run 52069241202
+
+The expanded six-job workflow completed successfully: two Linux x64 and four Linux ARM64 inventory jobs. All six jobs uploaded artifacts. This was still read-only discovery; no listener, peer connection, or data transfer was started.
+
+The four ARM64 guest samples split into two provider classes:
+
+| ARM64 sample | Guest-visible RDMA device | Port / GID observation | UCX result |
+|---|---|---|---|
+| arm64-01 | Microsoft MANA `mana_0:1` | ACTIVE Ethernet; 20 Gb/s reported; 16 GID slots with RoCE v2 | UCX enumerates `rc_verbs` and `ud_verbs`, but cannot open either interface |
+| arm64-02 | Microsoft MANA `mana_0:1` | ACTIVE Ethernet; 25 Gb/s reported; 16 GID slots with RoCE v2 | Same: transport enumerated, interface open fails |
+| arm64-03 | Mellanox `mlx5_0` | ACTIVE Ethernet; 100 Gb/s reported; zero GIDs | UCX reports no supported network device |
+| arm64-04 | Mellanox `mlx5_0` | ACTIVE Ethernet; 100 Gb/s reported; zero GIDs | UCX reports no supported network device |
+
+The two MANA samples are distinct hosted runner VMs and therefore establish that more than one ARM64 guest can expose a MANA RoCE v2 verbs device. However, UCX's device listing contains explicit failures:
+- RC: `ibv_create_srq() failed: Operation not supported`
+- UD: queue-pair creation fails with `Operation not supported`
+- Both interfaces are marked `failed to open interface`.
+
+This is a critical refinement: **MANA is enumerated by UCX, but the UCX verbs transports are not operational in these guest environments.** We must not call these usable UCX-RDMA endpoints, and we must not proceed to an RDMA benchmark just because GIDs exist. The Mellanox samples remain blocked by an empty GID table and UCX's "no supported devices found" result.
+
+### Current decision after the expanded sweep
+
+- There are multiple guest-visible MANA/RoCE candidates, but there are currently **zero verified usable UCX-RDMA endpoints** in this sweep.
+- The reported 20/25/100 Gb/s rates are provider-reported port rates, not measured bandwidth.
+- No evidence yet establishes that these runners share a routable RoCE fabric.
+- Do not try to bypass unsupported queue-pair/SRQ operations or alter hosted-runner provider configuration.
+
+### Next engineering step
+
+Build a small, read-only MANA capability diagnostic that captures provider/device attributes and the exact verbs capability failure, then research Microsoft's documented MANA RDMA support model and Azure VM SKU constraints. In parallel, search for an authorised, controllable two-node environment with a supported ConnectX or other known-good RoCE/InfiniBand adapter. Keep the MFIF transport API unchanged: UCX remains a candidate backend, but the first real RDMA test should use a host pair where both endpoints pass a local verbs initialization check and a peer path is explicitly available. TCP remains the proven fallback.
