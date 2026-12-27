@@ -84,3 +84,10 @@ The self-test exhaustively validates all 256 input pairs for both operators, the
 **Initial local result (GCC, CPU):** correctness passed. The end-to-end bit-plane path was about 31–33 million nodes/s against about 225–233 million nodes/s for the scalar packed reference. This is not an acceleration result. It shows that converting packed data into planes and immediately reconstructing it costs more than the two simple scalar operators. The next optimization should retain data in the bit-plane form across multiple MatrixFlow operations and reconstruct only at an interface boundary; then compare equivalent multi-operation workloads. No L3 residency or hardware-gate throughput is implied.
 
 The circuit workflow now compiles and tests this bridge on each push. Manual workflow dispatch defaults to the quick profile; a full cache sweep requires explicitly selecting `full`.
+
+
+## Persistent 8×8 FP4 operation chain
+
+The FP4 bridge now includes a persistent bit-plane chain over each flattened 8×8 tile. It loads four packed FP4 inputs and executes Z16 addition, GF(2) XOR, and another Z16 addition while keeping both intermediate values in four-plane form. It reconstructs only the final result.
+
+Self-test coverage includes all 65,536 combinations of four unsigned FP4 inputs, plus a 65,539-value random chain with odd final nibble. Quick CI retains the original single-op conversion benchmark and adds an alternating-order, median-timed comparison of the persistent three-op chain against a scalar packed reference. The quick report schema is `matrixflow.fp4-circuit-bridge.v2`. See [FP4 bridge design](../../docs/MATRIXFLOW_FP4_CIRCUIT_BRIDGE.md).
