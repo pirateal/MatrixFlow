@@ -16,8 +16,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  protocol-tests:
+    name: Bounded framing and worker ticket tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile protocol and tests
+        run: python3 -m py_compile experiments/network_fabric/mfnf_protocol.py experiments/network_fabric/test_mfnf_protocol.py
+      - name: Run protocol tests
+        working-directory: experiments/network_fabric
+        run: python3 -m unittest -v test_mfnf_protocol.py
+
   relay-proof:
-    name: Four workers through live TCP relay
+    name: Four workers through live TCP relay (loopback only)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
