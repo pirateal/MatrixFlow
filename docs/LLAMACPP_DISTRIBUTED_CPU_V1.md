@@ -28,7 +28,7 @@ The planned resource target is 4 runners × 4 threads and approximately 64 GB ag
 - Test model: `ggml-org/gemma-3-1b-it-GGUF`
 - Model revision: `f9c28bc`
 - GGUF: `gemma-3-1b-it-Q4_K_M.gguf` (approximately 806 MB)
-- Inference: greedy decode, bounded context, 24 generated tokens by default
+- Inference: greedy decode, bounded context, up to 64 generated tokens by default
 
 The model is downloaded only on Runner 0. Every worker exposes a CPU device through RPC; model weights and the KV cache are allocated across the four RPC devices.
 
@@ -66,6 +66,8 @@ Aggregate guest-visible allocation: **16 vCPUs and 61.89 GiB RAM**. The inventor
 | Process wall time | 2.042 s | 54.559 s |
 
 The first distributed run therefore demonstrated **correct multi-host model execution, not acceleration**. Decode was about 4.0× slower than the local baseline; prompt processing was about 34× slower. The distributed wall time includes model loading and inference after the model was downloaded. These results are a first correctness/latency baseline, not a tuned benchmark.
+
+A follow-up run repeated the 24-token test after the metrics parser was fixed: local baseline 100.3 prompt tokens/s and 37.4 decode tokens/s; distributed RPC 2.35 prompt tokens/s and 5.45 decode tokens/s. The model response is now also copied into the coordinator `status.json`, and the default test length has been increased to 64 tokens.
 
 The original baseline JSON had null throughput fields because llama-cli printed its baseline rates in an interactive summary (`Prompt: … t/s | Generation: … t/s`) rather than the detailed `prompt eval time` / `eval time` lines. The parser now accepts both formats, so the next run will store those baseline rates directly in `status.json`.
 

@@ -208,12 +208,27 @@ def main() -> None:
         )
         status["four_runner_rpc"] = distributed
         rpc_log = pathlib.Path(distributed["log_file"]).read_text(errors="replace")
+        # Preserve the actual assistant response in the JSON artifact as well as the raw log.
+        parsed_message = re.search(r"Parsed message:\s*(\{.*\})", rpc_log)
+        if parsed_message:
+            try:
+                response = json.loads(parsed_message.group(1))
+                response_text = response.get("content")
+                if isinstance(response_text, str):
+                    status["generated_text"] = response_text
+                    status["generated_text_characters"] = len(response_text)
+            except json.JSONDecodeError:
+                status["generated_text_parse_warning"] = "Could not decode llama-cli Parsed message JSON"
         endpoints_seen = {
             endpoint: endpoint in rpc_log for endpoint in args.rpc.split(",")
         }
         status["rpc_endpoints_seen_in_client_log"] = endpoints_seen
         if distributed["return_code"] != 0:
             raise RuntimeError("Four-runner RPC inference process failed")
+        if not status.get("generated_tokens"):
+            raise RuntimeError("RPC inference exited without a parsed generated-token count")
+        if not status.get("generated_text"):
+            raise RuntimeError("RPC inference produced no captured assistant response text")
         missing = [endpoint for endpoint, seen in endpoints_seen.items() if not seen]
         if missing:
             raise RuntimeError(

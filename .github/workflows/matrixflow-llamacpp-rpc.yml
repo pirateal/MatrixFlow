@@ -10,7 +10,7 @@ on:
       predict_tokens:
         description: Tokens to generate in each benchmark run
         required: true
-        default: "24"
+        default: "64"
   push:
     branches:
       - matrixflow-llamacpp-rpc-v1
@@ -32,7 +32,7 @@ env:
   CHISEL_VERSION: "1.13.1"
   RPC_PORT: "50052"
   CPU_THREADS: ${{ inputs.cpu_threads || '4' }}
-  PREDICT_TOKENS: ${{ inputs.predict_tokens || '24' }}
+  PREDICT_TOKENS: ${{ inputs.predict_tokens || '64' }}
 
 jobs:
   runner:
