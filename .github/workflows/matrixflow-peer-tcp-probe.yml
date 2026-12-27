@@ -161,7 +161,7 @@ jobs:
           sock.sendall(token)
           if sock.recv(7) != b"AUTH_OK":
               raise SystemExit("Peer A authentication failed")
-          payload = b"MatrixFlow-peer-test-" * (size // 21) + b"x" * (size % 21)
+          payload = b"x" * size
           sock.sendall(struct.pack("!Q", len(payload)))
           digest = hashlib.sha256(payload).digest()
           start = time.perf_counter()
