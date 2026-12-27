@@ -18,7 +18,7 @@ MODEL_NAME = os.environ.get("MODEL_NAME", "bigscience/bloom-560m")
 EXPECTED_BLOCKS = int(os.environ.get("MF_EXPECTED_BLOCKS", "24"))
 EXPECTED_WORKERS = int(os.environ.get("MF_EXPECTED_WORKERS", "2"))
 GENERATION_TOKENS = int(os.environ.get("MF_TEST_GENERATION_TOKENS", "16"))
-PROMPT = "Explain briefly how two computers can share computation: "
+PROMPT = "The"  # Single token: workers are currently configured with max_batch_size=1.
 
 
 def request_json(path: str, payload: dict | None = None) -> dict:
