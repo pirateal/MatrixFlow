@@ -1,0 +1,37 @@
+name: MatrixFlow Mellanox RDMA Capability Probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mfhf-mellanox-rdma-probe-v1]
+    paths:
+      - "experiments/hardware_fabric/mellanox_rdma_probe.py"
+      - ".github/workflows/mfhf-mellanox-rdma-probe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: RDMA capability sample ${{ matrix.sample }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        sample: [01, 02, 03, 04]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install read-only RDMA diagnostic utilities
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y rdma-core ibverbs-utils perftest
+      - name: Inspect Mellanox and RDMA capabilities
+        env:
+          MFHF_SAMPLE_ID: linux-x64-${{ matrix.sample }}
+        run: python3 experiments/hardware_fabric/mellanox_rdma_probe.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfhf-mellanox-rdma-${{ matrix.sample }}
+          path: mellanox-rdma-report.json
+          retention-days: 7
