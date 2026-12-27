@@ -40,8 +40,13 @@ static int8_t signed4(unsigned x) {
     x &= 15u;
     return int8_t(x < 8u ? int(x) : int(x)-16);
 }
+static uint32_t hash32(uint32_t x) {
+    x ^= x >> 16; x *= 0x7feb352du;
+    x ^= x >> 15; x *= 0x846ca68bu;
+    x ^= x >> 16; return x;
+}
 static unsigned input_nibble(int j) {
-    return unsigned((j*7 + SEED + (j>>2)*3) & 15);
+    return (hash32(uint32_t(j)*0x9e3779b9u ^ uint32_t(SEED)) >> 28) & 15u;
 }
 static Nibbles transformed_group(int group) {
     Nibbles x{};
@@ -49,7 +54,9 @@ static Nibbles transformed_group(int group) {
     return forward(x);
 }
 static int8_t weight(int i,int j) {
-    return signed4(unsigned((i*17+j*13+SEED) & 15));
+    const uint32_t key = uint32_t(i)*0x9e3779b9u ^
+                         uint32_t(j)*0x85ebca6bu ^ uint32_t(SEED);
+    return signed4(hash32(key) >> 28);
 }
 static int8_t input_value(int j) {
     const Nibbles t=transformed_group(j/4);
@@ -85,8 +92,24 @@ static int selftest() {
         if(seen[out]) { std::cerr<<"FP4 map collision\n"; return 11; }
         seen[out]=true;
     }
+    std::array<uint64_t,WORKERS> signatures{};
+    for(int s=0;s<WORKERS;++s) {
+        uint64_t h=1469598103934665603ull;
+        const int begin=N*s/WORKERS, end=N*(s+1)/WORKERS;
+        for(int i=0;i<N;++i) {
+            int64_t partial=0;
+            for(int j=begin;j<end;++j)
+                partial += int64_t(weight(i,j))*input_value(j);
+            h=mix(h,uint64_t(partial)^uint64_t(i));
+        }
+        signatures[s]=h;
+        for(int prior=0;prior<s;++prior)
+            if(signatures[prior]==h) {
+                std::cerr<<"degenerate shard signature\n"; return 12;
+            }
+    }
     std::cout<<"MF_DRP_FP4_CELL cases="<<cases
-             <<" unique_outputs=65536 reversible=PASS\n";
+             <<" unique_outputs=65536 shard_signatures=distinct reversible=PASS\n";
     return 0;
 }
 static int worker(int shard,const char* manifest,const char* output) {
