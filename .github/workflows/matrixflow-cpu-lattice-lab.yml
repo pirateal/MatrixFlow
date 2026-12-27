@@ -69,6 +69,13 @@ jobs:
           for n in 64 128 256; do
             ./staged_reuse_int4_gemm "$n" 3
           done | tee staged-reuse-${{ matrix.suffix }}.txt
+      - name: Compile and run staged AVX2 multi-output INT4 GEMM
+        if: matrix.flags != ''
+        run: |
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/staged_avx2_multioutput_int4_gemm.cpp -o staged_avx2_multioutput_int4_gemm
+          for n in 64 128 256; do
+            ./staged_avx2_multioutput_int4_gemm "$n" 3
+          done | tee staged-avx2-multioutput-${{ matrix.suffix }}.txt
       - name: Compile and exhaustively validate nonlinear 4D FP4 lattice
         run: |
           g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/cpu_lattice_lab/cross_lattice_fp4.cpp -o cross_lattice_fp4
