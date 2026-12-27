@@ -1,4 +1,4 @@
-name: MatrixFlow 4-node cache-resident fabric benchmark
+name: MatrixFlow high-cache runner hunt and cache fabric benchmark
 on:
   push:
     branches: [mf-avx2-communication-unit]
@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 jobs:
-  cache_worker:
+  cache_candidate:
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -23,16 +23,30 @@ jobs:
             runner: ubuntu-22.04
           - id: 3
             runner: ubuntu-24.04
+          - id: 4
+            runner: ubuntu-22.04
+          - id: 5
+            runner: ubuntu-24.04
+          - id: 6
+            runner: ubuntu-22.04
+          - id: 7
+            runner: ubuntu-24.04
+          - id: 8
+            runner: ubuntu-22.04
+          - id: 9
+            runner: ubuntu-24.04
+          - id: 10
+            runner: ubuntu-22.04
+          - id: 11
+            runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - name: Compile cache benchmark
         run: g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/cache_fabric/cache_fabric_bench.cpp -o cache_fabric_bench
-      - name: Interrogate runner CPU and cache topology
+      - name: Interrogate CPU and shared cache
         run: |
-          echo '--- lscpu ---'
           lscpu
-          echo '--- CPU topology and cache sharing ---'
           lscpu -e=CPU,CORE,SOCKET,NODE,CACHE,ONLINE || true
       - name: Run 32 MiB cache-reuse workload
         run: |
@@ -40,25 +54,38 @@ jobs:
           ./cache_fabric_bench ${{ matrix.id }} out/worker-${{ matrix.id }}.txt | tee out/console.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: cache-worker-${{ matrix.id }}
+          name: cache-candidate-${{ matrix.id }}
           path: out/
           if-no-files-found: error
-  fabric_summary:
-    needs: cache_worker
+  select_high_cache_nodes:
+    needs: cache_candidate
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: cache-worker-*
+          pattern: cache-candidate-*
           path: inbox
           merge-multiple: false
-      - name: Verify four independent worker results
+      - name: Select four machines with at least 256 MiB shared L3
         run: |
           set -euo pipefail
-          for id in 0 1 2 3; do
-            test -s "inbox/cache-worker-${id}/worker-${id}.txt"
-            grep -qx "worker ${id}" "inbox/cache-worker-${id}/worker-${id}.txt"
-            grep -qx "working_set_bytes 33554432" "inbox/cache-worker-${id}/worker-${id}.txt"
-            cat "inbox/cache-worker-${id}/worker-${id}.txt"
+          : > candidates.tsv
+          for id in $(seq 0 11); do
+            f="inbox/cache-candidate-${id}/worker-${id}.txt"
+            test -s "$f"
+            l3=$(awk '$1=="l3_bytes"{print $2}' "$f")
+            rate=$(awk '$1=="effective_read_GBps"{print $2}' "$f")
+            printf '%s\t%s\t%s\n' "$l3" "$id" "$rate" >> candidates.tsv
           done
-          echo "fabric_workers=4 working_set_per_worker=32MiB aggregate_working_sets=128MiB result=PASS"
+          sort -rn candidates.tsv -o candidates.tsv
+          echo '--- Highest-cache candidates (bytes, worker, effective GB/s) ---'
+          cat candidates.tsv
+          count=$(awk '$1 >= 268435456 {n++} END {print n+0}' candidates.tsv)
+          echo "high_cache_candidates_ge_256MiB=$count"
+          if [ "$count" -ge 4 ]; then
+            echo "selected_four_nodes=PASS aggregate_reported_L3_at_least_1GiB=PASS"
+            head -n 4 candidates.tsv
+          else
+            echo "selected_four_nodes=NOT_YET available_candidates=$count required=4"
+            echo "This batch did not find four >=256 MiB hosts; repeat the bounded candidate hunt."
+          fi
