@@ -1,7 +1,7 @@
 # MatrixFlow Cache Hunter — Design and Experiment Record
 
 **Branch:** `matrixflow-cache-hunter-v1`  
-**Status:** design and measurement audit; no acquisition workflow launched from this branch yet.  
+**Status:** v1 pilot implementation committed; first execution still requires a verified workflow dispatch/run. The implementation is not yet a successful hardware-acquisition result.  
 **Objective:** determine the maximum legitimate number of simultaneously active GitHub-hosted workers and their unique VM-visible L3 cache capacity, then qualify and retain the best available candidates for bounded experiments.
 
 ## 1. Target and terminology
@@ -139,14 +139,37 @@ Once an active set is established, test more than capacity:
 
 A sum of local caches does not imply remote L3 access. Distributed execution will incur network costs. For LLM/MoE workloads, prioritize expert and tile locality, measure transfer overhead, and compare tokens/s rather than inferring speed from cache size.
 
-## 7. Immediate next implementation steps
+## 7. Cache Hunter v1 pilot implementation
 
-1. Build a topology-correct L3 inventory helper that deduplicates cache-sharing groups.
-2. Add a two-worker bounded concurrency pilot with precise UTC job timestamps.
-3. Add coordinator polling for the complete report set; remove fixed-delay artifact collection.
-4. Add explicit active-set validation using Actions job status and timestamps.
-5. Add configurable L3 qualification and early release of rejected candidates.
-6. Scale the batch only after the measured concurrency ceiling is known.
+Committed on branch `matrixflow-cache-hunter-v1`:
+
+- `experiments/cache_hunter/cache_hunter_probe.py`
+  - Enumerates L3 cache indexes beneath every visible CPU directory.
+  - Deduplicates repeated cache groups using level, type, cache ID, shared CPU list, and size.
+  - Preserves the representative raw topology entry and computes the visible unique L3 sum.
+  - Records runner identity, architecture, CPU model, UTC probe interval, and qualification result.
+  - Runs a bounded five-second random-access touch probe and a finite candidate hold window (capped at 120 seconds).
+- `.github/workflows/matrixflow-cache-hunter.yml`
+  - Starts two candidates with `max-parallel: 2`.
+  - Defaults to a 256 MiB L3 qualification threshold and 45-second candidate window.
+  - Uploads one report per candidate.
+  - Coordinator requires both reports and queries the Actions jobs API to calculate the intersection of actual job start/completion intervals.
+  - Fails the simultaneous-candidate assertion if the overlap is not positive.
+
+**Commit references:**
+
+- Probe: `2c6fdb047353786e7dd21acd7c9a53c7f7236723`
+- Workflow: `294b685195eafe5b2279311d54bf8cc7bbfe00bf`
+
+**Execution status:** the workflow file is present and enabled in the repository's Actions workflow listing, but the branch pushes observed during implementation launched the pre-existing `matrixflow-github-native-four-runner.yml` workflow instead. No successful Cache Hunter candidate run has yet been verified. Do not treat implementation or workflow registration as acquired hardware.
+
+### Next execution steps
+
+1. Confirm the Cache Hunter workflow is available to run from the intended branch in the GitHub Actions UI, or make it available on the default branch through the normal review/merge process if GitHub requires that for manual dispatch.
+2. Run the default two-candidate pilot and inspect both candidate artifacts and coordinator logs.
+3. Verify positive overlap from the Actions job API, not just the candidate report timestamps.
+4. Inspect whether the two guest-visible cache inventories differ and whether either candidate meets 256 MiB.
+5. Only after a clean pilot, increase concurrency in small steps and record queue delay, overlap, and qualified L3 separately.
 
 ## 8. Safety, quota, and operational boundaries
 
