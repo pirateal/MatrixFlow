@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import platform
 import json
 import re
 import subprocess
@@ -279,15 +280,15 @@ def main() -> int:
         time.sleep(3)
     if not peer:
         post_result(args, {
-            "status": "SERVER_NOT_FOUND", "worker_id": args.worker_id,
+            "status": "SERVER_NOT_FOUND", "role": "client", "worker_id": args.worker_id,
             "device": selected["device"],
             "error": "RDMA server did not register within 180 seconds",
         })
         return 0
     if not peer.get("provider_ready"):
         post_result(args, {
-            "status": "SERVER_PROVIDER_UNAVAILABLE", "worker_id": args.worker_id,
-            "device": selected["device"],
+            "status": "SERVER_PROVIDER_UNAVAILABLE", "role": "client", "worker_id": args.worker_id,
+            "server_worker_id": peer.get("worker_id"), "device": selected["device"],
             "error": "server did not qualify a local verbs provider",
         })
         return 0
@@ -300,8 +301,8 @@ def main() -> int:
         valid_peer = False
     if not valid_peer:
         post_result(args, {
-            "status": "LOCAL_PREFLIGHT_FAILED", "worker_id": args.worker_id,
-            "device": selected["device"],
+            "status": "LOCAL_PREFLIGHT_FAILED", "role": "client", "worker_id": args.worker_id,
+            "server_worker_id": peer.get("worker_id"), "device": selected["device"],
             "error": "broker supplied an invalid private endpoint",
         })
         return 0
@@ -312,7 +313,8 @@ def main() -> int:
     (output_dir / "peer-route.txt").write_text(scrub(route.stdout + "\n" + route.stderr, peer_ip))
     if route.returncode != 0:
         post_result(args, {
-            "status": "PRIVATE_PATH_UNREACHABLE", "worker_id": args.worker_id,
+            "status": "PRIVATE_PATH_UNREACHABLE", "role": "client", "worker_id": args.worker_id,
+            "server_worker_id": peer.get("worker_id"),
             "device": selected["device"], "tcp_private_path": "no-route",
             "error": scrub(route.stderr or "no route to peer private address", peer_ip),
         })
@@ -346,7 +348,8 @@ def main() -> int:
                 status = "PERFTEST_FAILED"
             error = scrub(output[-450:], peer_ip)
         payload = {
-            "status": status, "worker_id": args.worker_id,
+            "status": status, "role": "client", "worker_id": args.worker_id,
+            "server_worker_id": peer.get("worker_id"),
             "device": selected["device"], "gid_type": selected.get("gid_type"),
             "tcp_private_path": "rdma_cm_attempted",
             "perftest_returncode": result.returncode,
@@ -358,7 +361,8 @@ def main() -> int:
         output = str(exc.stdout or "") + "\n" + str(exc.stderr or "")
         log_path.write_text(scrub(output, peer_ip))
         payload = {
-            "status": "PRIVATE_PATH_UNREACHABLE", "worker_id": args.worker_id,
+            "status": "PRIVATE_PATH_UNREACHABLE", "role": "client", "worker_id": args.worker_id,
+            "server_worker_id": peer.get("worker_id"),
             "device": selected["device"], "gid_type": selected.get("gid_type"),
             "tcp_private_path": "rdma_cm_timeout",
             "duration_seconds": round(time.monotonic() - start, 3),
