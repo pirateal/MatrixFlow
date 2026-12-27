@@ -1,0 +1,504 @@
+name: MatrixFlow Five Xeon 6975P-C Qwen32B Token Benchmark
+run-name: Acquire five exact Xeon 6975P-C hosts and benchmark Qwen2.5-32B
+
+on:
+  push:
+    branches: [matrixflow-five-xeon-token-v1]
+    paths:
+      - ".github/workflows/matrixflow-five-xeon-token.yml"
+      - "experiments/five_xeon_token/**"
+      - "docs/FIVE_XEON_TOKEN_BENCHMARK.md"
+  workflow_dispatch:
+    inputs:
+      predict_tokens:
+        description: Number of output tokens
+        required: true
+        default: "64"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: matrixflow-five-xeon-token-cohort
+  cancel-in-progress: false
+
+env:
+  LLAMA_CPP_COMMIT: "3c13a6e30951f860e91391cc898ed1407daa3c73"
+  CHISEL_VERSION: "1.13.1"
+  CHISEL_SHA256: "7bf37f8e577d702eecf8c479d56a8aef14f75a34e46d0c91f5072dca47be4c61"
+  RPC_PORT: "50052"
+  TARGET_COUNT: "5"
+  WORKER_THREADS: "4"
+  PREDICT_TOKENS: ${{ inputs.predict_tokens || '64' }}
+
+jobs:
+  build-toolchain:
+    name: Build llama.cpp once for the five-node cohort
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake curl git libcurl4-openssl-dev
+      - name: Compile pinned CPU and RPC binaries once
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none https://github.com/ggml-org/llama.cpp.git /tmp/llama.cpp
+          git -C /tmp/llama.cpp checkout "$LLAMA_CPP_COMMIT"
+          test "$(git -C /tmp/llama.cpp rev-parse HEAD)" = "$LLAMA_CPP_COMMIT"
+          cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_RPC=ON -DGGML_NATIVE=OFF \
+            -DGGML_OPENMP=ON -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON \
+            -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF
+          cmake --build /tmp/llama.cpp/build --target llama-cli ggml-rpc-server --config Release -j4
+          test -x /tmp/llama.cpp/build/bin/llama-cli
+          test -x /tmp/llama.cpp/build/bin/ggml-rpc-server
+      - name: Package binaries, dependencies and pinned Chisel
+        run: |
+          set -euo pipefail
+          mkdir -p toolchain/bin toolchain/lib
+          cp /tmp/llama.cpp/build/bin/llama-cli toolchain/bin/
+          cp /tmp/llama.cpp/build/bin/ggml-rpc-server toolchain/bin/
+          find /tmp/llama.cpp/build -type f -name '*.so*' -exec cp -L {} toolchain/lib/ \;
+          CHISEL_ARCHIVE="chisel_$CHISEL_VERSION"_linux_amd64.gz
+          curl -fsSL "https://github.com/jpillora/chisel/releases/download/v$CHISEL_VERSION/$CHISEL_ARCHIVE" -o /tmp/chisel.gz
+          echo "$CHISEL_SHA256  /tmp/chisel.gz" | sha256sum -c -
+          gzip -dc /tmp/chisel.gz > toolchain/bin/chisel
+          chmod 0755 toolchain/bin/*
+          export LD_LIBRARY_PATH="$PWD/toolchain/lib"
+          ldd toolchain/bin/llama-cli | tee llama-cli-ldd.txt
+          ldd toolchain/bin/ggml-rpc-server | tee rpc-server-ldd.txt
+          if grep -q "not found" llama-cli-ldd.txt rpc-server-ldd.txt; then exit 1; fi
+          tar -czf toolchain.tar.gz toolchain
+          sha256sum toolchain.tar.gz > toolchain.sha256
+          du -h toolchain.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-five-token-toolchain
+          path: |
+            toolchain.tar.gz
+            toolchain.sha256
+          retention-days: 1
+          if-no-files-found: error
+
+  candidates:
+    name: Candidate ${{ matrix.candidate }} (ubuntu-24.04)
+    needs: build-toolchain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        candidate: ["000", "001", "002", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014", "015", "016", "017", "018", "019", "020", "021", "022", "023", "024", "025", "026", "027", "028", "029", "030", "031", "032", "033", "034", "035", "036", "037", "038", "039", "040", "041", "042", "043", "044", "045", "046", "047", "048", "049", "050", "051", "052", "053", "054", "055", "056", "057", "058", "059", "060", "061", "062", "063", "064", "065", "066", "067", "068", "069", "070", "071", "072", "073", "074", "075", "076", "077", "078", "079", "080", "081", "082", "083", "084", "085", "086", "087", "088", "089", "090", "091", "092", "093", "094", "095", "096", "097", "098", "099"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stop probing after five exact machines have qualified
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_API_URL: ${{ github.api_url }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 experiments/five_xeon_token/orchestrator.py gate --target "$TARGET_COUNT"
+      - name: Inspect exact CPU, 480 MiB L3, CPU threads, RAM and disk
+        id: probe
+        if: steps.gate.outputs.continue == 'true'
+        env:
+          WORKER_ID: ${{ matrix.candidate }}
+        run: |
+          set -euo pipefail
+          python3 experiments/five_xeon_token/orchestrator.py probe \
+            --worker-id "$WORKER_ID" --output "candidate-$WORKER_ID.json"
+      - name: Publish exact-match candidate report
+        if: steps.probe.outputs.qualified == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-five-token-hit-${{ matrix.candidate }}
+          path: candidate-${{ matrix.candidate }}.json
+          retention-days: 1
+          if-no-files-found: error
+      - name: Wait for five-host selection while retaining this machine
+        id: selection-wait
+        if: steps.probe.outputs.qualified == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          READY=0
+          for attempt in $(seq 1 1440); do
+            rm -rf selection
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-five-token-selection --dir selection >/dev/null 2>&1 && test -s selection/selection.json; then
+              READY=1
+              break
+            fi
+            if (( attempt % 12 == 0 )); then echo "Waiting for five-host selection: elapsed_seconds=$((attempt * 5))"; fi
+            sleep 5
+          done
+          if [ "$READY" -ne 1 ]; then echo "::error::Timed out waiting for selection."; exit 1; fi
+      - name: Determine whether this candidate was selected
+        id: worker-select
+        if: steps.selection-wait.conclusion == 'success'
+        run: |
+          python3 experiments/five_xeon_token/orchestrator.py worker-select \
+            --selection selection/selection.json --worker-id "${{ matrix.candidate }}"
+      - name: Download bootstrap and shared toolchain
+        if: steps.worker-select.outputs.selected == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-five-token-bootstrap --dir bootstrap
+          gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-five-token-toolchain --dir toolchain-package
+          tar -xzf toolchain-package/toolchain.tar.gz
+          echo "LD_LIBRARY_PATH=$PWD/toolchain/lib" >> "$GITHUB_ENV"
+          test -x toolchain/bin/ggml-rpc-server
+          test -x toolchain/bin/chisel
+      - name: Start four-thread loopback-only RPC server
+        if: steps.worker-select.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          nohup env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" GGML_RPC_DEBUG=2 \
+            toolchain/bin/ggml-rpc-server --host 127.0.0.1 --port "$RPC_PORT" \
+            --threads "$WORKER_THREADS" --cache >/tmp/mf-five-rpc-server.log 2>&1 &
+          echo "$!" > /tmp/mf-five-rpc-server.pid
+          for attempt in $(seq 1 90); do
+            if grep -q "Starting RPC server" /tmp/mf-five-rpc-server.log && ss -lnt | grep -q "127.0.0.1:$RPC_PORT"; then break; fi
+            sleep 2
+          done
+          grep -q "Starting RPC server" /tmp/mf-five-rpc-server.log
+          ss -lnt | grep -q "127.0.0.1:$RPC_PORT"
+          cat /tmp/mf-five-rpc-server.log
+          echo "FIVE_XEON_RPC_SERVER_READY=true threads=$WORKER_THREADS"
+      - name: Create encrypted one-time tunnel credential
+        if: steps.worker-select.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          USERNAME="mf-five-worker-${{ matrix.candidate }}"
+          PASSWORD="$(openssl rand -hex 32)"
+          printf '%s' "$PASSWORD" > /tmp/mf-five-worker-password
+          chmod 0600 /tmp/mf-five-worker-password
+          openssl pkeyutl -encrypt -pubin -inkey bootstrap/bootstrap-public.pem \
+            -in /tmp/mf-five-worker-password -out password.enc \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
+          printf '%s\n' "$USERNAME" > username.txt
+      - name: Publish encrypted worker credential
+        if: steps.worker-select.outputs.selected == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-five-token-auth-${{ matrix.candidate }}
+          path: |
+            password.enc
+            username.txt
+          retention-days: 1
+          if-no-files-found: error
+      - name: Wait for coordinator Chisel fingerprint
+        if: steps.worker-select.outputs.selected == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          READY=0
+          for attempt in $(seq 1 720); do
+            rm -rf server-pin
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-five-token-server-pin --dir server-pin >/dev/null 2>&1 && test -s server-pin/fingerprint.txt; then READY=1; break; fi
+            if (( attempt % 12 == 0 )); then echo "Waiting for Chisel fingerprint: elapsed_seconds=$((attempt * 5))"; fi
+            sleep 5
+          done
+          if [ "$READY" -ne 1 ]; then echo "::error::Timed out waiting for Chisel fingerprint."; exit 1; fi
+      - name: Connect authenticated reverse Chisel tunnel
+        if: steps.worker-select.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          USERNAME="$(cat username.txt)"
+          PASSWORD="$(cat /tmp/mf-five-worker-password)"
+          URL="$(cat bootstrap/rendezvous-url.txt)"
+          PORT="${{ steps.worker-select.outputs.remote_port }}"
+          nohup env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" toolchain/bin/chisel client \
+            --fingerprint "$(cat server-pin/fingerprint.txt)" \
+            --auth "$USERNAME:$PASSWORD" "$URL" \
+            "R:127.0.0.1:$PORT:127.0.0.1:$RPC_PORT" >/tmp/mf-five-chisel-client.log 2>&1 &
+          for attempt in $(seq 1 90); do
+            if grep -q "Connected" /tmp/mf-five-chisel-client.log; then break; fi
+            sleep 2
+          done
+          grep -q "Connected" /tmp/mf-five-chisel-client.log
+          echo "FIVE_XEON_TUNNEL_CONNECTED worker=${{ matrix.candidate }} port=$PORT"
+      - name: Publish connected-worker marker
+        if: steps.worker-select.outputs.selected == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-five-token-connected-${{ matrix.candidate }}
+          path: |
+            candidate-${{ matrix.candidate }}.json
+            /tmp/mf-five-rpc-server.log
+            /tmp/mf-five-chisel-client.log
+          retention-days: 1
+          if-no-files-found: warn
+      - name: Wait for benchmark completion and prove graph execution
+        if: steps.worker-select.outputs.selected == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          READY=0
+          for attempt in $(seq 1 1500); do
+            rm -rf completion
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-five-token-completion --dir completion >/dev/null 2>&1 && test -s completion/status.json; then READY=1; break; fi
+            if (( attempt % 12 == 0 )); then echo "Waiting for token-test completion: elapsed_seconds=$((attempt * 5))"; fi
+            sleep 5
+          done
+          if [ "$READY" -ne 1 ]; then echo "::error::Timed out waiting for benchmark completion."; exit 1; fi
+          mkdir -p worker-output
+          python3 experiments/five_xeon_token/orchestrator.py proof \
+            --selection selection/selection.json --status completion/status.json \
+            --worker-id "${{ matrix.candidate }}" \
+            --log /tmp/mf-five-rpc-server.log \
+            --output worker-output/worker-proof-${{ matrix.candidate }}.json
+          cp candidate-${{ matrix.candidate }}.json worker-output/
+          cp /tmp/mf-five-rpc-server.log worker-output/
+          cp /tmp/mf-five-chisel-client.log worker-output/
+      - name: Upload worker graph-compute proof
+        if: steps.worker-select.outputs.selected == 'true' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-five-token-proof-${{ matrix.candidate }}
+          path: worker-output/
+          if-no-files-found: warn
+          retention-days: 7
+
+  coordinator:
+    name: Coordinate five retained Xeon workers and run token benchmark
+    needs: build-toolchain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download shared toolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-five-token-toolchain --dir toolchain-package
+          tar -xzf toolchain-package/toolchain.tar.gz
+          echo "LD_LIBRARY_PATH=$PWD/toolchain/lib" >> "$GITHUB_ENV"
+          test -x toolchain/bin/llama-cli
+          test -x toolchain/bin/chisel
+      - name: Create encrypted worker bootstrap and Cloudflare rendezvous
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y openssl
+          mkdir -p bootstrap
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out /tmp/mf-five-token-private.pem
+          chmod 0600 /tmp/mf-five-token-private.pem
+          openssl pkey -in /tmp/mf-five-token-private.pem -pubout -out bootstrap/bootstrap-public.pem
+          curl -L --fail --silent --show-error \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb \
+            -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:9000 >/tmp/mf-five-cloudflared.log 2>&1 &
+          READY=0
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/mf-five-cloudflared.log | head -n1 || true)"
+            if [ -n "$URL" ]; then printf '%s\n' "$URL" > bootstrap/rendezvous-url.txt; READY=1; break; fi
+            sleep 2
+          done
+          test "$READY" -eq 1
+      - name: Publish run-scoped public bootstrap
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-five-token-bootstrap
+          path: bootstrap/
+          retention-days: 1
+          if-no-files-found: error
+      - name: Acquire five exact Xeon 6975P-C and 480 MiB L3 machines
+        id: acquire
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_API_URL: ${{ github.api_url }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 experiments/five_xeon_token/orchestrator.py select \
+            --target "$TARGET_COUNT" --timeout 7200 --output selection/selection.json
+      - name: Publish exact five-worker selection
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-five-token-selection
+          path: selection/selection.json
+          retention-days: 1
+          if-no-files-found: error
+      - name: Wait for five encrypted worker credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mapfile -t WORKERS < <(python3 -c 'import json;print("\\n".join(x["worker_id"] for x in json.load(open("selection/selection.json"))["selected_workers"]))')
+          READY=0
+          for attempt in $(seq 1 720); do
+            COUNT=0
+            for worker in "${WORKERS[@]}"; do
+              rm -rf "auth-in/$worker"
+              if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name "mf-five-token-auth-$worker" --dir "auth-in/$worker" >/dev/null 2>&1 && test -s "auth-in/$worker/password.enc"; then COUNT=$((COUNT+1)); fi
+            done
+            echo "WORKER_CREDENTIALS_READY=$COUNT/5"
+            if [ "$COUNT" -eq 5 ]; then READY=1; break; fi
+            sleep 5
+          done
+          if [ "$READY" -ne 1 ]; then echo "::error::Did not receive all five encrypted worker credentials."; exit 1; fi
+          python3 experiments/five_xeon_token/orchestrator.py prepare-auth \
+            --selection selection/selection.json --private-key /tmp/mf-five-token-private.pem \
+            --output /tmp/mf-five-token-chisel-auth.json
+      - name: Start authenticated loopback-only Chisel server
+        run: |
+          set -euo pipefail
+          mkdir -p server-pin
+          nohup env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" toolchain/bin/chisel server \
+            --host 127.0.0.1 --port 9000 --reverse \
+            --authfile /tmp/mf-five-token-chisel-auth.json >/tmp/mf-five-chisel-server.log 2>&1 &
+          READY=0
+          for attempt in $(seq 1 90); do
+            FP="$(sed -n 's/.*Fingerprint //p' /tmp/mf-five-chisel-server.log | head -n1)"
+            if [ -n "$FP" ]; then printf '%s\n' "$FP" > server-pin/fingerprint.txt; READY=1; break; fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then cat /tmp/mf-five-chisel-server.log; exit 1; fi
+          echo "CHISEL_SERVER_READY=true"
+      - name: Publish pinned Chisel server fingerprint
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-five-token-server-pin
+          path: server-pin/fingerprint.txt
+          retention-days: 1
+          if-no-files-found: error
+      - name: Wait for all five RPC reverse tunnels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mapfile -t WORKERS < <(python3 -c 'import json;print("\\n".join(x["worker_id"] for x in json.load(open("selection/selection.json"))["selected_workers"]))')
+          READY=0
+          for attempt in $(seq 1 720); do
+            COUNT=0
+            for worker in "${WORKERS[@]}"; do
+              rm -rf "connected-in/$worker"
+              if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name "mf-five-token-connected-$worker" --dir "connected-in/$worker" >/dev/null 2>&1; then COUNT=$((COUNT+1)); fi
+            done
+            echo "FIVE_RPC_WORKERS_CONNECTED=$COUNT/5"
+            if [ "$COUNT" -eq 5 ]; then READY=1; break; fi
+            sleep 5
+          done
+          if [ "$READY" -ne 1 ]; then echo "::error::Not all five selected Xeon workers connected."; exit 1; fi
+      - name: Download Qwen2.5-32B once and run five-node token benchmark
+        id: inference
+        continue-on-error: true
+        env:
+          PREDICT_TOKENS: ${{ inputs.predict_tokens || '64' }}
+        run: |
+          set +e
+          python3 experiments/five_xeon_token/orchestrator.py benchmark \
+            --selection selection/selection.json --llama-cli toolchain/bin/llama-cli \
+            --model-dir model-cache --output-dir coordinator-output \
+            --tokens "$PREDICT_TOKENS" --context 512 \
+            --endpoint-timeout 600 --download-timeout 5400 --inference-timeout 7200
+          echo "FIVE_NODE_BENCHMARK_EXIT_CODE=$?"
+          exit 0
+      - name: Publish completion status to retained workers
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p completion
+          if [ -s coordinator-output/status.json ]; then
+            cp coordinator-output/status.json completion/status.json
+          else
+            printf '{"status":"FAIL","error":"Coordinator stopped before inference result was written"}\n' > completion/status.json
+          fi
+      - name: Upload benchmark completion status
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-five-token-completion
+          path: completion/status.json
+          retention-days: 1
+          if-no-files-found: error
+      - name: Collect five worker graph-compute proofs
+        if: always() && steps.acquire.conclusion == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mapfile -t WORKERS < <(python3 -c 'import json;print("\\n".join(x["worker_id"] for x in json.load(open("selection/selection.json"))["selected_workers"]))')
+          mkdir -p proofs
+          READY=0
+          for attempt in $(seq 1 720); do
+            COUNT=0
+            for worker in "${WORKERS[@]}"; do
+              rm -rf "proof-in/$worker"
+              if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name "mf-five-token-proof-$worker" --dir "proof-in/$worker" >/dev/null 2>&1; then COUNT=$((COUNT+1)); fi
+            done
+            echo "WORKER_PROOFS_RECEIVED=$COUNT/5"
+            if [ "$COUNT" -eq 5 ]; then READY=1; break; fi
+            sleep 5
+          done
+          for worker in "${WORKERS[@]}"; do
+            find "proof-in/$worker" -name 'worker-proof-*.json' -exec cp {} proofs/ \; 2>/dev/null || true
+          done
+          echo "ALL_FIVE_PROOFS_READY=$READY"
+      - name: Verify five distinct runners and graph-compute evidence
+        if: always() && steps.acquire.conclusion == 'success'
+        run: |
+          set -euo pipefail
+          python3 experiments/five_xeon_token/orchestrator.py verify \
+            --status completion/status.json --proofs proofs \
+            --output coordinator-output/five-worker-verification.json
+      - name: Upload full benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-five-token-benchmark-results
+          path: |
+            coordinator-output/
+            selection/
+            /tmp/mf-five-chisel-server.log
+            /tmp/mf-five-cloudflared.log
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Enforce complete five-node token benchmark
+        if: always() && steps.acquire.conclusion == 'success'
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          p=pathlib.Path("coordinator-output/five-worker-verification.json")
+          if not p.exists(): raise SystemExit("Five-worker verification report missing")
+          r=json.loads(p.read_text())
+          if r.get("coordinator_status")!="PASS" or r.get("passing_worker_proofs")!=5 or r.get("distinct_runner_ids")!=5:
+            raise SystemExit("FIVE_XEON_DISTRIBUTED_TOKEN_TEST=FAIL")
+          print("FIVE_XEON_DISTRIBUTED_TOKEN_TEST=PASS")
+          PY
