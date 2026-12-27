@@ -12,6 +12,7 @@ import json
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
@@ -50,7 +51,8 @@ runtime: dict = {
     "last_metrics": None,
     "request_count": 0,
 }
-generation_lock = threading.Lock()
+petals_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="matrixflow-petals")
+generation_lock = asyncio.Lock()
 
 
 def _is_online(server_info) -> bool:
@@ -133,6 +135,31 @@ def _load_distributed_model():
     manager.config.request_timeout = 120
     manager.config.max_retries = 1
     manager.config.ping_timeout = 5
+
+    # Match the previously verified client path: make a one-position forward
+    # across both remote block spans before opening generation sessions.
+    hidden_size = int(model.config.hidden_size)
+    warmup_input = torch.randn(1, 1, hidden_size, dtype=torch.float32)
+    print(
+        f"MFC_API_DIRECT_RPC_WARMUP=START shape={tuple(warmup_input.shape)}",
+        flush=True,
+    )
+    warmup_start = time.perf_counter()
+    with torch.inference_mode():
+        warmup_output = model.transformer.h(warmup_input)
+    warmup_seconds = time.perf_counter() - warmup_start
+    if tuple(warmup_output.shape) != tuple(warmup_input.shape):
+        raise RuntimeError(
+            f"Direct RPC warmup shape mismatch: {tuple(warmup_output.shape)}"
+        )
+    if not torch.isfinite(warmup_output).all():
+        raise RuntimeError("Direct RPC warmup returned NaN/Inf")
+    runtime["warmup_seconds"] = warmup_seconds
+    print(
+        f"MFC_API_DIRECT_RPC_WARMUP=PASS seconds={warmup_seconds:.6f}",
+        flush=True,
+    )
+
     runtime.update(
         {
             "model": model,
@@ -253,7 +280,8 @@ class GenerateRequest(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await asyncio.to_thread(_load_distributed_model)
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(petals_executor, _load_distributed_model)
     yield
     runtime["ready"] = False
     manager = runtime.get("manager")
@@ -267,6 +295,7 @@ async def lifespan(app: FastAPI):
             manager.dht.join()
         except Exception as exc:
             print(f"MFC_API_DHT_SHUTDOWN={type(exc).__name__}: {exc}", flush=True)
+    petals_executor.shutdown(wait=True, cancel_futures=True)
     print("MFC_API_SHUTDOWN=PASS", flush=True)
 
 
@@ -310,14 +339,11 @@ async def metrics():
 async def generate(request: GenerateRequest):
     if not runtime["ready"]:
         return {"error": "gateway is not ready"}
-    acquired = await asyncio.to_thread(generation_lock.acquire)
-    try:
-        result = await asyncio.to_thread(
-            _generate_tokens, request.prompt, request.max_new_tokens
+    loop = asyncio.get_running_loop()
+    async with generation_lock:
+        result = await loop.run_in_executor(
+            petals_executor, _generate_tokens, request.prompt, request.max_new_tokens
         )
-    finally:
-        if acquired:
-            generation_lock.release()
     print(
         "MFC_API_HTTP_GENERATION=PASS "
         f"tokens={result['generated_tokens']} "
@@ -338,94 +364,37 @@ async def generate_stream(websocket: WebSocket):
     try:
         request_data = await websocket.receive_json()
         request = GenerateRequest(**request_data)
-        await asyncio.to_thread(generation_lock.acquire)
-        try:
-            tokenizer = runtime["tokenizer"]
-            model = runtime["model"]
-            input_ids = tokenizer(request.prompt, return_tensors="pt").input_ids
-            session_length = int(input_ids.shape[1]) + request.max_new_tokens
-            if session_length > MAX_SESSION_LENGTH:
-                raise ValueError(
-                    f"Prompt plus output exceeds KV limit {MAX_SESSION_LENGTH}"
-                )
-            generated_ids = input_ids.clone()
-            latencies = []
-            generation_start = time.perf_counter()
-            first_token_seconds = None
-            with model.inference_session(max_length=session_length) as session:
-                for step in range(request.max_new_tokens):
-                    step_input = input_ids if step == 0 else None
-                    step_start = time.perf_counter()
-                    with torch.inference_mode():
-                        step_output = await asyncio.to_thread(
-                            model.generate,
-                            step_input,
-                            max_new_tokens=1,
-                            do_sample=False,
-                            use_cache=True,
-                            session=session,
-                        )
-                    next_token = step_output[:, -1:]
-                    generated_ids = torch.cat((generated_ids, next_token), dim=1)
-                    token_id = int(next_token.item())
-                    elapsed = time.perf_counter() - step_start
-                    latencies.append(elapsed)
-                    if first_token_seconds is None:
-                        first_token_seconds = time.perf_counter() - generation_start
-                    piece = tokenizer.decode(next_token[0], skip_special_tokens=False)
-                    await websocket.send_json(
-                        {
-                            "type": "token",
-                            "step": step + 1,
-                            "token_id": token_id,
-                            "text": piece,
-                            "latency_seconds": elapsed,
-                        }
-                    )
-                    if (
-                        tokenizer.eos_token_id is not None
-                        and token_id == tokenizer.eos_token_id
-                    ):
-                        break
-            total_seconds = time.perf_counter() - generation_start
-            token_count = len(latencies)
-            decode_latencies = latencies[1:]
-            decode_tps = (
-                len(decode_latencies) / sum(decode_latencies)
-                if decode_latencies and sum(decode_latencies) > 0 else None
+        loop = asyncio.get_running_loop()
+        token_queue: asyncio.Queue = asyncio.Queue()
+
+        def publish_token(event):
+            loop.call_soon_threadsafe(
+                token_queue.put_nowait, {"type": "token", **event}
             )
-            result = {
-                "model": MODEL_NAME,
-                "prompt": request.prompt,
-                "generated_text": tokenizer.decode(
-                    generated_ids[0], skip_special_tokens=True
-                ),
-                "generated_tokens": token_count,
-                "generation_seconds": total_seconds,
-                "time_to_first_token_seconds": first_token_seconds,
-                "end_to_end_tokens_per_second": (
-                    token_count / total_seconds if total_seconds > 0 else 0.0
-                ),
-                "decode_only_tokens_per_second": decode_tps,
-                "decode_step_seconds": latencies,
-                "workers": runtime["workers"],
-                "remote_blocks": runtime["remote_blocks"],
-            }
-            runtime["request_count"] += 1
-            runtime["last_metrics"] = result
-            Path("petals_api_last_metrics.json").write_text(
-                json.dumps(result, indent=2) + "\n", encoding="utf-8"
+
+        async with generation_lock:
+            future = loop.run_in_executor(
+                petals_executor,
+                _generate_tokens,
+                request.prompt,
+                request.max_new_tokens,
+                publish_token,
             )
+            while not future.done() or not token_queue.empty():
+                try:
+                    event = await asyncio.wait_for(token_queue.get(), timeout=0.1)
+                except asyncio.TimeoutError:
+                    continue
+                await websocket.send_json(event)
+            result = await future
             await websocket.send_json({"type": "complete", "result": result})
             print(
                 "MFC_API_WEBSOCKET_GENERATION=PASS "
-                f"tokens={token_count} "
+                f"tokens={result['generated_tokens']} "
                 f"end_to_end_tps={result['end_to_end_tokens_per_second']:.4f} "
-                f"decode_tps={decode_tps}",
+                f"decode_tps={result['decode_only_tokens_per_second']}",
                 flush=True,
             )
-        finally:
-            generation_lock.release()
     except WebSocketDisconnect:
         print("MFC_API_WEBSOCKET=CLIENT_DISCONNECTED", flush=True)
     except Exception as exc:
