@@ -345,7 +345,7 @@ jobs:
           mkdir -p toolchain/bin toolchain/lib
           cp /tmp/llama.cpp/build/bin/llama-cli toolchain/bin/
           cp /tmp/llama.cpp/build/bin/ggml-rpc-server toolchain/bin/
-          find /tmp/llama.cpp/build -type f -name '*.so*' -exec cp -L {} toolchain/lib/ \\\;
+          find /tmp/llama.cpp/build -type f -name '*.so*' -exec cp -L {} toolchain/lib/ ';'
           CHISEL_ARCHIVE="chisel_$CHISEL_VERSION"_linux_amd64.gz
           curl -fsSL "https://github.com/jpillora/chisel/releases/download/v$CHISEL_VERSION/$CHISEL_ARCHIVE" -o /tmp/chisel.gz
           echo "$CHISEL_SHA256  /tmp/chisel.gz" | sha256sum -c -
