@@ -7,3 +7,16 @@
 - Do not promote the Pass46/47 apply-only results as full model acceleration. The acceptance gate remains setup + apply + reconstruction + cache/temporary storage + memory traffic + held-out quality, with repeatability on a second runner.
 - The multidimensional RTL prototype remains draft [PR #25](https://github.com/pirateal/MatrixFlow/pull/25). Keep symbolic control-path verification distinct from numerical FP4 datapath validation; do not integrate on workflow success alone.
 - Open research issues remain: [controller protocol #7](https://github.com/pirateal/MatrixFlow/issues/7), [FP4 logic fabric #6](https://github.com/pirateal/MatrixFlow/issues/6), [DNA encoding #5](https://github.com/pirateal/MatrixFlow/issues/5), [distributed reconstruction #4](https://github.com/pirateal/MatrixFlow/issues/4), and [geometry/address transforms #3](https://github.com/pirateal/MatrixFlow/issues/3).
+
+## Verification refresh — 2026-12-28
+
+- Current documentation branch head is `671d08a6317447e0f2bdee8e992c773dd8ab3d37`. Latest implementation validation remains [computational architecture run #381](https://github.com/pirateal/MatrixFlow/actions/runs/51732926395): `cpu-reference` and `windows-msvc-pass35` passed on implementation commit `e21737ea710a3082c93bc9961a78bd4d85dce843`. The newer documentation-only commit has not itself had an implementation workflow run.
+- Latest shared full Research Factory sweep remains [run #51](https://github.com/pirateal/MatrixFlow/actions/runs/51732926587), 100/100 jobs successful and 372 benchmark records. The dedicated factory branch has a newer [run #68](https://github.com/pirateal/MatrixFlow/actions/runs/52020895348), six of six jobs successful; these are distinct workloads and should not be conflated.
+- Do not promote apply-only projection speedups as end-to-end model acceleration. Require setup + apply + reconstruction + cache/temporary storage + memory traffic + held-out quality, plus repeatability on a second runner.
+- Multidimensional RTL prototype remains draft [PR #25](https://github.com/pirateal/MatrixFlow/pull/25). Keep symbolic control-path verification distinct from numerical FP4 datapath validation; require integrated benchmark against scalar/reference baselines before promotion.
+- Open research issues: [controller protocol #7](https://github.com/pirateal/MatrixFlow/issues/7), [FP4 logic fabric #6](https://github.com/pirateal/MatrixFlow/issues/6), [DNA encoding #5](https://github.com/pirateal/MatrixFlow/issues/5), [distributed reconstruction #4](https://github.com/pirateal/MatrixFlow/issues/4), and [geometry/address transforms #3](https://github.com/pirateal/MatrixFlow/issues/3).
+
+## Next acceptance actions
+1. Add exact-head implementation validation for future computational code commits; do not treat documentation commits as code validation.
+2. For each promising projection/lattice candidate, record deterministic baseline, output correctness, held-out quality, total runtime, peak/persistent storage and estimated/measured memory traffic.
+3. Keep the discovery path separate from CPU v1 sign-off; promote only independently reproduced improvements.
