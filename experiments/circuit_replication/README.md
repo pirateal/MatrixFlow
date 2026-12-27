@@ -91,3 +91,10 @@ The circuit workflow now compiles and tests this bridge on each push. Manual wor
 The FP4 bridge now includes a persistent bit-plane chain over each flattened 8×8 tile. It loads four packed FP4 inputs and executes Z16 addition, GF(2) XOR, and another Z16 addition while keeping both intermediate values in four-plane form. It reconstructs only the final result.
 
 Self-test coverage includes all 65,536 combinations of four unsigned FP4 inputs, plus a 65,539-value random chain with odd final nibble. Quick CI retains the original single-op conversion benchmark and adds an alternating-order, median-timed comparison of the persistent three-op chain against a scalar packed reference. The quick report schema is `matrixflow.fp4-circuit-bridge.v2`. See [FP4 bridge design](../../docs/MATRIXFLOW_FP4_CIRCUIT_BRIDGE.md).
+
+
+### Optimized persistent FP4 chain — validated result
+
+GitHub Actions [run #32](https://github.com/pirateal/MatrixFlow/actions/runs/52137022055) passed compilation, exhaustive 16^4 input combinations, randomized 65,539-node odd-length reconstruction and all other quick-profile circuit tests. The packed FP4 transpose now uses a byte lookup table and direct plane-to-packed output.
+
+Measured persistent chain: **210.15M nodes/s** for the optimized bit-plane path versus **415.32M nodes/s** for the scalar packed reference (0.506×). This improved the bit-plane path approximately 2.19× over its preceding 95.96M nodes/s implementation, but it is still slower overall. Treat this as a conversion optimization and correctness milestone, not an acceleration claim. A new test separately measures pre-encoded, plane-resident inputs to isolate the cost of repeatedly crossing the packed/plane boundary.
