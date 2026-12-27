@@ -106,7 +106,7 @@ jobs:
             --block_indices "${{ matrix.peer_blocks }}"
             --num_handlers 1
             --sender_threads 1
-            --max_batch_size 1
+            --max_batch_size 16
             --inference_max_length 64
             --max_disk_space 3GB
             --update_period 15
