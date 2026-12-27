@@ -55,7 +55,7 @@ Errors are returned as `{"type":"error","error":"..." }`.
 Install the same pinned Petals CPU dependencies used by the workflow, plus:
 
 ```bash
-python -m pip install fastapi==0.115.12 uvicorn==0.34.0 pydantic==2.11.1 websockets==13.1
+python -m pip install fastapi==0.103.2 uvicorn==0.34.0 pydantic==1.10.27 websockets==13.1
 ```
 
 Set `MODEL_NAME`, `MF_DHT_PREFIX`, `MFC_STATIC_RELAY_ADDRESSES`, and the
