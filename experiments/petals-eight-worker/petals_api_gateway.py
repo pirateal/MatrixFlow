@@ -196,8 +196,54 @@ def _load_distributed_model():
     )
 
 
+class _TokenCallbackStreamer:
+    """Minimal Transformers streamer that reports newly generated token IDs."""
+
+    def __init__(self, tokenizer, generation_start: float, callback=None):
+        self.tokenizer = tokenizer
+        self.generation_start = generation_start
+        self.callback = callback
+        self.skip_prompt = True
+        self.token_ids: list[int] = []
+        self.step_latencies: list[float] = []
+        self.first_token_seconds: float | None = None
+        self.last_token_time = generation_start
+
+    def put(self, value):
+        # GenerationMixin calls put(prompt_ids) once before decoding. Ignore it.
+        if self.skip_prompt:
+            self.skip_prompt = False
+            return
+
+        values = value.detach().to("cpu").reshape(-1).tolist()
+        for raw_token_id in values:
+            now = time.perf_counter()
+            token_id = int(raw_token_id)
+            latency = max(0.0, now - self.last_token_time)
+            self.last_token_time = now
+            self.token_ids.append(token_id)
+            self.step_latencies.append(latency)
+            if self.first_token_seconds is None:
+                self.first_token_seconds = now - self.generation_start
+
+            if self.callback is not None:
+                self.callback(
+                    {
+                        "step": len(self.token_ids),
+                        "token_id": token_id,
+                        "text": self.tokenizer.decode(
+                            [token_id], skip_special_tokens=False
+                        ),
+                        "latency_seconds": latency,
+                    }
+                )
+
+    def end(self):
+        return None
+
+
 def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
-    """Generate a continuation using the gateway's persistent Petals KV session."""
+    """Decode in one Transformers generate() call over the persistent Petals KV session."""
     if not runtime["ready"]:
         raise RuntimeError("Petals gateway is not ready")
 
@@ -225,63 +271,48 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
     print(
         f"MFC_API_REQUEST=START model={MODEL_NAME} "
         f"position={session_position_start} prompt_tokens={prompt_tokens} "
-        f"max_new_tokens={max_new_tokens} capacity={MAX_SESSION_LENGTH}",
+        f"max_new_tokens={max_new_tokens} capacity={MAX_SESSION_LENGTH} "
+        f"generation_calls=1",
         flush=True,
     )
 
-    generated_ids = input_ids.clone()
-    step_latencies = []
-    first_token_seconds = None
+    streamer = _TokenCallbackStreamer(tokenizer, generation_start, on_token)
+    with torch.inference_mode():
+        # Petals RemoteGenerationMixin keeps the inference session open and
+        # preserves the remote KV cache; the streamer emits each new token.
+        generated_ids = model.generate(
+            input_ids,
+            max_new_tokens=max_new_tokens,
+            do_sample=False,
+            use_cache=True,
+            session=session,
+            streamer=streamer,
+        )
 
-    for step in range(max_new_tokens):
-        # Petals RemoteGenerationMixin appends this request's prompt to the
-        # session's existing output_ids; subsequent calls pass None to continue.
-        step_input = input_ids if step == 0 else None
-        step_start = time.perf_counter()
-        with torch.inference_mode():
-            step_output = model.generate(
-                step_input,
-                max_new_tokens=1,
-                do_sample=False,
-                use_cache=True,
-                session=session,
-            )
+    if (
+        not isinstance(generated_ids, torch.Tensor)
+        or generated_ids.ndim != 2
+        or generated_ids.shape[0] != 1
+        or generated_ids.shape[1] < prompt_tokens
+    ):
+        raise RuntimeError(
+            f"Petals generate() returned invalid output shape "
+            f"{getattr(generated_ids, 'shape', None)}"
+        )
 
-        if (
-            not isinstance(step_output, torch.Tensor)
-            or step_output.ndim != 2
-            or step_output.shape[0] != 1
-            or step_output.shape[1] < 1
-        ):
-            raise RuntimeError(
-                f"Decode step {step + 1} returned invalid output shape "
-                f"{getattr(step_output, 'shape', None)}"
-            )
-
-        next_token = step_output[:, -1:]
-        generated_ids = torch.cat((generated_ids, next_token), dim=1)
-        token_id = int(next_token.item())
-        elapsed = time.perf_counter() - step_start
-        step_latencies.append(elapsed)
-        if first_token_seconds is None:
-            first_token_seconds = time.perf_counter() - generation_start
-
-        decoded_piece = tokenizer.decode(next_token[0], skip_special_tokens=False)
-        if on_token is not None:
-            on_token(
-                {
-                    "step": step + 1,
-                    "token_id": token_id,
-                    "text": decoded_piece,
-                    "latency_seconds": elapsed,
-                }
-            )
-
-        if tokenizer.eos_token_id is not None and token_id == tokenizer.eos_token_id:
-            break
+    new_token_ids = generated_ids[:, prompt_tokens:]
+    generated_tokens = int(new_token_ids.shape[1])
+    if generated_tokens != len(streamer.token_ids):
+        raise RuntimeError(
+            f"Streamer reported {len(streamer.token_ids)} tokens but generate() "
+            f"returned {generated_tokens}"
+        )
+    if generated_tokens < 1:
+        raise RuntimeError("Petals generate() returned no generated tokens")
 
     total_seconds = time.perf_counter() - generation_start
-    generated_tokens = int(generated_ids.shape[1] - prompt_tokens)
+    step_latencies = streamer.step_latencies
+    first_token_seconds = streamer.first_token_seconds
     decode_latencies = step_latencies[1:]
     end_to_end_tps = generated_tokens / total_seconds if total_seconds > 0 else 0.0
     decode_tps = (
@@ -299,7 +330,9 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
         ),
         "prompt": prompt,
         "prompt_tokens": prompt_tokens,
-        "generated_text": tokenizer.decode(generated_ids[0], skip_special_tokens=True),
+        "generated_text": tokenizer.decode(
+            generated_ids[0], skip_special_tokens=True
+        ),
         "generated_tokens": generated_tokens,
         "generation_seconds": total_seconds,
         "time_to_first_token_seconds": first_token_seconds,
@@ -315,6 +348,7 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
         "torch_threads": TORCH_THREADS,
         "transport": "Hivemind DHT + MatrixFlow static relay",
         "kv_session_policy": "persistent-per-gateway-conversation",
+        "generation_calls": 1,
         "conversation_position_start": session_position_start,
         "conversation_position_end": session_position_end,
         "conversation_capacity": MAX_SESSION_LENGTH,
@@ -327,11 +361,10 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
     print(
         f"MFC_API_GENERATION=PASS tokens={generated_tokens} "
         f"position={session_position_start}->{session_position_end} "
-        f"end_to_end_tps={end_to_end_tps:.4f} decode_tps={decode_tps}",
+        f"calls=1 end_to_end_tps={end_to_end_tps:.4f} decode_tps={decode_tps}",
         flush=True,
     )
     return result
-
 
 def _reset_inference_session() -> dict:
     """Close and recreate the persistent Petals session on its owning thread."""
