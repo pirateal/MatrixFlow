@@ -1,0 +1,51 @@
+name: MatrixFlow Circuit Replication Validation
+run-name: MatrixFlow Integrated Circuit Replication Benchmark
+
+on:
+  push:
+    branches: [matrixflow-cache-hunter-v1]
+    paths:
+      - "experiments/circuit_replication/**"
+      - "docs/MATRIXFLOW_CACHE_CIRCUIT_FABRIC.md"
+      - ".github/workflows/matrixflow-circuit-replication.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  circuit-replication:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Compile native ICRB executable
+        run: |
+          g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread \
+            experiments/circuit_replication/matrix_circuit_replication.cpp \
+            -o matrix_circuit_replication
+
+      - name: Run exhaustive and randomized correctness tests
+        run: ./matrix_circuit_replication --self-test
+
+      - name: Run quick profile on push, full profile on manual dispatch
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            ./matrix_circuit_replication --full \
+              --output matrixflow-icrb-report.json | tee matrixflow-icrb.log
+          else
+            ./matrix_circuit_replication --quick \
+              --output matrixflow-icrb-report.json | tee matrixflow-icrb.log
+          fi
+
+      - name: Upload ICRB report
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-icrb-report
+          path: |
+            matrixflow-icrb-report.json
+            matrixflow-icrb.log
+          if-no-files-found: error
+          retention-days: 14
