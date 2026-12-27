@@ -159,6 +159,40 @@ void pack_plane_tile(const Fp4PlaneWord& word, std::vector<std::uint8_t>& output
     }
 }
 
+// Encode a packed FP4 tensor once and retain its native 8x8 plane tiles.
+std::vector<Fp4PlaneWord> encode_packed_tiles(const std::vector<std::uint8_t>& packed,
+                                               std::size_t count) {
+    if (packed.size() != (count + 1) / 2)
+        throw std::invalid_argument("packed tensor size/count mismatch");
+    std::vector<Fp4PlaneWord> tiles;
+    tiles.reserve((count + kLanes - 1) / kLanes);
+    for (std::size_t base = 0; base < count; base += kLanes)
+        tiles.push_back(encode_packed_tile(packed, base, std::min(kLanes, count - base)));
+    return tiles;
+}
+
+// Execute from MatrixFlow-native plane-resident tensors. Inputs are prepared
+// outside the timed kernel; only the final output crosses back to packed FP4.
+std::vector<std::uint8_t> execute_matrixflow_chain_planes(
+    const std::vector<Fp4PlaneWord>& a, const std::vector<Fp4PlaneWord>& b,
+    const std::vector<Fp4PlaneWord>& c, const std::vector<Fp4PlaneWord>& d,
+    std::size_t count) {
+    const auto tile_count = (count + kLanes - 1) / kLanes;
+    if (a.size() != tile_count || b.size() != tile_count ||
+        c.size() != tile_count || d.size() != tile_count)
+        throw std::invalid_argument("plane-resident chain tile count mismatch");
+    std::vector<std::uint8_t> output((count + 1) / 2, 0);
+    for (std::size_t tile = 0; tile < tile_count; ++tile) {
+        const auto base = tile * kLanes;
+        const auto active = std::min(kLanes, count - base);
+        const auto t0 = z16_add(a[tile], b[tile]);
+        const auto t1 = gf2_xor(t0, c[tile]);
+        const auto y = z16_add(t1, d[tile]);
+        pack_plane_tile(y, output, base, active);
+    }
+    return output;
+}
+
 // Keep all intermediate values in the 8x8 bit-plane tile. Only the final result
 // is reconstructed to packed FP4. Operation chain:
 // T0 = (A + B) mod 16; T1 = T0 XOR C; Y = (T1 + D) mod 16.
@@ -169,19 +203,10 @@ std::vector<std::uint8_t> execute_matrixflow_chain(
     const std::size_t bytes = (count + 1) / 2;
     if (pa.size() != bytes || pb.size() != bytes || pc.size() != bytes || pd.size() != bytes)
         throw std::invalid_argument("persistent-chain packed input size mismatch");
-    std::vector<std::uint8_t> output(bytes, 0);
-    for (std::size_t base = 0; base < count; base += kLanes) {
-        const auto active = std::min(kLanes, count - base);
-        const auto a = encode_packed_tile(pa, base, active);
-        const auto b = encode_packed_tile(pb, base, active);
-        const auto c = encode_packed_tile(pc, base, active);
-        const auto d = encode_packed_tile(pd, base, active);
-        const auto t0 = z16_add(a, b);
-        const auto t1 = gf2_xor(t0, c);
-        const auto y = z16_add(t1, d);
-        pack_plane_tile(y, output, base, active);
-    }
-    return output;
+    return execute_matrixflow_chain_planes(encode_packed_tiles(pa, count),
+                                            encode_packed_tiles(pb, count),
+                                            encode_packed_tiles(pc, count),
+                                            encode_packed_tiles(pd, count), count);
 }
 
 std::vector<std::uint8_t> execute_scalar_chain(
@@ -305,7 +330,13 @@ void self_test() {
     const auto pcc = pack_fp4(cc), pcd = pack_fp4(cd);
     const auto chain_planes = execute_matrixflow_chain(pca, pcb, pcc, pcd, exhaustive_chain_count);
     const auto chain_scalar = execute_scalar_chain(pca, pcb, pcc, pcd, exhaustive_chain_count);
+    const auto chain_native = execute_matrixflow_chain_planes(
+        encode_packed_tiles(pca, exhaustive_chain_count),
+        encode_packed_tiles(pcb, exhaustive_chain_count),
+        encode_packed_tiles(pcc, exhaustive_chain_count),
+        encode_packed_tiles(pcd, exhaustive_chain_count), exhaustive_chain_count);
     require(chain_planes == chain_scalar, "exhaustive 16^4 persistent operation chain");
+    require(chain_native == chain_scalar, "exhaustive 16^4 plane-resident operation chain");
 
     // Exercise the chain through an odd-length packed tail as well.
     std::vector<std::uint8_t> c(count), d(count);
@@ -313,7 +344,11 @@ void self_test() {
     const auto pc = pack_fp4(c), pd = pack_fp4(d);
     const auto persistent = execute_matrixflow_chain(pa, pb, pc, pd, count);
     const auto persistent_ref = execute_scalar_chain(pa, pb, pc, pd, count);
+    const auto persistent_native = execute_matrixflow_chain_planes(
+        encode_packed_tiles(pa, count), encode_packed_tiles(pb, count),
+        encode_packed_tiles(pc, count), encode_packed_tiles(pd, count), count);
     require(persistent == persistent_ref, "65,539-node persistent operation chain");
+    require(persistent_native == persistent_ref, "65,539-node plane-resident operation chain");
     require(unpack_fp4(persistent, count).size() == count, "persistent chain reconstruction count");
     require(tile_lane(7, 7) == 63 && tile_lane(0, 0) == 0,
             "row-major 8x8 tile coordinate mapping");
@@ -349,41 +384,55 @@ void benchmark_quick(const std::string& output_path) {
     const double pair_matrix_s = std::chrono::duration<double>(pair_matrix_stop - pair_matrix_start).count();
     const double pair_scalar_s = std::chrono::duration<double>(pair_scalar_stop - pair_matrix_stop).count();
 
-    // Warm up both persistent paths before collecting alternating samples.
+    // Pre-encode a MatrixFlow-native residency set once. This separates the
+    // one-time representation conversion from repeated plane-resident execution.
+    const auto plane_a = encode_packed_tiles(pa, count);
+    const auto plane_b = encode_packed_tiles(pb, count);
+    const auto plane_c = encode_packed_tiles(pc, count);
+    const auto plane_d = encode_packed_tiles(pd, count);
+
     const auto warm_matrix = execute_matrixflow_chain(pa, pb, pc, pd, count);
+    const auto warm_native = execute_matrixflow_chain_planes(plane_a, plane_b, plane_c, plane_d, count);
     const auto warm_scalar = execute_scalar_chain(pa, pb, pc, pd, count);
-    require(warm_matrix == warm_scalar, "persistent chain warm-up exactness");
-    std::vector<double> plane_times, scalar_times;
+    require(warm_matrix == warm_scalar && warm_native == warm_scalar,
+            "persistent chain warm-up exactness");
+    std::vector<double> plane_times, resident_plane_times, scalar_times;
     for (unsigned repeat = 0; repeat < 5; ++repeat) {
-        if ((repeat & 1U) == 0) {
-            auto t0 = Clock::now();
+        auto run_e2e = [&]() {
+            const auto t0 = Clock::now();
             const auto result = execute_matrixflow_chain(pa, pb, pc, pd, count);
-            auto t1 = Clock::now();
-            const auto reference = execute_scalar_chain(pa, pb, pc, pd, count);
-            auto t2 = Clock::now();
-            require(result == reference, "persistent chain timed sample exactness");
+            const auto t1 = Clock::now();
+            require(result == warm_scalar, "end-to-end plane chain timed sample exactness");
             plane_times.push_back(std::chrono::duration<double>(t1 - t0).count());
-            scalar_times.push_back(std::chrono::duration<double>(t2 - t1).count());
-        } else {
-            auto t0 = Clock::now();
-            const auto reference = execute_scalar_chain(pa, pb, pc, pd, count);
-            auto t1 = Clock::now();
-            const auto result = execute_matrixflow_chain(pa, pb, pc, pd, count);
-            auto t2 = Clock::now();
-            require(result == reference, "persistent chain timed sample exactness");
+        };
+        auto run_scalar = [&]() {
+            const auto t0 = Clock::now();
+            const auto result = execute_scalar_chain(pa, pb, pc, pd, count);
+            const auto t1 = Clock::now();
+            require(result == warm_scalar, "scalar chain timed sample exactness");
             scalar_times.push_back(std::chrono::duration<double>(t1 - t0).count());
-            plane_times.push_back(std::chrono::duration<double>(t2 - t1).count());
-        }
+        };
+        auto run_resident = [&]() {
+            const auto t0 = Clock::now();
+            const auto result = execute_matrixflow_chain_planes(plane_a, plane_b, plane_c, plane_d, count);
+            const auto t1 = Clock::now();
+            require(result == warm_scalar, "plane-resident chain timed sample exactness");
+            resident_plane_times.push_back(std::chrono::duration<double>(t1 - t0).count());
+        };
+        if ((repeat & 1U) == 0) { run_e2e(); run_scalar(); run_resident(); }
+        else { run_scalar(); run_resident(); run_e2e(); }
     }
     const auto median = [](std::vector<double> values) {
         std::sort(values.begin(), values.end());
         return values[values.size() / 2];
     };
     const double chain_matrix_s = median(plane_times);
+    const double chain_resident_s = median(resident_plane_times);
     const double chain_scalar_s = median(scalar_times);
     const double pair_matrix_rate = static_cast<double>(count) / pair_matrix_s;
     const double pair_scalar_rate = static_cast<double>(count) / pair_scalar_s;
     const double chain_matrix_rate = static_cast<double>(count) / chain_matrix_s;
+    const double chain_resident_rate = static_cast<double>(count) / chain_resident_s;
     const double chain_scalar_rate = static_cast<double>(count) / chain_scalar_s;
 
     std::ofstream report(output_path);
@@ -408,6 +457,9 @@ void benchmark_quick(const std::string& output_path) {
            << "    \"plane_nodes_per_second\": " << chain_matrix_rate << ",\n"
            << "    \"scalar_nodes_per_second\": " << chain_scalar_rate << ",\n"
            << "    \"plane_to_scalar_ratio\": " << (chain_scalar_s / chain_matrix_s) << ",\n"
+           << "    \"plane_resident_median_seconds\": " << chain_resident_s << ",\n"
+           << "    \"plane_resident_nodes_per_second\": " << chain_resident_rate << ",\n"
+           << "    \"plane_resident_to_scalar_ratio\": " << (chain_scalar_s / chain_resident_s) << ",\n"
            << "    \"output_checksum\": " << checksum(warm_matrix) << ",\n"
            << "    \"exact\": true\n"
            << "  },\n"
@@ -418,6 +470,10 @@ void benchmark_quick(const std::string& output_path) {
               << " scalar_nodes_per_second=" << chain_scalar_rate
               << " plane_to_scalar_ratio=" << std::setprecision(3)
               << chain_scalar_s / chain_matrix_s << " exact=true\n";
+    std::cout << "plane_resident_chain_nodes_per_second=" << chain_resident_rate
+              << " scalar_nodes_per_second=" << chain_scalar_rate
+              << " plane_resident_to_scalar_ratio=" << std::setprecision(3)
+              << chain_scalar_s / chain_resident_s << " exact=true\\n";
     std::cout << "Report written to " << output_path << "\n";
 }
 } // namespace mf_fp4_bridge
