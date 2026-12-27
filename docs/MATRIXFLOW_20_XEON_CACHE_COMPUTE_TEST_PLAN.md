@@ -20,6 +20,8 @@ This suggests a MatrixFlow execution model: each runner owns a large local set o
 
 Run the native cache_fp4_bench.cpp harness on every exact-match runner.
 
+**Measurement integrity note (2026-12-28):** review of candidate 004's first uploaded report found that the v1 harness did not make several timed-loop accumulators observable to the compiler. Under -O3, this allowed sequential read, read/modify/write, random-gather and Z16/GF(2) work to be optimised away or substantially altered. Do not use those v1 rate fields as measured bandwidth/throughput. The dependent pointer-chase loop uses a volatile dependency and remains a separate measurement, while the GEMM and FP4 pack/unpack exactness checks are independent. The harness has been corrected in schema v2 with compiler barriers, checksums and sanity bounds; self-test run [52126342531](https://github.com/pirateal/MatrixFlow/actions/runs/52126342531) is queued. Candidate 004 in target-cohort run [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105) checked out the older v1 revision, so its cache/FP4 rate fields must not be used. The independent circuit benchmark programs in that run have their own timing code and validation path.
+
 Working-set sweep:
 
 **32, 64, 128, 192, 256, 320, 384, 448, 480, 512, and 640 MiB.**
