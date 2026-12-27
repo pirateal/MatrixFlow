@@ -13,31 +13,30 @@ jobs:
   peer_a:
     name: Peer A - publish temporary authenticated TCP listener
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    outputs:
-      listener_ready: ${{ steps.publish.outputs.ready }}
+    timeout-minutes: 4
     steps:
       - name: Prepare authenticated listener and rendezvous descriptor
         id: publish
-        env:
-          RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json, os, secrets, socket
+          import json, secrets, socket
           token = secrets.token_urlsafe(32)
           probe = socket.socket()
           probe.bind(("0.0.0.0", 0))
           port = probe.getsockname()[1]
           probe.close()
-          public_ip = os.popen("curl -4fsS --max-time 10 https://api.ipify.org").read().strip()
+          import subprocess
+          public_ip = subprocess.check_output(
+              ["curl", "-4fsS", "--max-time", "10", "https://api.ipify.org"],
+              text=True
+          ).strip()
           if not public_ip:
               raise SystemExit("Could not determine public egress IPv4")
           with open("peer.json", "w") as f:
               json.dump({"host": public_ip, "port": port, "token": token}, f)
-          print("Listener descriptor prepared; secret values are not printed.")
+          print("PEER_A_DESCRIPTOR_READY (secret values omitted)")
           PY
-          echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Publish temporary rendezvous descriptor
         uses: actions/upload-artifact@v4
         with:
@@ -50,30 +49,43 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import hashlib, json, pathlib, socket, struct, time
+          import hashlib, json, pathlib, socket, struct, time, os
           d = json.loads(pathlib.Path("peer.json").read_text())
           token = d["token"].encode()
-          expected = int(__import__("os").environ["PAYLOAD_MB"]) * 1024 * 1024
+          expected = int(os.environ["PAYLOAD_MB"]) * 1024 * 1024
+
+          def recv_exact(conn, size):
+              data = bytearray()
+              while len(data) < size:
+                  part = conn.recv(size - len(data))
+                  if not part:
+                      raise EOFError(f"TCP stream ended after {len(data)} of {size} bytes")
+                  data.extend(part)
+              return bytes(data)
+
           s = socket.socket()
           s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
           s.bind(("0.0.0.0", d["port"]))
           s.listen(1)
-          s.settimeout(300)
-          print("TCP listener ready; waiting up to 300 seconds for peer B.")
+          s.settimeout(45)
+          print("PEER_A_LISTENING; waiting up to 45 seconds for inbound peer.")
           try:
-              conn, addr = s.accept()
+              try:
+                  conn, addr = s.accept()
+              except socket.timeout:
+                  print(json.dumps({
+                      "result": "DIRECT_TCP_UNAVAILABLE",
+                      "classification": "expected_negative_reachability_result",
+                      "detail": "No inbound connection reached Peer A within 45 seconds."
+                  }, indent=2))
+                  raise SystemExit(0)
               with conn:
                   conn.settimeout(60)
-                  received = conn.recv(len(token))
+                  received = recv_exact(conn, len(token))
                   if received != token:
                       raise RuntimeError("Authentication token mismatch")
                   conn.sendall(b"AUTH_OK")
-                  header = b""
-                  while len(header) < 8:
-                      part = conn.recv(8-len(header))
-                      if not part: raise RuntimeError("Missing payload length")
-                      header += part
-                  size = struct.unpack("!Q", header)[0]
+                  size = struct.unpack("!Q", recv_exact(conn, 8))[0]
                   if size != expected:
                       raise RuntimeError(f"Unexpected payload length {size}")
                   h = hashlib.sha256()
@@ -81,12 +93,15 @@ jobs:
                   start = time.perf_counter()
                   while count < size:
                       chunk = conn.recv(min(1024*1024, size-count))
-                      if not chunk: raise RuntimeError("Peer disconnected early")
-                      h.update(chunk); count += len(chunk)
+                      if not chunk:
+                          raise RuntimeError("Peer disconnected early")
+                      h.update(chunk)
+                      count += len(chunk)
                   elapsed = time.perf_counter() - start
                   conn.sendall(h.digest())
                   print(json.dumps({
-                      "path_classification": "public-ip-inbound-socket-reachability (not yet independently proven direct; NAT may be shared)",
+                      "result": "DIRECT_TCP_TRANSFER_OK",
+                      "path_classification": "public-ip-inbound-socket-reachable; packet-path proof still required",
                       "peer_b_observed_source": str(addr),
                       "payload_bytes": count,
                       "transfer_seconds": round(elapsed, 4),
@@ -94,15 +109,13 @@ jobs:
                       "sha256": h.hexdigest(),
                       "integrity": "verified"
                   }, indent=2))
-          except socket.timeout:
-              raise SystemExit("No inbound peer connection within 300 seconds; likely NAT/firewall restriction.")
           finally:
               s.close()
           PY
   peer_b:
     name: Peer B - discover and connect to Peer A
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 4
     steps:
       - name: Wait for Peer A descriptor artifact
         env:
@@ -111,16 +124,16 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          for i in $(seq 1 60); do
+          for i in $(seq 1 30); do
             code=$(curl -sS -o artifacts.json -w '%{http_code}' \
               -H "Authorization: Bearer $GH_TOKEN" \
               -H "Accept: application/vnd.github+json" \
               "https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/artifacts")
             if [ "$code" = "200" ] && grep -q 'matrixflow-peer-tcp-descriptor' artifacts.json; then
-              echo "Peer A descriptor artifact is available."
+              echo "PEER_A_DESCRIPTOR_AVAILABLE"
               exit 0
             fi
-            sleep 5
+            sleep 2
           done
           echo "Timed out waiting for Peer A descriptor artifact."
           exit 1
@@ -137,49 +150,56 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import hashlib, json, pathlib, socket, struct, time
+          import hashlib, json, pathlib, socket, struct, time, os
           d = json.loads(pathlib.Path("peer-info/peer.json").read_text())
           token = d["token"].encode()
-          size = int(__import__("os").environ["PAYLOAD_MB"]) * 1024 * 1024
-          print(f"Attempting TCP connect to advertised public endpoint on port {d['port']}; endpoint values omitted.")
+          size = int(os.environ["PAYLOAD_MB"]) * 1024 * 1024
+
+          def recv_exact(sock, count):
+              data = bytearray()
+              while len(data) < count:
+                  part = sock.recv(count - len(data))
+                  if not part:
+                      raise EOFError(f"TCP stream ended after {len(data)} of {count} bytes")
+                  data.extend(part)
+              return bytes(data)
+
+          print("Attempting inbound TCP to Peer A public endpoint; endpoint values omitted.")
           sock = socket.socket()
           sock.settimeout(12)
           start_connect = time.perf_counter()
           try:
               sock.connect((d["host"], d["port"]))
-          except Exception as e:
+          except OSError as e:
               print(json.dumps({
-                  "path_classification": "direct-inbound-attempt-failed",
+                  "result": "DIRECT_TCP_UNAVAILABLE",
+                  "classification": "expected_negative_reachability_result",
                   "connect_seconds": round(time.perf_counter()-start_connect, 4),
                   "error_type": type(e).__name__,
                   "error": str(e),
-                  "interpretation": "Runner A inbound port is not reachable from Runner B; likely NAT or firewall. No direct-transfer throughput is reported."
+                  "interpretation": "Peer A inbound socket is not reachable from Peer B. Use an outbound-established relay path for distributed workers."
               }, indent=2))
-              raise SystemExit(2)
+              sock.close()
+              raise SystemExit(0)
+
           connect_seconds = time.perf_counter()-start_connect
           sock.settimeout(60)
           sock.sendall(token)
-          if sock.recv(7) != b"AUTH_OK":
+          if recv_exact(sock, 7) != b"AUTH_OK":
               raise SystemExit("Peer A authentication failed")
           payload = b"x" * size
           sock.sendall(struct.pack("!Q", len(payload)))
           digest = hashlib.sha256(payload).digest()
           start = time.perf_counter()
-          view = memoryview(payload)
-          while view:
-              sent = sock.send(view[:1024*1024])
-              view = view[sent:]
-          remote_digest = b""
-          while len(remote_digest) < 32:
-              part = sock.recv(32-len(remote_digest))
-              if not part: raise SystemExit("Peer closed before returning checksum")
-              remote_digest += part
+          sock.sendall(payload)
+          remote_digest = recv_exact(sock, 32)
           elapsed = time.perf_counter()-start
           sock.close()
           if remote_digest != digest:
               raise SystemExit("SHA-256 mismatch")
           print(json.dumps({
-              "path_classification": "public-ip-inbound-socket-success (confirm path with packet-level evidence before calling it direct)",
+              "result": "DIRECT_TCP_TRANSFER_OK",
+              "path_classification": "public-ip-inbound-socket-reachable; packet-path proof still required",
               "connect_seconds": round(connect_seconds, 4),
               "payload_bytes": len(payload),
               "transfer_seconds": round(elapsed, 4),
