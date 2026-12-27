@@ -97,3 +97,15 @@ The updated workflow commit is `73089f37121ed939f84bc595f6e73f299a94f4dd`. Its A
 ## Engineering interpretation
 
 The current implementation is a software-defined, reconfigurable dataflow prototype running on ordinary x86 machines. Its FPGA analogy is now executable at the logic-cell and tile levels, but it is not yet a hardware FPGA and does not reconfigure CPU silicon. The next major milestone is a graph compiler/runtime that maps configurable MatrixFlow cells to scalar or AVX2 kernels and routes tile data across worker processes.
+
+
+## Follow-up data-diversity correction
+
+The first candidate logs exposed a weakness in the deterministic test data: the original input and coefficient formulas repeated with a short period, making the four shard checksums identical. The arithmetic was still internally consistent, but that pattern was too regular for a convincing partition test.
+
+The source was strengthened in commit `380d945efeede693bf5c8faf0a22de9da15886b0`:
+- Matrix coefficients and FP4 input symbols now come from a 32-bit integer mixing function.
+- The exhaustive self-test also computes four shard signatures and rejects a collision between them.
+- This makes the partition test exercise distinct data rather than four repeated periodic blocks.
+
+The corresponding GitHub Actions run is [#52056060351](https://github.com/pirateal/MatrixFlow/actions/runs/52056060351), queued at the time of this report. The earlier run [#52055921501](https://github.com/pirateal/MatrixFlow/actions/runs/52055921501) used the pre-correction data generator and should be treated as a compile/logic-cell smoke test only, not final distributed-tile validation.
