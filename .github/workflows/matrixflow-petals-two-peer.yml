@@ -6,6 +6,9 @@ on:
     paths:
       - .github/workflows/matrixflow-petals-two-peer.yml
       - experiments/petals-eight-worker/run_client_ipfs.py
+      - experiments/petals-eight-worker/petals_api_gateway.py
+      - experiments/petals-eight-worker/test_petals_api_gateway.py
+      - docs/distributed/PETALS_INFERENCE_API.md
       - experiments/petals-eight-worker/TWO_PEER_DISTRIBUTED_INFERENCE_MILESTONE.md
   workflow_dispatch:
 
@@ -156,6 +159,7 @@ jobs:
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
           python -m pip install "fastapi==0.103.2" "uvicorn==0.34.0" "pydantic==1.10.27" "websockets==13.1"
+          python -m py_compile experiments/petals-eight-worker/petals_api_gateway.py experiments/petals-eight-worker/test_petals_api_gateway.py
       - name: Start persistent API, issue HTTP and WebSocket inference requests, and measure token speed
         timeout-minutes: 13
         env:
