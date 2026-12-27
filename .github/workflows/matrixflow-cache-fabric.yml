@@ -1,4 +1,7 @@
 name: MatrixFlow rotating high-cache CPU hunt and cache fabric benchmark
+concurrency:
+  group: mf-dpr-cache-fabric-${{ github.ref }}
+  cancel-in-progress: true
 on:
   push:
     branches: [mf-avx2-communication-unit]
@@ -82,10 +85,10 @@ jobs:
           declare -a pids=()
           for shard in 0 1 2 3; do
             (
-              start_ms=$(date +%s%3N)
+              start_ns=$(date +%s%N)
               printf 'MF_DRP_SHARD_START candidate=${{ matrix.id }} shard=%s start_ms=%s\n' "$shard" "$start_ms" > "out/shard-$shard.log"
               ./mf_drp worker "$shard" manifest.txt "out/partial-${{ matrix.id }}-$shard.txt" "$duration_ms" >> "out/shard-$shard.log" 2>&1
-              finish_ms=$(date +%s%3N)
+              finish_ns=$(date +%s%N)
               printf 'MF_DRP_SHARD_FINISH candidate=${{ matrix.id }} shard=%s finish_ms=%s\n' "$shard" "$finish_ms" >> "out/shard-$shard.log"
             ) &
             pids[$shard]=$!
@@ -108,10 +111,10 @@ jobs:
           g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp_graph.cpp -o mf_drp_lattice
           mkdir -p out/lattice
           for shard in 0 1 2 3; do
-            start_ms=$(date +%s%3N)
+            start_ns=$(date +%s%N)
             ./mf_drp_lattice shard experiments/mf_drp/graphs/demo.mfg "$shard" 4 "out/lattice-shard-${{ matrix.id }}-$shard.txt"
-            finish_ms=$(date +%s%3N)
-            printf 'MF_DRP_GRAPH_SHARD_START shard=%s start_ms=%s\nMF_DRP_GRAPH_SHARD_FINISH shard=%s finish_ms=%s\n' "$shard" "$start_ms" "$shard" "$finish_ms" > "out/lattice/shard-$shard.log"
+            finish_ns=$(date +%s%N)
+            printf 'MF_DRP_GRAPH_SHARD_START shard=%s start_ms=%s\nMF_DRP_GRAPH_SHARD_FINISH shard=%s finish_ms=%s\n' "$shard" "$start_ns" "$shard" "$finish_ns" > "out/lattice/shard-$shard.log"
           done
       - uses: actions/upload-artifact@v4
         with:
@@ -185,9 +188,9 @@ jobs:
             test -s "$log"
             start_ms=$(awk '/MF_DRP_SHARD_START/{for(i=1;i<=NF;i++) if($i ~ /^start_ms=/){sub(/^start_ms=/,"",$i); print $i}}' "$log")
             finish_ms=$(awk '/MF_DRP_SHARD_FINISH/{for(i=1;i<=NF;i++) if($i ~ /^finish_ms=/){sub(/^finish_ms=/,"",$i); print $i}}' "$log")
-            test -n "$start_ms" && test -n "$finish_ms"
+            test -n "$start_ns" && test -n "$finish_ns"
             echo "$start_ms $finish_ms $shard $id $l3" >> selected-intervals.tsv
-            echo "MF_DRP_SHARD_SELECTED shard=$shard candidate=$id l3_bytes=$l3 effective_read_GBps=$rate start_ms=$start_ms finish_ms=$finish_ms"
+            echo "MF_DRP_SHARD_SELECTED shard=$shard candidate=$id l3_bytes=$l3 effective_read_GBps=$rate start_ns=$start_ns finish_ns=$finish_ns"
           done
           latest_start=$(awk 'BEGIN{m=0} $1>m{m=$1} END{print m}' selected-intervals.tsv)
           earliest_finish=$(awk 'NR==1 || $2<m{m=$2} END{print m}' selected-intervals.tsv)
@@ -216,19 +219,19 @@ jobs:
             cp "$graph_part" "lattice-shards/shard-$shard.txt"
             graph_log="inbox/cache-candidate-${id}/lattice/shard-$shard.log"
             test -s "$graph_log"
-            start_ms=$(awk '/MF_DRP_GRAPH_SHARD_START/{for(i=1;i<=NF;i++) if($i ~ /^start_ms=/){sub(/^start_ms=/,"",$i); print $i}}' "$graph_log")
-            finish_ms=$(awk '/MF_DRP_GRAPH_SHARD_FINISH/{for(i=1;i<=NF;i++) if($i ~ /^finish_ms=/){sub(/^finish_ms=/,"",$i); print $i}}' "$graph_log")
-            test -n "$start_ms" && test -n "$finish_ms"
-            echo "$start_ms $finish_ms $shard $id $l3" >> graph-shard-intervals.tsv
-            echo "MF_DRP_GRAPH_SHARD_SELECTED shard=$shard candidate=$id l3_bytes=$l3 start_ms=$start_ms finish_ms=$finish_ms"
+            start_ns=$(awk '/MF_DRP_GRAPH_SHARD_START/{for(i=1;i<=NF;i++) if($i ~ /^start_ns=/){sub(/^start_ns=/,"",$i); print $i}}' "$graph_log")
+            finish_ns=$(awk '/MF_DRP_GRAPH_SHARD_FINISH/{for(i=1;i<=NF;i++) if($i ~ /^finish_ns=/){sub(/^finish_ns=/,"",$i); print $i}}' "$graph_log")
+            test -n "$start_ns" && test -n "$finish_ns"
+            echo "$start_ns $finish_ns $shard $id $l3" >> graph-shard-intervals.tsv
+            echo "MF_DRP_GRAPH_SHARD_SELECTED shard=$shard candidate=$id l3_bytes=$l3 start_ns=$start_ns finish_ns=$finish_ns"
           done
           graph_latest_start=$(awk 'BEGIN{m=0} $1>m{m=$1} END{print m}' graph-shard-intervals.tsv)
           graph_earliest_finish=$(awk 'NR==1 || $2<m{m=$2} END{print m}' graph-shard-intervals.tsv)
           if [ "$graph_earliest_finish" -gt "$graph_latest_start" ]; then
-            graph_overlap_ms=$((graph_earliest_finish-graph_latest_start))
-            echo "MF_DRP_GRAPH_SIMULTANEOUS_SHARDS=PASS overlap_ms=$graph_overlap_ms"
+            graph_overlap_ns=$((graph_earliest_finish-graph_latest_start))
+            echo "MF_DRP_GRAPH_SIMULTANEOUS_SHARDS=PASS overlap_ns=$graph_overlap_ns"
           else
-            echo "MF_DRP_GRAPH_SIMULTANEOUS_SHARDS=NOT_MET latest_start_ms=$graph_latest_start earliest_finish_ms=$graph_earliest_finish"
+            echo "MF_DRP_GRAPH_SIMULTANEOUS_SHARDS=NOT_MET latest_start_ns=$graph_latest_start earliest_finish_ns=$graph_earliest_finish"
           fi
           ./mf_drp_graph_scalar distributed-verify experiments/mf_drp/graphs/demo.mfg lattice-shards 4
           echo "MF_DRP_DISTRIBUTED_GRAPH=PASS"
