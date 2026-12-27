@@ -74,7 +74,7 @@ Key files:
 
 **Objective:** instantiate large populations of logical MatrixFlow circuit instances in compact matrix/bit-plane representations, then execute those instances near the CPU cores while their working data remains cache-local.
 
-The first native ICRB prototype stores 64 independent 4-bit ALUs in one aligned 128-byte word. Each bit in a 64-bit plane is one logical circuit lane. It implements ADD with carry, XOR, AND and OR. The exhaustive 1,024-case truth table and 65,536 seeded lanes pass exact comparison with an independent scalar ALU reference.
+The first native ICRB prototype stores 64 independent 4-bit ALUs in one aligned 128-byte word. Each bit in a 64-bit plane is one logical circuit lane. It implements ADD with carry, XOR, AND and OR. The exhaustive 1,024-case truth table and 65,536 seeded lanes pass exact comparison with an independent scalar ALU reference. A two-stage ALU-to-ALU cascade also passes exhaustive and seeded tests: stage 1 consumes stage 0's output and the original A input.
 
 Local quick-profile tests on a 3-vCPU AMD EPYC 9V74 VM with 32 MiB VM-visible L3 passed. The observed bit-sliced/scalar lane-by-lane ratios ranged from approximately 114.6× to 129.3× for 1, 4 and 16 MiB working sets. These are local representation-level results, not target Xeon data, not proof of full L3 residency and not a comparison against an optimised commercial ALU.
 
