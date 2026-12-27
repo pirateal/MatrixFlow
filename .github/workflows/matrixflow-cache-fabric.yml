@@ -1,6 +1,6 @@
 name: MatrixFlow rotating high-cache CPU hunt and cache fabric benchmark
 concurrency:
-  group: mf-dpr-cache-fabric-${{ github.ref }}
+  group: mf-dpr-cache-fabric-v2-${{ github.ref }}
   cancel-in-progress: true
 on:
   push:
