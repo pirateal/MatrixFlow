@@ -27,12 +27,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Validate chat password secret
-        env:
-          CHAT_PASSWORD: ${{ secrets.CHAT_ACCESS_PASSWORD }}
-        run: |
-          test -n "$CHAT_PASSWORD" || { echo "::error::Add repository secret CHAT_ACCESS_PASSWORD"; exit 1; }
-
       - name: Install Ollama
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
@@ -51,9 +45,8 @@ jobs:
           ollama pull "$MODEL"
           curl -fsS http://127.0.0.1:11434/api/generate -d "$(jq -n --arg model "$MODEL" '{model:$model,prompt:"",keep_alive:-1}')" >/dev/null
 
-      - name: Start authenticated rolling chat web app
+      - name: Start open rolling chat web app
         env:
-          CHAT_ACCESS_PASSWORD: ${{ secrets.CHAT_ACCESS_PASSWORD }}
           OLLAMA_MODEL: ${{ inputs.model || 'llama3.2:3b' }}
         run: |
           nohup python3 runner-chat/server.py > /tmp/matrixflow-chat.log 2>&1 &
@@ -63,7 +56,7 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8080/health
 
-      - name: Start Cloudflare Quick Tunnel (no token)
+      - name: Start Cloudflare Quick Tunnel (no account token)
         run: |
           curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
           sudo dpkg -i /tmp/cloudflared.deb
@@ -72,11 +65,13 @@ jobs:
           for i in $(seq 1 60); do
             CHAT_URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n 1 || true)
             if [ -n "$CHAT_URL" ]; then
-              echo "## MatrixFlow Ollama Chat" >> "$GITHUB_STEP_SUMMARY"
-              echo "" >> "$GITHUB_STEP_SUMMARY"
-              echo "Open your live chat: $CHAT_URL" >> "$GITHUB_STEP_SUMMARY"
-              echo "" >> "$GITHUB_STEP_SUMMARY"
-              echo "Enter the repository secret CHAT_ACCESS_PASSWORD when prompted." >> "$GITHUB_STEP_SUMMARY"
+              {
+                echo "## MatrixFlow Ollama Chat"
+                echo ""
+                echo "Open your live chat (no login): $CHAT_URL"
+                echo ""
+                echo "This is an unauthenticated public test URL. Anyone with the link can use the model."
+              } >> "$GITHUB_STEP_SUMMARY"
               echo "MatrixFlow chat URL: $CHAT_URL"
               break
             fi
