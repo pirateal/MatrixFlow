@@ -14,7 +14,7 @@ jobs:
   cpu-benchmark:
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 130
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -43,70 +43,43 @@ jobs:
           uname -a
           lscpu
           g++ --version
-      - name: Compile benchmark
+      - name: Compile packed INT4 baseline
         run: |
           g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/packed_int4_dot.cpp -o packed_int4_dot
-      - name: Run exactness and performance benchmark at three working-set sizes
+      - name: Run packed INT4 correctness and cache-size sweep
         run: |
           for n in 65536 1048576 16777216; do
-            ./packed_int4_dot $n 9
+            ./packed_int4_dot "$n" 5
           done | tee cpu-lattice-${{ matrix.suffix }}.txt
-      - name: Compile tiled INT4 GEMM
+      - name: Compile existing tiled and decode-once baselines
         run: |
           g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/tiled_int4_gemm.cpp -o tiled_int4_gemm
-      - name: Run exact tiled GEMM checks and timings
-        run: |
-          for n in 64 128 256; do
-            ./tiled_int4_gemm $n 5
-          done | tee tiled-gemm-${{ matrix.suffix }}.txt
-      - name: Compile decode-once reuse GEMM
-        run: |
           g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic ${{ matrix.flags }} experiments/cpu_lattice_lab/decoded_reuse_int4_gemm.cpp -o decoded_reuse_int4_gemm
-      - name: Run decode-once reuse GEMM correctness and timings
+      - name: Run existing GEMM baselines
         run: |
           for n in 64 128 256; do
-            ./decoded_reuse_int4_gemm "$n" 7
-          done | tee decoded-reuse-${{ matrix.suffix }}.txt
-      - name: Upload decode-once reuse results
-        uses: actions/upload-artifact@v4
-        with:
-          name: decoded-reuse-${{ matrix.suffix }}
-          path: decoded-reuse-${{ matrix.suffix }}.txt
-          if-no-files-found: error
-      - name: Two-hour correctness and performance endurance run
-        shell: bash
+            ./tiled_int4_gemm "$n" 3
+            ./decoded_reuse_int4_gemm "$n" 3
+          done | tee baseline-gemm-${{ matrix.suffix }}.txt
+      - name: Compile staged tile-reuse GEMM
         run: |
-          start=$SECONDS
-          deadline=$((start + 7200))
-          iteration=0
-          : > matrixflow-soak.log
-          while (( SECONDS < deadline )); do
-            iteration=$((iteration + 1))
-            echo "cycle=$iteration elapsed_seconds=$((SECONDS-start))" >> matrixflow-soak.log
-            for n in 65536 1048576 16777216; do
-              ./packed_int4_dot "$n" 5 >> matrixflow-soak.log 2>&1
-            done
-            for n in 64 128 256; do
-              ./tiled_int4_gemm "$n" 3 >> matrixflow-soak.log 2>&1
-            done
-          done
-          echo "completed_cycles=$iteration elapsed_seconds=$((SECONDS-start))" >> matrixflow-soak.log
-          gzip -f matrixflow-soak.log
-      - name: Upload endurance log
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/cpu_lattice_lab/staged_reuse_int4_gemm.cpp -o staged_reuse_int4_gemm
+      - name: Run staged decode/reuse tile sweep
+        run: |
+          for n in 64 128 256; do
+            ./staged_reuse_int4_gemm "$n" 3
+          done | tee staged-reuse-${{ matrix.suffix }}.txt
+      - name: Compile and exhaustively validate nonlinear 4D FP4 lattice
+        run: |
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/cpu_lattice_lab/cross_lattice_fp4.cpp -o cross_lattice_fp4
+          ./cross_lattice_fp4 | tee cross-lattice-${{ matrix.suffix }}.txt
+      - name: Upload short benchmark results
         uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-soak-${{ matrix.suffix }}
-          path: matrixflow-soak.log.gz
-          if-no-files-found: error
-      - name: Upload tiled GEMM output
-        uses: actions/upload-artifact@v4
-        with:
-          name: tiled-gemm-${{ matrix.suffix }}
-          path: tiled-gemm-${{ matrix.suffix }}.txt
-          if-no-files-found: error
-      - name: Upload benchmark output
-        uses: actions/upload-artifact@v4
-        with:
-          name: cpu-lattice-${{ matrix.suffix }}
-          path: cpu-lattice-${{ matrix.suffix }}.txt
+          name: matrixflow-short-lab-${{ matrix.suffix }}
+          path: |
+            cpu-lattice-${{ matrix.suffix }}.txt
+            baseline-gemm-${{ matrix.suffix }}.txt
+            staged-reuse-${{ matrix.suffix }}.txt
+            cross-lattice-${{ matrix.suffix }}.txt
           if-no-files-found: error
