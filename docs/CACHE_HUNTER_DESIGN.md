@@ -4,6 +4,17 @@
 **Status:** v1 pilot implemented and executed successfully. The follow-on acquisition has now verified 20 simultaneously active Intel Xeon 6975P-C runners, each reporting exactly 480 MiB of VM-visible L3, for 9.375 GiB aggregate. See [XEON_6975PC_20_RUNNER_ACQUISITION.md](XEON_6975PC_20_RUNNER_ACQUISITION.md) and [CACHE_HUNTER_PILOT_RESULTS.md](CACHE_HUNTER_PILOT_RESULTS.md).  
 **Objective:** determine the maximum legitimate number of simultaneously active GitHub-hosted workers and their unique VM-visible L3 cache capacity, then qualify and retain the best available candidates for bounded experiments.
 
+## Current engineering handoff
+
+- [20-runner Xeon 6975P-C verified acquisition](CACHE_HUNTER_20_XEON_6975PC_RESULTS_2026-12-27.md)
+- [Repeatable acquisition runbook](CACHE_HUNTER_REPRODUCTION_RUNBOOK.md)
+- [20-node MatrixFlow fast-cache compute test plan](MATRIXFLOW_20_XEON_CACHE_COMPUTE_TEST_PLAN.md)
+- [Acquisition implementation](../experiments/xeon_6975p_hunter/acquire.py)
+- [Native cache/FP4 benchmark](../experiments/xeon6975pc_bench/cache_fp4_bench.cpp)
+- [20-node benchmark workflow](../.github/workflows/matrixflow-6975pc-cache-bench.yml)
+
+The 20-runner acquisition is a completed historical achievement; GitHub-hosted VMs are temporary and must be reacquired before a new multi-node test. The native benchmark workflow and compile/correctness self-test have been added, but do not claim benchmark CI or 20-node performance validation until the corresponding Actions runs complete successfully.
+
 ## 1. Target and terminology
 
 The long-range research target is **64 GiB of aggregate, simultaneously resident L3 cache capacity** across independent worker VMs. This is not a unified or coherent cache and is not equivalent to 64 GiB of RAM. A worker's cache remains local; another worker can access its data only through an explicit communication path.
