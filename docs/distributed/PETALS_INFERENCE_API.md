@@ -11,6 +11,7 @@ by `matrixflow-petals-two-peer.yml`: 24 transformer blocks across two peers.
 | GET | `/health` | Gateway readiness and remote-block coverage |
 | GET | `/workers` | Discovered Petals peers and assigned blocks |
 | GET | `/metrics` | Number of requests and most recent generation metrics |
+| POST | `/reset` | Close the current conversation KV cache and start a fresh one |
 | POST | `/generate` | Generate a completion and return measured metrics |
 | WebSocket | `/generate/stream` | Stream each generated token, followed by final metrics |
 
@@ -68,7 +69,11 @@ MFC_API_HOST=127.0.0.1 MFC_API_PORT=8000 \
 
 The process waits for all 24 remote blocks before declaring the API ready.
 Generation requests are serialized because they share one distributed model
-client and its routing manager.
+client and its routing manager. The gateway keeps one Petals inference/KV session
+open across requests, so requests form one conversation and do not repeatedly
+open and close remote RPC streams. Use `POST /reset` to start a fresh conversation.
+The shared context has a finite KV capacity (64 tokens by default); when it is
+full, reset the conversation before sending more text.
 
 ## GitHub Actions runner limitation
 
