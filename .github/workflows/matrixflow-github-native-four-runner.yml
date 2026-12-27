@@ -24,7 +24,7 @@ jobs:
         env: { GITHUB_TOKEN: "${{ github.token }}" }
         run: python experiments/github_native_fabric/four_runner_all_to_all.py wait --role a
       - uses: actions/download-artifact@v4
-        with: { pattern: mf-4w-*, path: inbound/, merge-multiple: false }
+        with: { pattern: mf-4w-[acd], path: inbound/, merge-multiple: false }
       - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role a --size-mib "${{ inputs.payload_mib }}"
         name: Verify A inbound edges
   runner-b:
@@ -41,7 +41,7 @@ jobs:
         env: { GITHUB_TOKEN: "${{ github.token }}" }
         run: python experiments/github_native_fabric/four_runner_all_to_all.py wait --role b
       - uses: actions/download-artifact@v4
-        with: { pattern: mf-4w-*, path: inbound/, merge-multiple: false }
+        with: { pattern: mf-4w-[abd], path: inbound/, merge-multiple: false }
       - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role b --size-mib "${{ inputs.payload_mib }}"
         name: Verify B inbound edges
   runner-c:
@@ -58,7 +58,7 @@ jobs:
         env: { GITHUB_TOKEN: "${{ github.token }}" }
         run: python experiments/github_native_fabric/four_runner_all_to_all.py wait --role c
       - uses: actions/download-artifact@v4
-        with: { pattern: mf-4w-*, path: inbound/, merge-multiple: false }
+        with: { pattern: mf-4w-[abc], path: inbound/, merge-multiple: false }
       - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role c --size-mib "${{ inputs.payload_mib }}"
         name: Verify C inbound edges
   runner-d:
@@ -75,6 +75,6 @@ jobs:
         env: { GITHUB_TOKEN: "${{ github.token }}" }
         run: python experiments/github_native_fabric/four_runner_all_to_all.py wait --role d
       - uses: actions/download-artifact@v4
-        with: { pattern: mf-4w-*, path: inbound/, merge-multiple: false }
+        with: { pattern: undefined, path: inbound/, merge-multiple: false }
       - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role d --size-mib "${{ inputs.payload_mib }}"
         name: Verify D inbound edges
