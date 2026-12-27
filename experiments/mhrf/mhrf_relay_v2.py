@@ -60,6 +60,7 @@ class Store:
 
 def handler(store):
     class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
         def auth(self): return self.headers.get("Authorization") == "Bearer "+store.secret
         def json_out(self,code,obj):
             b=json.dumps(obj,separators=(",",":")).encode()
