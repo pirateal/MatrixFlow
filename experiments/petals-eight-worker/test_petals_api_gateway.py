@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Exercise the local MatrixFlow Petals HTTP and WebSocket gateway."""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+import urllib.request
+
+import websockets
+
+BASE = "http://127.0.0.1:8000"
+WS_URL = "ws://127.0.0.1:8000/generate/stream"
+
+
+def request_json(path: str, payload: dict | None = None) -> dict:
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    request = urllib.request.Request(
+        BASE + path,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="GET" if payload is None else "POST",
+    )
+    with urllib.request.urlopen(request, timeout=600) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def wait_until_ready(timeout_seconds: int = 540) -> dict:
+    deadline = time.monotonic() + timeout_seconds
+    last_error = None
+    while time.monotonic() < deadline:
+        try:
+            health = request_json("/health")
+            print("MFC_API_HEALTH=" + json.dumps(health, sort_keys=True), flush=True)
+            if (
+                health.get("status") == "ready"
+                and health.get("workers") == 2
+                and health.get("remote_blocks") == 24
+            ):
+                return health
+            last_error = health
+        except Exception as exc:
+            last_error = f"{type(exc).__name__}: {exc}"
+        time.sleep(5)
+    raise TimeoutError(f"MatrixFlow Petals API did not become ready: {last_error!r}")
+
+
+async def websocket_smoke_test() -> dict:
+    token_events = 0
+    async with websockets.connect(WS_URL, open_timeout=30, close_timeout=30) as ws:
+        await ws.send(json.dumps({"prompt": "In", "max_new_tokens": 8}))
+        while True:
+            message = json.loads(await asyncio.wait_for(ws.recv(), timeout=180))
+            if message.get("type") == "token":
+                token_events += 1
+                if token_events == 1:
+                    print(
+                        "MFC_API_WS_FIRST_TOKEN="
+                        + json.dumps(message, sort_keys=True),
+                        flush=True,
+                    )
+            elif message.get("type") == "complete":
+                result = message["result"]
+                if token_events != result.get("generated_tokens"):
+                    raise RuntimeError(
+                        f"WebSocket streamed {token_events} tokens but reports "
+                        f"{result.get('generated_tokens')}"
+                    )
+                if token_events < 1:
+                    raise RuntimeError("WebSocket returned no tokens")
+                print("MFC_API_WEBSOCKET_TEST=PASS", flush=True)
+                print(
+                    "MFC_API_WS_METRICS="
+                    + json.dumps(
+                        {
+                            "tokens": result["generated_tokens"],
+                            "generation_seconds": result["generation_seconds"],
+                            "time_to_first_token_seconds": result["time_to_first_token_seconds"],
+                            "end_to_end_tokens_per_second": result["end_to_end_tokens_per_second"],
+                            "decode_only_tokens_per_second": result["decode_only_tokens_per_second"],
+                            "generated_text": result["generated_text"],
+                        },
+                        sort_keys=True,
+                    ),
+                    flush=True,
+                )
+                return result
+            elif message.get("type") == "error":
+                raise RuntimeError("WebSocket API error: " + message.get("error", "unknown"))
+
+
+def main() -> int:
+    health = wait_until_ready()
+    workers = request_json("/workers")
+    if workers.get("count") != 2 or workers.get("remote_blocks") != 24:
+        raise RuntimeError(f"Unexpected /workers response: {workers!r}")
+    print("MFC_API_WORKERS=PASS " + json.dumps(workers, sort_keys=True), flush=True)
+
+    print("MFC_API_HTTP_REQUEST=START prompt='The' max_new_tokens=32", flush=True)
+    http_result = request_json(
+        "/generate", {"prompt": "The", "max_new_tokens": 32}
+    )
+    if http_result.get("generated_tokens", 0) < 1:
+        raise RuntimeError("HTTP API returned no generated tokens")
+    if http_result.get("end_to_end_tokens_per_second", 0) <= 0:
+        raise RuntimeError("HTTP API returned invalid end-to-end token speed")
+    print("MFC_API_HTTP_TEST=PASS", flush=True)
+    print(
+        "MFC_API_HTTP_METRICS="
+        + json.dumps(
+            {
+                "tokens": http_result["generated_tokens"],
+                "generation_seconds": http_result["generation_seconds"],
+                "time_to_first_token_seconds": http_result["time_to_first_token_seconds"],
+                "end_to_end_tokens_per_second": http_result["end_to_end_tokens_per_second"],
+                "decode_only_tokens_per_second": http_result["decode_only_tokens_per_second"],
+                "generated_text": http_result["generated_text"],
+            },
+            sort_keys=True,
+        ),
+        flush=True,
+    )
+
+    ws_result = asyncio.run(websocket_smoke_test())
+    metrics = {
+        "health": health,
+        "http": http_result,
+        "websocket": ws_result,
+        "note": (
+            "GitHub Actions runner-local API integration test. Throughput includes "
+            "Petals model execution and inter-worker transport; it is not a pure network rate."
+        ),
+    }
+    with open("petals_api_benchmark.json", "w", encoding="utf-8") as handle:
+        json.dump(metrics, handle, indent=2)
+        handle.write("\n")
+    final_metrics = request_json("/metrics")
+    print("MFC_API_REQUEST_METRICS=" + json.dumps(final_metrics, sort_keys=True), flush=True)
+    print("MFC_API_END_TO_END_TEST=PASS", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
