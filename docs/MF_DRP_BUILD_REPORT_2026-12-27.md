@@ -109,3 +109,28 @@ The source was strengthened in commit `380d945efeede693bf5c8faf0a22de9da15886b0`
 - This makes the partition test exercise distinct data rather than four repeated periodic blocks.
 
 The corresponding GitHub Actions run is [#52056060351](https://github.com/pirateal/MatrixFlow/actions/runs/52056060351), queued at the time of this report. The earlier run [#52055921501](https://github.com/pirateal/MatrixFlow/actions/runs/52055921501) used the pre-correction data generator and should be treated as a compile/logic-cell smoke test only, not final distributed-tile validation.
+
+
+## Configurable graph runtime added
+
+A first graph description and scalar execution scheduler has been added in commit pending validation.
+
+Files:
+- \`experiments/mf_drp/mf_drp_graph.cpp\`
+- \`experiments/mf_drp/graphs/demo.mfg\`
+- \`docs/MF_DRP_GRAPH_RUNTIME.md\`
+
+The graph file describes a 16×32 FP4 tensor, a four-nibble nonlinear cell, a two-dimensional cross-neighbour mixing stage, two transpose stages, a modular bias stage and a branch recombination. Nodes are deliberately listed out of dependency order. The scheduler resolves input availability and emits a topological execution order.
+
+Local build and test results:
+- C++17 build with \`-Wall -Wextra -Wpedantic\`: PASS with no compiler warnings after correction.
+- All 65,536 four-nibble inputs: forward/inverse reconstruction PASS.
+- All 65,536 FP4 outputs unique: PASS.
+- Six graph nodes scheduled in dependency order: PASS.
+- Output shape: 32×16 (512 FP4 elements).
+- Full output comparison against an independent scalar reference: exact PASS.
+- Deterministic demo output checksum: \`11742412647950250705\`.
+
+This layer is a scalar graph interpreter and dependency scheduler. It is not yet AVX2-compiled, distributed across workers, or a learned neural operator. The 2D cross-mix stencil is explicitly not claimed to be reversible.
+
+The coordinator workflow was also corrected to check out the repository before compiling source files. A new Actions run triggered by the graph-runtime commit must validate the graph in the hosted environment. The earlier distributed arithmetic run remains a separate result and must not be confused with this new graph-runtime validation.

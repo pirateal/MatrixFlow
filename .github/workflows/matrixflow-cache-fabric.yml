@@ -5,6 +5,7 @@ on:
     paths:
       - 'experiments/cache_fabric/*.cpp'
       - 'experiments/mf_drp/*.cpp'
+      - 'experiments/mf_drp/graphs/*.mfg'
       - '.github/workflows/matrixflow-cache-fabric.yml'
   workflow_dispatch:
 permissions:
@@ -100,6 +101,14 @@ jobs:
     needs: cache_candidate
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+      - name: Compile and validate configurable MF-DRP graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp_graph.cpp -o mf_drp_graph
+          ./mf_drp_graph selftest experiments/mf_drp/graphs/demo.mfg
+          ./mf_drp_graph run experiments/mf_drp/graphs/demo.mfg
       - uses: actions/download-artifact@v4
         with:
           pattern: cache-candidate-*

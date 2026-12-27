@@ -1,0 +1,78 @@
+# MatrixFlow MF-DRP Graph Runtime v1
+
+## Purpose
+
+This is the first executable graph-description and scheduling layer for the MatrixFlow Distributed Reconfigurable Processor. It moves the prototype beyond a fixed matrix operation: a graph file describes typed tensor inputs, operator nodes and dependencies. The runtime constructs a valid execution order and runs the graph with a portable scalar backend.
+
+It is an interpreter plus a dependency scheduler, not yet a native-code compiler or a physical FPGA configuration.
+
+## Files
+
+- \`experiments/mf_drp/mf_drp_graph.cpp\`: parser, dependency scheduler, scalar operators and reference tests.
+- \`experiments/mf_drp/graphs/demo.mfg\`: executable 2D graph example.
+- \`experiments/mf_drp/mf_drp.cpp\`: existing distributed INT4 matrix tile and exact reduction reference.
+
+## Graph description
+
+A graph begins with \`MFGRAPH 1\`. Input tensors are declared with a name, row count, column count and deterministic test-data seed:
+
+\`\`\`text
+MFGRAPH 1
+tensor input 16 32 20261227
+node fp4 fp4_forward input - nonlinear 0
+node spatial cross_mix2d nonlinear - mixed 3
+node transpose transpose2d mixed - output 0
+output output
+\`\`\`
+
+Node fields are:
+
+\`\`\`text
+node <node-id> <operation> <input-A> <input-B-or-dash> <output> <immediate>
+\`\`\`
+
+The immediate is reduced to four bits by operators that use it. Binary operators require two inputs. Unary operators require a dash in the second-input field. Nodes may appear in any order; dependencies are resolved by the scheduler.
+
+## Operators
+
+| Operator | Meaning |
+|---|---|
+| \`fp4_forward\` | Applies the reversible four-nibble triangular transform to consecutive row-major groups of four. |
+| \`fp4_inverse\` | Applies its exact inverse. |
+| \`cross_mix2d\` | Each cell combines its current value with wrapped right and down neighbours using a modular nonlinear expression. |
+| \`transpose2d\` | Changes an R×C tensor into a C×R tensor without changing element order beyond the transpose. |
+| \`xor_const\` | XORs each nibble with the immediate. |
+| \`add_const\` | Adds the immediate modulo 16. |
+| \`mul_const\` | Multiplies by the immediate modulo 16. |
+| \`xor\` | Elementwise XOR of equal-shaped tensors. |
+| \`add\` | Elementwise addition modulo 16 of equal-shaped tensors. |
+
+All tensors are currently two-dimensional views over unsigned 4-bit values. The FP4 transform walks flattened row-major storage in groups of four; the 2D stencil uses row/column neighbour relationships. Tensor element counts are bounded by the parser.
+
+## Scheduling and correctness
+
+The runtime repeatedly selects any node whose input tensors are available. The result is a topological execution schedule; nodes in a cycle or with unresolved inputs are rejected. Elementwise binary operations require identical shapes. The demo file deliberately lists consumer nodes before producer nodes to test that the scheduler follows dependencies.
+
+The self-test:
+- Enumerates all 65,536 four-nibble inputs.
+- Confirms the FP4 transform is a permutation and its inverse reconstructs every input.
+- Executes the graph from the checked-in demo file.
+- Compares all 512 output elements and dimensions with a separate, explicit scalar reference path.
+- Prints the execution schedule and deterministic checksum.
+
+## Current limitations
+
+- Scalar CPU execution only; no AVX2 graph kernels are attached yet.
+- The graph runtime is local to one process; it does not yet partition graph nodes across workers.
+- No graph cost model, cache-aware placement or direct peer transport is implemented in this layer.
+- Only a two-dimensional tensor shape is represented; higher-dimensional shape metadata is a next extension.
+- \`cross_mix2d\` is a defined nonlinear stencil, not a reversible transform. Only the four-nibble triangular FP4 operator has exhaustive bijection evidence.
+- A checksum is an integrity signal, not proof by itself; the graph test also compares the full output tensor against the independent reference.
+
+## Next implementation sequence
+
+1. Attach scalar and AVX2 kernel registrations to graph operators.
+2. Add a cost model using tile size, bytes moved, cache topology and worker communication cost.
+3. Partition independent graph nodes or tensor tiles across worker processes, with explicit message IDs, checksums and exact result reconciliation.
+4. Add 3D/4D shape metadata and cross-lattice operators without assuming symmetry.
+5. Compare full execution (packing, staging, transfer, reduction) against a tuned single-host baseline.

@@ -108,3 +108,19 @@ The first portable reference tile now lives in `experiments/mf_drp/mf_drp.cpp`.
 The cache-fabric workflow now lets every candidate runner calculate all four possible shards. The coordinator ranks successful runners by measured L3 size, selects four distinct candidate jobs, assigns one unique shard to each and verifies the combined result. This decouples worker selection from the candidate-ID-to-shard mapping.
 
 The implementation is a portable scalar correctness reference. It is not yet an AVX2 implementation, a graph compiler, direct peer transport, or a shared cache. The new Actions run must pass before this implementation is considered validated on hosted runners.
+
+
+## Configurable graph runtime v1
+
+An executable graph description is now defined by \`MFGRAPH 1\` files. It declares 2D FP4 tensors and operator nodes with named dependencies. A scalar scheduler builds a topological execution order even when consumer nodes appear before producer nodes in the file.
+
+Initial operators:
+- Reversible four-nibble \`fp4_forward\` / \`fp4_inverse\`.
+- Nonlinear wrapped-neighbour \`cross_mix2d\`.
+- \`transpose2d\`.
+- Nibble \`xor_const\`, \`add_const\`, \`mul_const\`.
+- Shape-checked elementwise \`xor\` and \`add\`.
+
+The checked-in demo composes a 16×32 tensor through nonlinear FP4 mapping, 2D neighbour mixing, transpose, a second branch and recombination. Its full 512-element result is compared against an independent scalar reference. Local C++17 compilation and self-test pass.
+
+This is the graph interpreter/scheduler milestone, not a native-code graph compiler. It currently runs in one process using scalar code. Worker placement, AVX2 kernel registration, cost-based tiling, distributed graph messages and 3D/4D shape metadata remain future steps.

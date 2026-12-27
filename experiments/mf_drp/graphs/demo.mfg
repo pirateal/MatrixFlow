@@ -1,0 +1,13 @@
+# MF-DRP graph format v1. Tensor elements are unsigned FP4 nibbles [0,15].
+# Node fields: node ID operation input-A input-B output immediate
+# The 16x32 2D lattice is intentionally declared before a scrambled node list.
+# The runtime must order dependencies rather than blindly run top to bottom.
+MFGRAPH 1
+tensor input 16 32 20261227
+node n5 xor rotated biased output 0
+node n4 add_const transposed - biased 5
+node n3 transpose2d mixed - rotated 0
+node n2 cross_mix2d nonlinear - mixed 3
+node n1 transpose2d nonlinear - transposed 0
+node n0 fp4_forward input - nonlinear 0
+output output
