@@ -4,6 +4,7 @@
 // reports the cache hierarchy advertised by Linux sysfs.
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -24,6 +25,17 @@ static std::string read_text(const fs::path& p) {
     if (f) std::getline(f, s);
     return s;
 }
+static std::uint64_t parse_size_bytes(const std::string& s) {
+    if (s.empty()) return 0;
+    std::size_t used = 0;
+    const double value = std::stod(s, &used);
+    const char suffix = used < s.size() ? char(std::toupper(static_cast<unsigned char>(s[used]))) : 'B';
+    double multiplier = 1.0;
+    if (suffix == 'K') multiplier = 1024.0;
+    else if (suffix == 'M') multiplier = 1024.0 * 1024.0;
+    else if (suffix == 'G') multiplier = 1024.0 * 1024.0 * 1024.0;
+    return static_cast<std::uint64_t>(value * multiplier);
+}
 static std::uint64_t report_cache() {
     std::cout << "topology_probe_begin\n";
     std::cout << "online_processors=" << read_text("/sys/devices/system/cpu/online") << "\n";
@@ -37,32 +49,31 @@ static std::uint64_t report_cache() {
             }
         }
     }
-    const fs::path cpu_root("/sys/devices/system/cpu");
-    if (fs::exists(cpu_root)) {
-        for (const auto& cpu : fs::directory_iterator(cpu_root)) {
-            const auto name = cpu.path().filename().string();
-            if (name.rfind("cpu", 0) != 0 || name.size() <= 3 ||
-                !std::all_of(name.begin()+3, name.end(), [](unsigned char c){ return std::isdigit(c); }))
-                continue;
-            const auto cache_root = cpu.path() / "cache";
-            if (!fs::exists(cache_root)) continue;
-            for (const auto& idx : fs::directory_iterator(cache_root)) {
-                if (!idx.is_directory()) continue;
-                const auto level = read_text(idx.path() / "level");
-                const auto type = read_text(idx.path() / "type");
-                const auto size = read_text(idx.path() / "size");
-                const auto line = read_text(idx.path() / "coherency_line_size");
-                const auto shared = read_text(idx.path() / "shared_cpu_list");
-                const auto id = read_text(idx.path() / "id");
-                if (!level.empty())
-                    std::cout << "cpu=" << name.substr(3) << " cache_id=" << id
-                              << " level=" << level << " type=" << type
-                              << " size=" << size << " line_bytes=" << line
-                              << " shared_cpus=" << shared << "\n";
+
+    // Read CPU0's cache index list only. shared_cpu_list identifies the CPUs
+    // sharing each cache, so scanning every logical CPU would double-count it.
+    std::uint64_t max_l3_bytes = 0;
+    const fs::path cache_root("/sys/devices/system/cpu/cpu0/cache");
+    if (fs::exists(cache_root)) {
+        for (const auto& idx : fs::directory_iterator(cache_root)) {
+            if (!idx.is_directory()) continue;
+            const auto level = read_text(idx.path() / "level");
+            const auto type = read_text(idx.path() / "type");
+            const auto size = read_text(idx.path() / "size");
+            const auto line = read_text(idx.path() / "coherency_line_size");
+            const auto shared = read_text(idx.path() / "shared_cpu_list");
+            const auto id = read_text(idx.path() / "id");
+            if (!level.empty()) {
+                std::cout << "cpu=0 cache_id=" << id << " level=" << level
+                          << " type=" << type << " size=" << size
+                          << " line_bytes=" << line << " shared_cpus=" << shared << "\n";
+                if (level == "3") max_l3_bytes = std::max(max_l3_bytes, parse_size_bytes(size));
             }
         }
     }
+    std::cout << "l3_bytes " << max_l3_bytes << "\n";
     std::cout << "topology_probe_end\n";
+    return max_l3_bytes;
 }
 static double run_bytes(std::size_t total_bytes, int passes, double& checksum) {
     const std::size_t each = std::max<std::size_t>(1, total_bytes / (2 * sizeof(float)));
@@ -105,6 +116,7 @@ int main(int argc, char** argv) {
     if (!out) return 4;
     out << std::setprecision(17)
         << "worker " << id << "\n"
+        << "l3_bytes " << l3_bytes << "\n"
         << "working_set_bytes " << TARGET_BYTES << "\n"
         << "passes " << PASSES << "\n"
         << "elapsed_seconds " << seconds << "\n"
