@@ -17,7 +17,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: matrixflow-petals-bf16-\${{ github.ref }}
+  group: matrixflow-petals-bf16-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -34,7 +34,7 @@ env:
 
 jobs:
   petals-peer:
-    name: BF16 BLOOM-1B1 / \${{ matrix.peer_name }} (\${{ matrix.peer_blocks }})
+    name: BF16 BLOOM-1B1 / ${{ matrix.peer_name }} (${{ matrix.peer_blocks }})
     runs-on: ubuntu-latest
     timeout-minutes: 17
     strategy:
@@ -46,9 +46,9 @@ jobs:
     env:
       MODEL_NAME: bigscience/bloom-1b1
       MODEL_DTYPE: bfloat16
-      MF_DHT_PREFIX: matrixflow-two-peer-\${{ github.run_id }}-bloom1b1-bf16
+      MF_DHT_PREFIX: matrixflow-two-peer-${{ github.run_id }}-bloom1b1-bf16
       MF_EXPECTED_BLOCKS: "24"
-      MF_RELAY_PROBE_ROLE: \${{ matrix.peer_name }}
+      MF_RELAY_PROBE_ROLE: ${{ matrix.peer_name }}
       MFC_REQUIRE_RELAY_CIRCUIT: "1"
     steps:
       - uses: actions/checkout@v4
@@ -99,23 +99,23 @@ jobs:
       - name: Establish BF16 relay worker and serve 12 blocks
         timeout-minutes: 14
         env:
-          GITHUB_TOKEN: \${{ github.token }}
-          GITHUB_REPOSITORY: \${{ github.repository }}
-          GITHUB_RUN_ID: \${{ github.run_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
           MF_CLIENT_JOB_NAME: "Generate BF16 BLOOM-1B1 through two Petals CPU peers"
         run: |
           set -euo pipefail
-          LOG_FILE="petals-bf16-\${{ matrix.peer_name }}.log"
+          LOG_FILE="petals-bf16-${{ matrix.peer_name }}.log"
           SERVER_CMD=(
             python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME"
             --initial_peers "$BOOTSTRAP_PEER"
             --dht_prefix "$MF_DHT_PREFIX"
-            --public_name "bloom1b1-bf16-\${{ matrix.peer_name }}"
+            --public_name "bloom1b1-bf16-${{ matrix.peer_name }}"
             --daemon_startup_timeout 240
             --throughput auto
             --device cpu
             --torch_dtype "$MODEL_DTYPE"
-            --block_indices "\${{ matrix.peer_blocks }}"
+            --block_indices "${{ matrix.peer_blocks }}"
             --num_handlers 1
             --sender_threads 1
             --max_batch_size 16
@@ -126,8 +126,8 @@ jobs:
             --balance_quality 0
           )
           set +e
-          timeout --foreground --signal=TERM --kill-after=12s 780s python -u experiments/petals-eight-worker/run_worker_supervised.py --max-runtime 750 --client-job-name "$MF_CLIENT_JOB_NAME" -- "\${SERVER_CMD[@]}" 2>&1 | tee "$LOG_FILE"
-          server_status=\${PIPESTATUS[0]}
+          timeout --foreground --signal=TERM --kill-after=12s 780s python -u experiments/petals-eight-worker/run_worker_supervised.py --max-runtime 750 --client-job-name "$MF_CLIENT_JOB_NAME" -- "${SERVER_CMD[@]}" 2>&1 | tee "$LOG_FILE"
+          server_status=${PIPESTATUS[0]}
           set -e
           echo "PEER_SUPERVISOR_EXIT=$server_status"
           grep -Ei "MFC_WORKER_SUPERVISOR_STOP|Announced that blocks range|Loaded .* block|Running a server|accessible via relays|Reporting throughput|inference_rps|forward_rps|network_rps" "$LOG_FILE" || true
@@ -147,10 +147,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: petals-bf16-peer-\${{ matrix.peer_name }}
+          name: petals-bf16-peer-${{ matrix.peer_name }}
           path: |
-            petals-bf16-\${{ matrix.peer_name }}.log
-            petals-relay-probe-\${{ matrix.peer_name }}.json
+            petals-bf16-${{ matrix.peer_name }}.log
+            petals-relay-probe-${{ matrix.peer_name }}.json
           if-no-files-found: ignore
           retention-days: 14
 
@@ -161,7 +161,7 @@ jobs:
     env:
       MODEL_NAME: bigscience/bloom-1b1
       MODEL_DTYPE: bfloat16
-      MF_DHT_PREFIX: matrixflow-two-peer-\${{ github.run_id }}-bloom1b1-bf16
+      MF_DHT_PREFIX: matrixflow-two-peer-${{ github.run_id }}-bloom1b1-bf16
       MF_EXPECTED_BLOCKS: "24"
       MF_EXPECTED_WORKERS: "2"
       MF_ROUTE_TIMEOUT: "480"
