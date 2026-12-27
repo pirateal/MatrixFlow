@@ -133,7 +133,7 @@ The scalar path is both a correctness oracle and a throughput baseline. Its thro
 
 `--quick` profile:
 
-- 1, 4 and 16 MiB working sets.
+- 1, 4, 16 and 32 MiB working sets (including the local VM's reported L3 capacity).
 - One untimed warm-up pass.
 - Two measured passes per sample.
 - Three samples; report the median.
@@ -170,15 +170,16 @@ The source was compiled and run in the current development container with:
 - VM-visible logical CPUs: 3.
 - Reported VM-visible L3: 32 MiB.
 - Compiler: `g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread`.
-- Quick profile: 1, 4 and 16 MiB.
+- Quick profile: 1, 4, 16 and 32 MiB.
 
 Observed local quick-profile results:
 
 | Working set | Circuit instances | Bit-sliced evaluations/s | Scalar lane evaluations/s | Ratio |
 |---:|---:|---:|---:|---:|
-| 1 MiB | 524,288 | 13.80 billion | 106.95 million | 129.07× |
-| 4 MiB | 2,097,152 | 13.37 billion | 102.33 million | 130.63× |
-| 16 MiB | 8,388,608 | 12.80 billion | 104.33 million | 122.67× |
+| 1 MiB | 524,288 | 12.37 billion | 73.91 million | 167.35× |
+| 4 MiB | 2,097,152 | 13.32 billion | 96.70 million | 137.74× |
+| 16 MiB | 8,388,608 | 12.75 billion | 96.76 million | 131.72× |
+| 32 MiB | 16,777,216 | 12.86 billion | 100.69 million | 127.77× |
 
 All cases reported exact output equality. These results are an initial local proof that bit-sliced lanes can amortise the logical circuit work. They are not measurements on the Xeon 6975P-C target, they do not establish L3 residency, and the ratio is specific to this scalar baseline and container/compiler configuration. Re-run on the target CPUs before drawing hardware conclusions.
 
