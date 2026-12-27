@@ -254,7 +254,7 @@ A follow-up implementation changes the candidate stage from a short sequential p
 The new workflow:
 - Starts four shard processes concurrently on every candidate host.
 - Runs each for 30 seconds, rather than using a separate cache-only sustain loop.
-- Records nanosecond start and finish timestamps in a sidecar log for each shard.
+- Records millisecond start and finish timestamps in a sidecar log for each shard.
 - Selects the four best distinct physical runner jobs using their reported L3 capacity.
 - Checks the four selected intervals and emits \`MF_DRP_SIMULTANEOUS_SHARDS=PASS\` only if all four overlap.
 - Still verifies all selected partials against the unchanged serial scalar reference.

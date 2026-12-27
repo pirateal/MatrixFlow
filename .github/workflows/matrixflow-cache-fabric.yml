@@ -82,11 +82,11 @@ jobs:
           declare -a pids=()
           for shard in 0 1 2 3; do
             (
-              start_ns=$(date +%s%N)
-              printf 'MF_DRP_SHARD_START candidate=${{ matrix.id }} shard=%s start_ns=%s\n' "$shard" "$start_ns" > "out/shard-$shard.log"
+              start_ms=$(date +%s%3N)
+              printf 'MF_DRP_SHARD_START candidate=${{ matrix.id }} shard=%s start_ms=%s\n' "$shard" "$start_ms" > "out/shard-$shard.log"
               ./mf_drp worker "$shard" manifest.txt "out/partial-${{ matrix.id }}-$shard.txt" "$duration_ms" >> "out/shard-$shard.log" 2>&1
-              finish_ns=$(date +%s%N)
-              printf 'MF_DRP_SHARD_FINISH candidate=${{ matrix.id }} shard=%s finish_ns=%s\n' "$shard" "$finish_ns" >> "out/shard-$shard.log"
+              finish_ms=$(date +%s%3N)
+              printf 'MF_DRP_SHARD_FINISH candidate=${{ matrix.id }} shard=%s finish_ms=%s\n' "$shard" "$finish_ms" >> "out/shard-$shard.log"
             ) &
             pids[$shard]=$!
           done
@@ -171,19 +171,19 @@ jobs:
             cp "inbox/cache-candidate-${id}/partial-${id}-${shard}.txt" "combined/worker-${shard}.txt"
             log="inbox/cache-candidate-${id}/shard-${shard}.log"
             test -s "$log"
-            start_ns=$(awk '/MF_DRP_SHARD_START/{for(i=1;i<=NF;i++) if($i ~ /^start_ns=/){sub(/^start_ns=/,"",$i); print $i}}' "$log")
-            finish_ns=$(awk '/MF_DRP_SHARD_FINISH/{for(i=1;i<=NF;i++) if($i ~ /^finish_ns=/){sub(/^finish_ns=/,"",$i); print $i}}' "$log")
-            test -n "$start_ns" && test -n "$finish_ns"
-            echo "$start_ns $finish_ns $shard $id $l3" >> selected-intervals.tsv
-            echo "MF_DRP_SHARD_SELECTED shard=$shard candidate=$id l3_bytes=$l3 effective_read_GBps=$rate start_ns=$start_ns finish_ns=$finish_ns"
+            start_ms=$(awk '/MF_DRP_SHARD_START/{for(i=1;i<=NF;i++) if($i ~ /^start_ms=/){sub(/^start_ms=/,"",$i); print $i}}' "$log")
+            finish_ms=$(awk '/MF_DRP_SHARD_FINISH/{for(i=1;i<=NF;i++) if($i ~ /^finish_ms=/){sub(/^finish_ms=/,"",$i); print $i}}' "$log")
+            test -n "$start_ms" && test -n "$finish_ms"
+            echo "$start_ms $finish_ms $shard $id $l3" >> selected-intervals.tsv
+            echo "MF_DRP_SHARD_SELECTED shard=$shard candidate=$id l3_bytes=$l3 effective_read_GBps=$rate start_ms=$start_ms finish_ms=$finish_ms"
           done
           latest_start=$(awk 'BEGIN{m=0} $1>m{m=$1} END{print m}' selected-intervals.tsv)
           earliest_finish=$(awk 'NR==1 || $2<m{m=$2} END{print m}' selected-intervals.tsv)
           if [ "$earliest_finish" -gt "$latest_start" ]; then
-            overlap_ns=$((earliest_finish-latest_start))
-            echo "MF_DRP_SIMULTANEOUS_SHARDS=PASS overlap_ns=$overlap_ns"
+            overlap_ms=$((earliest_finish-latest_start))
+            echo "MF_DRP_SIMULTANEOUS_SHARDS=PASS overlap_ms=$overlap_ms"
           else
-            echo "MF_DRP_SIMULTANEOUS_SHARDS=NOT_MET latest_start_ns=$latest_start earliest_finish_ns=$earliest_finish"
+            echo "MF_DRP_SIMULTANEOUS_SHARDS=NOT_MET latest_start_ms=$latest_start earliest_finish_ms=$earliest_finish"
           fi
           g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp.cpp -o mf_drp_verify
           ./mf_drp_verify verify combined
