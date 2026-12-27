@@ -140,7 +140,19 @@ jobs:
           server_status=$?
           set -e
           echo "PEER_SUPERVISOR_EXIT=$server_status"
-          grep -Ei "MFC_WORKER_SUPERVISOR_STOP|Announced that blocks range|Loaded .* block|Running a server|accessible via relays|peer|relay|DHT" "$LOG_FILE" || true
+          block_start=${PEER_BLOCKS%%:*}
+          block_end=${PEER_BLOCKS##*:}
+          expected_local_blocks=$((block_end - block_start))
+          compute_count=$(grep -c "MFC_SERVER_BLOCK_COMPUTE=PASS" "$LOG_FILE" || true)
+          push_count=$(grep -c "MFC_SERVER_RPC_PUSH=PASS" "$LOG_FILE" || true)
+          echo "MFC_WORKER_TOKEN_COMPUTE_COUNT=$compute_count"
+          echo "MFC_WORKER_SERVER_TO_SERVER_PUSH_COUNT=$push_count"
+          if [ "$compute_count" -lt "$expected_local_blocks" ]; then
+            echo "MFC_SERVER_WORKER_COMPUTE=FAIL expected_at_least=$expected_local_blocks observed=$compute_count"
+            exit 1
+          fi
+          echo "MFC_SERVER_WORKER_COMPUTE=PASS blocks=$expected_local_blocks measured_block_steps=$compute_count"
+          grep -Ei "MFC_WORKER_SUPERVISOR_STOP|MFC_SERVER_BLOCK_COMPUTE|MFC_SERVER_RPC_PUSH|Announced that blocks range|Loaded .* block|Running a server|accessible via relays|peer|relay|DHT" "$LOG_FILE" | tail -80 || true
           if ! grep -q "MFC_PETALS_TRANSPORT_CIRCUITS=" "$LOG_FILE"; then
             echo "PETALS_RELAY_TRANSPORT=FAIL no transport circuit diagnostic"
             exit 1
