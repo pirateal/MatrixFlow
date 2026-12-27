@@ -82,11 +82,22 @@ jobs:
   protocol-and-math-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      MFNF_TLS_CERT: mfnf-test-cert.pem
+      MFNF_TLS_KEY: mfnf-test-key.pem
+      MFNF_TLS_CA: mfnf-test-cert.pem
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Generate ephemeral localhost TLS certificate
+        working-directory: experiments/distributed_tcp_fabric
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout mfnf-test-key.pem -out mfnf-test-cert.pem \
+            -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost"
       - name: Run protocol and arithmetic tests
         working-directory: experiments/distributed_tcp_fabric
         env:
@@ -95,11 +106,22 @@ jobs:
   authenticated-loopback-relay:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      MFNF_TLS_CERT: mfnf-test-cert.pem
+      MFNF_TLS_KEY: mfnf-test-key.pem
+      MFNF_TLS_CA: mfnf-test-cert.pem
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Generate ephemeral localhost TLS certificate
+        working-directory: experiments/distributed_tcp_fabric
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout mfnf-test-key.pem -out mfnf-test-cert.pem \
+            -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost"
       - name: Run two authenticated worker TCP sessions through local relay
         working-directory: experiments/distributed_tcp_fabric
         env:
