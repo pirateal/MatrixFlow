@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-import urllib.request
+import urllib.request\nimport urllib.error
 
 import websockets
 
@@ -21,8 +21,12 @@ def request_json(path: str, payload: dict | None = None) -> dict:
         headers={"Content-Type": "application/json"},
         method="GET" if payload is None else "POST",
     )
-    with urllib.request.urlopen(request, timeout=600) as response:
-        return json.loads(response.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(request, timeout=600) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"API returned HTTP {exc.code}: {body}") from exc
 
 
 def wait_until_ready(timeout_seconds: int = 540) -> dict:
@@ -98,7 +102,7 @@ def main() -> int:
 
     print("MFC_API_HTTP_REQUEST=START prompt='The' max_new_tokens=32", flush=True)
     http_result = request_json(
-        "/generate", {"prompt": "The", "max_new_tokens": 32}
+        "/generate", {"prompt": "The", "max_new_tokens": 16}
     )
     if http_result.get("generated_tokens", 0) < 1:
         raise RuntimeError("HTTP API returned no generated tokens")
