@@ -337,7 +337,7 @@ async def generate_stream(websocket: WebSocket):
         return
     try:
         request_data = await websocket.receive_json()
-        request = GenerateRequest.model_validate(request_data)
+        request = GenerateRequest(**request_data)
         await asyncio.to_thread(generation_lock.acquire)
         try:
             tokenizer = runtime["tokenizer"]
@@ -440,7 +440,7 @@ async def generate_stream(websocket: WebSocket):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(
-        "petals_api_gateway:app",
+        app,
         host=os.environ.get("MFC_API_HOST", "127.0.0.1"),
         port=int(os.environ.get("MFC_API_PORT", "8000")),
         log_level="info",
