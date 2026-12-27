@@ -42,7 +42,7 @@ class RelayV2Tests(unittest.TestCase):
     def test_payload_and_capacity_limits(self):
         self.assertEqual(self.store.publish("a"*32,"forward","s","r","b"*32,b"x"*33)[0],413)
         self.assertEqual(self.store.publish("a"*32,"forward","s","r","b"*32,b"x"*32)[0],201)
-        self.assertEqual(self.store.publish("c"*32,"forward","s","r","d"*32,b"y")[0],201)
+        self.assertEqual(self.store.publish("c"*32,"forward","s","r","d"*32,b"y"*32)[0],201)
         self.assertEqual(self.store.publish("e"*32,"forward","s","r","f"*32,b"z")[0],429)
     def test_expiry_returns_empty_poll(self):
         self.store.ttl=0; self.store.publish("a"*32,"forward","s","r","b"*32,b"x")
