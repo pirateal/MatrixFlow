@@ -242,3 +242,45 @@ Each selected worker measured its own single-threaded full-matrix baseline, then
 
 This improves on the earlier heterogeneous four-host INT4 result (3.2712×) by matching the worker CPU/cache fingerprint. The speedup is still a kernel-only measurement, not an end-to-end application or NPU result. Discovery, compilation, startup, model/input broadcast, artifact transfer, reduction and coordinator validation are outside the timed kernel comparison. The overlap calculation uses guest wall-clock timestamps and assumes sufficiently synchronized VM clocks; numerical correctness does not depend on clock synchronization.
 
+
+
+## Hosted run #4 — homogeneous Xeon 6975P-C at 4096³
+
+GitHub Actions run [#52065850636](https://github.com/pirateal/MatrixFlow/actions/runs/52065850636) completed successfully on 27 December 2026. This run reused the previously acquired CPU/cache fingerprint, avoiding a separate scout batch, and tested a workload 512 times larger in MAC count than the 512³ benchmark.
+
+### Acquisition
+
+The workflow tested 144 fresh Ubuntu 24.04 VMs against the pinned exact fingerprint for Intel Xeon 6975P-C (family 6, model 173, stepping 1), AVX2, four guest logical CPUs, two visible cores, 4 MiB guest-visible L2 and 480 MiB guest-visible L3.
+
+Thirty-two candidates matched and produced valid binary shard packets: shard 0 had 9 candidates, shard 1 had 9, shard 2 had 7, and shard 3 had 7. The coordinator selected one candidate per shard and measured **23.830363 seconds** of common execution overlap.
+
+### Selected workers
+
+| Shard / rows | Candidate | Full 4096³ baseline | Shard kernel per pass |
+|---|---:|---:|---:|
+| 0 / 0–1023 | 28 | 4,398.412 ms | 1,107.704 ms |
+| 1 / 1024–2047 | 33 | 4,435.967 ms | 1,117.968 ms |
+| 2 / 2048–3071 | 38 | 4,522.165 ms | 1,128.421 ms |
+| 3 / 3072–4095 | 27 | 4,504.069 ms | 1,129.807 ms |
+
+### Result
+
+- Workload: 4096 × 4096 × 4096 signed-INT4 GEMM.
+- Total work: 68,719,476,736 MACs.
+- Exact full scalar-reference output checksum: 16479496863165681904.
+- Common execution overlap: 23.830362999 seconds.
+- Slowest shard: 1,129.806538 ms/pass.
+- Matched single-host baseline: 4,504.06918 ms.
+- Median single-host baseline: 4,470.01819 ms.
+- Compute-only speedup: **3.98658445×**.
+- Parallel efficiency across four single-threaded worker processes: **99.6646%**.
+- Distributed full-matrix equivalents: 0.885107287 per second.
+
+The coordinator verified the complete 4096 × 4096 output element-by-element against the INT64 scalar reference. All four shard packets passed their own scalar shard checks and checksums, and the selected four execution windows overlapped.
+
+### Engineering interpretation
+
+This confirms that the homogeneous four-host result persists when moving from 512³ to 4096³. The worker uses compact binary INT32 result payloads, but all computation and reference comparisons retain INT64 accumulators. The 4096³ output packet is 16,777,296 bytes per selected worker before artifact compression.
+
+The compute-only result excludes candidate probing, compilation, startup, input distribution, artifact transport, and coordinator validation. Inputs are deterministic and regenerated locally by each worker. The experiment does not yet demonstrate live peer-to-peer communication or end-to-end model inference. Cache capacities are guest-visible reports, not exclusive cache reservations or proof of physical hypervisor placement.
+
