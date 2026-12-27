@@ -1,77 +1,49 @@
-# MatrixFlow Five Xeon 6975P-C Distributed Token Benchmark
+# MatrixFlow Five-Node Best-Available CPU Token Benchmark
 
-**Workflow:** [MatrixFlow Five Xeon 6975P-C Qwen32B Token Benchmark](../.github/workflows/matrixflow-five-xeon-token.yml)  
+**Workflow:** [MatrixFlow Five-Node Best-Available CPU Token Benchmark](../.github/workflows/matrixflow-five-xeon-token.yml)  
 **Branch:** `matrixflow-five-xeon-token-v1`  
-**Target model:** Qwen2.5-32B-Instruct Q4_K_M  
-**Target cohort:** five distinct Intel Xeon 6975P-C candidate VMs, each exposing exactly 480 MiB of guest-visible L3 cache, at least four logical CPUs, at least 14 GiB usable RAM, and at least 10 GiB free root disk.
+**Acquisition window:** hard 300-second selection window  
+**Target cohort:** five distinct x86-64 CPU runner VMs, ranked by a short native CPU benchmark.
 
-## Purpose
+## Objective
 
-Acquire five high-cache CPU runner VMs, retain those exact allocations during a single distributed inference run, and measure generation throughput. This is a capacity and execution test, not a prior assumption that distributed inference will be faster than local inference.
+Acquire the best five available CPU machines within five minutes. Do not wait for one exact Xeon SKU or cache size. Inventory every candidate that reports during the window, rank eligible machines, and select the top five distinct runner allocations.
 
-## Acquisition method
+## Qualification and ranking
 
-The workflow launches up to 100 candidate jobs in batches of up to 20. Each candidate inspects:
+A candidate must expose:
+- x86-64 architecture;
+- at least four logical CPUs;
+- at least 8 GiB usable RAM after visible cgroup limits;
+- at least 10 GiB free root disk.
 
-- Exact CPU model string containing Intel Xeon 6975P-C.
-- Sum of unique guest-visible L3 cache groups equal to exactly 480 MiB.
-- At least four OS-visible logical CPUs.
-- At least 14 GiB usable memory, after applying a visible cgroup memory limit when one is exposed.
-- At least 10 GiB free root disk.
+Every candidate report includes CPU model, logical CPU count, guest-visible L3 cache groups and capacity, usable/available RAM, free disk, and a one-second native 64-bit integer-mixing benchmark. Selection ranks by measured single-thread benchmark throughput, then logical CPUs, usable RAM, and visible L3 cache. The original Xeon 6975P-C / 480 MiB L3 target remains a recorded preference, not a hard gate.
 
-Non-matching candidates exit immediately. Matching candidates publish a hardware report and remain allocated while the coordinator selects five distinct GitHub Actions runner IDs. Candidates not selected release their allocation. Selected candidates remain active as the five RPC servers until the benchmark result is published and each has uploaded graph-compute proof.
+The acquisition coordinator waits no longer than 300 seconds for candidate reports, then selects the top five distinct runner IDs among reports received by the deadline. GitHub runner allocation and job scheduling are external dependencies; if fewer than five usable distinct machines report in time, the run fails with an explicit shortfall rather than silently extending the window.
 
-**Important:** the CPU and cache checks are guest-visible VM measurements. They do not prove exclusive access to a physical host or physically independent cache silicon.
+## Retaining the five allocations
 
-## Why a separate coordinator and builder exist
+Selected candidate jobs remain alive on their original VMs. Each starts a loopback-only llama.cpp RPC server with four worker threads and connects outward through an authenticated, fingerprint-pinned Chisel reverse tunnel carried over a Cloudflare Quick Tunnel. Non-selected jobs exit. The selected five stay allocated through model download, inference, and per-worker graph-compute proof collection.
 
-The five selected Xeon machines are all compute nodes and all receive model work through llama.cpp RPC. One temporary builder compiles llama.cpp once and packages the two binaries plus their shared libraries and the pinned Chisel binary. One temporary coordinator selects the five nodes, manages the authenticated transport, downloads the model, launches inference, and verifies the reports. These two temporary jobs are control-plane jobs; they are not counted among the five compute workers.
+The temporary builder and coordinator are control-plane jobs and are not counted among the five compute workers.
 
-This design avoids recompiling llama.cpp independently on every acquired CPU and avoids downloading the model five times.
+## Model and benchmark
 
-## Model and inference plan
-
-- Repository: `bartowski/Qwen2.5-32B-Instruct-GGUF`
-- File: `Qwen2.5-32B-Instruct-Q4_K_M.gguf`
-- Expected file size: approximately 19.85 GB decimal; the run checks the actual file size and records SHA-256.
-- Context: 512 tokens for the first test.
-- Generated output: 64 tokens by default (manually configurable).
-- Five RPC endpoints, equal split: `--tensor-split 1,1,1,1,1`.
-- Each worker RPC server: four threads.
-- Total configured worker threads: 20.
-- Coordinator llama-cli orchestration thread: one.
+- Model: Qwen2.5-32B-Instruct Q4_K_M GGUF.
+- Model file is downloaded once by the coordinator and SHA-256 recorded.
+- Context: 512 tokens; default generation: 64 tokens.
+- Five RPC devices with equal tensor split.
+- Four configured server threads per worker: 20 total configured worker threads.
 - CPU-only backend; no GPU assumed.
 
-The model is downloaded once to the coordinator's disk and llama.cpp places model tensors across the five RPC devices. The single-worker baseline is deliberately skipped because the full model file exceeds the RAM target of one candidate.
+The test records model-load evidence, prompt and decode throughput, generated-token count, wall time, and graph-compute evidence from each selected worker. Configured threads are not presented as measured CPU saturation.
 
-## Transport and retention
+## Security and limitations
 
-Each candidate RPC server listens only on `127.0.0.1:50052`. Candidate workers connect outward to the coordinator through authenticated Chisel reverse tunnels carried over a Cloudflare Quick Tunnel. Each worker receives a unique random password encrypted with the coordinator's ephemeral RSA public key. The coordinator pins the Chisel server fingerprint. No RPC listener is bound to a public interface.
+RPC servers bind only to loopback. Each worker receives a unique random password encrypted to the coordinator's ephemeral RSA public key; the coordinator pins the Chisel fingerprint. No raw RPC listener is exposed publicly.
 
-Qualified candidates stay alive while selection, connection, model download, inference, and graph-compute proof collection proceed. Overall candidate/coordinator job timeouts are bounded at 330 minutes. GitHub runner allocation is still an external scheduling dependency and cannot be accelerated by the workflow.
+CPU, cache, RAM, and disk values are guest-visible VM measurements. They do not prove exclusive access to physical host resources. The one-second integer benchmark is a quick ranking signal, not a full CPU benchmark suite.
 
-## Evidence and acceptance criteria
+## Acceptance
 
-A complete pass requires:
-
-1. Five distinct candidate jobs report exact CPU model and 480 MiB L3 matches.
-2. Five distinct GitHub runner IDs are selected.
-3. Each selected runner reports at least four logical CPUs, at least 14 GiB usable RAM, and at least 10 GiB free root disk.
-4. Five RPC servers start with four threads each.
-5. Five authenticated reverse tunnels connect and five local RPC endpoints become reachable.
-6. The Qwen2.5-32B GGUF file downloads, meets the minimum size check, and its SHA-256 is recorded.
-7. llama.cpp completes generation through five RPC devices and records prompt/decode metrics and generated-token count.
-8. Each of the five worker RPC logs contains at least one `GRAPH_COMPUTE` command.
-9. The final report records five passing worker proofs and five distinct runner IDs.
-
-A successful model download, five connected endpoints, or an overall green job is not by itself proof of distributed inference. Token generation and per-node graph-compute evidence are mandatory.
-
-## Expected outputs
-
-- `mf-five-token-benchmark-results`: model hash, timings, generated token count, selected hardware reports and verification summary.
-- `mf-five-token-proof-<candidate>`: that selected runner's graph-compute proof, server log, and hardware report.
-- `mf-five-token-completion`: coordinator status shared with the five retained workers during the run.
-
-## Interpretation
-
-The first objective is to make one 32B model execute correctly across five real candidate allocations. The speed test will then show whether the 20 configured CPU worker threads help. WAN/RPC latency may make generation slower than local inference, even when all five hosts participate correctly.
+A complete pass requires five distinct selected runner IDs, five authenticated RPC endpoints, verified Qwen2.5-32B token generation, and at least one graph-compute command in each worker's server log. If the five-minute window yields fewer than five qualified hosts, report the count and stop rather than waiting longer.
