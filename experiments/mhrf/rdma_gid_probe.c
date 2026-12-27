@@ -72,7 +72,13 @@ int main(void) {
                        entry.port_num, entry.gid_index, gid_type_name(entry.gid_type));
                 if (netdev) printf("\"%s\"", netdev);
                 else printf("null");
-                printf(",\"ifindex\":%u}", entry.ndev_ifindex);
+                const uint8_t *raw = entry.gid.raw;
+                const int ipv4_mapped = raw[0] == 0 && raw[1] == 0 &&
+                    raw[2] == 0 && raw[3] == 0 && raw[4] == 0 && raw[5] == 0 &&
+                    raw[6] == 0 && raw[7] == 0 && raw[8] == 0 && raw[9] == 0 &&
+                    raw[10] == 0xff && raw[11] == 0xff;
+                printf(",\"ifindex\":%u,\"address_family\":\"%s\"}",
+                       entry.ndev_ifindex, ipv4_mapped ? "ipv4_mapped" : "ipv6");
             }
         }
         printf("]}");
