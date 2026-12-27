@@ -1,4 +1,8 @@
-name: MatrixFlow MHRF Phase 2 - direct two-worker RDMA qualification
+name: MatrixFlow MHRF Phase 2 - dynamic cross-architecture RDMA qualification
+
+concurrency:
+  group: mhrf-rdma-qualification-${{ github.ref }}
+  cancel-in-progress: true
 
 on:
   push:
