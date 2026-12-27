@@ -150,7 +150,7 @@ mlx5_0 ::ffff:10.1.2.3 RoCE v2 IPv4 00:11:22:33:44:55 10.1.2.3
         self.assertTrue(ok)
         status = broker.status()
         self.assertNotIn("10.1.0.20", str(status))
-        peer = broker.get_peer("aarch64")
+        peer = broker.get_peer("aarch64_0")
         self.assertEqual(peer["private_ip"], "10.1.0.20")
 
     def test_broker_result_and_report(self):
