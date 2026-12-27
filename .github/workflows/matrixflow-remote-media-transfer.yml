@@ -30,8 +30,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p media
-          for SIZE in 1280x720 1920x1080; do
-            NAME=${SIZE%x*}p
+          for SPEC in "1280x720:720p" "1920x1080:1080p"; do
+            SIZE=${SPEC%%:*}
+            NAME=${SPEC##*:}
             ffmpeg -hide_banner -loglevel error -y \
               -f lavfi -i "testsrc2=size=${SIZE}:rate=${FPS}" \
               -t "${CLIP_SECONDS}" -an -c:v libx264 -preset ultrafast \
