@@ -13,7 +13,7 @@ llama.cpp RPC expects a reachable TCP endpoint for each remote backend. Its RPC 
 The GitHub-native exchange is recorded in [MATRIXFLOW_GITHUB_NATIVE_BIDIRECTIONAL_FABRIC.md](MATRIXFLOW_GITHUB_NATIVE_BIDIRECTIONAL_FABRIC.md):
 
 - [Run #2 — 52101879486](https://github.com/pirateal/MatrixFlow/actions/runs/52101879486)
-- [Run #1 — 52101680267)
+- [Run #1 — 52101680267](https://github.com/pirateal/MatrixFlow/actions/runs/52101680267)
 
 Both runs passed. Runner A and Runner B each sent a 4 MiB payload and verified a 4 MiB response from the peer. The workflow produced four expected artifacts per run and checked peer identity, length, SHA-256, and exact transformed bytes.
 
