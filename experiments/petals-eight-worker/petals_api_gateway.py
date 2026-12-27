@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import torch
+from hivemind import MSGPackSerializer
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from transformers import AutoTokenizer
@@ -62,6 +63,7 @@ runtime: dict = {
     "peer_rtts_seconds": {},
     "use_server_to_server": True,
     "span_timings": [],
+    "s2s_push_plans": [],
 }
 petals_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="matrixflow-petals")
 generation_lock = asyncio.Lock()
@@ -113,6 +115,49 @@ def _matrixflow_timed_server_span_step(self, inputs, prompts, hypo_ids, *, step_
 
 
 _ServerInferenceSession.step = _matrixflow_timed_server_span_step
+
+# Petals exposes use_server_to_server, but the pinned client code gates
+# next_servers behind _position is None while new sessions initialise it to 0.
+# This adapter adds the downstream chain at the serialized RPC boundary once
+# those downstream sessions have completed their prefill and are ready to
+# accept pushed activations. The normal client request remains as a fallback;
+# Petals deduplicates the client/push copy by step_id on the receiving server.
+_original_server_span_rpc_step = _ServerInferenceSession._step
+
+
+async def _matrixflow_server_span_rpc_step(self, inputs_serialized):
+    if bool(getattr(self.config, "use_server_to_server", False)):
+        next_servers = self._collect_next_servers()
+        if next_servers:
+            metadata = (
+                MSGPackSerializer.loads(inputs_serialized.metadata)
+                if inputs_serialized.metadata else {}
+            )
+            if not metadata.get("next_servers"):
+                metadata["next_servers"] = next_servers
+                inputs_serialized.metadata = MSGPackSerializer.dumps(metadata)
+                event = {
+                    "source_peer_id": str(self.span.peer_id),
+                    "source_blocks": [int(self.span.start), int(self.span.end)],
+                    "position": int(self._position),
+                    "step_id": str(metadata.get("step_id", "")),
+                    "targets": [
+                        {
+                            "peer_id": str(peer_id),
+                            "blocks": [int(start), int(end)],
+                        }
+                        for peer_id, _session_id, start, end in next_servers
+                    ],
+                }
+                runtime["s2s_push_plans"].append(event)
+                print(
+                    "MFC_CLIENT_S2S_PUSH_PLAN=" + json.dumps(event, sort_keys=True),
+                    flush=True,
+                )
+    return await _original_server_span_rpc_step(self, inputs_serialized)
+
+
+_ServerInferenceSession._step = _matrixflow_server_span_rpc_step
 
 
 def _is_online(server_info) -> bool:
@@ -426,6 +471,7 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
         raise RuntimeError("Petals KV session is not available")
 
     runtime["span_timings"] = []
+    runtime["s2s_push_plans"] = []
     generation_start = time.perf_counter()
     input_ids = tokenizer(prompt, return_tensors="pt").input_ids
     if input_ids.ndim != 2 or input_ids.shape[0] != 1:
@@ -528,6 +574,7 @@ def _generate_tokens(prompt: str, max_new_tokens: int, on_token=None) -> dict:
         "peer_rtts_seconds": runtime["peer_rtts_seconds"],
         "use_server_to_server": runtime["use_server_to_server"],
         "span_timings": list(runtime["span_timings"]),
+        "server_to_server_push_plans": list(runtime["s2s_push_plans"]),
     }
     runtime["request_count"] += 1
     runtime["last_metrics"] = result
