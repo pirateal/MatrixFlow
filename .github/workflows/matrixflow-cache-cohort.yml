@@ -26,32 +26,32 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - name: Compile benchmark
+      - name: Compile persistent L3 worker
         run: g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/cache_fabric/cache_fabric_bench.cpp -o cache_fabric_bench
       - name: Identify this runner and cache topology
         run: |
           lscpu
           lscpu -e=CPU,CORE,SOCKET,NODE,CACHE,ONLINE || true
-      - name: Run cache-resident MatrixFlow workload
+      - name: Identify runner and run initial cache probe
         run: |
+          lscpu
+          lscpu -e=CPU,CORE,SOCKET,NODE,CACHE,ONLINE || true
           mkdir -p out
-          ./cache_fabric_bench ${{ matrix.id }} out/node-${{ matrix.id }}.txt | tee out/console.txt
-          echo "cohort_node=${{ matrix.id }} active=PASS"
-          sleep 20
+          ./cache_fabric_bench ${{ matrix.id }} out/node-${{ matrix.id }}.txt 3 | tee out/probe.txt
+      - name: Keep qualifying node computing in its L3-sized working set
+        run: |
+          l3=$(awk '$1=="l3_bytes"{print $2}' out/node-${{ matrix.id }}.txt)
+          if [ "$l3" -ge 268435456 ]; then
+            echo "HIGH_CACHE_NODE_ACTIVE=PASS l3_bytes=$l3"
+            ./cache_fabric_bench ${{ matrix.id }} out/node-${{ matrix.id }}.txt 240 | tee out/fabric-compute.txt
+          else
+            echo "HIGH_CACHE_NODE_ACTIVE=NO l3_bytes=$l3"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: cache-cohort-node-${{ matrix.id }}
           path: out/
           if-no-files-found: error
-      - name: Keep qualifying high-cache runner active for selection
-        run: |
-          l3=$(awk '$1=="l3_bytes"{print $2}' out/node-${{ matrix.id }}.txt)
-          if [ "$l3" -ge 268435456 ]; then
-            echo "HIGH_CACHE_NODE_ACTIVE=PASS l3_bytes=$l3"
-            sleep 300
-          else
-            echo "HIGH_CACHE_NODE_ACTIVE=NO l3_bytes=$l3"
-          fi
   verify_four_node_cohort:
     needs: cache_node
     runs-on: ubuntu-24.04
@@ -61,7 +61,7 @@ jobs:
           pattern: cache-cohort-node-*
           path: inbox
           merge-multiple: false
-      - name: Verify four concurrent high-cache nodes
+      - name: Verify four-node cache capacity and workload outputs
         run: |
           set -euo pipefail
           : > cohort.tsv
