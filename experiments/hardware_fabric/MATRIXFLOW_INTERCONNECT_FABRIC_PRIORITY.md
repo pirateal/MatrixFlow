@@ -120,3 +120,28 @@ A result is not called "RDMA working" until all are true:
 3. Identify whether any runner pair has routable RDMA-capable interfaces; if not, document the missing infrastructure instead of simulating success.
 4. Seek an authorised two-node RDMA environment for the first real transfer.
 5. Integrate only after a true remote-memory operation is proven.
+
+## Verified GitHub-hosted runner RDMA inventory (run 52068224131)
+
+The four downloaded JSON artifacts were inspected rather than relying on the earlier verbal summary:
+
+| Sample | Guest-visible CPU | RDMA device | Port observation | Assessment |
+|---|---|---|---|---|
+| linux-x64-1 | AMD EPYC 9V45 | Microsoft MANA `mana_0` and `manae_0` | `mana_0` ACTIVE, Ethernet, 2.5 Gb/s reported, 16 GID slots; `manae_0` ACTIVE but zero GIDs | MANA verbs device exposed; not evidence of Mellanox |
+| linux-x64-2 | Intel Xeon 6975P-C | None listed | No verbs device | No RDMA exposed in this guest |
+| linux-x64-3 | AMD EPYC 9V74 | Mellanox vendor 0x15b3, device 0x101a; `mlx5_core`, `mlx5_0` | ACTIVE, Ethernet, 100 Gb/s reported, zero GID slots | Mellanox function and verbs device visible, but current RoCE GID table is empty |
+| linux-x64-4 | AMD EPYC 9V45 | Microsoft MANA `mana_0` and `manae_0` | `mana_0` ACTIVE, Ethernet, 2.5 Gb/s reported, 16 GID slots; `manae_0` ACTIVE but zero GIDs | MANA verbs device exposed; not evidence of Mellanox |
+
+On the Mellanox sample, the reported PCIe maximum is 16.0 GT/s x16, but the guest reported current link speed/width as unknown/zero. Do not claim the physical PCIe link is operating at that maximum. The port reports 100 Gb/s but has no GIDs, so the probe has not established a usable RoCE address on that device. The MANA samples expose RoCE v2 GID entries on `mana_0`; the probe output includes private addressing, which is intentionally not reproduced here.
+
+The four samples are separate hosted VMs. We have not established that their RDMA interfaces share a fabric, that the Mellanox sample can route to either MANA sample, or that any host hardware is passed through directly. The current evidence therefore establishes **guest-visible RDMA capabilities**, not a working inter-host RDMA fabric.
+
+### Immediate Mellanox diagnostic sequence
+
+1. On the mlx5 guest, inspect `/sys/class/infiniband/mlx5_0/ports/1/gids/` and `/sys/class/infiniband/mlx5_0/ports/1/gid_attrs/` alongside `ibv_devinfo -v`.
+2. Map the RDMA port to its netdev and inspect that netdev's addresses and routes, without publishing private addresses.
+3. Check whether the provider exposes a usable RoCE GID only after interface/IP configuration; do not manually configure provider-managed interfaces on hosted runners.
+4. Re-run `ucx_info -d` and check whether UCX enumerates `mlx5_0` as an available device/transport.
+5. Only then attempt peer connection, and only on an explicitly authorised network where both endpoints are known to be reachable.
+
+The 100 Gb/s report is an advertised device/port rate, not a measured application throughput result.
