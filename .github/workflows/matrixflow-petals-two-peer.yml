@@ -5,6 +5,8 @@ on:
     branches: [cache-aware-matrixflow-lab]
     paths:
       - .github/workflows/matrixflow-petals-two-peer.yml
+      - experiments/petals-eight-worker/run_client_ipfs.py
+      - experiments/petals-eight-worker/TWO_PEER_DISTRIBUTED_INFERENCE_MILESTONE.md
   workflow_dispatch:
 
 permissions:
