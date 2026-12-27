@@ -7,7 +7,9 @@ on:
       - "experiments/distributed_tcp_fabric/test_mfnf_tile_envelope.py"
       - "experiments/distributed_tcp_fabric/mf_tcp_protocol.py"
       - "experiments/distributed_tcp_fabric/mfnf_two_worker_tile.py"
-      - "experiments/distributed_tcp_fabric/test_mfnf_two_worker_tile.py"\n      - "experiments/distributed_tcp_fabric/mfnf_loopback_relay.py"\n      - "experiments/distributed_tcp_fabric/test_mfnf_loopback_relay.py"
+      - "experiments/distributed_tcp_fabric/test_mfnf_two_worker_tile.py"
+      - "experiments/distributed_tcp_fabric/mfnf_loopback_relay.py"
+      - "experiments/distributed_tcp_fabric/test_mfnf_loopback_relay.py"
       - ".github/workflows/mfnf-tile-envelope-tests.yml"
   pull_request:
     paths:
@@ -90,7 +92,6 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m unittest -v test_mfnf_tile_envelope.py test_mf_tcp_protocol.py test_mfnf_two_worker_tile.py test_mfnf_loopback_relay.py
-
   authenticated-loopback-relay:
     runs-on: ubuntu-latest
     timeout-minutes: 5
