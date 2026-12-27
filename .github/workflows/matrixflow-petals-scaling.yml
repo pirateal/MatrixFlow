@@ -154,6 +154,7 @@ jobs:
       - name: Discover scenario peers and measure forward plus token generation
         timeout-minutes: 13
         env:
+          SCENARIO: "${{ matrix.scenario }}"
           MF_EXPECTED_BLOCKS: "24"
           MF_EXPECTED_WORKERS: "${{ matrix.workers }}"
           MF_ROUTE_TIMEOUT: "480"
@@ -174,12 +175,9 @@ jobs:
           data["scenario"] = os.environ["SCENARIO"]
           data["expected_workers"] = int(os.environ["MF_EXPECTED_WORKERS"])
           data["generation_tokens_per_second_including_session"] = data["generated_tokens"] / data["generation_seconds"]
-          p.write_text(json.dumps(data, indent=2) + "\\n")
+          p.write_text(json.dumps(data, indent=2) + "\n")
           print("SCALING_METRICS=" + json.dumps(data, sort_keys=True))
           PY
-        env:
-          SCENARIO: ${{ matrix.scenario }}
-          MF_EXPECTED_WORKERS: ${{ matrix.workers }}
       - name: Upload scenario metrics and log
         if: always()
         uses: actions/upload-artifact@v4
