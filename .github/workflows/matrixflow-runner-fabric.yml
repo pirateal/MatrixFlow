@@ -58,8 +58,37 @@ jobs:
           name: worker-${{ matrix.id }}
           path: out/result.txt
           if-no-files-found: error
-  aggregator:
+  peer_exchange:
     needs: worker
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - id: 0
+            runner: ubuntu-24.04
+          - id: 1
+            runner: ubuntu-22.04
+          - id: 2
+            runner: ubuntu-24.04
+          - id: 3
+            runner: ubuntu-22.04
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: worker-*
+          path: inbox
+          merge-multiple: false
+      - name: Compile peer receiver
+        run: g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/runner_fabric/runner_fabric.cpp -o runner_fabric
+      - name: Receive and validate every peer shard
+        run: |
+          ./runner_fabric verify inbox
+          echo "peer_node=${{ matrix.id }} received_and_verified=4"
+  aggregator:
+    needs: peer_exchange
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
