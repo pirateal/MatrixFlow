@@ -31,12 +31,22 @@ jobs:
           python3 - <<'PY'
           import json
           r=json.load(open("benchmark-selftest.json"))
-          assert r["schema"] == "matrixflow.6975pc.cache-bench.v1"
+          assert r["schema"] == "matrixflow.6975pc.cache-bench.v2"
           assert r["fp4_packing_z16_gf2"]["roundtrip_mismatches"] == 0
+assert "z16_checksum" in r["fp4_packing_z16_gf2"]
+assert "gf2_checksum" in r["fp4_packing_z16_gf2"]
           assert all(x["exact"] for x in r["tiled_int4_like_gemm"])
           assert len(r["working_set_sweep"]) == 3
           assert len(r["dependent_random_latency"]) == 1
           assert r["working_set_sweep"][-1]["parallel_read"]
+for point in r["working_set_sweep"]:
+    for field in ("cacheline_read_gbs", "read_modify_write_payload_gbs", "random_gather_mops"):
+        value = point[field]
+        assert 0 < value < 1000, (point["working_set_mib"], field, value)
+    for field in ("read_checksum", "read_modify_write_checksum", "random_gather_checksum"):
+        assert field in point
+for point in r["working_set_sweep"][-1]["parallel_read"]:
+    assert 0 < point["cacheline_read_gbs"] < 1000
           print("BENCHMARK_HARNESS_SELFTEST=PASS")
           print("CPU:", r["cpu_model"])
           print("vCPUs:", r["logical_cpus"])
