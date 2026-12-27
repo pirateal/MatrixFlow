@@ -47,3 +47,15 @@ Every claimed improvement must include:
 6. A serial CPU baseline and a conventional transport/runtime baseline.
 
 Correctness, connectivity, throughput and useful system-level speedup are four separate acceptance gates.
+
+
+## Four-runner GitHub-native all-to-all additions — 27 December 2026
+
+The project now also includes the latest four-worker artifact exchange implementation from MatrixFlow main:
+
+- `.github/workflows/matrixflow-four-cpu-all-to-all.yml` with `experiments/github_native_fabric/four_worker_all_to_all.py` and `docs/MATRIXFLOW_FOUR_CPU_ALL_TO_ALL.md`.
+- `.github/workflows/matrixflow-github-native-four-runner.yml` with `experiments/github_native_fabric/four_runner_all_to_all.py` and `docs/MATRIXFLOW_GITHUB_NATIVE_FOUR_RUNNER_FABRIC.md`.
+
+These designs target four independent CPU workers and 12 directed peer edges using GitHub Actions Artifacts as asynchronous store-and-forward. The intended acceptance condition is that each worker verifies three incoming peer payloads and receives three acknowledgements for its outgoing payload.
+
+**Current status: not passed.** The latest observed runs for the four-runner workflow (52102597269 and 52102608141, 27 December 2026) concluded failure and returned no workflow jobs in the run-jobs endpoint. No successful four-runner all-to-all result is recorded yet. The two-runner GitHub-native exchange remains the separate passed control ([52101879486](https://github.com/pirateal/MatrixFlow/actions/runs/52101879486)). Diagnose the jobless workflow failure before claiming the four-worker extension works.
