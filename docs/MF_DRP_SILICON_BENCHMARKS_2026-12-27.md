@@ -14,14 +14,14 @@ The previous cache-fabric worker used a floating-point dot product and labelled 
 
 ### Cache and memory probe
 
-Source: \`experiments/cache_fabric/cache_probe_bench.cpp\`
+Source: `experiments/cache_fabric/cache_probe_bench.cpp`
 
 It records the CPU model, unique cache instances exposed by Linux sysfs, shared-CPU masks, and AVX2 / AVX-512 feature flags. It then sweeps per-array working sets from 32 KiB to 256 MiB:
 
-- \`read_sum\`: load and accumulate; useful as a load/reduction measurement, not a pure bandwidth number.
-- \`copy\`: one read plus one write per element.
-- \`triad\`: two reads plus one write per element.
-- \`pointer_chase\`: dependent random loads over 16 KiB to 32 MiB node arrays. The reported ns/load is latency-oriented, not bandwidth.
+- `read_sum`: load and accumulate; useful as a load/reduction measurement, not a pure bandwidth number.
+- `copy`: one read plus one write per element.
+- `triad`: two reads plus one write per element.
+- `pointer_chase`: dependent random loads over 16 KiB to 32 MiB node arrays. The reported ns/load is latency-oriented, not bandwidth.
 
 Each streaming case runs for a bounded interval and reports measured bytes, passes, elapsed time, and checksum. Pointer-chase runs use warm-up plus three timed samples and report the median.
 
@@ -29,7 +29,7 @@ The benchmark never claims that cache can be reserved. The sizes are probe worki
 
 ### Packed INT4 compute probe
 
-Source: \`experiments/cpu_lattice_lab/int4_gemm_bench.cpp\`
+Source: `experiments/cpu_lattice_lab/int4_gemm_bench.cpp`
 
 The benchmark uses square matrices of 64, 128, 256 and 512. Both operands are signed INT4 values in the range -8..7. B is staged in transposed row-major form so each output dot product reads contiguous packed data.
 
@@ -37,9 +37,9 @@ Input generation, B transpose and packed layout staging happen before the timed 
 
 It compares:
 
-- \`scalar_packed\`: scalar nibble extraction and signed extension; correctness oracle.
-- \`unpacked_i8\`: pre-staged INT8 values, allowing the compiler to optimize the dot loop.
-- \`fused_packed_avx2\`: AVX2 nibble expansion and multiply-add directly from packed input, without decoded scratch arrays.
+- `scalar_packed`: scalar nibble extraction and signed extension; correctness oracle.
+- `unpacked_i8`: pre-staged INT8 values, allowing the compiler to optimize the dot loop.
+- `fused_packed_avx2`: AVX2 nibble expansion and multiply-add directly from packed input, without decoded scratch arrays.
 
 All paths use 64-bit output accumulators and compare every output element with the scalar packed reference. The reported GOPS is defined as two operations per multiply-accumulate (multiply + add). Timings include output allocation but exclude input generation and staging. Results are single-threaded per process.
 
@@ -47,12 +47,12 @@ All paths use 64-bit output accumulators and compare every output element with t
 
 The code was compiled with:
 
-\`\`\`bash
+```bash
 g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/cache_fabric/cache_probe_bench.cpp -o cache_probe_bench
 g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/cpu_lattice_lab/int4_gemm_bench.cpp -o int4_gemm_bench
 ./cache_probe_bench 0.04
 ./int4_gemm_bench 3
-\`\`\`
+```
 
 Both completed successfully in the current tool container. Its visible environment was a KVM virtual machine exposing three vCPUs while reporting an AMD EPYC 9V74 model; AVX2 and AVX-512 VNNI were visible. These measurements are preliminary container results, not bare-metal specifications or guaranteed GitHub-hosted runner performance.
 
@@ -64,7 +64,7 @@ Both completed successfully in the current tool container. Its visible environme
 | Pre-staged INT8 | 19.152 ms | 14.016 GOPS | 14.4× vs scalar packed |
 | Fused packed AVX2 | 7.125 ms | 37.677 GOPS | 2.69× vs pre-staged INT8 |
 
-All three paths produced the same checksum: \`2836178762795063457\`. Every output element matched the scalar reference.
+All three paths produced the same checksum: `2836178762795063457`. Every output element matched the scalar reference.
 
 The fused AVX2 kernel therefore showed a **2.69× compute-kernel improvement over the pre-staged INT8 loop in this particular virtualised environment**. The 38.7× ratio against the scalar packed oracle is not the preferred headline comparison because the scalar oracle deliberately performs per-element nibble extraction and is not an optimized SIMD baseline.
 
@@ -76,9 +76,9 @@ For the 256 MiB per-array working set in the same environment, the probe recorde
 
 ## Hosted runner experiment
 
-Workflow: \`.github/workflows/mf-drp-silicon-bench.yml\`
+Workflow: `.github/workflows/mf-drp-silicon-bench.yml`
 
-The workflow runs one benchmark process at a time on each of four independent hosted runner VMs, saves raw CSV output, and captures \`lscpu\`, the CPU model, hostname, and compiler version. The aggregation job validates that each worker produced successful cache and INT4 results and creates a combined report artifact.
+The workflow runs one benchmark process at a time on each of four independent hosted runner VMs, saves raw CSV output, and captures `lscpu`, the CPU model, hostname, and compiler version. The aggregation job validates that each worker produced successful cache and INT4 results and creates a combined report artifact.
 
 This is an isolated silicon-characterisation run. It does not yet claim distributed speedup. The next experiment can use the observed per-worker cache, latency and INT4 throughput to choose one logical shard per host, then compare one-, two- and four-host execution using the same total work and an optimized single-host reference.
 
@@ -94,7 +94,7 @@ This is an isolated silicon-characterisation run. It does not yet claim distribu
 
 ## Hosted run #1 — four independent silicon candidates
 
-GitHub Actions run [#52059785482](https://github.com/pirateal/MatrixFlow/actions/runs/52059785482) completed successfully on 27 December 2026. All four candidate VMs, the artifact uploads and the aggregation job passed. The workflow created one candidate artifact per VM plus a combined \`mf-drp-hosted-silicon-results\` artifact.
+GitHub Actions run [#52059785482](https://github.com/pirateal/MatrixFlow/actions/runs/52059785482) completed successfully on 27 December 2026. All four candidate VMs, the artifact uploads and the aggregation job passed. The workflow created one candidate artifact per VM plus a combined `mf-drp-hosted-silicon-results` artifact.
 
 All four candidates reported AVX2 and a 32 MiB L3 cache. The hosted VM model strings were:
 
@@ -113,7 +113,7 @@ The VM-visible L3 is 32 MiB on each; the marketing/core-count strings describe t
 | 2 / EPYC 9V74 | 17.920 | 38.754 | 2.16× | 6.927 ms |
 | 3 / EPYC 9V74 | 18.196 | 44.088 | 2.42× | 6.089 ms |
 
-The four fused kernels all produced checksum \`2836178762795063457\`, and each run performed full element-by-element comparison against the scalar packed reference.
+The four fused kernels all produced checksum `2836178762795063457`, and each run performed full element-by-element comparison against the scalar packed reference.
 
 The pre-staged INT8 baseline varied substantially between VM CPU models. This is a useful result: the value of a MatrixFlow packed kernel is not just its own instruction throughput; it also depends on the quality of the native compiler baseline and the CPU execution characteristics. Candidate 0's INT8 loop was already fast, leaving only 1.25× for the fused kernel, while candidate 1's baseline was much slower and the fused kernel was 4.41× faster. Do not collapse these into one universal speedup number.
 
@@ -183,7 +183,7 @@ This is a measured compute-only result for this INT4 GEMM and these hosted VMs. 
 
 ### Exactness and data movement boundaries
 
-The complete output checksum was **\`2836178762795063457\`**, matching the earlier single-host and silicon-characterisation runs. All four row ranges were present exactly once, all per-shard packet checksums passed, each worker matched its own scalar shard reference, and the coordinator matched every element of the assembled output against the full scalar reference.
+The complete output checksum was **`2836178762795063457`**, matching the earlier single-host and silicon-characterisation runs. All four row ranges were present exactly once, all per-shard packet checksums passed, each worker matched its own scalar shard reference, and the coordinator matched every element of the assembled output against the full scalar reference.
 
 The run uses GitHub Actions artifact store-and-forward for the four output packets. Each VM deterministically regenerates the same test inputs locally from the fixed seed, so this run does not yet test input broadcasting, network distribution of model weights, peer-to-peer communication, or transport-inclusive application latency. Artifact transfer, worker startup, local input generation/packing and coordinator validation are excluded from the compute-only speedup.
 
