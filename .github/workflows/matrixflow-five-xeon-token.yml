@@ -1,5 +1,5 @@
-name: MatrixFlow Five Xeon 6975P-C Qwen32B Token Benchmark
-run-name: Acquire five exact Xeon 6975P-C hosts and benchmark Qwen2.5-32B
+name: MatrixFlow Five-Node Best Available CPU Token Benchmark
+run-name: Acquire five best available CPU hosts (5-minute window) and benchmark Qwen2.5-32B
 
 on:
   push:
@@ -99,7 +99,7 @@ jobs:
         candidate: ["000", "001", "002", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014", "015", "016", "017", "018", "019", "020", "021", "022", "023", "024", "025", "026", "027", "028", "029", "030", "031", "032", "033", "034", "035", "036", "037", "038", "039", "040", "041", "042", "043", "044", "045", "046", "047", "048", "049", "050", "051", "052", "053", "054", "055", "056", "057", "058", "059", "060", "061", "062", "063", "064", "065", "066", "067", "068", "069", "070", "071", "072", "073", "074", "075", "076", "077", "078", "079", "080", "081", "082", "083", "084", "085", "086", "087", "088", "089", "090", "091", "092", "093", "094", "095", "096", "097", "098", "099"]
     steps:
       - uses: actions/checkout@v4
-      - name: Stop probing after five exact machines have qualified
+      - name: Stop probing after all candidate slots have reported
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -108,8 +108,8 @@ jobs:
           GH_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          python3 experiments/five_xeon_token/orchestrator.py gate --target "$TARGET_COUNT"
-      - name: Inspect exact CPU, 480 MiB L3, CPU threads, RAM and disk
+          python3 experiments/five_xeon_token/orchestrator.py gate --target 100
+      - name: Inventory and benchmark candidate CPU, cache, RAM and disk
         id: probe
         if: steps.gate.outputs.continue == 'true'
         env:
@@ -118,11 +118,11 @@ jobs:
           set -euo pipefail
           python3 experiments/five_xeon_token/orchestrator.py probe \
             --worker-id "$WORKER_ID" --output "candidate-$WORKER_ID.json"
-      - name: Publish exact-match candidate report
+      - name: Publish candidate hardware and CPU benchmark report
         if: steps.probe.outputs.qualified == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: mf-five-token-hit-${{ matrix.candidate }}
+          name: mf-five-token-candidate-${{ matrix.candidate }}
           path: candidate-${{ matrix.candidate }}.json
           retention-days: 1
           if-no-files-found: error
@@ -291,7 +291,7 @@ jobs:
           retention-days: 7
 
   coordinator:
-    name: Coordinate five retained Xeon workers and run token benchmark
+    name: Coordinate five retained best-available CPU workers and run token benchmark
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
@@ -324,7 +324,7 @@ jobs:
           path: bootstrap/
           retention-days: 1
           if-no-files-found: error
-      - name: Acquire five exact Xeon 6975P-C and 480 MiB L3 machines
+      - name: Acquire the five best available CPU machines (hard 300-second window)
         id: acquire
         env:
           GH_TOKEN: ${{ github.token }}
@@ -334,7 +334,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 experiments/five_xeon_token/orchestrator.py select \
-            --target "$TARGET_COUNT" --timeout 7200 --output selection/selection.json
+            --target "$TARGET_COUNT" --timeout 300 --output selection/selection.json
       - name: Publish exact five-worker selection
         uses: actions/upload-artifact@v4
         with:
