@@ -338,3 +338,15 @@ The four workers computed a complete 512×512×512 packed-INT4 GEMM in parallel.
 
 This proves that MatrixFlow's current output-row sharding can run on a homogeneous, cache-rich four-VM cohort while retaining exact numerical output. It remains an artifact-relayed prototype: it does not yet distribute the input tensor or weights over direct peer links, and excludes transfer, start-up and reconstruction overhead from the speedup. The per-VM cache measurements are guest-visible descriptions, not exclusive cache reservations.
 
+
+
+## Larger homogeneous INT4 worker cohort — 27 December 2026
+
+The v2 distributed GEMM worker now supports dimension-generic row shards and compact binary packets. Hosted Actions run [#52065850636](https://github.com/pirateal/MatrixFlow/actions/runs/52065850636) reacquired the known Intel Xeon 6975P-C CPU/cache fingerprint from 144 fresh Ubuntu 24.04 candidates. Thirty-two matched the full fingerprint (7–9 candidates per shard slot).
+
+Four selected VMs computed a 4096 × 4096 × 4096 packed-INT4 GEMM, or 68,719,476,736 MACs. The coordinator measured 23.830363 seconds of common execution overlap and verified every output element against the full INT64 scalar reference. Exact checksum: 16479496863165681904.
+
+The slowest selected shard took 1,129.806538 ms/pass against a matched full single-host baseline of 4,504.06918 ms, producing **3.9866× compute-only speedup** and **99.6646% four-worker efficiency**. This is consistent with the earlier 512³ homogeneous result and demonstrates scaling beyond the small cache-resident test.
+
+The v2 packet format stores checked INT32 output values only after INT64 computation; the coordinator restores them to INT64 and verifies the full reference. This reduces packet expansion compared with decimal text. The 4096 test still uses deterministic local input generation and GitHub Actions artifact store-and-forward; direct input broadcast, live worker leases, peer communication and transport-inclusive timing remain the next system milestones.
+
