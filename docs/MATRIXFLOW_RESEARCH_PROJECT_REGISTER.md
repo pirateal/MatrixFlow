@@ -260,3 +260,12 @@ The following order maximises reuse between projects:
 - The initial bridge path is slower than scalar packed arithmetic (about 31–33M vs 225–233M nodes/s) because it converts to planes and immediately reconstructs. The next experiment should preserve bit-plane state across multiple operations to amortize conversion.
 - Circuit CI now runs the bridge self-test and small baseline; manual dispatch defaults to quick mode and full sweeps require explicit selection.
 - Detailed design: `docs/MATRIXFLOW_FP4_CIRCUIT_BRIDGE.md`.
+
+
+## Persistent FP4 plane-chain experiment — 2026-12-28
+
+- Extended the FP4 bridge with row-major 8×8 tile addressing (64 lanes per tile).
+- Added the fused sequence `Z16_ADD(A,B) → GF2_XOR(result,C) → Z16_ADD(result,D)`, keeping both intermediate results in bit planes and reconstructing only the final output.
+- Added an exhaustive test of all (16^4=65,536) input combinations and a 65,539-node randomized odd-tail case.
+- The quick benchmark now preserves the initial conversion-heavy single-op baseline and adds a median-timed persistent-chain comparison with identical packed inputs, exact output checks and alternating implementation order.
+- CI run [52136293971](https://github.com/pirateal/MatrixFlow/actions/runs/52136293971) was queued at documentation time; no persistent-chain performance numbers are claimed until its artifact is available.
