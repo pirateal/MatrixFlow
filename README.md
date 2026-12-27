@@ -136,6 +136,8 @@ See [Remote Media Offload architecture and milestones](docs/REMOTE_MEDIA_OFFLOAD
 
 ## Distributed CPU Runner Fabric
 
+- [Consolidated communication record](docs/GITHUB_RUNNER_COMMUNICATION.md) — evidence from the bidirectional exchange, authenticated four-runner TCP bridge, and next llama.cpp RPC validation steps.
+
 MatrixFlow has verified bidirectional message exchange between independent GitHub-hosted CPU runners, followed by a four-runner authenticated reverse-tunnel bridge. These are separate milestones: the first uses GitHub Actions artifacts for store-and-forward messages; the second provides live TCP echo paths through pinned Chisel tunnels.
 
 - [GitHub-native bidirectional runner exchange](docs/MATRIXFLOW_GITHUB_NATIVE_BIDIRECTIONAL_FABRIC.md) — two successful runs, 4 MiB each direction.
