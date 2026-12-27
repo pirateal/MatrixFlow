@@ -130,3 +130,35 @@ This proves the mapping is exactly reversible over its finite domain. It does **
 4. Turn the reversible 4D mapping into a useful lattice operator and benchmark the full encode-operate-decode path. Reject it if it only adds work.
 
 These are separate bounded experiments, not replacements for earlier endurance results. Hosted runner CPU allocations differ, so only within-runner ratios are compared.
+
+
+## Staged AVX2 multi-output INT4 kernel — run 22
+
+Run: GitHub Actions run `52048194913`, commit `b88a5ec9325ef7277216c37c8d6173b5a5935df6`. All four jobs completed successfully. The portable variants correctly skipped the AVX2-only benchmark. Both AVX2 variants compiled and executed the new multi-output kernel at 64³, 128³ and 256³.
+
+The kernel stages B in reduction-major order, broadcasts one A value, and updates eight int32 output-column accumulators in AVX2 lanes. It checks every measured tile configuration against the exact packed reference.
+
+### Best tested AVX2 staged configuration
+
+| Runner | Shape | M tile | K tile | Staged scalar | Staged AVX2 | AVX2 / scalar | Packed reference / AVX2 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Ubuntu 22.04 AVX2 | 64³ | 8 | 32 | 0.1731 ms | 0.1341 ms | 1.29× | 4.63× |
+| Ubuntu 22.04 AVX2 | 128³ | 8 | 32 | 1.4010 ms | 1.0983 ms | 1.28× | 10.14× |
+| Ubuntu 22.04 AVX2 | 256³ | 8 | 32 | 11.1094 ms | 8.6425 ms | 1.29× | 11.76× |
+| Ubuntu 24.04 AVX2 | 64³ | 8 | 32 | 0.0863 ms | 0.0758 ms | 1.14× | 3.34× |
+| Ubuntu 24.04 AVX2 | 128³ | 8 | 32 | 0.7225 ms | 0.6381 ms | 1.13× | 3.23× |
+| Ubuntu 24.04 AVX2 | 256³ | 8 | 32 | 5.7025 ms | 5.5569 ms | 1.03× | 11.58× |
+
+All listed outputs, and all other tested tile configurations, returned `correctness=PASS`. K tile 64 was generally not better than K tile 32. The AVX2 improvement over the staged scalar implementation is modest and runner-dependent; it is not evidence of a universal 1.3× gain. The much larger packed-reference ratios include the benefit of staging/reuse as well as SIMD, so they must not be attributed to AVX2 alone.
+
+### Follow-up corrections
+
+The first run exposed two reporting/maintenance issues:
+- The AVX2 benchmark text was printed in job logs but omitted from uploaded artifacts. The workflow artifact list has now been corrected.
+- GCC emitted an ignored-attributes warning for a `std::vector<__m256i>` accumulator. The implementation now uses a fixed AVX2 accumulator array to remove that warning.
+
+The warning cleanup and artifact correction are committed after run 22 and require the next workflow run for validation.
+
+### Engineering decision
+
+Keep the multi-output AVX2 path as a measured candidate, not yet the default. The next optimization should reduce staging overhead and improve B/A tile reuse while preserving eight independent output accumulators. Then test irregular dimensions and a representative neural projection. The current benchmark uses square matrices, deterministic synthetic INT4 data, and hosted virtual CPUs; it is not a transformer/MoE benchmark.
