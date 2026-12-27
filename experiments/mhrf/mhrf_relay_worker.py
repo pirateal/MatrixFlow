@@ -29,8 +29,8 @@ def publish(base,secret,tid,sender,receiver,nonce,leg,payload):
     if obj["bytes"]!=len(payload) or obj["sha256"]!=hashlib.sha256(payload).hexdigest():
         raise RuntimeError("relay publish manifest mismatch")
 
-def ack(base,secret,tid,sender,nonce,leg):
-    code,raw=post(base,secret,"/ack",json.dumps({"transfer_id":tid,"sender":sender,"nonce":nonce,"leg":leg}).encode())
+def ack(base,secret,tid,receiver,nonce,leg):
+    code,raw=post(base,secret,"/ack",json.dumps({"transfer_id":tid,"receiver":receiver,"nonce":nonce,"leg":leg}).encode())
     if code!=200: raise RuntimeError("ack failed: HTTP "+str(code))
 
 def main():
