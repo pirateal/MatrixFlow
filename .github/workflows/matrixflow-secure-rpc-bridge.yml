@@ -1,0 +1,221 @@
+name: MatrixFlow Secure RPC Transport Bridge
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: matrixflow-secure-rpc-bridge
+  cancel-in-progress: true
+
+jobs:
+  runner:
+    name: Secure RPC bridge runner ${{ matrix.node }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Chisel and verify release checksum
+        run: |
+          set -euo pipefail
+          VERSION=1.13.1
+          BASE="https://github.com/jpillora/chisel/releases/download/v${VERSION}"
+          curl -fsSL "${BASE}/chisel_${VERSION}_linux_amd64.gz" -o /tmp/chisel.gz
+          curl -fsSL "${BASE}/chisel_${VERSION}_checksums.txt" -o /tmp/chisel_checksums.txt
+          grep "chisel_${VERSION}_linux_amd64.gz" /tmp/chisel_checksums.txt | sha256sum -c -
+          gzip -dc /tmp/chisel.gz > /tmp/chisel
+          chmod 0755 /tmp/chisel
+          /tmp/chisel --version
+
+      - name: Runner 0 creates bootstrap identity and public HTTPS rendezvous
+        if: matrix.node == 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y curl openssl
+          curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+
+          mkdir -p bridge-bootstrap
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out /tmp/bridge-ca-private.pem
+          openssl pkey -in /tmp/bridge-ca-private.pem -pubout -out bridge-bootstrap/bootstrap-public.pem
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:9000 >/tmp/cloudflared-bridge.log 2>&1 &
+          for i in $(seq 1 90); do
+            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared-bridge.log | head -n1 || true)
+            if [ -n "$URL" ]; then printf '%s\n' "$URL" > bridge-bootstrap/rendezvous-url.txt; break; fi
+            sleep 2
+          done
+          test -s bridge-bootstrap/rendezvous-url.txt
+          echo "Rendezvous URL established (not an RPC endpoint)."
+      - uses: actions/upload-artifact@v4
+        if: matrix.node == 0
+        with:
+          name: mf-rpc-bootstrap
+          path: bridge-bootstrap/
+          retention-days: 1
+
+      - name: Workers retrieve public bootstrap and publish encrypted credentials
+        if: matrix.node != 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          NODE: ${{ matrix.node }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 120); do
+            rm -rf bootstrap
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-rpc-bootstrap --dir bootstrap >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          test -s bootstrap/bootstrap-public.pem
+          test -s bootstrap/rendezvous-url.txt
+
+          mkdir -p worker-auth
+          USERNAME="mf-worker-${NODE}"
+          PASSWORD=$(openssl rand -hex 32)
+          printf '%s' "$PASSWORD" > /tmp/worker-password
+          chmod 0600 /tmp/worker-password
+          openssl pkeyutl -encrypt -pubin -inkey bootstrap/bootstrap-public.pem \
+            -in /tmp/worker-password -out worker-auth/password.enc \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
+          printf '%s\n' "$USERNAME" > worker-auth/username.txt
+          printf '%s\n' "$(cat bootstrap/rendezvous-url.txt)" > worker-auth/rendezvous-url.txt
+          echo "Worker credential encrypted for coordinator; plaintext is runner-local only."
+      - uses: actions/upload-artifact@v4
+        if: matrix.node != 0
+        with:
+          name: mf-rpc-auth-${{ matrix.node }}
+          path: worker-auth/
+          retention-days: 1
+
+      - name: Worker starts localhost echo service and waits for server pin
+        if: matrix.node != 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          NODE: ${{ matrix.node }}
+        run: |
+          set -euo pipefail
+          python3 runner-rpc/echo_worker.py --port 50052 >/tmp/echo-worker.log 2>&1 &
+          for i in $(seq 1 20); do grep -q ECHO_LISTENING /tmp/echo-worker.log && break; sleep 1; done
+          grep -q ECHO_LISTENING /tmp/echo-worker.log
+          ss -lnt | grep -q '127.0.0.1:50052'
+          for i in $(seq 1 120); do
+            rm -rf server-pin
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-rpc-server-pin --dir server-pin >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          test -s server-pin/fingerprint.txt
+          FINGERPRINT=$(cat server-pin/fingerprint.txt)
+          USERNAME=$(cat worker-auth/username.txt)
+          PASSWORD=$(cat /tmp/worker-password)
+          URL=$(cat worker-auth/rendezvous-url.txt)
+          REMOTE_PORT=$((51000 + NODE))
+          nohup /tmp/chisel client --fingerprint "$FINGERPRINT" --auth "${USERNAME}:${PASSWORD}" "$URL" \
+            "R:127.0.0.1:${REMOTE_PORT}:127.0.0.1:50052" >/tmp/chisel-client.log 2>&1 &
+          echo "Started authenticated reverse tunnel for runner $NODE."
+          sleep 75
+          grep -E 'Connected|Retrying' /tmp/chisel-client.log | tail -5 || true
+
+      - name: Runner 0 decrypts worker credentials and starts pinned Chisel server
+        if: matrix.node == 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p auth-in
+          for node in 1 2 3; do
+            ok=0
+            for attempt in $(seq 1 120); do
+              rm -rf "auth-in/$node"
+              if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name "mf-rpc-auth-$node" --dir "auth-in/$node" >/dev/null 2>&1; then ok=1; break; fi
+              sleep 2
+            done
+            test "$ok" = 1
+            openssl pkeyutl -decrypt -inkey /tmp/bridge-ca-private.pem \
+              -in "auth-in/$node/password.enc" -out "/tmp/password-$node" \
+              -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
+            chmod 0600 "/tmp/password-$node"
+          done
+
+          python3 - <<'PY'
+          import json
+          entries = {}
+          for node in (1, 2, 3):
+              username = open(f"auth-in/{node}/username.txt").read().strip()
+              password = open(f"/tmp/password-{node}").read().strip()
+              entries[f"{username}:{password}"] = [""]
+          with open("/tmp/chisel-auth.json", "w") as f:
+              json.dump(entries, f)
+          PY
+          chmod 0600 /tmp/chisel-auth.json
+
+          /tmp/chisel server --host 127.0.0.1 --port 9000 --reverse --authfile /tmp/chisel-auth.json >/tmp/chisel-server.log 2>&1 &
+          for i in $(seq 1 30); do
+            FINGERPRINT=$(sed -n 's/.*Fingerprint //p' /tmp/chisel-server.log | head -n1)
+            if [ -n "$FINGERPRINT" ]; then break; fi
+            sleep 1
+          done
+          test -n "$FINGERPRINT"
+          mkdir -p server-pin
+          printf '%s\n' "$FINGERPRINT" > server-pin/fingerprint.txt
+      - uses: actions/upload-artifact@v4
+        if: matrix.node == 0
+        with:
+          name: mf-rpc-server-pin
+          path: server-pin/fingerprint.txt
+          retention-days: 1
+
+      - name: Runner 0 verifies all three encrypted reverse paths
+        if: matrix.node == 0
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import socket, time
+          ports = (51001, 51002, 51003)
+          deadline = time.monotonic() + 120
+          pending = set(ports)
+          while pending and time.monotonic() < deadline:
+              for port in tuple(pending):
+                  try:
+                      with socket.create_connection(("127.0.0.1", port), timeout=2):
+                          pending.remove(port)
+                  except OSError:
+                      pass
+              if pending:
+                  time.sleep(2)
+          if pending:
+              raise SystemExit(f"Reverse tunnel listeners did not appear: {sorted(pending)}")
+          print("ALL_THREE_REVERSE_LISTENERS=READY")
+          PY
+          python3 runner-rpc/verify_bridge.py --ports 51001 51002 51003 --size-mib 2 --timeout 45 | tee bridge-verification.txt
+          {
+            echo "## MatrixFlow secure RPC transport bridge"
+            echo ""
+            echo "- Runner count: 4"
+            echo "- Local RPC-style echo services: 3"
+            echo "- Reverse tunnels: 3"
+            echo "- Public RPC ports: none"
+            echo "- Chisel host fingerprint pinning: enabled"
+            echo "- Worker credentials: random, RSA-OAEP encrypted in artifacts"
+            echo "- Payload verification: 2 MiB per path with SHA-256"
+            echo ""
+            cat bridge-verification.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          rm -f /tmp/bridge-ca-private.pem /tmp/chisel-auth.json /tmp/password-* /tmp/worker-password
