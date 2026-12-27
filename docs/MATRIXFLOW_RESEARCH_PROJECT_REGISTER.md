@@ -53,7 +53,7 @@ Useful starting points: [Matrix-chip-list](../Matrix-chip-list), [Matrix-chip-li
 
 ## 2. Cache Hunter and cache-resident computing
 
-**Status:** 20-runner historical acquisition verified; exact-target per-host circuit and cache/FP4 benchmarking workflow launched and queued (run [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105)).
+**Status:** 20-runner historical acquisition verified; exact-target benchmark cohort [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105) has its first exact 6975P-C / 480 MiB L3 hit (candidate 004); its circuit sweeps are still running.
 
 **Objective:** discover high-cache CPU workers, qualify them by measured capabilities, and keep useful MatrixFlow working sets local to each host.
 
@@ -66,11 +66,11 @@ Key files:
 - [20-runner acquisition result](CACHE_HUNTER_20_XEON_6975PC_RESULTS_2026-12-27.md)
 - [Native cache/FP4 benchmark](../experiments/xeon6975pc_bench/cache_fp4_bench.cpp)
 
-**Current execution:** the 6975P-C cache benchmark cohort workflow tests up to 20 candidates in parallel, strictly filters for the exact CPU model and 480 MiB of VM-visible L3, and runs local cache/FP4 and all three circuit profiles on each match. Per-host reports include topology and benchmark evidence. **Next gate:** aggregate the reports from run [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105), confirm distinct runner identities, and identify the measured cache knee. A requested allocation size is not proof of L3 residency.
+**Current execution:** candidate 004 passed the strict CPU/L3 probe with Intel Xeon 6975P-C, 4 visible CPUs and one unified 480 MiB L3 group shared across CPUs 0–3. Its three circuit binaries compiled and all circuit self-tests passed; the full 16–512 MiB circuit sweeps are in progress. Other candidate jobs remain queued, so this is one qualified host, not a newly verified 20-host cohort. The v1 cache/FP4 throughput fields from this run are excluded because compiler review found timed-loop work could be optimised away; corrected schema v2 is under self-test in [run 52126342531](https://github.com/pirateal/MatrixFlow/actions/runs/52126342531). **Next gate:** collect the circuit artifacts, then rerun cache/FP4 with the corrected v2 harness; verify distinct runner identities and identify the measured cache knee. A requested allocation size is not proof of L3 residency.
 
 ## 3. Cache-resident virtual circuit fabric (ICRB)
 
-**Status:** isolated ALU, stateful ALU/register pipeline and recurrent two-ALU feedback prototypes implemented; all correctness and quick-profile CI passed; exact-target Xeon circuit benchmark workflow queued.
+**Status:** isolated ALU, stateful ALU/register pipeline and recurrent two-ALU feedback prototypes implemented; all correctness and quick-profile CI passed; first exact-target 6975P-C host passed all three circuit self-tests and is running full profiles.
 
 **Objective:** instantiate large populations of logical MatrixFlow circuit instances in compact matrix/bit-plane representations, then execute those instances near the CPU cores while their working data remains cache-local.
 
@@ -91,7 +91,9 @@ Files:
 - [Latest exact-target benchmark run](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105)
 - [Tracking issue #525](https://github.com/pirateal/MatrixFlow/issues/525)
 
-**Next gate:** collect and aggregate the exact-target per-host reports from run [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105), verify distinct runner IDs and exact CPU/L3 identity, and correlate all three circuit working-set curves with the existing cache/FP4 results. Then extend the circuit template toward matrix memory, additional feedback stages and richer FP4/MatrixFlow lowering.
+**Target-host validation now active:** candidate 004 in run [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105) reported Intel Xeon 6975P-C, four visible CPUs and 480 MiB VM-visible L3; all three circuit compilers and scalar-equivalence self-tests passed on that host. Its full working-set sweeps are not yet complete and no target-host circuit throughput figures are published yet. Cache/FP4 v1 bandwidth rates from that same run are invalid due to an anti-optimisation flaw; the corrected v2 harness is queued for independent self-test [52126342531](https://github.com/pirateal/MatrixFlow/actions/runs/52126342531).
+
+**Next gate:** collect and aggregate exact-target per-host circuit reports, verify distinct runner IDs and exact CPU/L3 identity, correlate all three circuit curves with a corrected cache/FP4 v2 baseline, then extend the circuit template toward matrix memory, additional feedback stages and richer FP4/MatrixFlow lowering.
 
 Terminology: this is **virtual logical circuit replication in software**. It does not physically replicate transistors or fabricate an integrated circuit. FPGA/ASIC synthesis is a separate later stage.
 
