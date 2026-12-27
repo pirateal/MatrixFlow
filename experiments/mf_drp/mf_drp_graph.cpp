@@ -2,6 +2,7 @@
 // Portable scalar backend and correctness reference for later SIMD implementations.
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
