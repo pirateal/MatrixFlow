@@ -32,11 +32,17 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(code,200)
         self.assertEqual(json.loads(obj)["payload_hex"],b"payload".hex())
         self.assertEqual(self.req(q,method="GET")[0],410)
-        ack=json.dumps({"transfer_id":"a"*32,"sender":"sender","nonce":"b"*32,"leg":"forward"}).encode()
+        ack=json.dumps({"transfer_id":"a"*32,"receiver":"receiver","nonce":"b"*32,"leg":"forward"}).encode()
         self.assertEqual(self.req("/ack",ack)[0],200)
     def test_wrong_receiver_rejected(self):
         self.store.publish("a"*32,"sender","receiver","b"*32,"forward",b"x")
         self.assertEqual(self.store.receive("a"*32,"intruder","b"*32,"forward")[0],403)
+
+    def test_ack_requires_intended_receiver(self):
+        self.store.publish("a"*32,"sender","receiver","b"*32,"forward",b"x")
+        self.assertEqual(self.store.receive("a"*32,"receiver","b"*32,"forward")[0],200)
+        self.assertEqual(self.store.ack("a"*32,"sender","b"*32,"forward")[0],403)
+        self.assertEqual(self.store.ack("a"*32,"receiver","b"*32,"forward")[0],200)
     def test_payload_and_capacity_limits(self):
         limited=RelayStore("secret",max_payload=40,max_total=64)
         self.assertEqual(limited.publish("a"*32,"s","r","b"*32,"forward",b"x"*41)[0],413)
