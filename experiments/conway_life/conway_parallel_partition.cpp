@@ -230,7 +230,8 @@ void test_partition_edges() {
     for (const unsigned density_case : {1U, 2U}) {
         auto random = seeded_grid(128, 128, 0x4d46000U + density_case);
         if (density_case == 1) {
-            for (auto &v : random.data) v = static_cast<std::uint8_t>(v && ((&v - random.data.data()) % 100 == 0));
+            for (std::size_t i = 0; i < random.data.size(); ++i)
+                random.data[i] = static_cast<std::uint8_t>(random.data[i] && (i % 100 == 0));
         } else {
             // The second seeded case retains the full random density.
         }
