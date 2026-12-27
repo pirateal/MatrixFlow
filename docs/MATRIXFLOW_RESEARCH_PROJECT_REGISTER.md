@@ -245,3 +245,10 @@ The following order maximises reuse between projects:
 - Exact-target cohort [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105) has four qualified distinct Xeon 6975P-C / 480 MiB L3 runner IDs (004, 006, 009, 018). Only 006, 009 and 018 remained active at the last check.
 - Candidate 004 passed all circuit correctness tests and completed full ALU and ALU/register working-set sweeps. The 480 MiB results were 8.796B and 1.659B bit-sliced evaluations/s respectively, with 87.33× and 140.52× comparisons to the scalar references. Candidate 004's recurrent-feedback sweep and final report were interrupted at the workflow's 35-minute timeout; treat those ALU/pipeline numbers as log-backed partial evidence, not a complete host report.
 - Raise the target job timeout before restarting the cohort. Keep the existing 20-runner concurrency ceiling and do not start another cohort while this run is active.
+## Final outcome — Xeon circuit cohort cancelled by user (2026-12-28)
+
+- Cohort [52125607105](https://github.com/pirateal/MatrixFlow/actions/runs/52125607105) was cancelled because the full run took too long. All 256 jobs are terminal; zero jobs remain queued or running.
+- Eight exact Xeon 6975P-C / 480 MiB L3 candidates qualified: 004, 006, 009, 018, 033, 038, 040 and 043. All eight compiled all three circuit implementations and passed their correctness suites.
+- Candidates 004, 006, 009 and 018 completed full ALU and ALU/register pipeline cache-size sweeps with exact output checksums. Their recurrent-feedback performance sweeps were interrupted. Candidates 033, 038, 040 and 043 did not complete full circuit performance sweeps.
+- The corrected cache/FP4 harness v2 self-test passed separately; the cohort itself used the older v1 cache/FP4 harness, so its affected bandwidth/throughput fields remain excluded.
+- Future MatrixFlow hardware tests should start small: 1–2 workers, quick 1/4/16/32 MiB profiles, early report upload, then staged expansion. The manual workflow now defaults to the quick profile; full sweeps remain opt-in.
