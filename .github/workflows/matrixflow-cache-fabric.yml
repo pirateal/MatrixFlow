@@ -5,6 +5,7 @@ on:
     paths:
       - 'experiments/cache_fabric/*.cpp'
       - 'experiments/mf_drp/*.cpp'
+      - 'experiments/mf_drp_graph/*.cpp'
       - 'experiments/mf_drp/graphs/*.mfg'
       - '.github/workflows/matrixflow-cache-fabric.yml'
   workflow_dispatch:
@@ -75,8 +76,8 @@ jobs:
         run: |
           l3=$(awk '$1=="l3_bytes"{print $2}' out/worker-${{ matrix.id }}.txt | tail -n1)
           if [ "${l3:-0}" -ge 268435456 ]; then
-            echo "QUALIFYING_L3_NODE=YES bytes=$l3; sustaining cache-resident compute for 240 seconds"
-            ./cache_fabric_bench ${{ matrix.id }} out/sustained-${{ matrix.id }}.txt 240 | tee out/sustained-console.txt
+            echo "QUALIFYING_L3_NODE=YES bytes=$l3; bounded cache-resident compute for 30 seconds"
+            ./cache_fabric_bench ${{ matrix.id }} out/sustained-${{ matrix.id }}.txt 30 | tee out/sustained-console.txt
           else
             echo "QUALIFYING_L3_NODE=NO bytes=${l3:-0}"
           fi
@@ -92,6 +93,13 @@ jobs:
             ./mf_drp worker "$shard" manifest.txt "out/partial-${{ matrix.id }}-$shard.txt"
             echo "MF_DRP_SHARD_FINISH candidate=${{ matrix.id }} shard=$shard epoch=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           done
+      - name: Compile and validate the programmable graph runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp_graph/mf_graph.cpp -o mf_graph
+          ./mf_graph graph-selftest
+          ./mf_graph run experiments/mf_drp_graph/examples/fp4_fanout_reduce.mfg out/graph-result-${{ matrix.id }}.txt
       - uses: actions/upload-artifact@v4
         with:
           name: cache-candidate-${{ matrix.id }}
@@ -152,8 +160,17 @@ jobs:
           done
           g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp.cpp -o mf_drp_verify
           ./mf_drp_verify verify combined
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp_graph/mf_graph.cpp -o mf_graph_verify
+          ./mf_graph_verify graph-selftest
+          ./mf_graph_verify run experiments/mf_drp_graph/examples/fp4_fanout_reduce.mfg graph-result.txt
           echo "MF_DRP_DISTRIBUTED_CIRCUIT=PASS"
           echo "selected_worker_count=4 distinct_candidate_count=4"
           echo "transport=GitHub Actions artifact store-and-forward (not direct peer-to-peer)"
           echo "top_four_candidate_ranking:"
           head -n 4 candidates.tsv
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-drp-graph-runtime-result
+          path: graph-result.txt
+          if-no-files-found: error
