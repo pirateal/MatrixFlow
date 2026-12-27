@@ -170,7 +170,7 @@ jobs:
             echo
             echo "**Desktop URL:** $URL"
             echo
-            echo "**VNC password:** `$VNC_PASSWORD`"
+            printf '**VNC password:** `%s`\n' "$VNC_PASSWORD"
             echo
             echo "Open the URL, connect to the desktop, then press **Enable desktop audio** to hear Linux application sound."
             echo
