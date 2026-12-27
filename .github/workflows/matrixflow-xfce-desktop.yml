@@ -1,0 +1,70 @@
+name: MatrixFlow XFCE Browser Desktop
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Install XFCE and noVNC
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y xfce4 xfce4-goodies dbus-x11 xvfb x11vnc novnc websockify curl
+          command -v startxfce4
+          command -v xfce4-session
+      - name: Start desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DISPLAY=:0
+          Xvfb :0 -screen 0 1440x900x24 -ac >/tmp/xvfb.log 2>&1 &
+          sleep 2
+          mkdir -p "$HOME/.config"
+          printf '%s\n' 'exec startxfce4' > "$HOME/.xsession"
+          dbus-run-session -- startxfce4 >/tmp/xfce.log 2>&1 &
+          XPID=$!
+          for n in $(seq 1 30); do
+            pgrep -x xfce4-session >/dev/null && break
+            kill -0 "$XPID" || { cat /tmp/xfce.log; exit 1; }
+            sleep 2
+          done
+          pgrep -x xfce4-session
+          x11vnc -storepasswd 'MatrixF1' /tmp/vnc.pass >/dev/null
+          x11vnc -display :0 -rfbauth /tmp/vnc.pass -forever -shared -localhost -rfbport 5900 >/tmp/vnc.log 2>&1 &
+          websockify --web=/usr/share/novnc 6080 localhost:5900 >/tmp/websockify.log 2>&1 &
+          for n in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:6080/vnc.html -o /dev/null && break
+            sleep 2
+          done
+          cloudflared --version >/dev/null 2>&1 || {
+            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+            sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          }
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >/tmp/tunnel.log 2>&1 &
+          for n in $(seq 1 60); do
+            URL=$(grep -Eo 'https://[[:alnum:]-]+\.trycloudflare\.com' /tmp/tunnel.log | head -1 || true)
+            test -n "$URL" && break
+            sleep 2
+          done
+          test -n "${URL:-}" || { cat /tmp/tunnel.log; exit 1; }
+          {
+            echo "## New MatrixFlow XFCE desktop"
+            echo
+            echo "**Desktop:** ${URL}/vnc.html"
+            echo
+            echo "**VNC password:** MatrixF1"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Desktop URL: ${URL}/vnc.html"
+          echo "::notice title=Desktop URL::${URL}/vnc.html"
+      - name: Keep desktop alive
+        run: sleep 2100
+      - name: Stop services
+        if: always()
+        run: |
+          pkill -f cloudflared || true
+          pkill -f websockify || true
+          pkill -f x11vnc || true
+          pkill -f 'Xvfb :0' || true
