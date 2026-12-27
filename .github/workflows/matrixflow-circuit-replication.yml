@@ -1,4 +1,4 @@
-name: MatrixFlow Circuit Replication Validation
+name: MatrixFlow Circuit Replication and Feedback Validation
 run-name: MatrixFlow Integrated Circuit Replication Benchmark
 
 on:
