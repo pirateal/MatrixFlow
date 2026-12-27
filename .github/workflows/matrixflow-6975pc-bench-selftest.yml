@@ -32,7 +32,7 @@ jobs:
           import json
           r=json.load(open("benchmark-selftest.json"))
           assert r["schema"] == "matrixflow.6975pc.cache-bench.v1"
-          assert r["fp4_packiNG_z16_gf2"]["roundtrip_mismatches"] == 0
+          assert r["fp4_packing_z16_gf2"]["roundtrip_mismatches"] == 0
           assert all(x["exact"] for x in r["tiled_int4_like_gemm"])
           assert len(r["working_set_sweep"]) == 3
           assert len(r["dependent_random_latency"]) == 1
@@ -40,7 +40,7 @@ jobs:
           print("BENCHMARK_HARNESS_SELFTEST=PASS")
           print("CPU:", r["cpu_model"])
           print("vCPUs:", r["logical_cpus"])
-          print("FP4 mismatches:", r["fp4_packiNG_z16_gf2"]["roundtrip_mismatches"])
+          print("FP4 mismatches:", r["fp4_packing_z16_gf2"]["roundtrip_mismatches"])
           print("GEMM sizes:", [x["n"] for x in r["tiled_int4_like_gemm"]])
           PY
       - uses: actions/upload-artifact@v4
