@@ -1,0 +1,81 @@
+name: MatrixFlow Four-CPU GitHub-Native All-to-All Fabric
+
+on:
+  workflow_dispatch:
+    inputs:
+      payload_mib:
+        description: High-entropy payload per worker (MiB)
+        required: true
+        default: "4"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: matrixflow-four-cpu-all-to-all
+  cancel-in-progress: false
+
+jobs:
+  worker:
+    name: CPU worker ${{ matrix.role }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [a, b, c, d]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate worker payload
+        run: python experiments/github_native_fabric/four_worker_all_to_all.py prepare --role "${{ matrix.role }}" --size-mib "${{ inputs.payload_mib }}" --out out
+      - name: Publish worker payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf4-payload-${{ matrix.role }}
+          path: out/
+          retention-days: 1
+      - name: Wait for all peer payloads
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          case "${{ matrix.role }}" in
+            a) PEERS="mf4-payload-b,mf4-payload-c,mf4-payload-d" ;;
+            b) PEERS="mf4-payload-a,mf4-payload-c,mf4-payload-d" ;;
+            c) PEERS="mf4-payload-a,mf4-payload-b,mf4-payload-d" ;;
+            d) PEERS="mf4-payload-a,mf4-payload-b,mf4-payload-c" ;;
+          esac
+          python experiments/github_native_fabric/four_worker_all_to_all.py wait --names "$PEERS" --timeout 360
+      - name: Download all peer payloads
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mf4-payload-*
+          path: incoming/
+          merge-multiple: true
+      - name: Verify three incoming peers and publish receipt
+        run: python experiments/github_native_fabric/four_worker_all_to_all.py receive --role "${{ matrix.role }}" --directory incoming --out receipt
+      - name: Publish verification receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf4-ack-${{ matrix.role }}
+          path: receipt/
+          retention-days: 1
+      - name: Wait for all peer receipts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          case "${{ matrix.role }}" in
+            a) PEERS="mf4-ack-b,mf4-ack-c,mf4-ack-d" ;;
+            b) PEERS="mf4-ack-a,mf4-ack-c,mf4-ack-d" ;;
+            c) PEERS="mf4-ack-a,mf4-ack-b,mf4-ack-d" ;;
+            d) PEERS="mf4-ack-a,mf4-ack-b,mf4-ack-c" ;;
+          esac
+          python experiments/github_native_fabric/four_worker_all_to_all.py wait --names "$PEERS" --timeout 360
+      - name: Download peer receipts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mf4-ack-*
+          path: receipts/
+          merge-multiple: true
+      - name: Verify all three peers acknowledged this worker
+        run: python experiments/github_native_fabric/four_worker_all_to_all.py verify --role "${{ matrix.role }}" --directory receipts
