@@ -84,7 +84,7 @@ jobs:
           if len(reports) != 2:
               raise SystemExit(f"REPORT_SET_INCOMPLETE expected=2 actual={len(reports)}")
           req = urllib.request.Request(
-              f"{os.environ['GH_API_URL']}repos/{os.environ['GH_REPOSITORY']}/actions/runs/{os.environ['GH_RUN_ID']}/jobs?per_page=100",
+              f"{os.environ['GH_API_URL'].rstrip('/')}/repos/{os.environ['GH_REPOSITORY']}/actions/runs/{os.environ['GH_RUN_ID']}/jobs?per_page=100",
               headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}",
                        "Accept": "application/vnd.github+json",
                        "X-GitHub-Api-Version": "2022-11-28"})
