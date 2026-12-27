@@ -44,12 +44,12 @@ Do not share the hostname until the Access policy is active.
 ## 3. Install the desktop
 
 Copy `setup-ubuntu-cloud-desktop.sh` to the VM. Run it from a root shell
-with two environment variables. Use a unique VNC password and keep it private:
+with two environment variables. Use a unique 8-character VNC password and keep it private (the classic VNC password protocol uses only eight characters):
 
 ```bash
 sudo -i
 export CLOUDFLARE_TUNNEL_TOKEN='paste-token-here'
-export MATRIXFLOW_VNC_PASSWORD='choose-a-unique-password'
+export MATRIXFLOW_VNC_PASSWORD='8-character-unique'
 bash setup-ubuntu-cloud-desktop.sh
 ```
 
