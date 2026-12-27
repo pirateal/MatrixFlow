@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import statistics
 import time
-import urllib.request
 import urllib.error
+import urllib.request
 
 import websockets
 
 BASE = "http://127.0.0.1:8000"
 WS_URL = "ws://127.0.0.1:8000/generate/stream"
+MODEL_NAME = os.environ.get("MODEL_NAME", "bigscience/bloom-560m")
+EXPECTED_BLOCKS = int(os.environ.get("MF_EXPECTED_BLOCKS", "24"))
+EXPECTED_WORKERS = int(os.environ.get("MF_EXPECTED_WORKERS", "2"))
+GENERATION_TOKENS = int(os.environ.get("MF_TEST_GENERATION_TOKENS", "16"))
+PROMPT = "Explain briefly how two computers can share computation: "
 
 
 def request_json(path: str, payload: dict | None = None) -> dict:
@@ -40,8 +46,9 @@ def wait_until_ready(timeout_seconds: int = 540) -> dict:
             print("MFC_API_HEALTH=" + json.dumps(health, sort_keys=True), flush=True)
             if (
                 health.get("status") == "ready"
-                and health.get("workers") == 2
-                and health.get("remote_blocks") == 24
+                and health.get("model") == MODEL_NAME
+                and health.get("workers") == EXPECTED_WORKERS
+                and health.get("remote_blocks") == EXPECTED_BLOCKS
             ):
                 return health
             last_error = health
@@ -54,15 +61,14 @@ def wait_until_ready(timeout_seconds: int = 540) -> dict:
 async def websocket_smoke_test() -> dict:
     token_events = 0
     async with websockets.connect(WS_URL, open_timeout=30, close_timeout=30) as ws:
-        await ws.send(json.dumps({"prompt": "In", "max_new_tokens": 8}))
+        await ws.send(json.dumps({"prompt": PROMPT, "max_new_tokens": 8}))
         while True:
-            message = json.loads(await asyncio.wait_for(ws.recv(), timeout=180))
+            message = json.loads(await asyncio.wait_for(ws.recv(), timeout=240))
             if message.get("type") == "token":
                 token_events += 1
                 if token_events == 1:
                     print(
-                        "MFC_API_WS_FIRST_TOKEN="
-                        + json.dumps(message, sort_keys=True),
+                        "MFC_API_WS_FIRST_TOKEN=" + json.dumps(message, sort_keys=True),
                         flush=True,
                     )
             elif message.get("type") == "complete":
@@ -79,7 +85,9 @@ async def websocket_smoke_test() -> dict:
                     "MFC_API_WS_METRICS="
                     + json.dumps(
                         {
+                            "model": result["model"],
                             "tokens": result["generated_tokens"],
+                            "prompt_tokens": result["prompt_tokens"],
                             "generation_seconds": result["generation_seconds"],
                             "time_to_first_token_seconds": result["time_to_first_token_seconds"],
                             "end_to_end_tokens_per_second": result["end_to_end_tokens_per_second"],
@@ -98,30 +106,43 @@ async def websocket_smoke_test() -> dict:
 def main() -> int:
     health = wait_until_ready()
     workers = request_json("/workers")
-    if workers.get("count") != 2 or workers.get("remote_blocks") != 24:
+    if (
+        workers.get("count") != EXPECTED_WORKERS
+        or workers.get("remote_blocks") != EXPECTED_BLOCKS
+    ):
         raise RuntimeError(f"Unexpected /workers response: {workers!r}")
     print("MFC_API_WORKERS=PASS " + json.dumps(workers, sort_keys=True), flush=True)
 
     http_runs = []
     for run_index in range(1, 4):
         print(
-            f"MFC_API_HTTP_REQUEST=START run={run_index}/3 prompt='The' max_new_tokens=16",
+            f"MFC_API_HTTP_REQUEST=START run={run_index}/3 "
+            f"model={MODEL_NAME} max_new_tokens={GENERATION_TOKENS}",
             flush=True,
         )
         result = request_json(
-            "/generate", {"prompt": "The", "max_new_tokens": 16}
+            "/generate",
+            {"prompt": PROMPT, "max_new_tokens": GENERATION_TOKENS},
         )
+        if result.get("model") != MODEL_NAME:
+            raise RuntimeError(f"API generated with an unexpected model: {result.get('model')}")
         if result.get("generated_tokens", 0) < 1:
             raise RuntimeError(f"HTTP API run {run_index} returned no tokens")
         if result.get("end_to_end_tokens_per_second", 0) <= 0:
             raise RuntimeError(f"HTTP API run {run_index} returned invalid token speed")
+        if result.get("kv_session_policy") != "fresh-per-request":
+            raise RuntimeError(
+                f"API did not use a request-scoped KV session: {result.get('kv_session_policy')}"
+            )
         http_runs.append(result)
         print(
             "MFC_API_HTTP_RUN_METRICS="
             + json.dumps(
                 {
                     "run": run_index,
+                    "model": result["model"],
                     "tokens": result["generated_tokens"],
+                    "prompt_tokens": result["prompt_tokens"],
                     "generation_seconds": result["generation_seconds"],
                     "time_to_first_token_seconds": result["time_to_first_token_seconds"],
                     "end_to_end_tokens_per_second": result["end_to_end_tokens_per_second"],
@@ -131,7 +152,9 @@ def main() -> int:
             ),
             flush=True,
         )
-    http_summary = {
+
+    summary = {
+        "model": MODEL_NAME,
         "runs": len(http_runs),
         "median_end_to_end_tokens_per_second": statistics.median(
             item["end_to_end_tokens_per_second"] for item in http_runs
@@ -145,18 +168,21 @@ def main() -> int:
         ),
     }
     print("MFC_API_HTTP_TEST=PASS", flush=True)
-    print("MFC_API_HTTP_SUMMARY=" + json.dumps(http_summary, sort_keys=True), flush=True)
+    print("MFC_API_HTTP_SUMMARY=" + json.dumps(summary, sort_keys=True), flush=True)
 
     ws_result = asyncio.run(websocket_smoke_test())
     metrics = {
+        "model": MODEL_NAME,
+        "expected_blocks": EXPECTED_BLOCKS,
+        "expected_workers": EXPECTED_WORKERS,
         "health": health,
         "http_runs": http_runs,
-        "http_summary": http_summary,
+        "http_summary": summary,
         "websocket": ws_result,
         "note": (
-            "GitHub Actions runner-local API integration test. Throughput includes "
-            "Petals model execution and inter-worker transport; it is not a pure network rate. "
-            "HTTP summary is the median of three independent 16-token generation sessions."
+            "Runner-local API benchmark. Each HTTP/WebSocket request starts a fresh KV session. "
+            "Throughput includes Petals model execution and inter-worker transport. "
+            "HTTP summary is the median of three independent requests using the same prompt."
         ),
     }
     with open("petals_api_benchmark.json", "w", encoding="utf-8") as handle:
