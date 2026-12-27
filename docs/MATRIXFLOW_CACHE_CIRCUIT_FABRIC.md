@@ -151,7 +151,7 @@ Pipeline semantics are intentionally explicit:
 
 The self-test deliberately covers all 16 destination/source selector pairs, with each of the four opcode values used at both ALU stages, then validates 65,536 seeded random lanes. This tests circuit connectivity, register-state updates and per-lane selection, not merely repeated copies of an isolated ALU.
 
-The 384-byte size is the data-structure footprint per 64 circuit lanes; it is not the number of physical gates or a transistor-level layout. The source currently focuses on correctness. Throughput benchmarking of this stateful pipeline and the L3 working-set sweep are a separate next task after CI proves the implementation.
+The 384-byte size is the data-structure footprint per 64 circuit lanes; it is not the number of physical gates or a transistor-level layout. The pipeline source includes a throughput benchmark with warm-up, seeded resets, alternating scalar/bit-sliced measurement order, median timings, full state checks and a cache working-set sweep. Quick mode covers 1, 4, 16 and 32 MiB; full mode covers 16, 64, 128, 256, 384, 448, 480 and 512 MiB. The workflow runs quick mode on pushes and full mode when manually dispatched. No target Xeon performance result has yet been collected.
 
 ## 7. Cache-size benchmark protocol
 
@@ -236,8 +236,9 @@ ICRB is complementary: it measures the population and execution of logical circu
 
 ### Gate C — connected circuit networks
 
-- **Initial two-stage ALU-to-ALU cascade is implemented and exact-tested** (the second ALU consumes the first stage's 4-bit output and the original A operand).
-- Extend the cascade to distinct operation selectors and ALU → register-bank → ALU datapaths.
+- **Two-stage ALU-to-ALU cascade is implemented and exact-tested** (the second ALU consumes the first stage's 4-bit output and the original A operand).
+- **Stateful ALU → four-register bank → ALU pipeline is implemented and CI-tested**, with independent stage opcodes and per-lane read/write selectors.
+- Run quick/full pipeline throughput and cache working-set profiles; then extend to larger register banks and additional pipeline stages.
 - Test deterministic dependency order and state update semantics.
 - Compare full output state against a scalar circuit interpreter.
 - Measure instances/second, state bytes/instance and dependency/branch cost.
