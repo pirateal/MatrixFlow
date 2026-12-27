@@ -124,3 +124,33 @@ Initial operators:
 The checked-in demo composes a 16×32 tensor through nonlinear FP4 mapping, 2D neighbour mixing, transpose, a second branch and recombination. Its full 512-element result is compared against an independent scalar reference. Local C++17 compilation and self-test pass.
 
 This is the graph interpreter/scheduler milestone, not a native-code graph compiler. It currently runs in one process using scalar code. Worker placement, AVX2 kernel registration, cost-based tiling, distributed graph messages and 3D/4D shape metadata remain future steps.
+
+
+## Executable graph descriptor v1
+
+The first graph front-end and portable scalar runtime are implemented in
+`experiments/mf_drp_graph/mf_graph.cpp`. The runnable example is
+`experiments/mf_drp_graph/examples/fp4_fanout_reduce.mfg`.
+
+The line-oriented descriptor supports:
+
+- `input ID GROUPS SEED`: deterministic groups of four packed FP4 values.
+- `nonlinear4 ID INPUT`: the reversible four-nibble nonlinear cell.
+- `unpack_i4 ID INPUT`: convert each packed word to four signed INT4 lanes.
+- `mul_i4 ID INPUT COEFFICIENT`: multiply a signed INT4 vector by an INT4 scalar.
+- `add_i32 ID LEFT RIGHT`: elementwise join of two INT32 branches.
+- `reduce_i64 ID INPUT`: checked 64-bit reduction.
+- `output ID`: select the graph result.
+
+The parser performs single-pass topological and type checking. It rejects
+unknown/forward references, duplicate identifiers, invalid operand types and
+out-of-range INT4 coefficients. The runtime executes a scalar plan and emits a
+deterministic checksum. The test graph exercises fan-out into two coefficient
+branches, a join, and a reduction; its result is compared with an independently
+written scalar oracle, and a malformed forward-reference graph must be rejected.
+
+This is an executable graph front-end/interpreter, not yet a machine-code
+compiler. AVX2 operator kernels, backend selection, graph scheduling across
+workers, and direct message transport remain future steps. Its purpose is to
+establish graph semantics and an exact reference result before optimizing or
+distributing nodes.
