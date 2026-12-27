@@ -38,6 +38,7 @@ jobs:
         run: |
           gcc -O2 -Wall -Wextra experiments/hardware_fabric/mfhf_verbs_probe.c -libverbs -o mfhf_verbs_probe
           gcc -O2 -Wall -Wextra experiments/hardware_fabric/mfhf_rdma_local_selftest.c -libverbs -o mfhf_rdma_local_selftest
+          test -x ./mfhf_rdma_local_selftest
           python3 -m py_compile experiments/hardware_fabric/mfhf_verbs_probe.py
           python3 experiments/hardware_fabric/mfhf_verbs_probe.py
       - uses: actions/upload-artifact@v4
