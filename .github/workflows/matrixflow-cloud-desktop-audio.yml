@@ -61,7 +61,7 @@ jobs:
           pactl list short sources
 
           x11vnc -display :99 -localhost -forever -shared \
-            -rfbauth /tmp/matrixflow-vnc.pass -rfbport 5900 >/tmp/x11vnc.log 2>&1 &
+            -nopw -rfbport 5900 >/tmp/x11vnc.log 2>&1 &
           websockify --web=/usr/share/novnc/ 127.0.0.1:6080 127.0.0.1:5900 >/tmp/websockify.log 2>&1 &
 
           cat >/tmp/matrixflow-audio-server.py <<'PY'
@@ -182,9 +182,9 @@ jobs:
             echo
             printf '**VNC password:** `%s`\n' "$VNC_PASSWORD"
             echo
-            echo "Open the URL, connect to the desktop, then press **Enable desktop audio** to hear Linux application sound."
+            echo "Open the URL and enter the guest username/password at the HTTPS login prompt. The guest account has sudo; run `sudo -i` in a terminal for root access. Press **Enable desktop audio** to hear Linux application sound."
             echo
-            echo "The URL and VNC password are temporary. Keep them private; anyone with both can access this session."
+            echo "The URL and credentials are temporary. Keep them private; anyone with them can administer this runner."
             echo
             echo "**Graphics:** the runner's GPU/renderer diagnostics are above. The browser uses your local PC's GPU for page compositing; this does not imply a server-side NVIDIA GPU."
           } >> "$GITHUB_STEP_SUMMARY"
