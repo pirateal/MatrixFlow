@@ -15,9 +15,15 @@
 namespace mf_fp4_bridge {
 using Clock = std::chrono::steady_clock;
 constexpr std::size_t kLanes = 64;
+constexpr std::size_t kTileRows = 8;
+constexpr std::size_t kTileCols = 8;
 constexpr std::uint8_t kMask = 0x0f;
+static_assert(kTileRows * kTileCols == kLanes);
+constexpr std::size_t tile_lane(std::size_t row, std::size_t col) {
+    return row * kTileCols + col; // row-major mapping of an 8x8 MatrixFlow tile
+}
 
-// Four 64-bit wire planes represent 64 independent unsigned FP4 values.
+// Four 64-bit wire planes represent one row-major 8x8 tile of unsigned FP4 nodes.
 // 32 bytes is the same raw payload size as 64 packed nibbles.
 struct alignas(32) Fp4PlaneWord { std::uint64_t bit[4]{}; };
 static_assert(sizeof(Fp4PlaneWord) == 32);
@@ -87,6 +93,65 @@ Fp4PlaneWord gf2_xor(const Fp4PlaneWord& a, const Fp4PlaneWord& b) {
     Fp4PlaneWord result{};
     mf_bitplane::gf2_xor(a.bit, b.bit, result.bit);
     return result;
+}
+
+void set_plane_lane(Fp4PlaneWord& word, std::size_t lane, std::uint8_t value) {
+    if (lane >= kLanes || value > kMask) throw std::invalid_argument("invalid FP4 plane lane");
+    const auto mask = std::uint64_t{1} << lane;
+    for (unsigned bit = 0; bit < 4; ++bit)
+        if ((value >> bit) & 1U) word.bit[bit] |= mask;
+}
+
+// Keep all intermediate values in the 8x8 bit-plane tile. Only the final result
+// is reconstructed to packed FP4. Operation chain:
+// T0 = (A + B) mod 16; T1 = T0 XOR C; Y = (T1 + D) mod 16.
+std::vector<std::uint8_t> execute_matrixflow_chain(
+    const std::vector<std::uint8_t>& pa, const std::vector<std::uint8_t>& pb,
+    const std::vector<std::uint8_t>& pc, const std::vector<std::uint8_t>& pd,
+    std::size_t count) {
+    const std::size_t bytes = (count + 1) / 2;
+    if (pa.size() != bytes || pb.size() != bytes || pc.size() != bytes || pd.size() != bytes)
+        throw std::invalid_argument("persistent-chain packed input size mismatch");
+    std::vector<std::uint8_t> output(bytes, 0);
+    for (std::size_t base = 0; base < count; base += kLanes) {
+        const auto active = std::min(kLanes, count - base);
+        Fp4PlaneWord a{}, b{}, c{}, d{};
+        for (std::size_t lane = 0; lane < active; ++lane) {
+            const auto index = base + lane;
+            set_plane_lane(a, lane, get_nibble(pa, index));
+            set_plane_lane(b, lane, get_nibble(pb, index));
+            set_plane_lane(c, lane, get_nibble(pc, index));
+            set_plane_lane(d, lane, get_nibble(pd, index));
+        }
+        const auto t0 = z16_add(a, b);
+        const auto t1 = gf2_xor(t0, c);
+        const auto y = z16_add(t1, d);
+        const auto reconstructed = decode_planes(y);
+        for (std::size_t lane = 0; lane < active; ++lane)
+            set_nibble(output, base + lane, reconstructed[lane]);
+    }
+    return output;
+}
+
+std::vector<std::uint8_t> execute_scalar_chain(
+    const std::vector<std::uint8_t>& pa, const std::vector<std::uint8_t>& pb,
+    const std::vector<std::uint8_t>& pc, const std::vector<std::uint8_t>& pd,
+    std::size_t count) {
+    const std::size_t bytes = (count + 1) / 2;
+    if (pa.size() != bytes || pb.size() != bytes || pc.size() != bytes || pd.size() != bytes)
+        throw std::invalid_argument("scalar-chain packed input size mismatch");
+    std::vector<std::uint8_t> output(bytes, 0);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto a = get_nibble(pa, i);
+        const auto b = get_nibble(pb, i);
+        const auto c = get_nibble(pc, i);
+        const auto d = get_nibble(pd, i);
+        const auto t0 = static_cast<std::uint8_t>((a + b) & kMask);
+        const auto t1 = static_cast<std::uint8_t>(t0 ^ c);
+        const auto y = static_cast<std::uint8_t>((t1 + d) & kMask);
+        set_nibble(output, i, y);
+    }
+    return output;
 }
 
 // End-to-end path: packed FP4 -> 64-lane wire planes -> common ALU -> packed FP4.
@@ -174,6 +239,36 @@ void self_test() {
     require(unpack_fp4(bitplanes.z16, count).size() == count, "Z16 reconstruction count");
     require(unpack_fp4(bitplanes.gf2, count).size() == count, "GF(2) reconstruction count");
 
+
+    // Exhaust all 16^4 input combinations through the persistent three-op tile.
+    constexpr std::size_t exhaustive_chain_count = 65536;
+    std::vector<std::uint8_t> ca(exhaustive_chain_count), cb(exhaustive_chain_count);
+    std::vector<std::uint8_t> cc(exhaustive_chain_count), cd(exhaustive_chain_count);
+    for (std::size_t i = 0; i < exhaustive_chain_count; ++i) {
+        ca[i] = static_cast<std::uint8_t>(i & 0x0fU);
+        cb[i] = static_cast<std::uint8_t>((i >> 4) & 0x0fU);
+        cc[i] = static_cast<std::uint8_t>((i >> 8) & 0x0fU);
+        cd[i] = static_cast<std::uint8_t>((i >> 12) & 0x0fU);
+    }
+    const auto pca = pack_fp4(ca), pcb = pack_fp4(cb);
+    const auto pcc = pack_fp4(cc), pcd = pack_fp4(cd);
+    const auto chain_planes = execute_matrixflow_chain(pca, pcb, pcc, pcd, exhaustive_chain_count);
+    const auto chain_scalar = execute_scalar_chain(pca, pcb, pcc, pcd, exhaustive_chain_count);
+    require(chain_planes == chain_scalar, "exhaustive 16^4 persistent operation chain");
+
+    // Exercise the chain through an odd-length packed tail as well.
+    std::vector<std::uint8_t> c(count), d(count);
+    for (std::size_t i = 0; i < count; ++i) { c[i] = dist(rng); d[i] = dist(rng); }
+    const auto pc = pack_fp4(c), pd = pack_fp4(d);
+    const auto persistent = execute_matrixflow_chain(pa, pb, pc, pd, count);
+    const auto persistent_ref = execute_scalar_chain(pa, pb, pc, pd, count);
+    require(persistent == persistent_ref, "65,539-node persistent operation chain");
+    require(unpack_fp4(persistent, count).size() == count, "persistent chain reconstruction count");
+    require(tile_lane(7, 7) == 63 && tile_lane(0, 0) == 0,
+            "row-major 8x8 tile coordinate mapping");
+    std::cout << "PASS: exhaustive 16^4 three-operation persistent chain\n";
+    std::cout << "PASS: 65,539-node 8x8-tiled persistent chain and odd tail reconstruction\n";
+
     bool rejected = false;
     try { (void)pack_fp4({0, 1, 16}); } catch (const std::invalid_argument&) { rejected = true; }
     require(rejected, "reject out-of-range FP4 values");
@@ -187,35 +282,89 @@ void benchmark_quick(const std::string& output_path) {
     constexpr std::size_t count = 65536;
     std::mt19937 rng(0x4d465042U);
     std::uniform_int_distribution<unsigned> dist(0, 15);
-    std::vector<std::uint8_t> a(count), b(count);
-    for (std::size_t i = 0; i < count; ++i) { a[i] = dist(rng); b[i] = dist(rng); }
-    const auto pa = pack_fp4(a), pb = pack_fp4(b);
-    const auto t0 = Clock::now();
-    const auto matrix = execute_matrixflow(pa, pb, count);
-    const auto t1 = Clock::now();
-    const auto scalar = execute_scalar(pa, pb, count);
-    const auto t2 = Clock::now();
-    verify_equal(matrix, scalar);
-    const double matrix_s = std::chrono::duration<double>(t1 - t0).count();
-    const double scalar_s = std::chrono::duration<double>(t2 - t1).count();
-    const double matrix_rate = static_cast<double>(count) / matrix_s;
-    const double scalar_rate = static_cast<double>(count) / scalar_s;
+    std::vector<std::uint8_t> a(count), b(count), c(count), d(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        a[i] = dist(rng); b[i] = dist(rng); c[i] = dist(rng); d[i] = dist(rng);
+    }
+    const auto pa = pack_fp4(a), pb = pack_fp4(b), pc = pack_fp4(c), pd = pack_fp4(d);
+
+    // Preserve the original single-operation bridge baseline.
+    const auto pair_matrix_start = Clock::now();
+    const auto pair_matrix = execute_matrixflow(pa, pb, count);
+    const auto pair_matrix_stop = Clock::now();
+    const auto pair_scalar = execute_scalar(pa, pb, count);
+    const auto pair_scalar_stop = Clock::now();
+    verify_equal(pair_matrix, pair_scalar);
+    const double pair_matrix_s = std::chrono::duration<double>(pair_matrix_stop - pair_matrix_start).count();
+    const double pair_scalar_s = std::chrono::duration<double>(pair_scalar_stop - pair_matrix_stop).count();
+
+    // Warm up both persistent paths before collecting alternating samples.
+    const auto warm_matrix = execute_matrixflow_chain(pa, pb, pc, pd, count);
+    const auto warm_scalar = execute_scalar_chain(pa, pb, pc, pd, count);
+    require(warm_matrix == warm_scalar, "persistent chain warm-up exactness");
+    std::vector<double> plane_times, scalar_times;
+    for (unsigned repeat = 0; repeat < 5; ++repeat) {
+        if ((repeat & 1U) == 0) {
+            auto t0 = Clock::now();
+            const auto result = execute_matrixflow_chain(pa, pb, pc, pd, count);
+            auto t1 = Clock::now();
+            const auto reference = execute_scalar_chain(pa, pb, pc, pd, count);
+            auto t2 = Clock::now();
+            require(result == reference, "persistent chain timed sample exactness");
+            plane_times.push_back(std::chrono::duration<double>(t1 - t0).count());
+            scalar_times.push_back(std::chrono::duration<double>(t2 - t1).count());
+        } else {
+            auto t0 = Clock::now();
+            const auto reference = execute_scalar_chain(pa, pb, pc, pd, count);
+            auto t1 = Clock::now();
+            const auto result = execute_matrixflow_chain(pa, pb, pc, pd, count);
+            auto t2 = Clock::now();
+            require(result == reference, "persistent chain timed sample exactness");
+            scalar_times.push_back(std::chrono::duration<double>(t1 - t0).count());
+            plane_times.push_back(std::chrono::duration<double>(t2 - t1).count());
+        }
+    }
+    const auto median = [](std::vector<double> values) {
+        std::sort(values.begin(), values.end());
+        return values[values.size() / 2];
+    };
+    const double chain_matrix_s = median(plane_times);
+    const double chain_scalar_s = median(scalar_times);
+    const double pair_matrix_rate = static_cast<double>(count) / pair_matrix_s;
+    const double pair_scalar_rate = static_cast<double>(count) / pair_scalar_s;
+    const double chain_matrix_rate = static_cast<double>(count) / chain_matrix_s;
+    const double chain_scalar_rate = static_cast<double>(count) / chain_scalar_s;
+
     std::ofstream report(output_path);
     if (!report) throw std::runtime_error("cannot write report: " + output_path);
     report << std::fixed << std::setprecision(6)
-           << "{\n  \"schema\": \"matrixflow.fp4-circuit-bridge.v1\",\n"
+           << "{\n  \"schema\": \"matrixflow.fp4-circuit-bridge.v2\",\n"
            << "  \"nodes\": " << count << ",\n"
-           << "  \"packed_input_bytes_each\": " << pa.size() << ",\n"
-           << "  \"matrixflow_seconds\": " << matrix_s << ",\n"
-           << "  \"scalar_reference_seconds\": " << scalar_s << ",\n"
-           << "  \"matrixflow_nodes_per_second\": " << matrix_rate << ",\n"
-           << "  \"scalar_nodes_per_second\": " << scalar_rate << ",\n"
-           << "  \"z16_checksum\": " << checksum(matrix.z16) << ",\n"
-           << "  \"gf2_checksum\": " << checksum(matrix.gf2) << ",\n"
-           << "  \"exact\": true,\n"
-           << "  \"note\": \"CPU software bit-plane bridge; not physical gate throughput or proof of cache residency.\"\n}\n";
-    std::cout << "nodes=" << count << " matrixflow_nodes_per_second=" << std::fixed << std::setprecision(0)
-              << matrix_rate << " scalar_nodes_per_second=" << scalar_rate << " exact=true\n";
+           << "  \"tile_shape\": [8, 8],\n"
+           << "  \"single_operation_bridge\": {\n"
+           << "    \"matrixflow_seconds\": " << pair_matrix_s << ",\n"
+           << "    \"scalar_reference_seconds\": " << pair_scalar_s << ",\n"
+           << "    \"matrixflow_nodes_per_second\": " << pair_matrix_rate << ",\n"
+           << "    \"scalar_nodes_per_second\": " << pair_scalar_rate << ",\n"
+           << "    \"z16_checksum\": " << checksum(pair_matrix.z16) << ",\n"
+           << "    \"gf2_checksum\": " << checksum(pair_matrix.gf2) << ",\n"
+           << "    \"exact\": true\n"
+           << "  },\n"
+           << "  \"persistent_three_operation_chain\": {\n"
+           << "    \"operations\": [\"Z16_ADD\", \"GF2_XOR\", \"Z16_ADD\"],\n"
+           << "    \"plane_path_median_seconds\": " << chain_matrix_s << ",\n"
+           << "    \"scalar_path_median_seconds\": " << chain_scalar_s << ",\n"
+           << "    \"plane_nodes_per_second\": " << chain_matrix_rate << ",\n"
+           << "    \"scalar_nodes_per_second\": " << chain_scalar_rate << ",\n"
+           << "    \"output_checksum\": " << checksum(warm_matrix) << ",\n"
+           << "    \"exact\": true\n"
+           << "  },\n"
+           << "  \"note\": \"CPU software bit-plane 8x8 tiles; all paths reconstruct and validate final packed outputs. Not physical gate throughput or proof of cache residency.\"\n}\n";
+    std::cout << "single_op_plane_nodes_per_second=" << std::fixed << std::setprecision(0) << pair_matrix_rate
+              << " scalar_nodes_per_second=" << pair_scalar_rate << " exact=true\n";
+    std::cout << "persistent_chain_plane_nodes_per_second=" << chain_matrix_rate
+              << " scalar_nodes_per_second=" << chain_scalar_rate
+              << " plane_to_scalar_ratio=" << chain_scalar_s / chain_matrix_s << " exact=true\n";
     std::cout << "Report written to " << output_path << "\n";
 }
 } // namespace mf_fp4_bridge
