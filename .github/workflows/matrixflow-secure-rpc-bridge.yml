@@ -2,6 +2,10 @@ name: MatrixFlow Secure RPC Transport Bridge
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/matrixflow-secure-rpc-bridge.yml"
+      - "runner-rpc/**"
 
 permissions:
   actions: write
@@ -33,7 +37,7 @@ jobs:
           grep "chisel_${VERSION}_linux_amd64.gz" /tmp/chisel_checksums.txt | sha256sum -c -
           gzip -dc /tmp/chisel.gz > /tmp/chisel
           chmod 0755 /tmp/chisel
-          /tmp/chisel --version
+          /tmp/chisel --help >/dev/null
 
       - name: Runner 0 creates bootstrap identity and public HTTPS rendezvous
         if: matrix.node == 0
