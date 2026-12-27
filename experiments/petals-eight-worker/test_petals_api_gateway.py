@@ -15,6 +15,7 @@ import websockets
 BASE = "http://127.0.0.1:8000"
 WS_URL = "ws://127.0.0.1:8000/generate/stream"
 MODEL_NAME = os.environ.get("MODEL_NAME", "bigscience/bloom-560m")
+MODEL_DTYPE = os.environ.get("MODEL_DTYPE", "float32").lower()
 EXPECTED_BLOCKS = int(os.environ.get("MF_EXPECTED_BLOCKS", "24"))
 EXPECTED_WORKERS = int(os.environ.get("MF_EXPECTED_WORKERS", "2"))
 GENERATION_TOKENS = int(os.environ.get("MF_TEST_GENERATION_TOKENS", "8"))
@@ -47,6 +48,7 @@ def wait_until_ready(timeout_seconds: int = 540) -> dict:
             if (
                 health.get("status") == "ready"
                 and health.get("model") == MODEL_NAME
+                and health.get("model_dtype") == MODEL_DTYPE
                 and health.get("workers") == EXPECTED_WORKERS
                 and health.get("remote_blocks") == EXPECTED_BLOCKS
                 and health.get("kv_session_policy") == "persistent-per-gateway-conversation"
@@ -125,7 +127,7 @@ def main() -> int:
         "/generate",
         {"prompt": PROMPT, "max_new_tokens": GENERATION_TOKENS},
     )
-    if http_result.get("model") != MODEL_NAME:
+    if http_result.get("model") != MODEL_NAME or http_result.get("model_dtype") != MODEL_DTYPE:
         raise RuntimeError(f"API generated with an unexpected model: {http_result.get('model')}")
     if http_result.get("generated_tokens", 0) < 1:
         raise RuntimeError("HTTP API returned no tokens")
@@ -142,6 +144,7 @@ def main() -> int:
         + json.dumps(
             {
                 "model": http_result["model"],
+                "model_dtype": http_result["model_dtype"],
                 "tokens": http_result["generated_tokens"],
                 "prompt_tokens": http_result["prompt_tokens"],
                 "generation_seconds": http_result["generation_seconds"],
