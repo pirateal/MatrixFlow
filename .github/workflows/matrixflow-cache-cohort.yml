@@ -75,3 +75,5 @@ jobs:
             echo "FOUR_NODE_HIGH_CACHE_COHORT=NOT_YET"
             echo "Repeat another four-runner cohort to seek higher-cache hosts."
           fi
+
+# Retry cohort 2: request four fresh independent hosted allocations.
