@@ -1,37 +1,28 @@
-name: MatrixFlow Cancel One Workflow Run
+name: MatrixFlow Cancel Stalled Distributed Baseline
 
 on:
-  workflow_dispatch:
-    inputs:
-      run_id:
-        description: GitHub Actions run ID to cancel
-        required: true
-        type: string
+  push:
+    paths:
+      - ".github/workflows/matrixflow-cancel-workflow-run.yml"
 
 permissions:
   actions: write
 
 jobs:
   cancel:
-    name: Cancel selected workflow run
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      TARGET_RUN_ID: ${{ inputs.run_id }}
     steps:
-      - name: Cancel target run
+      - name: Cancel failed-coordinator baseline run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_RUN_ID: "52104793988"
         run: |
           set -euo pipefail
-          case "$TARGET_RUN_ID" in
-            ''|*[!0-9]*) echo "INVALID_RUN_ID"; exit 2 ;;
-          esac
           status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN_ID" --jq '.status')
           echo "TARGET_RUN_ID=$TARGET_RUN_ID"
           echo "TARGET_RUN_STATUS=$status"
           if [ "$status" != "completed" ]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN_ID/cancel" >/dev/null
             echo "WORKFLOW_CANCEL_REQUEST=PASS"
-          else
-            echo "WORKFLOW_ALREADY_COMPLETED=PASS"
           fi
