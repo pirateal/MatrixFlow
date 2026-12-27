@@ -66,3 +66,35 @@ These are within-runner scalar-versus-AVX2 ratios. Do not interpret differences 
 - These tests use signed two's-complement INT4. They do not validate FP4 E2M1, lossy or lossless lattice reconstruction, transformer accuracy, or model-level token throughput.
 
 Artifacts for all four runner jobs are attached to run `51991716094` and retained by GitHub according to the run's artifact expiry.
+
+
+## Decode-once reuse experiment — run 13 preliminary results
+
+Run: GitHub Actions run `52044671498`, commit `17d5078947441a795a75ff92136226bab835aa98`. All four runner jobs compiled the new experiment, completed the 64/128/256 correctness checks, and uploaded decode-once artifacts. The two-hour soak step is still running; these are preliminary benchmark measurements.
+
+### End-to-end packed reference versus unpack-once + decoded GEMM
+
+Times are milliseconds from the uploaded runner artifacts. Decode time is included in the combined decoded path.
+
+| Runner/build | Shape | Packed reference | Unpack once | Decoded scalar GEMM | Decode + scalar GEMM | Decode + AVX2 GEMM |
+|---|---:|---:|---:|---:|---:|---:|
+| Ubuntu 22.04 portable | 64³ | 0.4593 | 0.0413 | 0.0395 | 0.0807 | not built |
+| Ubuntu 22.04 portable | 128³ | 6.5010 | 0.2333 | 0.4806 | 0.7139 | not built |
+| Ubuntu 22.04 portable | 256³ | 60.9358 | 0.7659 | 2.4447 | 3.2105 | not built |
+| Ubuntu 22.04 AVX2 | 64³ | 0.4499 | 0.0243 | 0.0334 | 0.0577 | 0.0989 |
+| Ubuntu 22.04 AVX2 | 128³ | 5.0084 | 0.1387 | 0.2527 | 0.3914 | 0.7375 |
+| Ubuntu 22.04 AVX2 | 256³ | 45.7682 | 0.6004 | 1.9939 | 2.5943 | 5.3346 |
+| Ubuntu 24.04 portable | 64³ | 0.4576 | 0.0377 | 0.0332 | 0.0709 | not built |
+| Ubuntu 24.04 portable | 128³ | 5.4600 | 0.1589 | 0.2473 | 0.4061 | not built |
+| Ubuntu 24.04 portable | 256³ | 41.7387 | 0.5882 | 1.7083 | 2.2965 | not built |
+| Ubuntu 24.04 AVX2 | 64³ | 0.3957 | 0.0080 | 0.0181 | 0.0261 | 0.0735 |
+| Ubuntu 24.04 AVX2 | 128³ | 3.1416 | 0.0560 | 0.1334 | 0.1894 | 0.5807 |
+| Ubuntu 24.04 AVX2 | 256³ | 35.7010 | 0.5410 | 1.0293 | 1.5703 | 4.7207 |
+
+### Interpretation and next correction
+
+- Decode-once plus scalar GEMM is substantially faster than the packed reference in these measurements: approximately 5.7–19.0× depending on runner and matrix size. This comparison includes unpack time, but the decoded arrays are reused only within one GEMM operation; this is not yet a persistent multi-layer cache.
+- The current decoded AVX2 kernel is slower than the decoded scalar kernel on all three measured shapes. Do **not** use this AVX2 decoded kernel as the preferred implementation.
+- Likely kernel issue: it reduces/stores the vector accumulator for every 16-element chunk and performs scalar lane summation repeatedly. Next revision should accumulate pairwise products in a vector register across the full K loop and reduce once per output, then benchmark against compiler-autovectorized scalar.
+- The current implementation materializes full decoded A and B arrays. A future tiled design should unpack only the active A/B tile into reusable scratch buffers, then use each decoded value for multiple output accumulators. Account for scratch traffic and conversion cost.
+- All 12 matrix checks in this artifact set report `correctness=PASS`. This validates the signed-INT4 arithmetic for these deterministic test shapes, not FP4 E2M1 or MatrixFlow lossless reconstruction.
