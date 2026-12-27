@@ -1,0 +1,50 @@
+name: MatrixFlow 6975P-C Benchmark Harness Self-Test
+
+on:
+  push:
+    branches: [matrixflow-cache-hunter-v1]
+    paths:
+      - "experiments/xeon6975pc_bench/cache_fp4_bench.cpp"
+      - ".github/workflows/matrixflow-6975pc-bench-selftest.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  compile-and-check:
+    name: Compile and verify benchmark harness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile benchmark
+        run: |
+          set -euo pipefail
+          g++ --version
+          g++ -std=c++20 -O3 -march=native -pthread \
+            experiments/xeon6975pc_bench/cache_fp4_bench.cpp \
+            -o cache_fp4_bench
+      - name: Run reduced correctness benchmark
+        run: ./cache_fp4_bench --quick --output benchmark-selftest.json
+      - name: Check output schema and exactness
+        run: |
+          python3 - <<'PY'
+          import json
+          r=json.load(open("benchmark-selftest.json"))
+          assert r["schema"] == "matrixflow.6975pc.cache-bench.v1"
+          assert r["fp4_packiNG_z16_gf2"]["roundtrip_mismatches"] == 0
+          assert all(x["exact"] for x in r["tiled_int4_like_gemm"])
+          assert len(r["working_set_sweep"]) == 3
+          assert len(r["dependent_random_latency"]) == 1
+          assert r["working_set_sweep"][-1]["parallel_read"]
+          print("BENCHMARK_HARNESS_SELFTEST=PASS")
+          print("CPU:", r["cpu_model"])
+          print("vCPUs:", r["logical_cpus"])
+          print("FP4 mismatches:", r["fp4_packiNG_z16_gf2"]["roundtrip_mismatches"])
+          print("GEMM sizes:", [x["n"] for x in r["tiled_int4_like_gemm"]])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-6975pc-benchmark-selftest
+          path: benchmark-selftest.json
+          retention-days: 7
