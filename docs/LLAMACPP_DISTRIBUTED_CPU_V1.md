@@ -1,6 +1,6 @@
 # MatrixFlow llama.cpp Four-Runner Distributed CPU Inference v1
 
-**Status:** end-to-end four-runner execution validated on 2026-12-27; all four GitHub Actions jobs passed in [run 52109137305](https://github.com/pirateal/MatrixFlow/actions/runs/52109137305).  
+**Status:** 1B four-runner inference validated; this dedicated branch tests 70B model capacity across the same four 4-thread CPU RPC workers.
 **Purpose:** prove that one GGUF model can load and generate through four independent CPU-backed GGML RPC devices over MatrixFlow's authenticated Chisel transport.
 
 ## Design
@@ -70,6 +70,52 @@ The first distributed run therefore demonstrated **correct multi-host model exec
 A follow-up run repeated the 24-token test after the metrics parser was fixed: local baseline 100.3 prompt tokens/s and 37.4 decode tokens/s; distributed RPC 2.35 prompt tokens/s and 5.45 decode tokens/s. The model response is now also copied into the coordinator `status.json`, and the default test length has been increased to 64 tokens.
 
 The original baseline JSON had null throughput fields because llama-cli printed its baseline rates in an interactive summary (`Prompt: … t/s | Generation: … t/s`) rather than the detailed `prompt eval time` / `eval time` lines. The parser now accepts both formats, so the next run will store those baseline rates directly in `status.json`.
+
+## Large-model capacity trial — Llama 3.3 70B Q4_K_M
+
+This branch runs a separate large-model capacity experiment on the same four 4-thread CPU RPC workers.
+
+### Measured runner resources
+
+The previous successful four-runner inventory measured:
+
+- 4 OS-visible CPUs per runner.
+- 16.76 GB decimal RAM per runner (about 15.61 GiB).
+- 67.04 GB decimal aggregate RAM (about 62.44 GiB).
+- About 91.1 GB decimal free root disk per runner at inventory time.
+
+These are guest-visible measurements. The cgroup memory limit was not reported, so the large-model run additionally samples process RSS, process high-water RSS, MemAvailable and cgroup memory.current during inference.
+
+### Chosen model and budget
+
+- Model: `bartowski/Llama-3.3-70B-Instruct-GGUF`
+- File: `Llama-3.3-70B-Instruct-Q4_K_M.gguf`
+- Listed GGUF size: 42.52 GB.
+- Quantization: Q4_K_M, approximately 70 billion parameters.
+- Context: 512 tokens for the first capacity test.
+- Generation: 64 tokens.
+- Model file downloads to Runner 0 only; model weights and the KV cache are allocated across the RPC devices.
+- Equal device split: `--tensor-split 1,1,1,1`.
+- Each RPC server: 4 CPU threads; total distributed worker threads: 16.
+- The single-runner baseline is intentionally skipped because the entire 70B model cannot fit in one runner's RAM.
+
+At an ideal equal split, 42.52 GB of model weights is about 10.63 GB (9.90 GiB) per runner. Against the measured 15.61 GiB RAM, that leaves about 5.71 GiB per runner before KV cache, compute buffers, runtime overhead and the operating system. Actual tensor allocation can differ, which is why this run samples memory on every node.
+
+A 60 GB model file would require roughly 15 GB (13.97 GiB) of weights per runner. That leaves only about 1.64 GiB from the measured memory total before KV cache and runtime workspace. It may be theoretically close to aggregate capacity, but it is not a safe first target. Establish the 70B Q4 baseline first, then test larger quantization or a more aggressive context/cache configuration.
+
+### Acceptance criteria
+
+1. All four runner inventories pass memory-headroom and disk-space preflight.
+2. All four RPC servers start with 4 threads each.
+3. Three authenticated Chisel reverse tunnels connect.
+4. The 42.52 GB model downloads and its SHA-256 is recorded.
+5. All four RPC devices are registered with an equal split.
+6. Generation completes and response text is preserved in `status.json`.
+7. Each node records at least one `GRAPH_COMPUTE` command.
+8. Each node's memory trace records RSS high-water and available memory.
+9. Report prompt throughput, decode throughput, generated-token count, model load time, total wall time and peak observed memory on every node.
+
+The goal is first to prove capacity and correctness for a 70B model. This test does not assume that four geographically distributed CPUs will be faster than a local machine.
 
 ## Test sequence
 

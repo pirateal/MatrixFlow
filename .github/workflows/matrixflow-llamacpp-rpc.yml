@@ -13,7 +13,7 @@ on:
         default: "64"
   push:
     branches:
-      - matrixflow-llamacpp-rpc-v1
+      - matrixflow-llama70b-rpc-v1
     paths:
       - ".github/workflows/matrixflow-llamacpp-rpc.yml"
       - "runner-rpc/**"
@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-llamacpp-rpc-v1
+  group: matrixflow-llama70b-rpc-v1
   cancel-in-progress: true
 
 env:
@@ -33,6 +33,12 @@ env:
   RPC_PORT: "50052"
   CPU_THREADS: ${{ inputs.cpu_threads || '4' }}
   PREDICT_TOKENS: ${{ inputs.predict_tokens || '64' }}
+  MODEL_REPO: "bartowski/Llama-3.3-70B-Instruct-GGUF"
+  MODEL_REVISION: "main"
+  MODEL_FILE: "Llama-3.3-70B-Instruct-Q4_K_M.gguf"
+  MODEL_MIN_BYTES: "40000000000"
+  MODEL_ESTIMATED_BYTES: "42520000000"
+  MODEL_CONTEXT: "512"
 
 jobs:
   runner:
@@ -69,6 +75,25 @@ jobs:
             --node "${{ matrix.node }}" \
             --requested-threads "$CPU_THREADS" \
             --output "hardware-runner-${{ matrix.node }}.json"
+          python3 - "hardware-runner-${{ matrix.node }}.json" "$MODEL_ESTIMATED_BYTES" "${{ matrix.node }}" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          model_bytes = int(sys.argv[2])
+          node = int(sys.argv[3])
+          total = int(d.get("memory_total_bytes") or 0)
+          limit = d.get("cgroup_memory_limit_bytes")
+          if limit:
+              total = min(total, int(limit))
+          headroom = total - model_bytes / 4
+          disk_free = int(d.get("root_disk_free_bytes") or 0)
+          min_headroom = 4 * 1024**3
+          min_disk = (60 if node == 0 else 20) * 1024**3
+          print(f"runner={node} usable_memory={total/1024**3:.2f}GiB estimated_weight_share={model_bytes/4/1024**3:.2f}GiB headroom_before_runtime={headroom/1024**3:.2f}GiB disk_free={disk_free/1024**3:.2f}GiB")
+          if headroom < min_headroom:
+              raise SystemExit("Insufficient memory headroom for the 70B Q4 allocation")
+          if disk_free < min_disk:
+              raise SystemExit("Insufficient free disk for model/cache staging")
+          PY
 
       - name: Install build dependencies and Chisel
         run: |
@@ -125,6 +150,13 @@ jobs:
             /tmp/llama.cpp/build/bin/ggml-rpc-server \
               --host 127.0.0.1 --port "$RPC_PORT" \
               --threads "$CPU_THREADS" --cache >"$LOG" 2>&1 &
+          SERVER_PID=$!
+          echo "$SERVER_PID" > /tmp/mf-rpc-server.pid
+          nohup python3 runner-rpc/sample_rpc_memory.py \
+            --pid "$SERVER_PID" \
+            --output "/tmp/mf-rpc-memory-${{ matrix.node }}.csv" \
+            --interval 2 >/tmp/mf-rpc-memory-sampler.log 2>&1 &
+          echo "$!" > /tmp/mf-rpc-memory-sampler.pid
           for i in $(seq 1 90); do
             if grep -q "Starting RPC server" "$LOG" && \
                ss -lnt | grep -q "127.0.0.1:$RPC_PORT"; then
@@ -304,7 +336,7 @@ jobs:
       - name: Runner 0 waits for all four RPC devices and runs the model comparison
         if: matrix.node == 0
         id: inference
-        timeout-minutes: 28
+        timeout-minutes: 48
         run: |
           set +e
           python3 - <<'PY'
@@ -341,6 +373,13 @@ jobs:
             --output-dir coordinator-output \
             --threads "$CPU_THREADS" \
             --predict "$PREDICT_TOKENS" \
+            --timeout 2400 \
+            --context "$MODEL_CONTEXT" \
+            --model-repo "$MODEL_REPO" \
+            --model-revision "$MODEL_REVISION" \
+            --model-file "$MODEL_FILE" \
+            --min-model-bytes "$MODEL_MIN_BYTES" \
+            --skip-baseline --conversation \
             --rpc "127.0.0.1:50052,127.0.0.1:51001,127.0.0.1:51002,127.0.0.1:51003"
           TEST_RC=$?
           echo "exit_code=$TEST_RC" >> "$GITHUB_OUTPUT"
@@ -366,6 +405,15 @@ jobs:
           fi
           echo "exit_code=$TEST_RC" > coordinator-output/exit-code.txt
           exit 0
+
+      - name: Stop coordinator memory sampler and stage trace
+        if: always() && matrix.node == 0
+        run: |
+          if [ -f /tmp/mf-rpc-memory-sampler.pid ]; then
+            kill "$(cat /tmp/mf-rpc-memory-sampler.pid)" 2>/dev/null || true
+          fi
+          mkdir -p coordinator-output
+          cp /tmp/mf-rpc-memory-0.csv coordinator-output/ 2>/dev/null || true
 
       - name: Publish coordinator completion status for worker jobs
         if: matrix.node == 0
@@ -396,7 +444,7 @@ jobs:
           NODE: ${{ matrix.node }}
         run: |
           set -euo pipefail
-          for i in $(seq 1 360); do
+          for i in $(seq 1 540); do
             rm -rf completion
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
               --name mf-llama-rpc-final-status --dir completion >/dev/null 2>&1; then
@@ -414,6 +462,15 @@ jobs:
           cp "/tmp/mf-rpc-server-$NODE.log" worker-output/
           cp /tmp/mf-rpc-chisel-client.log worker-output/ || true
           cp /tmp/mf-rpc-chisel-server.log worker-output/ || true
+
+      - name: Stop worker memory sampler and stage trace
+        if: always() && matrix.node != 0
+        run: |
+          if [ -f /tmp/mf-rpc-memory-sampler.pid ]; then
+            kill "$(cat /tmp/mf-rpc-memory-sampler.pid)" 2>/dev/null || true
+          fi
+          mkdir -p worker-output
+          cp /tmp/mf-rpc-memory-${{ matrix.node }}.csv worker-output/ 2>/dev/null || true
 
       - name: Upload remote worker evidence
         if: always() && matrix.node != 0
@@ -433,6 +490,7 @@ jobs:
             coordinator-output/
             hardware-runner-0.json
             /tmp/mf-rpc-server-0.log
+            /tmp/mf-rpc-memory-0.csv
             /tmp/mf-rpc-chisel-server.log
             /tmp/mf-rpc-cloudflared.log
           if-no-files-found: warn

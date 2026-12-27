@@ -14,21 +14,14 @@ import traceback
 from datetime import datetime, timezone
 
 
-MODEL_REPO = "ggml-org/gemma-3-1b-it-GGUF"
-MODEL_REVISION = "f9c28bc"
-MODEL_FILE = "gemma-3-1b-it-Q4_K_M.gguf"
-MODEL_URL = (
-    "https://huggingface.co/"
-    + MODEL_REPO
-    + "/resolve/"
-    + MODEL_REVISION
-    + "/"
-    + MODEL_FILE
-    + "?download=true"
-)
+MODEL_REPO = "bartowski/Llama-3.3-70B-Instruct-GGUF"
+MODEL_REVISION = "main"
+MODEL_FILE = "Llama-3.3-70B-Instruct-Q4_K_M.gguf"
+MODEL_MIN_BYTES = 40_000_000_000
 PROMPT = (
-    "Explain in one short paragraph how four computers can cooperate "
-    "to run one language model."
+    "Explain how four separate computers can cooperate to run a 70-billion-parameter "
+    "language model. Describe how model weights and the KV cache are divided, and "
+    "what limits token generation speed across a network."
 )
 
 
@@ -115,7 +108,14 @@ def main() -> None:
     parser.add_argument("--output-dir", default="rpc-results")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--predict", type=int, default=24)
-    parser.add_argument("--timeout", type=int, default=900)
+    parser.add_argument("--timeout", type=int, default=2400)
+    parser.add_argument("--model-repo", default=MODEL_REPO)
+    parser.add_argument("--model-revision", default=MODEL_REVISION)
+    parser.add_argument("--model-file", default=MODEL_FILE)
+    parser.add_argument("--min-model-bytes", type=int, default=MODEL_MIN_BYTES)
+    parser.add_argument("--context", type=int, default=512)
+    parser.add_argument("--skip-baseline", action="store_true")
+    parser.add_argument("--conversation", action="store_true")
     parser.add_argument("--rpc", required=True,
                         help="Comma-separated four RPC endpoints in device order.")
     args = parser.parse_args()
@@ -124,52 +124,70 @@ def main() -> None:
     model_dir = pathlib.Path(args.model_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     model_dir.mkdir(parents=True, exist_ok=True)
-    model_path = model_dir / MODEL_FILE
+    model_path = model_dir / args.model_file
+    model_url = (
+        "https://huggingface.co/" + args.model_repo + "/resolve/"
+        + args.model_revision + "/" + args.model_file + "?download=true"
+    )
     status = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "status": "FAIL",
-        "llama_cpp_model_repo": MODEL_REPO,
-        "llama_cpp_model_revision": MODEL_REVISION,
-        "model_file": MODEL_FILE,
+        "llama_cpp_model_repo": args.model_repo,
+        "llama_cpp_model_revision": args.model_revision,
+        "model_file": args.model_file,
+        "model_url": model_url,
+        "minimum_expected_model_bytes": args.min_model_bytes,
+        "context_size": args.context,
         "rpc_endpoints": args.rpc.split(","),
         "requested_server_threads_per_runner": args.threads,
-        "baseline_threads": args.threads,
+        "distributed_worker_count": 4,
+        "total_distributed_worker_threads": 4 * args.threads,
+        "baseline_threads": None if args.skip_baseline else args.threads,
         "distributed_client_threads": 1,
         "requested_generation_tokens": args.predict,
+        "single_runner_baseline": {
+            "status": "SKIPPED",
+            "reason": "The 70B model is intentionally too large for one 16 GB runner."
+        } if args.skip_baseline else None,
     }
 
     try:
         if not pathlib.Path(args.llama_cli).is_file():
             raise FileNotFoundError(f"llama-cli not found: {args.llama_cli}")
 
-        if not model_path.is_file() or model_path.stat().st_size < 750_000_000:
+        downloaded = None
+        if not model_path.is_file() or model_path.stat().st_size < args.min_model_bytes:
             download_log = output_dir / "model-download.log"
             command = [
                 "curl", "-fL", "--retry", "4", "--retry-all-errors",
-                "--retry-delay", "2", MODEL_URL, "-o", str(model_path),
+                "--retry-delay", "2", model_url, "-o", str(model_path),
             ]
             downloaded = run_command(command, dict(__import__("os").environ),
                                      download_log, args.timeout)
+            status["model_download"] = downloaded
             if downloaded["return_code"] != 0:
                 raise RuntimeError("Model download failed; inspect model-download.log")
-        if model_path.stat().st_size < 750_000_000:
+        if model_path.stat().st_size < args.min_model_bytes:
             raise RuntimeError(
-                f"Model file is unexpectedly small: {model_path.stat().st_size} bytes"
+                f"Model file is too small: {model_path.stat().st_size} bytes; "
+                f"expected at least {args.min_model_bytes}"
             )
 
         model_hash = sha256_file(model_path)
         status["model_bytes"] = model_path.stat().st_size
+        status["model_size_gib"] = round(model_path.stat().st_size / (1024 ** 3), 3)
         status["model_sha256"] = model_hash
-        status["model_url"] = MODEL_URL
         base_command = [
             args.llama_cli,
             "-m", str(model_path),
             "-p", PROMPT,
             "-n", str(args.predict),
-            "-c", "512",
+            "-c", str(args.context),
             "--temp", "0",
             "--no-display-prompt",
         ]
+        if args.conversation:
+            base_command.extend(["--conversation", "--single-turn"])
 
         import os
         base_env = dict(os.environ)
@@ -178,17 +196,18 @@ def main() -> None:
         base_env["MKL_NUM_THREADS"] = str(args.threads)
         base_env["GGML_RPC_DEBUG"] = "0"
 
-        baseline_command = base_command + [
-            "-t", str(args.threads),
-            "-ngl", "0",
-        ]
-        baseline = run_command(
-            baseline_command, base_env, output_dir / "single-runner.log",
-            args.timeout,
-        )
-        status["single_runner_baseline"] = baseline
-        if baseline["return_code"] != 0:
-            raise RuntimeError("Single-runner CPU baseline failed")
+        if not args.skip_baseline:
+            baseline_command = base_command + [
+                "-t", str(args.threads),
+                "-ngl", "0",
+            ]
+            baseline = run_command(
+                baseline_command, base_env, output_dir / "single-runner.log",
+                args.timeout,
+            )
+            status["single_runner_baseline"] = baseline
+            if baseline["return_code"] != 0:
+                raise RuntimeError("Single-runner CPU baseline failed")
 
         distributed_env = dict(base_env)
         distributed_env["OMP_NUM_THREADS"] = "1"
@@ -238,9 +257,12 @@ def main() -> None:
 
         status["status"] = "PASS"
         status["interpretation"] = (
-            "The same GGUF model completed a local CPU baseline and a four-device "
-            "RPC inference request. Worker-side GRAPH_COMPUTE evidence is checked "
-            "separately by each runner job."
+            "The GGUF model completed generation on four CPU RPC devices. "
+            + ("The one-runner baseline was skipped because the model exceeds the RAM "
+               "of an individual runner. " if args.skip_baseline else
+               "A local CPU baseline was also completed. ")
+            + "Worker-side GRAPH_COMPUTE and memory-high-water evidence are recorded "
+              "separately by each runner job."
         )
     except Exception as exc:
         status["status"] = "FAIL"

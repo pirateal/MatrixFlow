@@ -48,6 +48,15 @@ def memory_total_bytes() -> int | None:
             return int(line.split()[1]) * 1024
     return None
 
+def memory_available_bytes() -> int | None:
+    raw = read_text("/proc/meminfo")
+    if not raw:
+        return None
+    for line in raw.splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) * 1024
+    return None
+
 
 def cpu_model() -> str | None:
     raw = read_text("/proc/cpuinfo")
@@ -83,6 +92,7 @@ def main() -> None:
         "estimated_usable_vcpus": usable_cpus,
         "requested_worker_threads": args.requested_threads,
         "memory_total_bytes": memory_total,
+        "memory_available_bytes": memory_available_bytes(),
         "cgroup_memory_limit_bytes": memory_limit,
         "root_disk_total_bytes": disk.total,
         "root_disk_free_bytes": disk.free,
