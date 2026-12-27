@@ -2,6 +2,8 @@
 
 **A Revolutionary Approach to Low-Energy, High-Performance Computation**
 
+**Engineering index:** [MatrixFlow research and engineering project register](docs/MATRIXFLOW_RESEARCH_PROJECT_REGISTER.md) · [Cache-resident virtual circuit fabric](docs/MATRIXFLOW_CACHE_CIRCUIT_FABRIC.md)
+
 MatrixFlow is a GPU-accelerated framework that replaces traditional binary logic with embedding-based computation in high-dimensional matrices. By harnessing low-energy states and extreme parallelism on NVIDIA GPUs, MatrixFlow delivers energy-efficient, ultra-fast simulations of CPU, memory, DSP, I/O and custom hardware—paving the way for a new era of software-defined “chips” built entirely from matrix operations.
 
 ---
