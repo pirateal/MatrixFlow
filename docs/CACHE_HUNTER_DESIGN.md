@@ -12,6 +12,9 @@
 - [Acquisition implementation](../experiments/xeon_6975p_hunter/acquire.py)
 - [Native cache/FP4 benchmark](../experiments/xeon6975pc_bench/cache_fp4_bench.cpp)
 - [20-node benchmark workflow](../.github/workflows/matrixflow-6975pc-cache-bench.yml)
+- [Cache-resident virtual circuit fabric architecture](MATRIXFLOW_CACHE_CIRCUIT_FABRIC.md)
+- [ICRB native implementation](../experiments/circuit_replication/matrix_circuit_replication.cpp)
+- [Circuit replication validation workflow](../.github/workflows/matrixflow-circuit-replication.yml)
 
 The 20-runner acquisition is a completed historical achievement; GitHub-hosted VMs are temporary and must be reacquired before a new multi-node test. The native benchmark workflow and compile/correctness self-test have been added, but do not claim benchmark CI or 20-node performance validation until the corresponding Actions runs complete successfully.
 
