@@ -69,7 +69,7 @@ def compute(source, destination):
         "result_shape":[2,2], "result":result,
         "input_sha256":hashlib.sha256(env.payload).hexdigest(),
         "compute_ms":(time.perf_counter()-started)*1000}
-    Path(destination).write_text(json.dumps(record, sort_keys=True)+"\\n")
+    Path(destination).write_text(json.dumps(record, sort_keys=True)+"\n")
     print(json.dumps({"stage":"compute","result":result,
         "compute_ms":record["compute_ms"]}, sort_keys=True))
 
