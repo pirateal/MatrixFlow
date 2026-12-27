@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections import Counter
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -82,6 +83,24 @@ def main() -> int:
     worker_report = request_json("/workers")
     verify_block_coverage(worker_report)
 
+    expected_peers = {
+        str(worker.get("peer_id"))
+        for worker in worker_report.get("workers", [])
+        if worker.get("peer_id")
+    }
+    selected_route = worker_report.get("selected_route", [])
+    selected_peers = {str(span.get("peer_id")) for span in selected_route}
+    if len(selected_route) != EXPECTED_WORKERS or selected_peers != expected_peers:
+        raise RuntimeError(
+            "Petals min-latency route is not using all four distinct workers: "
+            f"route={selected_route!r} workers={sorted(expected_peers)!r}"
+        )
+    print(
+        "MFC_MULTI_MODEL_FOUR_PEER_ROUTE=PASS "
+        + json.dumps(selected_route, sort_keys=True),
+        flush=True,
+    )
+
     prompt = "MatrixFlow distributed CPU inference"
     started = time.perf_counter()
     result = request_json(
@@ -106,6 +125,45 @@ def main() -> int:
     if end_to_end_tps <= 0:
         raise RuntimeError(f"Invalid token throughput: {result!r}")
 
+    span_timings = result.get("span_timings", [])
+    successful_spans = [
+        event for event in span_timings if event.get("status") == "pass"
+    ]
+    per_peer_steps = Counter(str(event.get("peer_id")) for event in successful_spans)
+    if set(per_peer_steps) != expected_peers:
+        raise RuntimeError(
+            "Token generation did not exercise every selected worker: "
+            f"span_counts={dict(per_peer_steps)!r} expected={sorted(expected_peers)!r}"
+        )
+    underused = {
+        peer: count for peer, count in per_peer_steps.items() if count < generated
+    }
+    if underused:
+        raise RuntimeError(
+            "At least one worker did not process every generated decode step: "
+            f"counts={underused!r} generated_tokens={generated}"
+        )
+    span_summary = {
+        peer: {
+            "steps": per_peer_steps[peer],
+            "mean_seconds": round(
+                sum(event["seconds"] for event in successful_spans if str(event["peer_id"]) == peer)
+                / per_peer_steps[peer],
+                6,
+            ),
+            "max_seconds": round(
+                max(event["seconds"] for event in successful_spans if str(event["peer_id"]) == peer),
+                6,
+            ),
+        }
+        for peer in sorted(expected_peers)
+    }
+    print(
+        "MFC_MULTI_MODEL_SPAN_TIMING=PASS "
+        + json.dumps(span_summary, sort_keys=True),
+        flush=True,
+    )
+
     benchmark = {
         "model_key": MODEL_KEY,
         "model": MODEL_NAME,
@@ -113,8 +171,10 @@ def main() -> int:
         "expected_blocks": EXPECTED_BLOCKS,
         "health": health,
         "workers": worker_report,
+        "selected_route": selected_route,
         "transport": "Hivemind DHT + MatrixFlow static relay",
         "generation": result,
+        "span_timing_summary": span_summary,
         "client_observed_http_seconds": client_elapsed,
         "requested_new_tokens": GENERATE_TOKENS,
         "measurement_note": (
