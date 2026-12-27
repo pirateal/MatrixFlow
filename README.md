@@ -28,6 +28,7 @@ This project is deliberately CPU-first. GPU/CUDA workers are optional capabiliti
 - `experiments/cloudflare_relay/` and `experiments/github_native_fabric/` — outbound relay and GitHub-native exchange.
 - `experiments/petals-eight-worker/` — multi-peer CPU model-serving experiments.
 - `experiments/remote_media/` and `experiments/single-linux-desktop/` — remote desktop/media experiments.
+- `runner-chat/` — authenticated Ollama browser chat hosted on a CPU runner.
 - `.github/workflows/` — manually dispatchable and path-scoped runner experiments.
 - `docs/` — architecture, evidence, limitations and development plans.
 
