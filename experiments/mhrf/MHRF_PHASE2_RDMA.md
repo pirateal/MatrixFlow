@@ -35,10 +35,12 @@ Each worker installs the Ubuntu RDMA userspace stack and collects:
 - perftest support and version;
 - RDMA kernel driver and PCI identification.
 
-The server starts `ib_write_bw` in RDMA-CM mode and privately registers its
-RFC1918 endpoint with the rendezvous broker. The other worker receives that
-endpoint and runs an RDMA WRITE benchmark with `ib_write_bw -R`. When the
-installed perftest supports it, data validation is also enabled.
+A server starts `ib_write_bw` in RDMA-CM mode and registers its private
+endpoint in the shared broker pool. A client with its own RoCE v2 GID and
+private netdev address claims one unassigned ready server, then runs an RDMA
+WRITE benchmark with `ib_write_bw -R`. The broker prevents two
+clients from claiming the same single-use perftest server. When the installed
+perftest supports it, data validation is also enabled.
 
 The rendezvous service uses an authenticated, temporary HTTP tunnel for
 metadata only. It does **not** forward the RDMA data path and its throughput is
@@ -129,3 +131,8 @@ a common RDMA-capable private network. That is the environment where MANA or
 ConnectX hardware can be configured with the required private addressing,
 routing and, where necessary, fabric QoS. Retain TCP/QUIC as the transport
 fallback for workers outside that fabric.
+
+
+## Dynamic cross-architecture pairing
+
+The current qualification batch uses a shared `roce_fabric` candidate pool. Any ready server can be claimed by one ready client regardless of CPU architecture. The server's selected GID must be RoCE v2 and mapped to a netdev with private IPv4. The broker reserves each server for at most one client and collects an individual result per client.
