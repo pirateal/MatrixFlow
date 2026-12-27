@@ -31,7 +31,7 @@ def publish(base,secret,tid,sender,receiver,nonce,leg,payload):
 
 def ack(base,secret,tid,receiver,nonce,leg):
     code,raw=post(base,secret,"/ack",json.dumps({"transfer_id":tid,"receiver":receiver,"nonce":nonce,"leg":leg}).encode())
-    if code!=200: raise RuntimeError("ack failed: HTTP "+str(code))
+    if code!=200: raise RuntimeError("ack failed: HTTP "+str(code)+" response="+raw.decode("utf-8","replace")[:300])
 
 def main():
     p=argparse.ArgumentParser()
