@@ -83,6 +83,23 @@ The four workers calculated one disjoint 128-row output shard each for a 512 × 
 
 This is a measured distributed kernel result, not an end-to-end application or model-inference speedup. The comparison excludes discovery, compilation, startup, input broadcast, artifact transport, and coordinator reconstruction/validation costs. The VMs are independent cache domains; matching guest-visible topologies does not reserve the physical cache or guarantee identical frequency and host contention.
 
+
+
+## Scalable binary worker protocol — 27 December 2026
+
+The v1 512³ worker used decimal text for each INT64 output. That was compact enough for the first proof, but would make packet size grow badly for larger output matrices. The new v2 implementation separates arithmetic precision from wire/storage precision:
+
+- Source: \`experiments/mf_drp_scaling/distributed_int4_gemm_v2.cpp\`.
+- Coordinator selector: \`experiments/mf_drp_scaling/cohort_v2.py\`.
+- Reusable target: \`experiments/mf_drp_scaling/targets/xeon_6975p_c_480mib.json\`.
+- Workflow: \`.github/workflows/mf-drp-homogeneous-4096.yml\`.
+
+The v2 worker accepts power-of-two dimensions from 64 through 8192 and supports disjoint output-row shards. All arithmetic and comparisons use signed INT64. For the signed-INT4 dot product, each product is bounded by 64, so the absolute output bound is at most \(64K\); the packet writer checks that each value fits INT32 before storing the compact payload. The binary packet includes a versioned magic, dimensions, shard identity, row range, pass count, kernel time, wall-clock interval, full-matrix baseline, checksum and packed INT32 payload.
+
+The coordinator checks packet size and metadata, verifies each packet checksum, verifies complete non-overlapping row coverage, reassembles the INT64 output and compares every element against the full scalar INT64 reference. It also requires a positive common wall-clock interval across the four selected workers.
+
+The serial smoke test in workflow run [#52065850636](https://github.com/pirateal/MatrixFlow/actions/runs/52065850636) passed the v2 binary packet round-trip at 128 × 128. The same run then reacquired candidates against the known 6975P-C target and is executing the 4096 × 4096 × 4096 workload. Its final coordinator comparison is required before the 4096 benchmark is counted as validated.
+
 ## Expected outputs
 
 The successful run uploads `mf-drp-homogeneous-cohort-results`, containing:
