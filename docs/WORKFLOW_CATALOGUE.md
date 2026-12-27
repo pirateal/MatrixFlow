@@ -1,13 +1,12 @@
 # Workflow Catalogue
 
-This branch contains the following imported GitHub Actions workflows. They retain their original workflow definitions and source paths; inspect each workflow's inputs, prerequisites and secrets before running it.
+The branch contains the following copied GitHub Actions workflow definitions. Original experiment paths and workflow names are retained. Review each workflow's inputs, network assumptions and secrets before running it.
 
 ## Hardware and resource discovery
 
 - `.github/workflows/matrixflow-cache-cohort.yml`
 - `.github/workflows/matrixflow-cache-fabric.yml`
 - `.github/workflows/matrixflow-runner-fabric.yml`
-- `.github/workflows/matrixflow-two-runner-fabric-v2.yml`
 - `.github/workflows/mfhf-github-runner-hardware-scout.yml`
 - `.github/workflows/mhrf-hardware-discovery.yml`
 
@@ -21,10 +20,12 @@ This branch contains the following imported GitHub Actions workflows. They retai
 - `.github/workflows/matrixflow-directional-adaptive-credit.yml`
 - `.github/workflows/matrixflow-directional-memory-fabric.yml`
 - `.github/workflows/matrixflow-directional-window-sweep.yml`
+- `.github/workflows/matrixflow-four-cpu-all-to-all.yml`
 - `.github/workflows/matrixflow-framed-peer-compute-mesh.yml`
 - `.github/workflows/matrixflow-framed-task-scheduler-recovery.yml`
 - `.github/workflows/matrixflow-framed-tcp-workers.yml`
 - `.github/workflows/matrixflow-github-native-bidirectional.yml`
+- `.github/workflows/matrixflow-github-native-four-runner.yml`
 - `.github/workflows/matrixflow-live-artifact-mailbox.yml`
 - `.github/workflows/matrixflow-native-wan-benchmark.yml`
 - `.github/workflows/matrixflow-peer-tcp-probe.yml`
@@ -46,19 +47,18 @@ This branch contains the following imported GitHub Actions workflows. They retai
 
 - `.github/workflows/matrixflow-16-worker-fp4-stress.yml`
 - `.github/workflows/matrixflow-6d-recovery-lab.yml`
+- `.github/workflows/matrixflow-avx2-communication.yml`
 - `.github/workflows/matrixflow-cpu-lattice-lab.yml`
 - `.github/workflows/matrixflow-distributed-fp4-matrix-lab.yml`
 - `.github/workflows/matrixflow-eight-worker-distributed-compute.yml`
 - `.github/workflows/matrixflow-eight-worker-raw-tcp.yml`
 - `.github/workflows/matrixflow-pass50-partition-compare.yml`
-- `.github/workflows/mf-drp-direct-4096.yml`
-- `.github/workflows/mf-drp-direct-tunnel-smoke.yml`
 - `.github/workflows/mf-drp-distributed-int4.yml`
 - `.github/workflows/mf-drp-homogeneous-4096.yml`
 - `.github/workflows/mf-drp-homogeneous-cohort.yml`
 - `.github/workflows/mf-drp-silicon-bench.yml`
 
-## ODC and virtual circuit
+## Open Distributed Computer and Virtual Integrated Circuit
 
 - `.github/workflows/matrixflow-virtual-circuit.yml`
 - `.github/workflows/open-distributed-computer.yml`
@@ -80,15 +80,17 @@ This branch contains the following imported GitHub Actions workflows. They retai
 - `.github/workflows/matrixflow-remote-media-transfer.yml`
 - `.github/workflows/matrixflow-xfce-desktop.yml`
 
-## Other imported workflows
+## Other hardware and relay qualification
 
-- `.github/workflows/matrixflow-avx2-communication.yml`
-- `.github/workflows/matrixflow-two-cpu-messaging-lab.yml`
 - `.github/workflows/mhrf-phase3-relay-v2.yml`
 - `.github/workflows/mhrf-phase3-relay-v3.yml`
 - `.github/workflows/mhrf-phase3-relay-v4.yml`
 - `.github/workflows/mhrf-phase3-relay.yml`
 - `.github/workflows/mhrf-rdma-qualification.yml`
+
+## Other imported workflows
+
+- `.github/workflows/matrixflow-two-cpu-messaging-lab.yml`
 
 ## Dispatch limitation
 
