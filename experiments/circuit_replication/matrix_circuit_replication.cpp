@@ -257,7 +257,7 @@ double elapsed_seconds(Clock::time_point start, Clock::time_point stop) {
 
 void benchmark(bool quick, const std::string &output_path) {
     const std::vector<unsigned> sizes_mib = quick
-        ? std::vector<unsigned>{1, 4, 16}
+        ? std::vector<unsigned>{1, 4, 16, 32}
         : std::vector<unsigned>{16, 64, 128, 256, 384, 448, 480, 512};
     const unsigned repeats = quick ? 3 : 5;
     const unsigned passes_per_sample = quick ? 2 : 4;
