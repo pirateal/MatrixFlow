@@ -133,3 +133,16 @@ The confirmed GitHub Actions XFCE + noVNC browser desktop setup is documented in
 MatrixFlow's remote desktop remains the lightweight XFCE + noVNC control plane. Video acceleration is being developed as a separate media plane so browser playback can use the viewer's local hardware decoder where supported.
 
 See [Remote Media Offload architecture and milestones](docs/REMOTE_MEDIA_OFFLOAD.md) and run the [Remote Media CPU Baseline workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-remote-media-baseline.yml) to measure conventional FFmpeg CPU encode/decode performance.
+
+## Distributed CPU Runner Fabric
+
+MatrixFlow has verified bidirectional message exchange between independent GitHub-hosted CPU runners, followed by a four-runner authenticated reverse-tunnel bridge. These are separate milestones: the first uses GitHub Actions artifacts for store-and-forward messages; the second provides live TCP echo paths through pinned Chisel tunnels.
+
+- [GitHub-native bidirectional runner exchange](docs/MATRIXFLOW_GITHUB_NATIVE_BIDIRECTIONAL_FABRIC.md) — two successful runs, 4 MiB each direction.
+- [Secure RPC transport bridge](docs/SECURE_RPC_BRIDGE.md) — four runner jobs passed; three remote reverse paths returned 2 MiB each with matching SHA-256.
+- [Four-runner GitHub-native all-to-all fabric](docs/MATRIXFLOW_GITHUB_NATIVE_FOUR_RUNNER_FABRIC.md) — topology and validation plan.
+
+Workflows: [bidirectional exchange](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-github-native-bidirectional.yml) · [secure RPC bridge](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-secure-rpc-bridge.yml).
+
+These milestones establish communication and transport integrity. They do **not** yet prove llama.cpp model sharding or a distributed-inference speedup.
+
