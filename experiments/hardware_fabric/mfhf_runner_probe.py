@@ -18,7 +18,7 @@ def read_text(path):
 def linux_probe():
     root = Path("/sys/devices/system/cpu")
     status = read_text(Path("/proc/self/status"))
-    match = re.search(r"Cpus_allowed_list:\\s*([^\\n]+)", status)
+    match = re.search(r"Cpus_allowed_list:\s*([^\n]+)", status)
     allowed = set()
     if match:
         for part in match.group(1).split(","):
