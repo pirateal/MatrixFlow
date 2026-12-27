@@ -32,11 +32,21 @@ jobs:
     timeout-minutes: 5
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 12
       matrix:
         include:
-          - { id: "0", runner: ubuntu-22.04 }
-          - { id: "1", runner: ubuntu-24.04 }
+          - { id: "00", runner: ubuntu-22.04 }
+          - { id: "01", runner: ubuntu-24.04 }
+          - { id: "02", runner: ubuntu-22.04 }
+          - { id: "03", runner: ubuntu-24.04 }
+          - { id: "04", runner: ubuntu-22.04 }
+          - { id: "05", runner: ubuntu-24.04 }
+          - { id: "06", runner: ubuntu-22.04 }
+          - { id: "07", runner: ubuntu-24.04 }
+          - { id: "08", runner: ubuntu-22.04 }
+          - { id: "09", runner: ubuntu-24.04 }
+          - { id: "10", runner: ubuntu-22.04 }
+          - { id: "11", runner: ubuntu-24.04 }
     steps:
       - uses: actions/checkout@v4
       - name: Probe topology and bounded cache workload
@@ -80,9 +90,10 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, urllib.request
           root = pathlib.Path("reports")
+          expected = 12
           reports = [json.loads(p.read_text()) for p in sorted(root.glob("candidate-*.json"))]
-          if len(reports) != 2:
-              raise SystemExit(f"REPORT_SET_INCOMPLETE expected=2 actual={len(reports)}")
+          if len(reports) != expected:
+              raise SystemExit(f"REPORT_SET_INCOMPLETE expected={expected} actual={len(reports)}")
           req = urllib.request.Request(
               f"{os.environ['GH_API_URL'].rstrip('/')}/repos/{os.environ['GH_REPOSITORY']}/actions/runs/{os.environ['GH_RUN_ID']}/jobs?per_page=100",
               headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}",
@@ -91,22 +102,35 @@ jobs:
           with urllib.request.urlopen(req, timeout=20) as response:
               jobs = json.load(response)["jobs"]
           candidates = [j for j in jobs if j["name"].startswith("Candidate ")]
-          if len(candidates) != 2 or any(not j.get("started_at") or not j.get("completed_at") for j in candidates):
-              raise SystemExit(f"ACTIONS_JOB_INTERVALS_INCOMPLETE jobs={len(candidates)}")
+          if len(candidates) != expected or any(not j.get("started_at") or not j.get("completed_at") for j in candidates):
+              raise SystemExit(f"ACTIONS_JOB_INTERVALS_INCOMPLETE expected={expected} actual={len(candidates)}")
           from datetime import datetime
           parse = lambda s: datetime.fromisoformat(s.replace("Z","+00:00"))
           latest_start = max(parse(j["started_at"]) for j in candidates)
           earliest_finish = min(parse(j["completed_at"]) for j in candidates)
-          overlap = (earliest_finish-latest_start).total_seconds()
-          print(f"candidate_reports={len(reports)}/2")
+          common_overlap = (earliest_finish-latest_start).total_seconds()
+          # Sweep all half-open job intervals to calculate the peak number of
+          # concurrently active candidate jobs, including partially queued cohorts.
+          events = []
+          for job in candidates:
+              events.append((parse(job["started_at"]), 1))
+              events.append((parse(job["completed_at"]), -1))
+          active = peak = 0
+          for _, delta in sorted(events, key=lambda event: (event[0], event[1])):
+              active += delta
+              peak = max(peak, active)
+          print(f"candidate_reports={len(reports)}/{expected}")
           for r in sorted(reports, key=lambda x: x["worker_id"]):
               print(f"candidate={r['worker_id']} cpu={r['cpu_model']} l3_mib={r['unique_visible_l3_mib']} qualified={r['qualified']} window={r['started_utc']}..{r['finished_utc']}")
-          print(f"actions_job_overlap_seconds={overlap:.3f}")
-          print(f"simultaneous_workers={len(candidates) if overlap > 0 else 1}")
-          if overlap <= 0:
-              raise SystemExit("SIMULTANEOUS_CANDIDATE_ASSERTION=FAIL")
-          total = sum(r["unique_visible_l3_bytes"] for r in reports if r["qualified"])
-          print(f"qualified_workers={sum(bool(r['qualified']) for r in reports)} qualified_l3_mib={total/1048576:.2f}")
-          print("SIMULTANEOUS_CANDIDATE_ASSERTION=PASS")
+          print(f"all_candidate_common_overlap_seconds={common_overlap:.3f}")
+          print(f"peak_simultaneous_workers={peak}")
+          total_visible = sum(r["unique_visible_l3_bytes"] for r in reports)
+          total_qualified = sum(r["unique_visible_l3_bytes"] for r in reports if r["qualified"])
+          print(f"reported_vm_visible_l3_mib={total_visible/1048576:.2f}")
+          print(f"qualified_workers={sum(bool(r['qualified']) for r in reports)} qualified_vm_visible_l3_m3={total_qualified/1048576:.2f}")
+          print("AT_LEAST_TWO_SIMULTANEOUS_ASSERTION=" + ("PASS" if peak >= 2 else "FAIL"))
+          print("ALL_TWELVE_SIMULTANEOUS=" + ("PASS" if common_overlap > 0 else "NO"))
           print("NOTE=VM-visible cache sum only; physical-host independence is unverified.")
+          if peak < 2:
+              raise SystemExit("SIMULTANEOUS_CANDIDATE_ASSERTION=FAIL")
           PY
