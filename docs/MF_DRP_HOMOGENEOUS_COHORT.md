@@ -42,6 +42,47 @@ The probe also records microcode versions, the complete processor flag list, AVX
 - The distributed speedup remains a kernel-compute comparison against each selected worker's own single-threaded full-matrix baseline. It is not a general application or NPU speedup claim.
 - The 144-candidate acquisition stage is a controlled finite batch, not an unbounded loop. This prevents an accidental open-ended consumption of hosted-runner minutes.
 
+## Measured milestone — 27 December 2026
+
+[GitHub Actions run #8](https://github.com/pirateal/MatrixFlow/actions/runs/52062754487) completed successfully. The archived result artifact is \`mf-drp-homogeneous-cohort-results\`.
+
+### Acquired CPU/cache cohort
+
+The scout selected fingerprint \`2301f58ce01c9aa0e12e08d23638da1480b70f8c5912387003bb7ccf53d8b913\`, observed on three independent scout VMs:
+
+- CPU: Intel(R) Xeon(R) 6975P-C, Intel family 6, model 173, stepping 1.
+- Guest-visible topology: 4 logical CPUs, 2 visible physical cores, 1 socket.
+- Guest-visible L2: 4 MiB total (two 2 MiB unified instances).
+- Guest-visible L3: 480 MiB, one unified cache descriptor shared by logical CPUs \`0-3\`.
+- Required AVX2 capability was present. Optional AVX-512/VNNI mask bits were recorded but did not gate identity.
+
+All four selected acquisition VMs independently matched the complete CPU/cache fingerprint. They were separate GitHub-hosted VMs, all using the Ubuntu 24.04 runner image. Their guest-visible L3 capacity sums to 1.875 GiB across four separate host/cache domains; this is not a single coherent or pooled cache.
+
+The acquisition stage sampled 144 VMs and admitted 18 exact fingerprint matches. The accepted matches covered all four shard slots, and the selected four had a common wall-clock execution interval of 20.527895363 seconds.
+
+### Selected workers and compute
+
+| Output rows | Candidate | Fused INT4 AVX2 baseline | Shard time/pass |
+|---|---:|---:|---:|
+| 0–127 | 116 | 38.445 GOPS | 1.731839 ms |
+| 128–255 | 109 | 38.605 GOPS | 1.749305 ms |
+| 256–383 | 118 | 38.820 GOPS | 1.715299 ms |
+| 384–511 | 111 | 38.611 GOPS | 1.731287 ms |
+
+The four workers calculated one disjoint 128-row output shard each for a 512 × 512 × 512 packed-INT4 GEMM:
+
+- Total work: 134,217,728 MACs.
+- Scalar-reference verification: exact for every output element.
+- Reassembled output checksum: \`2836178762795063457\`.
+- Common execution overlap: 20.527895363 seconds.
+- Slowest shard: 1.74930531 ms/pass.
+- Matched single-host full-matrix baseline: 6.953343 ms.
+- Median single-host baseline: 6.952796 ms.
+- Compute-only speedup versus the matched single-host baseline: **3.97491676×**.
+- Distributed full-matrix equivalents: 571.655499 per second.
+
+This is a measured distributed kernel result, not an end-to-end application or model-inference speedup. The comparison excludes discovery, compilation, startup, input broadcast, artifact transport, and coordinator reconstruction/validation costs. The VMs are independent cache domains; matching guest-visible topologies does not reserve the physical cache or guarantee identical frequency and host contention.
+
 ## Expected outputs
 
 The successful run uploads `mf-drp-homogeneous-cohort-results`, containing:
