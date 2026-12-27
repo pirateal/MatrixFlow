@@ -1,0 +1,132 @@
+name: MatrixFlow Remote Media Cross-Runner Transfer
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Synthetic clip duration
+        required: true
+        default: "10"
+      fps:
+        description: Source frame rate
+        required: true
+        default: "30"
+permissions:
+  contents: read
+jobs:
+  encode:
+    name: Runner A - encode media
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffmpeg -version | head -n 1
+      - name: Generate 720p and 1080p H.264 clips
+        env:
+          SECONDS: ${{ inputs.seconds }}
+          FPS: ${{ inputs.fps }}
+        run: |
+          set -euo pipefail
+          mkdir -p media
+          for SIZE in 1280x720 1920x1080; do
+            NAME=${SIZE%x*}p
+            ffmpeg -hide_banner -loglevel error -y \
+              -f lavfi -i "testsrc2=size=${SIZE}:rate=${FPS}" \
+              -t "${SECONDS}" -an -c:v libx264 -preset ultrafast \
+              -crf 23 -pix_fmt yuv420p -threads 4 "media/${NAME}.mp4"
+            ffprobe -v error -count_frames -select_streams v:0 \
+              -show_entries stream=width,height,r_frame_rate,nb_read_frames \
+              -of json "media/${NAME}.mp4" > "media/${NAME}.probe.json"
+            sha256sum "media/${NAME}.mp4" >> media/SHA256SUMS
+            stat -c '%n %s bytes' "media/${NAME}.mp4"
+          done
+          date +%s.%N > media/producer_finished_epoch.txt
+      - name: Upload encoded media for Runner B
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-cross-runner-media
+          path: media/
+          if-no-files-found: error
+          retention-days: 1
+
+  decode:
+    name: Runner B - receive and decode
+    needs: encode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Mark transfer window start
+        run: date +%s.%N > transfer-start.txt
+      - name: Download media from Runner A artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-cross-runner-media
+          path: received
+      - name: Verify and benchmark received media
+        env:
+          SECONDS: ${{ inputs.seconds }}
+          FPS: ${{ inputs.fps }}
+        run: |
+          set -euo pipefail
+          date +%s.%N > transfer-finished.txt
+          sha256sum -c received/SHA256SUMS
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess, time
+          start = float(pathlib.Path("transfer-start.txt").read_text())
+          finish = float(pathlib.Path("transfer-finished.txt").read_text())
+          rows = []
+          for name in ("720p", "1080p"):
+              video = pathlib.Path("received") / f"{name}.mp4"
+              size = video.stat().st_size
+              probe = json.loads((pathlib.Path("received") / f"{name}.probe.json").read_text())
+              stream = probe["streams"][0]
+              t0 = time.perf_counter()
+              subprocess.run(
+                  ["ffmpeg", "-hide_banner", "-loglevel", "error", "-threads", "4",
+                   "-i", str(video), "-an", "-f", "null", "-"],
+                  check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+              decode_seconds = time.perf_counter() - t0
+              frames = int(stream["nb_read_frames"])
+              rows.append({
+                  "resolution": name,
+                  "width": stream["width"],
+                  "height": stream["height"],
+                  "frames_verified_by_ffprobe": frames,
+                  "file_bytes": size,
+                  "decode_seconds": round(decode_seconds, 4),
+                  "decode_fps": round(frames / decode_seconds, 2),
+              })
+          transfer_window = finish - start
+          total_bytes = sum(x["file_bytes"] for x in rows)
+          result = {
+              "benchmark": "matrixflow_cross_runner_artifact_transfer",
+              "transport": "GitHub Actions artifact service (relay; not direct peer-to-peer)",
+              "transfer_window_seconds": round(transfer_window, 3),
+              "payload_bytes": total_bytes,
+              "approx_payload_mbps_over_transfer_window": round(total_bytes * 8 / transfer_window / 1e6, 3),
+              "sha256_checks": "passed",
+              "runner_b_logical_cpus": os.cpu_count(),
+              "clips": rows,
+              "limitations": [
+                  "Transfer window includes the download-artifact step and its immediate workflow overhead.",
+                  "This is not a direct runner-to-runner socket test.",
+                  "This does not measure WebRTC, live capture, browser startup latency, or dropped playback frames."
+              ]
+          }
+          pathlib.Path("cross-runner-results.json").write_text(json.dumps(result, indent=2) + "\n")
+          print(json.dumps(result, indent=2))
+          PY
+      - name: Publish cross-runner results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-cross-runner-results
+          path: cross-runner-results.json
+          if-no-files-found: warn
+          retention-days: 7
