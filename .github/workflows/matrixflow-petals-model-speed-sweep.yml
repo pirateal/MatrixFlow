@@ -16,7 +16,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: matrixflow-petals-model-speed-sweep-${{ github.ref }}
+  group: matrixflow-petals-model-speed-sweep-${{ github.run_id }}
   cancel-in-progress: true
 
 env:
