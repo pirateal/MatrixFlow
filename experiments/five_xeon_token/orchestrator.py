@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""Five-node exact Xeon 6975P-C acquisition and distributed Qwen2.5-32B benchmark."""
+from __future__ import annotations
+import argparse, csv, hashlib, json, os, pathlib, platform, random, re, shutil, socket, subprocess, time, urllib.error, urllib.request
+from datetime import datetime, timezone
+
+MIB=1024**2
+GIB=1024**3
+TARGET=5
+MODEL_REPO="bartowski/Qwen2.5-32B-Instruct-GGUF"
+MODEL_REVISION="main"
+MODEL_FILE="Qwen2.5-32B-Instruct-Q4_K_M.gguf"
+MODEL_MIN_BYTES=18_000_000_000
+HIT_PREFIX="mf-five-token-hit-"
+AUTH_PREFIX="mf-five-token-auth-"
+CONNECTED_PREFIX="mf-five-token-connected-"
+PROOF_PREFIX="mf-five-token-proof-"
+
+def utc():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00","Z")
+
+def read(path):
+    try: return pathlib.Path(path).read_text().strip()
+    except OSError: return None
+
+def size_bytes(raw):
+    if not raw: return None
+    try:
+        unit=raw[-1].upper()
+        return int(raw[:-1])*{"K":1024,"M":MIB,"G":GIB}[unit] if unit in "KMG" else int(raw)
+    except (ValueError,KeyError): return None
+
+def l3_inventory():
+    groups={}
+    for d in pathlib.Path("/sys/devices/system/cpu").glob("cpu[0-9]*/cache/index*"):
+        if read(d/"level")!="3": continue
+        item={"type":read(d/"type"),"id":read(d/"id"),"shared_cpu_list":read(d/"shared_cpu_list"),
+              "size_raw":read(d/"size"),"size_bytes":size_bytes(read(d/"size"))}
+        groups.setdefault((item["type"],item["id"],item["shared_cpu_list"],item["size_bytes"]),item)
+    rows=list(groups.values())
+    return rows,sum(int(x["size_bytes"] or 0) for x in rows)
+
+def memory_info():
+    vals={}
+    try:
+        for line in pathlib.Path("/proc/meminfo").read_text().splitlines():
+            k,v=line.split(":",1); p=v.strip().split()
+            if p and p[0].isdigit(): vals[k]=int(p[0])*1024
+    except OSError: pass
+    limit=None
+    for p in ("/sys/fs/cgroup/memory.max","/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        raw=read(p)
+        if raw and raw.isdigit() and int(raw)<(1<<60):
+            limit=int(raw) if limit is None else min(limit,int(raw))
+    total=vals.get("MemTotal",0)
+    return vals, min(total,limit) if limit else total, limit
+
+def gh_context():
+    base=os.getenv("GH_API_URL",os.getenv("GITHUB_API_URL","https://api.github.com")).rstrip("/")
+    repo=os.getenv("GH_REPOSITORY",os.getenv("GITHUB_REPOSITORY",""))
+    run=os.getenv("GH_RUN_ID",os.getenv("GITHUB_RUN_ID",""))
+    token=os.getenv("GH_TOKEN",os.getenv("GITHUB_TOKEN",""))
+    if not all((base,repo,run,token)): raise RuntimeError("Missing GitHub Actions API context/token")
+    return base,repo,run,token
+
+def gh_get(path):
+    base,repo,run,token=gh_context()
+    url=f"{base}/repos/{repo}/actions/runs/{run}/{path.lstrip('/')}"
+    for attempt in range(6):
+        req=urllib.request.Request(url,headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","User-Agent":"MatrixFlow-Five-Xeon"})
+        try:
+            with urllib.request.urlopen(req,timeout=30) as r: return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code in (403,429,500,502,503,504) and attempt<5:
+                wait=int(e.headers.get("Retry-After","0") or 0) or min(30,2**(attempt+1))
+                print(f"GITHUB_API_RETRY={e.code} WAIT={wait}s",flush=True); time.sleep(wait); continue
+            raise
+        except (urllib.error.URLError,TimeoutError):
+            if attempt==5: raise
+            time.sleep(min(30,2**(attempt+1)))
+    raise RuntimeError("GitHub API retry exhausted")
+
+def artifacts():
+    out=[]; page=1
+    while True:
+        data=gh_get(f"artifacts?per_page=100&page={page}")
+        batch=data.get("artifacts",[])
+        out.extend(x for x in batch if not x.get("expired",False))
+        if len(batch)<100: return out
+        page+=1
+
+def jobs():
+    out=[]; page=1
+    while True:
+        data=gh_get(f"jobs?per_page=100&page={page}")
+        batch=data.get("jobs",[]); out.extend(batch)
+        if len(batch)<100: return out
+        page+=1
+
+def gh_download(name,dest):
+    _,repo,run,_=gh_context()
+    p=pathlib.Path(dest)
+    if p.exists(): shutil.rmtree(p)
+    p.mkdir(parents=True,exist_ok=True)
+    r=subprocess.run(["gh","run","download",run,"--repo",repo,"--name",name,"--dir",str(p)],capture_output=True,text=True,timeout=180)
+    if r.returncode: raise RuntimeError(f"artifact {name}: {r.stderr[-800:]}")
+
+def output(k,v):
+    f=os.getenv("GITHUB_OUTPUT")
+    if f:
+        with open(f,"a") as s: s.write(f"{k}={v}\n")
+
+def probe(a):
+    cpu=subprocess.run(["lscpu"],capture_output=True,text=True,timeout=15).stdout
+    model=next((x.split(":",1)[1].strip() for x in cpu.splitlines() if x.lower().startswith("model name:")),"unknown")
+    l3,total_l3=l3_inventory()
+    mem,usable,limit=memory_info()
+    disk=shutil.disk_usage("/")
+    logical=os.cpu_count() or 0
+    checks={
+      "exact_cpu_model":("intel" in model.casefold() and "6975p-c" in model.casefold()),
+      "exact_480_mib_l3":total_l3==480*MIB,
+      "at_least_four_logical_cpus":logical>=4,
+      "at_least_14_gib_usable_ram":usable>=14*GIB,
+      "at_least_10_gib_free_disk":disk.free>=10*GIB,
+    }
+    report={
+      "schema":"matrixflow.five-xeon-candidate.v1","worker_id":a.worker_id,
+      "runner_name":os.getenv("RUNNER_NAME"),"runner_os":os.getenv("RUNNER_OS"),"runner_arch":os.getenv("RUNNER_ARCH"),
+      "cpu_model":model,"logical_cpus":logical,"memory_total_bytes":mem.get("MemTotal"),
+      "memory_usable_bytes":usable,"memory_available_bytes":mem.get("MemAvailable"),
+      "cgroup_memory_limit_bytes":limit,"root_disk_free_bytes":disk.free,
+      "l3_groups":l3,"unique_visible_l3_bytes":total_l3,"unique_visible_l3_mib":round(total_l3/MIB,2),
+      "checks":checks,"qualified":all(checks.values()),"probe_utc":utc(),
+      "interpretation":"Guest-visible VM CPU/cache inventory; not proof of exclusive physical host or cache isolation."
+    }
+    pathlib.Path(a.output).write_text(json.dumps(report,indent=2)+"\n")
+    print(json.dumps(report,indent=2)); print("FIVE_XEON_QUALIFIED="+str(report["qualified"]).lower(),flush=True)
+    output("qualified",str(report["qualified"]).lower())
+    return 0
+
+def gate(a):
+    hits=[x for x in artifacts() if x.get("name","").startswith(HIT_PREFIX)]
+    proceed=len(hits)<a.target
+    print(f"EXACT_6975P_C_HITS={len(hits)}/{a.target}")
+    output("continue",str(proceed).lower())
+    return 0
+
+def select(a):
+    deadline=time.monotonic()+a.timeout
+    selected=None
+    while time.monotonic()<deadline:
+        hits=[x for x in artifacts() if x.get("name","").startswith(HIT_PREFIX)]
+        print(f"EXACT_6975P_C_HITS={len(hits)}/{a.target}",flush=True)
+        if len(hits)>=a.target:
+            js={j["name"]:j for j in jobs()}
+            hits.sort(key=lambda x:(x.get("created_at",""),x.get("name","")))
+            selected=[]; seen=set()
+            for h in hits:
+                wid=h["name"][len(HIT_PREFIX):]
+                job=js.get(f"Candidate {wid} (ubuntu-24.04)")
+                if not job or job.get("runner_id") is None or job["runner_id"] in seen: continue
+                tmp=pathlib.Path(a.temp)/("hit-"+wid)
+                gh_download(h["name"],tmp)
+                reports=list(tmp.glob("*.json"))
+                if not reports: continue
+                hw=json.loads(reports[0].read_text())
+                if not hw.get("qualified"): continue
+                seen.add(job["runner_id"])
+                selected.append({"worker_id":wid,"runner_id":job["runner_id"],"runner_name":job.get("runner_name"),
+                                 "job_id":job["id"],"hardware":hw})
+                if len(selected)==a.target: break
+            if len(selected)==a.target: break
+        time.sleep(15)
+    if not selected or len(selected)<a.target: raise TimeoutError("Could not acquire five distinct qualified Xeon 6975P-C runners")
+    for i,w in enumerate(selected,1): w["remote_port"]=51000+i
+    result={"schema":"matrixflow.five-xeon-selection.v1","status":"PASS","target_count":a.target,"selected_workers":selected,"created_utc":utc()}
+    p=pathlib.Path(a.output); p.parent.mkdir(parents=True,exist_ok=True); p.write_text(json.dumps(result,indent=2)+"\n")
+    print(json.dumps(result,indent=2)); print("FIVE_EXACT_XEON_WORKERS_SELECTED=PASS",flush=True)
+    return 0
+
+def worker_select(a):
+    sel=json.loads(pathlib.Path(a.selection).read_text())
+    w=next((x for x in sel.get("selected_workers",[]) if x["worker_id"]==a.worker_id),None)
+    ok=sel.get("status")=="PASS" and w is not None
+    output("selected",str(ok).lower())
+    if w: output("remote_port",str(w["remote_port"]))
+    print(f"WORKER_SELECTED={str(ok).lower()} worker={a.worker_id}")
+    return 0
+
+def prepare_auth(a):
+    sel=json.loads(pathlib.Path(a.selection).read_text())
+    entries={}
+    root=pathlib.Path(a.temp); root.mkdir(parents=True,exist_ok=True)
+    for w in sel["selected_workers"]:
+        wid=w["worker_id"]; dest=root/("auth-"+wid); gh_download(AUTH_PREFIX+wid,dest)
+        enc=dest/"password.enc"; user=dest/"username.txt"
+        if not enc.is_file() or not user.is_file(): raise RuntimeError(f"Missing auth for {wid}")
+        password_file=root/("pw-"+wid)
+        r=subprocess.run(["openssl","pkeyutl","-decrypt","-inkey",a.private_key,"-in",str(enc),"-out",str(password_file),"-pkeyopt","rsa_padding_mode:oaep","-pkeyopt","rsa_oaep_md:sha256"],capture_output=True,text=True)
+        if r.returncode: raise RuntimeError(f"Unable to decrypt {wid}: {r.stderr}")
+        entries[user.read_text().strip()+":"+password_file.read_text().strip()]=[""]
+    p=pathlib.Path(a.output); p.parent.mkdir(parents=True,exist_ok=True); p.write_text(json.dumps(entries)); os.chmod(p,0o600)
+    print(f"CHISEL_AUTH_ENTRIES={len(entries)}")
+    return 0
+
+def wait_artifact_names(names,timeout):
+    deadline=time.monotonic()+timeout; wanted=set(names); last=set()
+    while time.monotonic()<deadline:
+        have={x.get("name") for x in artifacts()}
+        ready=wanted & have
+        if ready!=last:
+            print(f"ARTIFACT_HANDOFF={len(ready)}/{len(wanted)}",flush=True); last=ready
+        if wanted<=have: return
+        time.sleep(10)
+    raise TimeoutError(f"Timed out waiting for artifacts: {sorted(wanted-last)}")
+
+def sha256(path):
+    h=hashlib.sha256()
+    with open(path,"rb") as f:
+        for block in iter(lambda:f.read(4*1024*1024),b""): h.update(block)
+    return h.hexdigest()
+
+def download_model(path,timeout):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    if path.exists() and path.stat().st_size>=MODEL_MIN_BYTES:
+        return {"status":"CACHE_HIT","bytes":path.stat().st_size,"seconds":0}
+    url=f"https://huggingface.co/{MODEL_REPO}/resolve/{MODEL_REVISION}/{MODEL_FILE}?download=true"
+    log_path=path.parent/"model-download.log"
+    cmd=["curl","-fL","--continue-at","-","--retry","8","--retry-all-errors","--retry-delay","3",url,"-o",str(path)]
+    start=time.monotonic(); last=path.stat().st_size if path.exists() else 0; sample=start
+    with open(log_path,"w") as log:
+        p=subprocess.Popen(cmd,stdout=log,stderr=subprocess.STDOUT)
+        while p.poll() is None:
+            time.sleep(15); now=time.monotonic(); size=path.stat().st_size if path.exists() else 0
+            print(f"MODEL_DOWNLOAD_PROGRESS bytes={size} gib={size/GIB:.2f} rate_mib_s={max(0,size-last)/(max(0.01,now-sample))/MIB:.2f}",flush=True)
+            last,size0,sample=size,size,now
+            if now-start>timeout:
+                p.terminate()
+                try:p.wait(timeout=10)
+                except subprocess.TimeoutExpired:p.kill();p.wait()
+                break
+    rc=p.wait(); elapsed=time.monotonic()-start; size=path.stat().st_size if path.exists() else 0
+    result={"return_code":rc,"bytes":size,"gib":round(size/GIB,3),"seconds":round(elapsed,2),"log_file":str(log_path)}
+    print("MODEL_DOWNLOAD_FINISHED "+json.dumps(result),flush=True)
+    if rc or size<MODEL_MIN_BYTES: raise RuntimeError("Model download incomplete: "+json.dumps(result))
+    return result
+
+def benchmark(a):
+    out=pathlib.Path(a.output_dir);out.mkdir(parents=True,exist_ok=True)
+    status={"schema":"matrixflow.five-xeon-token-benchmark.v1","status":"FAIL","timestamp_utc":utc(),
+            "model_repo":MODEL_REPO,"model_revision":MODEL_REVISION,"model_file":MODEL_FILE,
+            "worker_count":TARGET,"worker_threads_per_node":4,"distributed_worker_threads":20,
+            "coordinator_client_threads":1,"requested_tokens":a.tokens,"context_size":a.context}
+    try:
+        sel=json.loads(pathlib.Path(a.selection).read_text())
+        if sel.get("status")!="PASS" or len(sel.get("selected_workers",[]))!=TARGET: raise RuntimeError("Five qualified worker selection unavailable")
+        endpoints=[f"127.0.0.1:{w['remote_port']}" for w in sel["selected_workers"]]
+        status["selected_workers"]=sel["selected_workers"];status["rpc_endpoints"]=endpoints
+        missing=set(endpoints);deadline=time.monotonic()+a.endpoint_timeout
+        while missing and time.monotonic()<deadline:
+            for ep in tuple(missing):
+                host,port=ep.rsplit(":",1)
+                try:
+                    with socket.create_connection((host,int(port)),timeout=3):missing.remove(ep)
+                except OSError:pass
+            if missing:time.sleep(2)
+        if missing:raise TimeoutError("RPC endpoints unavailable: "+",".join(sorted(missing)))
+        status["five_rpc_endpoints_ready"]=True
+        model=pathlib.Path(a.model_dir)/MODEL_FILE
+        status["model_download"]=download_model(model,a.download_timeout)
+        status["model_bytes"]=model.stat().st_size
+        status["model_gib"]=round(model.stat().st_size/GIB,3)
+        status["model_sha256"]=sha256(model)
+        cli=pathlib.Path(a.llama_cli)
+        if not cli.is_file():raise FileNotFoundError(cli)
+        prompt=("Explain how five independent Intel Xeon CPUs can cooperate over RPC to run "
+                "one 32-billion-parameter language model. Describe weight placement and network synchronization.")
+        cmd=[str(cli),"-m",str(model),"-p",prompt,"-n",str(a.tokens),"-c",str(a.context),
+             "--temp","0","--no-display-prompt","-t","1","-ngl","99","--rpc",",".join(endpoints),
+             "--tensor-split","1,1,1,1,1","-lv","5"]
+        env=dict(os.environ);env.update({"OMP_NUM_THREADS":"1","OPENBLAS_NUM_THREADS":"1","MKL_NUM_THREADS":"1","GGML_RPC_DEBUG":"2"})
+        log=out/"five-xeon-qwen32-inference.log";start=time.monotonic()
+        with open(log,"w") as f:
+            p=subprocess.Popen(cmd,stdout=f,stderr=subprocess.STDOUT,env=env)
+            while p.poll() is None:
+                time.sleep(15);elapsed=time.monotonic()-start
+                print(f"INFERENCE_RUNNING elapsed_seconds={int(elapsed)}",flush=True)
+                if elapsed>a.inference_timeout:
+                    p.terminate()
+                    try:p.wait(timeout=15)
+                    except subprocess.TimeoutExpired:p.kill();p.wait()
+                    break
+        rc=p.wait();elapsed=time.monotonic()-start;text=log.read_text(errors="replace")
+        pm=re.search(r"prompt eval time\s*=\s*([0-9.]+)\s*ms\s*/\s*(\d+)\s*(?:tokens|runs)\s*\(\s*([0-9.]+)\s*ms per token,\s*([0-9.]+)\s*tokens per second",text,re.I)
+        em=re.search(r"(?<!prompt )eval time\s*=\s*([0-9.]+)\s*ms\s*/\s*(\d+)\s*(?:tokens|runs)\s*\(\s*([0-9.]+)\s*ms per token,\s*([0-9.]+)\s*tokens per second",text,re.I)
+        status.update({"return_code":rc,"inference_wall_seconds":round(elapsed,3),
+            "prompt_eval_ms":float(pm.group(1)) if pm else None,
+            "prompt_tokens_per_second":float(pm.group(4)) if pm else None,
+            "decode_eval_ms":float(em.group(1)) if em else None,
+            "generated_tokens":int(em.group(2)) if em else None,
+            "decode_tokens_per_second":float(em.group(4)) if em else None,
+            "model_loaded_evidence":bool(re.search(r"load_tensors|model loaded|model size",text,re.I)),
+            "inference_log":str(log),"inference_log_bytes":log.stat().st_size})
+        if rc:raise RuntimeError(f"llama-cli exited with code {rc}; inspect inference log")
+        if not em or int(em.group(2))<1:raise RuntimeError("No generated-token timing line found")
+        status["status"]="PASS"
+        status["interpretation"]="Five selected Xeon 6975P-C RPC workers executed one Qwen2.5-32B Q4 model; verify each worker GRAPH_COMPUTE proof."
+    except Exception as e:status["error"]=str(e)
+    finally:(out/"status.json").write_text(json.dumps(status,indent=2)+"\n")
+    print(json.dumps(status,indent=2),flush=True)
+    return 0 if status["status"]=="PASS" else 1
+
+def make_proof(a):
+    sel=json.loads(pathlib.Path(a.selection).read_text());status=json.loads(pathlib.Path(a.status).read_text())
+    w=next((x for x in sel["selected_workers"] if x["worker_id"]==a.worker_id),{})
+    text=pathlib.Path(a.log).read_text(errors="replace")
+    count=sum("GRAPH_COMPUTE" in line.upper() for line in text.splitlines())
+    hw=w.get("hardware",{})
+    proof={"schema":"matrixflow.five-xeon-worker-proof.v1","worker_id":a.worker_id,"runner_id":w.get("runner_id"),
+        "cpu_model":hw.get("cpu_model"),"logical_cpus":hw.get("logical_cpus"),
+        "unique_visible_l3_mib":hw.get("unique_visible_l3_mib"),"coordinator_status":status.get("status"),
+        "graph_compute_commands":count,"proof":"PASS" if status.get("status")=="PASS" and count>0 else "FAIL"}
+    pathlib.Path(a.output).write_text(json.dumps(proof,indent=2)+"\n");print(json.dumps(proof,indent=2))
+    return 0 if proof["proof"]=="PASS" else 1
+
+def verify(a):
+    status=json.loads(pathlib.Path(a.status).read_text())
+    proofs=[json.loads(p.read_text()) for p in pathlib.Path(a.proofs).glob("worker-proof-*.json")]
+    passed=[p for p in proofs if p.get("proof")=="PASS"]
+    ids=[p.get("runner_id") for p in passed]
+    report={"coordinator_status":status.get("status"),"generated_tokens":status.get("generated_tokens"),
+        "prompt_tokens_per_second":status.get("prompt_tokens_per_second"),
+        "decode_tokens_per_second":status.get("decode_tokens_per_second"),
+        "worker_proofs":proofs,"passing_worker_proofs":len(passed),
+        "distinct_runner_ids":len(set(ids)),"target_workers":TARGET}
+    print(json.dumps(report,indent=2))
+    ok=status.get("status")=="PASS" and len(passed)==TARGET and len(set(ids))==TARGET and int(status.get("generated_tokens") or 0)>0
+    print("FIVE_XEON_DISTRIBUTED_TOKEN_TEST="+("PASS" if ok else "FAIL"))
+    pathlib.Path(a.output).write_text(json.dumps(report,indent=2)+"\n")
+    return 0 if ok else 1
+
+def main():
+    p=argparse.ArgumentParser();s=p.add_subparsers(dest="cmd",required=True)
+    x=s.add_parser("probe");x.add_argument("--worker-id",required=True);x.add_argument("--output",required=True);x.set_defaults(fn=probe)
+    x=s.add_parser("gate");x.add_argument("--target",type=int,default=TARGET);x.set_defaults(fn=gate)
+    x=s.add_parser("select");x.add_argument("--target",type=int,default=TARGET);x.add_argument("--timeout",type=int,default=7200);x.add_argument("--temp",default="/tmp/mf-five-selection");x.add_argument("--output",required=True);x.set_defaults(fn=select)
+    x=s.add_parser("worker-select");x.add_argument("--selection",required=True);x.add_argument("--worker-id",required=True);x.set_defaults(fn=worker_select)
+    x=s.add_parser("prepare-auth");x.add_argument("--selection",required=True);x.add_argument("--private-key",required=True);x.add_argument("--temp",default="/tmp/mf-five-auth");x.add_argument("--output",required=True);x.set_defaults(fn=prepare_auth)
+    x=s.add_parser("benchmark");x.add_argument("--selection",required=True);x.add_argument("--llama-cli",required=True);x.add_argument("--model-dir",default="model-cache");x.add_argument("--output-dir",default="coordinator-output");x.add_argument("--tokens",type=int,default=64);x.add_argument("--context",type=int,default=512);x.add_argument("--endpoint-timeout",type=int,default=600);x.add_argument("--download-timeout",type=int,default=5400);x.add_argument("--inference-timeout",type=int,default=7200);x.set_defaults(fn=benchmark)
+    x=s.add_parser("proof");x.add_argument("--selection",required=True);x.add_argument("--status",required=True);x.add_argument("--worker-id",required=True);x.add_argument("--log",required=True);x.add_argument("--output",required=True);x.set_defaults(fn=make_proof)
+    x=s.add_parser("verify");x.add_argument("--status",required=True);x.add_argument("--proofs",required=True);x.add_argument("--output",required=True);x.set_defaults(fn=verify)
+    a=p.parse_args();return a.fn(a)
+if __name__=="__main__":raise SystemExit(main())
