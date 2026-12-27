@@ -68,6 +68,8 @@ class Relay:
                     send_record(target,msg)
                 elif msg["kind"]=="stop":
                     break
+        except EOFError:
+            pass
         except Exception as e:
             self.errors.append(str(e))
         finally:
