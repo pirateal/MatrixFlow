@@ -29,26 +29,28 @@ static int worker(int id, const char* manifest) {
     if (!(m >> n >> workers >> seed) || n != N || workers != WORKERS || seed != SEED) {
         std::cerr << "manifest invalid\n"; return 2;
     }
+    // Split the reduction axis, not the output rows: every node computes a
+    // partial result for every output row. Peers must exchange and reduce shards.
     const int start = int(N) * id / WORKERS;
     const int end = int(N) * (id + 1) / WORKERS;
     std::ofstream out("result.txt");
     if (!out) return 3;
     uint64_t checksum = 1469598103934665603ull;
     out << id << " " << start << " " << (end-start) << "\n";
-    for (int i=start; i<end; ++i) {
-        const int64_t v = row_dot(i);
-        checksum = mix(checksum, uint64_t(v) ^ uint64_t(i));
-        out << i << " " << v << "\n";
+    for (int i=0; i<N; ++i) {
+        int64_t partial = 0;
+        for (int j=start; j<end; ++j)
+            partial += int64_t(a_value(i,j)) * x_value(j);
+        checksum = mix(checksum, uint64_t(partial) ^ uint64_t(i));
+        out << i << " " << partial << "\n";
     }
     out << "checksum " << checksum << "\n";
-    std::cout << "worker=" << id << " rows=" << start << ".." << end-1
-              << " checksum=" << checksum << " status=PASS\n";
+    std::cout << "worker=" << id << " columns=" << start << ".." << end-1
+              << " partial_rows=" << N << " checksum=" << checksum << " status=PASS\n";
     return 0;
 }
 static int verify(const char* dir) {
-    std::vector<bool> seen(N, false);
-    uint64_t combined = 1469598103934665603ull;
-    int rows=0;
+    std::vector<std::vector<int64_t>> partial(WORKERS, std::vector<int64_t>(N, 0));
     for (int id=0; id<WORKERS; ++id) {
         const std::string path = std::string(dir) + "/worker-" + std::to_string(id) + "/result.txt";
         std::ifstream in(path);
@@ -57,24 +59,28 @@ static int verify(const char* dir) {
         if (!(in >> got_id >> start >> count) || got_id != id ||
             start != int(N)*id/WORKERS || count != int(N)/WORKERS) return 5;
         uint64_t local = 1469598103934665603ull;
-        for (int k=0; k<count; ++k) {
-            int i; int64_t value;
-            if (!(in >> i >> value) || i < 0 || i >= N || seen[i]) return 6;
-            if (value != row_dot(i)) {
-                std::cerr << "mismatch row=" << i << " got=" << value
-                          << " expected=" << row_dot(i) << "\n"; return 7;
-            }
-            seen[i] = true; ++rows;
+        for (int i=0; i<N; ++i) {
+            int row; int64_t value;
+            if (!(in >> row >> value) || row != i) return 6;
+            partial[id][i] = value;
             local = mix(local, uint64_t(value) ^ uint64_t(i));
-            combined = mix(combined, uint64_t(value) ^ uint64_t(i));
         }
         std::string label; uint64_t expected;
         if (!(in >> label >> expected) || label != "checksum" || expected != local) return 8;
     }
-    for (bool b : seen) if (!b) return 9;
-    std::cout << "fabric_workers=" << WORKERS << " rows_verified=" << rows
-              << " matrix_elements=" << (N*N) << " combined_checksum=" << combined
-              << " exact_reference=PASS coverage=PASS result=PASS\n";
+    uint64_t combined = 1469598103934665603ull;
+    for (int i=0; i<N; ++i) {
+        int64_t reduced = 0;
+        for (int id=0; id<WORKERS; ++id) reduced += partial[id][i];
+        if (reduced != row_dot(i)) {
+            std::cerr << "reduction mismatch row=" << i << " got=" << reduced
+                      << " expected=" << row_dot(i) << "\n"; return 7;
+        }
+        combined = mix(combined, uint64_t(reduced) ^ uint64_t(i));
+    }
+    std::cout << "fabric_workers=" << WORKERS << " rows_reduced=" << N
+              << " partial_terms=" << (N*N) << " combined_checksum=" << combined
+              << " exact_reference=PASS all_shards=PASS result=PASS\n";
     return 0;
 }
 int main(int argc, char** argv) {
