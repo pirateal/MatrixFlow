@@ -98,3 +98,13 @@ Self-test coverage includes all 65,536 combinations of four unsigned FP4 inputs,
 GitHub Actions [run #32](https://github.com/pirateal/MatrixFlow/actions/runs/52137022055) passed compilation, exhaustive 16^4 input combinations, randomized 65,539-node odd-length reconstruction and all other quick-profile circuit tests. The packed FP4 transpose now uses a byte lookup table and direct plane-to-packed output.
 
 Measured persistent chain: **210.15M nodes/s** for the optimized bit-plane path versus **415.32M nodes/s** for the scalar packed reference (0.506×). This improved the bit-plane path approximately 2.19× over its preceding 95.96M nodes/s implementation, but it is still slower overall. Treat this as a conversion optimization and correctness milestone, not an acceleration claim. A new test separately measures pre-encoded, plane-resident inputs to isolate the cost of repeatedly crossing the packed/plane boundary.
+
+
+### Plane-resident FP4 chain — first measured advantage
+
+GitHub Actions [run #33](https://github.com/pirateal/MatrixFlow/actions/runs/52140100659) passed all correctness tests. Its median-timed 65,536-node comparison measured:
+- End-to-end packed → plane → chain → packed: 234.19M nodes/s.
+- Scalar packed reference: 411.50M nodes/s.
+- Plane-resident input → chain → packed output: 694.58M nodes/s (1.688× scalar).
+
+For the resident case, the four input tensors were encoded before timing and kept in plane form. The timed operation still reconstructs the final packed output. This is evidence for the intended MatrixFlow-native residency model when the input planes already exist; it is not an end-to-end speedup once setup cost is included. A follow-up CI run measures that setup cost and its reuse break-even.
