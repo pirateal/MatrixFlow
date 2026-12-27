@@ -1,0 +1,96 @@
+name: MFHF GitHub Runner Hardware Scout
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mfhf-github-runner-hardware-scout-v1]
+    paths:
+      - "experiments/hardware_fabric/**"
+      - ".github/workflows/mfhf-github-runner-hardware-scout.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  probe-linux-x64:
+    name: Linux x64 sample \${{ matrix.sample }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        sample: [01, 02, 03, 04, 05, 06, 07, 08]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe visible hardware topology
+        env:
+          MFHF_SAMPLE_ID: linux-x64-\${{ matrix.sample }}
+        run: python3 experiments/hardware_fabric/mfhf_runner_probe.py --output hardware-profile.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfhf-profile-linux-x64-\${{ matrix.sample }}
+          path: hardware-profile.json
+          retention-days: 7
+
+  probe-linux-arm64:
+    name: Linux ARM64 sample \${{ matrix.sample }}
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        sample: [01, 02]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe visible hardware topology
+        env:
+          MFHF_SAMPLE_ID: linux-arm64-\${{ matrix.sample }}
+        run: python3 experiments/hardware_fabric/mfhf_runner_probe.py --output hardware-profile.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfhf-profile-linux-arm64-\${{ matrix.sample }}
+          path: hardware-profile.json
+          retention-days: 7
+
+  probe-windows-x64:
+    name: Windows x64 sample \${{ matrix.sample }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        sample: [01, 02]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe visible hardware topology
+        env:
+          MFHF_SAMPLE_ID: windows-x64-\${{ matrix.sample }}
+        shell: pwsh
+        run: python experiments/hardware_fabric/mfhf_runner_probe.py --output hardware-profile.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfhf-profile-windows-x64-\${{ matrix.sample }}
+          path: hardware-profile.json
+          retention-days: 7
+
+  aggregate:
+    name: Aggregate runner topology samples
+    if: always()
+    needs: [probe-linux-x64, probe-linux-arm64, probe-windows-x64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mfhf-profile-*
+          path: profiles
+          merge-multiple: true
+      - name: Build topology inventory
+        run: |
+          python3 experiments/hardware_fabric/mfhf_runner_probe.py --summarize profiles > mfhf-topology-summary.json
+          cat mfhf-topology-summary.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfhf-runner-topology-inventory
+          path: mfhf-topology-summary.json
+          retention-days: 14
