@@ -274,3 +274,8 @@ These are ratios against the scalar packed-nibble reference on the same runner, 
 Run [`52050716387`](https://github.com/pirateal/MatrixFlow/actions/runs/52050716387) completed successfully. The distributed workload now partitions the reduction axis: each of four workers computes partial dot products for all 512 output rows over its own 128-column slice. Four peer-receiver jobs each download all four partial-result artifacts, reduce them, and independently verify the complete output against the serial reference. A separate aggregator repeats the reduction.
 
 All four worker jobs, all four peer-receiver jobs, and the aggregator succeeded. Each peer reported `received_and_verified=4`; the reducer reported `rows_reduced=512 partial_terms=262144 exact_reference=PASS all_shards=PASS result=PASS`. This is a stronger distributed-compute proof than the earlier disjoint-row split because the final result requires partial contributions from every worker. Transport remains artifact-backed store-and-forward; no direct peer TCP or speedup claim is made yet.
+
+
+### Second warning-free confirmation — run 43
+
+Run [`52050740123`](https://github.com/pirateal/MatrixFlow/actions/runs/52050740123) also passed all four portable/AVX2 jobs after the CI path-filter cleanup. Both AVX2 jobs again passed exact checksums at all three sizes and emitted no fused-kernel compiler warnings. Observed speedups were 82.69–89.79× across the two hosted AVX2 runner variants. This confirms the fused packed-nibble dot primitive is consistently much faster than this scalar nibble-decoding reference in the tested microbenchmark; it still needs comparison with optimized unpacked SIMD and a GEMM workload.
