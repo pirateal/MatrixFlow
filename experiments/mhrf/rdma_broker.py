@@ -204,7 +204,7 @@ def handler_for(broker: RDMABroker):
             if self.path == "/report":
                 self._send(200, {"markdown": broker.report()})
                 return
-            match = re.fullmatch(r"/peer/(x86_64|aarch64)", self.path)
+            match = re.fullmatch(r"/peer/(x86_64_[0-3]|aarch64_[0-3])", self.path)
             if match:
                 peer = broker.get_peer(match.group(1))
                 if not peer:
@@ -220,12 +220,12 @@ def handler_for(broker: RDMABroker):
                 return
             try:
                 data = self._read_json()
-                match = re.fullmatch(r"/register/(server|client)/(x86_64|aarch64)", self.path)
+                match = re.fullmatch(r"/register/(server|client)/(x86_64_[0-3]|aarch64_[0-3])", self.path)
                 if match:
                     ok, reason = broker.register(match.group(1), match.group(2), data)
                     self._send(200 if ok else 409, {"accepted": ok, "reason": reason})
                     return
-                match = re.fullmatch(r"/result/(x86_64|aarch64)", self.path)
+                match = re.fullmatch(r"/result/(x86_64_[0-3]|aarch64_[0-3])", self.path)
                 if match:
                     ok = broker.add_result(match.group(1), data)
                     self._send(200 if ok else 400, {"accepted": ok})
