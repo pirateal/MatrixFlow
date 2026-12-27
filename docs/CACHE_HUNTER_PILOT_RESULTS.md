@@ -116,8 +116,8 @@ A/B enter their 45-minute retention step only when the candidate script confirms
 - active exact-target jobs: **20**
 - unique GitHub runner IDs: **20**, with no duplicates
 - latest candidate start: 12:50:51 UTC
-- audit observation: 12:51:43.771 UTC
-- common active overlap lower bound: **52.771 seconds**
+- audit observation: 12:54:25.710 UTC
+- common active overlap lower bound: **214.710 seconds**
 - aggregate VM-visible L3: **9,600 MiB = 9.375 GiB = 10,066,329,600 bytes**
 
 This is a true simultaneous active set, not 20 machines accumulated across different times. The full per-runner IDs, job IDs, timestamps and interpretation are recorded in [XEON_6975PC_20_RUNNER_ACQUISITION.md](XEON_6975PC_20_RUNNER_ACQUISITION.md).
