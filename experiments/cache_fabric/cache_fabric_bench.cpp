@@ -135,3 +135,5 @@ int main(int argc, char** argv) {
 // Keepalive policy enabled for high-cache cohort candidates.
 
 // Launch next candidate group while qualifying cache nodes remain held.
+
+// Continue filling the live high-cache worker set.
