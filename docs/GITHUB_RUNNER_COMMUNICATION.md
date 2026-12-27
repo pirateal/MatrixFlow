@@ -21,6 +21,7 @@ These are complementary milestones. The first proves cross-runner data exchange 
 - Workflow: [MatrixFlow GitHub-Native Bidirectional Runner Exchange](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-github-native-bidirectional.yml)
 - Implementation: `experiments/github_native_fabric/github_artifact_exchange.py`
 - Workflow definition: `.github/workflows/matrixflow-github-native-bidirectional.yml`
+- Dedicated test record: [MATRIXFLOW_GITHUB_NATIVE_BIDIRECTIONAL_FABRIC.md](MATRIXFLOW_GITHUB_NATIVE_BIDIRECTIONAL_FABRIC.md)
 
 ### Successful runs
 
@@ -46,7 +47,7 @@ The workflow logs contain successful `BIDIRECTIONAL_RESPONSE_VERIFIED` results f
 - Runner A received and verified Runner B's 4 MiB response.
 - Runner B received and verified Runner A's 4 MiB response.
 
-Each successful run publishes four logical artifacts: A payload, B payload, A response and B response. Both runner jobs completed successfully in both recorded runs.
+Each successful run publishes four logical artifacts: A payload, B payload, A response and B response. Both runner jobs completed successfully in both recorded runs. The original test revision used a highly compressible repeating pattern, so its small compressed artifact files must not be interpreted as unusually fast transfer; the verified quantities are the original 4 MiB logical payloads and their checksummed responses.
 
 ### What this proves — and what it does not
 
