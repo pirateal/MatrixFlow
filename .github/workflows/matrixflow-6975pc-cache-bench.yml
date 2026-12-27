@@ -6,6 +6,11 @@ on:
     branches: [matrixflow-cache-hunter-v1]
     paths:
       - "experiments/xeon6975pc_bench/REACQUIRE_BENCHMARK.md"
+      - "experiments/circuit_replication/matrix_circuit_replication.cpp"
+      - "experiments/circuit_replication/matrix_pipeline_benchmark.cpp"
+      - "experiments/circuit_replication/matrix_feedback_benchmark.cpp"
+      - "experiments/circuit_replication/package_host_report.py"
+      - ".github/workflows/matrixflow-6975pc-cache-bench.yml"
   workflow_dispatch:
     inputs:
       quick:
@@ -378,6 +383,82 @@ jobs:
           name: mf6975pc-bench-result-${{ matrix.id }}
           path: bench-${{ matrix.id }}.json
           retention-days: 7
+          if-no-files-found: error
+
+      - name: Compile MatrixFlow circuit replication benchmarks
+        if: steps.probe.outputs.target_match == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ --version
+          g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread \
+            experiments/circuit_replication/matrix_circuit_replication.cpp \
+            -o matrix_circuit_replication
+          g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread \
+            experiments/circuit_replication/matrix_pipeline_benchmark.cpp \
+            -o matrix_pipeline_benchmark
+          g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic -pthread \
+            experiments/circuit_replication/matrix_feedback_benchmark.cpp \
+            -o matrix_feedback_benchmark
+
+      - name: Verify every circuit kernel on this exact-target host
+        if: steps.probe.outputs.target_match == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./matrix_circuit_replication --self-test | tee circuit-alu-selftest.log
+          ./matrix_pipeline_benchmark --self-test | tee circuit-pipeline-selftest.log
+          ./matrix_feedback_benchmark --self-test | tee circuit-feedback-selftest.log
+
+      - name: Run exact-target circuit cache working-set sweeps
+        if: steps.probe.outputs.target_match == 'true'
+        shell: bash
+        env:
+          QUICK: ${{ inputs.quick }}
+        run: |
+          set -euo pipefail
+          if [ "$QUICK" = "true" ]; then
+            PROFILE="--quick"
+          else
+            PROFILE="--full"
+          fi
+          ./matrix_circuit_replication $PROFILE \
+            --output "circuit-alu-${{ matrix.id }}.json" | tee circuit-alu-${{ matrix.id }}.log
+          ./matrix_pipeline_benchmark $PROFILE \
+            --output "circuit-pipeline-${{ matrix.id }}.json" | tee circuit-pipeline-${{ matrix.id }}.log
+          ./matrix_feedback_benchmark $PROFILE \
+            --output "circuit-feedback-${{ matrix.id }}.json" | tee circuit-feedback-${{ matrix.id }}.log
+
+      - name: Validate and package per-host circuit evidence
+        if: steps.probe.outputs.target_match == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 experiments/circuit_replication/package_host_report.py \
+            --candidate "candidate-${{ matrix.id }}.json" \
+            --alu "circuit-alu-${{ matrix.id }}.json" \
+            --pipeline "circuit-pipeline-${{ matrix.id }}.json" \
+            --feedback "circuit-feedback-${{ matrix.id }}.json" \
+            --output "circuit-host-${{ matrix.id }}.json"
+
+      - name: Upload exact-target circuit benchmark evidence
+        if: steps.probe.outputs.target_match == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf6975pc-circuit-result-${{ matrix.id }}
+          path: |
+            candidate-${{ matrix.id }}.json
+            circuit-host-${{ matrix.id }}.json
+            circuit-alu-${{ matrix.id }}.json
+            circuit-alu-${{ matrix.id }}.log
+            circuit-pipeline-${{ matrix.id }}.json
+            circuit-pipeline-${{ matrix.id }}.log
+            circuit-feedback-${{ matrix.id }}.json
+            circuit-feedback-${{ matrix.id }}.log
+            circuit-alu-selftest.log
+            circuit-pipeline-selftest.log
+            circuit-feedback-selftest.log
+          retention-days: 14
           if-no-files-found: error
 
       - name: Keep the tested runner available for cohort verification
