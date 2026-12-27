@@ -43,12 +43,26 @@ jobs:
           echo "::add-mask::$AUDIO_TOKEN"
           
           export DISPLAY=:99
-          Xvfb :99 -screen 0 1600x900x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export GALLIUM_DRIVER=llvmpipe
+          sudo install -d -o "$ALEX_USER" -g "$ALEX_USER" "/run/user/$(id -u "$ALEX_USER")"
+          Xvfb :99 -screen 0 1600x900x24 -nolisten tcp +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &
           for i in $(seq 1 30); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 1; done
           xdpyinfo -display :99 >/dev/null 2>&1
           xhost +SI:localuser:"$ALEX_USER"
-          sudo -u "$ALEX_USER" env DISPLAY=:99 dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
-          sleep 5
+          sudo -u "$ALEX_USER" env DISPLAY=:99 XDG_RUNTIME_DIR="/run/user/$(id -u "$ALEX_USER")" LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe dbus-run-session -- startxfce4 >/tmp/xfce.log 2>&1 &
+          XFCE_LAUNCH_PID=$!
+          for i in $(seq 1 30); do
+            pgrep -u "$ALEX_USER" -x xfce4-session >/dev/null 2>&1 && break
+            kill -0 "$XFCE_LAUNCH_PID" 2>/dev/null || { cat /tmp/xfce.log; exit 1; }
+            sleep 1
+          done
+          if ! pgrep -u "$ALEX_USER" -x xfce4-session >/dev/null 2>&1; then
+            echo "XFCE session did not start"
+            cat /tmp/xfce.log
+            exit 1
+          fi
+          sleep 3
 
           pulseaudio --start --exit-idle-time=-1
           pactl info
@@ -144,8 +158,12 @@ jobs:
             lspci | grep -Ei 'VGA|3D|Display' || true
             echo "**NVIDIA:**"
             nvidia-smi 2>&1 || echo "No NVIDIA GPU/driver exposed to this GitHub-hosted runner."
-            echo "**OpenGL renderer:**"
-            glxinfo -B 2>&1 | grep -E 'OpenGL vendor|OpenGL renderer|OpenGL version' || true
+            echo "**OpenGL renderer (software Mesa requested):**"
+            DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 glxinfo -B 2>&1 | grep -E 'OpenGL vendor|OpenGL renderer|OpenGL version' || true
+            echo "**XFCE session log:**"
+            tail -n 80 /tmp/xfce.log || true
+            echo "**OpenGL details:**"
+            DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 glxinfo -B 2>&1 | head -n 30 || true
             echo "**Audio sinks:**"
             pactl list short sinks
             echo "**Audio capture test:**"
