@@ -8,6 +8,32 @@ from hivemind.p2p import P2P, P2PContext
 from hivemind.proto import runtime_pb2
 from hivemind.proto.p2pd_pb2 import RPCError
 import time
+import os
+import torch
+
+# The runner exposes four online CPUs. Make PyTorch use the worker's full
+# configured CPU allotment instead of inheriting the previous one-thread cap.
+SERVER_TORCH_THREADS = max(
+    1, int(os.environ.get("MFC_TORCH_THREADS", os.environ.get("OMP_NUM_THREADS", "4")))
+)
+torch.set_num_threads(SERVER_TORCH_THREADS)
+try:
+    torch.set_num_interop_threads(1)
+except RuntimeError:
+    # PyTorch may already have initialized its inter-op pool during imports.
+    pass
+
+try:
+    _cpu_affinity = sorted(os.sched_getaffinity(0))
+except (AttributeError, OSError):
+    _cpu_affinity = "unknown"
+
+print(
+    f"MFC_SERVER_CPU_CONFIG=torch_threads={torch.get_num_threads()} "
+    f"interop_threads=1 cpu_count={os.cpu_count()} affinity={_cpu_affinity}",
+    flush=True,
+)
+
 from petals.server import server as petals_server_module
 from petals.server.handler import TransformerConnectionHandler
 
