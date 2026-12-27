@@ -1,0 +1,94 @@
+# MatrixFlow Distributed Reconfigurable Processor (MF-DRP)
+
+## Purpose
+
+MF-DRP is a software-defined compute fabric mapping programmable MatrixFlow structures onto independent x86 workers. It is FPGA-inspired, but does not reconfigure physical silicon: it configures dataflow graphs, packed representations, CPU kernels, cache-aware working sets and explicit message routes.
+
+The first execution target is x86-64 with portable scalar and AVX2 backends.
+
+## Architecture
+
+1. **Logic cells:** deterministic operators over FP4/INT4 values, bit planes or wider accumulators.
+2. **Tiles:** groups of cells with defined ports, state and local scratch.
+3. **Execution kernels:** scalar or SIMD implementations selected from detected CPU capabilities.
+4. **Worker-local memory domains:** each worker owns its registers, L1/L2/L3 caches and DRAM.
+5. **Fabric links:** explicit messages carrying packed tiles, partial results, state updates and checksums.
+6. **Scheduler:** places tiles according to CPU features, cache topology, working-set size, locality and communication cost.
+
+Aggregate L3 capacity is not one shared cache. A four-worker pool has four independent cache domains. Cache size is a placement hint, not memory that user-space software can reserve; associativity, other processes and runtime activity affect residency.
+
+## FPGA analogy
+
+| FPGA resource | MF-DRP analogue |
+|---|---|
+| Logic element / LUT | Configurable MatrixFlow operator or truth table |
+| DSP slice | AVX2 integer multiply/accumulate kernel |
+| Block RAM | Worker-local cache-resident tile/scratch |
+| Routing fabric | Explicit message graph and transport |
+| Bitstream | MatrixFlow device graph plus compiled kernel bundle |
+| Clock domain | Worker execution phase and synchronization boundary |
+
+This is an architectural analogy. CPU instructions still execute on conventional x86 cores, and software routing has serialization and transport costs.
+
+## Proposed device description
+
+```text
+device MF4:
+  workers: 4
+  value_format: signed_int4
+  accumulator: int32
+  backend: [scalar, avx2]
+  topology: cache_local
+
+graph:
+  input -> pack_i4 -> nonlinear_cell_grid
+        -> local_accumulate -> exchange_partials
+        -> deterministic_reduce -> output
+
+checks:
+  compare_with_scalar_reference: true
+  verify_roundtrip: true
+  verify_worker_checksums: true
+```
+
+This is a proposed description, not yet a supported compiler syntax.
+
+## Execution contract
+
+- Every operator has a precise arithmetic definition, including signedness and overflow.
+- Accumulator width is declared separately from input precision.
+- Each tile has deterministic ownership during an execution phase.
+- Messages carry graph/tile IDs, sequence numbers, payload length and checksum.
+- Missing, duplicate or out-of-order results are rejected.
+- Scalar execution is the correctness oracle; SIMD and distributed implementations must match it.
+- Benchmarks include packing, staging, communication, reduction and reconstruction costs.
+
+## Cache-aware scheduling
+
+Discover cache levels, sizes, sharing masks and ISA support on every worker. Choose tile working sets below reported last-level cache capacity with headroom. Measure cache misses and DRAM traffic instead of assuming residency.
+
+The scheduler should minimize cache misses, repeated DRAM reads, cross-worker bytes, synchronization barriers and format conversion.
+
+## Milestones
+
+1. Exhaustively test logic-cell truth tables and reversible transforms.
+2. Match scalar and AVX2 tile-kernel outputs exactly.
+3. Sweep tile working sets and record throughput, cache misses and DRAM traffic.
+4. Run a partitioned matrix/tensor operation across four workers and compare with a serial reference.
+5. Include transport and staging overhead in end-to-end comparisons.
+6. Map a small neural workload only after generic graph execution is validated.
+
+## Existing evidence and open questions
+
+The repository contains an AVX2 packed-INT4 dot-product prototype and AVX2 communication primitives. Existing tests establish correctness for their tested inputs, but do not demonstrate acceleration of a full neural workload.
+
+The randomized GitHub Actions cache hunt measures per-runner candidates. A simultaneous cohort requires four distinct hosts to overlap in time and remain active during the distributed phase. GitHub artifact relay is store-and-forward transport, not direct peer-to-peer networking.
+
+## Demonstration success criteria
+
+- Four distinct active physical hosts with CPU, ISA and cache topology recorded.
+- Cache-aware local tile execution on each host.
+- Actual coordinator-mediated or peer data exchange.
+- Exact combined result against a serial reference.
+- Total time and bytes for compute, pack, transfer, staging and reduction.
+- Comparison against a single-worker baseline.
