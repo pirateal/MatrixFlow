@@ -224,3 +224,22 @@ bytes of halo values across the logical result packets, excluding headers and
 artifact packaging. Larger graph shapes, externally supplied tensor transport,
 live message links, and distributed execution of the graph suffix remain
 future work.
+
+
+## Validated build status — 27 December 2026
+
+The four-host tile experiment now has a completed simultaneous-execution proof in [Actions run #52057593935](https://github.com/pirateal/MatrixFlow/actions/runs/52057593935).
+
+The coordinator selected four distinct runners:
+- Candidate 9: Intel Xeon 6975P-C, 480 MiB reported L3.
+- Candidate 7: Intel Xeon Platinum 8573C, 260 MiB reported L3.
+- Candidate 4: Intel Xeon Platinum 8573C, 260 MiB reported L3.
+- Candidate 2: Intel Xeon Platinum 8573C, 260 MiB reported L3.
+
+These capacities total 1,260 MiB (1.2305 GiB), across four independent L3 cache domains. Each worker ran the actual MatrixFlow FP4/INT4 tile for approximately 30 seconds. The coordinator verified 2.155884663 seconds of overlap among the four selected shard intervals, then reconstructed all 512 output rows exactly from 262,144 partial products. Combined checksum: \`1408535668497956135\`.
+
+The 2D lattice graph scalar and AVX2-hybrid builds also passed hosted exact-output verification in [run #52057234267](https://github.com/pirateal/MatrixFlow/actions/runs/52057234267), with checksum \`2188098810294502337\`. The AVX2 path vectorizes four elementwise operations; no speedup is claimed.
+
+A separate row-sharded graph path now distributes the \`fp4_forward -> cross_mix2d\` prefix with a one-row halo, validates packet checksums and row coverage, and compares the reassembled output with the serial graph. That feature is committed but its current hosted validation remains pending in [run #52057760515](https://github.com/pirateal/MatrixFlow/actions/runs/52057760515).
+
+The matrix-tile test uses redundant speculative execution on ephemeral Actions runners and store-and-forward artifacts. It validates simultaneous computation, not a live peer-to-peer network. Aggregate cache capacity remains several local cache domains, not one shared cache.

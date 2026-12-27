@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This is the first executable graph-description and scheduling layer for the MatrixFlow Distributed Reconfigurable Processor. It moves the prototype beyond a fixed matrix operation: a graph file describes typed tensor inputs, operator nodes and dependencies. The runtime constructs a valid execution order and runs the graph with a portable scalar backend.
+This is the first executable graph-description and scheduling layer for the MatrixFlow Distributed Reconfigurable Processor. It moves the prototype beyond a fixed matrix operation: a graph file describes typed tensor inputs, operator nodes and dependencies. The runtime constructs a valid execution order and runs the graph with a portable scalar backend, with a hybrid AVX2 path for selected nibble-wise operators.
 
 It is an interpreter plus a dependency scheduler, not yet a native-code compiler or a physical FPGA configuration.
 
@@ -17,7 +17,7 @@ It is an interpreter plus a dependency scheduler, not yet a native-code compiler
 A graph begins with \`MFLATTICE 1\`. Input tensors are declared with a name, row count, column count and deterministic test-data seed:
 
 \`\`\`text
-MFGRAPH 1
+MFLATTICE 1
 tensor input 16 32 20261227
 node fp4 fp4_forward input - nonlinear 0
 node spatial cross_mix2d nonlinear - mixed 3
@@ -62,7 +62,7 @@ The self-test:
 
 ## Current limitations
 
-- Scalar CPU execution only; no AVX2 graph kernels are attached yet.
+- The FP4 transform, 2D cross-mix stencil and transpose are currently scalar; AVX2 is used for four nibble-wise elementwise operations.
 - The graph runtime is local to one process; it does not yet partition graph nodes across workers.
 - No graph cost model, cache-aware placement or direct peer transport is implemented in this layer.
 - Only a two-dimensional tensor shape is represented; higher-dimensional shape metadata is a next extension.
@@ -96,3 +96,30 @@ This is a correctness-validated hybrid kernel path, not yet evidence of a measur
 ## Relationship to the typed arithmetic graph
 
 This descriptor is named \`MFLATTICE 1\` to distinguish it from the separate typed arithmetic graph format, \`MFGRAPH 1\`, implemented in \`experiments/mf_drp_graph/mf_graph.cpp\`. The formats are not interchangeable. The lattice runtime is focused on 2D nibble layouts and neighbourhood transforms; the typed arithmetic runtime is focused on packed FP4 to INT4 arithmetic and reductions. A shared graph IR is a future integration task.
+
+
+## Distributed row-shard protocol
+
+The runtime now exposes:
+
+\`\`\`text
+mf_drp_graph shard GRAPH SHARD_INDEX SHARD_COUNT OUTPUT
+mf_drp_graph distributed-verify GRAPH SHARD_DIRECTORY SHARD_COUNT
+\`\`\`
+
+The first partitioned prefix is \`input -> fp4_forward -> cross_mix2d\`. Each worker computes a contiguous row range for the nonlinear tensor and the mixed tensor, plus the transformed row immediately below its owned range. The latter is the halo needed to preserve the wrapped down-neighbour dependency across partition boundaries.
+
+A shard packet includes:
+- Magic/version and shard index/count.
+- Global tensor shape, owned row range and halo row index.
+- Source graph-input checksum.
+- Checksums for nonlinear values, mixed values and halo.
+- Bounded payload sections containing FP4 values.
+
+The coordinator checks packet dimensions before allocation, validates all checksums and metadata, verifies every row appears exactly once, and checks each halo against the corresponding row reconstructed from the other shard packets. It then executes the unsplit graph suffix and compares the output against a complete serial graph execution.
+
+This is a committed implementation with hosted validation still pending. The GitHub workflow currently uses candidate-runner artifact store-and-forward and redundant shard alternatives; it is not direct worker-to-worker halo exchange. For the 16×32 demo, the logical values in the packets total 1,152 bytes (1,024 bytes of nonlinear/mixed tensors plus 128 bytes of halo values), before headers and packaging.
+
+## Status boundary
+
+The scalar and AVX2-hybrid single-process graph runtimes passed hosted checks in [run #52057234267](https://github.com/pirateal/MatrixFlow/actions/runs/52057234267). The four-host matrix-tile concurrency test passed in [run #52057593935](https://github.com/pirateal/MatrixFlow/actions/runs/52057593935). The row-sharded graph is a distinct next milestone and must not be described as validated until its packet/halo coordinator run passes.
