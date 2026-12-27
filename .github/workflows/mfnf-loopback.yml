@@ -1,0 +1,31 @@
+name: MatrixFlow Network Fabric loopback proof
+
+on:
+  push:
+    branches: [mf-network-fabric-research]
+    paths:
+      - "experiments/network_fabric/**"
+      - ".github/workflows/mfnf-loopback.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mfnf-loopback-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  relay-proof:
+    name: Four workers through live TCP relay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Python runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run four-worker relay proof
+        run: python3 experiments/network_fabric/mfnf_loopback.py
