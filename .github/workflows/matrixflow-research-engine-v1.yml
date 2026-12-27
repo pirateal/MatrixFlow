@@ -4,6 +4,8 @@ on:
     branches:
       - matrixflow-research-engine-v1
   workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
 permissions:
   contents: read
 jobs:
@@ -23,12 +25,14 @@ jobs:
         run: python experiments/research_engine_v1/engine.py
       - name: Run lattice and baseline sweep
         run: python experiments/research_engine_v1/sweep.py
+      - name: Run extended automated campaign
+        run: python experiments/research_engine_v1/campaign.py
       - name: Publish summary
         if: always()
         run: |
-          if [ -f matrixflow-research-results/summary.md ]; then
-            cat matrixflow-research-results/summary.md >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for f in matrixflow-research-results/summary.md matrixflow-research-results/campaign-summary.md; do
+            if [ -f "$f" ]; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
       - name: Upload raw results
         if: always()
         uses: actions/upload-artifact@v4
