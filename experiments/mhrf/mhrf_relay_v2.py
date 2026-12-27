@@ -20,23 +20,19 @@ class Store:
         now = time.monotonic()
         for k, v in list(self.items.items()):
             if v["expires"] <= now:
-                self.used -= len(v["data"])
-                del self.items[k]
+                self.used -= len(v["data"]); del self.items[k]
 
     def publish(self, tid, leg, sender, receiver, nonce, data):
         if not ID_RE.fullmatch(tid) or not ID_RE.fullmatch(nonce) or leg not in ("forward", "reply") or not sender or not receiver or sender == receiver:
             return 400, {"error":"invalid_metadata"}
-        if len(data) > self.max_payload:
-            return 413, {"error":"chunk_too_large"}
+        if len(data) > self.max_payload: return 413, {"error":"chunk_too_large"}
         with self.cv:
-            self.clean()
-            key=(tid,leg)
+            self.clean(); key=(tid,leg)
             if key in self.items: return 409, {"error":"duplicate"}
             if self.used + len(data) > self.max_total: return 429, {"error":"capacity"}
             digest=hashlib.sha256(data).hexdigest()
             self.items[key]={"sender":sender,"receiver":receiver,"nonce":nonce,"data":data,"digest":digest,"expires":time.monotonic()+self.ttl,"received":False}
-            self.used += len(data)
-            self.cv.notify_all()
+            self.used += len(data); self.cv.notify_all()
             return 201, {"bytes":len(data),"sha256":digest}
 
     def receive(self, tid, leg, receiver, nonce, wait_ms):
@@ -45,8 +41,8 @@ class Store:
             while True:
                 self.clean(); item=self.items.get(key)
                 if item:
-                    if item["receiver"] != receiver or item["nonce"] != nonce: return 403, None, {}
-                    if item["received"]: return 410, None, {}
+                    if item["receiver"] != receiver or item["nonce"] != nonce: return 403,None,{}
+                    if item["received"]: return 410,None,{}
                     item["received"]=True
                     headers={"Content-Type":"application/octet-stream","Content-Length":str(len(item["data"])),"X-MHRF-SHA256":item["digest"],"X-MHRF-Sender":item["sender"],"Cache-Control":"no-store"}
                     return 200,item["data"],headers
@@ -84,7 +80,8 @@ def handler(store):
         def do_POST(self):
             if not self.auth(): return self.json_out(403,{"error":"forbidden"})
             p=urlsplit(self.path); length=int(self.headers.get("Content-Length","0"))
-            if length<0 or length>store.max_payload: return self.json_out(413,{"error":"request_too_large"})
+            limit=store.max_payload if p.path=="/v2/publish" else 4096
+            if length<0 or length>limit: return self.json_out(413,{"error":"request_too_large"})
             raw=self.rfile.read(length)
             try:
                 if p.path=="/v2/publish":
