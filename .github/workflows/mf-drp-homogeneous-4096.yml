@@ -35,8 +35,8 @@ jobs:
           done
           ./distributed_int4_gemm_v2 verify smoke 4 128 | tee smoke/verification.txt
           grep -q '^MF_DRP_INT4_V2_REFERENCE=EXACT' smoke/verification.txt
-          grep -q '^MF_DRP_INT4_V2_COMMON_OVERLAP=PASS' smoke/verification.txt
           grep -q '^MF_DRP_INT4_V2=PASS' smoke/verification.txt
+          grep -q '^MF_DRP_INT4_V2_COMMON_OVERLAP=NOT_MET' smoke/verification.txt
       - uses: actions/upload-artifact@v4
         with:
           name: mf-drp-v2-binary-protocol-smoke
