@@ -354,3 +354,7 @@ Candidate 004 used runner ID 1000018253. These are four distinct runner IDs with
 The corrected cache/FP4 harness self-test [52126342531](https://github.com/pirateal/MatrixFlow/actions/runs/52126342531) **completed successfully**. It validated schema v2, observable checksums, realistic bandwidth bounds, zero FP4 round-trip mismatches and exact 64/128/256 tiled GEMM reference checks. This validates the harness and reference checks, not a full v2 cache/FP4 performance sweep on all target hosts.
 
 **Next correction:** extend the exact-target job timeout beyond 35 minutes before launching the next cohort. Do not start a second 20-worker search while this 256-candidate run still occupies runners.
+
+## 10. Packed FP4 circuit bridge — first integration step
+
+The new [packed FP4 to circuit bridge](MATRIXFLOW_FP4_CIRCUIT_BRIDGE.md) is the first direct interface from packed MatrixFlow FP4-like nodes into the 64-lane circuit representation. The original ICRB and the bridge now share `matrixflow_bitplane_alu.hpp`; the duplicate ALU kernel was removed from the original ICRB source. The bridge verifies pack/unpack, all 256 input pairs for Z16 and GF(2), 65,539 seeded nodes through 64-lane planes and exact packed reconstruction. Its local quick path is slower than the scalar packed reference because conversion overhead dominates. The next performance experiment is to retain plane-form tiles across several consecutive MatrixFlow operations, rather than unpacking/repacking around every operator.
