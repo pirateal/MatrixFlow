@@ -140,13 +140,7 @@ jobs:
           set -euo pipefail
           printf 'SLURM_JOB_ID=%s\n' "$SLURM_JOB_ID"
           printf 'SLURM_JOB_NODELIST=%s\n' "$SLURM_JOB_NODELIST"
-          python3 - <<'PY'
-          import hashlib, json, os, socket
-          values = list(range(100000))
-          digest = hashlib.sha256(json.dumps(values).encode()).hexdigest()
-          print(json.dumps({"host": socket.gethostname(), "items": len(values),
-                            "sha256": digest, "slurm_procid": os.getenv("SLURM_PROCID")}))
-          PY
+          srun --ntasks=2 python3 -c 'import hashlib,json,os,socket; values=list(range(100000)); print(json.dumps({"host":socket.gethostname(),"items":len(values),"sha256":hashlib.sha256(json.dumps(values).encode()).hexdigest(),"slurm_procid":os.getenv("SLURM_PROCID")}))'
           EOF
           JOB_ID="$(sbatch --wait --parsable slurm-output/smoke.sbatch)"
           echo "$JOB_ID" | tee slurm-output/job-id.txt
