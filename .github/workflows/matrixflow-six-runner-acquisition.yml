@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p inventory
-          python experiments/hardware_resource_fabric/runner_inventory.pyY
+          python experiments/hardware_resource_fabric/runner_inventory.py
         env:
           CANDIDATE_ID: ${{ matrix.id }}
           REQUESTED_ARCH: ${{ matrix.arch }}
