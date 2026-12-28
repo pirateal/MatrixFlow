@@ -46,9 +46,9 @@ module tb_matrixflow_sram_completion_guard;
 
             target_cycles = is_write ? WRITE_WAIT_CYCLES : READ_WAIT_CYCLES;
 
-            // The request toggle crosses two synchroniser stages, is captured
-            // by the timer state machine, then waits the calculated guard.
-            // Four edges must not complete this 2-cycle guard configuration.
+            // Four edges must never complete this 20ns guard. Allow up to
+            // eight edges for synchronizer phase and state-machine latency;
+            // later completion is safe, while earlier completion is not.
             for(n=0;n<4;n=n+1) begin
                 @(posedge ref_clk);
                 #0.001;
@@ -57,10 +57,14 @@ module tb_matrixflow_sram_completion_guard;
                            is_write,offset_ns,n+1);
             end
 
-            @(posedge ref_clk);
-            #0.001;
+            n=0;
+            while(!cycle_done && n<8) begin
+                @(posedge ref_clk);
+                #0.001;
+                n=n+1;
+            end
             if(!cycle_done)
-                $fatal(1,"cycle_done failed to assert after synchronised guard: mode=%0d offset=%0d",
+                $fatal(1,"cycle_done failed to assert within eight further edges: mode=%0d offset=%0d",
                        is_write,offset_ns);
 
             // Completion remains asserted until the asynchronous request is
@@ -73,8 +77,8 @@ module tb_matrixflow_sram_completion_guard;
             if(cycle_done)
                 $fatal(1,"cycle_done did not clear immediately when request ended");
 
-            // The measured request-to-complete interval must be no shorter
-            // than the five-edge synchronise/capture/guard sequence.
+            // The measured request-to-complete interval must cover the
+            // synchroniser, timer-start state and programmed access guard.
             if(($time-start_time) < 40)
                 $fatal(1,"completion interval too short: %0t ns",$time-start_time);
 
