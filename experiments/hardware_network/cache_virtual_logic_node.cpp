@@ -86,7 +86,7 @@ int main(int argc,char**argv) {
     for(size_t i=0;i<sizes.size();i++) {
         if(i) report<<",";
         const double ops=double(sizes[i])*2.0*double(passes)*4.0;
-        report<<"{\"bytes\":"<<sizes[i]<<",\"seconds\":"<<std::setprecision(9)<<elapsed[i]
+        report<<"{\"working_set_bytes\":"<<(sizes[i]*3)<<",\"bytes_per_plane\":"<<sizes[i]<<",\"seconds\":"<<std::setprecision(9)<<elapsed[i]
               <<",\"logic_ops_per_second\":"<<std::setprecision(0)<<ops/elapsed[i]
               <<",\"checksum\":"<<checksums[i]<<"}";
     }
