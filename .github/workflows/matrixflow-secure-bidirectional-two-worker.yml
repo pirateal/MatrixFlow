@@ -1,0 +1,137 @@
+name: MatrixFlow Secure Two-Worker Bidirectional Transport
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-internal-network-secure-v1
+    paths:
+      - 'experiments/network_node/secure_tls_stream.py'
+      - 'experiments/network_node/secure_tls_stream_test.py'
+      - 'experiments/network_node/reverse_tcp_bridge.py'
+      - 'experiments/network_node/tcp_mux.py'
+      - 'experiments/network_node/tcp_mux_test.py'
+      - 'experiments/network_node/virtual_port_map.py'
+      - '.github/workflows/matrixflow-secure-bidirectional-two-worker.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-secure-bidirectional-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run transport and routing tests
+        run: |
+          python -m py_compile experiments/network_node/secure_tls_stream.py experiments/network_node/secure_tls_stream_test.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/tcp_mux.py experiments/network_node/virtual_port_map.py
+          python experiments/network_node/secure_tls_stream_test.py
+          python experiments/network_node/tcp_mux_test.py
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create ephemeral controller TLS identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/matrixflow-controller.key" \
+            -out "$RUNNER_TEMP/matrixflow-controller.crt" \
+            -subj "/CN=matrixflow-$GITHUB_RUN_ID" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/matrixflow-controller.key"
+          chmod 644 "$RUNNER_TEMP/matrixflow-controller.crt"
+      - name: Install Cloudflare outbound rendezvous
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Start authenticated bidirectional peer relay
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate --loglevel info > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true; rm -f "$RUNNER_TEMP/matrixflow-controller.key"' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          test -n "$URL"
+          WS_URL="${URL/https:/wss:}/mfrpc"
+          python experiments/network_node/reverse_tcp_bridge.py controller \
+            --bind 127.0.0.1 --port 8765 \
+            --workers worker-01,worker-02 \
+            --source-workers worker-01,worker-02 \
+            --routes worker-01:worker-02,worker-02:worker-01 \
+            --expected-reports 2 \
+            --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
+            --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
+            --public-url "$WS_URL" \
+            --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
+            --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
+            --issue-number 526 --timeout 240
+
+  workers:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: worker-01
+            target_worker: worker-02
+            target_address: 10.254.0.2
+          - node_id: worker-02
+            target_worker: worker-01
+            target_address: 10.254.0.1
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Join TLS-pinned worker fabric and exchange in both directions
+        run: |
+          python experiments/network_node/reverse_tcp_bridge.py worker \
+            --node-id "${{ matrix.node_id }}" --role peer \
+            --target-worker "${{ matrix.target_worker }}" \
+            --target-address "${{ matrix.target_address }}" \
+            --issue-number 526 --timeout 240
