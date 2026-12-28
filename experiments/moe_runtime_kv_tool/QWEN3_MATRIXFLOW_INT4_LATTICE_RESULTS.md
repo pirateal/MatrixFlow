@@ -60,24 +60,42 @@ Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52286103051
 
 This rejects the hypothesis that the rank-8 failure is caused mainly by sharing bases across experts. The local rank-8 tile factorization itself is too low-capacity for these weight matrices. Next test a controlled rank sweep (8, 16 and 32) using the same real weights and deterministic activation, reporting the accuracy/storage trade-off before adding nonlinear interactions.
 
+## Expert-local rank sweep and hybrid result
+
+A controlled rank sweep then used independent per-expert bases with the same 64×128 tile geometry and same synthetic activation/route. The normal quality/storage selector was also tested at rank 32:
+
+| Expert-local representation | Storage | Ratio vs BF16 | End-to-end relative L2 error | Cosine |
+|---|---:|---:|---:|---:|
+| Rank 8, base-only diagnostic | 1,671,168 B | 45.18× smaller | 0.98438 | 0.47432 |
+| Rank 16, base-only diagnostic | 14,254,080 B | 5.30× smaller | 0.59231 | 0.84064 |
+| Rank 32, base-only diagnostic | 33,226,752 B | 2.27× smaller | 0.07493 | 0.99724 |
+| Rank 32, quality-gated lattice + INT4 residual | 33,226,752 B | 2.27× smaller | 0.07493 | 0.99724 |
+| Plain signed INT4 | 19,464,192 B | 3.88× smaller | 0.09544 | 0.99549 |
+
+The rank-32 default selector chose `shared_expert_lattice_plus_int4_residual` for all three projection banks (gate, up and down). On this exact one-token test it kept the rank-32 output metrics while using about 1.71× the storage of plain INT4. Relative to INT4, the output relative L2 error was about 21.5% lower. Gate and up projection relative errors were 9.34% and 9.25%.
+
+This is the first Qwen3 result in this experiment where a MatrixFlow lattice candidate passes the existing quality/storage selector and improves the measured one-token output error over plain INT4. It is a useful candidate, not yet a production setting: only one synthetic activation, one route and one MoE layer have been evaluated. The rank-8 and rank-16 results show the sharp sensitivity to rank.
+
+Full validation workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52286772256
+
 ## Interpretation and next design
 
 The result rejects this specific shared-basis rank-8 configuration for real pretrained Qwen3 expert weights. It does not reject MatrixFlow lattices generally. Sharing the same row and column bases across eight unrelated routed experts is too restrictive for these gate/up/down matrices.
 
-The next experiment should change the factorization geometry rather than simply increase the rank blindly:
+The next experiment should test the rank-32 hybrid on a held-out activation batch and additional routed tokens before changing the factorization geometry. The current single-sample result suggests the following sequence:
 
-1. Fit expert-local row/column bases, then test limited sharing between experts with similar measured weight structure.
-2. Use hierarchical/multidimensional tiles so local expert structure can be retained while bases or interaction cores are shared at selected levels.
-3. Add per-cell residuals and nonlinear interaction terms only where validation error shows they are needed.
-4. Keep the current INT4 implementation as the deterministic fallback and require a held-out activation set to pass both relative-error and storage gates before selecting a lattice candidate.
+1. Validate rank-32 expert-local lattice + INT4 residual on a small held-out batch and varied activation directions; require the rank and expert route to remain explicit in every report.
+2. Compare rank 32 against INT4 on more layers, especially layers with different router/expert statistics.
+3. Test controlled sharing between experts only where measured basis similarity supports it, rather than forcing a common basis across every selected expert.
+4. Keep signed INT4 as a fallback; select the hybrid only when both the accuracy budget and storage budget pass on held-out activations.
 
 All future tests should compare against the same BF16 checkpoint path and report projection-level and complete sparse-block errors. The current result uses one synthetic activation and one routed layer; it is not evidence about all model layers or prompt distributions.
 
 ## Reproduction
 
-Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52285167857
+Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52286772256
 
-Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52285167857/artifacts/18045691826
+Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52286772256/artifacts/18047540315
 
 Runner command:
 
