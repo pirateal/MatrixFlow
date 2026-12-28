@@ -36,7 +36,7 @@ jobs:
           /tmp/mf-cache-parallel | tee /tmp/mf-cache-parallel.log
           grep -q MATRIXFLOW_PARALLEL_TABLE_VERIFY_PASS /tmp/mf-cache-parallel.log
           grep -q MATRIXFLOW_PARALLEL_PASS /tmp/mf-cache-parallel.log
-          test "$(grep -c '^PARALLEL_CASE ' /tmp/mf-cache-parallel.log)" -ge 6
+          test "$(grep -c '^PARALLEL_CASE ' /tmp/mf-cache-parallel.log)" -eq 12
       - name: Record runner CPU and cache topology
         run: |
           set -euo pipefail
