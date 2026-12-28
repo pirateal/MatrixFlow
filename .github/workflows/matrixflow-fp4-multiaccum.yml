@@ -1,0 +1,45 @@
+name: MatrixFlow FP4 Multi-Accumulator Benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_multiaccum.c"
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_adapter.c"
+      - ".github/workflows/matrixflow-fp4-multiaccum.yml"
+permissions:
+  contents: read
+jobs:
+  multiaccum:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record CPU and cache
+        run: |
+          mkdir -p multiaccum-results
+          { date -u; uname -a; lscpu; echo '--- cache ---'; for d in /sys/devices/system/cpu/cpu0/cache/index*; do echo "[$d]"; cat "$d"/{level,type,size,coherency_line_size,ways_of_associativity,number_of_sets} 2>/dev/null || true; done; } | tee multiaccum-results/runner.txt
+      - name: Compile
+        run: cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_tcg_fp4_multiaccum.c -o multiaccum-results/bench
+      - name: Run and validate
+        run: |
+          ./multiaccum-results/bench | tee multiaccum-results/results.jsonl
+          python3 - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("multiaccum-results/results.jsonl") if x.strip()]
+          profiles=[x for x in rows if x.get("type")=="multiaccum"]
+          assert len(profiles)==3, profiles
+          assert all(x["fp4_checksum"]==x["scalar_checksum"] for x in profiles), profiles
+          assert rows[-1]["status"]=="PASS"
+          print("PASS: all four-accumulator profiles match scalar reference.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-fp4-multiaccum-${{ matrix.runner }}
+          path: multiaccum-results/
+          retention-days: 14
