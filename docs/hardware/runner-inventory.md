@@ -94,3 +94,7 @@ The packed-FP4 SIMD module now supports both base-16 carry-propagating addition 
 ## ARM SVE implementation and comparison
 
 The runtime-dispatched FP4 kernel now has both NEON and SVE backends on Linux/AArch64. The workflow builds the SVE implementation as a separate target-specific object, links it weakly, and only dispatches to it when runtime feature detection confirms SVE is usable. Both NEON and SVE remain available for A/B comparison on the same machine. The Neoverse-N2 runner passed the exhaustive tests for scalar, NEON and SVE. The measured performance comparison is documented in the ARM SVE/NEON comparison report for 2026-12-28.
+
+## ADD4 instruction integrated into all three computer representations
+
+The shared native C and Python reference engines now include ADD4, an instruction that independently adds both packed FP4 lanes and writes separate lane carry flags. All 65,536 source-byte pairs passed for FP4-packed, hexadecimal-matrix and multidimensional register storage on x86-64 and ARM64. The test and measurement boundaries are documented in the three-computer ADD4 verification report for 2026-12-28.
