@@ -1,0 +1,48 @@
+name: MatrixFlow FP4 LUT Image Packer
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/fp4_lut_image.py"
+      - "experiments/cache_circuits/FP4_LUT_IMAGE_FORMAT.md"
+      - ".github/workflows/matrixflow-fp4-lut-image.yml"
+permissions:
+  contents: read
+jobs:
+  packer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Validate packer and build 32x32 logic image
+        run: |
+          mkdir -p fp4-image
+          python experiments/cache_circuits/fp4_lut_image.py --self-test \
+            --rows 32 --cols 32 \
+            --ops nonlinear xor_product add mul xor sub \
+            --alignment 64 \
+            --output fp4-image/fp4_logic_image.bin \
+            --manifest fp4-image/fp4_logic_image.json
+          python - <<'PY'
+          import hashlib, json, pathlib
+          p=pathlib.Path("fp4-image")
+          image=(p/"fp4_logic_image.bin").read_bytes()
+          meta=json.loads((p/"fp4_logic_image.json").read_text())
+          assert len(image) == 32*32*128, len(image)
+          assert meta["grid"]["tiles"] == 1024
+          assert meta["image_bytes"] == len(image)
+          assert meta["image_sha256"] == hashlib.sha256(image).hexdigest()
+          assert len(meta["tiles"]) == 1024
+          assert all(t["size_bytes"] == 128 for t in meta["tiles"])
+          assert all(t["offset_bytes"] % 64 == 0 for t in meta["tiles"])
+          print(f"PASS: {len(meta['tiles'])} tables packed into {len(image)} bytes (128 KiB)")
+          print(f"image_sha256={meta['image_sha256']}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-fp4-logic-image-32x32
+          path: fp4-image/
+          retention-days: 14
