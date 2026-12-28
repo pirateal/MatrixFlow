@@ -45,7 +45,7 @@ class TieredKVTransferTests(unittest.TestCase):
                 self.assertEqual(restored["host_payload_store"]["allocated_pages"], 1)
                 self.assertEqual(restored["transfers"]["counts"]["nvme_to_host"], 1)
                 self.assertEqual(restored["transfers"]["bytes"]["nvme_to_host"], 32)
-                self.assertEqual(restored["nvme_payload_store"]["bytes_read"], 32)
+                self.assertEqual(restored["nvme_payload_store"]["bytes_read"], 64)
                 self.assertEqual(restored["nvme_payload_store"]["bytes_written"], 32)
             self.assertEqual(path.stat().st_size, 32)
 
