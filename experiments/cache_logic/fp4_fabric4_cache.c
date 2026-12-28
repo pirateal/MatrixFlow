@@ -31,7 +31,8 @@ static uint16_t*build(unsigned n){uint16_t*t=malloc(DOMAIN*sizeof(*t));if(!t)ret
   if(n==0)t[k]=node(a,b,c,d);else if(n==1)t[k]=node(b,c,d,a);else if(n==2)t[k]=node(c,d,a,b);else t[k]=node(d,a,b,c);}
  return t;}
 static uint16_t combine(const uint16_t*t0,const uint16_t*t1,const uint16_t*t2,const uint16_t*t3,uint32_t k){
- k &= (DOMAIN - 1u);\n uint16_t a=t0[k],b=t1[k],c=t2[k],d=t3[k];
+ k &= (DOMAIN - 1u);
+ uint16_t a=t0[k],b=t1[k],c=t2[k],d=t3[k];
  uint8_t g=((a>>10)&1u)&((b>>10)&1u)&((c>>10)&1u)&((d>>10)&1u);
  uint8_t drop=((a>>11)|(b>>11)|(c>>11)|(d>>11))&1u;
  uint8_t route=((a>>8)^(b>>8)^(c>>8)^(d>>8))&3u;
