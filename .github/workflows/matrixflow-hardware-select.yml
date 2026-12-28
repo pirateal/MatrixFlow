@@ -50,6 +50,7 @@ jobs:
           sparse-checkout: |
             experiments/runner_probe
             experiments/three_architecture
+            experiments/cache
       - name: Fetch probe source on Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -70,6 +71,13 @@ jobs:
         run: |
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/three_architecture/native_benchmark.c -o native_benchmark
           ./native_benchmark --iterations 1000000 --repeats 3 | tee native-results.json
+      - name: Run cache working-set experiment on Linux
+        if: inputs.project_type == 'cache' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/cache/cache_workset_bench.c -o cache_workset_bench
+          ./cache_workset_bench --accesses 250000 --repeats 3 > cache-results.json
+          python experiments/cache/validate_cache_results.py cache-results.json
       - name: Upload measured hardware and benchmark reports
         uses: actions/upload-artifact@v4
         with:
@@ -77,4 +85,5 @@ jobs:
           path: |
             runner-inventory.json
             native-results.json
+            cache-results.json
           if-no-files-found: warn
