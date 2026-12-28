@@ -11,7 +11,9 @@
 #include <ctype.h>
 
 #define ARRAY_COUNT 9u
+#ifndef LATTICE_SIDE
 #define LATTICE_SIDE 32u
+#endif
 #define LATTICE_TILE_BYTES (LATTICE_SIDE * LATTICE_SIDE)
 #define MAX_REPEATS 7u
 
@@ -507,7 +509,7 @@ int main(int argc, char **argv) {
         if (bytes > max_bytes) continue;
         side = integer_sqrt(bytes);
         if (side * side != bytes || side % LATTICE_SIDE != 0u) {
-            fprintf(stderr, "profile is not compatible with 32x32 lattice cells: %zu\\n", bytes);
+            fprintf(stderr, "profile is not compatible with %ux%u lattice cells: %zu\\n", LATTICE_SIDE, LATTICE_SIDE, bytes);
             return 3;
         }
         if (!alloc_data(&flat, bytes, 0)) {
