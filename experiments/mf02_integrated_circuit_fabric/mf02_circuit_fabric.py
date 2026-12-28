@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """MF-02: interconnected digital and quantized-analog circuit experiments.
 
+Runner validation revision.
+
 FP4 is used as a 0..15 signal/state alphabet. This is a software circuit
 simulator, not a claim of transistor-level or physical IC equivalence.
 """
