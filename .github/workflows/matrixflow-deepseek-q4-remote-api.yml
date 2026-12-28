@@ -1,0 +1,157 @@
+name: MatrixFlow DeepSeek Q4 MoE Remote API
+
+on:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - '.github/workflows/matrixflow-deepseek-q4-remote-api.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-deepseek-q4-remote-api
+  cancel-in-progress: true
+
+jobs:
+  serve-deepseek-q4-moe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Record runner hardware
+        run: |
+          mkdir -p results
+          {
+            date -u +%FT%TZ
+            lscpu
+            free -h
+            df -h
+          } | tee results/runner-hardware.txt
+
+      - name: Checkout llama.cpp
+        uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          path: llama.cpp
+
+      - name: Build CPU llama.cpp server
+        run: |
+          cmake -S llama.cpp -B llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF \
+            -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_SERVER=ON \
+            -DLLAMA_BUILD_TESTS=OFF
+          cmake --build llama.cpp/build --config Release --target llama-server -j 2
+          llama.cpp/build/bin/llama-server --help 2>&1 | grep -q -- '--api-key'
+
+      - name: Download DeepSeek-V2-Lite-Chat Q4_K_M
+        timeout-minutes: 30
+        run: |
+          MODEL_REPO="mradermacher/DeepSeek-V2-Lite-Chat-GGUF"
+          MODEL_FILE="DeepSeek-V2-Lite-Chat.Q4_K_M.gguf"
+          MODEL_REV="$(curl --fail --silent --show-error "https://huggingface.co/api/models/$MODEL_REPO" | jq -r .sha)"
+          test -n "$MODEL_REV" && test "$MODEL_REV" != "null"
+          echo "$MODEL_REPO@$MODEL_REV" | tee results/model-revision.txt
+          curl --fail --location --retry 3 \
+            "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REV/$MODEL_FILE" \
+            --output "$MODEL_FILE"
+          sha256sum "$MODEL_FILE" | tee results/model-sha256.txt
+          ls -lh "$MODEL_FILE" | tee results/model-size.txt
+
+      - name: Start authenticated llama.cpp API
+        run: |
+          API_KEY="$(openssl rand -hex 32)"
+          echo "::add-mask::$API_KEY"
+          echo "$API_KEY" > results/api-key.txt
+          llama.cpp/build/bin/llama-server \
+            --model DeepSeek-V2-Lite-Chat.Q4_K_M.gguf \
+            --host 127.0.0.1 --port 8080 \
+            --ctx-size 2048 --threads 2 --jinja --no-webui \
+            --api-key "$API_KEY" \
+            > results/llama-server.log 2>&1 &
+          echo $! > results/llama-server.pid
+          for attempt in $(seq 1 180); do
+            if curl --fail --silent http://127.0.0.1:8080/health >/dev/null; then
+              echo "llama-server is ready"
+              exit 0
+            fi
+            if ! kill -0 "$(cat results/llama-server.pid)" 2>/dev/null; then
+              tail -n 200 results/llama-server.log
+              exit 1
+            fi
+            sleep 2
+          done
+          tail -n 200 results/llama-server.log
+          exit 1
+
+      - name: Install Cloudflare quick tunnel
+        run: |
+          curl --fail --location --retry 3 \
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" \
+            --output /usr/local/bin/cloudflared
+          chmod +x /usr/local/bin/cloudflared
+          cloudflared --version
+
+      - name: Expose authenticated API through Cloudflare
+        run: |
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 \
+            > results/cloudflared.log 2>&1 &
+          echo $! > results/cloudflared.pid
+          for attempt in $(seq 1 90); do
+            TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' results/cloudflared.log | head -n 1 || true)"
+            if [ -n "$TUNNEL_URL" ]; then
+              echo "$TUNNEL_URL" > results/api-base-url.txt
+              {
+                echo "DeepSeek-V2-Lite-Chat Q4_K_M API is online."
+                echo
+                echo "Base URL: $TUNNEL_URL"
+                echo "OpenAI-compatible endpoint: $TUNNEL_URL/v1/chat/completions"
+                echo "Health endpoint: $TUNNEL_URL/health"
+                echo "Authentication: Bearer API key (see api-key.txt in the run artifact)."
+                echo "Runner lifetime: until this workflow stops; maximum 350 minutes."
+              } | tee -a "$GITHUB_STEP_SUMMARY"
+              break
+            fi
+            sleep 2
+          done
+          test -s results/api-base-url.txt
+          curl --fail --silent "$(cat results/api-base-url.txt)/health" >/dev/null
+
+      - name: Publish private connection bundle as run artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-deepseek-q4-api-connection
+          path: |
+            results/api-key.txt
+            results/api-base-url.txt
+            results/model-revision.txt
+            results/model-sha256.txt
+            results/model-size.txt
+            results/runner-hardware.txt
+          retention-days: 1
+
+      - name: Keep API available for interactive testing
+        run: |
+          echo "API remains available while this job is running."
+          for remaining in $(seq 1 20990); do
+            if ! kill -0 "$(cat results/llama-server.pid)" 2>/dev/null; then
+              echo "llama-server exited unexpectedly"
+              tail -n 200 results/llama-server.log
+              exit 1
+            fi
+            if ! kill -0 "$(cat results/cloudflared.pid)" 2>/dev/null; then
+              echo "Cloudflare tunnel exited unexpectedly"
+              tail -n 200 results/cloudflared.log
+              exit 1
+            fi
+            sleep 1
+          done
+
+      - name: Capture shutdown diagnostics
+        if: always()
+        run: |
+          tail -n 200 results/llama-server.log 2>/dev/null || true
+          tail -n 100 results/cloudflared.log 2>/dev/null || true
