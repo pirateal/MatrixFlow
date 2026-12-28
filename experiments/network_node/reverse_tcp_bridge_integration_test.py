@@ -36,6 +36,10 @@ def main():
     url = "ws://127.0.0.1:%d/mfrpc" % controller.port
     results = {}
     errors = []
+    report_acks = {
+        "worker-01": threading.Event(),
+        "worker-02": threading.Event(),
+    }
     lock = threading.Lock()
 
     def peer(node_id, target_worker, target_address):
@@ -45,6 +49,7 @@ def main():
                 repo, run_id, node_id, "peer", target_worker,
                 target_address, streams=1, timeout=20,
                 tls_fingerprint=fingerprint,
+                on_report_sent=lambda report_id: report_acks[node_id].set(),
             )
             with lock:
                 results[node_id] = result
@@ -78,6 +83,11 @@ def main():
                 "both directed transfers did not complete; reports=%r worker_errors=%r"
                 % (controller.result_record, errors)
             )
+        if not all(event.wait(5) for event in report_acks.values()):
+            controller.close()
+            for thread in threads:
+                thread.join(5)
+            raise AssertionError("controller observed reports before both workers received report OPEN acknowledgements")
         controller.close()
         for thread in threads:
             thread.join(5)
