@@ -271,3 +271,30 @@ The new page-boundary job passed its compile checks, two prompt-construction uni
 
 **Scope and storage boundary:** This is a 17-token supplied prompt through one transformer layer, not autoregressive generation or a multi-layer forward. Router selection is performed, but expert MLPs are not. The payload backend is local temporary-file mmap, not an NVMe, host-DRAM or remote-tier benchmark. No RDMA, DMA, CXL, eviction, KV compression, latency or speedup claim is made.
 
+## HOST-memory to filesystem spill and fetch
+
+The Qwen3 page-boundary integration now exercises the actual two-tier page transfer path with the same 17 checkpoint-produced K/V payloads. The first full 16-token page was initially resident in HOST memory; the second page contains the final token. The runner explicitly spilled page 0 to the file tier, read the full 17-token sequence while the pages were in different tiers, fetched page 0 back into HOST memory, and read the full sequence again.
+
+| Transfer measurement | Result |
+|---|---:|
+| K/V page size | 32,768 B |
+| HOST → filesystem payload transfer | 32,768 B |
+| Filesystem → HOST payload transfer | 32,768 B |
+| Transfer operations | 1 in each direction |
+| Payload writes to filesystem file | 32,768 B |
+| Filesystem page reads | 65,536 B |
+| Filesystem fsync operations | 1 |
+| Sequence read while page 0 was spilled | Byte-exact |
+| Sequence read after page 0 was fetched | Byte-exact |
+| Page placement after fetch | Both pages in HOST memory |
+
+The 65,536 bytes read from the file represent one 32 KiB read during mixed-tier sequence retrieval, plus another 32 KiB read to fetch the spilled page. The fixed-slot file is zero-initialized on allocation; those 32,768 initialization bytes are tracked separately from the 32,768 payload bytes written during spill.
+
+The tiered store also passed unit coverage for allocator placement into the file tier when HOST capacity is full, destination-capacity failure without source loss, and shared-page reads after a referenced page is spilled. The combined page-boundary/tier test job ran 12 unit tests before executing the real checkpoint path.
+
+Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52296610611
+
+Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52296610611/artifacts/18050487884
+
+**Storage boundary:** HOST is process/host RAM in this CPU runner. NVME is the CacheTier label for a regular file using explicit filesystem writes, reads and fsync. The GitHub runner does not establish the physical block device behind the temporary path, so this is not a physical NVMe benchmark. No device latency, sustained throughput, direct I/O, remote transport, DMA, CXL, RDMA or performance gain is claimed.
+
