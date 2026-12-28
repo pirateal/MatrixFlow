@@ -1,0 +1,49 @@
+name: MatrixFlow Asynchronous SRAM Bidirectional Bus
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/fp4_async_tile.sv"
+      - "experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv"
+      - "experiments/cache_circuits/fp4_async_sram_bus_wrapper.sv"
+      - "experiments/cache_circuits/tb_fp4_async_sram_bus_wrapper.sv"
+      - "experiments/cache_circuits/fp4_lut_image.py"
+      - "experiments/cache_circuits/FP4_ASYNC_SRAM_BUS_WRAPPER.md"
+      - ".github/workflows/matrixflow-fp4-sram-bus.yml"
+permissions:
+  contents: read
+jobs:
+  bidirectional-sram-bus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Install Icarus Verilog
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+      - name: Generate the one-tile FP4 logic image
+        run: |
+          mkdir -p fp4-bus-image
+          python experiments/cache_circuits/fp4_lut_image.py --rows 1 --cols 1 --ops nonlinear --alignment 64 --output fp4-bus-image/fp4_logic_image.bin --manifest fp4-bus-image/fp4_logic_image.json --memhex fp4-bus-image/fp4_logic_image.mem
+      - name: Simulate the physical-style bidirectional SRAM bus
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_fp4_async_sram_bus_wrapper \
+            -o fp4_sram_bus_tb \
+            experiments/cache_circuits/fp4_async_tile.sv \
+            experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv \
+            experiments/cache_circuits/fp4_async_sram_bus_wrapper.sv \
+            experiments/cache_circuits/tb_fp4_async_sram_bus_wrapper.sv
+          vvp fp4_sram_bus_tb +IMAGE=fp4-bus-image/fp4_logic_image.mem | tee fp4-sram-bus-results.txt
+          grep -q "PASS: physical-style 19-bit SRAM address mapping" fp4-sram-bus-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-fp4-sram-bidirectional-bus
+          path: |
+            fp4-sram-bus-results.txt
+            fp4-bus-image/
+          retention-days: 14
