@@ -35,6 +35,7 @@ module tb_matrixflow_fp4_async_array_2x2;
         input integer p_top1,
         input integer arrival_phase
     );
+        integer stall;
         begin
             left0_data = p_left0 & 15;
             top0_data  = p_top0 & 15;
@@ -55,10 +56,16 @@ module tb_matrixflow_fp4_async_array_2x2;
             v01 = fp4_fn(v00, top1_data);
             v10 = fp4_fn(left1_data, v00);
             expected = fp4_fn(v10, v01);
-            #1;
-            if (sink_data !== expected)
-                $fatal(1, "2x2 mismatch inputs=%0d,%0d,%0d,%0d got=%0d expected=%0d",
-                       p_left0,p_top0,p_left1,p_top1,sink_data,expected);
+
+            // Hold the sink off for 1..7 time units. The result must remain
+            // stable and no boundary source may be acknowledged early.
+            for (stall=0; stall<((arrival_phase % 7)+1); stall=stall+1) begin
+                #1;
+                if (sink_req !== 1'b1 || sink_data !== expected)
+                    $fatal(1, "result/request changed under sink backpressure");
+                if (left0_ack || top0_ack || left1_ack || top1_ack)
+                    $fatal(1, "upstream acknowledgement escaped before sink acceptance");
+            end
 
             // Sink accepts the final result. Backpressure propagates upstream
             // through both branches and the fork/join acknowledgement.
