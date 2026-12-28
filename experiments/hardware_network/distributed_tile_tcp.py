@@ -103,67 +103,97 @@ def worker_service(role,run_id,duration):
             print(f"WORKER_COMPUTED_AND_RETURNED role={role} rows={start}:{stop} bytes={len(payload)} sha256={result['tile_sha256']}",flush=True)
     srv.close()
 
+def remote_tile_task(role, endpoint_dir, run_id, a, b, repeats):
+    ep_path=pathlib.Path(endpoint_dir)/("mf-tcp-"+role)/"endpoint.json"
+    ep=json.loads(ep_path.read_text())
+    if ep.get("role")!=role: raise ValueError("peer endpoint role mismatch")
+    start=ROLES.index(role)*ROWS; stop=start+ROWS
+    task={"matrix_size":N,"modulus":MOD,"repeats":repeats,
+          "row_start":start,"row_stop":stop,"a":a,"b":b}
+    payload=json.dumps(task,separators=(",",":")).encode()
+    mid=digest(f"{run_id}:a:{role}:tile".encode())[:24]
+    last=None
+    for attempt in range(12):
+        try:
+            network_start=time.perf_counter()
+            with socket.create_connection((ep["host"],ep["port"]),timeout=12) as sock:
+                sock.settimeout(25)
+                sock.sendall(encode_frame({"kind":"TILE_TASK","run_id":run_id,
+                    "source":"a","target":role,"message_id":mid},payload))
+                meta,raw=recv_frame(sock)
+            round_trip_seconds=time.perf_counter()-network_start
+            if meta.get("kind")!="TILE_RESULT" or meta.get("run_id")!=run_id or meta.get("source")!=role or meta.get("target")!="a" or meta.get("message_id")!=mid:
+                raise ValueError("invalid tile response identity")
+            rec=json.loads(raw.decode())
+            if rec.get("role")!=role or rec.get("row_start")!=start or rec.get("row_stop")!=stop:
+                raise ValueError("worker returned wrong tile range")
+            if rec.get("tile_sha256")!=tile_digest(rec["tile"]) or len(rec["tile"])!=ROWS or any(len(row)!=N for row in rec["tile"]):
+                raise ValueError("worker tile integrity or shape failure")
+            rec["round_trip_seconds"]=round_trip_seconds
+            rec["request_payload_bytes"]=len(payload)
+            rec["response_payload_bytes"]=len(raw)
+            print(f"LIVE_MFC1_TILE_PASS {role} rows={start}:{stop} request={len(payload)}B response={len(raw)}B compute={rec['compute_seconds']:.6f}s round_trip={round_trip_seconds:.3f}s",flush=True)
+            return rec
+        except Exception as exc:
+            last=f"{type(exc).__name__}:{exc}"
+            if attempt<11: time.sleep(2)
+    raise RuntimeError(f"worker {role} failed after retries: {last}")
+
 def controller(endpoint_dir,run_id,report_path):
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     a,b=matrices()
     repeats=100
     baseline_start=time.perf_counter()
     baseline=multiply_repeated(a,b,0,N,repeats)
     baseline_seconds=time.perf_counter()-baseline_start
+
     distributed_start=time.perf_counter()
-    local_start=time.perf_counter()
-    local_tile=multiply_repeated(a,b,0,ROWS,repeats)
-    local_compute_seconds=time.perf_counter()-local_start
-    tiles={"a":{"row_start":0,"row_stop":ROWS,"tile":local_tile,"compute_seconds":local_compute_seconds}}
-    for role in ROLES[1:]:
-        ep_path=pathlib.Path(endpoint_dir)/("mf-tcp-"+role)/"endpoint.json"
-        ep=json.loads(ep_path.read_text())
-        if ep.get("role")!=role: raise ValueError("peer endpoint role mismatch")
-        task={"matrix_size":N,"modulus":MOD,"repeats":repeats,"row_start":ROLES.index(role)*ROWS,
-              "row_stop":(ROLES.index(role)+1)*ROWS,"a":a,"b":b}
-        payload=json.dumps(task,separators=(",",":")).encode()
-        mid=digest(f"{run_id}:a:{role}:tile".encode())[:24]
-        last=None
-        for attempt in range(12):
-            try:
-                network_start=time.perf_counter()
-                with socket.create_connection((ep["host"],ep["port"]),timeout=12) as sock:
-                    sock.settimeout(25)
-                    sock.sendall(encode_frame({"kind":"TILE_TASK","run_id":run_id,
-                        "source":"a","target":role,"message_id":mid},payload))
-                    meta,raw=recv_frame(sock)
-                round_trip_seconds=time.perf_counter()-network_start
-                if meta.get("kind")!="TILE_RESULT" or meta.get("run_id")!=run_id or meta.get("source")!=role or meta.get("target")!="a" or meta.get("message_id")!=mid:
-                    raise ValueError("invalid tile response identity")
-                rec=json.loads(raw.decode()); start=task["row_start"]; stop=task["row_stop"]
-                if rec.get("role")!=role or rec.get("row_start")!=start or rec.get("row_stop")!=stop:
-                    raise ValueError("worker returned wrong tile range")
-                if rec.get("tile_sha256")!=tile_digest(rec["tile"]) or len(rec["tile"])!=ROWS or any(len(row)!=N for row in rec["tile"]):
-                    raise ValueError("worker tile integrity or shape failure")
-                rec["round_trip_seconds"]=round_trip_seconds
-                tiles[role]=rec
-                print(f"LIVE_MFC1_TILE_PASS {role} rows={start}:{stop} request={len(payload)}B response={len(raw)}B compute={rec.get(chr(99)+chr(111)+chr(109)+chr(112)+chr(117)+chr(116)+chr(101)+chr(95)+chr(115)+chr(101)+chr(99)+chr(111)+chr(110)+chr(100)+chr(115)):.6f}s round_trip={round_trip_seconds:.3f}s",flush=True)
-                break
-            except Exception as exc:
-                last=f"{type(exc).__name__}:{exc}"; time.sleep(2)
-        else: raise RuntimeError(f"worker {role} failed after retries: {last}")
+    # Fan out all remote tasks first. The controller computes its own tile
+    # while the remote CPUs work, then gathers results as they complete.
+    tiles={}
+    with ThreadPoolExecutor(max_workers=len(ROLES)-1) as pool:
+        futures={pool.submit(remote_tile_task,role,endpoint_dir,run_id,a,b,repeats):role
+                 for role in ROLES[1:]}
+        local_start=time.perf_counter()
+        local_tile=multiply_repeated(a,b,0,ROWS,repeats)
+        local_compute_seconds=time.perf_counter()-local_start
+        tiles["a"]={"row_start":0,"row_stop":ROWS,"tile":local_tile,
+                    "compute_seconds":local_compute_seconds}
+        for future in as_completed(futures):
+            role=futures[future]
+            tiles[role]=future.result()
+
     result=[[None]*N for _ in range(N)]
     for role in ROLES:
         rec=tiles[role]
-        for offset,row in enumerate(rec["tile"]): result[rec["row_start"]+offset]=row
+        for offset,row in enumerate(rec["tile"]):
+            result[rec["row_start"]+offset]=row
     distributed_seconds=time.perf_counter()-distributed_start
-    reference=baseline
-    mismatches=[(r,c) for r in range(N) for c in range(N) if result[r][c]!=reference[r][c]]
+    mismatches=[(r,c) for r in range(N) for c in range(N) if result[r][c]!=baseline[r][c]]
     if mismatches: raise AssertionError(f"reference mismatch count={len(mismatches)} first={mismatches[0]}")
+    request_bytes=sum(tiles[r]["request_payload_bytes"] for r in ROLES[1:])
+    response_bytes=sum(tiles[r]["response_payload_bytes"] for r in ROLES[1:])
     report={"schema":"matrixflow.distributed-tile-tcp-result.v1",
-      "transport":"MFC1 over live Pinggy TCP tunnels","nodes":list(ROLES),
-      "matrix_size":N,"modulus":MOD,"operation":"C=A*B over Z16",
-      "output_elements":N*N,"verified_elements":N*N,"reference_mismatches":0,
-      "benchmark":{"repeats":repeats,"single_node_baseline_seconds":baseline_seconds,"distributed_wall_seconds":distributed_seconds,"controller_local_tile_compute_seconds":local_compute_seconds,"remote_worker_compute_seconds":{r:tiles[r].get("compute_seconds",0.0) for r in ROLES[1:]},"remote_round_trip_seconds":{r:tiles[r].get("round_trip_seconds",0.0) for r in ROLES[1:]},"speedup_vs_single_node":baseline_seconds/distributed_seconds if distributed_seconds else None},
+      "transport":"MFC1 over live Pinggy TCP tunnels",
+      "scheduling":"concurrent remote fan-out/fan-in; controller local tile overlaps remote work",
+      "nodes":list(ROLES),"matrix_size":N,"modulus":MOD,
+      "operation":"C=A*B over Z16","output_elements":N*N,
+      "verified_elements":N*N,"reference_mismatches":0,
+      "benchmark":{"repeats":repeats,
+        "single_node_baseline_seconds":baseline_seconds,
+        "distributed_wall_seconds":distributed_seconds,
+        "controller_local_tile_compute_seconds":local_compute_seconds,
+        "remote_worker_compute_seconds":{r:tiles[r].get("compute_seconds",0.0) for r in ROLES[1:]},
+        "remote_round_trip_seconds":{r:tiles[r].get("round_trip_seconds",0.0) for r in ROLES[1:]},
+        "remote_request_payload_bytes":request_bytes,
+        "remote_response_payload_bytes":response_bytes,
+        "remote_application_payload_bytes":request_bytes+response_bytes,
+        "speedup_vs_single_node":baseline_seconds/distributed_seconds if distributed_seconds else None},
       "worker_tile_sha256":{r:tiles[r].get("tile_sha256",tile_digest(tiles[r]["tile"])) for r in ROLES},
       "result_sha256":tile_digest(result),"result":result}
     path=pathlib.Path(report_path); path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text(json.dumps(report,indent=2)+"\n")
-    print(f"DISTRIBUTED_LIVE_TCP_PASS nodes=5 elements=400 mismatches=0 sha256={report['result_sha256']}",flush=True)
+    print(f"DISTRIBUTED_LIVE_TCP_PASS nodes=5 scheduling=concurrent elements=400 mismatches=0 wall={distributed_seconds:.6f}s baseline={baseline_seconds:.6f}s sha256={report['result_sha256']}",flush=True)
 
 def main():
     p=argparse.ArgumentParser(); p.add_argument("mode",choices=("endpoint","worker","controller"))
