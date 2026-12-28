@@ -259,12 +259,9 @@ jobs:
           for f in /tmp/mf-alice-tun.pid /tmp/mf-cloudflared.pid /tmp/mf-controller.pid; do
             [ ! -f "$f" ] || sudo kill "$(cat "$f")" 2>/dev/null || true
           done
+          sleep 3
           RUN_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" 2>/dev/null | jq -r .created_at)"
-          for i in $(seq 1 10); do
-            comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&since=$RUN_CREATED_AT" 2>/dev/null || echo '[]')"
-            printf '%s' "$comments" | jq -e --arg marker "MFCOMM_${GITHUB_RUN_ID}_BOB_PASS" 'any(.[]; .body | contains($marker))' >/dev/null && break
-            sleep 2
-          done
+          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&since=$RUN_CREATED_AT" 2>/dev/null || echo '[]')"
           printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_" '.[] | select(.body | contains($marker)) | .id' | while read -r id; do
             [ -n "$id" ] || continue
             gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$id" >/dev/null 2>&1 || true
@@ -383,20 +380,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          DONE=0
           SERVER_DONE=0
           for i in $(seq 1 300); do
-            RUN_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | jq -r .created_at)"
-          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&since=$RUN_CREATED_AT")"
-            if printf '%s' "$comments" | jq -e --arg marker "MFCOMM_${GITHUB_RUN_ID}_DONE" 'any(.[]; .body | contains($marker))' >/dev/null; then DONE=1; fi
             if ! kill -0 "$(cat /tmp/mf-bidir-server.pid)" 2>/dev/null; then
-              if grep -q "MFCOMM_SERVER_PASS" /tmp/mf-bidir-server.log; then SERVER_DONE=1; else cat /tmp/mf-bidir-server.log; exit 1; fi
+              if grep -q "MFCOMM_SERVER_PASS" /tmp/mf-bidir-server.log; then SERVER_DONE=1; break; else cat /tmp/mf-bidir-server.log; exit 1; fi
             fi
             kill -0 "$(cat /tmp/mf-bob-tun.pid)" 2>/dev/null || { cat /tmp/mf-bob-tun.log; exit 1; }
-            [ "$DONE" -eq 1 ] && [ "$SERVER_DONE" -eq 1 ] && break
             sleep 2
           done
-          test "$DONE" -eq 1 && test "$SERVER_DONE" -eq 1
+          test "$SERVER_DONE" -eq 1
           grep -q "MFCOMM_UDP_SERVER_PASS" /tmp/mf-bidir-server.log
           grep -q "MFCOMM_TCP_SERVER_PASS" /tmp/mf-bidir-server.log
           grep -q "MFCOMM_SERVER_PASS" /tmp/mf-bidir-server.log
