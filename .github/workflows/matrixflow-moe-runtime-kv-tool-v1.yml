@@ -183,6 +183,11 @@ jobs:
           for method in ("signed_int4_metrics", "expert_local_rank32_hybrid_metrics"):
               assert all(math.isfinite(float(value)) for value in heldout[method].values())
           assert len(heldout["per_token_metrics"]) == 9
+          router_variation = heldout["router_variation"]
+          assert router_variation["router_recomputed_for_all_tokens"] is True
+          assert len(router_variation["per_token_routes"]) == 9
+          assert len(router_variation["expert_union"]) >= 8
+          assert 0 <= router_variation["mean_overlap_with_original_route"] <= 8
           for rank, sweep in report["storage"]["expert_local_rank_sweep"].items():
               assert sweep["storage_bytes"] > 0
               assert sweep["storage_ratio_vs_bf16"] > 0
@@ -225,6 +230,13 @@ jobs:
                   "rank32_hybrid_metrics": report["storage"]["expert_local_rank32_heldout_batch"]["expert_local_rank32_hybrid_metrics"],
                   "rank32_hybrid_storage_ratio_vs_bf16": report["storage"]["expert_local_rank32_heldout_batch"]["expert_local_rank32_hybrid_storage_ratio_vs_bf16"],
                   "per_token": report["storage"]["expert_local_rank32_heldout_batch"]["per_token_metrics"],
+                  "router_variation": {
+                      "tokens_with_exact_same_expert_set": report["storage"]["expert_local_rank32_heldout_batch"]["router_variation"]["tokens_with_exact_same_expert_set"],
+                      "mean_overlap_with_original_route": report["storage"]["expert_local_rank32_heldout_batch"]["router_variation"]["mean_overlap_with_original_route"],
+                      "unique_expert_count_across_batch": report["storage"]["expert_local_rank32_heldout_batch"]["router_variation"]["unique_expert_count_across_batch"],
+                      "expert_union": report["storage"]["expert_local_rank32_heldout_batch"]["router_variation"]["expert_union"],
+                      "per_token_routes": report["storage"]["expert_local_rank32_heldout_batch"]["router_variation"]["per_token_routes"],
+                  },
               },
               "projection_errors": report["projection_errors"],
               "end_to_end_errors": report["end_to_end_moe_block_errors"],
