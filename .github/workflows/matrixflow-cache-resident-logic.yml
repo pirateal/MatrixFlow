@@ -1,0 +1,30 @@
+name: MatrixFlow Cache-Resident FP4 Circuit
+on:
+  push:
+    branches: [matrixflow-cache-hunter-v1]
+    paths:
+      - experiments/cache_logic/**
+      - docs/engineering/matrixflow-cache-resident-logic.md
+      - .github/workflows/matrixflow-cache-resident-logic.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cache-fp4:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-cache-hunter-v1
+      - name: Compile optimized portable C benchmark
+        run: |
+          set -euo pipefail
+          gcc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/cache_logic/fp4_cache_circuit.c -o /tmp/mf-cache-fp4
+      - name: Verify truth table and measure cache working sets
+        run: |
+          set -euo pipefail
+          /tmp/mf-cache-fp4 | tee /tmp/mf-cache-fp4.log
+          grep -q MATRIXFLOW_CACHE_FP4_VERIFY_PASS /tmp/mf-cache-fp4.log
+          test "$(grep -c '^CASE ' /tmp/mf-cache-fp4.log)" -eq 10
+          echo MATRIXFLOW_CACHE_FP4_BENCHMARK_PASS
