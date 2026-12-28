@@ -1,3 +1,4 @@
+/* MatrixFlow synthetic media stream benchmark: packed-nibble feature stage. */
 #define _POSIX_C_SOURCE 200809L
 #include <immintrin.h>
 #include <stdint.h>
