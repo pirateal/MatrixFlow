@@ -84,3 +84,37 @@ Workflow [52210493651](https://github.com/pirateal/MatrixFlow/actions/runs/52210
 The four-table implementation was about 3.0× faster in this initial run. The hosted runner identified as Intel Xeon 6975P-C, with 48 KiB L1 data cache, 2 MiB L2 per core, and 480 MiB reported L3. The 512 KiB table set is larger than L1 but smaller than the reported L2 capacity; cache residency was not confirmed with performance counters.
 
 This initial four-node benchmark used best-of-three timings and the direct and LUT loops did not yet replay identical PRNG streams. Treat the result as a promising preliminary signal, not a controlled final comparison. The next version adds a single fused 128 KiB truth table for the complete four-node output, paired deterministic input streams, and median-of-five timing. This will compare three implementation choices: direct computation, four separate node tables, and one fused table.
+
+
+## Paired cache benchmark and fused four-node table — 2026-12-28
+
+A follow-up benchmark revision now replays the same deterministic input stream for each implementation and reports the median of five runs. The single-node lookup benchmark passed in workflow [52210450760](https://github.com/pirateal/MatrixFlow/actions/runs/52210450760) on an AMD EPYC 9V45 runner (48 KiB L1 data, 1 MiB L2 per core, 32 MiB reported L3):
+
+| Working set | Direct median throughput | Lookup median throughput |
+|---:|---:|---:|
+| 4 KiB | 122.9 M ops/s | 472.1 M ops/s |
+| 16 KiB | 123.3 M ops/s | 471.8 M ops/s |
+| 32 KiB | 123.6 M ops/s | 471.6 M ops/s |
+| 64 KiB | 126.6 M ops/s | 479.8 M ops/s |
+| 128 KiB | 123.4 M ops/s | 465.7 M ops/s |
+
+The paired test retains roughly a 3.8× lookup advantage for this synthetic 4D truth function.
+
+The four-node cache experiment now also compares three representations:
+1. Direct four-node evaluation.
+2. Four separate 128 KiB node tables (512 KiB total).
+3. One fused 128 KiB table containing the final four-node fabric output.
+
+The first paired median-of-five run emitted these results after verifying all 65,536 inputs against the direct four-node reference:
+
+| Representation | Table working set | Throughput | Time per request |
+|---|---:|---:|---:|
+| Direct four-node | 0 | 52.1 M ops/s | 19.20 ns |
+| Four node tables | 512 KiB | 115.9 M ops/s | 8.63 ns |
+| Fused four-node table | 128 KiB | 554.6 M ops/s | 1.80 ns |
+
+The fused table was approximately **10.6×** faster than direct evaluation and **4.8×** faster than four separate lookups in this hosted-runner microbenchmark. It stores the fully reduced 4D truth function, so one lookup replaces four lookups plus software aggregation. This is an important candidate for a MatrixFlow logic compiler: precompute the finite input domain, fold the multi-node lattice into a compact table, then evaluate by indexed access.
+
+The program's verification and three benchmark modes all completed and printed results in run [52210660243](https://github.com/pirateal/MatrixFlow/actions/runs/52210660243), but that workflow run is marked failed because its CI assertion still expected two output cases after the third fused-table mode was added. The workflow assertion has now been updated to expect three modes; the next run must pass before treating the full CI workflow as green.
+
+This remains a software LUT experiment, not a physical cache circuit or asynchronous logic measurement. The CPU is clocked, cache access has latency, and cache residency was not measured with performance counters. The 128 KiB fused table is larger than the runner's 48 KiB L1 data cache but comfortably smaller than its 1 MiB L2 per-core capacity; this suggests L2-resident operation is plausible, not proven.
