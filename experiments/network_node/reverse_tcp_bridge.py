@@ -19,6 +19,7 @@ import ssl
 import struct
 import threading
 import time
+from datetime import datetime, timedelta
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -405,9 +406,9 @@ def find_rendezvous(github_token, repo, run_id, issue, timeout):
     created = run.get("created_at")
     if not created:
         raise RuntimeError("GitHub Actions run response omitted created_at")
-    run_started = __import__("datetime").datetime.fromisoformat(
+    run_started = datetime.fromisoformat(
         created.replace("Z", "+00:00")
-    ) - __import__("datetime").timedelta(minutes=2)
+    ) - timedelta(minutes=2)
     since = run_started.isoformat(timespec="seconds").replace("+00:00", "Z")
     query = urllib.parse.urlencode({"per_page": 100, "since": since})
     url = f"{API}/repos/{repo}/issues/{issue}/comments?{query}"
