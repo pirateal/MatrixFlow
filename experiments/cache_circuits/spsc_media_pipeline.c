@@ -10,7 +10,7 @@
 #define H 360u
 #define N (W*H)
 #define FRAMES 1000u
-#define RING 4u
+#define RING 4u /* bounded queue capacity; policy semantics are mutex-protected */
 typedef void(*kernel)(const uint8_t*,const uint8_t*,const uint8_t*,const uint8_t*,uint8_t*,size_t);
 typedef enum { DROP_NEWEST, BLOCK_PRODUCER, DROP_OLDEST } policy;
 typedef struct {uint8_t *p[4],*o;double stamp;} slot;
