@@ -21,7 +21,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for run_id in 52264954448 52265082116 52265090676 52265137498 52265167029 52265090709 52265090727 52265090745; do
+          for run_id in 52264954448 52265082116 52265090676 52265137498 52265167029 52265940560 52265090709 52265090727 52265090745; do
             echo "Cancelling superseded run $run_id"
             gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/cancel" || true
           done
