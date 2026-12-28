@@ -389,13 +389,16 @@ class OverlayController:
         ws = None
         node_id = None
         try:
+            connection.settimeout(10)
             raw_ws = accept_websocket(connection)
             ws = TLSByteStream(
                 raw_ws, server_side=True, certfile=self.certfile, keyfile=self.keyfile
             )
+            ws.settimeout(15)
             nonce = os.urandom(24).hex()
             send_frame(ws, {"type": "challenge", "nonce": nonce})
             hello = recv_frame(ws)
+            ws.settimeout(None)
             node_id = hello.get("node_id")
             if node_id not in self.router.node_ips:
                 raise PermissionError("worker ID is not authorized")
