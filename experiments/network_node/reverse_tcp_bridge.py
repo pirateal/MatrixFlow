@@ -384,12 +384,17 @@ def verify_worker_github_token(token, repo, run_id, worker_id, branch, head_sha)
 
 
 def publish_rendezvous(public_url, github_token, repo, run_id, issue,
-                       workers, ttl, branch, head_sha):
+                       workers, ttl, branch, head_sha, tls_fingerprint=None):
     record = {
         "run_id": str(run_id), "repo": repo, "branch": branch,
         "head_sha": head_sha, "url": public_url,
         "workers": sorted(workers), "expires": int(time.time() + ttl),
     }
+    if tls_fingerprint is not None:
+        if (not isinstance(tls_fingerprint, str) or len(tls_fingerprint) != 64
+                or any(ch not in "0123456789abcdef" for ch in tls_fingerprint)):
+            raise ValueError("TLS fingerprint must be lowercase SHA-256 hex")
+        record["tls_fingerprint"] = tls_fingerprint
     body = RENDEZVOUS_MARKER + "\n" + json.dumps({"record": record}, separators=(",", ":"))
     url = f"{API}/repos/{repo}/issues/{issue}/comments"
     github_api("POST", url, github_token, {"body": body})
@@ -397,7 +402,8 @@ def publish_rendezvous(public_url, github_token, repo, run_id, issue,
                       "workers": sorted(workers), "expires": record["expires"]}), flush=True)
 
 
-def find_rendezvous(github_token, repo, run_id, issue, timeout):
+def find_rendezvous(github_token, repo, run_id, issue, timeout,
+                    require_tls=False, return_record=False):
     # The issue has accumulated many unrelated MatrixFlow runner reports.
     # Do not rely on comment sort order: query only comments updated since
     # this Actions run began, otherwise page one can contain only old records.
@@ -433,7 +439,13 @@ def find_rendezvous(github_token, repo, run_id, issue, timeout):
                     continue
                 if not str(record.get("url", "")).startswith("wss://"):
                     continue
-                return record["url"]
+                fingerprint = record.get("tls_fingerprint")
+                if require_tls and (
+                    not isinstance(fingerprint, str) or len(fingerprint) != 64
+                    or any(ch not in "0123456789abcdef" for ch in fingerprint)
+                ):
+                    continue
+                return record if return_record else record["url"]
             except (ValueError, KeyError, TypeError):
                 continue
         time.sleep(2)
