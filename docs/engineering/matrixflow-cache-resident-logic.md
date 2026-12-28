@@ -213,3 +213,36 @@ Interpretation:
 - This is evidence for a cache-resident multi-controller fabric with bounded scaling, not unlimited parallelism. Scheduling should use physical-core topology and request locality, not simply create more logical workers.
 
 The result also reinforces the need for different execution backends: use gather for selected irregular multi-request patterns only after benchmarking; use ordinary scalar/vectorizable loads for contiguous or predictable addresses. No physical cache circuit or clockless CPU execution is demonstrated.
+
+
+## FP4 cache-LUT compiler pipeline — end-to-end pass
+
+The four-node logic is now described as a small declarative netlist in `experiments/cache_logic/fp4_fabric4_netlist.json`. The new compiler `experiments/cache_logic/compile_fp4_lut.py` validates the supported FP4 topology, enumerates all 65,536 input tuples, evaluates the four permuted nodes and reduction network, and emits a binary lookup image:
+
+- 65,536 entries.
+- 16-bit aligned storage per result (12 meaningful output bits).
+- 131,072-byte payload plus an 8-byte `MFLUT1` header.
+- Explicit little-endian encoding.
+
+The C benchmark now loads this generated image instead of constructing its fused table internally when a file path is supplied. It then independently recomputes all 65,536 outputs with the direct C reference and checks the four-node table, packed table, and compiler-generated table for exact equality.
+
+End-to-end workflow [52211643764](https://github.com/pirateal/MatrixFlow/actions/runs/52211643764) passed:
+- Python netlist validation and LUT generation.
+- C compilation with warnings treated as errors.
+- Exhaustive 65,536-entry cross-check of generated LUT against the direct C implementation.
+- Four cache representations and the single-/multi-worker tests.
+
+This is the first small compiler stage for MatrixFlow cache logic: a declared multidimensional FP4 network is compiled into a reusable cache table. It is currently a fixed-topology compiler, not yet a general-purpose MatrixFlow language or automatic optimizer.
+
+## Final multi-controller scaling result
+
+The longer median-of-five run [52211505209](https://github.com/pirateal/MatrixFlow/actions/runs/52211505209) used 33.6 million requests per worker per repetition on an AMD EPYC 7763 runner with 2 physical cores and 4 logical CPUs. It passed all 12 worker/pattern/mode cases.
+
+| Pattern | Backend | 1 worker | 2 workers | 4 workers |
+|---|---|---:|---:|---:|
+| Random | Scalar | 1.56 G ops/s | 3.15 G ops/s | 2.99 G ops/s |
+| Random | AVX2 gather | 1.62 G ops/s | 3.18 G ops/s | 3.03 G ops/s |
+| Sequential | Scalar | 2.39 G ops/s | 4.79 G ops/s | 5.01 G ops/s |
+| Sequential | AVX2 gather | 1.92 G ops/s | 3.83 G ops/s | 4.33 G ops/s |
+
+Two workers approximately doubled throughput; four workers saturated the two physical cores and SMT did not provide a second doubling. AVX2 gather helped random accesses only slightly and lost to scalar loads for sequential access. These measurements support topology-aware scheduling and per-pattern backend selection rather than assuming that more workers or wider SIMD always improve throughput.
