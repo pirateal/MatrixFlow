@@ -141,10 +141,25 @@ class MuxTunnel:
                 state["ready"].set()
                 state["error"] = str(exc)
 
+    def _dispatch_open(self, sid, metadata):
+        """Run route establishment away from the reader thread.
+
+        An OPEN handler may itself wait for another stream's OK response.
+        Keeping it off the reader thread prevents cross-direction deadlocks.
+        """
+        try:
+            self._accept_open(sid, metadata)
+        finally:
+            self._open_slots.release()
+
     def _accept_open(self, sid, metadata):
-        if not isinstance(sid, int) or sid <= 0 or not isinstance(metadata, dict):
+        if type(sid) is not int or sid <= 0 or not isinstance(metadata, dict):
             self._send({"t": "ERROR", "id": sid, "error": "invalid OPEN"})
             return
+        with self._lock:
+            if sid in self._streams:
+                self._send({"t": "ERROR", "id": sid, "error": "duplicate stream id"})
+                return
         state = self._new_stream(sid)
         try:
             if self.on_open is None:
