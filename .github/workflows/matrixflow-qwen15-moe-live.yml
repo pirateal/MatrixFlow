@@ -1,0 +1,156 @@
+name: MatrixFlow Qwen1.5-MoE Live CPU Runner
+
+on:
+  push:
+    paths:
+      - ".github/workflows/matrixflow-qwen15-moe-live.yml"
+      - "runner-chat/live_gateway.py"
+      - "runner-chat/index.html"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-qwen15-moe-live
+  cancel-in-progress: true
+
+jobs:
+  moe-live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      MODEL_ALIAS: qwen1.5-moe-a2.7b-q4km
+      MODEL_FILE: Qwen1.5-MoE-A2.7B-Q4_K_M.gguf
+      HF_REPO: tensorblock/Qwen1.5-MoE-A2.7B-GGUF
+      LLAMA_SERVER: http://127.0.0.1:8081
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build and gateway dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build libopenblas-dev libcurl4-openssl-dev pkg-config git curl jq
+          python3 -m pip install --user --upgrade pip huggingface_hub aiohttp psutil
+
+      - name: Build llama.cpp CPU server
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /tmp/llama.cpp
+          cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=ON -DGGML_BLAS=ON -DGGML_BLAS_VENDOR=OpenBLAS
+          cmake --build /tmp/llama.cpp/build --target llama-server -j 2
+          /tmp/llama.cpp/build/bin/llama-server --version
+
+      - name: Download exact Q4_K_M model
+        run: |
+          mkdir -p models
+          export PATH="$HOME/.local/bin:$PATH"
+          hf download "$HF_REPO" "$MODEL_FILE" --local-dir models
+          ls -lh "models/$MODEL_FILE"
+          test -s "models/$MODEL_FILE"
+
+      - name: Start CPU inference server and wait for readiness
+        run: |
+          nohup /tmp/llama.cpp/build/bin/llama-server             --model "models/$MODEL_FILE" --alias "$MODEL_ALIAS"             --host 127.0.0.1 --port 8081 --ctx-size 2048             --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64             --n-gpu-layers 0 --metrics --jinja --no-webui             > /tmp/llama-server.log 2>&1 &
+          echo $! > /tmp/llama-server.pid
+          for i in $(seq 1 180); do
+            if curl -fsS http://127.0.0.1:8081/health >/dev/null; then break; fi
+            sleep 5
+          done
+          curl -fsS http://127.0.0.1:8081/health
+          curl -fsS http://127.0.0.1:8081/v1/models
+
+      - name: Run short generation and tool-call validation
+        id: smoke
+        run: |
+          mkdir -p runner-inventory
+          python3 - <<'PY'
+          import json, time, urllib.request
+          base="http://127.0.0.1:8081"
+          def post(path, body):
+              req=urllib.request.Request(base+path,data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(req,timeout=600) as r: return json.loads(r.read())
+          normal=post("/v1/chat/completions",{"model":"qwen1.5-moe-a2.7b-q4km","messages":[{"role":"user","content":"Reply with exactly: MATRIXFLOW READY"}],"temperature":0,"max_tokens":24})
+          choice=normal["choices"][0]
+          tool_spec=[{"type":"function","function":{"name":"get_runner_metrics","description":"Read current CPU and RAM metrics from the inference runner.","parameters":{"type":"object","properties":{},"additionalProperties":False}}}]
+          t0=time.perf_counter()
+          tool=post("/v1/chat/completions",{"model":"qwen1.5-moe-a2.7b-q4km","messages":[{"role":"user","content":"Call get_runner_metrics now. Do not answer in prose."}],"tools":tool_spec,"tool_choice":"required","temperature":0,"max_tokens":128})
+          tc=tool["choices"][0]["message"].get("tool_calls",[])
+          result={"generation":{"text":choice["message"].get("content"),"usage":normal.get("usage"),"finish_reason":choice.get("finish_reason")},
+                  "tool_call":{"passed":bool(tc and tc[0].get("function",{}).get("name")=="get_runner_metrics"),"wall_seconds":round(time.perf_counter()-t0,3),"tool_calls":tc,"finish_reason":tool["choices"][0].get("finish_reason")}}
+          open("runner-inventory/smoke-test.json","w").write(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          if not result["tool_call"]["passed"]:
+              print("::warning::The model did not emit a valid get_runner_metrics function call.")
+          PY
+          free -h | tee runner-inventory/memory-before-gateway.txt
+          df -h . | tee runner-inventory/disk.txt
+
+      - name: Start authenticated metrics and WebSocket gateway
+        run: |
+          API_TOKEN="$(openssl rand -hex 24)"
+          echo "$API_TOKEN" > /tmp/matrixflow-api-token
+          echo "MATRIXFLOW_API_TOKEN=$API_TOKEN" >> "$GITHUB_ENV"
+          nohup python3 runner-chat/live_gateway.py > /tmp/matrixflow-gateway.log 2>&1 &
+          echo $! > /tmp/matrixflow-gateway.pid
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/health >/dev/null && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/health
+
+      - name: Start Cloudflare Quick Tunnel
+        run: |
+          curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 > /tmp/cloudflared.log 2>&1 &
+          echo $! > /tmp/cloudflared.pid
+          for i in $(seq 1 60); do
+            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n 1 || true)
+            if [ -n "$URL" ]; then
+              {
+                echo "## MatrixFlow Qwen1.5-MoE live CPU runner"
+                echo ""
+                echo "Dashboard: $URL/"
+                echo "Model: $MODEL_ALIAS ($HF_REPO/$MODEL_FILE)"
+                echo "HTTP API: $URL/v1/chat/completions"
+                echo "Models: $URL/v1/models"
+                echo "System metrics: $URL/metrics/system"
+                echo "llama.cpp metrics: $URL/metrics/llama"
+                echo "WebSocket: wss://$(echo "$URL" | sed 's#https://##')/ws?token=$(cat /tmp/matrixflow-api-token)"
+                echo ""
+                echo "API bearer token (paste into dashboard): $(cat /tmp/matrixflow-api-token)"
+                echo "Runner is CPU-only, four inference threads, 2K context. Cancel this workflow to stop it."
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "Dashboard: $URL"
+              break
+            fi
+            sleep 2
+          done
+          test -n "${URL:-}" || { cat /tmp/cloudflared.log; exit 1; }
+
+      - name: Upload benchmark and smoke-test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen15-moe-cpu-results
+          path: runner-inventory/
+          retention-days: 14
+
+      - name: Keep API and WebSocket runner alive
+        run: |
+          echo "Live Qwen1.5-MoE API is running. Cancel this workflow to stop it."
+          while true; do
+            curl -fsS http://127.0.0.1:8081/health >/dev/null || exit 1
+            curl -fsS http://127.0.0.1:8080/health >/dev/null || exit 1
+            kill -0 "$(cat /tmp/cloudflared.pid)" || exit 1
+            sleep 30
+          done
+
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p runner-inventory/debug
+          cp /tmp/llama-server.log /tmp/matrixflow-gateway.log /tmp/cloudflared.log runner-inventory/debug/ 2>/dev/null || true
+          free -h > runner-inventory/debug/memory-at-exit.txt
+          ps auxww > runner-inventory/debug/processes-at-exit.txt
