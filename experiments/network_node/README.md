@@ -51,3 +51,32 @@ impossible. TCP/QUIC relay fallback remains necessary for arbitrary networks.
 
 This probe does not forward user traffic, scan ports, or execute remote
 commands. Traffic forwarding remains a separate, policy-controlled milestone.
+
+
+## Controlled TCP egress proof-of-concept
+
+The node now supports a bounded `tcp_exchange` operation over its authenticated
+outbound TLS session. This is a request/response transport primitive, not a
+general-purpose TCP tunnel or IP router.
+
+Safety and resource limits in this first version:
+- The node accepts only exact operator-configured IP-literal-and-port
+  destinations supplied with repeatable `--allow-destination IP:PORT` options.
+- DNS names are rejected to avoid hostname/DNS-rebinding ambiguity.
+- Each request and response is limited to 64 KiB.
+- Upstream connect and read operations have 3-second timeouts.
+- The controller cannot ask the node to execute shell commands or select an
+  unapproved destination.
+- The response includes byte counts and a SHA-256 digest.
+
+The ARM64 integration test starts a local TCP echo service, authorizes only its
+loopback address and ephemeral port, sends a request through the TLS node
+channel, and verifies the returned bytes and digest. A passing loopback test
+validates the protocol path; it does not yet prove forwarding between separate
+machines.
+
+Next steps are a persistent, multiplexed stream protocol with per-stream
+identities, flow control, idle timeouts, connection quotas, audit events, and
+explicit destination policies. Only after those controls are tested should we
+consider a user-facing TCP proxy. Unrestricted IP forwarding/NAT remains out of
+scope for this prototype.
