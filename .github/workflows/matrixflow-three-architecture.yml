@@ -64,7 +64,7 @@ jobs:
           python experiments/runner_probe/validate_cpu_features.py cpu-features.json
       - name: Exhaustively verify runtime-dispatched packed FP4 kernels
         run: |
-          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/simd/test_fp4_kernels.c -o test_fp4_kernels
+          cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/simd/test_fp4_kernels.c -o test_fp4_kernels
           ./test_fp4_kernels | tee simd-results.json
       - name: Preserve packed-FP4 SIMD test results
         uses: actions/upload-artifact@v4
