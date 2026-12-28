@@ -12,6 +12,8 @@ on:
       - "experiments/distributed_tcp_fabric/test_mfnf_durable_task_bridge.py"
       - "experiments/distributed_tcp_fabric/test_mfnf_durable_session.py"
       - "experiments/distributed_tcp_fabric/mfnf_worker_session.py"
+      - "experiments/distributed_tcp_fabric/mfnf_coordinator_session.py"
+      - "experiments/distributed_tcp_fabric/test_mfnf_coordinator_tls.py"
       - "experiments/network_controller/durable_task_queue.py"
       - ".github/workflows/mfnf-durable-tile-bridge.yml"
 permissions:
@@ -25,8 +27,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Run durable tile bridge and session tests
+      - name: Generate ephemeral localhost TLS certificate
         run: |
-          python -m unittest discover \
-            -s experiments/distributed_tcp_fabric \
-            -p "test_mfnf_durable_*.py" -v
+          mkdir -p "$RUNNER_TEMP/mfnf-tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$RUNNER_TEMP/mfnf-tls/server.key" -out "$RUNNER_TEMP/mfnf-tls/ca.crt" -days 1 -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          cp "$RUNNER_TEMP/mfnf-tls/ca.crt" "$RUNNER_TEMP/mfnf-tls/server.crt"
+      - name: Run durable tile bridge, session, and TLS tests
+        env:
+          MFNF_TLS_CERT: ${{ runner.temp }}/mfnf-tls/server.crt
+          MFNF_TLS_KEY: ${{ runner.temp }}/mfnf-tls/server.key
+          MFNF_TLS_CA: ${{ runner.temp }}/mfnf-tls/ca.crt
+        run: |
+          python -m unittest discover -s experiments/distributed_tcp_fabric -p "test_mfnf_durable_*.py" -v
+          python -m unittest discover -s experiments/distributed_tcp_fabric -p "test_mfnf_coordinator_tls.py" -v
