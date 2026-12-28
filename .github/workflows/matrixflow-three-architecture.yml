@@ -1,0 +1,53 @@
+name: MatrixFlow Three-Architecture Lab
+
+on:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - "experiments/three_architecture/**"
+      - ".github/workflows/matrixflow-three-architecture.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: matrixflow-three-architecture-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  architecture-benchmarks:
+    name: "Architecture benchmark / ${{ matrix.os }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify equivalent computer behaviour and cross-architecture packets
+        run: python experiments/three_architecture/benchmark.py --iterations 12000 --repeats 3 --json-out architecture-results.json
+      - name: Preserve machine-readable benchmark results
+        uses: actions/upload-artifact@v4
+        with:
+          name: architecture-results-${{ matrix.os }}
+          path: architecture-results.json
+          if-no-files-found: error
+
+  integration-smoke:
+    name: Cross-architecture integration smoke test
+    needs: architecture-benchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run compact integration and communication validation
+        run: python experiments/three_architecture/benchmark.py --iterations 1000 --repeats 1

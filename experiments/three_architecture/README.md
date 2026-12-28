@@ -1,0 +1,34 @@
+# MatrixFlow Three-Architecture Lab
+
+This experiment compares three representations of one small, general-purpose computer:
+
+1. **FP4:** packed 4-bit cells, two cells per byte, with nibble-level carry.
+2. **Hex matrix:** a 4x4 register digit matrix and a 16x16 address matrix, with hexadecimal-cell carry.
+3. **Multidimensional:** a 2x2x4 register tensor and a 2x16x16 RAM tensor, with carry propagation between nibble planes.
+
+All three run the same instruction stream and share the same architectural contract: eight 8-bit registers, 256 byte-addressable memory locations, LOAD/STORE, immediate loads, ADD, XOR, compare, conditional branch and HALT.
+
+## What is tested
+
+- Identical register and memory outcomes across all three representations.
+- Both taken and not-taken conditional branches.
+- A canonical checksummed binary packet transferred FP4 -> hex -> multidimensional -> FP4.
+- Median instruction throughput over repeated runs.
+- Estimated Python object footprint of each representation.
+- Runner OS, CPU identity, Python version and logical CPU count.
+
+## Important measurement boundary
+
+This first benchmark is a **software representation and execution experiment**. It measures the Python reference engines and their data structures on the physical GitHub runner CPUs. It does not claim that Python objects are physical FPGA gates, that cache residency is guaranteed, or that these three data layouts are yet optimized native code. The next stage should add compiled C implementations and cache-working-set measurements while preserving the same instruction and packet contracts.
+
+The Python object-footprint estimate includes interpreter object overhead and is not a packed hardware bit count. Compare it as a software working-set indicator, not as a direct silicon-area estimate.
+
+## Run locally
+
+```bash
+python experiments/three_architecture/benchmark.py --iterations 12000 --repeats 3
+```
+
+## GitHub Actions
+
+The workflow runs on Ubuntu, Windows and macOS GitHub-hosted runners, uploads one JSON result per platform, and runs an integration smoke test after all three benchmark jobs pass.
