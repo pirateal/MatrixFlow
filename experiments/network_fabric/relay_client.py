@@ -251,8 +251,8 @@ def run_lattice_batch_benchmark(connection, path, oidc_token):
             }
 
         def run_batched():
-            frame = encode_request(tiles, batch_id, sequence)
             started = time.perf_counter()
+            frame = encode_request(tiles, batch_id, sequence)
             elapsed, returned = send_lattice_request(
                 connection, path, frame, oidc_token
             )
