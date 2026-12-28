@@ -1,0 +1,68 @@
+name: MatrixFlow ARM64 Petals Runtime Compatibility Preflight
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-arm64-petals-preflight.yml
+      - experiments/petals-eight-worker/run_server_ipfs.py
+      - experiments/petals-eight-worker/ipfs_hivemind_patch.py
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-arm64-petals-preflight
+  cancel-in-progress: true
+jobs:
+  arm64-preflight:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Record ARM hardware and cache
+        run: |
+          set -euo pipefail
+          uname -a
+          lscpu
+          free -h
+          for d in /sys/devices/system/cpu/cpu0/cache/index*; do
+            echo "L$(cat "$d/level") $(cat "$d/type") $(cat "$d/size") shared=$(cat "$d/shared_cpu_list")"
+          done
+      - name: Install ARM-compatible CPU PyTorch and Petals
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.2.0"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \
+            "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import numpy, torch, petals, hivemind
+          torch.set_num_threads(1)
+          print("ARCH=arm64")
+          print("TORCH="+torch.__version__)
+          print("NUMPY="+numpy.__version__)
+          print("PETALS="+petals.__version__)
+          print("HIVEMIND="+getattr(hivemind,"__version__","installed"))
+          print("TORCH_NUMPY_BRIDGE="+str(torch.tensor([1.0,2.0]).numpy().tolist()))
+          PY
+      - name: Compile MatrixFlow Petals adapter and gateway
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            experiments/petals-eight-worker/run_server_ipfs.py \
+            experiments/petals-eight-worker/ipfs_hivemind_patch.py \
+            experiments/petals-eight-worker/petals_api_gateway.py \
+            experiments/petals-eight-worker/test_petals_api_gateway.py
+          python - <<'PY'
+          from petals.utils import AutoDistributedConfig
+          cfg=AutoDistributedConfig.from_pretrained("bigscience/bloom-560m")
+          print("MODEL_TYPE="+str(cfg.model_type))
+          print("BLOCKS="+str(cfg.num_hidden_layers))
+          assert int(cfg.num_hidden_layers)==24
+          print("MFC_ARM64_PETALS_RUNTIME_PREFLIGHT=PASS")
+          PY
