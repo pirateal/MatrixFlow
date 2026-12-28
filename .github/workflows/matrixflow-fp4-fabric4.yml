@@ -36,6 +36,6 @@ jobs:
       - name: Synthesize four-node fabric and report structure
         run: |
           set -euo pipefail
-          yosys -p 'read_verilog -sv experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv experiments/cache_nic/rtl/matrixflow_fp4_async_handshake.sv experiments/cache_nic/rtl/matrixflow_fp4_async_fabric4.sv; hierarchy -top matrixflow_fp4_async_fabric4; proc; opt; techmap; opt; stat; ltp -noff' | tee /tmp/mf-fabric4-yosys.log
+          yosys -p 'read_verilog -sv experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv experiments/cache_nic/rtl/matrixflow_fp4_async_handshake.sv experiments/cache_nic/rtl/matrixflow_fp4_async_fabric4.sv; hierarchy -top matrixflow_fp4_async_fabric4; proc; opt; flatten; opt; techmap; opt; stat; ltp -noff' | tee /tmp/mf-fabric4-yosys.log
           grep -q 'Longest topological path' /tmp/mf-fabric4-yosys.log
           echo "MATRIXFLOW_FABRIC4_SYNTHESIS_PASS"
