@@ -1,37 +1,22 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MatrixFlow · Ollama Chat</title>
-<style>
-:root{color-scheme:dark;--bg:#0b1020;--panel:#121a2c;--line:#26334d;--muted:#93a4bf;--text:#edf3ff;--accent:#69a7ff}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#172642,var(--bg) 58%);color:var(--text);font:15px system-ui,Segoe UI,sans-serif;height:100vh;display:flex;flex-direction:column}
-header{padding:15px 22px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px}.logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#3d82ff,#8a5cff);display:grid;place-items:center;font-weight:800}
-h1{font-size:16px;margin:0}header small{color:var(--muted)}.status{margin-left:auto;color:#8fe0b0;font-size:12px}
-main{width:min(900px,100%);margin:0 auto;display:flex;flex:1;min-height:0;flex-direction:column;padding:18px}
-#messages{flex:1;overflow:auto;display:flex;flex-direction:column;gap:14px;padding:6px 2px 20px}
-.msg{max-width:86%;padding:13px 16px;border:1px solid var(--line);border-radius:16px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}.user{align-self:flex-end;background:#18345c}.assistant{align-self:flex-start;background:var(--panel)}
-.welcome{margin:auto;text-align:center;color:var(--muted);max-width:520px}.welcome h2{color:var(--text);font-size:26px}
-form{border:1px solid var(--line);background:#111a2b;border-radius:18px;padding:10px;display:flex;gap:10px;align-items:flex-end}
-textarea{resize:none;flex:1;background:transparent;color:var(--text);border:0;outline:0;font:inherit;padding:9px;max-height:180px;min-height:44px}
-button{border:0;border-radius:12px;background:var(--accent);color:#061329;font-weight:700;padding:12px 18px;cursor:pointer}button:disabled{opacity:.45;cursor:wait}
-footer{padding:10px;text-align:center;color:var(--muted);font-size:11px}
-</style></head>
-<body>
-<header><div class="logo">M</div><div><h1>MatrixFlow · Ollama Chat</h1><small id="model">Connecting to runner…</small></div><div class="status" id="status">● Runner starting</div></header>
-<main><div id="messages"><div class="welcome"><h2>Your rolling AI conversation</h2><p>Ollama stays loaded on the GitHub CPU runner. Continue the same conversation turn by turn.</p></div></div>
-<form id="form"><textarea id="prompt" placeholder="Message the model…" rows="1"></textarea><button id="send">Send</button></form>
-<footer>Open testing session · No username or password · Anyone with this temporary link can use the model.</footer></main>
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MatrixFlow MoE Monitor</title><style>
+:root{color-scheme:dark;font:15px system-ui;background:#0b1020;color:#e7edf7}*{box-sizing:border-box}body{margin:auto;padding:22px;max-width:1100px}.muted,.label{color:#91a0b8}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:18px 0}.card,.panel{background:#141d31;border:1px solid #283550;border-radius:13px;padding:16px;margin:12px 0}.metric{font-size:28px;font-weight:700;margin:7px 0}.bar{height:7px;background:#283550;border-radius:8px;overflow:hidden}.bar i{display:block;height:100%;background:#55c7a5;width:0}input,textarea,button{font:inherit;border-radius:8px;border:1px solid #344461;background:#0c1426;color:#e7edf7;padding:10px}input{width:min(100%,460px)}textarea{width:100%;min-height:90px;margin:10px 0}button{cursor:pointer;background:#245d56;border:0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0a1120;padding:12px;border-radius:8px;max-height:300px;overflow:auto}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}code{color:#9dd7ff}</style></head><body>
+<h1>MatrixFlow · Qwen1.5-MoE CPU runner</h1><div class="muted">Q4_K_M · live inference, RAM and CPU metrics · HTTP + WebSocket API</div>
+<div class="panel"><div class="label">API bearer token (from GitHub Actions run summary)</div><div class="row"><input id="token" type="password" placeholder="Paste token"><button onclick="connect()">Connect</button><span id="status">Disconnected</span></div><small class="muted">Dashboard page is public; model, metrics and WebSocket endpoints require the token.</small></div>
+<div class="grid">
+<div class="card"><div class="label">Generation speed</div><div class="metric" id="gen">—</div><div class="label">tokens/sec</div></div>
+<div class="card"><div class="label">Prompt processing</div><div class="metric" id="prompt">—</div><div class="label">tokens/sec</div></div>
+<div class="card"><div class="label">RAM used</div><div class="metric" id="ram">—</div><div class="bar"><i id="bar"></i></div><div class="label" id="ramdetail"></div></div>
+<div class="card"><div class="label">LLM process RSS</div><div class="metric" id="rss">—</div><div class="label">GiB</div></div>
+<div class="card"><div class="label">CPU utilisation</div><div class="metric" id="cpu">—</div><div class="label" id="cpudetail"></div></div>
+<div class="card"><div class="label">Uptime</div><div class="metric" id="uptime">—</div><div class="label">seconds</div></div></div>
+<div class="panel"><h2>Chat and tool-call test</h2><textarea id="q">Call get_runner_metrics and report RAM used and CPU utilisation.</textarea><div class="row"><button onclick="chat()">Send prompt</button><button onclick="tooltest()">Test function calling</button></div><pre id="out">Ready.</pre></div>
+<div class="panel"><h2>API endpoints</h2><div><code>POST /v1/chat/completions</code> OpenAI-compatible HTTP API</div><div><code>GET /v1/models</code> model list · <code>GET /metrics/system</code> RAM/CPU JSON</div><div><code>GET /metrics/llama</code> token speed metrics</div><div><code>WS /ws?token=YOUR_TOKEN</code> streaming WebSocket; send {messages:[…]}</div></div>
 <script>
-let history=[],busy=false;
-const $=id=>document.getElementById(id);
-function add(role,text){const welcome=document.querySelector(".welcome");if(welcome)welcome.remove();const el=document.createElement("div");el.className="msg "+role;el.textContent=text;$("messages").appendChild(el);$("messages").scrollTop=$("messages").scrollHeight;return el}
-fetch("/api/models").then(r=>r.json()).then(d=>{$("model").textContent="Model: "+d.model+" · CPU runner";$("status").textContent="● Connected"}).catch(()=>$("status").textContent="● Connection error");
-$("form").addEventListener("submit",async e=>{e.preventDefault();if(busy)return;const text=$("prompt").value.trim();if(!text)return;$("prompt").value="";history.push({role:"user",content:text});add("user",text);const bubble=add("assistant","");busy=true;$("send").disabled=true;$("status").textContent="● Generating…";
-try{const r=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:history})});if(!r.ok)throw Error((await r.json()).error||"Chat request failed");const reader=r.body.getReader(),decoder=new TextDecoder();let buffer="",answer="";
-while(true){const {value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});const events=buffer.split("\n\n");buffer=events.pop();for(const ev of events){const line=ev.split("\n").find(x=>x.startsWith("data: "));if(!line)continue;const data=JSON.parse(line.slice(6));if(data.token){answer+=data.token;bubble.textContent=answer;$("messages").scrollTop=$("messages").scrollHeight}}}
-history.push({role:"assistant",content:answer});if(!answer)bubble.textContent="(No response)";
-}catch(err){bubble.textContent="Error: "+err.message;history.pop()}finally{busy=false;$("send").disabled=false;$("status").textContent="● Connected";$("prompt").focus()}
-});
-$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("form").requestSubmit()}});
+let tok="";const $=x=>document.getElementById(x),hdr=()=>({Authorization:"Bearer "+tok,"Content-Type":"application/json"});
+async function connect(){tok=$("token").value.trim();await refresh();$("status").textContent="Connected"}
+async function refresh(){if(!tok)return;try{let [a,b]=await Promise.all([fetch("/metrics/system",{headers:hdr()}),fetch("/metrics/llama",{headers:hdr()})]);if(!a.ok)throw Error("Token rejected");let d=await a.json(),m=await b.text();$("ram").textContent=d.ram_used_gib+" / "+d.ram_total_gib+" GiB";$("bar").style.width=d.ram_percent+"%";$("ramdetail").textContent=d.ram_percent+"% used · "+d.ram_available_gib+" GiB free";$("rss").textContent=d.process_rss_gib;$("cpu").textContent=d.cpu_percent+"%";$("cpudetail").textContent=d.cpu_count+" logical CPUs";$("uptime").textContent=Math.round(d.uptime_seconds);let g=m.match(/llamacpp:predicted_tokens_seconds\\s+([\\d.eE+-]+)/),p=m.match(/llamacpp:prompt_tokens_seconds\\s+([\\d.eE+-]+)/);$("gen").textContent=g?Number(g[1]).toFixed(2):"—";$("prompt").textContent=p?Number(p[1]).toFixed(2):"—"}catch(e){$("status").textContent=e.message}}
+async function req(tools){let r=await fetch("/v1/chat/completions",{method:"POST",headers:hdr(),body:JSON.stringify({model:"qwen1.5-moe-a2.7b-q4km",messages:[{role:"user",content:$("q").value}],tools,tool_choice:tools?"required":"auto",temperature:0,max_tokens:200})});$("out").textContent=JSON.stringify(await r.json(),null,2)}
+async function chat(){if(!tok)return alert("Connect first");$("out").textContent="Generating…";try{await req(null)}catch(e){$("out").textContent=String(e)}}
+async function tooltest(){if(!tok)return alert("Connect first");const t=[{type:"function",function:{name:"get_runner_metrics",description:"Read CPU and RAM telemetry from the runner.",parameters:{type:"object",properties:{},additionalProperties:false}}}];$("out").textContent="Testing function call…";try{await req(t)}catch(e){$("out").textContent=String(e)}}
+setInterval(refresh,2000);
 </script></body></html>
