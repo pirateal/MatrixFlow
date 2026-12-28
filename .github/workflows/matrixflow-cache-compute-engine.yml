@@ -46,8 +46,7 @@ jobs:
             experiments/cache_compute
             experiments/runner_probe
             experiments/simd
-            experiments/three_architecture/native_benchmark.c
-            experiments/three_architecture/validate_native_results.py
+            experiments/three_architecture
 
       - name: Set up Python
         uses: actions/setup-python@v5
