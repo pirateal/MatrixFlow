@@ -1,0 +1,38 @@
+name: MatrixFlow Hardware Probe Pilot
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - "experiments/runner_probe/deep_probe.py"
+      - ".github/workflows/matrixflow-hardware-probe-pilot.yml"
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: "Hardware probe ${{ matrix.id }}"
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - id: ubuntu-x64
+            runs_on: ubuntu-24.04
+          - id: ubuntu-arm64
+            runs_on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+      - name: Record runner and sensor inventory
+        run: python3 experiments/runner_probe/deep_probe.py --repeats 3 --interval 5
+      - name: Upload hardware probe
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-hardware-probe-${{ matrix.id }}-${{ github.run_id }}
+          path: hardware-probe-output/
+          if-no-files-found: warn
+          retention-days: 14
