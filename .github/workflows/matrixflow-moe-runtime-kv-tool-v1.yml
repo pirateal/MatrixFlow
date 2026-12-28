@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-moe-runtime-kv-tool-\${{ github.ref }}
+  group: matrixflow-moe-runtime-kv-tool-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
