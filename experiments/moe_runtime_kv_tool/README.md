@@ -354,3 +354,101 @@ The dedicated `checkpoint-q4-dense-vs-moe-cpu-token-speed` job builds llama.cpp 
 This is a more apples-to-apples comparison between Q4 dense and Q4 MoE because both use the same inference engine and CPU backend. Compare these two results directly. The earlier Transformers FP32 Qwen3-0.6B 11.73 tok/s result is a separate runtime baseline and must not be treated as a controlled Q4 speed comparison.
 
 The MoE test is deliberately Qwen1.5-MoE-A2.7B rather than Qwen3-30B-A3B Q4: the latter's Q4_K_M file is approximately 18.56 GB and is too large for a sensible first hosted-runner experiment. No MatrixFlow custom kernels are used in this benchmark; it measures the standard llama.cpp CPU reference.
+
+
+## Q4 CPU generation results and expanded model matrix
+
+### First completed dense-versus-MoE measurement
+
+The first Q4 run successfully downloaded both checkpoints, loaded them with
+llama.cpp's CPU backend, and completed warm-up plus two measured autoregressive
+generations. The workflow was initially marked failed by a post-run assertion
+that compared the MoE filename case-sensitively; the filename itself was valid.
+The validator was corrected to compare the suffix case-insensitively.
+
+Measured on the same four-thread GitHub-hosted CPU runner, with Q4_K_M weights,
+the same technical prompt, greedy decoding, and 24 requested generated tokens:
+
+| Model | Architecture | Total / active parameters | Approx. GGUF size | Median prefill | Median decode | Decode latency |
+|---|---|---:|---:|---:|---:|---:|
+| Qwen3-0.6B | Dense | 0.6B / 0.6B | 0.48 GB | 233.2 tok/s | **78.64 tok/s** | 12.72 ms/token |
+| Qwen1.5-MoE-A2.7B | MoE | 14.3B / 2.7B | 9.5 GB | 34.9 tok/s | **19.17 tok/s** | 52.17 ms/token |
+
+The dense model decoded about 4.1 times as fast in this run. This is an
+important counterexample to assuming that active parameter count alone predicts
+CPU generation speed. MoE routing, expert-weight working-set size, memory
+bandwidth, cache misses and the cost of touching selected expert banks can
+outweigh the reduced arithmetic. The result is specific to this model pair,
+quantization, llama.cpp build, and hosted runner; it is not a universal rule
+that dense models always beat MoE.
+
+**Measurement boundary:** the benchmark uses standard llama.cpp CPU inference,
+not MatrixFlow custom kernels. It reports server timings for actual token
+generation. The hosted runner is not the user's i5-10400 machine, and the
+result should not be compared directly with the separate PyTorch FP32 result.
+The two measured repeats are useful initial evidence, not a large statistical
+sample. The final workflow now also checks that both measured repeats produced
+valid timings and preserves the raw timing objects in the JSON artifact.
+
+### Expanded six-model Q4_K_M experiment
+
+The next benchmark keeps the same engine, thread count, prompt, greedy decode
+settings and requested output length while testing six model variants:
+
+| Model | Family / architecture | Approx. Q4_K_M file size | Why include it |
+|---|---|---:|---|
+| Qwen3-0.6B | Dense | 0.48 GB | Existing fast baseline |
+| Qwen3-1.7B | Dense | 1.28 GB | Same family at a larger parameter scale |
+| Llama 3.2 1B Instruct | Dense | 0.81 GB | Different tokenizer/model family |
+| Gemma 3 1B IT | Dense | 0.81 GB | Small alternative architecture |
+| Phi-4-mini Instruct | Dense, 3.8B class | 2.49 GB | Larger compact model |
+| Qwen1.5-MoE-A2.7B | MoE | 9.5 GB | Large total weights with sparse activation |
+
+GGUF repositories and filenames are pinned to immutable Hugging Face revisions
+at run time. The source model cards list the selected Q4_K_M files and sizes:
+Qwen3-1.7B, Llama 3.2 1B Instruct, Gemma 3 1B IT, Phi-4-mini Instruct, and
+Qwen1.5-MoE-A2.7B. The MoE file is from the corrected repository used by the
+successful inference test. Model sources are candidates until the expanded
+workflow has downloaded and run each one successfully.
+
+The benchmark downloads and tests one checkpoint at a time, using an isolated
+temporary Hugging Face cache that is removed after each model. This prevents
+the large MoE checkpoint and the smaller models from accumulating on the
+runner's disk. Each model receives one warm-up and two measured generations.
+The artifact records immutable revisions, exact downloaded byte counts, prompt
+and generated token counts, prefill/decode throughput, decode latency, server
+startup time and raw llama.cpp timing data.
+
+The model chat wrappers differ by family (Qwen, Llama, Gemma and Phi). The
+benchmark applies the appropriate plain-text instruction wrapper for each
+checkpoint. The prompt body and decoding settings are held constant. Because
+tokenizers differ, prompt token counts may differ; report those counts rather
+than assuming identical tokenization.
+
+### What this experiment should tell us
+
+1. Whether Qwen3-0.6B's high decode rate is mainly a small-model advantage or
+   a family-specific implementation advantage.
+2. How decode throughput scales from 0.6B to 1.7B and 3.8B dense models.
+3. Whether different 1B-class architectures have materially different CPU
+   throughput at similar Q4 file sizes.
+4. Whether MoE remains slower when compared with several dense models rather
+   than only one small dense baseline.
+5. Which model sizes offer a useful balance between generation speed and
+   capability for CPU-only worker nodes.
+
+Do not select a production model on tok/s alone. The next stage should add a
+small fixed quality/task check (instruction following, structured JSON/tool
+call, and a short reasoning task) and repeat measurements on a known physical
+CPU host. For MatrixFlow, the most valuable follow-on instrumentation is
+per-layer timing, expert selection and residency, cache-miss/memory-bandwidth
+counters where available, and bytes moved per generated token. That can reveal
+whether a MatrixFlow expert layout or cache-resident execution plan improves
+the MoE bottleneck rather than merely comparing model sizes.
+
+The expanded job is
+`checkpoint-q4-dense-vs-moe-cpu-token-speed` in
+`.github/workflows/matrixflow-moe-runtime-kv-tool-v1.yml`; its JSON artifact
+is `matrixflow-q4-dense-moe-cpu-token-speed`. It uses six models, two measured
+repeats each, and a 90-minute job limit. No speed results for the four newly
+added models are claimed until that workflow completes.
