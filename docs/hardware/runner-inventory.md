@@ -69,3 +69,15 @@ The repository now includes `experiments/runner_probe/matrixflow_cpu_features.h/
 On x86, the detector checks CPUID plus XCR0 state before marking AVX, AVX2, FMA or AVX-512 usable. AMX is intentionally kept unavailable to the dispatcher until the required thread-level OS permission path is implemented. On Linux ARM64, it uses `getauxval(AT_HWCAP/AT_HWCAP2)` to identify NEON, SVE/SVE2, I8MM and BF16 where the kernel exposes those capabilities. This is safer than dispatching solely from a CPU model string or a compile-time target flag.
 
 Artifacts are named `cpu-features-ubuntu-latest` and `cpu-features-ubuntu-24.04-arm` in the corresponding workflow run. Each report includes the architecture, hardware feature bits, OS-usable feature bits, XCR0 and relevant OS state. Feature detection is not yet a SIMD implementation; it is the foundation for selecting one safely.
+
+
+## First cache working-set experiment
+
+A short C11 cache/memory baseline is now implemented in experiments/cache/. It runs 13 power-of-two working sets from 4 KiB to 16 MiB and records two independent measurements:
+
+- dependent random-index pointer-chase latency (median ns/load);
+- sequential-scan throughput (median decimal GB/s).
+
+The profile uses three repeats and a fixed 16 MiB sequential read target per repeat. It is run on the same Ubuntu x86-64 and ARM64 workers already used for native C and ISA feature tests, so it adds measurement time without adding a separate macOS or Windows machine startup. JSON is saved as cache-results-ubuntu-latest and cache-results-ubuntu-24.04-arm.
+
+These measurements are exploratory. Working-set size is not a claim of guaranteed cache residency; latency transitions are evidence to investigate, not definitive cache-capacity boundaries. The next refinement is to correlate the latency curve with per-level cache topology, CPU affinity and available performance counters, then compare MatrixFlow's three memory representations using the same access contract.
