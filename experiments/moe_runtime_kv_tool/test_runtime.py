@@ -28,6 +28,7 @@ class ModelProfileTests(unittest.TestCase):
         self.assertEqual(profile.kv_bytes_for_tokens(262144), 24 * 1024**3)
         self.assertEqual(profile.experts, 128)
         self.assertEqual(profile.top_k, 8)
+        self.assertEqual(profile.query_projection_size, 4096)
 
     def test_qwen_kv_precision_capacity_scenarios(self):
         fp16 = QWEN3_30B_A3B_INSTRUCT_2507
@@ -41,7 +42,7 @@ class ModelProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             type(MIXTRAL_8X7B)(
                 name="bad", layers=1, hidden_size=10, attention_heads=2,
-                kv_heads=1, head_dim=4, experts=2, top_k=1,
+                kv_heads=1, head_dim=4, experts=2, top_k=3,
                 expert_intermediate=8,
             )
 
