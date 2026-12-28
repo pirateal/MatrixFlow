@@ -1,0 +1,31 @@
+name: MatrixFlow Asynchronous FP4 RTL
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/fp4_async_tile.sv"
+      - "experiments/cache_circuits/tb_fp4_async_tile.sv"
+      - "experiments/cache_circuits/ASYNC_FP4_TILE.md"
+      - ".github/workflows/matrixflow-async-fp4-rtl.yml"
+permissions:
+  contents: read
+jobs:
+  rtl-simulation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ github.sha }}
+      - name: Install Icarus Verilog
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+      - name: Compile and run exhaustive asynchronous handshake test
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_fp4_async_tile \
+            -o async_fp4_tb \
+            experiments/cache_circuits/fp4_async_tile.sv \
+            experiments/cache_circuits/tb_fp4_async_tile.sv
+          vvp async_fp4_tb
