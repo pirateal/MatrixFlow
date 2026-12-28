@@ -11,7 +11,7 @@
 #endif
 #define DOMAIN 65536u
 #define KEY_COUNT (1u<<20)
-#define PASSES 8u
+#define PASSES 32u
 #define REPEATS 5u
 #define MAX_WORKERS 4u
 #define TOTAL_PER_WORKER ((uint64_t)KEY_COUNT*PASSES)
