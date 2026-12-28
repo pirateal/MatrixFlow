@@ -19,8 +19,9 @@ accepted it.
 
 The testbench enumerates all 16^4 = 65,536 combinations of the four boundary
 FP4 values. It rotates four input-arrival orders, verifies the final value
-against an independent recurrence, asserts sink backpressure, waits for all
-four boundary acknowledgements, then completes the return-to-zero phase.
+against an independent recurrence, stalls the sink for 1–7 simulation time
+units, checks that output data remains stable and all four upstream acknowledgements
+stay low, then accepts the result and completes the return-to-zero phase.
 
 A watchdog detects deadlock. This tests protocol correctness for this fixed
 acyclic 2×2 topology; it is not a proof of arbitrary asynchronous networks.

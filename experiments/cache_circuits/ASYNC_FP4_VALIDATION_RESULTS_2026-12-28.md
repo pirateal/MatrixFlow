@@ -87,3 +87,15 @@ This verifies that the generic Yosys flow preserves the four C-element state hol
 as latches and does not introduce clocked flip-flops at this stage. It is not a
 technology-mapped FPGA/ASIC result and does not establish safe physical routing,
 metastability margins, power or maximum operating rate.
+
+
+## Extended backpressure stress rerun
+
+- Workflow: MatrixFlow 2x2 Asynchronous FP4 Array
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52259348459
+- Tested commit: `71299321ec15d6fc341376f73ff22f0a9e321180`
+- Result: **PASS**
+- All 65,536 boundary combinations passed again.
+- Sink stall: 1–7 simulation time units varied by transaction.
+- During every stall, the final request and output remained stable, and all four upstream boundary acknowledgements remained deasserted until sink acceptance.
+- Full four-phase return-to-zero handshake passed after acceptance.
