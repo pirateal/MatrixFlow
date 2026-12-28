@@ -139,3 +139,28 @@ python experiments/moe_runtime_kv_tool/checkpoint_matrixflow_fp4_lattice_smoke.p
 ```
 
 All eight jobs in the referenced workflow passed, including the 40 existing MoE regression tests and the two-token dynamic-route execution.
+## Model-produced layer-0 activation: real BOS embedding through attention and MoE
+
+The next test replaced the synthetic activation with the actual Qwen3 checkpoint BOS embedding row. It read one embedding row (token ID `151643`) using a bounded Safetensors byte-range slice, then fetched only the layer-0 norm, Q/K/V/O, Q/K head-norm and router tensors plus the eight experts selected by the resulting router. Total selected tensor payload was 113,783,296 bytes (108.51 MiB). The full embedding matrix and full model checkpoint were not downloaded.
+
+The CPU reference followed the decoder-layer order: input RMSNorm; Q/K/V projections; Q/K head-wise RMSNorm; position-zero RoPE (identity); single-token GQA attention; O projection; attention residual; post-attention RMSNorm; actual router and selected MoE experts. At position zero the sequence has one causal key per query head, so its softmax probability is exactly 1.0. The test uses the real checkpoint's 32 query heads, 4 KV heads and head dimension 128.
+
+Actual layer-0 router selection for this BOS activation:
+
+`[84, 1, 53, 119, 68, 114, 16, 5]`
+
+| Output compared with selected-expert BF16 reference | Signed INT4 relative L2 | Rank-32 expert-local lattice + INT4 residual relative L2 |
+|---|---:|---:|
+| MoE output | 0.09124 | 0.07071 |
+| Decoder block output (attention residual + MoE output) | 0.06628 | 0.05136 |
+
+The decoder-block cosine similarities were 0.99791 for INT4 and 0.99869 for the hybrid. All three hybrid projections selected `shared_expert_lattice_plus_int4_residual`. The eight-expert working-set sizes are the same as in the earlier single-route test: 19,464,192 bytes for INT4 and 33,226,752 bytes for the rank-32 hybrid (2.27× smaller than BF16; 1.71× the INT4 storage).
+
+This is the first model-produced activation in this branch: it came from the real BOS embedding and layer-0 attention, rather than an externally supplied synthetic vector. It is still only one token, one decoder layer and position zero. With only one key, attention probabilities are trivially 1.0; this does not validate multi-token attention, rotary positions greater than zero, prompt prefill, KV-cache updates or autoregressive generation.
+
+Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52290117720
+
+Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52290117720/artifacts/18048680450
+
+All nine workflow jobs passed, including the 40 existing MatrixFlow MoE regression tests and the Qwen3 real-activation test.
+
