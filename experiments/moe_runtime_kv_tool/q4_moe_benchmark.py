@@ -19,8 +19,8 @@ MODELS = [
     },
     {
         "key": "qwen15_moe_a27b_q4km",
-        "repo_id": "tensorblock/Qwen1.5-MoE-A2.7B-Chat-GGUF",
-        "filename": "Qwen1.5-MoE-A2.7B-Chat-Q4_K_M.gguf",
+        "repo_id": "cApMaN1987/Qwen1.5-MoE-A2.7B-Q4_K_M-GGUF",
+        "filename": "qwen1.5-moe-a2.7b-q4_k_m.gguf",
         "architecture": "mixture_of_experts",
         "total_parameters": "14.3B",
         "active_parameters": "2.7B",
