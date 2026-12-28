@@ -20,7 +20,7 @@ MODELS = [
     {
         "key": "qwen3_17b_q4km",
         "repo_id": "bartowski/Qwen_Qwen3-1.7B-GGUF",
-        "filename": "Qwen3-1.7B-Q4_K_M.gguf",
+        "filename": "Qwen_Qwen3-1.7B-Q4_K_M.gguf",
         "architecture": "dense",
         "total_parameters": "1.7B",
         "active_parameters": "1.7B",
