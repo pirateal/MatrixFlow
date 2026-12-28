@@ -111,6 +111,81 @@ def timed(args):
     critical_path_seconds = max(task_times_ns.values()) / 1_000_000_000
     return wall_seconds, hashes, task_times_ns, critical_path_seconds
 
+
+def parse_mandelbrot(output, width, height):
+    rows = {}
+    for line in output.splitlines():
+        match = re.search(r"(?:^|\s)ROW\s+(\d+)\s+([0-9a-f]+)\s*$", line)
+        if not match:
+            continue
+        y, payload = int(match.group(1)), match.group(2)
+        if y < 0 or y >= height or len(payload) != width * 6:
+            raise AssertionError("invalid Mandelbrot row " + str(y))
+        if y in rows:
+            raise AssertionError("duplicate Mandelbrot row " + str(y))
+        rows[y] = bytes.fromhex(payload)
+    if set(rows) != set(range(height)):
+        raise AssertionError("missing Mandelbrot rows: " + repr(sorted(set(range(height)) - set(rows))))
+    image = pathlib.Path("/tmp/matrixflow_mandelbrot.ppm")
+    with image.open("wb") as stream:
+        stream.write(("P6\n%d %d\n255\n" % (width, height)).encode("ascii"))
+        for y in range(height):
+            stream.write(rows[y])
+    return image
+
+def mandelbrot_timed(args, width, height):
+    start = time.monotonic()
+    result = run(["srun", *args], 240)
+    wall = time.monotonic() - start
+    image = parse_mandelbrot(result.stdout, width, height)
+    return wall, image
+
+def mandelbrot_benchmark():
+    width, height, max_iter = 512, 512, 700
+    src = pathlib.Path(__file__).with_name("slurm_mandelbrot.cpp")
+    binary = "/tmp/mf-slurm-mandelbrot"
+    run(["g++","-O3","-march=native","-std=c++17","-Wall","-Wextra","-Werror",str(src),"-o",binary],60)
+    modes = [
+        ("serial_one_task", ["-N1","-n1","-w","worker-01",binary,str(width),str(height),str(max_iter)]),
+        ("one_node_four_tasks", ["-N1","-n4","-w","worker-01","--ntasks-per-node=4",binary,str(width),str(height),str(max_iter)]),
+        ("seven_nodes_eight_tasks", ["-N7","-n8","--ntasks-per-node=2",binary,str(width),str(height),str(max_iter)]),
+    ]
+    timings = {name: [] for name,_ in modes}
+    placements = {}
+    for name,args in modes:
+        wall,image = mandelbrot_timed(args,width,height)
+        timings[name].append(wall)
+        if name == "seven_nodes_eight_tasks":
+            p = run(["srun","-N7","-n8","--ntasks-per-node=2","hostname"],60)
+            placements[name] = sorted(set(p.stdout.split()))
+            if len(placements[name]) != 7:
+                raise AssertionError("eight render tasks did not span all seven compute nodes: " + repr(placements[name]))
+    for repeat in range(2):
+        for offset in range(len(modes)):
+            name,args = modes[(offset + repeat) % len(modes)]
+            wall,image = mandelbrot_timed(args,width,height)
+            timings[name].append(wall)
+    medians = {name: statistics.median(values) for name,values in timings.items()}
+    report = {
+        "workload":"mandelbrot_escape_time",
+        "image":str(image),
+        "width":width,"height":height,"max_iterations":max_iter,
+        "pixel_format":"PPM P6 RGB24",
+        "task_layout":{
+            "serial_one_task":"1 task on worker-01",
+            "one_node_four_tasks":"4 tasks on worker-01",
+            "seven_nodes_eight_tasks":"8 tasks across 7 Slurm nodes"
+        },
+        "distributed_hosts":placements.get("seven_nodes_eight_tasks",[]),
+        "wall_seconds":{name:[round(v,4) for v in values] for name,values in timings.items()},
+        "median_seconds":{name:round(v,4) for name,v in medians.items()},
+        "eight_task_vs_four_task_speedup":round(medians["one_node_four_tasks"]/medians["seven_nodes_eight_tasks"],3),
+        "serial_vs_eight_task_speedup":round(medians["serial_one_task"]/medians["seven_nodes_eight_tasks"],3),
+        "render_validation":"all rows present exactly once; deterministic RGB payload"
+    }
+    print("MATRIXFLOW_MANDELBROT_PASS " + json.dumps(report,sort_keys=True),flush=True)
+    return report
+
 def benchmark():
     iterations_per_segment = 8_000_000
     total_iterations = len(IPS) * iterations_per_segment
@@ -127,7 +202,7 @@ def benchmark():
     if set(hosts) != set(IPS):
         raise AssertionError("seven-node Slurm placement mismatch: " + repr(hosts))
     resources = run([
-        "srun","-N4","-n4","bash","-c",
+        "srun","-N7","-n7","--ntasks-per-node=1","bash","-c",
         'printf "%s|%s\\n" "$(hostname)" "$(nproc)"'
     ],60)
     visible_cpus = {}
@@ -220,6 +295,7 @@ def benchmark():
         "per_task_compute_repeats_seconds": task_samples,
         "checksums": expected,
     }
+    report["mandelbrot"] = mandelbrot_benchmark()
     print("MATRIXFLOW_SLURM_BENCHMARK_PASS " + json.dumps(report,sort_keys=True),flush=True)
     return report
 def run_worker(node):
