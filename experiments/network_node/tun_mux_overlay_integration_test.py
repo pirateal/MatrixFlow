@@ -80,14 +80,23 @@ def main():
             thread.start()
         if not controller.ready.wait(10):
             raise AssertionError("controller session barrier did not release four workers")
-        if not controller.router.links_ready.wait(10):
-            raise AssertionError("four multiplexed TUN links were not registered")
+        # Let each client finish its OPEN/OK handshake before waiting on
+        # the router barrier. Checking links_ready first masks useful client
+        # handshake errors and can fail at the same instant as open_stream's
+        # timeout.
         for thread in threads:
-            thread.join(10)
+            thread.join(15)
+        if any(thread.is_alive() for thread in threads):
+            raise AssertionError("worker OPEN handshakes did not finish")
         if errors:
             raise AssertionError("worker connection errors: %r" % (errors,))
         if set(sessions) != set(NODE_IPS):
             raise AssertionError("not all workers opened a TUN stream")
+        if not controller.router.links_ready.wait(10):
+            registered = sorted(controller.router.links)
+            raise AssertionError(
+                "four multiplexed TUN links were not registered; got %r" % registered
+            )
 
         ring = [
             ("worker-01", "worker-02"),
