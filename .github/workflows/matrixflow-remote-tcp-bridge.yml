@@ -18,8 +18,6 @@ jobs:
   preflight:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    outputs:
-      token: ${{ steps.token.outputs.value }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,8 +47,8 @@ jobs:
     permissions:
       contents: read
       issues: write
+      actions: read
     env:
-      MF_SHARED_TOKEN: ${{ needs.preflight.outputs.token }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +68,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "::add-mask::$MF_SHARED_TOKEN"
           cloudflared tunnel --url http://127.0.0.1:8765 \
             --no-autoupdate --loglevel info \
             > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
@@ -94,12 +91,13 @@ jobs:
             --bind 127.0.0.1 --port 8765 \
             --workers worker-01,worker-02 \
             --source-worker worker-01 \
-            --token "$MF_SHARED_TOKEN" \
             --public-url "$WS_URL" \
             --github-token "$GITHUB_TOKEN" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" \
             --issue-number 526 \
+            --branch "$GITHUB_REF_NAME" \
+            --head-sha "$GITHUB_SHA" \
             --timeout 210
 
   workers:
@@ -109,6 +107,7 @@ jobs:
     permissions:
       contents: read
       issues: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -120,7 +119,6 @@ jobs:
             role: target
             target_worker: worker-02
     env:
-      MF_SHARED_TOKEN: ${{ needs.preflight.outputs.token }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
@@ -131,13 +129,11 @@ jobs:
           python-version: "3.12"
       - name: Connect outbound and run routed TCP test
         run: |
-          echo "::add-mask::$MF_SHARED_TOKEN"
           python -m py_compile experiments/network_node/reverse_tcp_bridge.py
           python experiments/network_node/reverse_tcp_bridge.py worker \
             --node-id "${{ matrix.node_id }}" \
             --role "${{ matrix.role }}" \
             --target-worker "${{ matrix.target_worker }}" \
-            --token "$MF_SHARED_TOKEN" \
             --github-token "$GITHUB_TOKEN" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" \
