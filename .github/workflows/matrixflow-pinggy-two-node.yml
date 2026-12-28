@@ -6,6 +6,7 @@ on:
     branches: [matrixflow-cache-hunter-v1]
     paths:
       - "experiments/github_native_fabric/pinggy_two_node_probe.py"
+      - "experiments/hardware_network/cache_virtual_logic_node.cpp"
       - ".github/workflows/matrixflow-pinggy-two-node.yml"
 
 permissions:
@@ -49,6 +50,32 @@ jobs:
           if waited>300: raise SystemExit("ACQUISITION_WINDOW_EXCEEDED")
           PY
 
+      - name: Compile native MatrixFlow cache-resident logic engine
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O3 -march=native -Wall -Wextra \
+            experiments/hardware_network/cache_virtual_logic_node.cpp \
+            -o cache_virtual_logic_node
+
+      - name: Execute cache-resident FP4 logic and produce network payload
+        run: |
+          set -euo pipefail
+          ./cache_virtual_logic_node \
+            --node "${{ strategy.job-index }}" \
+            --payload node-payload.bin \
+            --report cache-node-report.json
+          test "$(wc -c < node-payload.bin)" -eq 16384
+          python3 - <<'PY'
+          import json, pathlib
+          r=json.loads(pathlib.Path("cache-node-report.json").read_text())
+          assert len(r["working_sets"]) == 3
+          assert [x["bytes"] for x in r["working_sets"]] == [4096,32768,262144]
+          assert pathlib.Path("node-payload.bin").stat().st_size == 16384
+          print("CACHE_RESIDENT_FP4_ENGINE=PASS")
+          print("CACHE_WORKING_SET_SIZES=4KiB,32KiB,256KiB")
+          print("COMPUTED_NETWORK_PAYLOAD=16384_BYTES")
+          PY
+
       - name: Compile MFC1 transport and Pinggy mesh probe
         run: python3 -m py_compile experiments/network_controller/protocol.py experiments/github_native_fabric/pinggy_two_node_probe.py
 
@@ -86,6 +113,17 @@ jobs:
           name: mf-pinggy-result-${{ matrix.role }}
           path: pinggy-result/result.json
           retention-days: 1
+          if-no-files-found: error
+
+      - name: Publish cache-logic measurements
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-cache-logic-${{ matrix.role }}
+          path: |
+            cache-node-report.json
+            node-payload.bin
+            pinggy-result/result.json
+          retention-days: 7
           if-no-files-found: error
 
       - name: Keep tunnel alive until both directions are tested
