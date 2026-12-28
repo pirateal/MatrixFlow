@@ -105,3 +105,29 @@ The reward is simple deterministic feedback, so this is not a broad reinforcemen
 ## Next progression
 
 If MatrixFlow fusion outperforms the averaged baseline, expand the environment to sequential episodes with state transitions and delayed team rewards. Let agents acquire skills through longer interactions, retain episodic memory, and measure whether skills transfer after fusion. The next comparison should include policy distillation and learned gating in addition to parameter averaging and role-preserving MatrixFlow fusion.
+
+
+## First successful runner result
+
+Workflow run: https://github.com/pirateal/MatrixFlow/actions/runs/52327378233  
+All five jobs passed: four reward-learning workers and the coordinator.
+
+| Collective architecture | Exact composite accuracy |
+|---|---:|
+| Identical clone baseline | 11.67% |
+| Conventional parameter average | 18.12% |
+| MatrixFlow specialist fusion | 88.16% |
+| MatrixFlow fusion, shifted input distribution | 82.79% |
+
+Individual specialist held-out FP4 accuracies from the worker receipts:
+
+| Worker | CPU architecture | Specialist | Accuracy |
+|---|---|---|---:|
+| worker-x86-01 | x86-64 | sum-threshold | 100.00% |
+| worker-x86-02 | x86-64 | cross-product | 97.05% |
+| worker-arm-01 | ARM64 | value-order | 99.85% |
+| worker-arm-02 | ARM64 | high-pair-and | 91.72% |
+
+The coordinator verified four worker receipts and replayed all eight clone/specialist training configurations. Identical clone FP4 fingerprints matched across x86-64 and ARM64. It also changed a packed FP4 nibble, detected the digest mismatch, and reconstructed the fusion from verified worker receipts.
+
+The result supports this particular role-preserving design on the synthetic environment. It does not establish that parameter averaging is generally inferior: this is one small architecture, one task family, one optimizer and one seed family. Follow-up trials should vary seeds and tasks before drawing broader conclusions.
