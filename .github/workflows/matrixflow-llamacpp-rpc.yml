@@ -32,7 +32,7 @@ env:
   CHISEL_VERSION: "1.13.1"
   RPC_PORT: "50052"
   CPU_THREADS: ${{ inputs.cpu_threads || '4' }}
-  PREDICT_TOKENS: ${{ inputs.predict_tokens || '64' }}
+  PREDICT_TOKENS: ${{ inputs.predict_tokens || '32' }}
   MODEL_REPO: "ggml-org/gemma-3-1b-it-GGUF"
   MODEL_REVISION: "f9c28bc"
   MODEL_FILE: "gemma-3-1b-it-Q4_K_M.gguf"
