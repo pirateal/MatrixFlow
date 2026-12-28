@@ -36,8 +36,15 @@ def connect_target(meta):
 
 
 left_sock, right_sock = socket.socketpair()
-worker = MuxTunnel(left_sock, on_open=connect_target, stream_id_start=2)
-controller = MuxTunnel(right_sock, stream_id_start=1)
+worker = MuxTunnel(left_sock, on_open=connect_target, stream_id_start=2,
+                    heartbeat_interval=0.05)
+controller = MuxTunnel(right_sock, stream_id_start=1,
+                       heartbeat_interval=0.05)
+
+# Exercise idle-link heartbeats before opening any data streams.
+threading.Event().wait(0.25)
+assert not worker._closed.is_set() and not controller._closed.is_set(), \
+    "idle heartbeat unexpectedly closed the tunnel"
 
 
 def transfer(index):
