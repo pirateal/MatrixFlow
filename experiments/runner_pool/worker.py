@@ -33,7 +33,7 @@ def main():
     p.add_argument("--duration-minutes",type=int,default=345)
     p.add_argument("--poll-seconds",type=int,default=60)
     a=p.parse_args()
-    token=os.environ["GITHUB_TOKEN"]; repo=os.environ["GITHUB_REPOSITORY"]; run=os.environ["GITHUB_RUN_ID"]; node=a.worker_id
+    token=os.environ["GITHUB_TOKEN"]; repo=os.environ["GITHUB_REPOSITORY"]; run=os.environ["GITHUB_RUN_ID"]; session=os.getenv("MHRF_SESSION_ID",run); node=a.worker_id
     root="https://api.github.com/repos/"+repo
     comments=root+"/issues/"+str(ISSUE)+"/comments?per_page=100&sort=updated&direction=desc"
     out=Path("runner-pool-output"); out.mkdir(exist_ok=True)
@@ -54,7 +54,7 @@ def main():
         t=time.monotonic()
         if comment_id is None or t-last_publish>=180:
             seq+=1
-            state={"run_id":run,"worker_id":node,"sequence":seq,"status":"online","updated_utc":utc(),"uptime_seconds":int(t-started),"packet":packet(node,seq,run),"received":received}
+            state={"run_id":run,"session_id":session,"worker_id":node,"sequence":seq,"status":"online","updated_utc":utc(),"uptime_seconds":int(t-started),"packet":packet(node,seq,run),"received":received}
             body="<!-- MHRF_NODE run="+str(run)+" worker="+node+" -->\n"+json.dumps(state,sort_keys=True)
             if comment_id is None:
                 comment_id=api("POST",root+"/issues/"+str(ISSUE)+"/comments",token,{"body":body})["id"]
@@ -64,7 +64,11 @@ def main():
         try:
             for c in api("GET",comments,token):
                 peer=parse(c.get("body",""))
-                if not peer or str(peer.get("run_id"))!=str(run): continue
+                if not peer or str(peer.get("session_id",peer.get("run_id")))!=str(session): continue
+                try:
+                    age=(datetime.now(timezone.utc)-datetime.fromisoformat(peer["updated_utc"].replace("Z","+00:00"))).total_seconds()
+                    if age>240: continue
+                except Exception: continue
                 pid=peer.get("worker_id")
                 if not pid or pid==node or pid not in PEERS or not valid(peer.get("packet",{})): continue
                 old=received.get(pid,{})
@@ -73,7 +77,7 @@ def main():
                     emit({"event":"peer_packet_verified","peer":pid,"sequence":peer["sequence"],"bytes":peer["packet"]["bytes"]})
         except Exception as e: emit({"event":"relay_poll_error","error":str(e)[:400]})
         time.sleep(max(5,a.poll_seconds+random.randint(0,5)))
-    summary={"worker":node,"run_id":run,"uptime_seconds":int(time.monotonic()-started),"peer_packets_verified":received,"expected_peers":sorted(PEERS-{node}),"all_peers_seen":PEERS-{node}<=set(received),"transport":"GitHub issue-comment relay; not direct TCP"}
+    summary={"worker":node,"run_id":run,"session_id":session,"uptime_seconds":int(time.monotonic()-started),"peer_packets_verified":received,"expected_peers":sorted(PEERS-{node}),"all_peers_seen":PEERS-{node}<=set(received),"transport":"GitHub issue-comment relay; not direct TCP"}
     (out/"summary.json").write_text(json.dumps(summary,indent=2))
     emit({"event":"finished",**summary})
 if __name__=="__main__": main()

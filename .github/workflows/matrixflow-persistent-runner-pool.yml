@@ -29,8 +29,6 @@ jobs:
             runs_on: ubuntu-latest
           - id: ubuntu-arm64
             runs_on: ubuntu-24.04-arm
-          - id: ubuntu-slim
-            runs_on: ubuntu-slim
           - id: windows-x64
             runs_on: windows-latest
           - id: windows-arm64
@@ -56,6 +54,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
+          MHRF_SESSION_ID: matrixflow-hosted-pool-v1
         shell: bash
         run: python experiments/runner_pool/worker.py --worker-id "${{ matrix.id }}" --duration-minutes 345 --poll-seconds 60
       - name: Upload worker inventory and logs

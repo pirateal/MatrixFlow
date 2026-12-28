@@ -1,50 +1,46 @@
 # MatrixFlow six-hour GitHub-hosted runner pool
 
-**Status:** implementation committed on matrixflow-three-architecture-lab; first run is triggered by the worker-pool source commit.
-
 ## Operating model
 
-GitHub-hosted runners are not permanent machines, but the VM remains allocated for the entire active job. GitHub documents a six-hour maximum execution time for each GitHub-hosted job. When the job finishes, GitHub decommissions its VM.
+GitHub-hosted runner VMs remain allocated while their job is running. GitHub sets a six-hour maximum for each standard hosted job, and decommissions the VM when the job ends. MatrixFlow uses a worker process that polls the network bus and collects measurements for 345 minutes (5 hours 45 minutes), then lets the next scheduled cycle acquire a fresh VM. The workflow job timeout is 355 minutes.
 
-MatrixFlow therefore uses a long-running worker process that stays active, polls the shared bus, records hardware inventory and exchanges small test packets for 345 minutes (5 hours 45 minutes). The workflow job timeout is 355 minutes, leaving startup and artifact-upload headroom. A scheduled workflow is configured every six hours to start the next worker cycle. The schedule can be delayed by GitHub, so uninterrupted 24/7 availability is best-effort, not guaranteed.
-
-The workflow includes seven runner profiles:
+Six long-running profiles are included:
 - Ubuntu x86-64 standard
 - Ubuntu ARM64 standard
-- Ubuntu x86-64 slim
 - Windows x86-64
 - Windows ARM64
 - macOS Apple Silicon
 - macOS Intel
 
-Each runner job runs independently and uploads its own inventory, heartbeat and peer-receipt logs as a workflow artifact.
+The Ubuntu Slim runner is a special case: GitHub documents a 15-minute job timeout for this container-based runner. It therefore has a separate 10-minute worker cycle scheduled every 10 minutes, rather than a six-hour job.
 
-## Inter-runner communication, first stage
+## Inter-runner communication
 
-The first transport is a GitHub issue-comment relay on issue #526. Every worker publishes a 1 KiB synthetic packet with sequence number and SHA-256 digest. Other workers poll the issue, verify the packet length and digest, and record acknowledgements.
+Workers publish synthetic 1 KiB packets with sequence numbers and SHA-256 digests to public issue #526. Other workers poll the same issue, verify payload length and hash, and record peer acknowledgements. All workers use the stable session ID matrixflow-hosted-pool-v1, so the short Ubuntu Slim cycles can exchange packets with the longer-lived jobs. Stale comments older than four minutes are ignored.
 
-This establishes that separate runner VMs can discover one another, exchange messages and verify payload integrity through a shared control-plane relay. It is not direct TCP/UDP connectivity between runner VMs. A second stage will test direct peer paths using an outbound tunnel or rendezvous/relay design, then compare direct and relayed latency and throughput.
+This is a GitHub API control-plane relay, not direct TCP/UDP connectivity. The next networking experiment is a secure reverse tunnel or rendezvous path so runner VMs can establish actual application connections.
 
-The issue is public. Packets are synthetic only. Never put credentials, secrets or private workload data in this bus.
+Issue #526 is public. Packets are synthetic only; do not send secrets, credentials or private data.
 
-## Collection cadence
+## Data collection
 
-- Hardware inventory at worker startup and every 15 minutes.
-- Peer polling approximately once per minute.
-- New 1 KiB test packet approximately every three minutes.
-- Worker logs and final peer-receipt summary uploaded as artifacts.
-- Each run is tagged by its GitHub Actions run ID and runner profile.
+- Hardware probe at worker startup and every 15 minutes.
+- Peer poll every 30–65 seconds.
+- New synthetic 1 KiB packet every three minutes.
+- Per-runner inventory, peer receipts and event logs uploaded as artifacts.
+- Runner fingerprints and workflow run IDs are preserved for reproducibility.
 
-## Triggering
+## Triggering and continuity
 
-- Pushes that modify the worker or its workflow on this research branch start a pool run.
-- Manual workflow dispatch allows manual starts.
-- The six-hour schedule runs only when this workflow is present on the repository default branch (main). The workflow must be merged to main for scheduled rolling cycles to activate.
+- Main worker pool schedules every six hours.
+- Ubuntu Slim worker schedules every ten minutes.
+- Scheduled workflows run only from the repository default branch (main). These schedules become active after the workflows are merged to main.
+- Push triggers on the research branch start test cycles while the implementation is being validated.
+- GitHub schedule events may be delayed; near-continuous uptime is best-effort, not a hard guarantee.
+- Every new hosted job receives a newly provisioned VM/container. It is not the same physical machine across cycles.
 
-## Limits and caveats
+## Cost and policy
 
-- Six hours is a hard maximum per GitHub-hosted job, not a reservation of the same physical host. Each new job gets a newly provisioned VM.
-- Runner hardware and VM allocation may change between cycles; fingerprint every job.
-- GitHub schedule events may be delayed. Concurrency prevents overlapping cycles for each runner profile, but a short gap can occur.
-- Seven concurrent jobs are within the previously observed Free-plan standard-runner concurrency limit, subject to GitHub's current account/repository policy and runner availability.
-- GitHub issue comments are a prototype message bus, not a high-throughput data plane. It is suitable for small control packets and discovery, not large tensor transfers.
+The repository is public. GitHub documents standard GitHub-hosted runner usage as free and unlimited for public repositories. The workflow uses standard hosted runners only; it does not create paid larger runners or cloud VMs.
+
+The seven-profile pool is not seven dedicated bare-metal machines. CPU allocation, cache topology and VM host can vary between runs. Every job records its own fingerprint.
