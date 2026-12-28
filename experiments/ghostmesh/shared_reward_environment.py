@@ -13,7 +13,7 @@ COMMON_INIT = 4517
 CLONE_EXPERIENCE = 2501
 SPECIALIST_BASE = 12501
 SCALE_Q = 10000
-ROLES = ("sum-threshold", "cross-product", "value-order", "xor-msb")
+ROLES = ("sum-threshold", "cross-product", "value-order", "high-pair-and")
 
 def canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
@@ -26,7 +26,7 @@ def environment_target(role: int, row) -> int:
     if role == 0: return int(a + b >= 1.0)
     if role == 1: return int(a * c >= 0.36)
     if role == 2: return int(b > d)
-    if role == 3: return (int(row[2]) ^ int(row[3])) >> 3 & 1
+    if role == 3: return int(int(row[2]) >= 8 and int(row[3]) >= 8)
     raise ValueError(f"Unknown environment role: {role}")
 
 def make_row(rng: random.Random, shifted: bool = False):
