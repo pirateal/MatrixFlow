@@ -7,6 +7,7 @@ on:
     paths:
       - "experiments/three_architecture/**"
       - "experiments/runner_probe/**"
+      - "experiments/cache/**"
       - ".github/workflows/matrixflow-three-architecture.yml"
   workflow_dispatch:
 
@@ -33,6 +34,7 @@ jobs:
           sparse-checkout: |
             experiments/three_architecture
             experiments/runner_probe
+            experiments/cache
             .github/workflows
       - uses: actions/setup-python@v5
         with:
@@ -54,6 +56,18 @@ jobs:
           ./cpu_feature_probe > cpu-features.json
           cat cpu-features.json
           python experiments/runner_probe/validate_cpu_features.py cpu-features.json
+      - name: Run compact CPU cache working-set profile
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/cache/cache_workset_bench.c -o cache_workset_bench
+          ./cache_workset_bench --accesses 250000 --repeats 3 > cache-results.json
+          cat cache-results.json
+          python experiments/cache/validate_cache_results.py cache-results.json
+      - name: Preserve cache working-set report
+        uses: actions/upload-artifact@v4
+        with:
+          name: cache-results-${{ matrix.os }}
+          path: cache-results.json
+          if-no-files-found: error
       - name: Preserve native benchmark results
         uses: actions/upload-artifact@v4
         with:
