@@ -19,9 +19,9 @@ def api(method, url, token, data=None):
 def verify_payload(data, expected):
     return len(data) <= MAX_BYTES and hashlib.sha256(data).hexdigest() == expected
 
-def download_cloudflared():
+def download_cloudflared(token):
     arch = "arm64" if platform.machine().lower() in ("aarch64","arm64") else "amd64"
-    req=urllib.request.Request("https://api.github.com/repos/cloudflare/cloudflared/releases/latest",headers={"Accept":"application/vnd.github+json","User-Agent":"MatrixFlow-DataPlane-Probe"})
+    req=urllib.request.Request("https://api.github.com/repos/cloudflare/cloudflared/releases/latest",headers={"Accept":"application/vnd.github+json","Authorization":"Bearer "+token,"User-Agent":"MatrixFlow-DataPlane-Probe"})
     with urllib.request.urlopen(req,timeout=30) as response: release=json.loads(response.read())
     name="cloudflared-linux-"+arch
     asset=next((a for a in release["assets"] if a["name"]==name),None)
@@ -80,7 +80,7 @@ def main():
     threading.Thread(target=server.serve_forever,daemon=True).start()
     tunnel=None; comment_id=None
     try:
-        binary,version=download_cloudflared()
+        binary,version=download_cloudflared(token)
         tunnel=subprocess.Popen([binary,"tunnel","--url","http://127.0.0.1:"+str(args.port),"--no-autoupdate"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,bufsize=1)
         endpoint=None; deadline=time.monotonic()+150
         while time.monotonic()<deadline and tunnel.poll() is None:
