@@ -5,6 +5,7 @@ on:
     branches: [matrixflow-three-architecture-lab]
     paths:
       - "experiments/simd/**"
+      - "experiments/cache_circuits/BIT_SLICED_NEXT_STAGE.md"
       - "experiments/runner_probe/matrixflow_cpu_features.*"
       - ".github/workflows/matrixflow-bit-sliced-cache-benchmark.yml"
 permissions:
