@@ -161,3 +161,22 @@ The experiment has now demonstrated three separate facts:
 3. A synchronous wrapper can reuse that exact core and adds 14 output flip-flops in the current reference implementation.
 
 It has **not** demonstrated that the clock-free design is physically faster. The next meaningful milestone is target-specific FPGA mapping and timing, paired with a safe asynchronous completion mechanism (for example, properly constrained matched-delay bundled data or dual-rail completion detection). Measure request-to-result latency, sustained throughput, and resource use on the same target before drawing a performance conclusion.
+
+
+## iCE40 HX8K mapping and place-and-route result — 2026-12-28
+
+The standalone mapping workflow [52209575768](https://github.com/pirateal/MatrixFlow/actions/runs/52209575768) completed successfully using Yosys and nextpnr-ice40 for the Lattice iCE40 HX8K CT256 architecture. I/O pins were automatically placed and are unconstrained; these are architecture/tool estimates, not measurements from a physical development board.
+
+| Result | Clock-free combinational core | Clocked reference |
+|---|---:|---:|
+| iCE40 logic cells (LC) | 45 | 47 |
+| Routed critical path | 9.77 ns, async input to async output | 6.76 ns, async input to clock edge |
+| Critical-path logic | 1.1 ns | 1.7 ns |
+| Critical-path routing | 8.6 ns | 5.1 ns |
+| Clocked state | none in the core | output registers in the reference |
+
+The clocked report also shows a 3.65 ns clock-edge-to-output path. Its 100 MHz target is a timing constraint for the reference, not proof of a measured board frequency. The asynchronous path's 9.77 ns is the routed combinational estimate under this unconstrained-I/O setup; it is not a complete asynchronous transaction latency because the current receiver-controlled bundled-data handshake has no physical completion detector or matched-delay constraint.
+
+The two critical paths have different endpoints and cannot be treated as a like-for-like latency comparison. The useful early finding is that the clock-free core fits the iCE40 architecture and uses 45 LCs versus 47 for the clocked reference hierarchy in this mapping. Next we must implement and verify a multi-node asynchronous fabric, then constrain real pins and implement a safe completion mechanism before making throughput claims.
+
+Workflow: [MatrixFlow FP4 iCE40 Mapping](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-fp4-ice40-mapping.yml).
