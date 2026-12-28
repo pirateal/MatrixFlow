@@ -13,6 +13,10 @@
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
+#if defined(__linux__) && defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+extern void mf_fp4_add_sve(const uint8_t *, const uint8_t *, uint8_t *, size_t) __attribute__((weak));
+extern void mf_fp4_add_lanes_sve(const uint8_t *, const uint8_t *, uint8_t *, uint8_t *, size_t) __attribute__((weak));
+#endif
 
 #if defined(__clang__)
 #define MF_NOVECTOR __attribute__((optnone))
@@ -205,6 +209,12 @@ size_t mf_fp4_available_backends(mf_fp4_backend *out, size_t capacity) {
     if (mf_cpu_usable(&features, MF_CPU_AVX512F) && mf_cpu_usable(&features, MF_CPU_AVX512BW))
         MF_ADD_BACKEND("avx512", mf_fp4_add_avx512, mf_fp4_add_lanes_avx512);
 #elif defined(__aarch64__)
+#if defined(__linux__) && (defined(__GNUC__) || defined(__clang__))
+    if (mf_cpu_usable(&features, MF_CPU_SVE) &&
+        mf_fp4_add_sve != NULL && mf_fp4_add_lanes_sve != NULL) {
+        MF_ADD_BACKEND("sve", mf_fp4_add_sve, mf_fp4_add_lanes_sve);
+    } else
+#endif
     if (mf_cpu_usable(&features, MF_CPU_NEON))
         MF_ADD_BACKEND("neon", mf_fp4_add_neon, mf_fp4_add_lanes_neon);
 #endif

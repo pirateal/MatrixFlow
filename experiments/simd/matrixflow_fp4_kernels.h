@@ -20,6 +20,10 @@ void mf_fp4_add_scalar(const uint8_t *a, const uint8_t *b, uint8_t *out, size_t 
  */
 void mf_fp4_add_lanes_scalar(const uint8_t *a, const uint8_t *b,
                              uint8_t *sum, uint8_t *carry_flags, size_t n);
+/* Optional Linux/AArch64 SVE functions, weak-linked for portability. */
+void mf_fp4_add_sve(const uint8_t *a, const uint8_t *b, uint8_t *out, size_t n);
+void mf_fp4_add_lanes_sve(const uint8_t *a, const uint8_t *b,
+                          uint8_t *sum, uint8_t *carry_flags, size_t n);
 
 mf_fp4_backend mf_fp4_choose_backend(void);
 size_t mf_fp4_available_backends(mf_fp4_backend *out, size_t capacity);
