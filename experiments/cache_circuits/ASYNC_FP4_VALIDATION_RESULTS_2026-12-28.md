@@ -366,3 +366,19 @@ pending, and clears the done latch asynchronously when CE# is released.
 These tests validate the digital interface protocol under the stated
 simulation conditions only. They do not establish a physical board's
 worst-case timing, metastability margin or SRAM data-valid behaviour.
+
+
+## Guarded SRAM fabric — generic synthesis inspection — **PASS**
+
+- Workflow: MatrixFlow Guarded SRAM Fabric Synthesis Inspection
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52272347251
+- Result: **PASS**, Yosys structural check reported zero problems.
+- Generic flattened netlist: 210 cells.
+- Sequential elements: 12 `$adff`, 16 `$adffe`, four `$dlatch`.
+- External timing reference: one top-level `ref_clk` input.
+- Four bidirectional DQ ports are retained at top level.
+- No internal SRAM macro is inferred.
+
+Yosys warns that generic tri-state support is limited. This is a frontend
+structural check, not proof that a particular FPGA/ASIC implements the
+bidirectional memory bus or the asynchronous cells correctly.

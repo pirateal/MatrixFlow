@@ -24,3 +24,22 @@ Yosys frontend success does not prove a specific FPGA or ASIC can implement
 the asynchronous event latch safely. It does not prove timing closure,
 metastability margins, area, energy, or board operation. Vendor-library
 mapping and physical implementation remain separate requirements.
+
+
+## Latest generic synthesis result — PASS
+
+- Workflow: MatrixFlow Guarded SRAM Fabric Synthesis Inspection
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52272347251
+- Result: **PASS**
+- Yosys structural check: zero reported problems.
+- Flattened top-level netlist: 210 generic cells.
+- State elements: 12 `$adff`, 16 `$adffe` and four `$dlatch` cells.
+- Top-level reference/clock input: exactly `ref_clk`.
+- Bidirectional SRAM DQ ports: `sram_dq00`, `sram_dq01`, `sram_dq10`, `sram_dq11`.
+- No internal SRAM is inferred; the memory remains an external interface.
+- Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52272347251/artifacts/18039712810
+
+Yosys emitted a warning that its generic tri-state support is limited. The
+frontend netlist check therefore verifies interface structure, not a final
+physical implementation of the bidirectional DQ pins. A target FPGA/ASIC
+library flow and pin-level board checks are still required.

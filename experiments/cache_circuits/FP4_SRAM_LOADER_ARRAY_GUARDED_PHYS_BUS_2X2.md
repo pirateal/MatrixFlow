@@ -88,3 +88,18 @@ gaps while presenting a conventional resettable sequential structure to
 generic synthesis tools. The SRAM data path and inter-tile network remain
 asynchronous; the local reference remains restricted to the memory timing
 adapter.
+
+
+## Generic synthesis of guarded SRAM bus top — PASS
+
+- Workflow: MatrixFlow Guarded SRAM Fabric Synthesis Inspection
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52272347251
+- Yosys structural check: zero problems.
+- Generic netlist: 210 cells, including 4 latch elements, 12 `$adff` and
+  16 `$adffe` cells.
+- Exactly one top-level reference clock input, `ref_clk`, is used by the
+  four local SRAM timing guards. The FP4 datapath itself has no global
+  compute-clock input.
+- Four external bidirectional DQ ports remain visible.
+- Yosys reports limited support for tri-state logic, so a vendor-specific
+  synthesis and pin-level bus check are still required.
