@@ -5,7 +5,7 @@ from moe_runtime import (
     CacheCapacityError, CacheTier, ExpertShardMap, ExpertWeightCache, MIXTRAL_8X7B,
     OLMOE_1B_7B, QWEN3_30B_A3B_INSTRUCT_2507, PagedKVCache, TopKRouter,
 )
-from tool_runtime import build_demo_registry, ToolCallController, ToolCallError
+from tool_runtime import (build_demo_registry, ToolCallController, ToolCallError, Qwen3ToolCallController, parse_qwen3_tool_calls)
 
 
 class ModelProfileTests(unittest.TestCase):
@@ -154,6 +154,31 @@ class ToolCallTests(unittest.TestCase):
                 "id": "x", "name": "calculator",
                 "arguments": {"a": 1, "b": 2, "op": "add", "code": "not allowed"},
             })
+
+    def test_qwen3_parallel_tool_calls_and_resume(self):
+        controller = Qwen3ToolCallController(build_demo_registry())
+        responses = iter([
+            '<think>Need two calculations.</think>'
+            '<tool_call>{"name":"calculator","arguments":{"a":20,"b":22,"op":"add"}}</tool_call>'
+            '<tool_call>{"name":"calculator","arguments":{"a":6,"b":7,"op":"multiply"}}</tool_call>',
+            "Both calculations are complete.",
+        ])
+        result = controller.run_turn(lambda history: next(responses))
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["tool_calls"], 2)
+        self.assertEqual(result["text"], "Both calculations are complete.")
+        self.assertEqual(result["messages"][-1]["role"], "user")
+        self.assertEqual(result["messages"][-1]["content"].count("<tool_response>"), 2)
+
+    def test_qwen3_malformed_tool_json_rejected(self):
+        with self.assertRaises(ToolCallError):
+            parse_qwen3_tool_calls('<tool_call>{"name":"calculator",}</tool_call>')
+
+    def test_qwen3_arguments_must_be_object(self):
+        with self.assertRaises(ToolCallError):
+            parse_qwen3_tool_calls(
+                '<tool_call>{"name":"calculator","arguments":"{}"}</tool_call>'
+            )
 
     def test_tool_call_limit(self):
         controller = ToolCallController(build_demo_registry(), max_tool_calls=1)
