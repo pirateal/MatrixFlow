@@ -694,6 +694,7 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
         welcome = recv_frame(ws)
         if welcome.get("type") != "welcome" or welcome.get("worker") != node_id:
             raise PermissionError("controller did not authorize worker session")
+        ws.settimeout(None)
         callback = (lambda metadata: service_handler(metadata, echo_address)) if role in ("target", "peer") else deny_inbound
         mux = MuxTunnel(ws, on_open=callback, stream_id_start=2)
 
