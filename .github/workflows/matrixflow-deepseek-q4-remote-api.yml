@@ -131,15 +131,19 @@ jobs:
                   return body
 
           last_error = None
-          for attempt in range(30):
+          for attempt in range(180):
               try:
                   request("/health", timeout=10)
+                  print("Public tunnel health check passed.")
                   break
               except Exception as exc:
                   last_error = exc
+                  if attempt % 10 == 0:
+                      print(f"Waiting for Cloudflare DNS/edge propagation ({attempt + 1}/180): {exc!r}", flush=True)
                   time.sleep(2)
           else:
-              raise SystemExit("Public tunnel health check failed: " + repr(last_error))
+              print(Path("results/cloudflared.log").read_text(errors="replace")[-12000:])
+              raise SystemExit("Public tunnel health check failed after 6 minutes: " + repr(last_error))
 
           models = request("/v1/models", timeout=30)
           Path("results/public-models.json").write_text(models)
