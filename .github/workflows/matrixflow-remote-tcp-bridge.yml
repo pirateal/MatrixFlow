@@ -1,4 +1,4 @@
-name: MatrixFlow Remote Two-Worker Bidirectional TCP Fabric
+name: MatrixFlow Remote Four-Worker Virtual TCP Fabric
 
 on:
   workflow_dispatch:
@@ -65,7 +65,7 @@ jobs:
             -o "$RUNNER_TEMP/cloudflared"
           chmod +x "$RUNNER_TEMP/cloudflared"
           sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
-      - name: Publish temporary controller ingress and route both workers
+      - name: Publish temporary controller ingress and route four workers
         shell: bash
         run: |
           set -euo pipefail
@@ -90,10 +90,10 @@ jobs:
           echo "Temporary controller ingress established: $URL"
           python experiments/network_node/reverse_tcp_bridge.py controller \
             --bind 127.0.0.1 --port 8765 \
-            --workers worker-01,worker-02 \
-            --source-workers worker-01,worker-02 \
-            --routes worker-01:worker-02,worker-02:worker-01 \
-            --expected-reports 4 \
+            --workers worker-01,worker-02,worker-03,worker-04 \
+            --source-workers worker-01,worker-02,worker-03,worker-04 \
+            --routes worker-01:worker-02,worker-02:worker-01,worker-03:worker-04,worker-04:worker-03 \
+            --expected-reports 8 \
             --public-url "$WS_URL" \
             --github-token "$GITHUB_TOKEN" \
             --repo "$GITHUB_REPOSITORY" \
@@ -125,6 +125,16 @@ jobs:
             role: peer
             target_worker: worker-01
             target_address: 10.254.0.1
+            streams: 2
+          - node_id: worker-03
+            role: peer
+            target_worker: worker-04
+            target_address: 10.254.0.4
+            streams: 2
+          - node_id: worker-04
+            role: peer
+            target_worker: worker-03
+            target_address: 10.254.0.3
             streams: 2
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
