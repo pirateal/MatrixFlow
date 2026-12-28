@@ -26,15 +26,15 @@ else:
 print("SLURM_SEVEN_NODE_FP64_PARSER_TESTS_PASS")
 
 # The distributed renderer must return each image row exactly once.
-rows = "ROW 1 000000000000\nROW 0 ff0000ff0000\n"
+rows = "ROW 1 000000000000\n" "ROW 0 ff0000ff0000\n"
 image = parse_mandelbrot(rows, 2, 2)
 data = image.read_bytes()
-assert data.startswith(b"P6\\n2 2\\n255\\n")
-assert len(data) == len(b"P6\\n2 2\\n255\\n") + 12
+assert data.startswith(b"P6\n2 2\n255\n")
+assert len(data) == len(b"P6\n2 2\n255\n") + 12
 assert data[-12:] == bytes.fromhex("ff0000ff0000" + "000000000000")
 
 try:
-    parse_mandelbrot("ROW 0 000000000000\\n", 2, 2)
+    parse_mandelbrot("ROW 0 000000000000\n", 2, 2)
 except AssertionError:
     pass
 else:
