@@ -40,12 +40,12 @@ jobs:
           python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
       - name: Run rank experiment
         working-directory: experiments/unsloth_matrixflow_cpu
-        run: python lora_rank_sweep.py --rank ${{ matrix.rank }} --seed ${{ matrix.seed }} --steps 300 --output result.json
+        run: python lora_rank_sweep.py --rank ${{ matrix.rank }} --seed ${{ matrix.seed }} --steps 300 --output result-rank-${{ matrix.rank }}-seed-${{ matrix.seed }}.json
       - name: Upload result
         uses: actions/upload-artifact@v4
         with:
           name: lora-rank-${{ matrix.rank }}-seed-${{ matrix.seed }}
-          path: experiments/unsloth_matrixflow_cpu/result.json
+          path: experiments/unsloth_matrixflow_cpu/result-rank-*.json
           if-no-files-found: error
           retention-days: 7
 
