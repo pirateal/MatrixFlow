@@ -1,9 +1,16 @@
+"""Local tests for durable tile messages over the MFNF worker-session protocol."""
 import base64
 import hashlib
+import socket
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-import socket
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT / "experiments" / "network_controller"))
 
 from durable_task_queue import DurableTaskQueue, TaskLeaseError
 from mfnf_tile_envelope import TileEnvelope
@@ -11,7 +18,8 @@ from mfnf_two_worker_tile import pack_i4
 from mfnf_durable_task_bridge import enqueue_tile, verify_completed_tile
 from mfnf_durable_session import (
     DurableSessionError, task_record_from_lease, compute_task_record,
-    commit_result_record,
+    commit_result_record, execute_worker_session_message,
+    commit_worker_session_result,
 )
 from mfnf_worker_session import send_record, recv_record
 
@@ -85,20 +93,21 @@ class DurableSessionBridgeTests(unittest.TestCase):
         with self.assertRaises(DurableSessionError):
             commit_result_record(self.queue, lease, "worker-b", result, now=102.0)
 
-
     def test_existing_worker_session_result_record_commits(self):
         from types import SimpleNamespace
-        from mfnf_worker_session import send_record, recv_record
-        from mfnf_durable_session import execute_worker_session_message, commit_worker_session_result
+
         lease = self.queue.claim("worker-b", queue_name="worker-b", now=101.0)
         task = task_record_from_lease(lease, "worker-b")
         left, right = socket.socketpair()
 
         class FakeWorkerSession:
             config = SimpleNamespace(worker_id="worker-b")
+
             def return_result(self, task_id, result):
-                send_record(right, {"kind": "result", "worker_id": "worker-b",
-                                    "task_id": task_id, "result": result})
+                send_record(right, {
+                    "kind": "result", "worker_id": "worker-b",
+                    "task_id": task_id, "result": result,
+                })
 
         try:
             execute_worker_session_message(FakeWorkerSession(), task)
@@ -106,6 +115,7 @@ class DurableSessionBridgeTests(unittest.TestCase):
         finally:
             left.close()
             right.close()
+
         committed = commit_worker_session_result(
             self.queue, lease, "worker-b", returned, now=102.0
         )
