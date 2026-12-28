@@ -37,9 +37,17 @@ def connect_worker(url, repo, run_id, node_id):
         "github_token": fake_token,
         "proof": token_proof(fake_token, nonce, node_id, run_id),
     })
-    welcome = recv_frame(ws)
-    if welcome != {"type": "welcome", "worker": node_id}:
-        raise AssertionError("controller welcome mismatch: %r" % (welcome,))
+    # Authentication is asynchronous: the controller first acknowledges
+    # receipt, then validates the GitHub token before sending the welcome.
+    # Do not mistake the valid intermediate frame for a completed handshake.
+    for _ in range(32):
+        welcome = recv_frame(ws)
+        if welcome == {"type": "welcome", "worker": node_id}:
+            break
+        if welcome != {"type": "auth_pending"}:
+            raise AssertionError("unexpected controller handshake frame: %r" % (welcome,))
+    else:
+        raise AssertionError("controller did not send welcome after auth_pending")
     mux = MuxTunnel(ws, on_open=None, stream_id_start=2)
     stream = mux.open_stream({
         "kind": "tun_link", "node_id": node_id,
