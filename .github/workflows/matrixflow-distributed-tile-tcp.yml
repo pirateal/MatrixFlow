@@ -88,7 +88,7 @@ jobs:
             fi
             sleep 0.1
           done
-          printf '{"role":"%s","ready":true}\\n' "$ROLE" > worker-ready.json
+          echo '{"role":"'$ROLE'","ready":true}' > worker-ready.json
       - name: Publish worker readiness marker
         if: matrix.role != 'a'
         uses: actions/upload-artifact@v4
