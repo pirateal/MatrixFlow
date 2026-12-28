@@ -1,4 +1,4 @@
-""""Deterministic CPU LoRA rank/seed experiment for GitHub runner matrix."""
+"""Deterministic CPU LoRA rank/seed experiment for GitHub runner matrix."""
 import argparse
 import json
 import os
@@ -50,32 +50,32 @@ def run(rank: int, seed: int, steps: int = 300):
     elapsed = time.perf_counter() - start
     with torch.no_grad():
         pred = xv @ (base + (alpha / rank) * (b @ a)).T
-        fp32 = torch.mean((pred-yv)**2).item()
-        qpred = xv @ (base + (alpha / rank) * (lattice16(b) @ lattice16(a)).T).T
-        qerr = torch.mean((qpred-yv)**2).item()
-    params = a.numel()+b.numel()
+        fp32 = torch.mean((pred - yv) ** 2).item()
+        qpred = xv @ (base + (alpha / rank) * (lattice16(b) @ lattice16(a))).T
+        qerr = torch.mean((qpred - yv) ** 2).item()
+    params = a.numel() + b.numel()
     return {
-        "status":"pass" if fp32 < initial and torch.isfinite(torch.tensor(qerr)) and base.grad is None else "fail",
-        "rank":rank,"seed":seed,"steps":steps,"train_seconds":round(elapsed,6),
-        "initial_test_mse":initial,"test_mse_fp32":fp32,"test_mse_lattice16":qerr,
-        "quantization_error_delta":qerr-fp32,"adapter_parameters":params,
-        "full_matrix_parameters":ni*no,"adapter_parameter_fraction":params/(ni*no),
-        "fp32_adapter_bytes":params*4,"packed_4bit_payload_bytes":(params+1)//2,
-        "base_weights_frozen":base.grad is None,"device":"cpu",
-        "python":platform.python_version(),"torch":torch.__version__,
-        "note":"Synthetic regression, not LLM fine-tuning. Lattice16 is affine 4-bit quantization, not IEEE FP4; payload excludes scale metadata."
+        "status": "pass" if fp32 < initial and torch.isfinite(torch.tensor(qerr)) and base.grad is None else "fail",
+        "rank": rank, "seed": seed, "steps": steps, "train_seconds": round(elapsed, 6),
+        "initial_test_mse": initial, "test_mse_fp32": fp32, "test_mse_lattice16": qerr,
+        "quantization_error_delta": qerr - fp32, "adapter_parameters": params,
+        "full_matrix_parameters": ni * no, "adapter_parameter_fraction": params / (ni * no),
+        "fp32_adapter_bytes": params * 4, "packed_4bit_payload_bytes": (params + 1) // 2,
+        "base_weights_frozen": base.grad is None, "device": "cpu",
+        "python": platform.python_version(), "torch": torch.__version__,
+        "note": "Synthetic regression, not LLM fine-tuning. Lattice16 is affine 4-bit quantization, not IEEE FP4; payload excludes scale metadata."
     }
 
 
 if __name__ == "__main__":
-    p=argparse.ArgumentParser()
-    p.add_argument("--rank",type=int,required=True)
-    p.add_argument("--seed",type=int,required=True)
-    p.add_argument("--steps",type=int,default=300)
-    p.add_argument("--output",default="result.json")
-    a=p.parse_args()
-    result=run(a.rank,a.seed,a.steps)
-    Path(a.output).write_text(json.dumps(result,indent=2)+"\n")
-    print(json.dumps(result,indent=2))
-    if result["status"]!="pass":
+    p = argparse.ArgumentParser()
+    p.add_argument("--rank", type=int, required=True)
+    p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--steps", type=int, default=300)
+    p.add_argument("--output", default="result.json")
+    args = p.parse_args()
+    result = run(args.rank, args.seed, args.steps)
+    Path(args.output).write_text(json.dumps(result, indent=2) + "\n")
+    print(json.dumps(result, indent=2))
+    if result["status"] != "pass":
         raise SystemExit("experiment validation failed")
