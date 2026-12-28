@@ -24,7 +24,7 @@ module tb_matrixflow_fp4_async_sram_tile_with_loader;
 
     reg [7:0] sram_mem [0:127];
     reg [7:0] logic_image [0:127];
-    reg [1023:0] image_filename;
+    string image_filename;
     integer i, a, b, writes, reads;
 
     matrixflow_fp4_async_sram_tile_with_loader dut (
