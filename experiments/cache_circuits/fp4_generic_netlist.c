@@ -75,11 +75,11 @@ static int compile_graph(const graph*g,program*p){
             }
             if(ready){done[i]=1;p->order[p->n++]=i;progress=1;}
         }
-        if(!progress)return 0;
+        if(!progress){fprintf(stderr,"compile stalled pass=%u nodes=%u\\n",pass,g->n);for(unsigned k=0;k<g->n;k++)if(!done[k])fprintf(stderr," pending node=%u a=%u b=%u\\n",k,g->g[k].a,g->g[k].b);return 0;}
     }
     for(unsigned i=0;i<OUTPUTS;i++){
-        if(g->out[i]>=INPUTS+g->n)return 0;
-        if(g->out[i]>=INPUTS&&!done[g->out[i]-INPUTS])return 0;
+        if(g->out[i]>=INPUTS+g->n){fprintf(stderr,"output wire invalid index=%u wire=%u n=%u\\n",i,g->out[i],g->n);return 0;}
+        if(g->out[i]>=INPUTS&&!done[g->out[i]-INPUTS]){fprintf(stderr,"output producer missing index=%u wire=%u\\n",i,g->out[i]);return 0;}
     }
     return p->n==g->n;
 }
@@ -199,7 +199,7 @@ int main(int argc,char**argv){
     for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--target-ms")&&i+1<argc)target=(unsigned)strtoul(argv[++i],0,10);else if(!strcmp(argv[i],"--repeats")&&i+1<argc)reps=(unsigned)strtoul(argv[++i],0,10);else return 2;}
     if(target<5||target>500||reps<3||reps>15||!(reps&1u))return 2;
     graph g;build_alu(&g);program p;
-    if(!compile_graph(&g,&p)||!validate()){fprintf(stderr,"netlist compiler/correctness failure\n");return 1;}
+    if(!compile_graph(&g,&p)){fprintf(stderr,"main compile failed nodes=%u\\n",g.n);return 1;}\n    if(!validate()){fprintf(stderr,"netlist compiler/correctness failure\\n");return 1;}
     printf("{\"type\":\"header\",\"schema\":\"matrixflow-fp4-generic-netlist-v1\",\"gate_encoding\":\"4-bit LUT2\",\"compiled_gate_nodes\":%u,\"topological_order_entries\":%u,\"tile_lanes\":64,\"target_ms\":%u,\"repeats\":%u}\n",g.n,p.n,target,reps);
     return benchmark(&g,&p,target,reps)?0:1;
 }
