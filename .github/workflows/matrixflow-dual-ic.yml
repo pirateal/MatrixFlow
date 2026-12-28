@@ -1,0 +1,70 @@
+name: MatrixFlow Dual-IC v1 validation
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - "experiments/network_node/dual_ic.py"
+      - "experiments/network_node/dual_ic_test.py"
+      - ".github/workflows/matrixflow-dual-ic.yml"
+permissions:
+  contents: read
+jobs:
+  dual-ic-node-a:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-three-architecture-lab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record measured hardware
+        run: |
+          mkdir -p reports
+          python - <<'PY' | tee reports/node-a-hardware.json
+          import json, platform, os
+          from experiments.network_node.dual_ic import cache_inventory
+          print(json.dumps({"node":"A","platform":platform.platform(),
+            "processor":platform.processor(),"logical_cpus":os.cpu_count(),
+            "cache":cache_inventory()},indent=2))
+          PY
+      - name: Compile and run protocol tests
+        run: |
+          python -m py_compile experiments/network_node/dual_ic.py experiments/network_node/dual_ic_test.py
+          python experiments/network_node/dual_ic_test.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dual-ic-node-a-report
+          path: reports/node-a-hardware.json
+
+  dual-ic-node-b:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-three-architecture-lab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record measured hardware
+        run: |
+          mkdir -p reports
+          python - <<'PY' | tee reports/node-b-hardware.json
+          import json, platform, os
+          from experiments.network_node.dual_ic import cache_inventory
+          print(json.dumps({"node":"B","platform":platform.platform(),
+            "processor":platform.processor(),"logical_cpus":os.cpu_count(),
+            "cache":cache_inventory()},indent=2))
+          PY
+      - name: Compile and run protocol tests
+        run: |
+          python -m py_compile experiments/network_node/dual_ic.py experiments/network_node/dual_ic_test.py
+          python experiments/network_node/dual_ic_test.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dual-ic-node-b-report
+          path: reports/node-b-hardware.json
