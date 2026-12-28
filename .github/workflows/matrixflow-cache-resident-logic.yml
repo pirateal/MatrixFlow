@@ -21,6 +21,20 @@ jobs:
         run: |
           set -euo pipefail
           gcc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/cache_logic/fp4_cache_circuit.c -o /tmp/mf-cache-fp4
+      - name: Record runner CPU and cache topology
+        run: |
+          set -euo pipefail
+          lscpu
+          for f in /sys/devices/system/cpu/cpu0/cache/index*/{level,type,size,shared_cpu_list}; do
+            if [ -r "$f" ]; then printf '%s=' "$f"; cat "$f"; fi
+          done
+      - name: Verify and benchmark four-node cache fabric
+        run: |
+          set -euo pipefail
+          gcc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/cache_logic/fp4_fabric4_cache.c -o /tmp/mf-cache-fabric4
+          /tmp/mf-cache-fabric4 | tee /tmp/mf-cache-fabric4.log
+          grep -q MATRIXFLOW_CACHE_FABRIC4_VERIFY_PASS /tmp/mf-cache-fabric4.log
+          test "$(grep -c '^FABRIC_CASE ' /tmp/mf-cache-fabric4.log)" -eq 2
       - name: Verify truth table and measure cache working sets
         run: |
           set -euo pipefail
