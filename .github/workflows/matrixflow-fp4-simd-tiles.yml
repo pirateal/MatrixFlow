@@ -23,8 +23,8 @@ jobs:
         run: |
           mkdir -p simd-results
           { date -u; uname -a; lscpu; } | tee simd-results/runner.txt
-      - name: Compile
-        run: cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_tcg_fp4_simd_tiles.c -o simd-results/bench
+      - name: Compile and capture vectorization report
+        run: cc -O3 -march=native -std=c11 -Wall -Wextra -Werror -fopt-info-vec-optimized=simd-results/vectorization.txt experiments/emulator_overlay/matrixflow_tcg_fp4_simd_tiles.c -o simd-results/bench
       - name: Run and validate
         run: |
           ./simd-results/bench | tee simd-results/results.jsonl
@@ -35,7 +35,7 @@ jobs:
           assert len(profiles)==3, profiles
           assert all(x["vector_checksum"]==x["scalar_checksum"] for x in profiles), profiles
           assert rows[-1]["status"]=="PASS"
-          print("PASS: vector-across-tiles and scalar reference checksums match.")
+          print("PASS: plane-major FP4 tile kernel and scalar reference checksums match.")
           PY
       - uses: actions/upload-artifact@v4
         if: always()
