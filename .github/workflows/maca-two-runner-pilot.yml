@@ -149,7 +149,7 @@ jobs:
             native-tournament-${{ matrix.arch }}.json
             hardware-native.json
           retention-days: 14
-      - name: Publish native benchmark summary
+      - name: Publish cache-aware tournament summary
         env:
           REPORT: native-tournament-${{ matrix.arch }}.json
           GITHUB_STEP_SUMMARY: ${{ github.step_summary }}
@@ -157,12 +157,11 @@ jobs:
           python - <<'PY'
           import json, os
           r=json.load(open(os.environ["REPORT"]))
+          h=r["hardware_profile"]
           with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
-              f.write(f"# Native CPU tournament: {r['hardware_profile']['cpu']['architecture']}\n\n")
-              f.write(f"- CPU: {r['hardware_profile']['cpu']['model']}\n")
-              f.write(f"- Exact int32 correctness: {'PASS' if r['correct'] else 'FAIL'}\n")
-              f.write(f"- INT8 winner: tile {r['int8']['winner_tile']} at {r['int8']['winner_median_ms']:.4f} ms\n")
-              f.write(f"- Packed FP4 winner: tile {r['fp4_packed']['winner_tile']} at {r['fp4_packed']['winner_median_ms']:.4f} ms\n")
-              f.write(f"- FP4 vs NumPy int32: {r['fp4_packed']['winner_vs_dense_percent']:+.2f}% (negative is faster)\n")
-              f.write(f"- Packed FP4 input storage reduction: {r['fp4_packed']['input_bytes']['storage_reduction_percent']:.1f}%\n")
+              f.write(f"# Cache-aware CPU tournament: {h['cpu']['architecture']}\n\n")
+              f.write(f"- CPU: {h['cpu']['model']}\n")
+              f.write(f"- All exact correctness gates: {'PASS' if r['all_exact'] else 'FAIL'}\n")
+              for w in r["workloads"]:
+                  f.write(f"- {w['name']} {w['shape']}: INT8 tile {w['int8']['winner_tile']} {w['int8']['winner_median_ms']:.3f} ms; FP4 tile {w['fp4_packed']['winner_tile']} {w['fp4_packed']['winner_median_ms']:.3f} ms; FP4 storage reduction {w['fp4_packed']['input_bytes']['storage_reduction_percent']:.0f}%; estimated cache fit {w['working_set_bytes']['fp4_cache_fit_estimate']}\n")
           PY
