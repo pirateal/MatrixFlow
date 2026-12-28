@@ -24,8 +24,8 @@ MODELS = [
         "architecture": "dense",
         "total_parameters": "1.7B",
         "active_parameters": "1.7B",
-        "chat_prefix": "<|im_start|>user\\n",
-        "chat_suffix": "<|im_end|>\\n<|im_start|>assistant\\n<think>\\n</think>\\n",
+        "chat_prefix": "<|im_start|>user\n",
+        "chat_suffix": "<|im_end|>\n<|im_start|>assistant\n<think>\n</think>\n",
     },
     {
         "key": "llama32_1b_q4km",
@@ -34,8 +34,8 @@ MODELS = [
         "architecture": "dense",
         "total_parameters": "1.0B",
         "active_parameters": "1.0B",
-        "chat_prefix": "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\\n\\n",
-        "chat_suffix": "<|eot_id|><|start_header_id|>assistant<|end_header_id|>\\n\\n",
+        "chat_prefix": "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\n",
+        "chat_suffix": "<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n",
     },
     {
         "key": "gemma3_1b_q4km",
@@ -44,8 +44,8 @@ MODELS = [
         "architecture": "dense",
         "total_parameters": "1.0B",
         "active_parameters": "1.0B",
-        "chat_prefix": "<start_of_turn>user\\n",
-        "chat_suffix": "<end_of_turn>\\n<start_of_turn>model\\n",
+        "chat_prefix": "<start_of_turn>user\n",
+        "chat_suffix": "<end_of_turn>\n<start_of_turn>model\n",
     },
     {
         "key": "phi4_mini_q4km",
