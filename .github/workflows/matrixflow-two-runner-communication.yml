@@ -368,7 +368,7 @@ jobs:
           test -f /tmp/mf-probe-ready
           FP="$(sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')"
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments" \
-            -f body="MFCOMM_${GITHUB_RUN_ID}_BOB_READY hostkey=$FP" >/dev/null
+            -f body="MFCOMM_${GITHUB_RUN_ID}_BOB_READY hostkey=$FP user=$(id -un)" >/dev/null
           echo "MFC_BOB_TUN_SSH_PROBE_READY=PASS"
 
       - name: Wait for Machine A tests and verify server results
