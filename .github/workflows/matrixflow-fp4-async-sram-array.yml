@@ -25,11 +25,7 @@ jobs:
           sudo apt-get install -y iverilog
       - name: Simulate four SRAM-backed FP4 tiles
         run: |
-          iverilog -g2012 -Wall -s tb_matrixflow_fp4_async_sram_array_2x2 \
-            -o fp4_async_sram_array_tb \
-            experiments/cache_circuits/fp4_async_sram_read_tile.sv \
-            experiments/cache_circuits/fp4_async_sram_array_2x2.sv \
-            experiments/cache_circuits/tb_fp4_async_sram_array_2x2.sv
+          iverilog -g2012 -Wall -s tb_matrixflow_fp4_async_sram_array_2x2 -o fp4_async_sram_array_tb experiments/cache_circuits/fp4_async_tile.sv experiments/cache_circuits/fp4_async_sram_read_tile.sv experiments/cache_circuits/fp4_async_sram_array_2x2.sv experiments/cache_circuits/tb_fp4_async_sram_array_2x2.sv
           vvp fp4_async_sram_array_tb | tee fp4-async-sram-array-results.txt
           grep -q "PASS: 65536 combinations over four independent 128x8 SRAM truth tables" fp4-async-sram-array-results.txt
       - uses: actions/upload-artifact@v4

@@ -20,13 +20,7 @@ jobs:
       - name: Validate packer and build 32x32 logic image
         run: |
           mkdir -p fp4-image
-          python experiments/cache_circuits/fp4_lut_image.py --self-test \
-            --rows 32 --cols 32 \
-            --ops nonlinear xor_product add mul xor sub \
-            --alignment 64 \
-            --output fp4-image/fp4_logic_image.bin \
-            --manifest fp4-image/fp4_logic_image.json \
-            --memhex fp4-image/fp4_logic_image.mem
+          python experiments/cache_circuits/fp4_lut_image.py --self-test --rows 32 --cols 32 --ops nonlinear xor_product add mul xor sub --alignment 64 --output fp4-image/fp4_logic_image.bin --manifest fp4-image/fp4_logic_image.json --memhex fp4-image/fp4_logic_image.mem
           python - <<'PY'
           import hashlib, json, pathlib
           p=pathlib.Path("fp4-image")
