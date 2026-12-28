@@ -2,7 +2,7 @@ name: MACA Hardware Discovery and Kernel Tournament
 
 on:
   push:
-    branches: [main, maca-two-runner-pilot, maca-hardware-tournament, maca-native-cpu-tournament]
+    branches: [main, maca-two-runner-pilot, maca-hardware-tournament, maca-native-cpu-tournament, maca-fp4-packed-kernel]
     paths:
       - ".github/workflows/maca-two-runner-pilot.yml"
       - "experiments/maca_pilot/**"
