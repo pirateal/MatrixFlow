@@ -24,6 +24,8 @@ def main() -> None:
 
     connection = json.loads(args.connection.read_text(encoding="utf-8"))
     url = connection["url"]
+    from urllib.parse import urlsplit
+    print(f"Connecting to WSS host: {urlsplit(url).hostname}", flush=True)
     secret = bytes.fromhex(connection["secret_hex"])
     stream = None
     last_error = None
