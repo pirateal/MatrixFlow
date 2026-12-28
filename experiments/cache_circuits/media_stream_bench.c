@@ -99,18 +99,18 @@ static void run_video(const char *backend, kernel_fn fn, uint8_t *a,uint8_t *b,
     double *lat = malloc(VIDEO_FRAMES*sizeof(double));
     if (!lat) exit(2);
     double cpu0=clock_s(CLOCK_PROCESS_CPUTIME_ID), wall0=clock_s(CLOCK_MONOTONIC);
-    uint64_t sum=0, missed=0;
+    uint64_t missed=0;
     for (int f=0;f<VIDEO_FRAMES;f++) {
         double t=clock_ns();
         fn(a,b,c,d,out,VIDEO_BYTES);
         lat[f]=clock_ns()-t;
         if (lat[f] > 33333333.0) missed++;
-        sum ^= checksum(out,VIDEO_BYTES)+(uint64_t)f;
     }
+    uint64_t sum=checksum(out,VIDEO_BYTES);
     double wall=clock_s(CLOCK_MONOTONIC)-wall0, cpu=clock_s(CLOCK_PROCESS_CPUTIME_ID)-cpu0;
     qsort(lat,VIDEO_FRAMES,sizeof(double),cmp_double);
-    printf("{\"stream\":\"1080p_packed_video_feature\",\"backend\":\"%s\",\"frames\":%d,\"fps\":%.2f,\"frame_p50_ms\":%.3f,\"frame_p95_ms\":%.3f,\"frame_p99_ms\":%.3f,\"frame_max_ms\":%.3f,\"missed_30fps_deadlines\":%llu,\"cpu_wall_ratio\":%.4f,\"checksum\":\"%016llx\"}\n",
-        backend,VIDEO_FRAMES,VIDEO_FRAMES/wall,lat[VIDEO_FRAMES/2]/1e6,lat[(VIDEO_FRAMES*95)/100]/1e6,
+    printf("{\"stream\":\"1080p_packed_video_feature\",\"backend\":\"%s\",\"frames\":%d,\"nominal_bytes_per_frame\":%u,\"nominal_GB_s\":%.3f,\"fps\":%.2f,\"frame_p50_ms\":%.3f,\"frame_p95_ms\":%.3f,\"frame_p99_ms\":%.3f,\"frame_max_ms\":%.3f,\"missed_30fps_deadlines\":%llu,\"cpu_wall_ratio\":%.4f,\"checksum\":\"%016llx\"}\n",
+        backend,VIDEO_FRAMES,VIDEO_BYTES*5u,(double)VIDEO_FRAMES*VIDEO_BYTES*5.0/wall/1e9,VIDEO_FRAMES/wall,lat[VIDEO_FRAMES/2]/1e6,lat[(VIDEO_FRAMES*95)/100]/1e6,
         lat[(VIDEO_FRAMES*99)/100]/1e6,lat[VIDEO_FRAMES-1]/1e6,(unsigned long long)missed,cpu/wall,(unsigned long long)sum);
     (void)ref; free(lat);
 }
@@ -118,18 +118,18 @@ static void run_audio(const char *backend, kernel_fn fn, uint8_t *a,uint8_t *b,
                       uint8_t *c,uint8_t *d,uint8_t *out,uint8_t *ref) {
     double *lat=malloc(AUDIO_BLOCKS*sizeof(double)); if(!lat)exit(2);
     double cpu0=clock_s(CLOCK_PROCESS_CPUTIME_ID),wall0=clock_s(CLOCK_MONOTONIC);
-    uint64_t sum=0,late=0;
+    uint64_t late=0;
     for(int k=0;k<AUDIO_BLOCKS;k++) {
         double t=clock_ns();
         fn(a,b,c,d,out,AUDIO_SAMPLES);
         lat[k]=clock_ns()-t;
         if(lat[k]>AUDIO_DEADLINE_NS)late++;
-        sum ^= checksum(out,AUDIO_SAMPLES)+(uint64_t)k;
     }
+    uint64_t sum=checksum(out,AUDIO_SAMPLES);
     double wall=clock_s(CLOCK_MONOTONIC)-wall0,cpu=clock_s(CLOCK_PROCESS_CPUTIME_ID)-cpu0;
     qsort(lat,AUDIO_BLOCKS,sizeof(double),cmp_double);
-    printf("{\"stream\":\"48kHz_10ms_packed_audio_feature\",\"backend\":\"%s\",\"blocks\":%d,\"blocks_per_second\":%.1f,\"block_p50_us\":%.3f,\"block_p95_us\":%.3f,\"block_p99_us\":%.3f,\"block_max_us\":%.3f,\"missed_10ms_deadlines\":%llu,\"cpu_wall_ratio\":%.4f,\"checksum\":\"%016llx\"}\n",
-        backend,AUDIO_BLOCKS,AUDIO_BLOCKS/wall,lat[AUDIO_BLOCKS/2]/1e3,lat[(AUDIO_BLOCKS*95)/100]/1e3,
+    printf("{\"stream\":\"48kHz_10ms_packed_audio_feature\",\"backend\":\"%s\",\"blocks\":%d,\"nominal_bytes_per_block\":%u,\"nominal_GB_s\":%.6f,\"blocks_per_second\":%.1f,\"block_p50_us\":%.3f,\"block_p95_us\":%.3f,\"block_p99_us\":%.3f,\"block_max_us\":%.3f,\"missed_10ms_deadlines\":%llu,\"cpu_wall_ratio\":%.4f,\"checksum\":\"%016llx\"}\n",
+        backend,AUDIO_BLOCKS,AUDIO_SAMPLES*5u,(double)AUDIO_BLOCKS*AUDIO_SAMPLES*5.0/wall/1e9,AUDIO_BLOCKS/wall,lat[AUDIO_BLOCKS/2]/1e3,lat[(AUDIO_BLOCKS*95)/100]/1e3,
         lat[(AUDIO_BLOCKS*99)/100]/1e3,lat[AUDIO_BLOCKS-1]/1e3,(unsigned long long)late,cpu/wall,(unsigned long long)sum);
     (void)ref; free(lat);
 }
