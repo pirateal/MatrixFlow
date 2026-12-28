@@ -4,7 +4,7 @@ This module implements packed FP4 addition with runtime-selected CPU kernels.
 
 ## Data contract
 
-Each byte stores two 4-bit values: low nibble and high nibble. Addition is performed independently in each nibble, with carry from the low nibble into the high nibble. The high result is truncated modulo 16. The scalar routine defines the reference semantics.
+Each byte stores one two-digit base-16 value: low nibble and high nibble. Addition propagates carry from the low digit into the high digit and truncates the final result to eight bits. This is a two-nibble representation of one 8-bit value, not two independent FP4 lanes. A separate lane-wise operator should add the two FP4 values independently and return each lane's carry flag separately.
 
 ## Backends
 

@@ -80,3 +80,7 @@ A short C11 cache/memory baseline is now implemented in experiments/cache/. It r
 The profile uses three repeats and a fixed 16 MiB sequential read target per repeat. It is run on the same Ubuntu x86-64 and ARM64 workers already used for native C and ISA feature tests, so it adds measurement time without adding a separate macOS or Windows machine startup. JSON is saved as cache-results-ubuntu-latest and cache-results-ubuntu-24.04-arm.
 
 These measurements are exploratory. Working-set size is not a claim of guaranteed cache residency; latency transitions are evidence to investigate, not definitive cache-capacity boundaries. The next refinement is to correlate the latency curve with per-level cache topology, CPU affinity and available performance counters, then compare MatrixFlow's three memory representations using the same access contract.
+
+## Packed-FP4 SIMD baseline
+
+The first packed two-nibble arithmetic primitive now has scalar, AVX2, AVX-512 and NEON paths. Its measured correctness and throughput results are recorded in [fp4-simd-baseline-2026-12-28.md](fp4-simd-baseline-2026-12-28.md). Important semantic distinction: the current operation is two-digit base-16 addition with carry from the low nibble to the high nibble, not two independent FP4 lane additions. A lane-wise primitive with separate carry flags is the next operator to validate.
