@@ -2,7 +2,7 @@ import unittest
 from dataclasses import replace
 
 from moe_runtime import (
-    CacheCapacityError, CacheTier, ExpertWeightCache, MIXTRAL_8X7B,
+    CacheCapacityError, CacheTier, ExpertShardMap, ExpertWeightCache, MIXTRAL_8X7B,
     OLMOE_1B_7B, QWEN3_30B_A3B_INSTRUCT_2507, PagedKVCache, TopKRouter,
 )
 from tool_runtime import build_demo_registry, ToolCallController, ToolCallError
@@ -74,12 +74,13 @@ class PagedKVTests(unittest.TestCase):
     def test_prefix_share_and_copy_on_write(self):
         cache = self.make_cache()
         cache.create_sequence("parent")
-        cache.append("parent", 8)
+        cache.append("parent", 6)
         cache.fork_prefix("parent", "child")
         self.assertEqual(cache.stats()["physical_pages"], 2)
         cache.append("child", 1)
-        self.assertEqual(cache.sequence_tokens["child"], 9)
-        self.assertEqual(cache.sequence_tokens["parent"], 8)
+        self.assertEqual(cache.sequence_tokens["child"], 7)
+        self.assertEqual(cache.sequence_tokens["parent"], 6)
+        self.assertNotEqual(cache.sequences["child"][-1], cache.sequences["parent"][-1])
         self.assertEqual(cache.stats()["physical_pages"], 3)
         cache.release("child")
         cache.release("parent")
@@ -110,6 +111,16 @@ class RouterAndExpertCacheTests(unittest.TestCase):
         grouped = TopKRouter.dispatch([[3, 1, 0], [0, 4, 2]], 2)
         self.assertEqual(set(grouped), {0, 1, 2})
         self.assertEqual(len(grouped[0]), 1)
+
+    def test_distributed_expert_shard_plan(self):
+        shard_map = ExpertShardMap(num_experts=128, workers=4)
+        logits = [float(128 - expert) for expert in range(128)]
+        plan = shard_map.plan([logits], top_k=8, hidden_size=2048)
+        self.assertEqual(plan["assignments"], 8)
+        self.assertEqual(plan["unique_workers_per_token"], [4])
+        self.assertEqual(plan["activation_bytes_sent"], 4 * 2048 * 2)
+        self.assertEqual(plan["partial_output_bytes_returned"], 4 * 2048 * 2)
+        self.assertEqual(sum(plan["worker_expert_counts"].values()), 8)
 
     def test_expert_cache_lru(self):
         cache = ExpertWeightCache(110)
