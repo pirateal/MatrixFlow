@@ -10,6 +10,7 @@ on:
       - experiments/petals-eight-worker/test_petals_four_peer_multimodel.py
       - experiments/petals-eight-worker/run_server_ipfs.py
       - experiments/petals-eight-worker/run_worker_supervised.py
+      - experiments/petals-live-dashboard/README.md
   workflow_dispatch:
 
 permissions:
