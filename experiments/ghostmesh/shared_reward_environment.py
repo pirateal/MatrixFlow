@@ -148,13 +148,16 @@ def dequantize(fp4):
             [output[:-1]], [output[-1]]]
 
 def quantized_predict(fp4, row, role):
-    model = dequantize(fp4)
+    return predict_compiled(dequantize(fp4), row, role)
+
+def predict_compiled(model, row, role):
     _, p = forward_float(model, observation(row, role))
     return int(p >= 0.5)
 
 def evaluate_single(fp4, role, seed=88771, count=TEST_COUNT, shifted=False):
     samples = validation_samples(role, seed, count, shifted)
-    correct = sum(quantized_predict(fp4, row, role) == label for _,label,row in samples)
+    compiled = dequantize(fp4)
+    correct = sum(predict_compiled(compiled, row, role) == label for _,label,row in samples)
     return correct/count
 
 def train_agent(population: str, worker_id: str, role: int, experience_seed: int):
@@ -230,14 +233,16 @@ def policy_metrics(fp4_models, shifted=False):
     exact = {"clone":0,"parameter_average":0,"matrixflow_fusion":0}
     team_reward = {k:0 for k in exact}
     averaged = average_models(fp4_models["specialists"])
-    clone_model = fp4_models["clone"]
+    clone_model = dequantize(fp4_models["clone"])
+    average_model = dequantize(averaged)
+    specialist_models = [dequantize(m) for m in fp4_models["specialists"]]
     for _ in range(count):
         row = make_row(rng,shifted)
         truth_bits = [environment_target(i,row) for i in range(4)]
         predictions = {
-            "clone":[quantized_predict(clone_model,row,i) for i in range(4)],
-            "parameter_average":[quantized_predict(averaged,row,i) for i in range(4)],
-            "matrixflow_fusion":[quantized_predict(fp4_models["specialists"][i],row,i) for i in range(4)]
+            "clone":[predict_compiled(clone_model,row,i) for i in range(4)],
+            "parameter_average":[predict_compiled(average_model,row,i) for i in range(4)],
+            "matrixflow_fusion":[predict_compiled(specialist_models[i],row,i) for i in range(4)]
         }
         truth = compose(truth_bits)
         for method,bits in predictions.items():
