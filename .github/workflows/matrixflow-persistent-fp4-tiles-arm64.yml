@@ -1,0 +1,43 @@
+name: MatrixFlow Persistent FP4 Tile Benchmark (ARM64)
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_persistent_tiles.c"
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_adapter.c"
+      - ".github/workflows/matrixflow-persistent-fp4-tiles-arm64.yml"
+permissions:
+  contents: read
+jobs:
+  persistent-tiles-arm64:
+    # GitHub-hosted ARM64 runner; intended to provide a second CPU ISA family.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner
+        run: |
+          mkdir -p persistent-tile-arm64-results
+          { date -u; uname -a; lscpu; echo '--- cache ---'; for d in /sys/devices/system/cpu/cpu0/cache/index*; do echo "[$d]"; cat "$d"/{level,type,size,coherency_line_size,ways_of_associativity,number_of_sets} 2>/dev/null || true; done; } | tee persistent-tile-arm64-results/runner.txt
+      - name: Compile portable C baseline
+        run: |
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_tcg_fp4_persistent_tiles.c -o persistent-tile-arm64-results/bench
+      - name: Run persistent tile benchmark
+        run: |
+          ./persistent-tile-arm64-results/bench | tee persistent-tile-arm64-results/results.jsonl
+          python3 - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("persistent-tile-arm64-results/results.jsonl") if x.strip()]
+          profiles=[x for x in rows if x.get("type")=="persistent_tile"]
+          assert len(profiles)==3, profiles
+          assert all(x["fp4_checksum"]==x["scalar_checksum"] for x in profiles), profiles
+          assert rows[-1]["status"]=="PASS"
+          print("PASS: ARM64 persistent tile scalar/FP4 checksums match for all profiles.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-persistent-fp4-tile-arm64-results
+          path: persistent-tile-arm64-results/
+          retention-days: 14
