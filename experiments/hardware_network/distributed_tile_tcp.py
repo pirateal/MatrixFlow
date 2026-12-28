@@ -22,6 +22,11 @@ def matrices():
 def multiply(a,b,start,stop):
     return [[sum(a[r][k]*b[k][c] for k in range(N))%MOD for c in range(N)] for r in range(start,stop)]
 
+def multiply_repeated(a,b,start,stop,repeats):
+    tile=None
+    for _ in range(repeats): tile=multiply(a,b,start,stop)
+    return tile
+
 def digest(data): return hashlib.sha256(data).hexdigest()
 def tile_digest(tile): return digest(json.dumps(tile,separators=(",",":")).encode())
 
@@ -85,8 +90,12 @@ def worker_service(role,run_id,duration):
             a,b=task["a"],task["b"]
             if len(a)!=N or len(b)!=N or any(len(row)!=N for row in a+b):
                 raise ValueError("invalid matrix dimensions")
-            tile=multiply(a,b,start,stop)
-            result={"schema":"matrixflow.mfc1.tile-result.v1","role":role,
+            repeats=int(task.get("repeats",1))
+            if repeats<1 or repeats>250: raise ValueError("repeat count outside safe benchmark limit")
+            compute_start=time.perf_counter()
+            tile=multiply_repeated(a,b,start,stop,repeats)
+            compute_seconds=time.perf_counter()-compute_start
+            result={"schema":"matrixflow.mfc1.tile-result.v1","role":role,"compute_seconds":compute_seconds,"repeats":repeats,
                     "row_start":start,"row_stop":stop,"tile":tile,"tile_sha256":tile_digest(tile)}
             payload=json.dumps(result,separators=(",",":")).encode()
             conn.sendall(encode_frame({"kind":"TILE_RESULT","run_id":run_id,
@@ -96,23 +105,33 @@ def worker_service(role,run_id,duration):
 
 def controller(endpoint_dir,run_id,report_path):
     a,b=matrices()
-    tiles={"a":{"row_start":0,"row_stop":ROWS,"tile":multiply(a,b,0,ROWS)}}
+    repeats=100
+    baseline_start=time.perf_counter()
+    baseline=multiply_repeated(a,b,0,N,repeats)
+    baseline_seconds=time.perf_counter()-baseline_start
+    distributed_start=time.perf_counter()
+    local_start=time.perf_counter()
+    local_tile=multiply_repeated(a,b,0,ROWS,repeats)
+    local_compute_seconds=time.perf_counter()-local_start
+    tiles={"a":{"row_start":0,"row_stop":ROWS,"tile":local_tile,"compute_seconds":local_compute_seconds}}
     for role in ROLES[1:]:
         ep_path=pathlib.Path(endpoint_dir)/("mf-tcp-"+role)/"endpoint.json"
         ep=json.loads(ep_path.read_text())
         if ep.get("role")!=role: raise ValueError("peer endpoint role mismatch")
-        task={"matrix_size":N,"modulus":MOD,"row_start":ROLES.index(role)*ROWS,
+        task={"matrix_size":N,"modulus":MOD,"repeats":repeats,"row_start":ROLES.index(role)*ROWS,
               "row_stop":(ROLES.index(role)+1)*ROWS,"a":a,"b":b}
         payload=json.dumps(task,separators=(",",":")).encode()
         mid=digest(f"{run_id}:a:{role}:tile".encode())[:24]
         last=None
         for attempt in range(12):
             try:
+                network_start=time.perf_counter()
                 with socket.create_connection((ep["host"],ep["port"]),timeout=12) as sock:
                     sock.settimeout(25)
                     sock.sendall(encode_frame({"kind":"TILE_TASK","run_id":run_id,
                         "source":"a","target":role,"message_id":mid},payload))
                     meta,raw=recv_frame(sock)
+                round_trip_seconds=time.perf_counter()-network_start
                 if meta.get("kind")!="TILE_RESULT" or meta.get("run_id")!=run_id or meta.get("source")!=role or meta.get("target")!="a" or meta.get("message_id")!=mid:
                     raise ValueError("invalid tile response identity")
                 rec=json.loads(raw.decode()); start=task["row_start"]; stop=task["row_stop"]
@@ -120,8 +139,9 @@ def controller(endpoint_dir,run_id,report_path):
                     raise ValueError("worker returned wrong tile range")
                 if rec.get("tile_sha256")!=tile_digest(rec["tile"]) or len(rec["tile"])!=ROWS or any(len(row)!=N for row in rec["tile"]):
                     raise ValueError("worker tile integrity or shape failure")
+                rec["round_trip_seconds"]=round_trip_seconds
                 tiles[role]=rec
-                print(f"LIVE_MFC1_TILE_PASS {role} rows={start}:{stop} request={len(payload)}B response={len(raw)}B",flush=True)
+                print(f"LIVE_MFC1_TILE_PASS {role} rows={start}:{stop} request={len(payload)}B response={len(raw)}B compute={rec.get(chr(99)+chr(111)+chr(109)+chr(112)+chr(117)+chr(116)+chr(101)+chr(95)+chr(115)+chr(101)+chr(99)+chr(111)+chr(110)+chr(100)+chr(115)):.6f}s round_trip={round_trip_seconds:.3f}s",flush=True)
                 break
             except Exception as exc:
                 last=f"{type(exc).__name__}:{exc}"; time.sleep(2)
@@ -130,13 +150,15 @@ def controller(endpoint_dir,run_id,report_path):
     for role in ROLES:
         rec=tiles[role]
         for offset,row in enumerate(rec["tile"]): result[rec["row_start"]+offset]=row
-    reference=multiply(a,b,0,N)
+    distributed_seconds=time.perf_counter()-distributed_start
+    reference=baseline
     mismatches=[(r,c) for r in range(N) for c in range(N) if result[r][c]!=reference[r][c]]
     if mismatches: raise AssertionError(f"reference mismatch count={len(mismatches)} first={mismatches[0]}")
     report={"schema":"matrixflow.distributed-tile-tcp-result.v1",
       "transport":"MFC1 over live Pinggy TCP tunnels","nodes":list(ROLES),
       "matrix_size":N,"modulus":MOD,"operation":"C=A*B over Z16",
       "output_elements":N*N,"verified_elements":N*N,"reference_mismatches":0,
+      "benchmark":{"repeats":repeats,"single_node_baseline_seconds":baseline_seconds,"distributed_wall_seconds":distributed_seconds,"controller_local_tile_compute_seconds":local_compute_seconds,"remote_worker_compute_seconds":{r:tiles[r].get("compute_seconds",0.0) for r in ROLES[1:]},"remote_round_trip_seconds":{r:tiles[r].get("round_trip_seconds",0.0) for r in ROLES[1:]},"speedup_vs_single_node":baseline_seconds/distributed_seconds if distributed_seconds else None},
       "worker_tile_sha256":{r:tiles[r].get("tile_sha256",tile_digest(tiles[r]["tile"])) for r in ROLES},
       "result_sha256":tile_digest(result),"result":result}
     path=pathlib.Path(report_path); path.parent.mkdir(parents=True,exist_ok=True)
