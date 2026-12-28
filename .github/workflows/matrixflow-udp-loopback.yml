@@ -1,0 +1,38 @@
+name: MatrixFlow UDP Loopback NIC
+
+on:
+  push:
+    branches: [matrixflow-cache-hunter-v1]
+    paths:
+      - .github/workflows/matrixflow-udp-loopback.yml
+      - experiments/cache_nic/matrixflow_udp_loopback.py
+      - docs/engineering/matrixflow-cache-resident-nic.md
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  udp-loopback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-cache-hunter-v1
+      - name: Record CPU and cache topology
+        run: |
+          lscpu
+          grep . /sys/devices/system/cpu/cpu0/cache/index*/{level,type,size,coherency_line_size} 2>/dev/null || true
+      - name: Run UDP loopback latency and throughput test
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          python3 experiments/cache_nic/matrixflow_udp_loopback.py --packets 2000 | tee reports/udp-loopback.jsonl
+          grep -q 'MATRIXFLOW_UDP_LOOPBACK_PASS' reports/udp-loopback.jsonl
+      - name: Upload loopback report
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-udp-loopback-results
+          path: reports/
+          retention-days: 30
