@@ -191,7 +191,7 @@ class PagedKVCache:
                 break
             page = self.pages[page_id]
             take = min(remaining, page.token_count)
-            if take == page.token_count == self.page_tokens:
+            if take == page.token_count:
                 page.references += 1
                 self.sequences[child_id].append(page_id)
             else:
@@ -298,4 +298,55 @@ class ExpertWeightCache:
             "misses": self.misses,
             "evictions": self.evictions,
             "bytes_loaded": self.bytes_loaded,
+        }
+
+
+class ExpertShardMap:
+    """Round-robin expert placement and per-layer network traffic estimator."""
+
+    def __init__(self, num_experts: int, workers: int):
+        if num_experts <= 0 or workers <= 0:
+            raise ValueError("num_experts and workers must be positive")
+        self.num_experts = num_experts
+        self.workers = workers
+        self.owner = {expert: expert % workers for expert in range(num_experts)}
+
+    def plan(self, batch_logits: Sequence[Sequence[float]], top_k: int,
+             hidden_size: int, activation_bytes: int = 2) -> dict:
+        if hidden_size <= 0 or activation_bytes <= 0:
+            raise ValueError("hidden_size and activation_bytes must be positive")
+        worker_assignments = {worker: [] for worker in range(self.workers)}
+        unique_workers_per_token = []
+        for token_index, logits in enumerate(batch_logits):
+            selected = TopKRouter.route(logits, top_k)
+            token_workers = set()
+            for expert_id, router_weight in selected:
+                worker_id = self.owner[expert_id]
+                token_workers.add(worker_id)
+                worker_assignments[worker_id].append({
+                    "token": token_index,
+                    "expert": expert_id,
+                    "router_weight": router_weight,
+                })
+            unique_workers_per_token.append(len(token_workers))
+        vector_bytes = hidden_size * activation_bytes
+        worker_token_pairs = sum(unique_workers_per_token)
+        activation_bytes_sent = worker_token_pairs * vector_bytes
+        partial_output_bytes_returned = worker_token_pairs * vector_bytes
+        return {
+            "workers": self.workers,
+            "experts": self.num_experts,
+            "tokens": len(batch_logits),
+            "top_k": top_k,
+            "assignments": sum(len(v) for v in worker_assignments.values()),
+            "unique_workers_per_token": unique_workers_per_token,
+            "worker_expert_counts": {
+                str(worker): len(items) for worker, items in worker_assignments.items()
+            },
+            "activation_bytes_sent": activation_bytes_sent,
+            "partial_output_bytes_returned": partial_output_bytes_returned,
+            "estimated_total_bytes_per_layer": (
+                activation_bytes_sent + partial_output_bytes_returned
+            ),
+            "note": "One activation broadcast per token/worker and one locally aggregated partial output returned per token/worker; excludes framing, transport and retries.",
         }
