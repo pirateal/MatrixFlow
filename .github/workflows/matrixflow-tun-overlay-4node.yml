@@ -8,6 +8,7 @@ on:
     paths:
       - "experiments/network_node/tun_mux_overlay.py"
       - "experiments/network_node/tun_mux_overlay_test.py"
+      - "experiments/network_node/tun_mux_overlay_integration_test.py"
       - "experiments/network_node/tun_capability_probe.py"
       - ".github/workflows/matrixflow-tun-overlay-4node.yml"
 
@@ -31,8 +32,10 @@ jobs:
             experiments/network_node/tcp_mux.py \
             experiments/network_node/reverse_tcp_bridge.py \
             experiments/network_node/tun_mux_overlay.py \
-            experiments/network_node/tun_mux_overlay_test.py
+            experiments/network_node/tun_mux_overlay_test.py \
+            experiments/network_node/tun_mux_overlay_integration_test.py
           python experiments/network_node/tun_mux_overlay_test.py
+          python experiments/network_node/tun_mux_overlay_integration_test.py
 
   controller:
     needs: preflight
