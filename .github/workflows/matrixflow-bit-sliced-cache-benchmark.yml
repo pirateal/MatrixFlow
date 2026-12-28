@@ -1,0 +1,48 @@
+name: MatrixFlow Bit-Sliced Cache Fabric Benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/simd/**"
+      - "experiments/runner_probe/matrixflow_cpu_features.*"
+      - ".github/workflows/matrixflow-bit-sliced-cache-benchmark.yml"
+permissions:
+  contents: read
+jobs:
+  bit-sliced-cache:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inventory runner and cache
+        run: |
+          mkdir -p bit-sliced-results
+          { date -u; lscpu; echo '--- cache ---'; for d in /sys/devices/system/cpu/cpu0/cache/index*; do echo "[$d]"; cat "$d"/{level,type,size,coherency_line_size,ways_of_associativity,number_of_sets} 2>/dev/null || true; done; echo '--- virtualization ---'; systemd-detect-virt || true; } > bit-sliced-results/runner-inventory.txt
+      - name: Build correctness test
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/simd/test_fp4_kernels.c -o bit-sliced-results/test_fp4_kernels
+      - name: Exhaustive backend correctness
+        run: ./bit-sliced-results/test_fp4_kernels | tee bit-sliced-results/correctness.txt
+      - name: Build throughput benchmarks
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/simd/bench_fp4_kernels.c -o bit-sliced-results/bench_fp4
+          cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/simd/bench_fp4_lanes.c -o bit-sliced-results/bench_fp4_lanes
+      - name: Run base-16 packed arithmetic
+        run: ./bit-sliced-results/bench_fp4 --target-bytes 4194304 --repeats 3 | tee bit-sliced-results/base16.json
+      - name: Run independent FP4 lane arithmetic
+        run: ./bit-sliced-results/bench_fp4_lanes --target-bytes 4194304 --repeats 3 | tee bit-sliced-results/independent-lanes.json
+      - name: Optional hardware counters
+        continue-on-error: true
+        run: |
+          if command -v perf >/dev/null 2>&1; then
+            perf stat -e cycles,instructions,cache-references,cache-misses ./bit-sliced-results/bench_fp4 --target-bytes 4194304 --repeats 3 > bit-sliced-results/perf-run.json 2> bit-sliced-results/perf-counters.txt
+          else
+            echo "perf unavailable" > bit-sliced-results/perf-counters.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-bit-sliced-cache-${{ github.run_id }}
+          path: bit-sliced-results/
+          retention-days: 14
