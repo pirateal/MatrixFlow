@@ -298,3 +298,15 @@ Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52296610611/artifa
 
 **Storage boundary:** HOST is process/host RAM in this CPU runner. NVME is the CacheTier label for a regular file using explicit filesystem writes, reads and fsync. The GitHub runner does not establish the physical block device behind the temporary path, so this is not a physical NVMe benchmark. No device latency, sustained throughput, direct I/O, remote transport, DMA, CXL, RDMA or performance gain is claimed.
 
+## GitHub runner storage-device probe
+
+The page-boundary workflow now identifies the filesystem backing the GitHub runner temporary directory before reporting file-I/O figures. On run 52297452795, findmnt resolved the mount to ext4 on /dev/sda1. lsblk reported the parent /dev/sda as model Virtual Disk, rotational=true, with no NVMe transport. The device probe therefore correctly reported physical_nvme_verified=false.
+
+A 16 MiB temporary file was written, fsynced, read back and SHA-256 verified. The short run reported approximately 1,069.7 MiB/s write, 1,180.8 MiB/s read and 5.2 ms fsync. These are buffered filesystem measurements, and the reads may be served from the operating-system page cache. They do not prove physical-disk bandwidth or NVMe performance.
+
+Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52297452795
+
+Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52297452795/artifacts/18051910475
+
+The new device probe was compiled and executed as part of the page-boundary job; the complete workflow's 11 jobs passed. The probe reports NVMe only when a visible NVMe block device/transport appears in the mount's resolved device chain. This hosted runner did not expose one.
+
