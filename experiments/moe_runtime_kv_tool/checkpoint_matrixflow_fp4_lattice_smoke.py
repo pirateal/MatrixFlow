@@ -103,41 +103,67 @@ def _decompose_and_run_projection(
     tile_in: int = 128,
     rank_out: int = 8,
     rank_in: int = 8,
-) -> tuple[torch.Tensor, dict[str, Any], float]:
+) -> tuple[torch.Tensor, dict[str, Any], float, torch.Tensor]:
     from matrixflow_moe_lattice import (
         decompose_expert_bank,
         multi_expert_lattice_forward,
         multi_expert_storage_report,
     )
 
-    started = time.perf_counter()
-    lattice = decompose_expert_bank(
-        weights,
-        tile_out=tile_out,
-        tile_in=tile_in,
-        rank_out=rank_out,
-        rank_in=rank_in,
-        alternating_passes=0,
-        residual_group_size=128,
-        base_only_tolerance=0.01,
-        min_hybrid_error_improvement=0.10,
-        max_storage_fraction_of_fp16=0.75,
-        retain_lattice_base_for_calibration=True,
-    )
-    decomposition_seconds = time.perf_counter() - started
+    common = {
+        "tile_out": tile_out,
+        "tile_in": tile_in,
+        "rank_out": rank_out,
+        "rank_in": rank_in,
+        "alternating_passes": 0,
+        "residual_group_size": 128,
+        "base_only_tolerance": 0.01,
+        "min_hybrid_error_improvement": 0.10,
+        "max_storage_fraction_of_fp16": 0.75,
+    }
 
+    # Diagnostic-only path: retain the very compact base even when it fails
+    # the quality gate, so its accuracy can be measured rather than hidden.
     started = time.perf_counter()
-    output = multi_expert_lattice_forward(
-        inputs,
-        list(range(weights.shape[0])),
-        lattice,
+    diagnostic_lattice = decompose_expert_bank(
+        weights, **common, retain_lattice_base_for_calibration=True
     )
-    execution_seconds = time.perf_counter() - started
-    report = multi_expert_storage_report(lattice)
-    report["decomposition_seconds"] = decomposition_seconds
-    report["execution_seconds"] = execution_seconds
-    report["forward_storage_bytes"] = report["total_storage_bytes"]
-    return output, report, decomposition_seconds
+    diagnostic_decomposition_seconds = time.perf_counter() - started
+    started = time.perf_counter()
+    diagnostic_output = multi_expert_lattice_forward(
+        inputs, list(range(weights.shape[0])), diagnostic_lattice
+    )
+    diagnostic_execution_seconds = time.perf_counter() - started
+    report = multi_expert_storage_report(diagnostic_lattice)
+    report["diagnostic_base_decomposition_seconds"] = diagnostic_decomposition_seconds
+    report["diagnostic_base_execution_seconds"] = diagnostic_execution_seconds
+    report["diagnostic_base_storage_bytes"] = report["total_storage_bytes"]
+
+    # Normal policy path: let the existing quality/storage selector decide
+    # between a shared lattice+INT4 residual and the plain INT4 fallback.
+    started = time.perf_counter()
+    selected_lattice = decompose_expert_bank(
+        weights, **common, retain_lattice_base_for_calibration=False
+    )
+    selection_seconds = time.perf_counter() - started
+    started = time.perf_counter()
+    selected_output = multi_expert_lattice_forward(
+        inputs, list(range(weights.shape[0])), selected_lattice
+    )
+    selected_execution_seconds = time.perf_counter() - started
+    selected_report = multi_expert_storage_report(selected_lattice)
+    report["default_selector"] = {
+        "mode": selected_lattice.mode,
+        "selected_relative_error": selected_lattice.selected_relative_error,
+        "int4_baseline_relative_error": selected_lattice.int4_baseline_relative_error,
+        "storage_bytes": selected_lattice.storage_nbytes,
+        "storage_ratio_vs_bf16": selected_report["storage_ratio_vs_fp16"],
+        "selection_seconds": selection_seconds,
+        "execution_seconds": selected_execution_seconds,
+    }
+    return diagnostic_output, report, (
+        diagnostic_decomposition_seconds + selection_seconds
+    ), selected_output
 
 
 def run_matrixflow_comparison(
