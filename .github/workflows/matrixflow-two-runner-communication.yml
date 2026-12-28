@@ -319,6 +319,7 @@ jobs:
           sudo ssh-keygen -A
           sudo mkdir -p /run/sshd
           sudo install -o "$(id -un)" -g "$(id -gn)" -m 600 /tmp/mf_authorized_keys /etc/ssh/mf_authorized_keys
+          ls -l /etc/ssh/mf_authorized_keys
           sudo rm -f /run/sshd/mf-sshd.pid /tmp/mf-sshd-shell.pid
           echo "MFC_SSH_HOSTKEY_SHA256=$(sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')"
           echo "MFC_SSHD_INSTALLED=PASS"
@@ -420,6 +421,6 @@ jobs:
         if: always()
         run: |
           set +e
-          for f in /tmp/mf-bidir-server.pid /tmp/mf-sshd.pid /tmp/mf-bob-tun.pid; do
+          for f in /tmp/mf-bidir-server.pid /tmp/mf-sshd-shell.pid /tmp/mf-bob-tun.pid; do
             [ ! -f "$f" ] || sudo kill "$(cat "$f")" 2>/dev/null || true
           done
