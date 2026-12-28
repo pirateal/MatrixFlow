@@ -100,6 +100,10 @@ jobs:
             echo "selected=false" >> "$GITHUB_OUTPUT"
             echo "MFC_POOL_RELEASED=PASS candidate=$CANDIDATE_ID"
           fi
+      - uses: actions/setup-python@v5
+        if: steps.selection.outputs.selected == 'true'
+        with:
+          python-version: "3.10"
       - name: Install Petals CPU runtime on selected machines
         if: steps.selection.outputs.selected == 'true'
         run: |
