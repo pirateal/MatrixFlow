@@ -346,10 +346,10 @@ Artifact: [workflow run #52298847067](https://github.com/pirateal/MatrixFlow/act
 
 A second generation benchmark now uses llama.cpp's CPU backend to compare two Q4_K_M GGUF models under the same runner, 4-thread setting, user prompt, greedy decoding and requested output length:
 
-1. Dense: `tensorblock/Qwen_Qwen3-0.6B-GGUF`, `Qwen3-0.6B-Q4_K_M.gguf` (approximately 0.48 GB).
+1. Dense: `NANI-Nithin/Qwen3-0.6B-GGUF`, `Qwen3-0.6B-Q4_K_M.gguf` (approximately 0.48 GB).
 2. MoE: `tensorblock/Qwen1.5-MoE-A2.7B-Chat-GGUF`, `Qwen1.5-MoE-A2.7B-Chat-Q4_K_M.gguf` (approximately 8.84 GB; 14.3B total / 2.7B active parameters).
 
-The dedicated `checkpoint-q4-dense-vs-moe-cpu-token-speed` job builds llama.cpp for CPU, downloads both pinned GGUF files, starts one local inference server at a time, warms up, and performs two measured 24-token autoregressive generations. It records model revisions and file sizes, prefill tok/s, decode tok/s, decode ms/token, prompt/generated token counts, server startup time and per-run llama.cpp timings.
+The dedicated `checkpoint-q4-dense-vs-moe-cpu-token-speed` job builds llama.cpp for CPU, resolves immutable Hugging Face revisions, downloads both GGUF files, starts one local inference server at a time, warms up, and performs two measured 24-token autoregressive generations. The first attempt exposed a stale/missing file at the original dense-model repository revision (HTTP 404); the dense source was switched to `NANI-Nithin/Qwen3-0.6B-GGUF` before retrying. No Q4 throughput result is claimed until the corrected run completes. It records model revisions and file sizes, prefill tok/s, decode tok/s, decode ms/token, prompt/generated token counts, server startup time and per-run llama.cpp timings.
 
 This is a more apples-to-apples comparison between Q4 dense and Q4 MoE because both use the same inference engine and CPU backend. Compare these two results directly. The earlier Transformers FP32 Qwen3-0.6B 11.73 tok/s result is a separate runtime baseline and must not be treated as a controlled Q4 speed comparison.
 
