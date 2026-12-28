@@ -262,6 +262,20 @@ The runner recorded one HOST-to-file transfer and one file-to-HOST transfer, 32,
 
 **Boundary:** this proves real byte movement through process memory and filesystem file I/O, not physical NVMe identification, device-level latency, sustained throughput, durable storage, direct I/O, or remote-tier transfer. Host DRAM is the same CPU memory domain in this runner; LOCAL/REMOTE payload backends and DMA/CXL/RDMA remain unimplemented.
 
+## GitHub runner storage-device identification
+
+kv_storage_device_probe.py inspects the mount containing the requested directory with findmnt and follows its visible block-device chain with lsblk. It then writes a 16 MiB temporary file, fsyncs it, reads it back and verifies SHA-256.
+
+On the GitHub-hosted runner in workflow run 52297452795, the path resolved to an ext4 filesystem mounted from /dev/sda1, with parent /dev/sda reported by lsblk as model Virtual Disk, rotational=true, and no NVMe transport. The report therefore sets physical_nvme_verified=false. It does not infer the backing hardware hidden behind the virtual disk.
+
+The byte-verified 16 MiB file probe reported approximately 1,069.7 MiB/s write and 1,180.8 MiB/s read, with an fsync call around 5.2 ms. These are short buffered filesystem measurements; reads may be served from the OS page cache. They are not physical disk throughput, direct-I/O, latency-under-load or NVMe performance measurements.
+
+Workflow: [52297452795](https://github.com/pirateal/MatrixFlow/actions/runs/52297452795)
+
+Combined K/V and storage-probe artifact: [report bundle](https://github.com/pirateal/MatrixFlow/actions/runs/52297452795/artifacts/18051910475)
+
+The probe reports physical NVMe only if the visible device chain contains an NVMe disk or NVMe transport. On this runner it correctly remained unverified.
+
 ## Current limitations
 
 - This remains a control/memory architecture reference, not a complete model runtime.
@@ -276,7 +290,7 @@ The runner recorded one HOST-to-file transfer and one file-to-HOST transfer, 32,
 
 1. Carry model-produced activations through consecutive transformer layers and compare INT4 against the rank-32 hybrid on additional layers and dynamic routes.
 2. Measure expert-union residency, cache hit rates, weight-transfer costs and per-token latency on the CPU runner; keep INT4 as fallback.
-3. Identify the physical block device behind a selected spill path and benchmark it on a known NVMe host; add measured I/O latency, throughput, fsync cost and queue-depth comparisons before claiming NVMe performance.
+3. Run the storage probe on a host with a confirmed NVMe block device. Add explicit direct-I/O and queue-depth experiments, with warm/cold cache separation and repeated runs, before making device-throughput claims.
 4. Connect the MoE router/dispatch and KV page table to a common execution plan and the MHRF worker fabric.
 5. Integrate the allowlisted tool broker with a checkpoint-specific generation adapter and test tool-call/resume against real model output.
 6. Only then design the hardware-facing interface for router, page-table, expert-cache and tool-event controllers.
