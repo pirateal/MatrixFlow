@@ -144,6 +144,9 @@ int main(void) {
     const char *name; kernel_fn fn=choose_kernel(&name);
     fn(a,b,c,d,out,VIDEO_BYTES);
     if(memcmp(out,ref,VIDEO_BYTES)){fprintf(stderr,"video buffer correctness mismatch\n");return 3;}
+    scalar4(a,b,c,d,ref,AUDIO_SAMPLES);
+    fn(a,b,c,d,out,AUDIO_SAMPLES);
+    if(memcmp(out,ref,AUDIO_SAMPLES)){fprintf(stderr,"audio block correctness mismatch\\n");return 4;}
     printf("{\"schema\":\"matrixflow-media-stream-v1\",\"note\":\"Synthetic packed-nibble feature stage; not a video codec, audio decoder, or end-to-end media player\",\"video_frame_bytes_per_plane\":%u,\"video_total_working_set_bytes\":%u,\"audio_samples_per_block\":%u,\"audio_block_duration_ms\":10,\"selected_backend\":\"%s\",\"correctness\":\"PASS\"}\n",VIDEO_BYTES,VIDEO_BYTES*6,AUDIO_SAMPLES,name);
     run_video("scalar",scalar4,a,b,c,d,out,ref);
     run_video(name,fn,a,b,c,d,out,ref);
