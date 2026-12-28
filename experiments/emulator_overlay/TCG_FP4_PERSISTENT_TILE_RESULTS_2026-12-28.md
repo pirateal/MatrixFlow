@@ -94,3 +94,42 @@ The result supports investigating persistent CPU-resident FP4 execution tiles. I
 5. Add a persistent-tile QEMU TCG adapter prototype for a narrow arithmetic-only subset, retaining the existing TCI fallback and differential validation.
 
 Do not integrate this as the default QEMU backend until end-to-end guest workloads confirm a benefit.
+
+
+## Cross-architecture validation — ARM64
+
+A second workflow ran the same source and workload profiles on a GitHub-hosted ARM64 runner.
+
+- Workflow: https://github.com/actions/runs/52286540933
+- Repository workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52286540933
+- Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52286540933/artifacts/18046276625
+- Commit adding the ARM64 workflow: `3dcfb6b582a92927550f8bcac7791d0dcf34e3a9`
+- Runner image: Ubuntu 24.04 ARM64.
+- Guest-visible CPU: ARM Neoverse-N2, four visible cores.
+- Guest-visible cache: L1 data 64 KiB/core, L1 instruction 64 KiB/core, L2 unified 1 MiB/core, shared L3 128 MiB.
+- Compiler: `cc -O3 -march=native -std=c11 -Wall -Wextra -Werror`.
+
+| Profile | FP4 total (s) | Scalar total (s) | FP4 value-rounds/s (M) | Scalar value-rounds/s (M) | FP4 speedup |
+|---|---:|---:|---:|---:|---:|
+| 1 tile | 0.0093378 | 0.0370733 | 137.08 | 34.53 | 3.97× |
+| 16 tiles | 0.0295205 | 0.1184477 | 138.75 | 34.58 | 4.01× |
+| 128 tiles | 0.0613840 | 0.2367408 | 133.46 | 34.60 | 3.86× |
+
+All three ARM64 checksums match the scalar reference and the earlier x86-64 checksums exactly:
+- 1 tile: `002020af6e248a66`
+- 16 tiles: `ad69c230a2f18bb7`
+- 128 tiles: `35d08c74b688694b`
+
+### Cross-architecture interpretation
+
+The same portable C implementation, with `-march=native` allowing compiler targeting for each runner, measured 3.63×–5.29× on the AMD EPYC x86-64 runner and 3.86×–4.01× on the ARM Neoverse-N2 runner. The ARM64 run independently confirms correctness and a speed advantage for these exact recurrent bit-sliced workloads.
+
+This is evidence that the approach is not dependent on x86-specific instructions. It is not a controlled same-frequency or same-power comparison: the runners are different virtualized environments, and CPU clocks, host contention, and physical allocation are not established. It also does not isolate the cause of the speedup or demonstrate explicit SIMD instructions. No AVX or SVE intrinsics are called directly.
+
+### Updated next validation
+
+1. Add multiple independent accumulators and representative TCG basic-block mixes to test instruction-level scheduling and hide serial carry-chain latency.
+2. Add a scalar reference using the same loop structure and measure multiple repetitions with median/dispersion, while preserving checksums.
+3. Inspect generated x86-64 and AArch64 assembly to determine which compiler vectorization and bit-manipulation instructions are actually used.
+4. Add hardware performance counters where permitted; keep unavailable counters explicitly marked rather than inferred.
+5. Only then build a narrow QEMU TCG arithmetic integration prototype with TCI fallback and differential validation.
