@@ -1,0 +1,40 @@
+name: MatrixFlow Network Node ARM64 Smoke Test
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - ".github/workflows/matrixflow-network-node.yml"
+      - "experiments/network_node/**"
+permissions:
+  contents: read
+jobs:
+  arm64-node-smoke:
+    name: MatrixFlow network node / Ubuntu ARM64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record ARM host identity
+        run: |
+          mkdir -p network-node-output
+          uname -a | tee network-node-output/uname.txt
+          lscpu | tee network-node-output/lscpu.txt
+          cat /proc/meminfo | head -12 | tee network-node-output/memory.txt
+          python -c "import platform,json,os; print(json.dumps({'machine':platform.machine(),'processor':platform.processor(),'logical_cpus':os.cpu_count(),'platform':platform.platform()},indent=2))" | tee network-node-output/identity.json
+      - name: FP4 protocol unit tests
+        working-directory: experiments/network_node
+        run: python -m unittest -v
+      - name: TLS reverse-link and remote-work integration
+        working-directory: experiments/network_node
+        run: python integration_test.py | tee ../../network-node-output/integration.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-network-node-arm64
+          path: network-node-output/
+          retention-days: 14
