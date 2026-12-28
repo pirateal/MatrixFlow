@@ -20,7 +20,7 @@ on:
           - low-memory
           - windows-arm64
       runner_profile:
-        description: "Override automatic selection or run every verified profile"
+        description: "Override the project-type default and run on one selected profile"
         required: true
         type: choice
         default: auto
