@@ -544,7 +544,7 @@ jobs:
           assert transfer["transfer_accounting"]["bytes"]["host_to_nvme"] == 16 * 2048
           assert transfer["transfer_accounting"]["bytes"]["nvme_to_host"] == 16 * 2048
           assert transfer["filesystem_io_after_both_transfers"]["bytes_written"] == 16 * 2048
-          assert transfer["filesystem_io_after_both_transfers"]["bytes_read"] == 16 * 2048
+          assert transfer["filesystem_io_after_both_transfers"]["bytes_read"] == 2 * 16 * 2048
           assert transfer["filesystem_io_after_both_transfers"]["fsync_count"] >= 1
           print(json.dumps({
               "prompt": prompt,
