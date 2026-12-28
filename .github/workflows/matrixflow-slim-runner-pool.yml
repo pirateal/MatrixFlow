@@ -1,0 +1,45 @@
+name: MatrixFlow Ubuntu Slim Polling Worker
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - ".github/workflows/matrixflow-slim-runner-pool.yml"
+      - "experiments/runner_pool/**"
+  schedule:
+    - cron: "*/10 * * * *"
+permissions:
+  contents: read
+  issues: write
+jobs:
+  slim-worker:
+    name: MHRF ubuntu-slim (10-minute slot)
+    runs-on: ubuntu-slim
+    timeout-minutes: 14
+    concurrency:
+      group: mhrf-hosted-pool-ubuntu-slim
+      cancel-in-progress: false
+    steps:
+      - name: Checkout MatrixFlow worker sources
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            experiments/runner_pool
+            experiments/runner_probe
+      - name: Inventory and run short-lived slim worker
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          MHRF_SESSION_ID: matrixflow-hosted-pool-v1
+        shell: bash
+        run: python experiments/runner_pool/worker.py --worker-id ubuntu-slim --duration-minutes 10 --poll-seconds 30
+      - name: Upload slim inventory and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mhrf-ubuntu-slim-${{ github.run_id }}
+          path: runner-pool-output/
+          if-no-files-found: warn
+          retention-days: 14
