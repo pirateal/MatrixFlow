@@ -1,0 +1,41 @@
+name: MatrixFlow Runner Hardware Inventory
+on:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/runner_probe/**"
+      - ".github/workflows/matrixflow-runner-inventory.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: "Probe / \${{ matrix.name }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ubuntu-x64-standard, runner: ubuntu-latest }
+          - { name: ubuntu-arm64-standard, runner: ubuntu-24.04-arm }
+          - { name: ubuntu-x64-slim, runner: ubuntu-slim }
+          - { name: windows-x64-standard, runner: windows-latest }
+          - { name: windows-arm64-standard, runner: windows-11-arm }
+          - { name: macos-arm64, runner: macos-latest }
+          - { name: macos-intel-x64, runner: macos-15-intel }
+    runs-on: \${{ matrix.runner }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: experiments/runner_probe
+      - name: Collect actual runner hardware and OS inventory
+        shell: bash
+        run: |
+          python experiments/runner_probe/probe.py > runner-inventory.json
+          cat runner-inventory.json
+      - name: Preserve inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: "runner-inventory-\${{ matrix.name }}"
+          path: runner-inventory.json
+          if-no-files-found: error
