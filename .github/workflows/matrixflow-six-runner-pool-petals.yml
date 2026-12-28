@@ -21,7 +21,7 @@ env:
   MFC_POOL_ISSUE: "526"
   MODEL_NAME: bigscience/bloom-560m
   BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
-  MF_DHT_PREFIX: matrixflow-six-pool-${ github.run_id }
+  MF_DHT_PREFIX: matrixflow-six-pool-${{github.run_id}}
   MF_EXPECTED_BLOCKS: "24"
   MF_EXPECTED_WORKERS: "2"
   MF_ROUTE_TIMEOUT: "600"
@@ -37,8 +37,8 @@ env:
   PIP_NO_CACHE_DIR: "1"
 jobs:
   candidate:
-    name: Pool candidate ${ matrix.id } · ${ matrix.arch }
-    runs-on: ${ matrix.runner }
+    name: Pool candidate ${{matrix.id}} · ${{matrix.arch}}
+    runs-on: ${{matrix.runner}}
     timeout-minutes: 42
     strategy:
       fail-fast: false
@@ -52,9 +52,9 @@ jobs:
           - { id: candidate-05, arch: arm64, runner: ubuntu-24.04-arm }
           - { id: candidate-06, arch: arm64, runner: ubuntu-24.04-arm }
     env:
-      CANDIDATE_ID: ${ matrix.id }
-      REQUESTED_ARCH: ${ matrix.arch }
-      GH_TOKEN: ${ github.token }
+      CANDIDATE_ID: ${{matrix.id}}
+      REQUESTED_ARCH: ${{matrix.arch}}
+      GH_TOKEN: ${{github.token}}
     steps:
       - uses: actions/checkout@v4
       - name: Inventory this exact machine
@@ -67,10 +67,10 @@ jobs:
           set -euo pipefail
           REPORT="$(base64 -w0 inventory/hardware.json)"
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments" \
-            -f body="MFCPOOL_${ GITHUB_RUN_ID }_CANDIDATE id=$CANDIDATE_ID report=$REPORT" >/dev/null
+            -f body="MFCPOOL_${GITHUB_RUN_ID}_CANDIDATE id=$CANDIDATE_ID report=$REPORT" >/dev/null
       - uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-pool-${ matrix.id }-inventory
+          name: matrixflow-pool-${{matrix.id}}-inventory
           path: inventory/hardware.json
           retention-days: 7
       - name: Wait for pair selection
@@ -81,7 +81,7 @@ jobs:
           SELECT_BODY=""
           for i in $(seq 1 180); do
             COMMENTS="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments?per_page=100")"
-            SELECT_BODY="$(printf '%s' "$COMMENTS" | jq -r --arg marker "MFCPOOL_${ GITHUB_RUN_ID }_SELECTED" '.[] | select(.body | contains($marker)) | .body' | tail -1)"
+            SELECT_BODY="$(printf '%s' "$COMMENTS" | jq -r --arg marker "MFCPOOL_${GITHUB_RUN_ID}_SELECTED" '.[] | select(.body | contains($marker)) | .body' | tail -1)"
             [ -n "$SELECT_BODY" ] && break
             sleep 2
           done
@@ -116,8 +116,8 @@ jobs:
       - name: Start assigned Petals model blocks
         if: steps.selection.outputs.selected == 'true'
         env:
-          WORKER_ROLE: ${ steps.selection.outputs.role }
-          BLOCK_RANGE: ${ steps.selection.outputs.blocks }
+          WORKER_ROLE: ${{steps.selection.outputs.role}}
+          BLOCK_RANGE: ${{steps.selection.outputs.blocks}}
         timeout-minutes: 15
         run: |
           set -euo pipefail
@@ -167,7 +167,7 @@ jobs:
           RESULT=""
           for i in $(seq 1 750); do
             COMMENTS="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments?per_page=100")"
-            RESULT="$(printf '%s' "$COMMENTS" | jq -r --arg marker "MFCPOOL_${ GITHUB_RUN_ID }_PETALS_RESULT" '.[] | select(.body | contains($marker)) | .body' | tail -1)"
+            RESULT="$(printf '%s' "$COMMENTS" | jq -r --arg marker "MFCPOOL_${GITHUB_RUN_ID}_PETALS_RESULT" '.[] | select(.body | contains($marker)) | .body' | tail -1)"
             [ -n "$RESULT" ] && break
             kill -0 "$(cat petals-worker.pid)" 2>/dev/null || { tail -200 petals-worker.log; exit 1; }
             sleep 2
@@ -178,16 +178,16 @@ jobs:
       - name: Publish primary inference outcome
         if: always() && steps.selection.outputs.role == 'primary'
         env:
-          INFERENCE_OUTCOME: ${ steps.inference.outcome }
+          INFERENCE_OUTCOME: ${{steps.inference.outcome}}
         run: |
           set +e
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments" \
-            -f body="MFCPOOL_${ GITHUB_RUN_ID }_PETALS_RESULT status=$INFERENCE_OUTCOME" >/dev/null
+            -f body="MFCPOOL_${GITHUB_RUN_ID}_PETALS_RESULT status=$INFERENCE_OUTCOME" >/dev/null
       - name: Upload selected runner telemetry
         if: always() && steps.selection.outputs.selected == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-selected-${ matrix.id }-petals
+          name: matrixflow-selected-${{matrix.id}}-petals
           path: |
             inventory/hardware.json
             petals-worker.log
@@ -210,7 +210,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      GH_TOKEN: ${ github.token }
+      GH_TOKEN: ${{github.token}}
     steps:
       - uses: actions/checkout@v4
       - name: Wait for inventories, rank and publish selection
@@ -219,7 +219,7 @@ jobs:
           FOUND=0
           for i in $(seq 1 180); do
             gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments?per_page=100" > /tmp/mf-pool-comments.json
-            COUNT="$(jq --arg marker "MFCPOOL_${ GITHUB_RUN_ID }_CANDIDATE " '[.[] | select(.body | contains($marker))] | length' /tmp/mf-pool-comments.json)"
+            COUNT="$(jq --arg marker "MFCPOOL_${GITHUB_RUN_ID}_CANDIDATE " '[.[] | select(.body | contains($marker))] | length' /tmp/mf-pool-comments.json)"
             if [ "$COUNT" -ge 6 ]; then FOUND=1; break; fi
             sleep 2
           done
@@ -233,7 +233,7 @@ jobs:
           PRIMARY_L3="$(jq -r '.primary.l3_bytes/1048576|floor' /tmp/mf-pool-selection.json)"
           SECONDARY_L3="$(jq -r '.secondary.l3_bytes/1048576|floor' /tmp/mf-pool-selection.json)"
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments" \
-            -f body="MFCPOOL_${ GITHUB_RUN_ID }_SELECTED primary=$PRIMARY secondary=$SECONDARY policy=l3-first" >/dev/null
+            -f body="MFCPOOL_${GITHUB_RUN_ID}_SELECTED primary=$PRIMARY secondary=$SECONDARY policy=l3-first" >/dev/null
           echo "MFC_SIX_RUNNER_SELECTION=PASS primary=$PRIMARY ($PRIMARY_CPU, $PRIMARY_L3 MiB L3) secondary=$SECONDARY ($SECONDARY_CPU, $SECONDARY_L3 MiB L3)"
           {
             echo "## Same-runner hardware selection"
