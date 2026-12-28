@@ -153,6 +153,10 @@ jobs:
           python -m pip install --upgrade pip numpy
       - name: Discover native runner hardware
         run: python experiments/maca_pilot/hardware.py --output hardware-native.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: maca-native-candidate
+          path: native-candidate
       - name: Compile, verify and benchmark native kernel candidates
         run: |
           python experiments/maca_pilot/native_tournament.py \
