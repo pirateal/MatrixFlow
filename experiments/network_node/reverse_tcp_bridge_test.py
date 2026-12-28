@@ -9,8 +9,12 @@ from reverse_tcp_bridge import BridgeController, EchoHandler, run_worker_session
 
 
 def main():
-    token = "local-bridge-test-" + "a" * 48
-    controller = BridgeController(token, ["worker-01", "worker-02"], port=0)
+    repo = "local/matrixflow-test"
+    run_id = "local-run-001"
+    controller = BridgeController(
+        ["worker-01", "worker-02"], repo, run_id, "local", "local-sha",
+        auth_validator=lambda *args: None, port=0
+    )
     port = controller.start()
     url = "ws://127.0.0.1:%d/mfrpc" % port
     errors = []
@@ -18,8 +22,10 @@ def main():
 
     def run(name, role, target=None):
         try:
+            github_token = "local-worker-token-" + name + "-" + ("x" * 40)
             results[name] = run_worker_session(
-                url, token, name, role, target_worker=target, timeout=30
+                url, github_token, repo, run_id, name, role,
+                target_worker=target, timeout=30
             )
         except Exception as exc:
             errors.append((name, repr(exc)))
