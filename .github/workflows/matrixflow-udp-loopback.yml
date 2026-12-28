@@ -24,12 +24,19 @@ jobs:
         run: |
           lscpu
           grep . /sys/devices/system/cpu/cpu0/cache/index*/{level,type,size,coherency_line_size} 2>/dev/null || true
-      - name: Run UDP loopback latency and throughput test
+      - name: Run Python UDP reference benchmark
         run: |
           set -euo pipefail
           mkdir -p reports
-          python3 experiments/cache_nic/matrixflow_udp_loopback.py --packets 2000 | tee reports/udp-loopback.jsonl
-          grep -q 'MATRIXFLOW_UDP_LOOPBACK_PASS' reports/udp-loopback.jsonl
+          python3 experiments/cache_nic/matrixflow_udp_loopback.py --packets 2000 | tee reports/udp-loopback-python.jsonl
+          grep -q 'MATRIXFLOW_UDP_LOOPBACK_PASS' reports/udp-loopback-python.jsonl
+      - name: Compile native C++ UDP datapath
+        run: |
+          g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic experiments/cache_nic/matrixflow_udp_loopback.cpp -pthread -o matrixflow-udp-loopback
+      - name: Run native C++ UDP benchmark
+        run: |
+          ./matrixflow-udp-loopback 2000 | tee reports/udp-loopback-cxx.txt
+          grep -q 'MATRIXFLOW_CXX_UDP_LOOPBACK_PASS' reports/udp-loopback-cxx.txt
       - name: Upload loopback report
         uses: actions/upload-artifact@v4
         with:
