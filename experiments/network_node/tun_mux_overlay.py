@@ -442,6 +442,12 @@ class OverlayController:
                     for stop_event in self.pending_keepalive_stop.values():
                         stop_event.set()
                     self.pending_keepalive_stop.clear()
+                    # Complete the raw control-plane welcome before
+                    # starting MuxTunnel readers. Otherwise a reader can
+                    # consume the welcome JSON as the first Mux frame.
+                    for worker in sorted(self.router.node_ips):
+                        send_frame(self.pending[worker],
+                                   {"type": "welcome", "worker": worker})
                     for worker in sorted(self.router.node_ips):
                         self.muxes[worker] = MuxTunnel(
                             self.pending[worker],
@@ -449,9 +455,6 @@ class OverlayController:
                                 self.router.handle_open(source, metadata),
                             stream_id_start=1,
                         )
-                    for worker in sorted(self.router.node_ips):
-                        send_frame(self.pending[worker],
-                                   {"type": "welcome", "worker": worker})
                     self.ready.set()
                     print("ALL_WORKERS_READY", flush=True)
 
