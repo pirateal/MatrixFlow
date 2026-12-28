@@ -330,23 +330,69 @@ def run_lattice_batch_benchmark(connection, path, oidc_token):
     }
 
 
+def open_https_connection(host, port, max_attempts=10):
+    """Wait for ephemeral tunnel DNS/network readiness outside measured transfers."""
+    started = time.perf_counter()
+    retry_count = 0
+    retry_wait_seconds = 0.0
+    last_error = None
+    for attempt in range(max_attempts):
+        connection = http.client.HTTPSConnection(
+            host,
+            port,
+            timeout=8,
+            context=ssl.create_default_context(),
+        )
+        try:
+            connection.connect()
+            return (
+                connection,
+                time.perf_counter() - started,
+                retry_count,
+                retry_wait_seconds,
+            )
+        except OSError as exc:
+            connection.close()
+            # Certificate/protocol errors are not DNS propagation and must fail fast.
+            if isinstance(exc, ssl.SSLError):
+                raise
+            last_error = exc
+            if attempt + 1 >= max_attempts:
+                break
+            delay = min(0.75 + attempt * 0.5, 2.5)
+            retry_count += 1
+            retry_wait_seconds += delay
+            print(
+                "tunnel connection setup retry "
+                + str(retry_count)
+                + "/"
+                + str(max_attempts - 1)
+                + ": "
+                + str(exc)[:160],
+                flush=True,
+            )
+            time.sleep(delay)
+    raise ConnectionError(
+        "Tunnel DNS/TCP setup failed after "
+        + str(max_attempts)
+        + " attempts: "
+        + str(last_error)
+    )
+
+
 def main():
     endpoint = find_endpoint()
     parsed = urllib.parse.urlsplit(endpoint)
     oidc_token = get_oidc_token()
     request_path = (parsed.path.rstrip("/") if parsed.path else "") + "/echo"
 
-    # Measure DNS + TCP + TLS setup separately from payload round-trip timing.
-    context = ssl.create_default_context()
-    connection = http.client.HTTPSConnection(
-        parsed.hostname,
-        parsed.port or 443,
-        timeout=60,
-        context=context,
-    )
-    connect_started = time.perf_counter()
-    connection.connect()
-    connect_setup_seconds = time.perf_counter() - connect_started
+    # Resolve transient tunnel DNS propagation before measuring payloads.
+    (
+        connection,
+        connect_setup_seconds,
+        connect_startup_retry_count,
+        connect_retry_wait_seconds,
+    ) = open_https_connection(parsed.hostname, parsed.port or 443)
 
     try:
         # Warm up the tunnel and force the server to validate the OIDC token
@@ -402,6 +448,8 @@ def main():
             "transport": "HTTPS over Cloudflare Quick Tunnel; centrally relayed, not direct peer TCP",
             "connection_mode": "persistent HTTP/1.1 over one TLS connection",
             "connect_setup_seconds_dns_tcp_tls": connect_setup_seconds,
+            "connect_startup_retry_count": connect_startup_retry_count,
+            "connect_retry_wait_seconds": connect_retry_wait_seconds,
             "warmup_request_seconds": warmup_seconds,
             "warmup_sha256": warmup_digest,
             "measurement_method": (

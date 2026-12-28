@@ -81,3 +81,6 @@ The client reuses one already established TLS connection for both cases. It send
 The application-byte metric includes request and response frame bodies, but excludes HTTP headers, TLS records, and Cloudflare tunnel overhead. The timing includes client encode/decode work, request/response transfer, and server reference-kernel processing. Connection setup and the initial OIDC warm-up are excluded. This is a same-connection comparison, not a raw network bandwidth test.
 
 The expected architectural benefit is fewer round trips and less repeated batch-header overhead. Batching does not reduce the number of FP4 arithmetic operations. Later experiments can compare larger lattice groups, packed residuals, compression, and actual MatrixFlow tensor operators after this baseline is repeatable.
+
+
+Tunnel endpoint publication can precede public DNS propagation. The client therefore retries only initial DNS/TCP connection setup with bounded backoff (up to ten attempts); certificate/protocol errors still fail immediately. Connection setup duration, retry count and backoff wait are reported separately from steady-state request measurements. If the retry budget is exhausted, the test fails rather than counting startup waiting as transfer latency.
