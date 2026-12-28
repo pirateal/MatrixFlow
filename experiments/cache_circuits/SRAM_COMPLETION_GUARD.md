@@ -73,7 +73,7 @@ being issued before the previous memory cycle has completed.
 
 The Icarus Verilog test runs repeated read and write cycles with different
 request phases relative to the 100 MHz local reference. It checks:
-- no completion before the synchronizer and timer sequence has elapsed;
+- no completion during the first three reference-clock edges after request;
 - completion occurs for both read and write modes;
 - completion remains asserted while CE# remains active;
 - completion clears immediately when CE# is released;

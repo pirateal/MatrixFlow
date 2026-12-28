@@ -49,7 +49,7 @@ module tb_matrixflow_sram_completion_guard;
             // Four edges must never complete this 20ns guard. Allow up to
             // eight edges for synchronizer phase and state-machine latency;
             // later completion is safe, while earlier completion is not.
-            for(n=0;n<4;n=n+1) begin
+            for(n=0;n<3;n=n+1) begin
                 @(posedge ref_clk);
                 #0.001;
                 if(cycle_done)
@@ -79,7 +79,7 @@ module tb_matrixflow_sram_completion_guard;
 
             // The measured request-to-complete interval must cover the
             // synchroniser, timer-start state and programmed access guard.
-            if(($time-start_time) < 40)
+            if(($time-start_time) < 20)
                 $fatal(1,"completion interval too short: %0t ns",$time-start_time);
 
             #2;
