@@ -7,6 +7,7 @@ step before any dispatch.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Dict, Mapping, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -40,6 +41,33 @@ class OpenAICompatibleClient:
         self.api_key = api_key
         self.timeout_seconds = timeout_seconds
         self.max_response_bytes = max_response_bytes
+        self._metrics = {
+            "requests": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "wall_seconds": 0.0,
+            "prompt_eval_ms": 0.0,
+            "generation_eval_ms": 0.0,
+        }
+
+    def reset_metrics(self) -> None:
+        """Reset aggregate inference measurements for a fresh benchmark run."""
+        for key in self._metrics:
+            self._metrics[key] = 0.0 if key.endswith(("_seconds", "_ms")) else 0
+
+    def metrics_snapshot(self) -> Dict[str, Any]:
+        """Return measured aggregate rates; missing server counters remain null."""
+        m = dict(self._metrics)
+        wall = m["wall_seconds"]
+        generation_ms = m["generation_eval_ms"]
+        m["wall_tokens_per_second"] = (
+            m["completion_tokens"] / wall if wall > 0 and m["completion_tokens"] else None
+        )
+        m["decode_tokens_per_second"] = (
+            m["completion_tokens"] / (generation_ms / 1000.0)
+            if generation_ms > 0 and m["completion_tokens"] else None
+        )
+        return m
 
     def chat(
         self,
@@ -71,6 +99,7 @@ class OpenAICompatibleClient:
         if self.api_key:
             headers["Authorization"] = "Bearer " + self.api_key
         request = Request(self.endpoint, data=encoded, headers=headers, method="POST")
+        started = time.perf_counter()
         try:
             with urlopen(request, timeout=self.timeout_seconds) as response:
                 raw = response.read(self.max_response_bytes + 1)
@@ -84,8 +113,29 @@ class OpenAICompatibleClient:
             decoded = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ModelClientError("inference server returned invalid JSON") from exc
+        elapsed = time.perf_counter() - started
         if not isinstance(decoded, dict) or not isinstance(decoded.get("choices"), list) or not decoded["choices"]:
             raise ModelClientError("inference response has no choices")
+
+        # llama.cpp timings provide exact prompt/decode counters; usage is fallback.
+        usage = decoded.get("usage") if isinstance(decoded.get("usage"), dict) else {}
+        timings = decoded.get("timings") if isinstance(decoded.get("timings"), dict) else {}
+        prompt_tokens = timings.get("prompt_n", usage.get("prompt_tokens", 0))
+        completion_tokens = timings.get("predicted_n", usage.get("completion_tokens", 0))
+        prompt_ms = timings.get("prompt_ms", 0)
+        generation_ms = timings.get("predicted_ms", 0)
+        for value in (prompt_tokens, completion_tokens):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+                raise ModelClientError("inference response contains invalid token counts")
+        for value in (prompt_ms, generation_ms):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+                raise ModelClientError("inference response contains invalid timing counters")
+        self._metrics["requests"] += 1
+        self._metrics["prompt_tokens"] += int(prompt_tokens)
+        self._metrics["completion_tokens"] += int(completion_tokens)
+        self._metrics["wall_seconds"] += elapsed
+        self._metrics["prompt_eval_ms"] += float(prompt_ms)
+        self._metrics["generation_eval_ms"] += float(generation_ms)
         return decoded
 
     def chat_with_validated_tools(
