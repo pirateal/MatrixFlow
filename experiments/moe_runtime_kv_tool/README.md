@@ -300,3 +300,20 @@ The probe reports physical NVMe only if the visible device chain contains an NVM
 GitHub Actions is used as a CPU simulation and verification platform. It is not
 the final inference processor. Large model payloads are not downloaded in the
 default workflow; optional checkpoint jobs must be separately enabled.
+
+## Full-model CPU token-speed baseline
+
+`token_speed_benchmark.py` adds the first actual autoregressive token-speed measurement alongside the existing 30B-A3B layer-0 and KV-page experiments. It runs the dense `Qwen/Qwen3-0.6B` checkpoint end-to-end on CPU, with the checkpoint revision resolved from Hugging Face and checked against the expected `c1899de` prefix.
+
+The benchmark uses a fixed technical prompt, the model's chat template with thinking disabled, greedy next-token selection, and the model's own `past_key_values` cache. After one untimed warm-up it performs two measured generations of up to 24 tokens. It reports:
+
+- prompt prefill tokens/second;
+- decode tokens/second, counting only autoregressive decode forward calls after the first token;
+- decode milliseconds per token;
+- time to first token (model prefill time after tokenization);
+- end-to-end generated tokens/second, including prompt prefill;
+- model download time, model load time, CPU thread count and peak process RSS.
+
+Workflow: the `checkpoint-qwen3-small-cpu-token-speed` job in `matrixflow-moe-runtime-kv-tool-v1.yml`. Artifact: `matrixflow-qwen3-small-cpu-token-speed`.
+
+**Interpretation boundary:** this is a real full-model CPU autoregressive baseline, but it uses the dense 0.6B Qwen3 model so that the complete model fits a hosted CPU runner. It is not a speed result for Qwen3-30B-A3B, not a MatrixFlow-kernel speedup, and not yet a distributed multi-worker benchmark. The existing 30B-A3B experiments remain the separate sparse-layer, routing, quantization and KV architecture validation. The next comparison should use identical prompts and generated-token counts across the PyTorch baseline and a MatrixFlow execution path, with the same runner and thread settings.
