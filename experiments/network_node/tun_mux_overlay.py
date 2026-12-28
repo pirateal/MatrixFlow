@@ -40,10 +40,22 @@ NODE_IPS = {
     "worker-03": "10.239.0.13",
     "worker-04": "10.239.0.14",
 }
-MAX_TOTAL_PACKETS = 200_000
-MAX_TOTAL_BYTES = 256 * 1024 * 1024
-MAX_NODE_PACKETS = 80_000
-MAX_NODE_BYTES = 64 * 1024 * 1024
+# Keep the default packet fabric tightly bounded. The distributed-LLM pilot may
+# raise these limits explicitly for its single, short-lived authenticated run.
+def _quota(name, default, ceiling):
+    try:
+        value = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        raise ValueError(f"invalid overlay quota: {name}")
+    if value < default or value > ceiling:
+        raise ValueError(f"overlay quota {name} must be between {default} and {ceiling}")
+    return value
+
+
+MAX_TOTAL_PACKETS = _quota("MATRIXFLOW_OVERLAY_MAX_TOTAL_PACKETS", 200_000, 40_000_000)
+MAX_TOTAL_BYTES = _quota("MATRIXFLOW_OVERLAY_MAX_TOTAL_BYTES", 256 * 1024 * 1024, 48 * 1024**3)
+MAX_NODE_PACKETS = _quota("MATRIXFLOW_OVERLAY_MAX_NODE_PACKETS", 80_000, 32_000_000)
+MAX_NODE_BYTES = _quota("MATRIXFLOW_OVERLAY_MAX_NODE_BYTES", 64 * 1024 * 1024, 40 * 1024**3)
 
 
 def recv_exact(sock, size):
