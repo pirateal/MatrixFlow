@@ -37,9 +37,11 @@ def bind(lib):
     sig=[ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_int]
     for name,pa,pb in (("mf_matmul_i8_i32",i8p,i8p),
                        ("mf_matmul_i4_packed_i32",u8p,u8p),
-                       ("mf_matmul_i4_lattice4d_i32",u8p,u8p)):
+                       ("mf_matmul_i4_lattice4d_i32",u8p,u8p),
+                       ("mf_matmul_i4_packed_avx2_i32",u8p,u8p)):
         f=getattr(lib,name); f.argtypes=[pa,pb,i32p,*sig]; f.restype=None
-    return lib.mf_matmul_i8_i32,lib.mf_matmul_i4_packed_i32,lib.mf_matmul_i4_lattice4d_i32
+    return (lib.mf_matmul_i8_i32,lib.mf_matmul_i4_packed_i32,
+            lib.mf_matmul_i4_lattice4d_i32,lib.mf_matmul_i4_packed_avx2_i32)
 
 def main():
     ap=argparse.ArgumentParser()
@@ -55,7 +57,7 @@ def main():
         cmd=[compiler,"-O3","-std=c++17","-fPIC","-shared","-march=native",args.source,"-o",so]
         build=subprocess.run(cmd,capture_output=True,text=True)
         if build.returncode: raise SystemExit("Compile failed:\n"+build.stderr)
-        lib=ctypes.CDLL(so); i8,row,lattice=bind(lib)
+        lib=ctypes.CDLL(so); i8,row,lattice,avx2=bind(lib)
         reports=[]
         for size in map(int,args.sizes.split(",")):
             rng=np.random.default_rng(20261228+size)
@@ -78,18 +80,23 @@ def main():
                 fn()
                 if not np.array_equal(out,ref): raise AssertionError(f"4D FP4 mismatch size={size} tile={tile}")
                 lattice_time=median_ms(fn)
+                fn=lambda:avx2(pa,pb,out,size,size,size,tile)
+                fn()
+                if not np.array_equal(out,ref): raise AssertionError(f"fused AVX2 FP4 mismatch size={size} tile={tile}")
+                avx2_time=median_ms(fn)
                 reports.append({"shape":[size,size,size],"tile":tile,"exact":True,
                     "packed_input_bytes":int(pa.nbytes+pb.nbytes),
                     "int8_input_bytes":int(a.nbytes+b.nbytes),
-                    "int8":int8_time,"row_fp4":row_time,"lattice4d_fp4":lattice_time,
+                    "int8":int8_time,"row_fp4":row_time,"lattice4d_fp4":lattice_time,"fused_avx2_fp4":avx2_time,
                     "row_fp4_vs_int8_percent":(row_time["median_ms"]/int8_time["median_ms"]-1)*100,
-                    "lattice_vs_row_percent":(lattice_time["median_ms"]/row_time["median_ms"]-1)*100})
+                    "lattice_vs_row_percent":(lattice_time["median_ms"]/row_time["median_ms"]-1)*100,
+                    "fused_avx2_vs_row_percent":(avx2_time["median_ms"]/row_time["median_ms"]-1)*100})
     result={"status":"passed","cpu":platform.processor() or platform.machine(),
       "platform":platform.platform(),"python":platform.python_version(),"compiler":compiler,
       "flags":cmd[1:-3],"repeats":7,"workloads":reports,
       "limitations":["Single hosted runner; exploratory timings only.",
        "The C++ FP4 kernels decode packed nibbles into bounded tile scratch buffers.",
-       "No SIMD-specific kernel is implemented by this smoke test.",
+       "Fused AVX2 path is runtime-dispatched on supported GCC/Clang x86 hosts; fallback uses the scalar packed kernel.",
        "Packed input byte counts exclude output and scratch buffers."]}
     Path(args.output).write_text(json.dumps(result,indent=2)+"\n")
     print(json.dumps(result,indent=2))
