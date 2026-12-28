@@ -35,7 +35,7 @@ jobs:
         with:
           sparse-checkout: |
             experiments/runner_probe
-          sparse-checkout-cone-mode: true
+          sparse-checkout-cone-mode: false
       - name: Record runner and sensor inventory
         shell: bash
         run: python experiments/runner_probe/deep_probe.py --repeats 3 --interval 5
