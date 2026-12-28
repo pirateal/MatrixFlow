@@ -446,9 +446,64 @@ counters where available, and bytes moved per generated token. That can reveal
 whether a MatrixFlow expert layout or cache-resident execution plan improves
 the MoE bottleneck rather than merely comparing model sizes.
 
+### Completed six-model measurements
+
+Workflow run [#267](https://github.com/pirateal/MatrixFlow/actions/runs/52306189375)
+completed successfully. All six Q4_K_M files were downloaded and executed by
+llama.cpp on the same four-logical-CPU Linux runner. The benchmark used four
+threads, greedy autoregressive decoding, one warm-up and two measured runs of
+24 generated tokens per model.
+
+| Model | Architecture | Parameters (total / active) | GGUF bytes | Median prefill | Median decode | Decode latency |
+|---|---|---:|---:|---:|---:|---:|
+| Qwen3-0.6B | Dense | 0.6B / 0.6B | 484,220,416 | 202.53 tok/s | **74.99 tok/s** | 13.34 ms/token |
+| Llama 3.2 1B Instruct | Dense | 1.0B / 1.0B | 807,694,464 | 88.08 tok/s | **43.00 tok/s** | 23.26 ms/token |
+| Qwen3-1.7B | Dense | 1.7B / 1.7B | 1,282,439,584 | 66.00 tok/s | **30.38 tok/s** | 32.92 ms/token |
+| Gemma 3 1B IT | Dense | 1.0B / 1.0B | 806,058,496 | 75.36 tok/s | **32.85 tok/s** | 30.45 ms/token |
+| Qwen1.5-MoE-A2.7B | MoE | 14.3B / 2.7B | 9,496,237,344 | 27.65 tok/s | **17.53 tok/s** | 57.03 ms/token |
+| Phi-4-mini Instruct | Dense | 3.8B / 3.8B | 2,491,874,688 | 24.96 tok/s | **13.46 tok/s** | 74.29 ms/token |
+
+The best decode rate in this six-model set was Qwen3-0.6B at 74.99 tok/s.
+Llama 3.2 1B reached 43.00 tok/s, while the other 1B-class dense model,
+Gemma 3 1B, reached 32.85 tok/s. Qwen3-1.7B reached 30.38 tok/s. Phi-4-mini
+was the slowest dense model at 13.46 tok/s. The 14.3B-total / 2.7B-active
+MoE model reached 17.53 tok/s: slower than the 1.7B Qwen3 and both 1B-class
+dense models, but faster than Phi-4-mini in this particular run.
+
+The result reinforces that active parameter count alone does not determine
+CPU decode speed. Expert-bank working-set size, routing, memory bandwidth,
+cache behaviour, model architecture and implementation all matter. The
+difference between Llama 3.2 1B and Gemma 3 1B also shows that similar
+parameter counts and file sizes do not guarantee equal throughput.
+
+**Measurement limits:** two measured repeats per model are an initial
+comparison, not a high-confidence statistical characterization. Prompt token
+counts vary by tokenizer. These are llama.cpp Q4_K_M CPU results, not
+MatrixFlow-kernel results, and the four-logical-CPU hosted VM is not the
+user's i5-10400 or a physical multi-socket server. Do not compare these
+numbers directly with the separate PyTorch FP32 benchmark.
+
+Artifact: [six-model raw JSON report](https://github.com/pirateal/MatrixFlow/actions/runs/52306189375/artifacts/18054342697).
+
+### Engineering implications and next measurements
+
+1. Keep Qwen3-0.6B as a fast dense smoke-test model and Llama 3.2 1B as a
+   second small dense candidate. Model quality and task suitability still need
+   a separate fixed evaluation before selecting a default.
+2. Treat Qwen1.5-MoE-A2.7B as a useful CPU MoE stress target, not as evidence
+   that sparse activation automatically makes CPU inference faster.
+3. Profile the MoE decode path by layer and expert: record selected expert IDs,
+   expert-weight bytes touched, resident-bank hits/misses, time waiting on
+   memory, and per-token latency. This is the evidence needed to target
+   MatrixFlow's expert-local lattice and cache-resident layouts.
+4. Run the same benchmark on a known physical CPU host, then compare
+   single-worker and multi-worker inference with communication costs included.
+   Keep model, quantization, prompt, output length and runtime build fixed.
+5. Add a modest task-quality gate (instruction following, structured output
+   and a short reasoning task) before treating raw tok/s as a model-selection
+   result.
+
 The expanded job is
 `checkpoint-q4-dense-vs-moe-cpu-token-speed` in
-`.github/workflows/matrixflow-moe-runtime-kv-tool-v1.yml`; its JSON artifact
-is `matrixflow-q4-dense-moe-cpu-token-speed`. It uses six models, two measured
-repeats each, and a 90-minute job limit. No speed results for the four newly
-added models are claimed until that workflow completes.
+`.github/workflows/matrixflow-moe-runtime-kv-tool-v1.yml`. It tests six
+models with two measured repeats each and a 90-minute job limit.
