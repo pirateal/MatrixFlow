@@ -9,6 +9,7 @@ on:
       - 'experiments/network_node/tun_mux_overlay.py'
       - 'experiments/network_node/slurm_overlay.py'
       - 'experiments/network_node/slurm_cpu_bench.cpp'
+      - 'experiments/network_node/tun_mux_overlay_integration_test.py'
       - '.github/workflows/matrixflow-slurm-overlay-benchmark.yml'
 
 permissions:
