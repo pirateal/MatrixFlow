@@ -266,7 +266,7 @@ def run_lattice_batch_benchmark(connection, path, oidc_token):
                 started = time.perf_counter()
                 coalescer = AdaptiveLatticeCoalescer(
                     max_tiles=tile_count,
-                    max_frame_bytes=MAX_FRAME_BYTES,
+                    max_frame_bytes=64 * 1024,
                     max_queue_delay_ms=5.0,
                 )
                 batches = coalescer.coalesce(tiles)
