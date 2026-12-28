@@ -1,6 +1,6 @@
 # MatrixFlow Four-Axis FP4 Asynchronous Controller
 
-**Status:** first clock-free combinational controller prototype committed; CI verification pending.  
+**Status:** clock-free combinational core, four-phase handshake model, and clocked reference all pass CI; physical timing remains unmeasured.  
 **Branch:** `matrixflow-cache-hunter-v1`
 
 ## Objective
@@ -133,3 +133,31 @@ This establishes a reproducible *simulation model* comparison:
 - Clocked reference: one accepted request per 10 ns cycle, with registered outputs.
 
 These are deliberately labelled simulation assumptions, not measured hardware characteristics. A fair physical comparison still requires a selected FPGA/ASIC target, safe asynchronous completion detection, placement/routing, and timing constraints. The next CI run will report both models and synthesize the clocked implementation so its register count and combinational path can be inspected.
+
+
+## Async versus clocked reference CI result — 2026-12-28
+
+GitHub Actions run [52209045042](https://github.com/pirateal/MatrixFlow/actions/runs/52209045042) completed successfully. Both the asynchronous handshake test and the 100 MHz clocked reference test passed 1,000 transactions each. The clocked synthesis step also completed.
+
+Yosys generic synthesis results:
+
+| Structure | Generic cells | Sequential bits | Longest reported path |
+|---|---:|---:|---:|
+| Combinational FP4 core | 208 | 0 | 16 logic edges |
+| Clocked controller hierarchy | 222 | 14 flip-flops | 1 logic edge from an input to a registered output |
+
+The clocked hierarchy consists of the same 208-cell combinational core plus 14 `$_DFF_PN0_` cells. Its reported one-edge path terminates at an output register; this is a register-boundary path report, not evidence that the entire FP4 computation is only one gate deep. The core's 16-edge path remains inside the combinational decision logic.
+
+### Do not compare the testbench rates as hardware performance
+
+The asynchronous testbench's 5,000 ns for 1,000 transactions implies 200 million transactions/s under its fixed simulated delays. The clocked testbench uses a 10 ns clock period, implying a 100 million requests/s model rate. These values arise from different, manually selected simulation timing assumptions. They are **not a fair physical throughput comparison**, do not establish a 2x asynchronous advantage, and say nothing about silicon propagation delay or safe completion detection.
+
+### Engineering conclusion
+
+The experiment has now demonstrated three separate facts:
+
+1. The MatrixFlow four-axis FP4 decision function is exhaustively verified across all 65,536 input combinations.
+2. It synthesizes as a genuinely clock-free combinational core with 208 generic Boolean cells and a 16-edge topological path.
+3. A synchronous wrapper can reuse that exact core and adds 14 output flip-flops in the current reference implementation.
+
+It has **not** demonstrated that the clock-free design is physically faster. The next meaningful milestone is target-specific FPGA mapping and timing, paired with a safe asynchronous completion mechanism (for example, properly constrained matched-delay bundled data or dual-rail completion detection). Measure request-to-result latency, sustained throughput, and resource use on the same target before drawing a performance conclusion.
