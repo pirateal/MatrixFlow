@@ -3,7 +3,7 @@ name: MatrixFlow Circuit Component Library
 on:
   push:
     branches:
-      - matrixflow-circuit-library-v1
+      - matrixflow-circuit-*
     paths:
       - "experiments/circuit_library/**"
       - ".github/workflows/matrixflow-circuit-library.yml"
