@@ -98,7 +98,7 @@ def main():
         forward = {}
         for source, target in ring:
             payload = (f"MatrixFlow packet {source} -> {target}:".encode()
-                       + bytes(range(256)) * 8)
+                       + bytes(range(256)) * 4)
             packet = ipv4_packet(NODE_IPS[source], NODE_IPS[target], payload)
             forward[(source, target)] = packet
             send_ip_packet(sessions[source][1], packet)
@@ -112,7 +112,7 @@ def main():
         reverse = {}
         for source, target in ring:
             payload = (f"MatrixFlow reverse {target} -> {source}:".encode()
-                       + bytes(reversed(range(256))) * 8)
+                       + bytes(reversed(range(256))) * 4)
             packet = ipv4_packet(NODE_IPS[target], NODE_IPS[source], payload)
             reverse[(target, source)] = packet
             send_ip_packet(sessions[target][1], packet)
