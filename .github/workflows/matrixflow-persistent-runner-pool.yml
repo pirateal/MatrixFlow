@@ -1,0 +1,57 @@
+name: MatrixFlow Persistent Hosted Runner Pool
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 */6 * * *"
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  persistent-worker:
+    name: "MHRF \${{ matrix.id }}"
+    runs-on: \${{ matrix.runs_on }}
+    timeout-minutes: 355
+    concurrency:
+      group: mhrf-hosted-pool-\${{ matrix.id }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        include:
+          - id: ubuntu-x64
+            runs_on: ubuntu-latest
+          - id: ubuntu-arm64
+            runs_on: ubuntu-24.04-arm
+          - id: ubuntu-slim
+            runs_on: ubuntu-slim
+          - id: windows-x64
+            runs_on: windows-latest
+          - id: windows-arm64
+            runs_on: windows-11-arm
+          - id: macos-arm64
+            runs_on: macos-latest
+          - id: macos-intel
+            runs_on: macos-15-intel
+
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+      - name: Inventory and run long-lived worker
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: \${{ github.repository }}
+          GITHUB_RUN_ID: \${{ github.run_id }}
+        shell: bash
+        run: python experiments/runner_pool/worker.py --worker-id "\${{ matrix.id }}" --duration-minutes 345 --poll-seconds 60
+      - name: Upload worker inventory and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mhrf-\${{ matrix.id }}-\${{ github.run_id }}
+          path: runner-pool-output/
+          if-no-files-found: warn
+          retention-days: 14
