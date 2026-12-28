@@ -15,6 +15,7 @@ on:
       - "experiments/distributed_tcp_fabric/mfnf_coordinator_session.py"
       - "experiments/distributed_tcp_fabric/test_mfnf_coordinator_tls.py"
       - "experiments/network_controller/durable_task_queue.py"
+      - "experiments/distributed_tcp_fabric/mfnf_multirunner_artifact_test.py"
       - ".github/workflows/mfnf-durable-tile-bridge.yml"
 permissions:
   contents: read
@@ -40,3 +41,70 @@ jobs:
         run: |
           python -m unittest discover -s experiments/distributed_tcp_fabric -p "test_mfnf_durable_*.py" -v
           python -m unittest discover -s experiments/distributed_tcp_fabric -p "test_mfnf_coordinator_tls.py" -v
+
+  multirunner-prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create durable tile and coordinator-only lease state
+        run: |
+          python experiments/distributed_tcp_fabric/mfnf_multirunner_artifact_test.py prepare --output "$RUNNER_TEMP/mfnf-state"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfnf-worker-task
+          path: ${{ runner.temp }}/mfnf-state/task/task.json
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfnf-coordinator-state
+          path: |
+            ${{ runner.temp }}/mfnf-state/tasks.sqlite
+            ${{ runner.temp }}/mfnf-state/lease.json
+          retention-days: 1
+
+  multirunner-worker:
+    needs: multirunner-prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: mfnf-worker-task
+          path: ${{ runner.temp }}/mfnf-task
+      - name: Execute tile on a separate hosted runner
+        run: |
+          python experiments/distributed_tcp_fabric/mfnf_multirunner_artifact_test.py execute --task "$RUNNER_TEMP/mfnf-task/task.json" --output "$RUNNER_TEMP/mfnf-result.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfnf-worker-result
+          path: ${{ runner.temp }}/mfnf-result.json
+          retention-days: 1
+
+  multirunner-commit:
+    needs: [multirunner-prepare, multirunner-worker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: mfnf-coordinator-state
+          path: ${{ runner.temp }}/mfnf-state
+      - uses: actions/download-artifact@v4
+        with:
+          name: mfnf-worker-result
+          path: ${{ runner.temp }}/mfnf-result
+      - name: Commit and independently verify remote result
+        run: |
+          python experiments/distributed_tcp_fabric/mfnf_multirunner_artifact_test.py commit --input "$RUNNER_TEMP/mfnf-state" --result "$RUNNER_TEMP/mfnf-result/mfnf-result.json"
