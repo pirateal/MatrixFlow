@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Four-client local WebSocket/MuxTunnel/IP-router integration test."""
+import hashlib
+import ipaddress
+import socket
+import struct
+import threading
+
+from tcp_mux import MuxTunnel
+from reverse_tcp_bridge import connect_websocket, recv_frame, send_frame, token_proof
+from tun_mux_overlay import (
+    MTU, NODE_IPS, OverlayController, recv_ip_packet, send_ip_packet
+)
+
+
+def ipv4_packet(source, destination, payload):
+    total = 20 + len(payload)
+    header = struct.pack(
+        "!BBHHHBBH4s4s",
+        0x45, 0, total, 0x4455, 0, 64, 6, 0,
+        ipaddress.IPv4Address(source).packed,
+        ipaddress.IPv4Address(destination).packed,
+    )
+    return header + payload
+
+
+def connect_worker(url, repo, run_id, node_id):
+    fake_token = "local-test-token-" + node_id + "-" + ("z" * 40)
+    ws = connect_websocket(url, timeout=10)
+    challenge = recv_frame(ws)
+    nonce = challenge.get("nonce")
+    if challenge.get("type") != "challenge" or not isinstance(nonce, str):
+        raise AssertionError("controller challenge is missing")
+    send_frame(ws, {
+        "type": "hello", "node_id": node_id,
+        "repo": repo, "run_id": run_id,
+        "github_token": fake_token,
+        "proof": token_proof(fake_token, nonce, node_id, run_id),
+    })
+    welcome = recv_frame(ws)
+    if welcome != {"type": "welcome", "worker": node_id}:
+        raise AssertionError("controller welcome mismatch: %r" % (welcome,))
+    mux = MuxTunnel(ws, on_open=None, stream_id_start=2)
+    stream = mux.open_stream({
+        "kind": "tun_link", "node_id": node_id,
+        "virtual_ip": NODE_IPS[node_id], "mtu": MTU,
+    }, timeout=10)
+    stream.settimeout(10)
+    return mux, stream
+
+
+def main():
+    repo = "local/matrixflow-overlay-test"
+    run_id = "overlay-session-test-01"
+    controller = OverlayController(
+        repo, run_id, "local", "local-sha",
+        auth_validator=lambda *args: None, port=0
+    )
+    port = controller.start()
+    url = f"ws://127.0.0.1:{port}/mfrpc"
+    sessions = {}
+    errors = []
+    lock = threading.Lock()
+
+    def worker(node_id):
+        try:
+            mux, stream = connect_worker(url, repo, run_id, node_id)
+            with lock:
+                sessions[node_id] = (mux, stream)
+        except Exception as exc:
+            with lock:
+                errors.append((node_id, repr(exc)))
+
+    threads = [
+        threading.Thread(target=worker, args=(node_id,), daemon=True)
+        for node_id in sorted(NODE_IPS)
+    ]
+    try:
+        for thread in threads:
+            thread.start()
+        if not controller.ready.wait(10):
+            raise AssertionError("controller session barrier did not release four workers")
+        if not controller.router.links_ready.wait(10):
+            raise AssertionError("four multiplexed TUN links were not registered")
+        for thread in threads:
+            thread.join(10)
+        if errors:
+            raise AssertionError("worker connection errors: %r" % (errors,))
+        if set(sessions) != set(NODE_IPS):
+            raise AssertionError("not all workers opened a TUN stream")
+
+        ring = [
+            ("worker-01", "worker-02"),
+            ("worker-02", "worker-03"),
+            ("worker-03", "worker-04"),
+            ("worker-04", "worker-01"),
+        ]
+        forward = {}
+        for source, target in ring:
+            payload = (f"MatrixFlow packet {source} -> {target}:".encode()
+                       + bytes(range(256)) * 8)
+            packet = ipv4_packet(NODE_IPS[source], NODE_IPS[target], payload)
+            forward[(source, target)] = packet
+            send_ip_packet(sessions[source][1], packet)
+
+        for source, target in ring:
+            received = recv_ip_packet(sessions[target][1])
+            expected = forward[(source, target)]
+            if received != expected:
+                raise AssertionError("forward packet mismatch %s -> %s" % (source, target))
+
+        reverse = {}
+        for source, target in ring:
+            payload = (f"MatrixFlow reverse {target} -> {source}:".encode()
+                       + bytes(reversed(range(256))) * 8)
+            packet = ipv4_packet(NODE_IPS[target], NODE_IPS[source], payload)
+            reverse[(target, source)] = packet
+            send_ip_packet(sessions[target][1], packet)
+
+        for source, target in ring:
+            received = recv_ip_packet(sessions[source][1])
+            expected = reverse[(target, source)]
+            if received != expected:
+                raise AssertionError("reverse packet mismatch %s -> %s" % (target, source))
+
+        stats = controller.router.stats()
+        if stats["total_packets"] != 8:
+            raise AssertionError("expected 8 routed packets, got %d" % stats["total_packets"])
+        digest = hashlib.sha256(
+            b"".join(forward[key] + reverse[(key[1], key[0])] for key in ring)
+        ).hexdigest()
+        print("FOUR_CLIENT_MUX_IPV4_OVERLAY_LOCAL_PASS", {
+            "workers": len(sessions), "directed_packets": stats["total_packets"],
+            "bytes": stats["total_bytes"], "sha256": digest,
+        })
+    finally:
+        controller.close()
+        for mux, stream in sessions.values():
+            try:
+                stream.close()
+            except OSError:
+                pass
+            mux.close()
+        for thread in threads:
+            thread.join(2)
+
+
+if __name__ == "__main__":
+    main()
