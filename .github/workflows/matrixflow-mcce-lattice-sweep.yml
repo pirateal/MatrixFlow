@@ -1,0 +1,169 @@
+name: MatrixFlow MCCE Lattice Cell Sweep
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - "experiments/cache_compute/**"
+      - ".github/workflows/matrixflow-mcce-lattice-sweep.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-mcce-lattice-sweep-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    name: "Cell-size sweep / ${{ matrix.arch }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - name: Checkout MatrixFlow FP4 and cache sources
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/cache
+            experiments/cache_compute
+            experiments/runner_probe
+            experiments/simd
+
+      - name: Inventory actual runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/runner_probe/probe.py > runner-inventory.json
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          cc -O2 -std=c11 -Wall -Wextra -Werror \
+            -Iexperiments/runner_probe \
+            experiments/runner_probe/matrixflow_cpu_features.c \
+            experiments/runner_probe/cpu_feature_probe.c -o cpu_feature_probe
+          ./cpu_feature_probe > cpu-features.json
+          python experiments/runner_probe/validate_cpu_features.py cpu-features.json
+
+      - name: Build ARM SVE kernel when applicable
+        if: matrix.expected_arch == 'aarch64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror -march=armv8.2-a+sve \
+            -Iexperiments/runner_probe -Iexperiments/simd \
+            -c experiments/simd/matrixflow_fp4_sve.c -o "$RUNNER_TEMP/matrixflow_fp4_sve.o"
+
+      - name: Sweep square lattice cell dimensions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p cell-sweep
+          SVE_OBJECT=()
+          if [ "$(uname -m)" = "aarch64" ]; then
+            SVE_OBJECT+=("$RUNNER_TEMP/matrixflow_fp4_sve.o")
+          fi
+          for side in 8 16 32 64 128; do
+            echo "=== MCCE lattice cell ${side}x${side} ==="
+            cc -O3 -std=c11 -Wall -Wextra -Werror -DLATTICE_SIDE=${side} \
+              -Iexperiments/runner_probe -Iexperiments/simd \
+              experiments/runner_probe/matrixflow_cpu_features.c \
+              experiments/simd/matrixflow_fp4_kernels.c \
+              experiments/cache_compute/cache_compute_engine.c \
+              "${SVE_OBJECT[@]}" -o "$RUNNER_TEMP/mcce-${side}"
+            seed=$((1000 + side * 13))
+            "$RUNNER_TEMP/mcce-${side}" --max-bytes 67108864 --repeats 3 \
+              --order-seed "$seed" > "cell-sweep/mcce-${side}.json"
+            python -m json.tool "cell-sweep/mcce-${side}.json" > /dev/null
+            python experiments/cache_compute/validate_report.py "cell-sweep/mcce-${side}.json"
+          done
+
+      - name: Upload cell sweep measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-mcce-cell-sweep-${{ matrix.arch }}
+          path: |
+            runner-inventory.json
+            cpu-features.json
+            cell-sweep/
+          if-no-files-found: error
+          retention-days: 30
+
+  aggregate:
+    name: Compare cell dimensions across architectures
+    needs: sweep
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download both architecture datasets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: matrixflow-mcce-cell-sweep-*
+          path: sweep-artifacts
+          merge-multiple: false
+
+      - name: Produce cell-size comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import glob, json, os, statistics
+          files = glob.glob("sweep-artifacts/**/mcce-*.json", recursive=True)
+          assert len(files) == 10, f"Expected 10 reports (5 cell sizes x 2 arch), got {len(files)}"
+          rows = []
+          for path in sorted(files):
+              side = int(os.path.basename(path).split("-")[1].split(".")[0])
+              with open(path, encoding="utf-8") as f:
+                  report = json.load(f)
+              assert report["correctness"] == "passed"
+              assert report["lattice_cell_side"] == side
+              for profile in report["profiles"]:
+                  strategy = {x["id"]: x for x in profile["strategies"]}
+                  assert len({json.dumps(x["checksums"], sort_keys=True) for x in strategy.values()}) == 1
+                  speedup = strategy["A"]["median_ms"] / strategy["D"]["median_ms"]
+                  rows.append((report["architecture"], side, profile["bytes_per_input_array"], speedup))
+          lines = [
+              "# MatrixFlow MCCE lattice cell-size sweep",
+              "",
+              "Five square cell dimensions compiled independently on one fresh x86-64 and one fresh ARM64 allocation.",
+              "Each report contains three timed repetitions per strategy and five working-set sizes.",
+              "Speedup = A baseline median / D lattice median; above 1.0 means D is faster.",
+              "",
+              "| Architecture | Cell | Working set / array | D vs A |",
+              "|---|---:|---:|---:|",
+          ]
+          for arch, side, size, speedup in rows:
+              lines.append(f"| {arch} | {side}x{side} | {size:,} bytes | {speedup:.3f}x |")
+          lines += [
+              "",
+              "## Interpretation",
+              "",
+              "Select cell size by architecture and working-set range, not runner label alone.",
+              "This is a tuning sweep on one allocation per architecture; repeat winning configurations on fresh allocations before scheduler promotion.",
+              "The test changes cell dimensions while keeping the logical operation sequence and input values constant.",
+          ]
+          os.makedirs("cell-sweep-summary", exist_ok=True)
+          with open("cell-sweep-summary/CELL_SWEEP.md", "w", encoding="utf-8") as f:
+              f.write("\\n".join(lines) + "\\n")
+          print("\\n".join(lines))
+          PY
+
+      - name: Upload cell sweep report
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-mcce-cell-sweep-summary
+          path: cell-sweep-summary/CELL_SWEEP.md
+          if-no-files-found: error
+          retention-days: 30
