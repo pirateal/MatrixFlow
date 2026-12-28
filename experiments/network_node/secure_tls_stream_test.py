@@ -67,7 +67,9 @@ class TLSByteStreamTests(unittest.TestCase):
         self.assertFalse(errors)
         client, server = pair["client"], pair["server"]
         self.assertEqual(client.peer_fingerprint, self.pin)
-        self.assertEqual(server.peer_fingerprint, self.pin)
+        # The worker is authenticated by its short-lived GitHub token inside
+        # TLS; this TLS listener does not request a client certificate.
+        self.assertIsNone(server.peer_fingerprint)
 
         left_payload = os.urandom(65536)
         right_payload = os.urandom(32768)
