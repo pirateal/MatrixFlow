@@ -15,6 +15,8 @@ import math
 import os
 import sys
 import tempfile
+import statistics
+import time
 from pathlib import Path
 from typing import Any
 
@@ -76,6 +78,7 @@ def run_page_boundary_prefill(
     revision: str = DEFAULT_REVISION,
     page_tokens: int = 16,
 ) -> dict[str, Any]:
+    run_started = time.perf_counter()
     if page_tokens != 16:
         raise CheckpointMetadataError("this boundary experiment is fixed to 16 tokens/page")
     torch.set_num_threads(max(1, min(4, os.cpu_count() or 1)))
@@ -157,6 +160,7 @@ def run_page_boundary_prefill(
         tensors[key] = tensor
         selected_tensor_records.append(record)
 
+    model_tensor_fetch_seconds = time.perf_counter() - run_started
     kv_bytes_per_token = 2 * kv_heads * head_dim * 2
     key_steps: list[torch.Tensor] = []
     value_steps: list[torch.Tensor] = []
@@ -168,6 +172,9 @@ def run_page_boundary_prefill(
     page_count_after_token_17 = None
     payload_hashes: list[str] = []
     expected_payloads: list[bytes] = []
+    per_token_compute_seconds: list[float] = []
+    per_token_kv_append_seconds: list[float] = []
+    compute_loop_started = time.perf_counter()
 
     with tempfile.TemporaryDirectory(prefix="matrixflow-qwen3-kv-spill-") as spill_directory:
         spill_path = Path(spill_directory) / "qwen3-kv-pages.bin"
@@ -181,6 +188,7 @@ def run_page_boundary_prefill(
             sequence_id = "qwen3-layer0-prompt"
             payload_cache.create_sequence(sequence_id)
             for position, (token_id, embedding) in enumerate(zip(input_ids, embedding_batch)):
+                token_compute_started = time.perf_counter()
                 normalized = rms_norm(embedding, tensors["input_layernorm"], epsilon)
                 query = (tensors["q_proj"] @ normalized).reshape(q_heads, head_dim)
                 key = (tensors["k_proj"] @ normalized).reshape(kv_heads, head_dim)
@@ -233,7 +241,10 @@ def run_page_boundary_prefill(
                 )
                 if len(payload) != kv_bytes_per_token:
                     raise CheckpointMetadataError("unexpected serialized BF16 K/V byte count")
+                per_token_compute_seconds.append(time.perf_counter() - token_compute_started)
+                kv_append_started = time.perf_counter()
                 payload_cache.append(sequence_id, [payload])
+                per_token_kv_append_seconds.append(time.perf_counter() - kv_append_started)
                 expected_payloads.append(payload)
                 payload_hashes.append(hashlib.sha256(payload).hexdigest())
 
@@ -259,6 +270,8 @@ def run_page_boundary_prefill(
                     "bf16_kv_payload_bytes": len(payload),
                 })
 
+            layer0_compute_loop_seconds = time.perf_counter() - compute_loop_started
+            readback_started = time.perf_counter()
             roundtrip_payloads = [
                 payload_cache.read_token(sequence_id, index)
                 for index in range(len(expected_payloads))
@@ -271,11 +284,15 @@ def run_page_boundary_prefill(
             if full_sequence_roundtrip != expected_sequence:
                 raise CheckpointMetadataError("contiguous K/V sequence readback differs from payloads")
 
+            payload_readback_seconds = time.perf_counter() - readback_started
+
             # Spill the oldest full page to the filesystem tier, read the
             # complete mixed-tier sequence, then fetch it back into host RAM.
             page_ids = list(payload_cache.cache.sequences[sequence_id])
             spill_page_id = page_ids[0]
+            spill_started = time.perf_counter()
             payload_cache.spill_page(spill_page_id)
+            spill_seconds = time.perf_counter() - spill_started
             spilled_sequence = payload_cache.read_sequence(sequence_id)
             spill_exact = spilled_sequence == expected_sequence
             spill_snapshot = payload_cache.stats()
@@ -284,7 +301,9 @@ def run_page_boundary_prefill(
             if payload_cache.cache.pages[spill_page_id].tier != CacheTier.NVME:
                 raise CheckpointMetadataError("spilled page metadata did not move to NVME tier")
 
+            fetch_started = time.perf_counter()
             payload_cache.fetch_page(spill_page_id)
+            fetch_page_seconds = time.perf_counter() - fetch_started
             restored_sequence = payload_cache.read_sequence(sequence_id)
             restore_exact = restored_sequence == expected_sequence
             if not restore_exact:
@@ -337,6 +356,27 @@ def run_page_boundary_prefill(
                 "page_bytes": payload_cache.page_bytes,
             })
 
+    sorted_token_times = sorted(per_token_compute_seconds)
+    timing = {
+        "scope": "single 17-token layer-0 prefill; checkpoint fetch excluded from compute throughput",
+        "measurement_method": "perf_counter around each token's QKV, Q/K norm, RoPE, causal GQA, O projection, residual, post-attention norm and router; KV payload append timed separately",
+        "model_tensor_fetch_seconds": model_tensor_fetch_seconds,
+        "layer0_compute_loop_seconds": layer0_compute_loop_seconds,
+        "layer0_compute_tokens_per_second": len(input_ids) / sum(per_token_compute_seconds),
+        "per_token_compute_ms_mean": statistics.mean(per_token_compute_seconds) * 1000.0,
+        "per_token_compute_ms_median": statistics.median(per_token_compute_seconds) * 1000.0,
+        "per_token_compute_ms_p95": sorted_token_times[min(len(sorted_token_times) - 1, math.ceil(0.95 * len(sorted_token_times)) - 1)] * 1000.0,
+        "kv_payload_append_seconds_total": sum(per_token_kv_append_seconds),
+        "kv_payload_append_ms_mean": statistics.mean(per_token_kv_append_seconds) * 1000.0,
+        "kv_payload_readback_seconds": payload_readback_seconds,
+        "filesystem_spill_seconds": spill_seconds,
+        "filesystem_fetch_seconds": fetch_page_seconds,
+        "end_to_end_run_seconds_including_checkpoint_fetch": time.perf_counter() - run_started,
+        "warmup_passes": 0,
+        "repetitions": 1,
+        "warning": "single-pass GitHub-hosted CPU result; indicative only, not full-model generation throughput",
+    }
+
     return {
         "repo_id": repo_id,
         "revision": revision,
@@ -378,6 +418,7 @@ def run_page_boundary_prefill(
             "equivalent_bf16_payload_bytes": len(input_ids) * kv_bytes_per_token,
         },
         "kv_payload_store": store_report,
+        "timing": timing,
         "selected_tensor_payload_bytes": sum(
             record["payload_bytes"] for record in selected_tensor_records
         ),
