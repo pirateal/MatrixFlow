@@ -82,7 +82,7 @@ def main():
             except OSError: time.sleep(.2)
         if not ready: lp.terminate(); raise SystemExit("Local listener loopback check failed")
         sshlog=open(root/"pinggy-ssh.log","w")
-        cmd=["sshpass","-p","","ssh","-p","443","-o","StrictHostKeyChecking=accept-new",
+        cmd=["ssh","-p","443","-o","BatchMode=yes","-o","StrictHostKeyChecking=accept-new",
              "-o","ServerAliveInterval=20","-o","ExitOnForwardFailure=yes",
              "-R",f"0:127.0.0.1:{local_port}","tcp@free.pinggy.io"]
         sp=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=sshlog,stderr=subprocess.STDOUT,
