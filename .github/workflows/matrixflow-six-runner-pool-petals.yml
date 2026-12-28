@@ -80,7 +80,7 @@ jobs:
           set -euo pipefail
           SELECT_BODY=""
           for i in $(seq 1 180); do
-            COMMENTS="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments?per_page=100")"
+            COMMENTS="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments?per_page=100" | jq "add")"
             SELECT_BODY="$(printf '%s' "$COMMENTS" | jq -r --arg marker "MFCPOOL_${GITHUB_RUN_ID}_SELECTED" '.[] | select(.body | contains($marker)) | .body' | tail -1)"
             [ -n "$SELECT_BODY" ] && break
             sleep 2
@@ -218,7 +218,7 @@ jobs:
           set -euo pipefail
           FOUND=0
           for i in $(seq 1 180); do
-            gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments?per_page=100" > /tmp/mf-pool-comments.json
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments?per_page=100" | jq "add" > /tmp/mf-pool-comments.json
             COUNT="$(jq --arg marker "MFCPOOL_${GITHUB_RUN_ID}_CANDIDATE " '[.[] | select(.body | contains($marker))] | length' /tmp/mf-pool-comments.json)"
             if [ "$COUNT" -ge 6 ]; then FOUND=1; break; fi
             sleep 2
