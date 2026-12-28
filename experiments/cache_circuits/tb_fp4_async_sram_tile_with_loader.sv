@@ -55,7 +55,7 @@ module tb_matrixflow_fp4_async_sram_tile_with_loader;
         sram_cycle_done = 1'b0;
         if (!sram_we_n) begin
             #5;
-            if (!sram_ce_n && !sram_oe_n && !sram_we_n) begin
+            if (!sram_ce_n && sram_oe_n && !sram_we_n) begin
                 sram_mem[sram_addr] = sram_din;
                 sram_cycle_done = 1'b1;
             end
