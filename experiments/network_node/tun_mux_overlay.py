@@ -279,11 +279,24 @@ class OverlayRouter:
                 if self.slurm_completion is not None:
                     raise PermissionError("Slurm completion was already reported")
                 self.slurm_completion = completion
-                self.slurm_done.set()
-            print("SLURM_COMPLETION_REPORTED " +
+            print("SLURM_COMPLETION_RECEIVED " +
                   json.dumps(completion, sort_keys=True), flush=True)
-            mux_end, closed_end = socket.socketpair()
-            closed_end.close()
+            mux_end, ack_end = socket.socketpair()
+
+            def confirm_completion():
+                try:
+                    ack_end.settimeout(10)
+                    if ack_end.recv(16) != b"ACK":
+                        raise PermissionError("Slurm completion acknowledgement is invalid")
+                    self.slurm_done.set()
+                    print("SLURM_COMPLETION_ACKED " + source_node, flush=True)
+                except (OSError, ConnectionError, PermissionError) as exc:
+                    print("SLURM_COMPLETION_ACK_ERROR " +
+                          type(exc).__name__ + " " + str(exc)[:160], flush=True)
+                finally:
+                    ack_end.close()
+
+            threading.Thread(target=confirm_completion, daemon=True).start()
             return mux_end
 
         raise PermissionError("overlay stream type is not allowlisted")
@@ -633,6 +646,7 @@ def worker_main(args):
                                 "kind": "slurm_complete", "node_id": node_id,
                                 "status": status, "detail": detail, "report": report,
                             }, timeout=25)
+                            completion.sendall(b"ACK")
                             completion.close()
                             print("SLURM_COMPLETION_SENT worker-01 " + status, flush=True)
                         except Exception as exc:
