@@ -20,3 +20,12 @@
 1. Add exact-head implementation validation for future computational code commits; do not treat documentation commits as code validation.
 2. For each promising projection/lattice candidate, record deterministic baseline, output correctness, held-out quality, total runtime, peak/persistent storage and estimated/measured memory traffic.
 3. Keep the discovery path separate from CPU v1 sign-off; promote only independently reproduced improvements.
+
+
+## Verification refresh — 2026-12-29
+
+- Current computational branch head: `e757dd703c5e0151814265f36afbd88f5260d70a`. No newer implementation run was found on `mf-computational-architecture` after run #381.
+- Latest implementation validation remains [run #381](https://github.com/pirateal/MatrixFlow/actions/runs/51732926395), with `cpu-reference` and `windows-msvc-pass35` successful on source commit `e21737ea710a3082c93bc9961a78bd4d85dce843`. This is not validation of the current documentation branch head.
+- Latest shared 100-job discovery batch remains [Research Factory run #51](https://github.com/pirateal/MatrixFlow/actions/runs/51732926587), successful 100/100. Dedicated factory branch run #68 is a separate six-worker smoke/aggregation batch.
+- [PR #25](https://github.com/pirateal/MatrixFlow/pull/25) remains draft. No numerical datapath promotion until exact-output checks, deterministic scalar baseline, setup-inclusive timing, memory traffic, storage and repeatability are supplied.
+- Immediate action: add an implementation-triggered exact-head workflow run when computational code changes; do not create a redundant run for documentation-only edits.
