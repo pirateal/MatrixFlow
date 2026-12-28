@@ -19,6 +19,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from tcp_mux import MuxTunnel
+from dual_ic import Server as DualICServer, Client as DualICClient, transform as dual_ic_transform
 from reverse_tcp_bridge import (
     accept_websocket,
     connect_websocket_retry,
@@ -521,6 +522,15 @@ def worker_main(args):
     echo = OverlayEchoServer((virtual_ip, SERVICE_PORT), EchoHandler)
     echo_thread = threading.Thread(target=echo.serve_forever, daemon=True)
     echo_thread.start()
+    dual_ic_server = None
+    dual_ic_thread = None
+    if args.dual_ic_test and node_id == "worker-02":
+        dual_ic_server = DualICServer((virtual_ip, 19091))
+        dual_ic_thread = threading.Thread(
+            target=dual_ic_server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True
+        )
+        dual_ic_thread.start()
+        print("DUAL_IC_SERVER_READY " + virtual_ip + ":19091", flush=True)
     tun_fd = open_tun(args.device)
     mux = None
     stream = None
@@ -588,7 +598,7 @@ def worker_main(args):
             finally:
                 # In Slurm mode, keep the packet pump alive after this node's
                 # own probes: peers may still be probing this node.
-                if not args.slurm_test:
+                if not args.slurm_test and not args.dual_ic_test:
                     stop.set()
 
         test_thread = threading.Thread(target=run_tests, daemon=True)
@@ -621,6 +631,63 @@ def worker_main(args):
         report.close()
         print(json.dumps({"event": "OVERLAY_TCP_REACHABILITY_PASS",
                           "worker": node_id, "results": results}), flush=True)
+
+        if args.dual_ic_test:
+            if node_id == "worker-01":
+                values = bytes((i * 7 + 3) & 15 for i in range(4096))
+                expected = dual_ic_transform(values, "nonlinear")
+                deadline = time.monotonic() + 45
+                last_error = None
+                client = None
+                while time.monotonic() < deadline:
+                    try:
+                        client = DualICClient("10.239.0.12", 19091, timeout=5)
+                        break
+                    except OSError as exc:
+                        last_error = exc
+                        time.sleep(0.5)
+                if client is None:
+                    raise TimeoutError("Dual-IC worker-02 unavailable: " + str(last_error))
+                try:
+                    hello, _ = client.call("HELLO")
+                    caps, _ = client.call("CAPS")
+                    tile_id = "overlay-" + str(time.time_ns())
+                    tile_ack, _ = client.call("TILE", values, tile_id=tile_id)
+                    started = time.perf_counter()
+                    result = b""
+                    iterations = 16
+                    for _ in range(iterations):
+                        meta, result = client.call("EXEC", tile_id=tile_id, operation="nonlinear")
+                    elapsed = time.perf_counter() - started
+                    if result != expected:
+                        raise AssertionError("Dual-IC remote result differs from local reference")
+                    report = {
+                        "protocol": "MF-ICP/1", "path": "10.239.0.11 -> 10.239.0.12 via mftun0",
+                        "payload_bytes": len(values), "iterations": iterations,
+                        "operation": "nonlinear", "checksum_match": True,
+                        "result_sha256": hashlib.sha256(result).hexdigest(),
+                        "round_trips_per_second": iterations / elapsed,
+                        "elements_per_second": iterations * len(result) / elapsed,
+                        "elapsed_seconds": elapsed, "tile_ack": tile_ack,
+                        "remote_caps": caps, "hello": hello,
+                    }
+                    os.makedirs("reports", exist_ok=True)
+                    with open("reports/dual-ic-overlay.json", "w", encoding="utf-8") as output:
+                        json.dump(report, output, indent=2, sort_keys=True)
+                    print("DUAL_IC_OVERLAY_PASS " + json.dumps(report, sort_keys=True), flush=True)
+                finally:
+                    client.close()
+            # Keep the packet pump alive on every worker until the controller
+            # closes the fabric; worker-01 performs the distributed benchmark.
+            while not mux._closed.wait(0.1):
+                readable, _, _ = select.select([stream], [], [], 0.1)
+                if readable:
+                    packet = recv_ip_packet(stream)
+                    if packet is not None:
+                        _, destination_ip = validate_ipv4(packet)
+                        if destination_ip != virtual_ip:
+                            raise PermissionError(f"packet for {destination_ip} arrived at {virtual_ip}")
+                        os.write(tun_fd, packet)
 
         if args.slurm_test:
             # Keep the original packet pump running continuously from peer
@@ -700,6 +767,9 @@ def worker_main(args):
         os.close(tun_fd)
         echo.shutdown()
         echo.server_close()
+        if dual_ic_server is not None:
+            dual_ic_server.shutdown()
+            dual_ic_server.server_close()
 
 
 def controller_main(args):
@@ -779,6 +849,7 @@ def main():
     w.add_argument("--timeout", type=int, default=210)
     w.add_argument("--test-timeout", type=int, default=50)
     w.add_argument("--slurm-test", action="store_true")
+    w.add_argument("--dual-ic-test", action="store_true")
 
     args = parser.parse_args()
     if args.mode == "controller":
