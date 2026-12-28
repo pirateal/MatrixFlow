@@ -42,10 +42,13 @@ static uint32_t run_unrolled(const uint32_t*t,const uint32_t*k){uint32_t a=0,b=0
 __attribute__((target("avx2")))
 static uint32_t run_avx2(const uint32_t*t,const uint32_t*k){
  __m256i acc=_mm256_setzero_si256();
- for(unsigned p=0;p<PASSES;p++)for(uint32_t i=0;i<KEY_COUNT;i+=8){
-  __m256i idx=_mm256_loadu_si256((const __m256i*)(k+i));
-  __m256i v=_mm256_i32gather_epi32((const int*)t,idx,4);
-  acc=_mm256_xor_si256(acc,v);
+ for(unsigned p=0;p<PASSES;p++){
+  __m256i salt=_mm256_set1_epi32((int)((p*0x9e37u)&(DOMAIN-1u)));
+  for(uint32_t i=0;i<KEY_COUNT;i+=8){
+   __m256i idx=_mm256_xor_si256(_mm256_loadu_si256((const __m256i*)(k+i)),salt);
+   __m256i v=_mm256_i32gather_epi32((const int*)t,idx,4);
+   acc=_mm256_add_epi32(acc,v);
+  }
  }
  uint32_t lanes[8];_mm256_storeu_si256((__m256i*)lanes,acc);
  return lanes[0]+lanes[1]+lanes[2]+lanes[3]+lanes[4]+lanes[5]+lanes[6]+lanes[7];
