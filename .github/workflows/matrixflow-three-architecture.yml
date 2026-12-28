@@ -6,6 +6,7 @@ on:
       - matrixflow-three-architecture-lab
     paths:
       - "experiments/three_architecture/**"
+      - "experiments/runner_probe/**"
       - ".github/workflows/matrixflow-three-architecture.yml"
   workflow_dispatch:
 
@@ -18,6 +19,7 @@ permissions:
 
 jobs:
   architecture-benchmarks:
+    if: "!contains(github.event.head_commit.message, 'runner inventory probe')"
     name: "Architecture benchmark / ${{ matrix.os }}"
     strategy:
       fail-fast: false
@@ -55,6 +57,7 @@ jobs:
           if-no-files-found: error
 
   integration-smoke:
+    if: "!contains(github.event.head_commit.message, 'runner inventory probe')"
     name: Cross-architecture integration smoke test
     needs: architecture-benchmarks
     runs-on: ubuntu-latest
@@ -66,3 +69,35 @@ jobs:
           python-version: "3.11"
       - name: Run compact integration and communication validation
         run: python experiments/three_architecture/benchmark.py --iterations 1000 --repeats 1
+
+  runner-hardware-probe:
+    if: contains(github.event.head_commit.message, 'runner inventory probe')
+    name: "Hardware probe / ${{ matrix.name }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ubuntu-x64-standard, runner: ubuntu-latest }
+          - { name: ubuntu-arm64-standard, runner: ubuntu-24.04-arm }
+          - { name: ubuntu-x64-slim, runner: ubuntu-slim }
+          - { name: windows-x64-standard, runner: windows-latest }
+          - { name: windows-arm64-standard, runner: windows-11-arm }
+          - { name: macos-arm64, runner: macos-latest }
+          - { name: macos-intel-x64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: experiments/runner_probe
+      - name: Collect actual runner hardware and OS inventory
+        shell: bash
+        run: |
+          python experiments/runner_probe/probe.py > runner-inventory.json
+          cat runner-inventory.json
+      - name: Preserve inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: "runner-inventory-${{ matrix.name }}"
+          path: runner-inventory.json
+          if-no-files-found: error
