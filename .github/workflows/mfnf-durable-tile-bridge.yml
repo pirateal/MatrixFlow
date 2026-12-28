@@ -153,6 +153,10 @@ jobs:
           [ -n "$tunnel_url" ] || { cat "$RUNNER_TEMP/cloudflared.log"; echo "Quick tunnel URL was not published"; exit 1; }
           # Quick Tunnel DNS can lag its control-plane announcement slightly.
           sleep 10
+          host="${tunnel_url#https://}"
+          echo "Quick Tunnel hostname: $host"
+          echo "Coordinator-side DNS lookup:"
+          getent ahostsv4 "$host" || true
           mkdir -p "$RUNNER_TEMP/mfnf-connection"
           python - "$tunnel_url" "$secret" "$RUNNER_TEMP/mfnf-connection/connection.json" <<'PY'
           import json, sys
@@ -161,6 +165,11 @@ jobs:
               json.dump({"url": url.replace("https://", "wss://", 1),
                          "secret_hex": secret}, f)
           PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfnf-wss-diagnostics
+          path: ${{ runner.temp }}/cloudflared.log
+          retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
           name: mfnf-wss-connection
@@ -216,6 +225,11 @@ jobs:
           run-id: ${{ github.run_id }}
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
+      - name: Check worker-side DNS before connecting
+        run: |
+          host="$(python -c 'import json,sys; from urllib.parse import urlsplit; print(urlsplit(json.load(open(sys.argv[1]))["url"]).hostname)' "$RUNNER_TEMP/mfnf-connection/connection.json")"
+          echo "Worker-side DNS lookup for $host:"
+          getent ahostsv4 "$host" || true
       - name: Connect outbound and execute the leased tile over live WSS
         run: |
           python experiments/distributed_tcp_fabric/mfnf_websocket_worker.py --connection "$RUNNER_TEMP/mfnf-connection/connection.json" --worker-id gha-wss-worker-1
