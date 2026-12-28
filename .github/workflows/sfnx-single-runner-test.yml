@@ -1,0 +1,90 @@
+name: sFNX single-runner CPU and token-pipeline test
+
+on:
+  push:
+    branches: [sfnx-runner-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sfnx-single-runner-test
+  cancel-in-progress: true
+
+jobs:
+  cpu-and-token-pipeline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out sFNX upstream
+        uses: actions/checkout@v5
+        with:
+          repository: johnfink8/sfnx
+          ref: main
+          path: sfnx
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build sFNX HTTP server
+        working-directory: sfnx
+        run: make -j2 bin/sfnx-front
+
+      - name: Run Rust server tests
+        working-directory: sfnx
+        run: cargo test --locked --manifest-path front/Cargo.toml --target-dir build/front -- --include-ignored
+
+      - name: Exercise OpenAI-compatible API on scripted engine
+        working-directory: sfnx
+        run: python3 front/fake/stress.py /tmp/sfnx-stress --pack data/tokenizer-nano -- bin/sfnx-front
+
+      - name: Measure scripted token-stream throughput (not CUDA model inference)
+        working-directory: sfnx
+        env:
+          PYTHONPATH: front/fake
+        run: |
+          cat > /tmp/sfnx_token_speed.py <<'PY'
+          import sys, time
+          from pathlib import Path
+          from compare import Running
+          from stress import Client, body
+          from engine import Pack
+
+          root = Path.cwd()
+          pack_path = root / "data/tokenizer-nano"
+          tokenizer = Pack(str(pack_path))
+          count, tokens, failures = 40, 0, 0
+          start = time.perf_counter()
+          server = Running(["bin/sfnx-front"], "/tmp/sfnx-token-speed",
+                           str(pack_path), env={"FAKE_TOKEN_S": "0.001"})
+          try:
+              for i in range(count):
+                  c = Client(server, {**body(f"echo-bench{i}"), "max_tokens": 128})
+                  if c.error or c.status != 200:
+                      failures += 1
+                      continue
+                  tokens += len(tokenizer.encode(c.text))
+          finally:
+              elapsed = time.perf_counter() - start
+              server.stop()
+          rate = tokens / elapsed if elapsed else 0
+          print(f"scripted_visible_tokens={tokens}")
+          print(f"requests={count} failures={failures}")
+          print(f"elapsed_seconds={elapsed:.3f}")
+          print(f"scripted_pipeline_tokens_per_second={rate:.1f}")
+          print("NOTE: deterministic fake-engine/server pipeline only; not sFNX CUDA decode tok/s.")
+          if failures or not tokens:
+              raise SystemExit(1)
+          PY
+          python3 /tmp/sfnx_token_speed.py
+
+      - name: Upload logs and test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sfnx-cpu-token-pipeline-results
+          path: |
+            /tmp/sfnx-stress
+            /tmp/sfnx-token-speed
+          if-no-files-found: ignore
