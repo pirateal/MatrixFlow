@@ -44,7 +44,7 @@ from checkpoint_matrixflow_fp4_lattice_smoke import (
 from checkpoint_sparse_layer_smoke import select_topk
 
 
-def select_one_token_text(tokenizer: Tokenizer) -> tuple[str, int]:
+def select_one_token_text(tokenizer: Any) -> tuple[str, int]:
     """Choose a readable candidate that the pinned tokenizer encodes as one ID."""
     candidates = ("Hello", "Hi", "Yes", "The", "world", "1", "?", "A", "OK", "!")
     for text in candidates:
@@ -117,6 +117,7 @@ def load_tokenizer_ids(base_url: str, bos_token_id: int) -> tuple[list[int], dic
     raw = fetch_bytes(f"{base_url}/tokenizer.json", limit=64 * 1024 * 1024)
     try:
         tokenizer = Tokenizer.from_str(raw.decode("utf-8"))
+        tokenizer = tokenizer.compile()
     except Exception as exc:
         raise CheckpointMetadataError(f"could not parse pinned tokenizer.json: {exc}") from exc
     text, token_id = select_one_token_text(tokenizer)
