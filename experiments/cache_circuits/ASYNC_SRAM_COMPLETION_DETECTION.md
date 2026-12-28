@@ -33,11 +33,10 @@ Let the address, chip-enable and output-enable arrive at the SRAM pins at
 `T_A`, `T_CE` and `T_OE`. A conservative controller-side data-valid
 bound is:
 
-[
-T_{VALID} geq
-max(T_A+t_{AA},;T_{CE}+t_{ACE},;T_{OE}+t_{DOE})
-+t_{RETURN}+t_{MARGIN}
-]
+```text
+T_VALID >= max(T_A + tAA, T_CE + tACE, T_OE + tDOE)
+           + tRETURN + tMARGIN
+```
 
 The actual symbols and timing relationships must be taken from the selected
 device's datasheet. Add package, PCB, output loading, level-shifter and receiver
