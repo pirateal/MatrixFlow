@@ -80,3 +80,39 @@ identities, flow control, idle timeouts, connection quotas, audit events, and
 explicit destination policies. Only after those controls are tested should we
 consider a user-facing TCP proxy. Unrestricted IP forwarding/NAT remains out of
 scope for this prototype.
+
+
+## Multiplexed TLS reverse-link TCP fabric (new prototype)
+
+The first implementation joins the authenticated outbound worker session to
+`tcp_mux.py`. Each worker keeps an outbound TLS connection to the controller;
+the controller can route a stream from one worker through the source worker's
+multiplexer, then over the target worker's own TLS reverse link, and finally
+to a target-local TCP service.
+
+The route is deliberately constrained:
+- Controller policy is an exact `source:target=IP:PORT` allowlist.
+- Each target worker separately allowlists its own local IP:port destinations.
+- The worker-side forwarding listener binds to loopback by default.
+- Stream IDs use opposite parity in the two directions, so simultaneous opens
+  do not collide.
+- No shell execution, general IP routing, DNS lookup, or arbitrary destination
+  access is provided.
+
+Run the integration test on Linux with Python 3.12 and OpenSSL:
+
+```bash
+python -m py_compile experiments/network_node/tcp_mux_fabric.py
+python experiments/network_node/tcp_mux_fabric_test.py
+```
+
+The test starts a TLS controller and two independent worker processes. Both
+workers initiate outbound TLS connections. It tests TCP from worker A to a
+TCP service on worker B and in the reverse direction, with four concurrent
+streams and byte-for-byte/SHA-256 validation.
+
+**Scope distinction:** the initial integration test uses separate local
+processes on one Linux host. It validates TLS/multiplexer/controller routing
+and worker-to-worker byte flow, but it is not yet a four-machine or four-GitHub
+runner test. Multi-runner deployment still requires a reachable controller
+endpoint or a supported outbound relay path.
