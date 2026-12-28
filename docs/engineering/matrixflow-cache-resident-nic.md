@@ -152,3 +152,27 @@ The next prototype should connect the software cache-resident ring to a real loc
 - Scalar and MatrixFlow bit-plane data layouts.
 
 This separates the physical/network-stack boundary from the MatrixFlow datapath. After local loopback is stable, the same compact packet format can be used between the existing MFC1/Pinggy workers. The first target should be lower CPU cost and better throughput under batching, not an unsupported promise of zero network latency.
+
+
+## 10. UDP loopback experiment — first verified result
+
+Workflow run [52208211303](https://github.com/pirateal/MatrixFlow/actions/runs/52208211303) completed successfully on a hosted runner with AMD EPYC 9V74 and reported 32 MiB L3 cache.
+
+The Python UDP echo server received 10,000 packets and returned all 10,000. Each 64-byte packet carried 16 FP4-domain symbols; the echo path applied the nonlinear transform `(x*x + 3*x + 5) mod 16`. All returned payloads were checked against the expected transformed packet. No loss, malformed packets, or send errors were reported.
+
+| Batch/window | Median RTT | p95 RTT | p99 RTT | Throughput |
+|---:|---:|---:|---:|---:|
+| 1 | 35.1 µs | 39.2 µs | 51.8 µs | 22,753 packets/s |
+| 8 | 154.6 µs | 219.3 µs | 238.3 µs | 25,749 packets/s |
+| 16 | 255.9 µs | 322.3 µs | 340.2 µs | 29,359 packets/s |
+| 32 | 640.8 µs | 724.2 µs | 766.7 µs | 23,331 packets/s |
+| 64 | 1,273.1 µs | 1,560.0 µs | 1,595.3 µs | 22,273 packets/s |
+
+Interpretation:
+- On this Python/socket prototype, a window of 16 gave the highest observed throughput, approximately 29.4k packets/s.
+- Larger windows increased per-packet RTT substantially and did not improve throughput. This is a useful indication that batching must be tuned rather than maximized.
+- These figures are a single hosted-runner loopback sample, not a hardware NIC benchmark or a controlled comparison with a conventional NIC driver.
+- The timing includes Python, socket system calls, thread scheduling and loopback networking. It does not isolate cache-resident datapath latency.
+- No CPU hardware performance counters were collected; cache residency is not proven.
+
+Next iteration: replace the Python echo hot path with a C++ UDP ring implementation, retain the same packet format and correctness checks, and compare batch sizes with CPU affinity and repeated trials. Add a separate in-memory-only datapath timing so socket overhead and MatrixFlow processing cost can be distinguished.
