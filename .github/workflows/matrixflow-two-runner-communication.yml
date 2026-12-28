@@ -180,7 +180,7 @@ jobs:
         run: |
           set -euo pipefail
           COMMENTS="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
-          B_READY="$(printf '%s' "$COMMENTS" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_BOB_READY" '[.[] | select(.body | contains($marker)) | .body] | first // ""')"
+          B_READY="$(printf '%s' "$COMMENTS" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_BOB_READY" '.[] | select(.body | contains($marker)) | .body')"
           USER_NAME="$(printf '%s' "$B_READY" | sed -n 's/.*user=\([^ ]*\).*/\1/p')"
           test -n "$USER_NAME"
           dd if=/dev/urandom of=/tmp/mf-upload.bin bs=1024 count=64 status=none
@@ -294,9 +294,9 @@ jobs:
           ALICE_READY=""
           for i in $(seq 1 180); do
             comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
-            URL="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_GATEWAY" '[.[] | select(.body | contains($marker)) | .body] | first // ""' | sed -n 's/.*url=//p')"
+            URL="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_GATEWAY" '.[] | select(.body | contains($marker)) | .body' | sed -n 's/.*url=//p')"
             CLIENT_KEY="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_CLIENT_KEY" '.[] | select(.body | contains($marker)) | .body' | sed -n 's/.*key=//p' | head -1)"
-            ALICE_READY="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_ALICE_READY" '[.[] | select(.body | contains($marker)) | .body] | first // ""')"
+            ALICE_READY="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_ALICE_READY" '.[] | select(.body | contains($marker)) | .body')"
             if [ -n "$URL" ] && [ -n "$CLIENT_KEY" ] && [ -n "$ALICE_READY" ]; then break; fi
             sleep 2
           done
@@ -322,7 +322,7 @@ jobs:
         run: |
           set -euo pipefail
           comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
-          URL="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_GATEWAY" '[.[] | select(.body | contains($marker)) | .body] | first // ""' | sed -n 's/.*url=//p')"
+          URL="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_GATEWAY" '.[] | select(.body | contains($marker)) | .body' | sed -n 's/.*url=//p')"
           oidc="$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-bob")"
           token="$(printf '%s' "$oidc" | jq -r .value)"
