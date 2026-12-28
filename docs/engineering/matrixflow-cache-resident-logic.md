@@ -32,3 +32,12 @@ gcc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/cache_logic/fp4
 ./fp4_cache_circuit
 
 CI: .github/workflows/matrixflow-cache-resident-logic.yml
+
+
+## Four-node cache-resident fabric
+
+A second prototype now mirrors the four-node RTL fabric in software. It builds four independent 65,536-entry FP4 decision tables (one per axis permutation), for a combined 512 KiB working set. The fabric reduction combines grant consensus, drop veto, XOR route/signature, and modulo-16 priority. The program exhaustively compares all 65,536 four-node outputs against a direct arithmetic reference before benchmarking direct evaluation versus four table lookups plus reduction.
+
+The CI workflow now records runner CPU details and visible cache topology, compiles both microbenchmarks, and validates the four-node cache fabric. The four-node cache benchmark is newly added; its run is pending/being checked. Do not quote a throughput result until its workflow completes successfully.
+
+Source: `experiments/cache_logic/fp4_fabric4_cache.c`
