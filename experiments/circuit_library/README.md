@@ -31,3 +31,5 @@ The tests exhaustively cover every FP4 input pair for five two-input gate types,
 
 
 Validation status: automated CPU runner workflow is defined in `.github/workflows/matrixflow-circuit-library.yml`.
+
+Runner validation branch: `matrixflow-mf02-circuit-library-runner`.
