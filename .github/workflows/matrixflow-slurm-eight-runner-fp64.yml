@@ -10,6 +10,7 @@ on:
       - 'experiments/network_node/slurm_overlay.py'
       - 'experiments/network_node/slurm_overlay_test.py'
       - 'experiments/network_node/slurm_fp64_bench.cpp'
+      - 'experiments/network_node/slurm_mandelbrot.cpp'
       - '.github/workflows/matrixflow-slurm-eight-runner-fp64.yml'
 
 permissions:
@@ -35,6 +36,8 @@ jobs:
           g++ -O3 -march=native -std=c++17 -Wall -Wextra -Werror experiments/network_node/slurm_fp64_bench.cpp -o /tmp/mf-fp64
           SLURM_NTASKS=1 SLURM_PROCID=0 /tmp/mf-fp64 7 1000
           test "$(/tmp/mf-fp64 7 1000 | grep -c '^RESULT ')" -eq 7
+          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Werror experiments/network_node/slurm_mandelbrot.cpp -o /tmp/mf-mandelbrot
+          test "$(SLURM_NTASKS=1 SLURM_PROCID=0 /tmp/mf-mandelbrot 64 64 100 | grep -c '^ROW ')" -eq 64
 
   controller:
     needs: preflight
@@ -154,3 +157,11 @@ jobs:
           sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
             "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
             --node-id "${{ matrix.node_id }}" --virtual-ip "${{ matrix.virtual_ip }}" --slurm-test --dual-ic-test
+      - name: Upload reconstructed Mandelbrot image
+        if: matrix.node_id == 'worker-01'
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-mandelbrot-512x512
+          path: /tmp/matrixflow_mandelbrot.ppm
+          if-no-files-found: error
+          retention-days: 7
