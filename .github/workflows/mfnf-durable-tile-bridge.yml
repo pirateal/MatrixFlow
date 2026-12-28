@@ -6,9 +6,12 @@ on:
   pull_request:
     paths:
       - "experiments/distributed_tcp_fabric/mfnf_durable_task_bridge.py"
+      - "experiments/distributed_tcp_fabric/mfnf_durable_session.py"
       - "experiments/distributed_tcp_fabric/mfnf_tile_envelope.py"
       - "experiments/distributed_tcp_fabric/mfnf_two_worker_tile.py"
       - "experiments/distributed_tcp_fabric/test_mfnf_durable_task_bridge.py"
+      - "experiments/distributed_tcp_fabric/test_mfnf_durable_session.py"
+      - "experiments/distributed_tcp_fabric/mfnf_worker_session.py"
       - "experiments/network_controller/durable_task_queue.py"
       - ".github/workflows/mfnf-durable-tile-bridge.yml"
 permissions:
@@ -22,8 +25,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Run durable tile bridge tests
+      - name: Run durable tile bridge and session tests
         run: |
           python -m unittest discover \
             -s experiments/distributed_tcp_fabric \
-            -p "test_mfnf_durable_task_bridge.py" -v
+            -p "test_mfnf_durable_*.py" -v
