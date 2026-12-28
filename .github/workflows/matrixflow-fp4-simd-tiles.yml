@@ -1,0 +1,45 @@
+name: MatrixFlow FP4 SIMD Across Independent Tiles
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_simd_tiles.c"
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_adapter.c"
+      - ".github/workflows/matrixflow-fp4-simd-tiles.yml"
+permissions:
+  contents: read
+jobs:
+  simd-tiles:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record CPU
+        run: |
+          mkdir -p simd-results
+          { date -u; uname -a; lscpu; } | tee simd-results/runner.txt
+      - name: Compile
+        run: cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_tcg_fp4_simd_tiles.c -o simd-results/bench
+      - name: Run and validate
+        run: |
+          ./simd-results/bench | tee simd-results/results.jsonl
+          python3 - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("simd-results/results.jsonl") if x.strip()]
+          profiles=[x for x in rows if x.get("type")=="simd_tiles"]
+          assert len(profiles)==3, profiles
+          assert all(x["vector_checksum"]==x["scalar_checksum"] for x in profiles), profiles
+          assert rows[-1]["status"]=="PASS"
+          print("PASS: vector-across-tiles and scalar reference checksums match.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-fp4-simd-tiles-${{ matrix.runner }}
+          path: simd-results/
+          retention-days: 14
