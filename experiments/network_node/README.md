@@ -116,3 +116,45 @@ processes on one Linux host. It validates TLS/multiplexer/controller routing
 and worker-to-worker byte flow, but it is not yet a four-machine or four-GitHub
 runner test. Multi-runner deployment still requires a reachable controller
 endpoint or a supported outbound relay path.
+
+
+## Separate GitHub runner test (manual dispatch)
+
+A second transport path is available for hosted runners that cannot accept inbound
+TCP connections. The controller runner starts a temporary Cloudflare Quick
+Tunnel to a local WebSocket endpoint. Each worker initiates outbound WSS and
+uses the same `MuxTunnel` protocol. The Cloudflare edge relays the WebSocket
+connection; this is **not** direct runner-to-runner networking.
+
+The temporary endpoint is published to issue #526 for rendezvous. The
+controller's URL announcement is accepted only when it is authored by
+`github-actions[bot]` and carries a valid GitHub OIDC token for the same
+repository, ref, workflow run, and run attempt. Worker sessions authenticate
+with a separate OIDC audience. The OIDC bearer token for rendezvous is never
+accepted as a worker credential. The workflow uses run/attempt-scoped markers
+so stale comments cannot satisfy a rerun.
+
+The manual workflow starts three independent Ubuntu x86-64 jobs:
+- `remote-controller`: hosts the WebSocket fabric and outbound Quick Tunnel.
+- `remote-worker-a`: connects outward and forwards to worker B's local test service.
+- `remote-worker-b`: connects outward and forwards to worker A's local test service.
+
+Each worker runs two simultaneous TCP streams. Across both remote runners,
+four concurrent streams are tested in both directions with byte equality and
+SHA-256 verification. The only permitted service destination is
+`127.0.0.1:19391`; the worker-side local proxy binds to loopback on
+`127.0.0.1:19392`. The remote tunnel jobs run only on manual dispatch, not on
+every push.
+
+To run the remote pilot, open the **MatrixFlow TCP Multiplexed Reverse Tunnel
+Test** workflow in GitHub Actions, choose branch
+`matrixflow-three-architecture-lab`, and select **Run workflow**. Inspect the
+three `remote-*` jobs for `BOTH_REMOTE_WORKERS_CONNECTED`,
+`REMOTE_RUNNER_TCP_STREAMS_PASS`, and
+`TWO_REMOTE_WORKERS_BIDIRECTIONAL_PASS`.
+
+Quick Tunnels are temporary development endpoints and are not a production
+transport. This pilot validates two remote workers through a central relay;
+it does not validate direct peer links, stable virtual IP addresses, RDMA, or
+Slurm. The next stage after a successful run is a four-worker test with fixed
+virtual port mappings and bounded Slurm communication ports.
