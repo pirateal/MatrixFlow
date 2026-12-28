@@ -1,0 +1,55 @@
+name: MatrixFlow FP4 Generic Netlist Compiler
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/fp4_generic_netlist.c"
+      - "experiments/cache_circuits/FP4_GENERIC_NETLIST.md"
+      - ".github/workflows/matrixflow-fp4-generic-netlist.yml"
+permissions:
+  contents: read
+jobs:
+  generic-netlist:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner and cache inventory
+        run: |
+          mkdir -p fp4-netlist-results
+          { date -u; lscpu; echo '--- cache hierarchy ---'; for d in /sys/devices/system/cpu/cpu0/cache/index*; do echo "[$d]"; cat "$d"/{level,type,size,coherency_line_size,ways_of_associativity,number_of_sets} 2>/dev/null || true; done; echo '--- virtualization ---'; systemd-detect-virt || true; } | tee fp4-netlist-results/runner-inventory.txt
+      - name: Compile generic netlist engine
+        run: cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/cache_circuits/fp4_generic_netlist.c -o fp4-netlist-results/fp4_generic_netlist
+      - name: Compile, reorder, reject cycles, exhaustively verify and benchmark
+        run: ./fp4-netlist-results/fp4_generic_netlist --target-ms 20 --repeats 7 | tee fp4-netlist-results/results.jsonl
+      - name: Validate benchmark checksums
+        run: |
+          python - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("fp4-netlist-results/results.jsonl") if x.strip()]
+          assert rows[0]["schema"]=="matrixflow-fp4-generic-netlist-v1"
+          assert any(r.get("type")=="correctness" and r.get("cycle_rejected") and r.get("reversed_node_order") and r.get("status")=="PASS" for r in rows)
+          benches=[r for r in rows if r.get("type")=="bench"]
+          assert len(benches)==12
+          grouped={}
+          for r in benches: grouped.setdefault(r["logical_input_bytes"],{})[r["backend"]]=r
+          assert len(grouped)==6
+          for size,pair in grouped.items():
+              assert pair["scalar_reference"]["checksum"]==pair["generic_fp4_netlist64"]["checksum"],size
+          print("PASS: generic netlist/compiler; reversed graph; cycle rejection; six profiles and matching checksums.")
+          PY
+      - name: Optional performance counters
+        continue-on-error: true
+        run: |
+          if command -v perf >/dev/null 2>&1; then
+            perf stat -e cycles,instructions,cache-references,cache-misses ./fp4-netlist-results/fp4_generic_netlist --target-ms 5 --repeats 3 > /dev/null 2> fp4-netlist-results/perf-counters.txt
+          else
+            echo "perf unavailable" > fp4-netlist-results/perf-counters.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-fp4-generic-netlist
+          path: fp4-netlist-results/
+          retention-days: 14
