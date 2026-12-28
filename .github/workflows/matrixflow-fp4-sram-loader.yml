@@ -1,0 +1,40 @@
+name: MatrixFlow SRAM FP4 Program And Compute
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/fp4_async_tile.sv"
+      - "experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv"
+      - "experiments/cache_circuits/tb_fp4_async_sram_tile_with_loader.sv"
+      - "experiments/cache_circuits/FP4_ASYNC_SRAM_TILE_WITH_LOADER.md"
+      - ".github/workflows/matrixflow-fp4-sram-loader.yml"
+permissions:
+  contents: read
+jobs:
+  program-and-compute:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Install Icarus Verilog
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+      - name: Simulate SRAM programming followed by FP4 execution
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_fp4_async_sram_tile_with_loader \
+            -o fp4_sram_loader_tb \
+            experiments/cache_circuits/fp4_async_tile.sv \
+            experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv \
+            experiments/cache_circuits/tb_fp4_async_sram_tile_with_loader.sv
+          vvp fp4_sram_loader_tb | tee fp4-sram-loader-results.txt
+          grep -q "PASS: 128 asynchronous SRAM writes then 256 FP4 reads" fp4-sram-loader-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-fp4-sram-program-compute
+          path: fp4-sram-loader-results.txt
+          retention-days: 14
