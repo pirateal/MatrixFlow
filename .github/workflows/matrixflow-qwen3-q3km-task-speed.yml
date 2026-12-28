@@ -1,0 +1,108 @@
+name: MatrixFlow Qwen3-30B-A3B Q3_K_M Task and Token-Speed Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-qwen3-q3km-task-speed
+  cancel-in-progress: false
+
+jobs:
+  q3km-task-speed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+        with:
+          ref: matrixflow-three-architecture-lab
+
+      - name: Record runner hardware
+        run: |
+          mkdir -p reports
+          { lscpu; echo '--- memory ---'; free -h; echo '--- disk ---'; df -h .; } > reports/hardware.txt
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake git curl jq libcurl4-openssl-dev
+
+      - name: Build llama.cpp CPU server
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama.cpp"
+          cmake -S "$RUNNER_TEMP/llama.cpp" -B "$RUNNER_TEMP/llama.cpp/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=ON -DLLAMA_CURL=OFF
+          cmake --build "$RUNNER_TEMP/llama.cpp/build" --config Release --target llama-server -j2
+
+      - name: Download Q3_K_M model
+        run: |
+          mkdir -p "$RUNNER_TEMP/models"
+          MODEL="$RUNNER_TEMP/models/Qwen3-30B-A3B-Q3_K_M.gguf"
+          URL="https://huggingface.co/tensorblock/Qwen_Qwen3-30B-A3B-Instruct-2507-GGUF/resolve/main/Qwen3-30B-A3B-Instruct-2507-Q3_K_M.gguf"
+          curl -fL --retry 3 --retry-delay 2 "$URL" -o "$MODEL"
+          test "$(stat -c%s "$MODEL")" -gt 14000000000
+          sha256sum "$MODEL" | tee reports/model-sha256.txt
+
+      - name: Start model server and run three practical tasks
+        shell: bash
+        run: |
+          set -euo pipefail
+          MODEL="$RUNNER_TEMP/models/Qwen3-30B-A3B-Q3_K_M.gguf"
+          SERVER="$RUNNER_TEMP/llama.cpp/build/bin/llama-server"
+          LOG="$RUNNER_TEMP/llama-server.log"
+          "$SERVER" -m "$MODEL" -ngl 0 -t 4 -tb 4 -c 512 -b 64 -ub 32 \
+            --host 127.0.0.1 --port 8080 --no-webui >"$LOG" 2>&1 &
+          SERVER_PID=$!
+          cleanup() { kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; }
+          trap cleanup EXIT
+          for i in $(seq 1 180); do
+            if curl -fsS http://127.0.0.1:8080/health >/dev/null; then break; fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then cat "$LOG"; exit 1; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8080/health >/dev/null || { cat "$LOG"; exit 1; }
+
+          run_task() {
+            local id="$1" prompt="$2" max_tokens="$3"
+            local start end elapsed
+            start=$(date +%s%3N)
+            curl -fsS http://127.0.0.1:8080/completion \
+              -H 'Content-Type: application/json' \
+              -d "$(jq -n --arg prompt "$prompt" --argjson n "$max_tokens" \
+                '{prompt:$prompt,n_predict:$n,temperature:0,seed:42,cache_prompt:false,stream:false}') " \
+              > "reports/task-$id.json"
+            end=$(date +%s%3N)
+            elapsed=$((end-start))
+            jq -r --arg id "$id" --argjson elapsed "$elapsed" '
+              {task:$id,elapsed_ms:$elapsed,generated_tokens:(.timings.predicted_n // null),
+               decode_tokens_per_second:(.timings.predicted_per_second // null),
+               prompt_tokens:(.timings.prompt_n // null),
+               prompt_tokens_per_second:(.timings.prompt_per_second // null),
+               answer:.content}' "reports/task-$id.json" > "reports/task-$id-summary.json"
+            cat "reports/task-$id-summary.json"
+          }
+
+          run_task "explain" "You are a concise technical assistant. Explain in plain language how a CPU executes a transformer language model. Give the key stages in order." 64
+          run_task "reason" "A server has 4 CPU cores. Task A takes 8 seconds, task B takes 12 seconds, and they can run independently. If run in parallel, what is the ideal completion time and why?" 48
+          run_task "code" "Write a short Python function that returns the median of a list of numbers. Handle an empty list clearly. Include a tiny example." 64
+
+          jq -s '{results:.}' reports/task-*-summary.json > reports/task-results.json
+          {
+            echo '=== Hardware ==='; cat reports/hardware.txt
+            echo '=== Task results ==='; cat reports/task-results.json
+            echo '=== Server memory ==='; free -b
+          } > reports/report.txt
+          cp "$LOG" reports/server.log
+          cat reports/report.txt
+
+      - name: Upload task answers and benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-q3km-task-speed-results
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 14
