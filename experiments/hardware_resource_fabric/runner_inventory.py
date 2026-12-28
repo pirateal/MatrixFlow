@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Bounded hardware inventory for ephemeral MatrixFlow Linux runners."""
+# Survey revision: enumerate unique shared cache instances and TCP connect timings.
 from __future__ import annotations
 import glob, json, os, platform, re, socket, subprocess, time
 from pathlib import Path
