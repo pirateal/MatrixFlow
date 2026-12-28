@@ -78,3 +78,11 @@ Stage 1 runs on both `ubuntu-latest` (x86-64) and `ubuntu-24.04-arm` (ARM64):
 Stage 2 runs only after both architecture jobs pass and verifies that both MCCE reports are present and valid.
 
 This is a bounded research/CI workload on free standard GitHub-hosted runners; it does not turn the runners into permanent or general-purpose compute services.
+
+## Repeatability protocol
+
+The benchmark accepts `--order-seed N`. It uses a deterministic xorshift shuffle to vary the execution order of A, B and C for each working-set profile. D is staged last because its separate 4D buffers would otherwise increase peak memory while both layouts are resident. The emitted `execution_order` records the actual order for every profile. All strategy result objects remain in canonical A/B/C/D order so downstream comparison tools are stable.
+
+Workflow `.github/workflows/matrixflow-cache-compute-repeatability.yml` launches three independent fresh allocations for each architecture (six jobs total), with at most two jobs running concurrently. Different order seeds are used per replicate. The aggregation job requires all six reports, verifies identical checksums across all allocations and reports per-architecture speedup distributions for B, C and D relative to A.
+
+Treat three allocations as an initial repeatability sample. A strategy is not promoted to a universal default from one or two good allocations; correlate timings with each allocation's CPU model, cache topology and selected SIMD backend.
