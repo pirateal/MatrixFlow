@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""TLS reverse-link integration: two workers, controller routing, both directions."""
+"""TLS reverse-link integration: two workers, controller routing, both directions.
+
+Quick CI target: local-process transport proof, not a remote-runner claim.
+"""
 import hashlib
 import socket
 import socketserver
