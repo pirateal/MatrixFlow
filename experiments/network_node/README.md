@@ -268,3 +268,26 @@ named port policies and a four-worker address plan, then add bounded Slurm
 control/daemon and job-step ports. The Slurm ports are not enabled by this
 pilot. The remote virtual-address validation is launched by the commit tagged
 `[remote-fabric]` and remains a short two-worker test.
+
+
+## Four-worker virtual-address fabric pilot
+
+The remote virtual-address workflow now uses four independent Ubuntu x86-64
+workers and one controller. The fixed address plan is:
+
+| Worker | Virtual address | Test peer |
+|---|---|---|
+| worker-01 | 10.254.0.1 | worker-02 |
+| worker-02 | 10.254.0.2 | worker-01 |
+| worker-03 | 10.254.0.3 | worker-04 |
+| worker-04 | 10.254.0.4 | worker-03 |
+
+Each worker originates two concurrent streams to its configured peer through
+the authenticated controller relay (eight streams total). Only virtual TCP
+port 19391 / named echo service is enabled in this pilot. The controller expects
+eight independently reported, SHA-256-verified results.
+
+The four-worker address plan is not yet a Slurm network. Ports 6817/6818 and
+the job-step range remain disabled until we implement and test their distinct
+controller/daemon directions and bounded listener policies. No arbitrary
+forwarding is enabled.
