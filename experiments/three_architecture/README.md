@@ -36,3 +36,8 @@ python experiments/three_architecture/benchmark.py --iterations 12000 --repeats 
 ## GitHub Actions
 
 The workflow runs on Ubuntu, Windows and macOS GitHub-hosted runners, uploads one JSON result per platform, and runs an integration smoke test after all three benchmark jobs pass.
+
+
+## Memory-layout correction
+
+The FP4 C RAM backing store is 256 bytes (512 nibbles), matching the 256-byte architectural memory. Earlier native builds used a 128-byte backing array, which was too small for the upper half of the address space. Do not use throughput results from builds before this correction.
