@@ -60,7 +60,7 @@ static double median5(double v[REPEATS]) {
         if(v[j]<v[i]) { double t=v[i]; v[i]=v[j]; v[j]=t; }
     return v[REPEATS/2];
 }
-static void bench(const char*name,unsigned mode,const uint16_t*const t[4],const uint16_t*fused) {
+static void bench(const char*name,unsigned mode,uint16_t *const t[4],const uint16_t*fused) {
     double times[REPEATS];
     for(unsigned rep=0;rep<REPEATS;rep++) {
         uint32_t state=0x4d463034u,acc=0;
