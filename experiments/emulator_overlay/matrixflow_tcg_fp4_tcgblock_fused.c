@@ -66,7 +66,8 @@ static int profile(unsigned tiles,unsigned rounds){
  for(size_t i=0;i<n;i++)hg=mix(hg,out[i]);
  double fu0=now_s();for(unsigned t=0;t<tiles;t++)unpack64(&fmem[t],out+(size_t)t*64);double fu1=now_s();
  for(size_t i=0;i<n;i++)hf=mix(hf,out[i]);
- for(size_t i=0;i<n;i++)hs=mix(hs,smem[i]);sink^=hg^hf^hs;
+ for(size_t i=0;i<n;i++){hs=mix(hs,smem[i]);}
+ sink^=hg^hf^hs;
  double pack=p1-p0,gt=(g1-g0)+pack+(gu1-gu0),ft=(f1-f0)+pack+(fu1-fu0),st=s1-s0;int ok=hg==hs&&hf==hs;
  printf("{\"type\":\"fused_tcg_block\",\"tiles\":%u,\"rounds\":%u,\"lane_blocks\":%zu,\"pack_s\":%.9f,\"generic_fp4_s\":%.9f,\"fused_fp4_s\":%.9f,\"scalar_s\":%.9f,\"generic_speedup\":%.3f,\"fused_speedup\":%.3f,\"generic_checksum\":\"%016" PRIx64 "\",\"fused_checksum\":\"%016" PRIx64 "\",\"scalar_checksum\":\"%016" PRIx64 "\"}\n",tiles,rounds,n,pack,gt,ft,st,st/gt,st/ft,hg,hf,hs);
  free(initial);free(input);free(smem);free(sin);free(out);free(gmem);free(fmem);free(pin);free(gr);free(fr);return ok;
