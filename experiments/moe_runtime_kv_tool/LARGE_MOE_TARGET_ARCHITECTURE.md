@@ -192,6 +192,16 @@ Verification: workflow run [52296610611](https://github.com/pirateal/MatrixFlow/
 
 **Important distinction:** HOST means process/host RAM in this CPU reference. The NVME tier is ordinary file I/O on the GitHub runner filesystem. GitHub's hosted environment does not prove which physical block device backs that path, so this is not an NVMe device benchmark. LOCAL/REMOTE payload transports, direct I/O, physical-device identification, performance measurements, DMA/CXL/RDMA, and production eviction/replacement remain future work.
 
+## 7C. GitHub runner storage-device identification
+
+The workflow now includes kv_storage_device_probe.py. It resolves the filesystem mount with findmnt, follows visible block devices with lsblk, and performs a 16 MiB buffered write/read/fsync round-trip with SHA-256 verification.
+
+On workflow run 52297452795, the runner's temporary directory resolved to an ext4 filesystem on /dev/sda1, parent /dev/sda, which lsblk identified as a Virtual Disk with rotational=true and no NVMe transport. The script correctly reported physical_nvme_verified=false. The actual hypervisor backing device is not exposed, so no physical NVMe conclusion is possible.
+
+The 16 MiB filesystem test read back the exact bytes. Reported short-run figures were approximately 1,069.7 MiB/s write, 1,180.8 MiB/s read and 5.2 ms for fsync. These are buffered filesystem observations; reads may come from page cache. They are not physical device benchmarks.
+
+Workflow: [52297452795](https://github.com/pirateal/MatrixFlow/actions/runs/52297452795); artifact: [combined K/V and device-probe report](https://github.com/pirateal/MatrixFlow/actions/runs/52297452795/artifacts/18051910475).
+
 ## 8. GitHub Runner verification plan
 
 GitHub-hosted Ubuntu CPU runners are the first reproducible test environment.
