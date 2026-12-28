@@ -82,14 +82,24 @@ def safetensors_header_from_bytes(data: bytes) -> dict[str, dict[str, Any]]:
             raise CheckpointMetadataError(f"invalid tensor entry for {name}")
         if not all(isinstance(dim, int) and dim >= 0 for dim in entry["shape"]):
             raise CheckpointMetadataError(f"invalid tensor dimensions for {name}")
-        tensors[name] = {
+        offsets = entry.get("data_offsets")
+        metadata = {
             "shape": entry["shape"],
             "dtype": entry.get("dtype", "unknown"),
         }
+        if offsets is not None:
+            if (
+                not isinstance(offsets, list) or len(offsets) != 2
+                or not all(isinstance(value, int) and value >= 0 for value in offsets)
+                or offsets[1] < offsets[0]
+            ):
+                raise CheckpointMetadataError(f"invalid data offsets for {name}")
+            metadata["data_offsets"] = offsets
+        tensors[name] = metadata
     return tensors
 
 
-def fetch_safetensors_header(url: str) -> dict[str, dict[str, Any]]:
+def fetch_safetensors_header_info(url: str) -> tuple[int, dict[str, dict[str, Any]]]:
     """Fetch only the first bytes and JSON header using HTTP range requests."""
     prefix_request = urllib.request.Request(
         url, headers={"User-Agent": USER_AGENT, "Range": "bytes=0-7"}
@@ -144,7 +154,62 @@ def fetch_safetensors_header(url: str) -> dict[str, dict[str, Any]]:
         raise CheckpointMetadataError(
             f"short Safetensors header: expected {header_length}, got {len(header_bytes)}"
         )
-    return safetensors_header_from_bytes(prefix + header_bytes)
+    return header_length, safetensors_header_from_bytes(prefix + header_bytes)
+
+
+def fetch_safetensors_header(url: str) -> dict[str, dict[str, Any]]:
+    """Compatibility wrapper returning tensor metadata without header length."""
+    return fetch_safetensors_header_info(url)[1]
+
+
+def fetch_safetensors_tensor_payload(
+    url: str,
+    header_length: int,
+    tensor_metadata: dict[str, Any],
+    *,
+    max_bytes: int = 16 * 1024 * 1024,
+) -> bytes:
+    """Fetch one bounded tensor payload using its Safetensors data offsets."""
+    offsets = tensor_metadata.get("data_offsets")
+    if not isinstance(offsets, list) or len(offsets) != 2:
+        raise CheckpointMetadataError("tensor metadata has no valid data_offsets")
+    start, end = offsets
+    if not all(isinstance(value, int) for value in offsets) or start < 0 or end <= start:
+        raise CheckpointMetadataError(f"invalid tensor payload offsets: {offsets}")
+    byte_count = end - start
+    if byte_count > max_bytes:
+        raise CheckpointMetadataError(
+            f"tensor payload ({byte_count} bytes) exceeds bounded read limit ({max_bytes})"
+        )
+    range_start = 8 + header_length + start
+    range_end = 8 + header_length + end - 1
+    request = urllib.request.Request(
+        url, headers={
+            "User-Agent": USER_AGENT,
+            "Range": f"bytes={range_start}-{range_end}",
+        }
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            if response.status != 206:
+                raise CheckpointMetadataError(
+                    f"server did not honor tensor byte range for {url} "
+                    f"(HTTP {response.status}); refusing full shard download"
+                )
+            content_range = response.headers.get("Content-Range", "")
+            expected = f"bytes {range_start}-{range_end}/"
+            if not content_range.startswith(expected):
+                raise CheckpointMetadataError(
+                    f"unexpected tensor Content-Range: {content_range!r}"
+                )
+            payload = _read_limited(response, max_bytes)
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise CheckpointMetadataError(f"failed to fetch tensor bytes from {url}: {exc}") from exc
+    if len(payload) != byte_count:
+        raise CheckpointMetadataError(
+            f"short tensor payload: expected {byte_count}, got {len(payload)}"
+        )
+    return payload
 
 
 def _config_dimensions(config: dict[str, Any]) -> dict[str, int]:
