@@ -68,6 +68,24 @@ class LlmClientTests(unittest.TestCase):
         with self.assertRaises(ModelClientError):
             self.client.chat(self.messages)
 
+    @patch("llm_client.urlopen")
+    def test_records_llama_cpp_token_timings(self, mocked):
+        mocked.return_value = FakeResponse({
+            "choices": [{"message": {"role": "assistant", "content": "Done"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 20},
+            "timings": {
+                "prompt_n": 10, "prompt_ms": 50,
+                "predicted_n": 20, "predicted_ms": 400,
+            },
+        })
+        self.client.chat(self.messages)
+        metrics = self.client.metrics_snapshot()
+        self.assertEqual(metrics["requests"], 1)
+        self.assertEqual(metrics["prompt_tokens"], 10)
+        self.assertEqual(metrics["completion_tokens"], 20)
+        self.assertAlmostEqual(metrics["decode_tokens_per_second"], 50.0)
+        self.assertGreaterEqual(metrics["wall_seconds"], 0.0)
+
     def test_rejects_unsafe_base_url(self):
         with self.assertRaises(ValueError):
             OpenAICompatibleClient("http://user:pass@localhost:8080")
