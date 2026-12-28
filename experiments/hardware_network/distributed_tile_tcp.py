@@ -130,13 +130,14 @@ def remote_tile_task(role, endpoint_dir, run_id, a, b, repeats):
             if rec.get("tile_sha256")!=tile_digest(rec["tile"]) or len(rec["tile"])!=ROWS or any(len(row)!=N for row in rec["tile"]):
                 raise ValueError("worker tile integrity or shape failure")
             rec["round_trip_seconds"]=round_trip_seconds
+            rec["connection_attempts"]=attempt+1
             rec["request_payload_bytes"]=len(payload)
             rec["response_payload_bytes"]=len(raw)
             print(f"LIVE_MFC1_TILE_PASS {role} rows={start}:{stop} request={len(payload)}B response={len(raw)}B compute={rec['compute_seconds']:.6f}s round_trip={round_trip_seconds:.3f}s",flush=True)
             return rec
         except Exception as exc:
             last=f"{type(exc).__name__}:{exc}"
-            if attempt<11: time.sleep(2)
+            if attempt<11: time.sleep(0.5)
     raise RuntimeError(f"worker {role} failed after retries: {last}")
 
 def controller(endpoint_dir,run_id,report_path):
@@ -185,6 +186,7 @@ def controller(endpoint_dir,run_id,report_path):
         "controller_local_tile_compute_seconds":local_compute_seconds,
         "remote_worker_compute_seconds":{r:tiles[r].get("compute_seconds",0.0) for r in ROLES[1:]},
         "remote_round_trip_seconds":{r:tiles[r].get("round_trip_seconds",0.0) for r in ROLES[1:]},
+        "remote_connection_attempts":{r:tiles[r].get("connection_attempts",0) for r in ROLES[1:]},
         "remote_request_payload_bytes":request_bytes,
         "remote_response_payload_bytes":response_bytes,
         "remote_application_payload_bytes":request_bytes+response_bytes,
