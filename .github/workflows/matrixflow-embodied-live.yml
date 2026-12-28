@@ -122,7 +122,6 @@ jobs:
           done
           test -s /tmp/mf-ei-bootstrap/endpoint.txt
           export MF_EI_RELAY="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
-          export MF_EI_TOKEN="$(cat /tmp/mf-ei-bootstrap/token.txt)"
           export MF_EI_ROLE=spatial
           python experiments/embodied_intelligence/live/worker.py
       - name: Stop spatial worker
