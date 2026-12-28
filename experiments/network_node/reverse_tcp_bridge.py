@@ -25,6 +25,7 @@ import urllib.request
 from pathlib import Path
 
 from tcp_mux import MuxTunnel
+from secure_tls_stream import TLSByteStream, certificate_sha256
 from virtual_port_map import VirtualPortRegistry
 
 MAX_HTTP_HEADER = 8192
@@ -454,13 +455,16 @@ def find_rendezvous(github_token, repo, run_id, issue, timeout,
 
 class BridgeController:
     def __init__(self, workers, repo, run_id, branch, head_sha,
-                 source_workers=None, routes=None, expected_reports=1,
-                 auth_validator=None, bind="127.0.0.1", port=8765,
-                 virtual_ports=None):
+                 certfile, keyfile, source_workers=None, routes=None,
+                 expected_reports=1, auth_validator=None,
+                 bind="127.0.0.1", port=8765, virtual_ports=None):
         self.repo = repo
         self.run_id = str(run_id)
         self.branch = branch
         self.head_sha = head_sha
+        if not certfile or not keyfile:
+            raise ValueError("controller TLS certificate and private key are required")
+        self.certfile, self.keyfile = certfile, keyfile
         self.auth_validator = auth_validator or verify_worker_github_token
         self.workers = tuple(workers)
         if len(self.workers) < 2 or len(set(self.workers)) != len(self.workers):
@@ -490,11 +494,19 @@ class BridgeController:
         self.route_count = 0
         self.closed = False
         self.done = threading.Event()
+        self.connection_slots = threading.BoundedSemaphore(8)
         owner = self
 
         class Handler(socketserver.BaseRequestHandler):
             def handle(self):
-                owner.handle_client(self.request)
+                if not owner.connection_slots.acquire(blocking=False):
+                    self.request.close()
+                    print(json.dumps({"event": "worker_connection_limit"}), flush=True)
+                    return
+                try:
+                    owner.handle_client(self.request)
+                finally:
+                    owner.connection_slots.release()
 
         class Server(socketserver.ThreadingTCPServer):
             allow_reuse_address = True
@@ -514,7 +526,10 @@ class BridgeController:
     def handle_client(self, conn):
         ws = None
         try:
-            ws = accept_websocket(conn)
+            raw_ws = accept_websocket(conn)
+            ws = TLSByteStream(
+                raw_ws, server_side=True, certfile=self.certfile, keyfile=self.keyfile
+            )
             nonce = secrets.token_hex(24)
             send_frame(ws, {"type": "challenge", "nonce": nonce})
             hello = recv_frame(ws)
@@ -644,7 +659,8 @@ def deny_inbound(metadata):
 
 
 def run_worker_session(url, github_token, repo, run_id, node_id, role,
-                       target_worker=None, target_address=None, streams=1, timeout=180):
+                       target_worker=None, target_address=None, streams=1, timeout=180,
+                       tls_fingerprint=None):
     echo_server = None
     if role in ("target", "peer"):
         echo_server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), EchoHandler)
@@ -658,7 +674,10 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
     mux = None
     return_after_streams = []
     try:
-        ws = connect_websocket_retry(url, timeout=min(45, timeout))
+        if not isinstance(tls_fingerprint, str) or len(tls_fingerprint) != 64:
+            raise ValueError("worker requires a controller TLS certificate pin")
+        raw_ws = connect_websocket_retry(url, timeout=min(45, timeout))
+        ws = TLSByteStream(raw_ws, expected_fingerprint=tls_fingerprint)
         challenge = recv_frame(ws)
         nonce = challenge.get("nonce")
         if challenge.get("type") != "challenge" or not isinstance(nonce, str) or len(nonce) != 48:
@@ -751,12 +770,15 @@ def controller_main(args):
     controller = BridgeController(
         workers, args.repo, args.run_id, args.branch, args.head_sha,
         source_workers=source_workers, routes=routes,
+        certfile=args.tls_cert, keyfile=args.tls_key,
         expected_reports=args.expected_reports, bind=args.bind, port=args.port
     )
     controller.start()
-    publish_rendezvous(args.public_url, args.github_token, args.repo,
-                       args.run_id, args.issue_number, workers,
-                       args.timeout + 60, args.branch, args.head_sha)
+    publish_rendezvous(
+        args.public_url, args.github_token, args.repo, args.run_id,
+        args.issue_number, workers, args.timeout + 60, args.branch, args.head_sha,
+        tls_fingerprint=certificate_sha256(args.tls_cert)
+    )
     print(json.dumps({"event": "controller_listening", "bind": args.bind,
                       "port": controller.port, "workers": workers,
                       "routes": routes, "expected_reports": args.expected_reports}), flush=True)
@@ -775,13 +797,18 @@ def controller_main(args):
 
 
 def worker_main(args):
-    url = find_rendezvous(args.github_token, args.repo, args.run_id,
-                          args.issue_number, args.timeout)
+    rendezvous = find_rendezvous(
+        args.github_token, args.repo, args.run_id, args.issue_number,
+        args.timeout, require_tls=True, return_record=True
+    )
+    url = rendezvous["url"]
     print(json.dumps({"event": "rendezvous_found", "worker": args.node_id,
                       "controller_host": urllib.parse.urlsplit(url).hostname}), flush=True)
-    result = run_worker_session(url, args.github_token, args.repo, args.run_id,
-                                args.node_id, args.role, args.target_worker,
-                                args.target_address, args.streams, args.timeout)
+    result = run_worker_session(
+        url, args.github_token, args.repo, args.run_id, args.node_id, args.role,
+        args.target_worker, args.target_address, args.streams, args.timeout,
+        tls_fingerprint=rendezvous["tls_fingerprint"]
+    )
     print(json.dumps({"event": "worker_finished", **result}), flush=True)
     return 0
 
@@ -798,6 +825,10 @@ def main():
     c.add_argument("--expected-reports", type=int, default=1)
     c.add_argument("--timeout", type=int, default=180)
     c.add_argument("--public-url", required=True)
+    c.add_argument("--tls-cert", required=True,
+                    help="ephemeral controller TLS certificate (PEM)")
+    c.add_argument("--tls-key", required=True,
+                    help="ephemeral controller TLS private key (PEM)")
     c.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"))
     c.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"))
     c.add_argument("--run-id", default=os.getenv("GITHUB_RUN_ID"))
