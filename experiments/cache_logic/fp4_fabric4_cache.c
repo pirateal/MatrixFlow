@@ -1,4 +1,5 @@
-// Four-node FP4 fabric represented by cache-resident truth tables.
+// MatrixFlow four-node FP4 fabric: direct, four-table, and fused-table forms.
+// Software benchmark only; the CPU and its caches remain clocked.
 #define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
 #include <stdio.h>
@@ -6,48 +7,89 @@
 #include <time.h>
 #define DOMAIN 65536u
 #define OPS 8000000u
-#define REPEATS 3u
+#define REPEATS 5u
 static volatile uint32_t sink;
-static inline uint16_t node(uint8_t a,uint8_t b,uint8_t c,uint8_t d){
- uint8_t x=(a*a+3u*a+5u)&15u,y=(b*b+3u*b+5u)&15u,z=(c*c+3u*c+5u)&15u,w=(d*d+3u*d+5u)&15u;
- uint8_t m=(x^((y<<1)|(y>>3))^((z<<2)|(z>>2))^((w<<3)|(w>>1)))&15u;
- uint8_t p=(x+3u*y+5u*z+7u*w+m)&15u,r=(m^(p>>1))&3u;
- return (uint16_t)(m|(p<<4)|(r<<8)|((((p+x+z)&3u)!=0u)<<10)|((((y^w^m)&8u)!=0u)<<11));
+
+static inline uint16_t node(uint8_t a,uint8_t b,uint8_t c,uint8_t d) {
+    uint8_t x=(a*a+3u*a+5u)&15u, y=(b*b+3u*b+5u)&15u;
+    uint8_t z=(c*c+3u*c+5u)&15u, w=(d*d+3u*d+5u)&15u;
+    uint8_t m=(x^((y<<1)|(y>>3))^((z<<2)|(z>>2))^((w<<3)|(w>>1)))&15u;
+    uint8_t p=(x+3u*y+5u*z+7u*w+m)&15u, r=(m^(p>>1))&3u;
+    return (uint16_t)(m|(p<<4)|(r<<8)|((((p+x+z)&3u)!=0u)<<10)|((((y^w^m)&8u)!=0u)<<11));
 }
-static inline uint16_t fabric_direct(uint32_t k){
- uint8_t a=(k>>12)&15,b=(k>>8)&15,c=(k>>4)&15,d=k&15;
- uint16_t n0=node(a,b,c,d),n1=node(b,c,d,a),n2=node(c,d,a,b),n3=node(d,a,b,c);
- uint8_t grant=((n0>>10)&1u)&((n1>>10)&1u)&((n2>>10)&1u)&((n3>>10)&1u);
- uint8_t drop=((n0>>11)|(n1>>11)|(n2>>11)|(n3>>11))&1u;
- uint8_t route=((n0>>8)^(n1>>8)^(n2>>8)^(n3>>8))&3u;
- uint8_t priority=(((n0>>4)&15u)+((n1>>4)&15u)+((n2>>4)&15u)+((n3>>4)&15u))&15u;
- uint8_t sig=(n0^n1^n2^n3)&15u;
- return (uint16_t)(grant|(drop<<1)|(route<<2)|(priority<<4)|(sig<<8));
+static inline uint16_t fabric_direct(uint32_t k) {
+    uint8_t a=(k>>12)&15,b=(k>>8)&15,c=(k>>4)&15,d=k&15;
+    uint16_t n0=node(a,b,c,d),n1=node(b,c,d,a),n2=node(c,d,a,b),n3=node(d,a,b,c);
+    uint8_t grant=((n0>>10)&1u)&((n1>>10)&1u)&((n2>>10)&1u)&((n3>>10)&1u);
+    uint8_t drop=((n0>>11)|(n1>>11)|(n2>>11)|(n3>>11))&1u;
+    uint8_t route=((n0>>8)^(n1>>8)^(n2>>8)^(n3>>8))&3u;
+    uint8_t priority=(((n0>>4)&15u)+((n1>>4)&15u)+((n2>>4)&15u)+((n3>>4)&15u))&15u;
+    uint8_t sig=(n0^n1^n2^n3)&15u;
+    return (uint16_t)(grant|(drop<<1)|(route<<2)|(priority<<4)|(sig<<8));
 }
-static double now_s(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (double)t.tv_sec+(double)t.tv_nsec*1e-9;}
-static uint32_t rng(uint32_t*s){*s^=*s<<13;*s^=*s>>17;*s^=*s<<5;return *s;}
-static uint16_t*build(unsigned n){uint16_t*t=malloc(DOMAIN*sizeof(*t));if(!t)return NULL;
- for(uint32_t k=0;k<DOMAIN;k++){uint8_t a=(k>>12)&15,b=(k>>8)&15,c=(k>>4)&15,d=k&15;
-  if(n==0)t[k]=node(a,b,c,d);else if(n==1)t[k]=node(b,c,d,a);else if(n==2)t[k]=node(c,d,a,b);else t[k]=node(d,a,b,c);}
- return t;}
-static uint16_t combine(const uint16_t*t0,const uint16_t*t1,const uint16_t*t2,const uint16_t*t3,uint32_t k){
- k &= (DOMAIN - 1u);
- uint16_t a=t0[k],b=t1[k],c=t2[k],d=t3[k];
- uint8_t g=((a>>10)&1u)&((b>>10)&1u)&((c>>10)&1u)&((d>>10)&1u);
- uint8_t drop=((a>>11)|(b>>11)|(c>>11)|(d>>11))&1u;
- uint8_t route=((a>>8)^(b>>8)^(c>>8)^(d>>8))&3u;
- uint8_t p=(((a>>4)&15u)+((b>>4)&15u)+((c>>4)&15u)+((d>>4)&15u))&15u;
- uint8_t sig=(a^b^c^d)&15u;return (uint16_t)(g|(drop<<1)|(route<<2)|(p<<4)|(sig<<8));
+static inline uint16_t combine(const uint16_t*t0,const uint16_t*t1,const uint16_t*t2,const uint16_t*t3,uint32_t k) {
+    uint16_t a=t0[k],b=t1[k],c=t2[k],d=t3[k];
+    uint8_t g=((a>>10)&1u)&((b>>10)&1u)&((c>>10)&1u)&((d>>10)&1u);
+    uint8_t drop=((a>>11)|(b>>11)|(c>>11)|(d>>11))&1u;
+    uint8_t route=((a>>8)^(b>>8)^(c>>8)^(d>>8))&3u;
+    uint8_t p=(((a>>4)&15u)+((b>>4)&15u)+((c>>4)&15u)+((d>>4)&15u))&15u;
+    uint8_t sig=(a^b^c^d)&15u;
+    return (uint16_t)(g|(drop<<1)|(route<<2)|(p<<4)|(sig<<8));
 }
-int main(void){
- uint16_t*t[4];for(unsigned n=0;n<4;n++)if(!(t[n]=build(n)))return 2;
- for(uint32_t k=0;k<DOMAIN;k++)if(fabric_direct(k)!=combine(t[0],t[1],t[2],t[3],k & (DOMAIN - 1u))){fprintf(stderr,"FABRIC_VERIFY_FAIL %u\n",k);return 3;}
- printf("MATRIXFLOW_CACHE_FABRIC4_VERIFY_PASS domain=%u nodes=4 table_bytes=%u total_bytes=%u\n",DOMAIN,DOMAIN*2u,DOMAIN*8u);
- for(unsigned mode=0;mode<2;mode++){double best=1e9;uint32_t state=0x4d463034u;
-  for(unsigned rep=0;rep<REPEATS;rep++){uint32_t acc=0;double start=now_s();
-   for(uint32_t i=0;i<OPS;i++){uint32_t k=rng(&state)&(DOMAIN-1u);uint16_t v=mode?combine(t[0],t[1],t[2],t[3],k):fabric_direct(k);acc=(acc<<1|acc>>31)^v;}
-   double elapsed=now_s()-start;if(elapsed<best)best=elapsed;sink^=acc;}
-  printf("FABRIC_CASE mode=%s working_set_bytes=%u ops=%u best_seconds=%.6f ops_per_second=%.0f ns_per_op=%.2f\n",
-   mode?"four_lut":"four_direct",DOMAIN*8u,OPS,best,OPS/best,best*1e9/OPS);}
- printf("SINK=%u\n",sink);for(unsigned n=0;n<4;n++)free(t[n]);return 0;
+static double now_s(void) {
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t);
+    return (double)t.tv_sec+(double)t.tv_nsec*1e-9;
+}
+static uint32_t rng(uint32_t*s) { *s^=*s<<13; *s^=*s>>17; *s^=*s<<5; return *s; }
+static uint16_t *build_node(unsigned n) {
+    uint16_t*t=malloc(DOMAIN*sizeof(*t)); if(!t)return NULL;
+    for(uint32_t k=0;k<DOMAIN;k++) {
+        uint8_t a=(k>>12)&15,b=(k>>8)&15,c=(k>>4)&15,d=k&15;
+        if(n==0)t[k]=node(a,b,c,d); else if(n==1)t[k]=node(b,c,d,a);
+        else if(n==2)t[k]=node(c,d,a,b); else t[k]=node(d,a,b,c);
+    }
+    return t;
+}
+static uint16_t *build_fused(void) {
+    uint16_t*t=malloc(DOMAIN*sizeof(*t)); if(!t)return NULL;
+    for(uint32_t k=0;k<DOMAIN;k++) t[k]=fabric_direct(k);
+    return t;
+}
+static double median5(double v[REPEATS]) {
+    for(unsigned i=0;i<REPEATS;i++) for(unsigned j=i+1;j<REPEATS;j++)
+        if(v[j]<v[i]) { double t=v[i]; v[i]=v[j]; v[j]=t; }
+    return v[REPEATS/2];
+}
+static void bench(const char*name,unsigned mode,const uint16_t*const t[4],const uint16_t*fused) {
+    double times[REPEATS];
+    for(unsigned rep=0;rep<REPEATS;rep++) {
+        uint32_t state=0x4d463034u,acc=0;
+        double start=now_s();
+        for(uint32_t i=0;i<OPS;i++) {
+            uint32_t k=rng(&state)&(DOMAIN-1u);
+            uint16_t v=mode==0?fabric_direct(k):(mode==1?combine(t[0],t[1],t[2],t[3],k):fused[k]);
+            acc=(acc<<1|acc>>31)^v;
+        }
+        times[rep]=now_s()-start; sink^=acc;
+    }
+    double elapsed=median5(times);
+    printf("FABRIC_CASE mode=%s working_set_bytes=%u ops=%u median_seconds=%.6f ops_per_second=%.0f ns_per_op=%.2f\\n",
+        name,mode==1?DOMAIN*8u:DOMAIN*2u,OPS,elapsed,OPS/elapsed,elapsed*1e9/OPS);
+}
+int main(void) {
+    uint16_t*t[4]; for(unsigned n=0;n<4;n++) if(!(t[n]=build_node(n))) return 2;
+    uint16_t*fused=build_fused(); if(!fused)return 2;
+    for(uint32_t k=0;k<DOMAIN;k++) {
+        uint16_t expected=fabric_direct(k);
+        if(expected!=combine(t[0],t[1],t[2],t[3],k)||expected!=fused[k]) {
+            fprintf(stderr,"FABRIC_VERIFY_FAIL %u\\n",k); return 3;
+        }
+    }
+    printf("MATRIXFLOW_CACHE_FABRIC4_VERIFY_PASS domain=%u nodes=4 node_table_bytes=%u four_table_bytes=%u fused_table_bytes=%u\\n",
+        DOMAIN,DOMAIN*2u,DOMAIN*8u,DOMAIN*2u);
+    bench("four_direct",0,t,fused);
+    bench("four_node_lut",1,t,fused);
+    bench("fused_lut",2,t,fused);
+    printf("SINK=%u\\n",sink);
+    for(unsigned n=0;n<4;n++)free(t[n]); free(fused); return 0;
 }
