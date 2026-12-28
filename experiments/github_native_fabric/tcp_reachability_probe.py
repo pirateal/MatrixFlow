@@ -67,8 +67,25 @@ def main():
         proc = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).resolve()), "listen",
             "--role", role, "--run-id", run_id, "--duration", "150"],
             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        time.sleep(1)
-        if proc.poll() is not None: raise SystemExit("TCP listener failed to start")
+        # Verify the child has bound the socket before publishing its endpoint.
+        ready = False
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                raise SystemExit("TCP listener exited before readiness")
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.5) as sock:
+                    sock.settimeout(1)
+                    sock.sendall(json.dumps({"protocol": PROTO, "run_id": run_id,
+                        "source": role, "target": role, "nonce": "local-ready"}).encode())
+                    reply = json.loads(sock.recv(4096).decode())
+                    ready = bool(reply.get("ok") and reply.get("nonce") == "local-ready")
+                if ready: break
+            except Exception:
+                time.sleep(0.2)
+        if not ready:
+            proc.terminate()
+            raise SystemExit("TCP listener did not pass local loopback readiness check")
         data = {"protocol": PROTO, "role": role, "public_ip": ip, "port": port, "pid": proc.pid}
         (root / "endpoint.json").write_text(json.dumps(data, indent=2))
         print(f"TCP_ENDPOINT_PUBLISHED role={role} ip={ip} port={port} pid={proc.pid}")
