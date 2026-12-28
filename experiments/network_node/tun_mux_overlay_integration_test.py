@@ -5,6 +5,7 @@ import ipaddress
 import socket
 import struct
 import threading
+import sys
 
 from tcp_mux import MuxTunnel
 from reverse_tcp_bridge import connect_websocket, recv_frame, send_frame, token_proof
@@ -58,6 +59,9 @@ def connect_worker(url, repo, run_id, node_id):
 
 
 def main():
+    # MuxTunnel uses short-lived daemon readers. Route their diagnostic prints
+    # to unbuffered stderr so shutdown cannot abort while stdout is finalizing.
+    sys.stdout = sys.stderr
     repo = "local/matrixflow-overlay-test"
     run_id = "overlay-session-test-01"
     controller = OverlayController(
