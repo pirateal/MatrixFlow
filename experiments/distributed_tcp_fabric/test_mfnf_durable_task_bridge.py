@@ -63,9 +63,9 @@ class DurableTileBridgeTests(unittest.TestCase):
 
     def test_worker_crash_reclaim_fences_stale_worker(self):
         enqueue_tile(self.queue, self.tile, max_attempts=2, now=10)
-        old = self.queue.claim("worker-b", lease_seconds=2, now=10)
+        old = self.queue.claim("worker-b", queue_name="cpu", lease_seconds=2, now=10)
         self.assertIsNotNone(old)
-        new = self.queue.claim("worker-c", lease_seconds=10, now=13)
+        new = self.queue.claim("worker-c", queue_name="cpu", lease_seconds=10, now=13)
         self.assertIsNotNone(new)
         self.assertNotEqual(old["lease_token"], new["lease_token"])
         with self.assertRaises(TaskLeaseError):
