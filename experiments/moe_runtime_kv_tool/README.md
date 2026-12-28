@@ -341,3 +341,16 @@ Two measured runs produced 11.761 and 11.694 decode tokens/s. Both generated the
 Artifact: [workflow run #52298847067](https://github.com/pirateal/MatrixFlow/actions/runs/52298847067) — artifact `matrixflow-qwen3-small-cpu-token-speed`.
 
 **Baseline only:** this is dense Qwen3-0.6B PyTorch CPU inference, not MatrixFlow acceleration and not the 30B-A3B MoE target. It ran on a 4-logical-CPU hosted VM, not the user's i5-10400 PC. Treat the numbers as a reproducible reference point, not a universal CPU speed.
+
+## Q4 dense versus Q4 MoE CPU token-speed experiment
+
+A second generation benchmark now uses llama.cpp's CPU backend to compare two Q4_K_M GGUF models under the same runner, 4-thread setting, user prompt, greedy decoding and requested output length:
+
+1. Dense: `tensorblock/Qwen_Qwen3-0.6B-GGUF`, `Qwen3-0.6B-Q4_K_M.gguf` (approximately 0.48 GB).
+2. MoE: `tensorblock/Qwen1.5-MoE-A2.7B-Chat-GGUF`, `Qwen1.5-MoE-A2.7B-Chat-Q4_K_M.gguf` (approximately 8.84 GB; 14.3B total / 2.7B active parameters).
+
+The dedicated `checkpoint-q4-dense-vs-moe-cpu-token-speed` job builds llama.cpp for CPU, downloads both pinned GGUF files, starts one local inference server at a time, warms up, and performs two measured 24-token autoregressive generations. It records model revisions and file sizes, prefill tok/s, decode tok/s, decode ms/token, prompt/generated token counts, server startup time and per-run llama.cpp timings.
+
+This is a more apples-to-apples comparison between Q4 dense and Q4 MoE because both use the same inference engine and CPU backend. Compare these two results directly. The earlier Transformers FP32 Qwen3-0.6B 11.73 tok/s result is a separate runtime baseline and must not be treated as a controlled Q4 speed comparison.
+
+The MoE test is deliberately Qwen1.5-MoE-A2.7B rather than Qwen3-30B-A3B Q4: the latter's Q4_K_M file is approximately 18.56 GB and is too large for a sensible first hosted-runner experiment. No MatrixFlow custom kernels are used in this benchmark; it measures the standard llama.cpp CPU reference.
