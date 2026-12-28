@@ -6,8 +6,8 @@ production data through this prototype. Pinggy endpoints are public and dynamic.
 """
 import argparse, hashlib, json, os, pathlib, re, socket, subprocess, sys, time, urllib.request
 
-ROLES = ("a", "b")
-PORTS = {"a": 43210, "b": 43211}
+ROLES = ("a", "b", "c", "d", "e")
+PORTS = {role: 43210 + index for index, role in enumerate(ROLES)}
 PROTO = "matrixflow.pinggy-probe.v1"
 ENDPOINT_RE = re.compile(r"tcp://([A-Za-z0-9.-]+):(\d+)")
 
@@ -25,17 +25,28 @@ def listener(role, run_id, duration):
         with conn:
             conn.settimeout(5)
             try:
-                data = b""
-                while not data.endswith(b"\n") and len(data) < 4096:
+                header = b""
+                while not header.endswith(b"\n") and len(header) < 4096:
                     part = conn.recv(1024)
                     if not part: break
-                    data += part
-                msg = json.loads(data.decode())
+                    header += part
+                msg = json.loads(header.decode())
+                size = int(msg.get("payload_bytes", -1))
+                if size < 0 or size > 65536:
+                    raise ValueError("payload size outside test bounds")
+                payload = bytearray()
+                while len(payload) < size:
+                    part = conn.recv(min(8192, size - len(payload)))
+                    if not part: break
+                    payload.extend(part)
+                digest = hashlib.sha256(payload).hexdigest()
                 valid = (msg.get("protocol") == PROTO and msg.get("run_id") == run_id
-                         and msg.get("target") == role and msg.get("source") in ROLES)
-                reply = {"ok": bool(valid), "role": role, "nonce": msg.get("nonce")}
+                         and msg.get("target") == role and msg.get("source") in ROLES
+                         and len(payload) == size and digest == msg.get("sha256"))
+                reply = {"ok": bool(valid), "role": role, "nonce": msg.get("nonce"),
+                         "payload_bytes": len(payload), "sha256": digest}
                 conn.sendall((json.dumps(reply) + "\n").encode())
-                print(f"PINGGY_INBOUND_{'PASS' if valid else 'REJECT'} role={role}", flush=True)
+                print(f"PINGGY_INBOUND_{'PASS' if valid else 'REJECT'} role={role} bytes={len(payload)} sha256={digest}", flush=True)
             except Exception as exc:
                 print(f"PINGGY_INBOUND_ERROR role={role} error={type(exc).__name__}", flush=True)
     srv.close()
@@ -123,7 +134,7 @@ def main():
         expected={"mf-pinggy-"+r for r in ROLES}; deadline=time.monotonic()+a.timeout
         while time.monotonic()<deadline:
             if expected <= artifact_names():
-                print("PINGGY_ENDPOINTS_READY count=2"); return
+                print(f"PINGGY_ENDPOINTS_READY count={len(ROLES)}"); return
             time.sleep(3)
         raise SystemExit("PINGGY_ENDPOINT_TIMEOUT missing="+repr(sorted(expected-artifact_names())))
 
@@ -134,7 +145,10 @@ def main():
             ep=json.loads((pathlib.Path(a.peers)/("mf-pinggy-"+peer)/"endpoint.json").read_text())
             if ep.get("protocol")!=PROTO or ep.get("role")!=peer: raise SystemExit("Invalid peer endpoint")
             nonce=hashlib.sha256(f"{run_id}:{role}:{peer}".encode()).hexdigest()[:24]
-            msg={"protocol":PROTO,"run_id":run_id,"source":role,"target":peer,"nonce":nonce}
+            payload=bytes((i*17 + ROLES.index(role)*31) & 255 for i in range(16384))
+            digest=hashlib.sha256(payload).hexdigest()
+            msg={"protocol":PROTO,"run_id":run_id,"source":role,"target":peer,"nonce":nonce,
+                 "payload_bytes":len(payload),"sha256":digest}
             start=time.perf_counter(); status="FAIL"; detail=""
             try:
                 addresses=socket.getaddrinfo(ep["host"],ep["port"],family=socket.AF_INET,type=socket.SOCK_STREAM)
@@ -142,14 +156,15 @@ def main():
                 family,socktype,proto,_,sockaddr=addresses[0]
                 with socket.socket(family,socktype,proto) as sock:
                     sock.settimeout(12); sock.connect(sockaddr)
-                    sock.settimeout(8); sock.sendall((json.dumps(msg)+"\n").encode()); reply=read_line(sock)
+                    sock.settimeout(8); sock.sendall((json.dumps(msg)+"\n").encode()+payload); reply=read_line(sock)
                 elapsed=(time.perf_counter()-start)*1000
-                if reply.get("ok") and reply.get("role")==peer and reply.get("nonce")==nonce: status="PASS"
-                else: detail="invalid_handshake"
+                if (reply.get("ok") and reply.get("role")==peer and reply.get("nonce")==nonce
+                    and reply.get("payload_bytes")==len(payload) and reply.get("sha256")==digest): status="PASS"
+                else: detail="invalid_binary_ack"
             except Exception as exc:
                 elapsed=None; detail=type(exc).__name__+":"+str(exc)
             print(f"PINGGY_EDGE_{status} {role}->{peer} latency_ms={elapsed if elapsed is not None else 'NA'} detail={detail}")
-            records.append({"source":role,"target":peer,"status":status,"latency_ms":elapsed,"detail":detail})
+            records.append({"source":role,"target":peer,"status":status,"latency_ms":elapsed,"payload_bytes":len(payload),"sha256":digest,"detail":detail})
             results.append(status)
         result_path=pathlib.Path(a.result); result_path.parent.mkdir(parents=True,exist_ok=True)
         result_path.write_text(json.dumps({"role":role,"records":records},indent=2))
