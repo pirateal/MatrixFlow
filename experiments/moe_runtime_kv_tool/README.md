@@ -317,3 +317,27 @@ The benchmark uses a fixed technical prompt, the model's chat template with thin
 Workflow: the `checkpoint-qwen3-small-cpu-token-speed` job in `matrixflow-moe-runtime-kv-tool-v1.yml`. Artifact: `matrixflow-qwen3-small-cpu-token-speed`.
 
 **Interpretation boundary:** this is a real full-model CPU autoregressive baseline, but it uses the dense 0.6B Qwen3 model so that the complete model fits a hosted CPU runner. It is not a speed result for Qwen3-30B-A3B, not a MatrixFlow-kernel speedup, and not yet a distributed multi-worker benchmark. The existing 30B-A3B experiments remain the separate sparse-layer, routing, quantization and KV architecture validation. The next comparison should use identical prompts and generated-token counts across the PyTorch baseline and a MatrixFlow execution path, with the same runner and thread settings.
+
+### First measured hosted-CPU result (2026-12-28)
+
+The first full-model autoregressive run completed on a GitHub-hosted Linux runner:
+
+| Metric | Median result |
+|---|---:|
+| Model | Qwen3-0.6B, pinned revision `c1899de289a04d12100db370d81485cdf75e47ca` |
+| Runtime | PyTorch CPU, FP32, 4 threads |
+| Prompt | 32 tokens |
+| Generated output | 24 tokens per run |
+| Prefill throughput | 87.31 tokens/s |
+| Decode throughput | **11.73 tokens/s** |
+| Decode latency | 85.27 ms/token |
+| Time to first token | 366.51 ms |
+| End-to-end generated throughput | 10.31 tokens/s |
+| Peak process RSS | 4,886.6 MiB |
+| Checkpoint snapshot | 1,519,182,365 bytes |
+
+Two measured runs produced 11.761 and 11.694 decode tokens/s. Both generated the same token sequence. The benchmark used full-model forward passes and autoregressive feedback with `past_key_values` reuse.
+
+Artifact: [workflow run #52298847067](https://github.com/pirateal/MatrixFlow/actions/runs/52298847067) — artifact `matrixflow-qwen3-small-cpu-token-speed`.
+
+**Baseline only:** this is dense Qwen3-0.6B PyTorch CPU inference, not MatrixFlow acceleration and not the 30B-A3B MoE target. It ran on a 4-logical-CPU hosted VM, not the user's i5-10400 PC. Treat the numbers as a reproducible reference point, not a universal CPU speed.
