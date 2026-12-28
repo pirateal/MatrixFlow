@@ -164,7 +164,7 @@ jobs:
             sleep 2
           done
           test -n "$B_READY"
-          EXPECTED_FP="$(printf '%s' "$B_READY" | sed -n 's/.*hostkey=//p')"
+          EXPECTED_FP="$(printf '%s' "$B_READY" | sed -n 's/.*hostkey=\([^ ]*\).*/\1/p')"
           test -n "$EXPECTED_FP"
           ssh-keyscan -T 10 -p "$MFC_SSH_PORT" -t ed25519 "$MFC_REMOTE_IP" \
             > /tmp/mf_known_hosts 2>/tmp/mf_ssh-keyscan.log
@@ -175,9 +175,14 @@ jobs:
           echo "MFC_OVERLAY_SSH_HOSTKEY=PASS"
 
       - name: SCP in both directions over MatrixFlow virtual IPs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          USER_NAME="$(id -un)"
+          COMMENTS="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
+          B_READY="$(printf '%s' "$COMMENTS" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_BOB_READY" '[.[] | select(.body | contains($marker)) | .body] | first // ""')"
+          USER_NAME="$(printf '%s' "$B_READY" | sed -n 's/.*user=\([^ ]*\).*/\1/p')"
+          test -n "$USER_NAME"
           dd if=/dev/urandom of=/tmp/mf-upload.bin bs=1024 count=64 status=none
           LOCAL_SHA="$(sha256sum /tmp/mf-upload.bin | awk '{print $1}')"
           SSH_OPTS=(-i /tmp/mf_client_key -p "$MFC_SSH_PORT" -o BatchMode=yes \
@@ -188,7 +193,7 @@ jobs:
             -o ConnectTimeout=20 /tmp/mf-upload.bin \
             "$USER_NAME@$MFC_REMOTE_IP:/tmp/mf-upload-from-a.bin"
           REMOTE_SHA="$(ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" \
-            "sha256sum /tmp/mf-upload-from-a.bin | awk '{print \\$1}'" | awk '{print $1}')"
+            sha256sum /tmp/mf-upload-from-a.bin" | cut -d' ' -f1)"
           test "$LOCAL_SHA" = "$REMOTE_SHA"
           echo "MFC_SCP_A_TO_B_PASS bytes=$(stat -c %s /tmp/mf-upload.bin) sha256=$LOCAL_SHA"
           ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" \
@@ -198,12 +203,14 @@ jobs:
             -o ConnectTimeout=20 "$USER_NAME@$MFC_REMOTE_IP:/tmp/mf-reply-from-b.bin" \
             /tmp/mf-download-from-b.bin
           REPLY_SHA="$(ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" \
-            "sha256sum /tmp/mf-reply-from-b.bin | awk '{print \\$1}'" | awk '{print $1}')"
+            sha256sum /tmp/mf-reply-from-b.bin" | cut -d' ' -f1)"
           LOCAL_REPLY_SHA="$(sha256sum /tmp/mf-download-from-b.bin | awk '{print $1}')"
           test "$REPLY_SHA" = "$LOCAL_REPLY_SHA"
           echo "MFC_SCP_B_TO_A_PASS bytes=$(stat -c %s /tmp/mf-download-from-b.bin) sha256=$REPLY_SHA"
 
       - name: Run bidirectional UDP and multi-stream TCP verification
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python -u experiments/network_controller/mvtcp_bidir_probe.py \
@@ -250,7 +257,11 @@ jobs:
           for f in /tmp/mf-alice-tun.pid /tmp/mf-cloudflared.pid /tmp/mf-controller.pid; do
             [ ! -f "$f" ] || sudo kill "$(cat "$f")" 2>/dev/null || true
           done
-          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc" 2>/dev/null || echo '[]')"
+          for i in $(seq 1 60); do
+            comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc" 2>/dev/null || echo '[]')"
+            printf '%s' "$comments" | jq -e --arg marker "MFCOMM_${GITHUB_RUN_ID}_BOB_PASS" 'any(.[]; .body | contains($marker))' >/dev/null && break
+            sleep 2
+          done
           printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_" '.[] | select(.body | contains($marker)) | .id' | while read -r id; do
             [ -n "$id" ] || continue
             gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$id" >/dev/null 2>&1 || true
@@ -366,20 +377,25 @@ jobs:
         run: |
           set -euo pipefail
           DONE=0
+          SERVER_DONE=0
           for i in $(seq 1 300); do
             comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
-            if printf '%s' "$comments" | jq -e --arg marker "MFCOMM_${GITHUB_RUN_ID}_DONE" 'any(.[]; .body | contains($marker))' >/dev/null; then DONE=1; break; fi
+            if printf '%s' "$comments" | jq -e --arg marker "MFCOMM_${GITHUB_RUN_ID}_DONE" 'any(.[]; .body | contains($marker))' >/dev/null; then DONE=1; fi
+            if ! kill -0 "$(cat /tmp/mf-bidir-server.pid)" 2>/dev/null; then
+              if grep -q "MFCOMM_SERVER_PASS" /tmp/mf-bidir-server.log; then SERVER_DONE=1; else cat /tmp/mf-bidir-server.log; exit 1; fi
+            fi
             kill -0 "$(cat /tmp/mf-bob-tun.pid)" 2>/dev/null || { cat /tmp/mf-bob-tun.log; exit 1; }
-            kill -0 "$(cat /tmp/mf-bidir-server.pid)" 2>/dev/null || { cat /tmp/mf-bidir-server.log; exit 1; }
+            [ "$DONE" -eq 1 ] && [ "$SERVER_DONE" -eq 1 ] && break
             sleep 2
           done
-          test "$DONE" -eq 1
-          wait "$(cat /tmp/mf-bidir-server.pid)"
+          test "$DONE" -eq 1 && test "$SERVER_DONE" -eq 1
           grep -q "MFCOMM_UDP_SERVER_PASS" /tmp/mf-bidir-server.log
           grep -q "MFCOMM_TCP_SERVER_PASS" /tmp/mf-bidir-server.log
           grep -q "MFCOMM_SERVER_PASS" /tmp/mf-bidir-server.log
           echo "MFC_MACHINE_B_BIDIRECTIONAL_SERVER=PASS"
           cat /tmp/mf-bidir-server.log
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments" \\
+            -f body="MFCOMM_${GITHUB_RUN_ID}_BOB_PASS" >/dev/null
 
       - name: Upload Machine B communication telemetry
         if: always()
