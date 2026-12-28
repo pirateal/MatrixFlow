@@ -30,6 +30,19 @@ large-model target because its model card describes improved tool usage and
 - Explicit capacity failures and per-tier byte accounting.
 - Large-context accounting without allocating model-sized KV payloads.
 
+### Bounded KV page payload store
+
+`kv_payload_store.py` adds actual bounded page bytes alongside the existing metadata allocator:
+
+- `KVPagePayloadStore` supports fixed-slot memory bytearrays and local file-backed `mmap` storage.
+- `PagedKVPayloadCache` connects the byte store to `PagedKVCache`, with per-token append, token/sequence reads, page-boundary allocation, prefix sharing, partial-prefix copying, reference-counted release and bounded capacity.
+- The tests cover memory and file-backed round trips, a page crossing, shared full-page references, partial-prefix isolation, release and explicit capacity failure.
+- The two-token Qwen3 decode now serializes the actual rotated K and V tensors into BF16 payload bytes, appends them sequentially, and reads the bytes back from a file-backed page.
+
+On the pinned BOS + `Hello` run, the store wrote and verified 4,096 bytes (2,048 bytes per token for one layer), byte-for-byte. With 16 tokens per page, it allocated one 32 KiB page and reported 28 KiB of unused space as internal fragmentation. The mmap is local file-backed storage; it is not evidence of NVMe performance or remote-tier movement.
+
+The `CacheTier` placement field remains a capacity/placement model. The payload backend currently has bounded memory and local file-backed modes; it does not yet implement separate host, NVMe or remote payload transports.
+
 ### MoE dispatch and expert residency
 
 - Deterministic top-k routing and normalized selected-expert weights.
@@ -52,7 +65,8 @@ large-model target because its model card describes improved tool usage and
 
 ## Run on a CPU runner
 
-    python -m unittest -v experiments/moe_runtime_kv_tool/test_runtime.py
+    cd experiments/moe_runtime_kv_tool
+    python -m unittest -v test_runtime test_kv_payload_store
     python experiments/moe_runtime_kv_tool/benchmark_runtime.py
 
 The benchmark includes a 128K-token Mixtral and 256K-token Qwen3 KV capacity
@@ -219,7 +233,7 @@ The result rejects this shared-basis rank-8 geometry for these pretrained weight
 ## Current limitations
 
 - This remains a control/memory architecture reference, not a complete model runtime.
-- The KV manager accounts page placement; it does not yet store KV tensor payloads or implement real DMA, CXL, RDMA, NVMe I/O, compression or eviction.
+- The KV runtime now has bounded memory and local file-backed mmap payload pages, and the two-token Qwen3 path verifies real BF16 K/V bytes by exact write/read round trip. Host/NVMe/remote tier transfers, actual DMA/CXL/RDMA, page eviction/replacement, long-context paging and KV compression/quantization are not implemented. Tier labels remain metadata, not measured physical placement.
 - Real checkpoint weights have now been executed with synthetic activations and model-produced token activations. The real-input path includes two-token sequential layer-0 attention at positions 0 and 1, non-zero RoPE, per-step K/V cache append, actual routing and selected MoE experts. It remains one layer and two supplied tokens; later transformer layers and autoregressive generation are not executed.
 - Shared-basis and expert-local rank-8/16 lattice bases are rejected for accuracy. The expert-local rank-32 lattice + INT4 residual has passed the quality selector and beaten INT4 on two dynamic synthetic routes, one BOS activation, and both tokens in a real-tokenizer two-token sequential layer-0 pass. Evidence remains limited to layer 0 and this very short input.
 - Tool calls use a generic JSON event; actual model templates and constrained decoding must be added per checkpoint.
@@ -231,10 +245,11 @@ The result rejects this shared-basis rank-8 geometry for these pretrained weight
 1. Extend the real-input path to a short 4–8 token prompt and cross a KV page boundary, validating cache append, page-table updates and causal masks.
 2. Carry model-produced activations through consecutive transformer layers and compare INT4 against the rank-32 hybrid on additional layers and routes.
 3. Measure expert-union residency, cache hit rates, weight-transfer costs and per-token latency on the CPU runner; keep INT4 as fallback.
-4. Add a real paged KV payload backend with bounded memory and file-backed tests.
-5. Connect the MoE router/dispatch and KV page table to a common execution plan and the MHRF worker fabric.
-6. Integrate the allowlisted tool broker with a checkpoint-specific generation adapter and test tool-call/resume against real model output.
-7. Only then design the hardware-facing interface for router, page-table, expert-cache and tool-event controllers.
+4. Extend real K/V payload tests to a prompt that crosses the 16-token page boundary; verify page-table state and exact readback across pages.
+5. Add explicit spill/move operations between local, host, NVMe and remote payload backends, with actual I/O accounting, before claiming tiered storage.
+6. Connect the MoE router/dispatch and KV page table to a common execution plan and the MHRF worker fabric.
+7. Integrate the allowlisted tool broker with a checkpoint-specific generation adapter and test tool-call/resume against real model output.
+8. Only then design the hardware-facing interface for router, page-table, expert-cache and tool-event controllers.
 
 ## Engineering boundary
 
