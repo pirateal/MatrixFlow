@@ -231,22 +231,30 @@ def run_matrixflow_comparison(
 
     int4_outputs: dict[str, torch.Tensor] = {}
     int4_reports: dict[str, Any] = {}
+    int4_packed: dict[str, Any] = {}
     int4_started = time.perf_counter()
-    from matrixflow_int4 import pack_signed_int4
+    from matrixflow_int4 import pack_signed_int4, packed_int4_linear_groupwise
+    from matrixflow_moe_lattice import (
+        _expert_residual_view,
+        decompose_expert_bank,
+        multi_expert_lattice_forward,
+        multi_expert_storage_report,
+    )
 
     for projection, bank in banks.items():
         out_features, in_features = bank.shape[1:]
         flattened = bank.reshape(top_k * out_features, in_features)
         packed = pack_signed_int4(flattened, group_size=128)
+        int4_packed[projection] = packed
         projection_input = activation if projection != "down_proj" else hidden_ref
         if projection == "down_proj":
-            expert_outputs = []
-            for expert_index in range(top_k):
-                view = _expert_residual_view(packed, expert_index, out_features)
-                expert_outputs.append(packed_int4_linear_groupwise(
-                    projection_input[expert_index], view
-                ))
-            output = torch.stack(expert_outputs)
+            output = torch.stack([
+                packed_int4_linear_groupwise(
+                    projection_input[expert_index],
+                    _expert_residual_view(packed, expert_index, out_features),
+                )
+                for expert_index in range(top_k)
+            ])
         else:
             output = _per_expert_int4_projection(
                 projection_input, packed, out_features
@@ -263,25 +271,25 @@ def run_matrixflow_comparison(
     gate_i4 = int4_outputs["gate_proj"]
     up_i4 = int4_outputs["up_proj"]
     hidden_i4 = F.silu(gate_i4) * up_i4
-    down_i4 = []
-    for expert_index in range(top_k):
-        # Reuse the exact same packed down bank for every expert.
-        bank = banks["down_proj"]
-        out_features, in_features = bank.shape[1:]
-        flattened = bank.reshape(top_k * out_features, in_features)
-        packed = pack_signed_int4(flattened, group_size=128)
-        view = _expert_residual_view(packed, expert_index, out_features)
-        down_i4.append(packed_int4_linear_groupwise(hidden_i4[expert_index], view))
-    weighted_int4 = (torch.stack(down_i4) * route.unsqueeze(1)).sum(dim=0)
+    down_i4 = torch.stack([
+        packed_int4_linear_groupwise(
+            hidden_i4[expert_index],
+            _expert_residual_view(
+                int4_packed["down_proj"], expert_index,
+                banks["down_proj"].shape[1],
+            ),
+        )
+        for expert_index in range(top_k)
+    ])
+    weighted_int4 = (down_i4 * route.unsqueeze(1)).sum(dim=0)
     int4_seconds = time.perf_counter() - int4_started
 
     lattice_outputs: dict[str, torch.Tensor] = {}
     lattice_reports: dict[str, Any] = {}
     lattice_started = time.perf_counter()
-    for projection, bank in banks.items():
-        projection_input = activation if projection != "down_proj" else hidden_ref
+    for projection in ("gate_proj", "up_proj"):
         output, report, _ = _decompose_and_run_projection(
-            bank, projection_input,
+            banks[projection], activation,
             rank_out=rank, rank_in=rank,
         )
         lattice_outputs[projection] = output
@@ -290,19 +298,8 @@ def run_matrixflow_comparison(
     gate_lat = lattice_outputs["gate_proj"]
     up_lat = lattice_outputs["up_proj"]
     hidden_lat = F.silu(gate_lat) * up_lat
-    down_lat, down_runtime_report, _ = _decompose_and_run_projection(
-        banks["down_proj"],
-        hidden_lat,
-        rank_out=rank,
-        rank_in=rank,
-    )
-    # The down projection must use expert-specific intermediate activations.
-    # Re-run with one input vector per expert and its corresponding bank index.
-    from matrixflow_moe_lattice import (
-        decompose_expert_bank,
-        multi_expert_lattice_forward,
-        multi_expert_storage_report,
-    )
+
+    down_lattice_started = time.perf_counter()
     down_lattice = decompose_expert_bank(
         banks["down_proj"],
         tile_out=64, tile_in=128,
@@ -311,11 +308,20 @@ def run_matrixflow_comparison(
         residual_group_size=128,
         retain_lattice_base_for_calibration=True,
     )
+    down_lattice_decomposition_seconds = time.perf_counter() - down_lattice_started
     per_expert_ids = torch.arange(top_k, dtype=torch.long).unsqueeze(1)
+
+    down_forward_started = time.perf_counter()
     down_lat = multi_expert_lattice_forward(
         hidden_lat, per_expert_ids, down_lattice
     ).squeeze(1)
+    down_forward_seconds = time.perf_counter() - down_forward_started
+    down_teacher_lattice = multi_expert_lattice_forward(
+        hidden_ref, per_expert_ids, down_lattice
+    ).squeeze(1)
     down_runtime_report = multi_expert_storage_report(down_lattice)
+    down_runtime_report["decomposition_seconds"] = down_lattice_decomposition_seconds
+    down_runtime_report["expert_specific_forward_seconds"] = down_forward_seconds
     down_runtime_report["per_expert_input_execution"] = True
     lattice_reports["down_proj"] = down_runtime_report
 
@@ -324,7 +330,7 @@ def run_matrixflow_comparison(
 
     projection_errors = {}
     for projection in ("gate_proj", "up_proj"):
-        reference = banks[projection].reshape(-1, *banks[projection].shape[1:]) @ activation
+        reference = banks[projection] @ activation
         projection_errors[projection] = {
             "signed_int4": output_metrics(reference, int4_outputs[projection]),
             "shared_expert_lattice": output_metrics(reference, lattice_outputs[projection]),
@@ -334,29 +340,10 @@ def run_matrixflow_comparison(
     ])
     projection_errors["down_proj"] = {
         "signed_int4_teacher_input": output_metrics(
-            down_reference_projection,
-            torch.stack([
-                packed_int4_linear_groupwise(
-                    hidden_ref[i],
-                    _expert_residual_view(
-                        pack_signed_int4(
-                            banks["down_proj"].reshape(
-                                top_k * banks["down_proj"].shape[1],
-                                banks["down_proj"].shape[2],
-                            ),
-                            group_size=128,
-                        ),
-                        i, banks["down_proj"].shape[1]
-                    )
-                )
-                for i in range(top_k)
-            ]),
+            down_reference_projection, int4_outputs["down_proj"]
         ),
         "shared_expert_lattice_teacher_input": output_metrics(
-            down_reference_projection,
-            multi_expert_lattice_forward(
-                hidden_ref, per_expert_ids, down_lattice
-            ).squeeze(1),
+            down_reference_projection, down_teacher_lattice
         ),
     }
 
