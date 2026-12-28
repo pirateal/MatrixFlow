@@ -1,0 +1,49 @@
+name: MatrixFlow Event-Driven FP4 Fabric
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/event_fp4_fabric.c"
+      - "experiments/cache_circuits/EVENT_FP4_FABRIC.md"
+      - ".github/workflows/matrixflow-event-fp4-fabric.yml"
+permissions:
+  contents: read
+jobs:
+  event-fabric:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ github.sha }}
+      - name: Record runner and compile
+        run: |
+          uname -a
+          lscpu | grep -E 'Model name|CPU\\(s\\)|L[123] cache|Architecture' || true
+          cc --version | head -1
+          cc -O3 -std=c11 -Wall -Wextra -Werror -pedantic experiments/cache_circuits/event_fp4_fabric.c -o event_fp4_fabric
+      - name: Run deterministic event fabric validation
+        run: |
+          ./event_fp4_fabric 128 | tee event-fabric-results.json
+          python - <<'PY'
+          import json
+          with open("event-fabric-results.json") as f:
+              result = json.load(f)
+          assert result["schema"] == "matrixflow-event-fp4-fabric-v1"
+          assert result["grid"] == "32x32"
+          assert result["tiles"] == 1024
+          assert result["trials"] == 128
+          assert result["events_per_trial"] == 2048
+          assert result["total_events"] == 2048 * 128
+          assert result["correctness"] == "PASS"
+          assert result["global_clock_model"] == "none"
+          assert result["aggregate_checksum"]
+          print("PASS: 128 trials, 131072 tile firings, 262144 input events, checksum present")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-event-fp4-fabric-\${{ github.run_id }}
+          path: event-fabric-results.json
+          retention-days: 14
