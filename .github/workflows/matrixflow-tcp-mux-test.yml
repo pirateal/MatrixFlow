@@ -7,13 +7,15 @@ on:
     paths:
       - "experiments/network_node/tcp_mux.py"
       - "experiments/network_node/tcp_mux_test.py"
+      - "experiments/network_node/tcp_mux_fabric.py"
+      - "experiments/network_node/tcp_mux_fabric_test.py"
       - ".github/workflows/matrixflow-tcp-mux-test.yml"
 permissions:
   contents: read
 jobs:
   tcp-mux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,10 +23,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Compile transport and test
+      - name: Compile transport and fabric
         run: |
           python -m py_compile experiments/network_node/tcp_mux.py experiments/network_node/tcp_mux_test.py
-          python experiments/network_node/tcp_mux_test.py
+          python -m py_compile experiments/network_node/tcp_mux_fabric.py experiments/network_node/tcp_mux_fabric_test.py
+      - name: Test local multiplexing regression
+        run: python experiments/network_node/tcp_mux_test.py
+      - name: Test two-worker TLS reverse-link TCP fabric
+        run: python experiments/network_node/tcp_mux_fabric_test.py
       - name: Regression-test existing TLS reverse link
         run: |
           python -m py_compile experiments/network_node/node.py experiments/network_node/integration_test.py
