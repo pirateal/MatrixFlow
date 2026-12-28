@@ -50,7 +50,7 @@ MODELS = [
     {
         "key": "phi4_mini_q4km",
         "repo_id": "bartowski/microsoft_Phi-4-mini-instruct-GGUF",
-        "filename": "Phi-4-mini-instruct-Q4_K_M.gguf",
+        "filename": "microsoft_Phi-4-mini-instruct-Q4_K_M.gguf",
         "architecture": "dense",
         "total_parameters": "3.8B",
         "active_parameters": "3.8B",
