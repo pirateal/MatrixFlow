@@ -34,5 +34,42 @@ class PacketProtocolTests(unittest.TestCase):
         self.assertIsNone(worker.parse("ordinary issue discussion"))
 
 
+class BoundedTaskProtocolTests(unittest.TestCase):
+    def make_task(self, **changes):
+        from datetime import datetime, timedelta, timezone
+        task = {
+            "task_id": "unit-test-001",
+            "session_id": "matrixflow-hosted-pool-v1",
+            "target_worker": "ubuntu-arm64",
+            "task_type": "runner_protocol_tests",
+            "expires_utc": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+            "max_runtime_seconds": 30,
+        }
+        task.update(changes)
+        return "<!-- MHRF_TASK -->\\n" + __import__("json").dumps(task)
+
+    def test_owner_task_is_accepted_for_exact_worker(self):
+        task = worker.parse_task(self.make_task(), "pirateal", "matrixflow-hosted-pool-v1", "ubuntu-arm64")
+        self.assertEqual(task["task_type"], "runner_protocol_tests")
+
+    def test_untrusted_author_is_rejected(self):
+        self.assertIsNone(worker.parse_task(self.make_task(), "someone-else", "matrixflow-hosted-pool-v1", "ubuntu-arm64"))
+
+    def test_task_for_other_worker_is_rejected(self):
+        self.assertIsNone(worker.parse_task(self.make_task(), "pirateal", "matrixflow-hosted-pool-v1", "ubuntu-x64"))
+
+    def test_unknown_task_type_is_rejected(self):
+        self.assertIsNone(worker.parse_task(self.make_task(task_type="run_shell"), "pirateal", "matrixflow-hosted-pool-v1", "ubuntu-arm64"))
+
+    def test_expired_task_is_rejected(self):
+        self.assertIsNone(worker.parse_task(self.make_task(expires_utc="2000-01-01T00:00:00+00:00"), "pirateal", "matrixflow-hosted-pool-v1", "ubuntu-arm64"))
+
+    def test_runtime_over_limit_is_rejected(self):
+        self.assertIsNone(worker.parse_task(self.make_task(max_runtime_seconds=121), "pirateal", "matrixflow-hosted-pool-v1", "ubuntu-arm64"))
+
+    def test_extra_command_field_is_rejected(self):
+        self.assertIsNone(worker.parse_task(self.make_task(command="rm -rf /"), "pirateal", "matrixflow-hosted-pool-v1", "ubuntu-arm64"))
+
+
 if __name__ == "__main__":
     unittest.main()
