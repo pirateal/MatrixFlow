@@ -180,3 +180,25 @@ The clocked report also shows a 3.65 ns clock-edge-to-output path. Its 100 MHz t
 The two critical paths have different endpoints and cannot be treated as a like-for-like latency comparison. The useful early finding is that the clock-free core fits the iCE40 architecture and uses 45 LCs versus 47 for the clocked reference hierarchy in this mapping. Next we must implement and verify a multi-node asynchronous fabric, then constrain real pins and implement a safe completion mechanism before making throughput claims.
 
 Workflow: [MatrixFlow FP4 iCE40 Mapping](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-fp4-ice40-mapping.yml).
+
+
+## Four-node asynchronous MatrixFlow fabric prototype
+
+Added `matrixflow_fp4_async_fabric4.sv`: four independent instances of the FP4 decision controller, each receiving a different permutation of the four FP4 axes and a rotated flags vector. All four nodes share a request level and receiver acknowledgement. The fabric reduces node outputs as follows:
+
+- grant: logical AND (all four nodes must grant)
+- drop and hold: logical OR (any node can veto or request hold)
+- route and lattice signature: bitwise XOR across nodes
+- priority: sum modulo 16
+- valid and acknowledge: all-node reduction of the four child channel signals
+
+This is a parallel four-node coordination prototype, not yet a network of physically independent dies or machines. The shared request and acknowledgement are common control wires. The receiver still supplies the bundled-data completion decision after allowing the slowest result to settle. The current RTL does not contain matched delay, dual-rail completion detection, or a Muller C-element.
+
+The testbench drives 1,000 deterministic transactions and checks valid propagation, output knownness, acknowledgement, and return-to-zero idle behavior. This checks the fabric's control protocol; the existing exhaustive core test remains the functional truth-table test for the FP4 node itself. The new workflow also synthesizes the four-node hierarchy and reports generic cell count and longest combinational path.
+
+Files:
+- `experiments/cache_nic/rtl/matrixflow_fp4_async_fabric4.sv`
+- `experiments/cache_nic/rtl/tb_matrixflow_fp4_async_fabric4.sv`
+- `.github/workflows/matrixflow-fp4-fabric4.yml`
+
+CI result pending at time of this documentation update. No multi-node throughput or speedup claim is made until the workflow passes and the fabric is mapped with a safe completion implementation.
