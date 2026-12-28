@@ -53,3 +53,5 @@ It does not establish full LLM transfer, general intelligence, consciousness, or
 ## Next extension
 
 After the pilot passes, replace fixed symbolic rules with a compact trainable policy, preserve the 4D lens structure in MatrixFlow FP4 tensors, and move the same receipt protocol from Actions artifacts onto the authenticated MatrixFlow worker transport.
+
+Implementation entry point: experiments/ghostmesh/cognitive_fusion.py
