@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 
 from moe_runtime import (
     CacheCapacityError, CacheTier, ExpertWeightCache, MIXTRAL_8X7B,
@@ -27,6 +28,14 @@ class ModelProfileTests(unittest.TestCase):
         self.assertEqual(profile.kv_bytes_for_tokens(262144), 24 * 1024**3)
         self.assertEqual(profile.experts, 128)
         self.assertEqual(profile.top_k, 8)
+
+    def test_qwen_kv_precision_capacity_scenarios(self):
+        fp16 = QWEN3_30B_A3B_INSTRUCT_2507
+        int8 = replace(fp16, kv_bytes=1.0)
+        fp4 = replace(fp16, kv_bytes=0.5)
+        self.assertEqual(fp16.kv_bytes_for_tokens(262144), 24 * 1024**3)
+        self.assertEqual(int8.kv_bytes_for_tokens(262144), 12 * 1024**3)
+        self.assertEqual(fp4.kv_bytes_for_tokens(262144), 6 * 1024**3)
 
     def test_invalid_profile_rejected(self):
         with self.assertRaises(ValueError):
