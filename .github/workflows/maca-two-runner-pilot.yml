@@ -2,7 +2,7 @@ name: MACA Two-Runner Computational Pilot
 
 on:
   push:
-    branches: [maca-two-runner-pilot]
+    branches: [main, maca-two-runner-pilot]
     paths:
       - ".github/workflows/maca-two-runner-pilot.yml"
       - "experiments/maca_pilot/**"
