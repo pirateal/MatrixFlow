@@ -16,11 +16,14 @@ on:
       - "experiments/distributed_tcp_fabric/test_mfnf_coordinator_tls.py"
       - "experiments/distributed_tcp_fabric/mfnf_websocket_transport.py"
       - "experiments/distributed_tcp_fabric/test_mfnf_websocket_transport.py"
+      - "experiments/distributed_tcp_fabric/mfnf_websocket_worker.py"
+      - "experiments/distributed_tcp_fabric/mfnf_websocket_coordinator.py"
       - "experiments/network_controller/durable_task_queue.py"
       - "experiments/distributed_tcp_fabric/mfnf_multirunner_artifact_test.py"
       - ".github/workflows/mfnf-durable-tile-bridge.yml"
 permissions:
   contents: read
+  actions: read
 jobs:
   focused-tests:
     runs-on: ubuntu-latest
@@ -111,3 +114,104 @@ jobs:
       - name: Commit and independently verify remote result
         run: |
           python experiments/distributed_tcp_fabric/mfnf_multirunner_artifact_test.py commit --input "$RUNNER_TEMP/mfnf-state" --result "$RUNNER_TEMP/mfnf-result/mfnf-result.json"
+
+  live-wss-coordinator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download Cloudflare tunnel client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+      - name: Start coordinator and publish private WSS connection artifact
+        run: |
+          set -euo pipefail
+          secret="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          printf '%s' "$secret" > "$RUNNER_TEMP/mfnf-wss-secret"
+          chmod 600 "$RUNNER_TEMP/mfnf-wss-secret"
+          nohup bash -c 'python experiments/distributed_tcp_fabric/mfnf_websocket_coordinator.py --db "$RUNNER_TEMP/mfnf-live.sqlite" --bind 127.0.0.1 --port 8765 --secret-file "$RUNNER_TEMP/mfnf-wss-secret"; rc=$?; printf "%s" "$rc" > "$RUNNER_TEMP/mfnf-coordinator.exit"; exit "$rc"' > "$RUNNER_TEMP/mfnf-coordinator.log" 2>&1 < /dev/null &
+          echo $! > "$RUNNER_TEMP/mfnf-coordinator.pid"
+          for attempt in $(seq 1 30); do
+            ss -ltn | grep -q ':8765 ' && break
+            sleep 1
+          done
+          ss -ltn | grep -q ':8765 ' || { cat "$RUNNER_TEMP/mfnf-coordinator.log"; echo "Coordinator did not open its local listener"; exit 1; }
+          nohup "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8765 --no-autoupdate > "$RUNNER_TEMP/cloudflared.log" 2>&1 < /dev/null &
+          echo $! > "$RUNNER_TEMP/cloudflared.pid"
+          tunnel_url=""
+          for attempt in $(seq 1 90); do
+            tunnel_url="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            [ -n "$tunnel_url" ] && break
+            kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null || { cat "$RUNNER_TEMP/cloudflared.log"; exit 1; }
+            sleep 2
+          done
+          [ -n "$tunnel_url" ] || { cat "$RUNNER_TEMP/cloudflared.log"; echo "Quick tunnel URL was not published"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/mfnf-connection"
+          python - "$tunnel_url" "$secret" "$RUNNER_TEMP/mfnf-connection/connection.json" <<'PY'
+          import json, sys
+          url, secret, output = sys.argv[1:]
+          with open(output, "w", encoding="utf-8") as f:
+              json.dump({"url": url.replace("https://", "wss://", 1),
+                         "secret_hex": secret}, f)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfnf-wss-connection
+          path: ${{ runner.temp }}/mfnf-connection/connection.json
+          retention-days: 1
+      - name: Wait for remote worker result and clean up tunnel
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 240); do
+            if [ -f "$RUNNER_TEMP/mfnf-coordinator.exit" ]; then break; fi
+            if ! kill -0 "$(cat "$RUNNER_TEMP/mfnf-coordinator.pid")" 2>/dev/null; then
+              echo "Coordinator process exited without writing status"
+              cat "$RUNNER_TEMP/mfnf-coordinator.log"
+              exit 1
+            fi
+            sleep 2
+          done
+          [ -f "$RUNNER_TEMP/mfnf-coordinator.exit" ] || { echo "Timed out waiting for WSS worker"; cat "$RUNNER_TEMP/mfnf-coordinator.log"; exit 1; }
+          cat "$RUNNER_TEMP/mfnf-coordinator.log"
+          rc="$(cat "$RUNNER_TEMP/mfnf-coordinator.exit")"
+          kill "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null || true
+          [ "$rc" = "0" ] || exit "$rc"
+          grep -q '"verified": true' "$RUNNER_TEMP/mfnf-coordinator.log"
+
+  live-wss-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Wait for private coordinator connection artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          found=""
+          for attempt in $(seq 1 180); do
+            json="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100")"
+            found="$(python -c 'import json,sys; d=json.load(sys.stdin); print(next((a["name"] for a in d.get("artifacts",[]) if a["name"]=="mfnf-wss-connection" and not a["expired"]), ""))' <<< "$json")"
+            [ -n "$found" ] && break
+            sleep 2
+          done
+          [ -n "$found" ] || { echo "Timed out waiting for WSS connection details"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          name: mfnf-wss-connection
+          path: ${{ runner.temp }}/mfnf-connection
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: Connect outbound and execute the leased tile over live WSS
+        run: |
+          python experiments/distributed_tcp_fabric/mfnf_websocket_worker.py --connection "$RUNNER_TEMP/mfnf-connection/connection.json" --worker-id gha-wss-worker-1
