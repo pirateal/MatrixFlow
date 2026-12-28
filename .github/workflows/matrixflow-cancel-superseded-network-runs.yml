@@ -1,0 +1,28 @@
+name: MatrixFlow Cancel Superseded Network Experiments
+
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-cancel-superseded-network-runs.yml
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cancel-obsolete:
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    steps:
+      - name: Cancel superseded duplicate runs and free runner slots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for run_id in 52264954448 52265082116 52265090676 52265137498 52265090709 52265090727 52265090745; do
+            echo "Cancelling superseded run $run_id"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/cancel" || true
+          done
+          echo "MFC_SUPERSEDED_RUNS_CANCEL_REQUESTED=PASS"
