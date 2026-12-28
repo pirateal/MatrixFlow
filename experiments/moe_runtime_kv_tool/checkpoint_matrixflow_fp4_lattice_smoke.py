@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""Compare MatrixFlow signed-INT4 and shared-expert lattice with real Qwen3 weights.
+
+The runner fetches only the real layer-0 router and selected top-k expert
+weights. It compares each projection and the full expert block against a BF16
+checkpoint reference after FP32 conversion. No model payload beyond these
+selected matrices is downloaded.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from checkpoint_metadata import (
+    DEFAULT_REPO_ID,
+    DEFAULT_REVISION,
+    CheckpointMetadataError,
+    _config_dimensions,
+    fetch_json,
+)
+from checkpoint_sparse_layer_smoke import _get_tensor, select_topk
+
+
+def output_metrics(reference: torch.Tensor, candidate: torch.Tensor) -> dict[str, float]:
+    ref = reference.detach().to(torch.float32).reshape(-1)
+    got = candidate.detach().to(torch.float32).reshape(-1)
+    if ref.shape != got.shape:
+        raise CheckpointMetadataError(
+            f"output shape mismatch: reference={tuple(ref.shape)}, candidate={tuple(got.shape)}"
+        )
+    difference = got - ref
+    ref_norm = torch.linalg.vector_norm(ref).clamp_min(1e-12)
+    got_norm = torch.linalg.vector_norm(got).clamp_min(1e-12)
+    cosine = torch.dot(ref, got) / (ref_norm * got_norm)
+    return {
+        "max_abs_error": float(difference.abs().max().item()),
+        "rmse": float(torch.sqrt(torch.mean(difference.square())).item()),
+        "relative_l2_error": float((torch.linalg.vector_norm(difference) / ref_norm).item()),
+        "cosine_similarity": float(cosine.item()),
+    }
+
+
+def _load_projection_bank(
+    *,
+    base_url: str,
+    weight_map: dict[str, str],
+    header_cache: dict,
+    layer: int,
+    expert_ids: list[int],
+    projection: str,
+    shape: list[int],
+) -> tuple[torch.Tensor, list[dict[str, Any]]]:
+    from checkpoint_sparse_layer_smoke import _get_tensor
+
+    arrays = []
+    records = []
+    for expert_id in expert_ids:
+        name = f"model.layers.{layer}.mlp.experts.{expert_id}.{projection}.weight"
+        array, record = _get_tensor(
+            base_url=base_url,
+            name=name,
+            weight_map=weight_map,
+            header_cache=header_cache,
+            expected_shape=shape,
+            max_bytes=16 * 1024 * 1024,
+        )
+        arrays.append(array)
+        records.append(record)
+    bank = torch.from_numpy(np.ascontiguousarray(np.stack(arrays))).to(torch.float32)
+    return bank, records
+
+
+def _per_expert_int4_projection(
+    inputs: torch.Tensor,
+    packed,
+    out_features: int,
+) -> torch.Tensor:
+    from matrixflow_moe_lattice import _expert_residual_view
+    from matrixflow_int4 import packed_int4_linear_groupwise
+
+    outputs = []
+    for expert_index in range(packed.shape[0] // out_features):
+        view = _expert_residual_view(packed, expert_index, out_features)
+        outputs.append(packed_int4_linear_groupwise(inputs, view))
+    return torch.stack(outputs)
+
+
+def _decompose_and_run_projection(
+    weights: torch.Tensor,
+    inputs: torch.Tensor,
+    *,
+    tile_out: int = 64,
+    tile_in: int = 128,
+    rank_out: int = 8,
+    rank_in: int = 8,
+) -> tuple[torch.Tensor, dict[str, Any], float]:
+    from matrixflow_moe_lattice import (
+        decompose_expert_bank,
+        multi_expert_lattice_forward,
+        multi_expert_storage_report,
+    )
+
+    started = time.perf_counter()
+    lattice = decompose_expert_bank(
+        weights,
+        tile_out=tile_out,
+        tile_in=tile_in,
+        rank_out=rank_out,
+        rank_in=rank_in,
+        alternating_passes=0,
+        residual_group_size=128,
+        base_only_tolerance=0.01,
+        min_hybrid_error_improvement=0.10,
+        max_storage_fraction_of_fp16=0.75,
+        retain_lattice_base_for_calibration=True,
+    )
+    decomposition_seconds = time.perf_counter() - started
+
+    started = time.perf_counter()
+    output = multi_expert_lattice_forward(
+        inputs,
+        list(range(weights.shape[0])),
+        lattice,
+    )
+    execution_seconds = time.perf_counter() - started
+    report = multi_expert_storage_report(lattice)
+    report["decomposition_seconds"] = decomposition_seconds
+    report["execution_seconds"] = execution_seconds
+    report["forward_storage_bytes"] = report["total_storage_bytes"]
+    return output, report, decomposition_seconds
+
+
+def run_matrixflow_comparison(
+    repo_id: str = DEFAULT_REPO_ID,
+    revision: str = DEFAULT_REVISION,
+    layer: int = 0,
+    seed: int = 20261228,
+    rank: int = 8,
+) -> dict[str, Any]:
+    if torch.cuda.is_available():
+        # This experiment is intentionally a CPU reference.
+        torch.set_default_device("cpu")
+    torch.set_num_threads(max(1, min(4, os.cpu_count() or 1)))
+
+    base_url = f"https://huggingface.co/{repo_id}/resolve/{revision}"
+    config = fetch_json(f"{base_url}/config.json")
+    dims = _config_dimensions(config)
+    if not 0 <= layer < dims["layers"]:
+        raise CheckpointMetadataError(f"layer must be in [0, {dims['layers'] - 1}]")
+    if config.get("hidden_act", "silu") != "silu":
+        raise CheckpointMetadataError("expected SiLU expert activation")
+    if config.get("scoring_func", "softmax") != "softmax":
+        raise CheckpointMetadataError("only softmax router scoring is implemented here")
+
+    index = fetch_json(f"{base_url}/model.safetensors.index.json")
+    weight_map = index.get("weight_map")
+    if not isinstance(weight_map, dict):
+        raise CheckpointMetadataError("Safetensors index has no weight_map")
+
+    hidden = dims["hidden_size"]
+    intermediate = dims["expert_intermediate"]
+    top_k = dims["top_k"]
+    experts = dims["experts"]
+    if 2048 % 128 or intermediate % 128:
+        raise CheckpointMetadataError("projection dimensions must align with signed-INT4 group size 128")
+
+    header_cache: dict[str, tuple[int, dict[str, dict[str, Any]]]] = {}
+    router_name = f"model.layers.{layer}.mlp.gate.weight"
+    router_np, router_record = _get_tensor(
+        base_url=base_url,
+        name=router_name,
+        weight_map=weight_map,
+        header_cache=header_cache,
+        expected_shape=[experts, hidden],
+        max_bytes=2 * 1024 * 1024,
+    )
+
+    rng = np.random.default_rng(seed)
+    activation_np = rng.standard_normal(hidden, dtype=np.float32) * np.float32(0.025)
+    activation = torch.from_numpy(activation_np.copy())
+    router = torch.from_numpy(np.ascontiguousarray(router_np))
+    router_logits = router @ activation
+    selected_ids, selected_weights = select_topk(
+        router_logits.numpy(),
+        top_k,
+        norm_topk_prob=bool(config.get("norm_topk_prob", True)),
+        routed_scaling_factor=float(config.get("routed_scaling_factor", 1.0)),
+    )
+    expert_ids = selected_ids.tolist()
+    route = torch.from_numpy(selected_weights.copy())
+
+    expected_shapes = {
+        "gate_proj": [intermediate, hidden],
+        "up_proj": [intermediate, hidden],
+        "down_proj": [hidden, intermediate],
+    }
+    banks: dict[str, torch.Tensor] = {}
+    tensor_records = [router_record]
+    for projection, shape in expected_shapes.items():
+        bank, records = _load_projection_bank(
+            base_url=base_url,
+            weight_map=weight_map,
+            header_cache=header_cache,
+            layer=layer,
+            expert_ids=expert_ids,
+            projection=projection,
+            shape=shape,
+        )
+        banks[projection] = bank
+        tensor_records.extend(records)
+
+    reference_started = time.perf_counter()
+    gate_ref = torch.stack([banks["gate_proj"][i] @ activation for i in range(top_k)])
+    up_ref = torch.stack([banks["up_proj"][i] @ activation for i in range(top_k)])
+    hidden_ref = F.silu(gate_ref) * up_ref
+    down_ref = torch.stack([
+        banks["down_proj"][i] @ hidden_ref[i] for i in range(top_k)
+    ])
+    weighted_reference = (down_ref * route.unsqueeze(1)).sum(dim=0)
+    reference_seconds = time.perf_counter() - reference_started
+
+    int4_outputs: dict[str, torch.Tensor] = {}
+    int4_reports: dict[str, Any] = {}
+    int4_started = time.perf_counter()
+    from matrixflow_int4 import pack_signed_int4
+
+    for projection, bank in banks.items():
+        out_features, in_features = bank.shape[1:]
+        flattened = bank.reshape(top_k * out_features, in_features)
+        packed = pack_signed_int4(flattened, group_size=128)
+        projection_input = activation if projection != "down_proj" else hidden_ref
+        if projection == "down_proj":
+            expert_outputs = []
+            for expert_index in range(top_k):
+                view = _expert_residual_view(packed, expert_index, out_features)
+                expert_outputs.append(packed_int4_linear_groupwise(
+                    projection_input[expert_index], view
+                ))
+            output = torch.stack(expert_outputs)
+        else:
+            output = _per_expert_int4_projection(
+                projection_input, packed, out_features
+            )
+        int4_outputs[projection] = output
+        int4_reports[projection] = {
+            "packed_storage_bytes": packed.storage_nbytes,
+            "dense_bf16_storage_bytes": flattened.numel() * 2,
+            "storage_ratio_vs_bf16": (
+                flattened.numel() * 2 / max(1, packed.storage_nbytes)
+            ),
+        }
+
+    gate_i4 = int4_outputs["gate_proj"]
+    up_i4 = int4_outputs["up_proj"]
+    hidden_i4 = F.silu(gate_i4) * up_i4
+    down_i4 = []
+    for expert_index in range(top_k):
+        # Reuse the exact same packed down bank for every expert.
+        bank = banks["down_proj"]
+        out_features, in_features = bank.shape[1:]
+        flattened = bank.reshape(top_k * out_features, in_features)
+        packed = pack_signed_int4(flattened, group_size=128)
+        view = _expert_residual_view(packed, expert_index, out_features)
+        down_i4.append(packed_int4_linear_groupwise(hidden_i4[expert_index], view))
+    weighted_int4 = (torch.stack(down_i4) * route.unsqueeze(1)).sum(dim=0)
+    int4_seconds = time.perf_counter() - int4_started
+
+    lattice_outputs: dict[str, torch.Tensor] = {}
+    lattice_reports: dict[str, Any] = {}
+    lattice_started = time.perf_counter()
+    for projection, bank in banks.items():
+        projection_input = activation if projection != "down_proj" else hidden_ref
+        output, report, _ = _decompose_and_run_projection(
+            bank, projection_input,
+            rank_out=rank, rank_in=rank,
+        )
+        lattice_outputs[projection] = output
+        lattice_reports[projection] = report
+
+    gate_lat = lattice_outputs["gate_proj"]
+    up_lat = lattice_outputs["up_proj"]
+    hidden_lat = F.silu(gate_lat) * up_lat
+    down_lat, down_runtime_report, _ = _decompose_and_run_projection(
+        banks["down_proj"],
+        hidden_lat,
+        rank_out=rank,
+        rank_in=rank,
+    )
+    # The down projection must use expert-specific intermediate activations.
+    # Re-run with one input vector per expert and its corresponding bank index.
+    from matrixflow_moe_lattice import (
+        decompose_expert_bank,
+        multi_expert_lattice_forward,
+        multi_expert_storage_report,
+    )
+    down_lattice = decompose_expert_bank(
+        banks["down_proj"],
+        tile_out=64, tile_in=128,
+        rank_out=rank, rank_in=rank,
+        alternating_passes=0,
+        residual_group_size=128,
+        retain_lattice_base_for_calibration=True,
+    )
+    per_expert_ids = torch.arange(top_k, dtype=torch.long).unsqueeze(1)
+    down_lat = multi_expert_lattice_forward(
+        hidden_lat, per_expert_ids, down_lattice
+    ).squeeze(1)
+    down_runtime_report = multi_expert_storage_report(down_lattice)
+    down_runtime_report["per_expert_input_execution"] = True
+    lattice_reports["down_proj"] = down_runtime_report
+
+    weighted_lattice = (down_lat * route.unsqueeze(1)).sum(dim=0)
+    lattice_seconds = time.perf_counter() - lattice_started
+
+    projection_errors = {}
+    for projection in ("gate_proj", "up_proj"):
+        reference = banks[projection].reshape(-1, *banks[projection].shape[1:]) @ activation
+        projection_errors[projection] = {
+            "signed_int4": output_metrics(reference, int4_outputs[projection]),
+            "shared_expert_lattice": output_metrics(reference, lattice_outputs[projection]),
+        }
+    down_reference_projection = torch.stack([
+        banks["down_proj"][i] @ hidden_ref[i] for i in range(top_k)
+    ])
+    projection_errors["down_proj"] = {
+        "signed_int4_teacher_input": output_metrics(
+            down_reference_projection,
+            torch.stack([
+                packed_int4_linear_groupwise(
+                    hidden_ref[i],
+                    _expert_residual_view(
+                        pack_signed_int4(
+                            banks["down_proj"].reshape(
+                                top_k * banks["down_proj"].shape[1],
+                                banks["down_proj"].shape[2],
+                            ),
+                            group_size=128,
+                        ),
+                        i, banks["down_proj"].shape[1]
+                    )
+                )
+                for i in range(top_k)
+            ]),
+        ),
+        "shared_expert_lattice_teacher_input": output_metrics(
+            down_reference_projection,
+            multi_expert_lattice_forward(
+                hidden_ref, per_expert_ids, down_lattice
+            ).squeeze(1),
+        ),
+    }
+
+    dense_bf16_bytes = sum(
+        bank.numel() * 2 for bank in banks.values()
+    )
+    total_int4_bytes = sum(report["packed_storage_bytes"] for report in int4_reports.values())
+    total_lattice_bytes = sum(
+        report["total_storage_bytes"] for report in lattice_reports.values()
+    )
+    report = {
+        "repo_id": repo_id,
+        "revision": revision,
+        "layer": layer,
+        "seed": seed,
+        "activation_source": "synthetic seeded vector; actual model hidden state not loaded",
+        "selected_expert_ids": expert_ids,
+        "router_weights": route.tolist(),
+        "router": {
+            "tensor_name": router_name,
+            "dtype": router_record["dtype"],
+            "shape": router_record["shape"],
+            "payload_bytes": router_record["payload_bytes"],
+        },
+        "selected_weight_payloads": {
+            "tensor_count": len(tensor_records),
+            "tensor_bytes": sum(record["payload_bytes"] for record in tensor_records),
+            "mib": round(sum(record["payload_bytes"] for record in tensor_records) / 1024**2, 4),
+            "unique_shard_headers": sorted(header_cache),
+            "full_checkpoint_downloaded": False,
+        },
+        "projection_reference": "real checkpoint BF16 tensors converted to FP32",
+        "projection_errors": projection_errors,
+        "end_to_end_moe_block_errors": {
+            "signed_int4": output_metrics(weighted_reference, weighted_int4),
+            "shared_expert_lattice": output_metrics(weighted_reference, weighted_lattice),
+        },
+        "storage": {
+            "dense_bf16_bytes_three_projections": dense_bf16_bytes,
+            "signed_int4_total_bytes": total_int4_bytes,
+            "signed_int4_ratio_vs_bf16": dense_bf16_bytes / max(1, total_int4_bytes),
+            "shared_expert_lattice_total_bytes": total_lattice_bytes,
+            "shared_expert_lattice_ratio_vs_bf16": dense_bf16_bytes / max(1, total_lattice_bytes),
+            "signed_int4_projection_details": int4_reports,
+            "lattice_projection_details": lattice_reports,
+        },
+        "timings_seconds": {
+            "dense_reference_forward": reference_seconds,
+            "signed_int4_forward_and_pack": int4_seconds,
+            "lattice_decomposition_and_forward": lattice_seconds,
+            "note": "not a controlled performance benchmark; includes Python reference overhead",
+        },
+        "output_norms": {
+            "reference": float(torch.linalg.vector_norm(weighted_reference).item()),
+            "signed_int4": float(torch.linalg.vector_norm(weighted_int4).item()),
+            "shared_expert_lattice": float(torch.linalg.vector_norm(weighted_lattice).item()),
+        },
+        "scope": "one real Qwen3 sparse MoE layer; not a full transformer forward or generation",
+        "matrixflow_formats": {
+            "signed_int4": "existing grouped symmetric signed INT4 packer, range -7..7",
+            "lattice": "existing 5D cross-expert shared-basis lattice with FP16 bases/cores",
+            "lattice_residual_policy": "base/hybrid candidate retained for measurement; no silent int4 fallback",
+        },
+    }
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo-id", default=DEFAULT_REPO_ID)
+    parser.add_argument("--revision", default=DEFAULT_REVISION)
+    parser.add_argument("--layer", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=20261228)
+    parser.add_argument("--rank", type=int, default=8)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    try:
+        # Make existing MatrixFlow experiment modules importable.
+        repo_root = Path(__file__).resolve().parents[2]
+        sys.path.insert(0, str(repo_root / "experiments" / "moe_expert_v1"))
+        report = run_matrixflow_comparison(
+            repo_id=args.repo_id,
+            revision=args.revision,
+            layer=args.layer,
+            seed=args.seed,
+            rank=args.rank,
+        )
+    except (CheckpointMetadataError, RuntimeError, ValueError) as exc:
+        print(f"MatrixFlow FP4/lattice comparison failed: {exc}", file=sys.stderr)
+        return 2
+    rendered = json.dumps(report, indent=2, sort_keys=True)
+    if args.output:
+        args.output.write_text(rendered + "\n", encoding="utf-8")
+    print(rendered)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
