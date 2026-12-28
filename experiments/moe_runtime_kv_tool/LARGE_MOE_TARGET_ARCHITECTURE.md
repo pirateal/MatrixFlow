@@ -115,7 +115,11 @@ The NPU should not execute arbitrary tools or shell commands.
 
 This permits autonomous inference while keeping network, filesystem and other
 side effects outside the neural compute fabric. The current Python demo
-implements a strict allowlist and a deterministic calculator only.
+implements a strict allowlist and a deterministic calculator only. A Qwen3/Hermes
+adapter parses one or more JSON objects inside tool_call tags, validates object
+arguments, executes all calls through the allowlist, and returns tool_response
+blocks in a user message before generation resumes. Qwen3's official template
+supports parallel and multi-step tool calls.
 
 ## 6. Expert-parallel placement and distributed execution
 
