@@ -8,6 +8,16 @@ REPO="pirateal/MatrixFlow"
 ISSUE=526
 RUN_ID=os.environ["GITHUB_RUN_ID"]
 TOKEN=os.environ["GITHUB_TOKEN"]
+OIDC_AUDIENCE="matrixflow-mhrf-dataplane"
+
+def get_oidc_token():
+    request_url=os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+    request_token=os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+    separator="&" if "?" in request_url else "?"
+    url=request_url+separator+urllib.parse.urlencode({"audience":OIDC_AUDIENCE})
+    req=urllib.request.Request(url,headers={"Authorization":"Bearer "+request_token,"Accept":"application/json"})
+    with urllib.request.urlopen(req,timeout=20) as response:
+        return json.loads(response.read())["value"]
 
 def api(url):
     req=urllib.request.Request(url,headers={"Accept":"application/vnd.github+json","Authorization":"Bearer "+TOKEN,"User-Agent":"MatrixFlow-DataPlane-Probe"})
@@ -41,6 +51,7 @@ def percentile(values,p):
 def main():
     endpoint=find_endpoint()
     parsed=urllib.parse.urlsplit(endpoint)
+    oidc_token=get_oidc_token()
     opener=urllib.request.build_opener()
     results=[]
     for size in (1024,65536,262144,1048576):
@@ -53,7 +64,7 @@ def main():
             retry_count=0
             elapsed=None
             for attempt in range(8):
-                request=urllib.request.Request(endpoint.rstrip("/")+"/echo",data=data,method="POST",headers={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/octet-stream","X-MatrixFlow-SHA256":digest})
+                request=urllib.request.Request(endpoint.rstrip("/")+"/echo",data=data,method="POST",headers={"Authorization":"Bearer "+oidc_token,"Content-Type":"application/octet-stream","X-MatrixFlow-SHA256":digest})
                 attempt_started=time.perf_counter()
                 try:
                     with opener.open(request,timeout=60) as response:
