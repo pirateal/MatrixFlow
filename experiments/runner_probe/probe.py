@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fast, read-only inventory of the GitHub-hosted runner assigned to this job."""
+# Inventory revision: Windows source download bypasses repository colon-path checkout limitations.
 import json, os, platform, shutil, subprocess
 from pathlib import Path
 def run(args):
