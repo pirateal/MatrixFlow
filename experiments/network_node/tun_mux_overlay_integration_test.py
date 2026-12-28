@@ -2,12 +2,17 @@
 """Four-client local WebSocket/MuxTunnel/IP-router integration test."""
 import hashlib
 import ipaddress
+import os
 import socket
 import struct
+import subprocess
+import tempfile
 import threading
 import sys
+from pathlib import Path
 
 from tcp_mux import MuxTunnel
+from secure_tls_stream import TLSByteStream, certificate_sha256
 from reverse_tcp_bridge import connect_websocket, recv_frame, send_frame, token_proof
 from tun_mux_overlay import (
     MTU, NODE_IPS, OverlayController, recv_ip_packet, send_ip_packet
@@ -25,9 +30,10 @@ def ipv4_packet(source, destination, payload):
     return header + payload
 
 
-def connect_worker(url, repo, run_id, node_id):
+def connect_worker(url, repo, run_id, node_id, tls_fingerprint):
     fake_token = "local-test-token-" + node_id + "-" + ("z" * 40)
-    ws = connect_websocket(url, timeout=10)
+    raw_ws = connect_websocket(url, timeout=10)
+    ws = TLSByteStream(raw_ws, expected_fingerprint=tls_fingerprint)
     challenge = recv_frame(ws)
     nonce = challenge.get("nonce")
     if challenge.get("type") != "challenge" or not isinstance(nonce, str):
@@ -64,8 +70,19 @@ def main():
     sys.stdout = sys.stderr
     repo = "local/matrixflow-overlay-test"
     run_id = "overlay-session-test-01"
+    tls_temp = tempfile.TemporaryDirectory()
+    cert = Path(tls_temp.name) / "controller.crt"
+    key = Path(tls_temp.name) / "controller.key"
+    subprocess.run([
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-sha256",
+        "-nodes", "-days", "1", "-keyout", str(key), "-out", str(cert),
+        "-subj", "/CN=matrixflow-overlay-integration-test",
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.chmod(key, 0o600)
+    tls_fingerprint = certificate_sha256(cert)
     controller = OverlayController(
         repo, run_id, "local", "local-sha",
+        certfile=str(cert), keyfile=str(key),
         auth_validator=lambda *args: None, port=0
     )
     port = controller.start()
@@ -76,7 +93,7 @@ def main():
 
     def worker(node_id):
         try:
-            mux, stream = connect_worker(url, repo, run_id, node_id)
+            mux, stream = connect_worker(url, repo, run_id, node_id, tls_fingerprint)
             with lock:
                 sessions[node_id] = (mux, stream)
         except Exception as exc:
@@ -164,6 +181,7 @@ def main():
             mux.close()
         for thread in threads:
             thread.join(2)
+        tls_temp.cleanup()
 
 
 if __name__ == "__main__":
