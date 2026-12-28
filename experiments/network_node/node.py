@@ -155,6 +155,13 @@ def controller(args):
             assert tcp_result["result"]["sha256"] == hashlib.sha256(reply).hexdigest()
             print("TCP_FORWARD_PASS", json.dumps({"sent": len(tcp_data),
                   "received": len(reply), "sha256": hashlib.sha256(reply).hexdigest()}), flush=True)
+            send_frame(s, {"type": "tcp_exchange", "task_id": "tcp-deny-001",
+                           "payload": {"destination": "127.0.0.1:1",
+                                       "data_b64": base64.b64encode(b"must be denied").decode()}})
+            denied = recv_frame(s)
+            assert denied["type"] == "error"
+            assert "allowlist" in denied["error"]
+            print("TCP_ALLOWLIST_BLOCK_PASS", flush=True)
             send_frame(s, {"type": "shutdown"})
             print("SHUTDOWN", recv_frame(s), flush=True)
 
