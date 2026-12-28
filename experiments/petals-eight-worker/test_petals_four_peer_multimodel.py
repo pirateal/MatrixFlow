@@ -20,10 +20,14 @@ GENERATE_TOKENS = int(os.environ.get("MF_TEST_GENERATION_TOKENS", "8"))
 
 def request_json(path: str, payload: dict | None = None, timeout: int = 900) -> dict:
     data = None if payload is None else json.dumps(payload).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    api_token = os.environ.get("MFC_API_TOKEN", "")
+    if api_token:
+        headers["Authorization"] = f"Bearer {api_token}"
     request = urllib.request.Request(
         BASE_URL + path,
         data=data,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="GET" if payload is None else "POST",
     )
     try:
