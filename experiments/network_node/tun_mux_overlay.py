@@ -617,11 +617,26 @@ def worker_main(args):
             slurm_errors = []
 
             def run_slurm():
+                report = None
+                status = "done"
+                detail = ""
                 try:
-                    run_worker(node_id)
+                    report = run_worker(node_id)
                 except Exception as exc:
+                    status = "failed"
+                    detail = str(exc)[:1200]
                     slurm_errors.append(exc)
                 finally:
+                    if node_id == "worker-01":
+                        try:
+                            completion = mux.open_stream({
+                                "kind": "slurm_complete", "node_id": node_id,
+                                "status": status, "detail": detail, "report": report,
+                            }, timeout=25)
+                            completion.close()
+                            print("SLURM_COMPLETION_SENT worker-01 " + status, flush=True)
+                        except Exception as exc:
+                            slurm_errors.append(exc)
                     slurm_done.set()
 
             slurm_thread = threading.Thread(target=run_slurm, daemon=True)
@@ -632,7 +647,7 @@ def worker_main(args):
                     try:
                         packet = recv_ip_packet(stream)
                     except ConnectionError:
-                        if slurm_done.is_set():
+                        if slurm_done.wait(2):
                             break
                         raise
                     if packet is not None:
