@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Packet-switch unit tests; no Linux TUN privileges or network are required."""
+import ipaddress
+import socket
+import struct
+import unittest
+
+from tun_mux_overlay import MTU, OverlayRouter, recv_ip_packet, validate_ipv4
+
+
+def make_ipv4(source, destination, payload=b"test-payload", protocol=6):
+    packet_length = 20 + len(payload)
+    header = struct.pack(
+        "!BBHHHBBH4s4s",
+        0x45, 0, packet_length, 0x1234, 0, 64, protocol, 0,
+        ipaddress.IPv4Address(source).packed,
+        ipaddress.IPv4Address(destination).packed,
+    )
+    return header + payload
+
+
+class OverlayPacketRouterTests(unittest.TestCase):
+    def setUp(self):
+        self.router = OverlayRouter()
+        self.peer_sockets = {}
+        for node_id in self.router.node_ips:
+            peer, router_end = socket.socketpair()
+            self.peer_sockets[node_id] = peer
+            self.router.register_link(node_id, router_end, start_reader=False)
+
+    def tearDown(self):
+        self.router.close()
+        for peer in self.peer_sockets.values():
+            peer.close()
+
+    def test_routes_packet_to_exact_virtual_ip(self):
+        packet = make_ipv4("10.239.0.11", "10.239.0.13", b"source-01-to-03")
+        self.assertTrue(self.router.route_packet("worker-01", packet))
+        received = recv_ip_packet(self.peer_sockets["worker-03"])
+        self.assertEqual(received, packet)
+        self.assertEqual(self.router.stats()["total_packets"], 1)
+
+    def test_reverse_direction_is_independent(self):
+        outbound = make_ipv4("10.239.0.11", "10.239.0.12", b"alpha")
+        inbound = make_ipv4("10.239.0.12", "10.239.0.11", b"bravo")
+        self.router.route_packet("worker-01", outbound)
+        self.router.route_packet("worker-02", inbound)
+        self.assertEqual(recv_ip_packet(self.peer_sockets["worker-02"]), outbound)
+        self.assertEqual(recv_ip_packet(self.peer_sockets["worker-01"]), inbound)
+
+    def test_source_ip_spoofing_is_rejected(self):
+        packet = make_ipv4("10.239.0.99", "10.239.0.12")
+        with self.assertRaises(PermissionError):
+            self.router.route_packet("worker-01", packet)
+
+    def test_unregistered_destination_is_dropped(self):
+        packet = make_ipv4("10.239.0.11", "10.239.0.99")
+        self.assertFalse(self.router.route_packet("worker-01", packet))
+        self.assertEqual(self.router.stats()["nodes"]["worker-01"]["dropped"], 1)
+
+    def test_unsupported_ip_protocol_is_rejected(self):
+        packet = make_ipv4("10.239.0.11", "10.239.0.12", protocol=47)
+        with self.assertRaises(PermissionError):
+            self.router.route_packet("worker-01", packet)
+
+    def test_packet_over_mtu_is_rejected(self):
+        packet = make_ipv4("10.239.0.11", "10.239.0.12", b"x" * (MTU - 19))
+        self.assertGreater(len(packet), MTU)
+        with self.assertRaises(ValueError):
+            self.router.route_packet("worker-01", packet)
+
+    def test_malformed_ipv4_length_is_rejected(self):
+        packet = bytearray(make_ipv4("10.239.0.11", "10.239.0.12"))
+        packet[3] += 1
+        with self.assertRaises(ValueError):
+            validate_ipv4(bytes(packet))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
