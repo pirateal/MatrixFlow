@@ -26,7 +26,6 @@ The probe collected OS-visible cache and CPU-feature information. Examples repor
 - Neoverse-N2 (earlier probe): 64 KB L1 data and 1 MB L2 per core were reported; a 128 MB L3 figure was also exposed.\n- Neoverse-V3 (run 52215873429): 256 KiB L1 data and instruction per core, 12 MiB L2 per core, and 96 MiB shared L3 were reported. The same run exposed SVE, SVE2, I8MM and BF16.\n- Intel Xeon 6975P-C (run 52215873429): 48 KiB L1 data, 64 KiB L1 instruction, 2 MiB L2 and 480 MiB shared L3 were reported; the guest had 2 cores / 4 threads. CPUID exposed AMX-TILE, AMX-INT8 and AMX-BF16 hardware support, but the current dispatcher deliberately does not mark AMX usable until per-thread OS permission is implemented.
 - Intel Core i7-8700B: 32 KB L1 instruction and data, 256 KB L2 and 12 MB L3.
 - Apple M1 guest: OS reported 192 KB L1 instruction, 128 KB L1 data and 12 MB L2; no L3 was reported.
-- Neoverse feature flags included SVE/SVE2, I8MM and BF16 in the guest-visible CPU feature list.
 
 **Measurement caution:** cache values may be per-core, per-cluster or aggregate depending on the OS reporting interface. They are inventory clues, not a guarantee that a benchmark's data fits in a particular cache. Confirm cache behaviour with controlled working sets, affinity where available, hardware performance counters where exposed, and latency curves. Feature flags should be checked at runtime before dispatching specialised instructions.
 
