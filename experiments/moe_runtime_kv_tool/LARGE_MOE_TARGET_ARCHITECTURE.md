@@ -245,3 +245,9 @@ Before claiming that the large MoE/KV architecture improves generation speed, es
 This small dense checkpoint is intentionally a practical full-model reference for hosted CPU runners. It does not stand in for the 30B-A3B MoE target. The 30B-A3B path currently verifies selected layer-0 operations, expert routing and KV paging, not full-model autoregressive generation.
 
 The next performance gate is a controlled A/B run on the same CPU host: baseline inference versus MatrixFlow's own execution path, identical checkpoint revision, prompt, output length, CPU thread count and KV settings. Distributed CPU inference must then be measured separately, including inter-worker transfer time and synchronization overhead; summed worker compute rates must not be presented as user-visible token throughput.
+
+### Initial full-model CPU token-speed baseline (2026-12-28)
+
+A complete dense Qwen3-0.6B CPU generation benchmark is now implemented and has produced a first result on a 4-logical-CPU GitHub-hosted Linux VM. With FP32 PyTorch, 4 threads, a 32-token prompt and 24 generated tokens, median prefill was 87.31 tok/s, autoregressive decode was 11.73 tok/s (85.27 ms/token), model-prefill TTFT was 366.51 ms, and end-to-end generated throughput was 10.31 tok/s. Peak process RSS was 4,886.6 MiB. Two repeats were consistent (11.761 and 11.694 decode tok/s).
+
+This establishes a real end-to-end dense-model reference. It does not demonstrate MatrixFlow speedup or full 30B-A3B generation. The next valid comparison must use the same host, checkpoint, prompt, output length and thread count for PyTorch and MatrixFlow. The 30B-A3B route/expert/KV work must remain distinguished from this small dense full-model baseline.
