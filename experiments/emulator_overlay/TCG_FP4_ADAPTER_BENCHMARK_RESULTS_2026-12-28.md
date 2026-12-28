@@ -5,7 +5,7 @@
 **Benchmark workflow PASS; all checksums match. The current bit-sliced prototype is substantially slower end-to-end than scalar C on this runner.** This is a useful negative result: correctness is established for the tested subset, but this implementation does not demonstrate acceleration.
 
 - Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52285263752
-- Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52285263752/artifacts/18046607999
+- Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52285263752/artifacts/18044224160
 - Benchmark source: `matrixflow_tcg_fp4_benchmark.c`
 - Compiler: `cc -O3 -march=native -std=c11 -Wall -Wextra -Werror`
 - Host: GitHub-hosted Microsoft VM, Intel Xeon 6975P-C, 4 visible logical CPUs
