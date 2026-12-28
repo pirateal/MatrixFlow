@@ -38,7 +38,7 @@ Do not globally pass AVX2 or AVX-512 target flags. The ISA-specific functions ha
 
 ## Performance
 
-The separate throughput benchmark currently measures the base-16 two-digit adder. Independent-lane throughput will be added after its exhaustive correctness tests pass on both x86-64 and ARM64.
+The two operators have separate throughput tests. The base-16 benchmark reports logical output GB/s. The independent-lane benchmark reports FP4 lane additions per second and accounts for four arrays (two inputs, sum output and carry flags). Both use 32 MiB of sum/output work per repeat, three timed repetitions and seven per-array working-set sizes.
 
 ## Scope
 
