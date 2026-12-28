@@ -334,6 +334,7 @@ class OverlayController:
         self.auth_validator = auth_validator or verify_worker_github_token
         self.router = OverlayRouter()
         self.pending = {}
+        self.pending_keepalive_stop = {}
         self.muxes = {}
         self.lock = threading.RLock()
         self.ready = threading.Event()
@@ -377,23 +378,43 @@ class OverlayController:
             expected = token_proof(github_token or "", nonce, node_id, self.run_id)
             if not hmac.compare_digest(hello.get("proof") or "", expected):
                 raise PermissionError("worker proof-of-possession failed")
+            # Tell the client that authentication is being checked. This is
+            # a binary WebSocket frame, not an application stream.
+            send_frame(ws, {"type": "auth_pending"})
             self.auth_validator(
                 github_token, self.repo, self.run_id, node_id,
                 self.branch, self.head_sha
             )
 
+            keepalive_stop = threading.Event()
             with self.lock:
-                if node_id in self.pending:
-                    raise PermissionError("duplicate worker identity")
+                if self.ready.is_set():
+                    raise PermissionError("cluster is already in ready state")
+                previous = self.pending.get(node_id)
+                if previous is not None and previous is not ws:
+                    old_stop = self.pending_keepalive_stop.get(node_id)
+                    if old_stop is not None:
+                        old_stop.set()
+                    try:
+                        previous.close()
+                    except OSError:
+                        pass
+                    print(json.dumps({"event": "worker_session_replaced",
+                                      "worker": node_id}), flush=True)
                 self.pending[node_id] = ws
+                self.pending_keepalive_stop[node_id] = keepalive_stop
                 print(json.dumps({"event": "worker_authenticated",
                                   "worker": node_id,
                                   "authenticated": len(self.pending),
                                   "expected": len(self.router.node_ips)}), flush=True)
 
-                # Hold raw WebSocket sessions until every worker is ready,
-                # matching the proven BridgeController session lifecycle.
-                if len(self.pending) == len(self.router.node_ips) and not self.ready.is_set():
+                if len(self.pending) == len(self.router.node_ips):
+                    # Stop every pending-session heartbeat while holding the
+                    # same lock used by heartbeat writers. No pending ping
+                    # can race the transition to MuxTunnel readers.
+                    for stop_event in self.pending_keepalive_stop.values():
+                        stop_event.set()
+                    self.pending_keepalive_stop.clear()
                     for worker in sorted(self.router.node_ips):
                         self.muxes[worker] = MuxTunnel(
                             self.pending[worker],
@@ -407,6 +428,12 @@ class OverlayController:
                     self.ready.set()
                     print("ALL_WORKERS_READY", flush=True)
 
+            if not self.ready.is_set():
+                threading.Thread(
+                    target=self._keep_pending_session_alive,
+                    args=(node_id, ws, keepalive_stop),
+                    name=f"overlay-wait-{node_id}", daemon=True
+                ).start()
             if not self.ready.wait(240):
                 raise TimeoutError("all four workers did not authenticate")
             self.done.wait()
@@ -423,9 +450,37 @@ class OverlayController:
                 except OSError:
                     pass
         finally:
-            if node_id is not None and not self.ready.is_set() and ws is not None:
+            if node_id is not None and ws is not None:
                 with self.lock:
-                    self.pending.pop(node_id, None)
+                    if self.pending.get(node_id) is ws and not self.ready.is_set():
+                        self.pending.pop(node_id, None)
+                        stop_event = self.pending_keepalive_stop.pop(node_id, None)
+                        if stop_event is not None:
+                            stop_event.set()
+
+    def _keep_pending_session_alive(self, node_id, ws, stop_event):
+        while not stop_event.wait(8):
+            with self.lock:
+                if self.ready.is_set() or self.pending.get(node_id) is not ws:
+                    return
+                try:
+                    # WSByteStream handles the matching pong transparently;
+                    # no extra MuxTunnel bytes enter the receive stream.
+                    ws._send_ws_frame(b"matrixflow-auth-pending", opcode=9)
+                except (OSError, ConnectionError) as exc:
+                    if self.pending.get(node_id) is ws:
+                        self.pending.pop(node_id, None)
+                        self.pending_keepalive_stop.pop(node_id, None)
+                    stop_event.set()
+                    try:
+                        ws.close()
+                    except OSError:
+                        pass
+                    print(json.dumps({"event": "worker_keepalive_lost",
+                                      "worker": node_id,
+                                      "error": type(exc).__name__,
+                                      "detail": str(exc)[:160]}), flush=True)
+                    return
 
     def close(self):
         if self.closed:
@@ -513,6 +568,55 @@ def test_peer_tcp(node_id, peer_id, peer_ip, timeout=50):
     raise TimeoutError(f"{node_id} could not reach {peer_id}: {last_error}")
 
 
+def establish_worker_session(url, github_token, repo, run_id, node_id, timeout=180):
+    """Retry the complete authenticated WebSocket handshake until welcome."""
+    deadline = time.monotonic() + max(30, min(180, timeout - 20))
+    last_error = None
+    attempt = 0
+    while time.monotonic() < deadline:
+        ws = None
+        attempt += 1
+        try:
+            remaining = max(5, deadline - time.monotonic())
+            ws = connect_websocket_retry(url, timeout=min(60, remaining))
+            challenge = recv_frame(ws)
+            nonce = challenge.get("nonce")
+            if challenge.get("type") != "challenge" or not isinstance(nonce, str) or len(nonce) != 48:
+                raise PermissionError("controller challenge is invalid")
+            send_frame(ws, {
+                "type": "hello", "node_id": node_id, "repo": repo,
+                "run_id": str(run_id), "github_token": github_token,
+                "proof": token_proof(github_token, nonce, node_id, str(run_id)),
+            })
+            while True:
+                reply = recv_frame(ws)
+                reply_type = reply.get("type")
+                if reply_type in ("auth_pending", "waiting"):
+                    continue
+                if reply_type == "welcome" and reply.get("worker") == node_id:
+                    print(json.dumps({"event": "worker_authenticated_with_controller",
+                                      "worker": node_id, "attempt": attempt}), flush=True)
+                    return ws
+                raise PermissionError("controller returned an invalid worker-session response")
+        except PermissionError:
+            if ws is not None:
+                ws.close()
+            raise
+        except (OSError, TimeoutError) as exc:
+            last_error = exc
+            if ws is not None:
+                try:
+                    ws.close()
+                except OSError:
+                    pass
+            print(json.dumps({"event": "worker_handshake_retry",
+                              "worker": node_id, "attempt": attempt,
+                              "error": type(exc).__name__,
+                              "detail": str(exc)[:160]}), flush=True)
+            time.sleep(min(2, max(0, deadline - time.monotonic())))
+    raise TimeoutError("worker could not complete authenticated handshake: " + str(last_error))
+
+
 def worker_main(args):
     node_id = args.node_id
     virtual_ip = NODE_IPS[node_id]
@@ -540,19 +644,9 @@ def worker_main(args):
     try:
         url = find_rendezvous(args.github_token, args.repo, args.run_id,
                               args.issue_number, args.timeout)
-        ws = connect_websocket_retry(url, timeout=min(50, args.timeout))
-        challenge = recv_frame(ws)
-        nonce = challenge.get("nonce")
-        if challenge.get("type") != "challenge" or not isinstance(nonce, str) or len(nonce) != 48:
-            raise PermissionError("controller challenge is invalid")
-        send_frame(ws, {
-            "type": "hello", "node_id": node_id, "repo": args.repo,
-            "run_id": str(args.run_id), "github_token": args.github_token,
-            "proof": token_proof(args.github_token, nonce, node_id, str(args.run_id)),
-        })
-        welcome = recv_frame(ws)
-        if welcome.get("type") != "welcome" or welcome.get("worker") != node_id:
-            raise PermissionError("controller rejected overlay worker")
+        ws = establish_worker_session(
+            url, args.github_token, args.repo, args.run_id, node_id, args.timeout
+        )
         mux = MuxTunnel(ws, on_open=None, stream_id_start=2)
         stream = mux.open_stream({
             "kind": "tun_link", "node_id": node_id,
