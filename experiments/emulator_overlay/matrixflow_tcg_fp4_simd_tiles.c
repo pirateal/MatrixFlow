@@ -79,7 +79,7 @@ static int profile(unsigned tiles,unsigned rounds){
  double s0=now_s();for(unsigned r=0;r<rounds;r++)for(size_t i=0;i<n;i++)scalar_block(&smem[i],&sin[i]);double s1=now_s();
  for(unsigned t=0;t<tiles;t++)for(unsigned l=0;l<64;l++){uint64_t value=0,lane=UINT64_C(1)<<l;for(unsigned b=0;b<64;b++)if(planes[(size_t)b*tiles+t]&lane)value|=UINT64_C(1)<<b;out[(size_t)t*64+l]=value;}
  uint64_t hv=UINT64_C(0xcbf29ce484222325),hs=hv;
- for(size_t i=0;i<n;i++){hv=mix(hv,out[i]);hs=mix(hs,smem[i]);}
+ for(size_t i=0;i<n;i++){if(out[i]!=smem[i]&&i<8)fprintf(stderr,"DIFF tile=%zu lane=%zu vector=%016" PRIx64 " scalar=%016" PRIx64 " initial=%016" PRIx64 " input=%016" PRIx64 "\\n",i/64,i%64,out[i],smem[i],initial[i],input[i]);hv=mix(hv,out[i]);hs=mix(hs,smem[i]);}
  sink^=hv^hs;int ok=hv==hs;
  double pack=p1-p0,vt=(v1-v0)+pack,st=s1-s0;
  printf("{\"type\":\"simd_tiles\",\"tiles\":%u,\"rounds\":%u,\"vector_lanes\":%d,\"vector\":\"%s\",\"pack_s\":%.9f,\"kernel_s\":%.9f,\"total_fp4_s\":%.9f,\"scalar_s\":%.9f,\"speedup\":%.3f,\"vector_checksum\":\"%016" PRIx64 "\",\"scalar_checksum\":\"%016" PRIx64 "\"}\n",tiles,rounds,MF_VLANES,MF_VECTOR,pack,v1-v0,vt,st,st/vt,hv,hs);
