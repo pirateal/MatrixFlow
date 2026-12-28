@@ -4,18 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       project_type:
-        description: "Workload class to run"
+        description: "Workload class"
         required: true
         type: choice
         default: inventory
-        options:
-          - inventory
-          - native-cpu
-          - cache
-          - portability
-          - arm-simd
+        options: [inventory, native-cpu, cache, portability, arm-simd]
       runner_profile:
-        description: "Hardware profile to request"
+        description: "Select exactly one GitHub-hosted runner profile"
         required: true
         type: choice
         default: ubuntu-x64-standard
@@ -27,27 +22,14 @@ on:
           - windows-arm64-standard
           - macos-arm64
           - macos-intel-x64
-          - all-verified
 
 permissions:
   contents: read
 
 jobs:
   selected-runner:
-    name: "${{ matrix.profile }} / ${{ inputs.project_type }}"
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { profile: ubuntu-x64-standard, runner: ubuntu-latest, verified: true }
-          - { profile: ubuntu-arm64-standard, runner: ubuntu-24.04-arm, verified: true }
-          - { profile: ubuntu-x64-slim, runner: ubuntu-slim, verified: true }
-          - { profile: windows-x64-standard, runner: windows-latest, verified: true }
-          - { profile: windows-arm64-standard, runner: windows-11-arm, verified: false }
-          - { profile: macos-arm64, runner: macos-latest, verified: true }
-          - { profile: macos-intel-x64, runner: macos-15-intel, verified: true }
-    if: inputs.runner_profile == 'all-verified' && matrix.verified || inputs.runner_profile == matrix.profile
-    runs-on: ${{ matrix.runner }}
+    name: "${{ inputs.runner_profile }} / ${{ inputs.project_type }}"
+    runs-on: ${{ inputs.runner_profile == 'ubuntu-x64-standard' && 'ubuntu-latest' || inputs.runner_profile == 'ubuntu-arm64-standard' && 'ubuntu-24.04-arm' || inputs.runner_profile == 'ubuntu-x64-slim' && 'ubuntu-slim' || inputs.runner_profile == 'windows-x64-standard' && 'windows-latest' || inputs.runner_profile == 'windows-arm64-standard' && 'windows-11-arm' || inputs.runner_profile == 'macos-arm64' && 'macos-latest' || 'macos-15-intel' }}
     timeout-minutes: 10
     steps:
       - name: Checkout experiment sources
@@ -72,7 +54,7 @@ jobs:
           fi
           cat runner-inventory.json
       - name: Compile and verify portable native C engines
-        if: (inputs.project_type == 'native-cpu' || inputs.project_type == 'cache' || inputs.project_type == 'portability' || inputs.project_type == 'arm-simd') && runner.os != 'Windows' && matrix.profile != 'ubuntu-x64-slim'
+        if: (inputs.project_type == 'native-cpu' || inputs.project_type == 'cache' || inputs.project_type == 'portability' || inputs.project_type == 'arm-simd') && runner.os != 'Windows' && inputs.runner_profile != 'ubuntu-x64-slim'
         shell: bash
         run: |
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/three_architecture/native_benchmark.c -o native_benchmark
@@ -80,7 +62,7 @@ jobs:
       - name: Upload measured hardware and benchmark reports
         uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-${{ inputs.project_type }}-${{ matrix.profile }}
+          name: matrixflow-${{ inputs.project_type }}-${{ inputs.runner_profile }}
           path: |
             runner-inventory.json
             native-results.json
