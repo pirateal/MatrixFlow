@@ -122,28 +122,41 @@ The GitHub CPU runner has now verified:
 - One real expert (layer 0, expert 0): its three BF16 tensors were range-fetched by their Safetensors offsets (9,437,184 bytes total), converted to FP32, and executed as a single-token SwiGLU MLP on CPU. The output was finite with shape [2048].
 - One complete sparse layer (layer 0): the real BF16 router selected top-8 experts [119, 72, 51, 107, 46, 17, 85, 1] from a deterministic seeded synthetic activation. The runner fetched the router plus only those experts' gate/up/down tensors (72.5 MiB total), computed all eight expert outputs, and combined them with the configured routing weights. The resulting 2048-element output was finite (FP32 norm 0.004582760389894247).
 
-Latest complete workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52283748239 (seven jobs passed, including real top-8 sparse-layer execution).
+Latest complete workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52285167857 (eight jobs passed, including real top-8 sparse-layer execution and the MatrixFlow INT4/lattice comparison).
 
 The expert smoke uses a deterministic synthetic input vector and real checkpoint weights. It is a real single-expert compute test, not a full transformer forward pass or a performance benchmark.
+
+### MatrixFlow signed-INT4 and shared-lattice accuracy test
+
+`checkpoint_matrixflow_fp4_lattice_smoke.py` compares the existing MatrixFlow signed-INT4 and 5D shared-expert lattice implementations with the actual selected Qwen3 weights for this one sparse layer. It measures gate, up and down projections and the complete routed expert block.
+
+On this fixed route, signed INT4 stored the three projection banks in 19,464,192 bytes versus 75,497,472 bytes for BF16 (3.88× smaller). The combined output had 9.54% relative L2 error and 0.99549 cosine similarity.
+
+The rank-8 shared-basis lattice base stored only 724,992 bytes (104.14× smaller than BF16), but its combined relative L2 error was 99.54% and cosine similarity 0.65178. This is an unusably inaccurate configuration despite its compression ratio.
+
+The existing quality/storage selector was run separately and selected `int4_fallback` for gate, up and down. Thus the candidate was rejected automatically, and the selected output matched the signed-INT4 baseline. Full results and commands are in `QWEN3_MATRIXFLOW_INT4_LATTICE_RESULTS.md`.
+
+The result rejects this shared-basis rank-8 geometry for these pretrained weights, not the broader MatrixFlow approach. The next lattice experiment needs a different multidimensional structure—such as expert-local bases or limited sharing between similar experts, plus local nonlinear interactions and selectively placed residuals.
 
 ## Current limitations
 
 - This remains a control/memory architecture reference, not a complete model runtime.
 - The KV manager accounts page placement; it does not yet store KV tensor payloads or implement real DMA, CXL, RDMA, NVMe I/O, compression or eviction.
-- The expert smoke loads one selected expert's real tensors. A reusable expert cache/loader, router-driven top-k execution across all selected experts, and multi-layer generation are not implemented yet.
-- Router tests in the general runtime still use synthetic logits; model-specific router integration is the next gate.
+- Real checkpoint weights have been executed for one expert and one top-8 sparse layer, but the activation is synthetic. The preceding attention and transformer layers are not yet executed.
+- The shared-basis rank-8 lattice is currently rejected by the quality gate on this Qwen3 sample; signed INT4 is selected as the accurate fallback.
 - Tool calls use a generic JSON event; actual model templates and constrained decoding must be added per checkpoint.
 - No model is fully generated end-to-end by this branch yet.
 - No CPU-free hardware execution or speedup is claimed.
 
 ## Next gates
 
-1. Execute a real Qwen3 layer-0 router with a deterministic activation, select top-8 experts, fetch only those expert tensors, and combine their weighted outputs.
-2. Connect the real router and expert path to MatrixFlow FP4/lattice tiles, with explicit reconstruction-error and output-equivalence measurements.
-3. Add a real paged KV payload backend with bounded memory and file-backed tests.
-4. Connect the MoE router/dispatch and KV page table to a common execution plan.
-5. Integrate the allowlisted tool broker with a checkpoint-specific generation adapter and test tool-call/resume against real model output.
-6. Only then design the hardware-facing interface for router, page-table, expert-cache and tool-event controllers.
+1. Develop a different multidimensional expert representation: begin with expert-local bases or small clusters of structurally similar experts, then add local nonlinear cell interactions and residuals only where measured error requires them.
+2. Validate candidate lattices over multiple deterministic activation vectors and held-out routed tokens. Require both a defined error budget and a real storage reduction before selection; keep signed INT4 as fallback.
+3. Connect the model-produced activation path through attention and normalization to the real Qwen3 router, then test several consecutive layers.
+4. Add a real paged KV payload backend with bounded memory and file-backed tests.
+5. Connect the MoE router/dispatch and KV page table to a common execution plan and the MHRF worker fabric.
+6. Integrate the allowlisted tool broker with a checkpoint-specific generation adapter and test tool-call/resume against real model output.
+7. Only then design the hardware-facing interface for router, page-table, expert-cache and tool-event controllers.
 
 ## Engineering boundary
 
