@@ -38,6 +38,7 @@ class MuxTunnel:
         self._send_lock = threading.Lock()
         self._lock = threading.RLock()
         self._streams = {}
+        self._open_slots = threading.BoundedSemaphore(64)
         self._ids = itertools.count(stream_id_start, 2)
         self._closed = threading.Event()
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
@@ -89,7 +90,22 @@ class MuxTunnel:
                 msg = json.loads(_recv_exact(self.transport, size))
                 typ, sid = msg.get("t"), msg.get("id")
                 if typ == "OPEN":
-                    self._accept_open(sid, msg.get("meta", {}))
+                    if not self._open_slots.acquire(blocking=False):
+                        self._send({"t": "ERROR", "id": sid,
+                                    "error": "too many concurrent OPEN requests"})
+                        continue
+                    thread = threading.Thread(
+                        target=self._dispatch_open,
+                        args=(sid, msg.get("meta", {})),
+                        daemon=True,
+                    )
+                    try:
+                        thread.start()
+                    except RuntimeError:
+                        self._open_slots.release()
+                        self._send({"t": "ERROR", "id": sid,
+                                    "error": "could not schedule OPEN"})
+                        raise
                 elif typ in ("OK", "ERROR"):
                     with self._lock:
                         state = self._streams.get(sid)
