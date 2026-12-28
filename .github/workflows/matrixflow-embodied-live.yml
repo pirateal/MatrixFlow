@@ -51,7 +51,7 @@ jobs:
             echo
             echo "Keep this summary private. The endpoint and token expire when this workflow ends."
             echo
-            echo "Windows setup: see `experiments/embodied_intelligence/live/README.md` on branch `mf-embodied-intelligence-live`."
+            echo "Windows setup: see `experiments/embodied_intelligence/live/README.md` on the `main` branch."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "MF_EI_TUNNEL_READY=true"
       - uses: actions/upload-artifact@v4
