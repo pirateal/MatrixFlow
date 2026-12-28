@@ -1,0 +1,91 @@
+name: MatrixFlow MoE runtime KV and tool-control validation
+
+on:
+  push:
+    branches:
+      - mf-moe-runtime-kv-tool-v1
+    paths:
+      - "experiments/moe_runtime_kv_tool/**"
+      - ".github/workflows/matrixflow-moe-runtime-kv-tool-v1.yml"
+  pull_request:
+    paths:
+      - "experiments/moe_runtime_kv_tool/**"
+      - ".github/workflows/matrixflow-moe-runtime-kv-tool-v1.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-moe-runtime-kv-tool-\${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runtime-reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile and test runtime
+        run: |
+          python -m py_compile experiments/moe_runtime_kv_tool/moe_runtime.py
+          python -m py_compile experiments/moe_runtime_kv_tool/tool_runtime.py
+          python -m py_compile experiments/moe_runtime_kv_tool/benchmark_runtime.py
+          cd experiments/moe_runtime_kv_tool
+          python -m unittest -v test_runtime
+      - name: Generate large-context capacity report
+        run: |
+          python experiments/moe_runtime_kv_tool/benchmark_runtime.py \
+            > moe-runtime-capacity-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("moe-runtime-capacity-report.json").read_text())
+          mixtral = report["profiles"][0]
+          assert mixtral["kv_bytes_per_token_fp16"] == 131072
+          assert mixtral["kv_contexts"]["32768"]["one_sequence_gib"] == 4.0
+          assert mixtral["kv_contexts"]["131072"]["one_sequence_gib"] == 16.0
+          cache = report["mixtral_128k_paged_cache"]
+          assert cache["logical_tokens"] == 131072
+          assert cache["physical_bytes"] >= cache["logical_bytes"]
+          print(json.dumps({
+              "mixtral_kv_bytes_per_token": mixtral["kv_bytes_per_token_fp16"],
+              "mixtral_32k_gib": mixtral["kv_contexts"]["32768"]["one_sequence_gib"],
+              "mixtral_128k_gib": mixtral["kv_contexts"]["131072"]["one_sequence_gib"],
+              "128k_page_count": cache["physical_pages"],
+              "128k_tier_usage": cache["tier_used_bytes"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-moe-runtime-capacity-report
+          path: moe-runtime-capacity-report.json
+          if-no-files-found: error
+          retention-days: 30
+
+  existing-moe-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU reference dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy safetensors
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Run existing MatrixFlow MoE tests
+        working-directory: experiments/moe_expert_v1
+        run: |
+          python -m unittest -v \
+            test_matrixflow_int4 \
+            test_matrixflow_moe_lattice \
+            test_matrixflow_neural_moe \
+            test_matrixflow_tensor_lattice \
+            test_matrixflow_neural_lattice \
+            test_adaptive_w2_selector
