@@ -311,27 +311,40 @@ def run_matrixflow_comparison(
     int4_seconds = time.perf_counter() - int4_started
 
     lattice_outputs: dict[str, torch.Tensor] = {}
+    lattice_policy_outputs: dict[str, torch.Tensor] = {}
     lattice_reports: dict[str, Any] = {}
     lattice_started = time.perf_counter()
     for projection in ("gate_proj", "up_proj"):
-        output, report, _ = _decompose_and_run_projection(
+        diagnostic_output, report, _, policy_output = _decompose_and_run_projection(
             banks[projection], activation,
             rank_out=rank, rank_in=rank,
         )
-        lattice_outputs[projection] = output
+        lattice_outputs[projection] = diagnostic_output
+        lattice_policy_outputs[projection] = policy_output
         lattice_reports[projection] = report
 
     gate_lat = lattice_outputs["gate_proj"]
     up_lat = lattice_outputs["up_proj"]
     hidden_lat = F.silu(gate_lat) * up_lat
+    gate_policy = lattice_policy_outputs["gate_proj"]
+    up_policy = lattice_policy_outputs["up_proj"]
+    hidden_policy = F.silu(gate_policy) * up_policy
 
+    lattice_common = {
+        "tile_out": 64,
+        "tile_in": 128,
+        "rank_out": rank,
+        "rank_in": rank,
+        "alternating_passes": 0,
+        "residual_group_size": 128,
+        "base_only_tolerance": 0.01,
+        "min_hybrid_error_improvement": 0.10,
+        "max_storage_fraction_of_fp16": 0.75,
+    }
     down_lattice_started = time.perf_counter()
     down_lattice = decompose_expert_bank(
         banks["down_proj"],
-        tile_out=64, tile_in=128,
-        rank_out=rank, rank_in=rank,
-        alternating_passes=0,
-        residual_group_size=128,
+        **lattice_common,
         retain_lattice_base_for_calibration=True,
     )
     down_lattice_decomposition_seconds = time.perf_counter() - down_lattice_started
@@ -345,13 +358,38 @@ def run_matrixflow_comparison(
     down_teacher_lattice = multi_expert_lattice_forward(
         hidden_ref, per_expert_ids, down_lattice
     ).squeeze(1)
+
+    down_policy_started = time.perf_counter()
+    down_policy_lattice = decompose_expert_bank(
+        banks["down_proj"],
+        **lattice_common,
+        retain_lattice_base_for_calibration=False,
+    )
+    down_policy_selection_seconds = time.perf_counter() - down_policy_started
+    down_policy = multi_expert_lattice_forward(
+        hidden_policy, per_expert_ids, down_policy_lattice
+    ).squeeze(1)
+    down_policy_teacher = multi_expert_lattice_forward(
+        hidden_ref, per_expert_ids, down_policy_lattice
+    ).squeeze(1)
+
     down_runtime_report = multi_expert_storage_report(down_lattice)
-    down_runtime_report["decomposition_seconds"] = down_lattice_decomposition_seconds
-    down_runtime_report["expert_specific_forward_seconds"] = down_forward_seconds
+    down_runtime_report["diagnostic_base_decomposition_seconds"] = down_lattice_decomposition_seconds
+    down_runtime_report["diagnostic_base_execution_seconds"] = down_forward_seconds
     down_runtime_report["per_expert_input_execution"] = True
+    down_policy_report = multi_expert_storage_report(down_policy_lattice)
+    down_runtime_report["default_selector"] = {
+        "mode": down_policy_lattice.mode,
+        "selected_relative_error": down_policy_lattice.selected_relative_error,
+        "int4_baseline_relative_error": down_policy_lattice.int4_baseline_relative_error,
+        "storage_bytes": down_policy_lattice.storage_nbytes,
+        "storage_ratio_vs_bf16": down_policy_report["storage_ratio_vs_fp16"],
+        "selection_seconds": down_policy_selection_seconds,
+    }
     lattice_reports["down_proj"] = down_runtime_report
 
     weighted_lattice = (down_lat * route.unsqueeze(1)).sum(dim=0)
+    weighted_policy = (down_policy * route.unsqueeze(1)).sum(dim=0)
     lattice_seconds = time.perf_counter() - lattice_started
 
     projection_errors = {}
@@ -359,7 +397,12 @@ def run_matrixflow_comparison(
         reference = banks[projection] @ activation
         projection_errors[projection] = {
             "signed_int4": output_metrics(reference, int4_outputs[projection]),
-            "shared_expert_lattice": output_metrics(reference, lattice_outputs[projection]),
+            "shared_expert_lattice_base_only": output_metrics(
+                reference, lattice_outputs[projection]
+            ),
+            "default_quality_gated_selector": output_metrics(
+                reference, lattice_policy_outputs[projection]
+            ),
         }
     down_reference_projection = torch.stack([
         banks["down_proj"][i] @ hidden_ref[i] for i in range(top_k)
@@ -368,8 +411,11 @@ def run_matrixflow_comparison(
         "signed_int4_teacher_input": output_metrics(
             down_reference_projection, int4_outputs["down_proj"]
         ),
-        "shared_expert_lattice_teacher_input": output_metrics(
+        "shared_expert_lattice_base_only_teacher_input": output_metrics(
             down_reference_projection, down_teacher_lattice
+        ),
+        "default_quality_gated_selector_teacher_input": output_metrics(
+            down_reference_projection, down_policy_teacher
         ),
     }
 
