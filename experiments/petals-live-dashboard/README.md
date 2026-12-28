@@ -21,3 +21,6 @@ Image, video, and audio understanding are not claimed by this Petals text model.
 The workflow creates a temporary Cloudflare quick tunnel and a random bearer key. The tunnel URL is written to the Actions run summary; the key is uploaded as a short-lived `petals-dashboard-access` artifact. The browser UI asks for that key. The access artifact expires after one day, and the gateway/worker jobs stop after the interactive session.
 
 This is an experimental public-network tunnel. Do not enter private or sensitive data.
+
+
+Dashboard workflow configuration refreshed for the BLOOM-1.1B four-worker interactive session.
