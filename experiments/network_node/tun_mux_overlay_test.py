@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Packet-switch unit tests; no Linux TUN privileges or network are required."""
+"""Packet-switch and worker-handshake unit tests without TUN privileges."""
 import ipaddress
+import json
 import socket
 import struct
 import unittest
 
-from tun_mux_overlay import MTU, OverlayRouter, recv_ip_packet, validate_ipv4
+from tun_mux_overlay import (
+    MTU, OverlayRouter, await_worker_welcome, recv_ip_packet, validate_ipv4,
+)
 
 
 def make_ipv4(source, destination, payload=b"test-payload", protocol=6):
@@ -17,6 +20,41 @@ def make_ipv4(source, destination, payload=b"test-payload", protocol=6):
         ipaddress.IPv4Address(destination).packed,
     )
     return header + payload
+
+
+class FakeFrameSocket:
+    def __init__(self, messages):
+        self.buffer = bytearray()
+        for message in messages:
+            payload = json.dumps(message, separators=(",", ":")).encode()
+            self.buffer.extend(struct.pack("!I", len(payload)))
+            self.buffer.extend(payload)
+
+    def recv(self, size):
+        if not self.buffer:
+            return b""
+        result = bytes(self.buffer[:size])
+        del self.buffer[:size]
+        return result
+
+
+class WorkerHandshakeTests(unittest.TestCase):
+    def test_auth_pending_and_waiting_frames_are_ignored_until_welcome(self):
+        stream = FakeFrameSocket([
+            {"type": "auth_pending"},
+            {"type": "waiting"},
+            {"type": "waiting"},
+            {"type": "welcome", "worker": "worker-03"},
+        ])
+        result = await_worker_welcome(stream, "worker-03")
+        self.assertEqual(result, {"type": "welcome", "worker": "worker-03"})
+
+    def test_wrong_worker_welcome_is_rejected(self):
+        stream = FakeFrameSocket([
+            {"type": "welcome", "worker": "worker-02"},
+        ])
+        with self.assertRaises(PermissionError):
+            await_worker_welcome(stream, "worker-03")
 
 
 class OverlayPacketRouterTests(unittest.TestCase):

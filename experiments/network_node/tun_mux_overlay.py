@@ -568,6 +568,18 @@ def test_peer_tcp(node_id, peer_id, peer_ip, timeout=50):
     raise TimeoutError(f"{node_id} could not reach {peer_id}: {last_error}")
 
 
+def await_worker_welcome(ws, node_id):
+    """Consume non-final auth/keepalive messages until this worker is welcomed."""
+    while True:
+        reply = recv_frame(ws)
+        reply_type = reply.get("type")
+        if reply_type in ("auth_pending", "waiting"):
+            continue
+        if reply_type == "welcome" and reply.get("worker") == node_id:
+            return reply
+        raise PermissionError("controller returned an invalid worker-session response")
+
+
 def establish_worker_session(url, github_token, repo, run_id, node_id, timeout=180):
     """Retry the complete authenticated WebSocket handshake until welcome."""
     deadline = time.monotonic() + max(30, min(180, timeout - 20))
@@ -588,16 +600,10 @@ def establish_worker_session(url, github_token, repo, run_id, node_id, timeout=1
                 "run_id": str(run_id), "github_token": github_token,
                 "proof": token_proof(github_token, nonce, node_id, str(run_id)),
             })
-            while True:
-                reply = recv_frame(ws)
-                reply_type = reply.get("type")
-                if reply_type in ("auth_pending", "waiting"):
-                    continue
-                if reply_type == "welcome" and reply.get("worker") == node_id:
-                    print(json.dumps({"event": "worker_authenticated_with_controller",
-                                      "worker": node_id, "attempt": attempt}), flush=True)
-                    return ws
-                raise PermissionError("controller returned an invalid worker-session response")
+            await_worker_welcome(ws, node_id)
+            print(json.dumps({"event": "worker_authenticated_with_controller",
+                              "worker": node_id, "attempt": attempt}), flush=True)
+            return ws
         except PermissionError:
             if ws is not None:
                 ws.close()
