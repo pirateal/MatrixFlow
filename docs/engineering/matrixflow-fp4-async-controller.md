@@ -109,3 +109,27 @@ Files:
 - `experiments/cache_nic/rtl/matrixflow_fp4_async_handshake.sv`
 - `experiments/cache_nic/rtl/tb_matrixflow_fp4_async_handshake.sv`
 - `.github/workflows/matrixflow-fp4-async-handshake.yml`
+
+
+## First asynchronous handshake CI result — 2026-12-28
+
+GitHub Actions run [52208909881](https://github.com/pirateal/MatrixFlow/actions/runs/52208909881) completed successfully.
+
+- 1,000 four-phase request/acknowledge transactions passed.
+- Testbench elapsed time: 5,000 ns.
+- Derived testbench model rate: 200,000,000 transactions/s.
+- Yosys wrapper hierarchy: 209 generic cells total (controller core 208 plus wrapper logic).
+- Core longest topological path: 16 logic edges.
+- Wrapper topological path: 1 logic edge for the handshake glue.
+
+**Interpretation:** 200 MT/s is solely the rate implied by the testbench's explicit 1 ns settling and acknowledgement intervals. It is not measured silicon throughput or a valid speedup claim. The receiver supplies the acknowledgement; the wrapper itself does not implement physical completion detection.
+
+## Clocked reference controller
+
+Added `experiments/cache_nic/rtl/matrixflow_fp4_clocked_controller.sv`, which reuses the exact same combinational FP4 decision core and registers the outputs on a rising clock edge. It can accept one input request each cycle after reset. The companion testbench uses a 100 MHz clock (10 ns period) and submits 1,000 transactions.
+
+This establishes a reproducible *simulation model* comparison:
+- Asynchronous testbench protocol: four-phase exchange with fixed testbench settling/ack delays.
+- Clocked reference: one accepted request per 10 ns cycle, with registered outputs.
+
+These are deliberately labelled simulation assumptions, not measured hardware characteristics. A fair physical comparison still requires a selected FPGA/ASIC target, safe asynchronous completion detection, placement/routing, and timing constraints. The next CI run will report both models and synthesize the clocked implementation so its register count and combinational path can be inspected.
