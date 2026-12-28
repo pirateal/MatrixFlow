@@ -55,20 +55,28 @@ class EchoHandler(BaseHTTPRequestHandler):
 
 class EchoServer(ThreadingHTTPServer):
     daemon_threads=True
-    def __init__(self,address,handler):
+    def __init__(self,address,handler,run_id):
         super().__init__(address,handler)
+        self.run_id=str(run_id)
         self.valid_tokens=set()
+        self.jwks= None
     def validate_token(self,token):
         fingerprint=hashlib.sha256(token.encode()).hexdigest()
         if fingerprint in self.valid_tokens: return True
         try:
-            req=urllib.request.Request("https://api.github.com/repos/"+REPO,headers={"Accept":"application/vnd.github+json","Authorization":"Bearer "+token,"User-Agent":"MatrixFlow-DataPlane-Probe"})
-            with urllib.request.urlopen(req,timeout=15) as response: valid=response.status==200
+            import jwt
+            if self.jwks is None:
+                self.jwks=jwt.PyJWKClient("https://token.actions.githubusercontent.com/.well-known/jwks")
+            signing_key=self.jwks.get_signing_key_from_jwt(token)
+            claims=jwt.decode(token,signing_key.key,algorithms=["RS256"],audience="matrixflow-mhrf-dataplane",issuer="https://token.actions.githubusercontent.com",options={"require":["exp","iat","iss","aud","sub"]})
+            expected_workflow=REPO+"/.github/workflows/matrixflow-quick-tunnel-dataplane.yml@refs/heads/matrixflow-quick-tunnel-dataplane"
+            valid=(claims.get("repository")==REPO and claims.get("workflow_ref")==expected_workflow and str(claims.get("run_id"))==self.run_id)
             if valid: self.valid_tokens.add(fingerprint)
             return valid
         except Exception as exc:
-            print("token validation failed: "+str(exc)[:180],flush=True)
+            print("OIDC validation failed: "+str(exc)[:180],flush=True)
             return False
+
 
 def main():
     parser=argparse.ArgumentParser()
@@ -76,7 +84,7 @@ def main():
     parser.add_argument("--port",type=int,default=8765)
     args=parser.parse_args()
     token=os.environ["GITHUB_TOKEN"]; run_id=os.environ["GITHUB_RUN_ID"]
-    server=EchoServer(("127.0.0.1",args.port),EchoHandler)
+    server=EchoServer(("127.0.0.1",args.port),EchoHandler,run_id)
     threading.Thread(target=server.serve_forever,daemon=True).start()
     tunnel=None; comment_id=None
     try:
