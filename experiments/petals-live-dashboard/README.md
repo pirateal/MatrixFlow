@@ -4,9 +4,9 @@ This lab runs four independent GitHub-hosted CPU workers and a fifth gateway run
 
 ## What is distributed
 
-- Model: `HuggingFaceTB/SmolLM-135M-Instruct`
+- Model: `bigscience/bloom-1b1`
 - Petals/Hivemind DHT discovery and relay transport
-- Four non-overlapping transformer block partitions: 0–7, 8–15, 16–22, 23–29
+- Four non-overlapping transformer block partitions: 0–5, 6–11, 12–17, 18–23
 - One gateway runner hosts the browser dashboard and streams generation requests across all four workers.
 - The dashboard reports model readiness, block coverage, peer identity, assigned layers, measured gateway RTT, generation speed, and gateway host memory/CPU.
 
