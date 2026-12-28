@@ -9,6 +9,7 @@ on:
       - "experiments/network_node/tcp_mux_test.py"
       - "experiments/network_node/tcp_mux_fabric.py"
       - "experiments/network_node/tcp_mux_fabric_test.py"
+      - "experiments/network_node/tcp_mux_cloudflare.py"
       - ".github/workflows/matrixflow-tcp-mux-test.yml"
 permissions:
   contents: read
@@ -27,6 +28,7 @@ jobs:
         run: |
           python -m py_compile experiments/network_node/tcp_mux.py experiments/network_node/tcp_mux_test.py
           python -m py_compile experiments/network_node/tcp_mux_fabric.py experiments/network_node/tcp_mux_fabric_test.py
+          python -m py_compile experiments/network_node/tcp_mux_cloudflare.py
       - name: Test local multiplexing regression
         run: python experiments/network_node/tcp_mux_test.py
       - name: Test two-worker TLS reverse-link TCP fabric
