@@ -40,17 +40,17 @@ GitHub documents larger-runner families with higher CPU/RAM configurations and s
 
 ## Project-type scheduling policy
 
-Use the manual workflow `.github/workflows/matrixflow-hardware-select.yml` to select a profile and project type:
+Use the manual workflow `.github/workflows/matrixflow-hardware-select.yml` to select a project type. Set runner profile to `auto` to select the preferred machine automatically, or override it to run the same workload on a different profile. Each workflow run deliberately requests one machine to avoid starting unnecessary operating systems. For broad comparisons, dispatch separate runs for each selected profile.
 
 | Project type | Preferred profile(s) | Purpose |
 |---|---|---|
-| `inventory` | Any profile | Capture CPU, OS, memory, cache and feature flags |
+| `inventory` | Ubuntu x64 standard | Capture CPU, OS, memory, cache and feature flags |
 | `native-cpu` | Ubuntu x64, Ubuntu ARM64 | Portable C11 correctness and throughput |
 | `cache` | Ubuntu x64, Ubuntu ARM64 | Working-set latency/throughput and cache-counter experiments |
 | `portability` | Windows x64, macOS Intel, macOS ARM64 | ABI, compiler and OS compatibility |
-| `arm-simd` | Ubuntu ARM64, macOS ARM64 | Runtime-gated NEON/SVE/SVE2 experiments |
+| `arm-simd` | Ubuntu ARM64 | Runtime-gated NEON/SVE/SVE2 experiments |\n| `apple-silicon` | macOS ARM64 | Apple Silicon ABI and portability checks |\n| `intel-macos` | macOS Intel x64 | Intel macOS compatibility |\n| `amd-x86` | Ubuntu x64 slim | AMD EPYC baseline and low-cost smoke tests |\n| `low-memory` | Ubuntu x64 slim | Small-memory behaviour |\n| `windows-arm64` | Windows ARM64 (partial) | Re-probe and Windows ARM compatibility; CPU identity still pending |
 
-Start with one runner profile per experiment. Use `all-verified` only for a deliberate cross-platform comparison. Keep Windows ARM64 in inventory/re-probe mode until CPU details and a repeatable native toolchain are confirmed.
+Start with one runner profile per experiment. Run cross-platform comparisons as deliberate, separate dispatches so each machine's startup and cost are explicit. Keep Windows ARM64 in inventory/re-probe mode until CPU details and a repeatable native toolchain are confirmed.
 
 ## Next milestones
 
