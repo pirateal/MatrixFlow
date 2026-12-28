@@ -10,6 +10,7 @@ import base64
 import hashlib
 import hmac
 import json
+import ipaddress
 import os
 import secrets
 import socket
@@ -240,6 +241,41 @@ class WSByteStream:
             pass
 
 
+def resolve_doh(hostname, timeout=5):
+    """Resolve a late-propagating temporary ingress name through public DoH."""
+    query = urllib.parse.urlencode({"name": hostname, "type": "A"})
+    resolvers = (
+        "https://cloudflare-dns.com/dns-query?" + query,
+        "https://dns.google/resolve?" + query,
+    )
+    for url in resolvers:
+        try:
+            request = urllib.request.Request(
+                url, headers={"Accept": "application/dns-json",
+                              "User-Agent": "MatrixFlow-DNS-Fallback/1"}
+            )
+            with urllib.request.urlopen(request, timeout=min(timeout, 6)) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            if payload.get("Status") != 0:
+                continue
+            addresses = []
+            for item in payload.get("Answer", []):
+                if item.get("type") not in (1, 28):
+                    continue
+                value = item.get("data", "").strip()
+                try:
+                    ipaddress.ip_address(value)
+                except ValueError:
+                    continue
+                if value not in addresses:
+                    addresses.append(value)
+            if addresses:
+                return addresses
+        except (OSError, ValueError, urllib.error.URLError):
+            continue
+    return []
+
+
 def connect_websocket(url, timeout=20):
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in ("ws", "wss") or not parsed.hostname:
@@ -247,7 +283,25 @@ def connect_websocket(url, timeout=20):
     if parsed.path not in ("", "/", "/mfrpc"):
         raise ValueError("unexpected WebSocket path")
     port = parsed.port or (443 if parsed.scheme == "wss" else 80)
-    raw = socket.create_connection((parsed.hostname, port), timeout=timeout)
+    try:
+        raw = socket.create_connection((parsed.hostname, port), timeout=timeout)
+    except socket.gaierror as system_dns_error:
+        addresses = resolve_doh(parsed.hostname, timeout=timeout)
+        if not addresses:
+            raise system_dns_error
+        raw = None
+        last_error = system_dns_error
+        for address in addresses:
+            try:
+                raw = socket.create_connection((address, port), timeout=timeout)
+                print(json.dumps({"event": "doh_dns_fallback", "host": parsed.hostname,
+                                  "address_family": "IPv6" if ":" in address else "IPv4"}),
+                      flush=True)
+                break
+            except OSError as exc:
+                last_error = exc
+        if raw is None:
+            raise last_error
     if parsed.scheme == "wss":
         context = ssl.create_default_context()
         sock = context.wrap_socket(raw, server_hostname=parsed.hostname)
@@ -285,7 +339,7 @@ def connect_websocket_retry(url, timeout=45):
     while time.monotonic() < deadline:
         attempt += 1
         try:
-            return connect_websocket(url, timeout=min(10, max(2, deadline - time.monotonic())))
+            return connect_websocket(url, timeout=min(12, max(2, deadline - time.monotonic())))
         except (OSError, ssl.SSLError, ConnectionError, TimeoutError) as exc:
             last_error = exc
             print(json.dumps({"event": "websocket_retry", "attempt": attempt,
