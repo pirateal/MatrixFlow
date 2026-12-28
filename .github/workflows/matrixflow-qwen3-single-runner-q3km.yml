@@ -1,0 +1,121 @@
+name: MatrixFlow Single-Runner Qwen3-30B-A3B Q3_K_M Smoke Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - '.github/workflows/matrixflow-qwen3-single-runner-q3km.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-qwen3-single-runner-q3km-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  q3km-single-runner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Record runner capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          {
+            echo "=== CPU ==="
+            lscpu
+            echo "=== MEMORY ==="
+            free -h
+            echo "=== DISK ==="
+            df -h .
+          } | tee reports/runner-hardware.txt
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake git curl libcurl4-openssl-dev
+
+      - name: Build llama.cpp CPU backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama.cpp"
+          cmake -S "$RUNNER_TEMP/llama.cpp" -B "$RUNNER_TEMP/llama.cpp/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=ON -DLLAMA_CURL=OFF
+          cmake --build "$RUNNER_TEMP/llama.cpp/build" --config Release --target llama-cli -j2
+
+      - name: Download Qwen3-30B-A3B Q3_K_M
+        shell: bash
+        run: |
+          set -euo pipefail
+          MODEL_DIR="$RUNNER_TEMP/models"
+          mkdir -p "$MODEL_DIR"
+          MODEL="$MODEL_DIR/Qwen3-30B-A3B-Instruct-2507-Q3_K_M.gguf"
+          URL="https://huggingface.co/tensorblock/Qwen_Qwen3-30B-A3B-Instruct-2507-GGUF/resolve/main/Qwen3-30B-A3B-Instruct-2507-Q3_K_M.gguf"
+          curl -fL --retry 3 --retry-delay 2 "$URL" -o "$MODEL"
+          test -s "$MODEL"
+          stat --printf='model_bytes=%s\n' "$MODEL" | tee reports/model-size.txt
+          sha256sum "$MODEL" | tee reports/model-sha256.txt
+
+      - name: Run short CPU inference and capture memory and speed
+        id: inference
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -u
+          MODEL="$RUNNER_TEMP/models/Qwen3-30B-A3B-Instruct-2507-Q3_K_M.gguf"
+          BIN="$RUNNER_TEMP/llama.cpp/build/bin/llama-cli"
+          LOG="$RUNNER_TEMP/llama-q3km.log"
+          TIMELOG="$RUNNER_TEMP/time-q3km.txt"
+          echo "=== pre-inference memory ===" | tee reports/inference-summary.txt
+          free -b | tee -a reports/inference-summary.txt
+          echo "=== inference ===" | tee -a reports/inference-summary.txt
+
+          set +e
+          timeout --signal=TERM --kill-after=15s 360s /usr/bin/time -v -o "$TIMELOG" \
+            "$BIN" -m "$MODEL" -ngl 0 -c 512 -b 64 -ub 32 -t 4 -tb 4 \
+            --temp 0 --seed 42 -n 32 --simple-io --no-display-prompt \
+            -p "In two concise paragraphs, explain how a CPU-only computer executes a neural language model." \
+            >"$LOG" 2>&1
+          RC=$?
+          set -e
+          echo "$RC" > reports/inference-exit-code.txt
+          cp "$LOG" reports/llama-q3km.log
+          cp "$TIMELOG" reports/time-q3km.txt 2>/dev/null || true
+          {
+            echo "exit_code=$RC"
+            echo "model=Qwen3-30B-A3B-Instruct-2507-Q3_K_M"
+            echo "context=512"
+            echo "prompt_tokens=not separately measured"
+            echo "requested_generation_tokens=32"
+            grep -E 'Maximum resident set size|Elapsed \(wall clock\) time|Exit status' "$TIMELOG" || true
+            grep -E 'eval time|prompt eval time|tokens per second|error|Error|failed|out of memory' "$LOG" | tail -n 30 || true
+            echo "=== post-inference memory ==="
+            free -b || true
+          } | tee -a reports/inference-summary.txt
+
+          if [ "$RC" -ne 0 ]; then
+            echo "Single-runner inference did not complete; see captured logs." | tee -a reports/inference-summary.txt
+          fi
+
+      - name: Upload benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-30b-a3b-q3km-single-runner
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Fail if model did not generate successfully
+        if: steps.inference.outcome != 'success'
+        run: exit 1
