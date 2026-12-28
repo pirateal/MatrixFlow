@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -65,7 +66,10 @@ def prepare(args) -> None:
         "lease_token": lease["lease_token"],
         "payload_b64": base64.b64encode(lease["payload"]).decode("ascii"),
     }
-    write_json(root / "coordinator" / "lease.json", private_lease)
+    write_json(root / "lease.json", private_lease)
+    # Persist the WAL contents into the database before it crosses runners.
+    with sqlite3.connect(root / "tasks.sqlite") as connection:
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     print(json.dumps({"prepared": lease["task_id"], "worker": WORKER_ID}))
 
 
