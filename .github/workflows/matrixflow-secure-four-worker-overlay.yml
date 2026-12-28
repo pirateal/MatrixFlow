@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   group: matrixflow-secure-four-worker-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   preflight:
@@ -92,37 +92,36 @@ jobs:
             sleep 1
           done
           test -n "$URL"
-          python - "$URL" "$RUNNER_TEMP/cloudflared.log" <<'PY'
-          import socket, sys, time, urllib.parse
-          sys.path.insert(0, "experiments/network_node")
+          HOST="${URL#https://}"
+          python - "$HOST" <<'PY'
+          import json
+          import socket
+          import sys
+          import time
           from reverse_tcp_bridge import resolve_doh
 
-          host = urllib.parse.urlsplit(sys.argv[1]).hostname
-          deadline = time.monotonic() + 110
-          last_addresses = []
-          last_error = None
-          while time.monotonic() < deadline:
+          host = sys.argv[1]
+          for attempt in range(1, 61):
               try:
-                  with socket.create_connection((host, 443), timeout=4):
-                      print("MATRIXFLOW_INGRESS_SYSTEM_DNS_TCP_READY", host, flush=True)
-                      raise SystemExit(0)
-              except OSError as exc:
-                  last_error = repr(exc)
-              last_addresses = resolve_doh(host, timeout=5)
-              for address in last_addresses:
-                  try:
-                      with socket.create_connection((address, 443), timeout=4):
-                          print("MATRIXFLOW_INGRESS_DOH_TCP_READY", host, address, flush=True)
-                          raise SystemExit(0)
-                  except OSError as exc:
-                      last_error = repr(exc)
+                  addresses = sorted({
+                      item[4][0]
+                      for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+                  })
+                  resolver = "system_dns"
+              except OSError:
+                  addresses = sorted(set(resolve_doh(host, timeout=5)))
+                  resolver = "https_doh"
+              if addresses:
+                  print(json.dumps({
+                      "event": "quick_tunnel_dns_ready",
+                      "attempt": attempt,
+                      "address_count": len(addresses),
+                      "resolver": resolver,
+                  }), flush=True)
+                  break
               time.sleep(2)
-          print("CLOUDFLARED_LOG_TAIL", flush=True)
-          try:
-              print(open(sys.argv[2], encoding="utf-8", errors="replace").read()[-6000:], flush=True)
-          except OSError as exc:
-              print("cloudflared log unavailable:", repr(exc), flush=True)
-          raise SystemExit("temporary ingress DNS/TCP did not become ready: addresses=" + repr(last_addresses) + " last_error=" + repr(last_error))
+          else:
+              raise SystemExit("Quick Tunnel hostname did not resolve using system DNS or HTTPS DoH")
           PY
           WS_URL="${URL/https:/wss:}/mfrpc"
           python experiments/network_node/tun_mux_overlay.py controller \
