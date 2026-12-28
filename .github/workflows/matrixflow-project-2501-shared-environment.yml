@@ -1,0 +1,125 @@
+name: MatrixFlow Project 2501 — Shared Reward Environment
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - ".github/workflows/matrixflow-project-2501-shared-environment.yml"
+      - "experiments/ghostmesh/shared_reward_environment.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-project-2501-shared-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  agents:
+    name: "Reward learner / ${{ matrix.worker_id }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - worker_id: worker-x86-01
+            worker_index: 0
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - worker_id: worker-x86-02
+            worker_index: 1
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - worker_id: worker-arm-01
+            worker_index: 2
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+          - worker_id: worker-arm-02
+            worker_index: 3
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/ghostmesh/shared_reward_environment.py
+      - name: Verify runner and Python source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          python --version
+          python -m py_compile experiments/ghostmesh/shared_reward_environment.py
+      - name: Train clone and specialist through scalar reward feedback
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/ghostmesh/shared_reward_environment.py worker \
+            --worker-id "${{ matrix.worker_id }}" \
+            --worker-index "${{ matrix.worker_index }}" \
+            --output agent.json
+          python -m json.tool agent.json > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shared-agent-${{ matrix.worker_id }}
+          path: agent.json
+          if-no-files-found: error
+          retention-days: 7
+
+  coordinator:
+    name: Coordinator / clones, averaging, MatrixFlow fusion
+    needs: agents
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/ghostmesh/shared_reward_environment.py
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shared-agent-worker-*
+          path: results
+          merge-multiple: false
+      - name: Self-test reward environment and FP4 packing
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m py_compile experiments/ghostmesh/shared_reward_environment.py
+          python experiments/ghostmesh/shared_reward_environment.py self-test
+      - name: Replay workers and evaluate three collective architectures
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/ghostmesh/shared_reward_environment.py verify \
+            --results-dir results \
+            --report-dir shared-environment-report
+          python - <<'PY'
+          import json, pathlib
+          r=json.loads(pathlib.Path("shared-environment-report/shared-environment-report.json").read_text())
+          assert r["verification"]["verified_worker_receipts"] == 4
+          assert r["verification"]["training_replays"] == 8
+          assert r["clone_baseline"]["identical_across_architectures"] is True
+          assert r["memory_integrity"]["fp4_nibble_tamper_detected"] is True
+          assert r["memory_integrity"]["reconstructed_from_verified_agent_receipts"] is True
+          assert r["matrixflow_fusion"]["standard"] > r["clone_baseline"]["standard"]
+          assert r["matrixflow_fusion"]["standard"] >= 0.72
+          assert min(r["matrixflow_fusion"]["lens_accuracy"]) >= 0.78
+          print("PROJECT_2501_SHARED_ENVIRONMENT_ACCEPTANCE_PASS")
+          print(f"clone={r['clone_baseline']['standard']:.4f}")
+          print(f"parameter_average={r['conventional_parameter_average']['standard']:.4f}")
+          print(f"matrixflow_fusion={r['matrixflow_fusion']['standard']:.4f}")
+          print(f"shifted_matrixflow={r['matrixflow_fusion']['shifted']:.4f}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-project-2501-shared-environment-report
+          path: shared-environment-report/
+          if-no-files-found: error
+          retention-days: 30
