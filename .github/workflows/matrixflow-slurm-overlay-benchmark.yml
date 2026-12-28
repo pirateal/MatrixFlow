@@ -9,6 +9,8 @@ on:
       - 'experiments/network_node/tun_mux_overlay.py'
       - 'experiments/network_node/tcp_mux.py'
       - 'experiments/network_node/tcp_mux_test.py'
+      - 'experiments/network_node/secure_tls_stream.py'
+      - 'experiments/network_node/secure_tls_stream_test.py'
       - 'experiments/network_node/reverse_tcp_bridge.py'
       - 'experiments/network_node/slurm_overlay.py'
       - 'experiments/network_node/slurm_overlay_test.py'
@@ -37,7 +39,8 @@ jobs:
           python-version: "3.12"
       - name: Compile and run packet, policy and benchmark tests
         run: |
-          python -m py_compile experiments/network_node/tcp_mux.py experiments/network_node/tun_mux_overlay.py experiments/network_node/slurm_overlay.py experiments/network_node/slurm_overlay_test.py
+          python -m py_compile experiments/network_node/tcp_mux.py experiments/network_node/secure_tls_stream.py experiments/network_node/secure_tls_stream_test.py experiments/network_node/tun_mux_overlay.py experiments/network_node/slurm_overlay.py experiments/network_node/slurm_overlay_test.py
+          python experiments/network_node/secure_tls_stream_test.py
           python experiments/network_node/tcp_mux_test.py
           python experiments/network_node/tun_mux_overlay_test.py
           python experiments/network_node/slurm_overlay_test.py
@@ -63,6 +66,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Create run-scoped end-to-end TLS certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/matrixflow-controller.key" \
+            -out "$RUNNER_TEMP/matrixflow-controller.crt" \
+            -subj "/CN=matrixflow-$GITHUB_RUN_ID" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/matrixflow-controller.key"
+          chmod 644 "$RUNNER_TEMP/matrixflow-controller.crt"
       - name: Install temporary WebSocket ingress
         run: |
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
@@ -119,7 +135,10 @@ jobs:
           WS_URL="${URL/https:/wss:}/mfrpc"
           python experiments/network_node/tun_mux_overlay.py controller \
             --bind 127.0.0.1 --port 8766 --workers worker-01,worker-02,worker-03,worker-04 \
-            --public-url "$WS_URL" --github-token "$GITHUB_TOKEN" --repo "$GITHUB_REPOSITORY" \
+            --public-url "$WS_URL" \
+            --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
+            --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
+            --github-token "$GITHUB_TOKEN" --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
             --issue-number 526 --timeout 240 --slurm-timeout 360
 
