@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "experiments" / "network_controller"))
 
 from durable_task_queue import DurableTaskQueue
 from mfnf_durable_session import (
-    commit_worker_session_result, compute_task_record, task_record_from_lease,
+    commit_result_record, compute_task_record, task_record_from_lease,
 )
 from mfnf_durable_task_bridge import enqueue_tile, verify_completed_tile
 from mfnf_tile_envelope import TileEnvelope
@@ -92,7 +92,7 @@ def commit(args) -> None:
         "payload": base64.b64decode(private_lease["payload_b64"], validate=True),
     }
     result_record = read_json(Path(args.result))
-    committed = commit_worker_session_result(
+    committed = commit_result_record(
         queue, lease, WORKER_ID, result_record
     )
     envelope = TileEnvelope.decode(lease["payload"])
