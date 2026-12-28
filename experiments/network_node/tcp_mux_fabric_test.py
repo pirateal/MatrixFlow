@@ -103,6 +103,15 @@ def main():
         ).start()
         controller_port = fabric.address[1]
         workers = []
+        log_threads = []
+        worker_logs = {"worker-a": [], "worker-b": []}
+
+        def drain_worker(name, process):
+            for line in process.stdout:
+                line = line.rstrip()
+                worker_logs[name].append(line)
+                print(f"[{name}] {line}", flush=True)
+
         try:
             common = [
                 sys.executable, str(ROOT / "tcp_mux_fabric.py"), "worker",
@@ -117,6 +126,10 @@ def main():
                 "--target-host", endpoint_b[0], "--target-port", str(endpoint_b[1]),
             ], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             workers.append(worker_a)
+            log_threads.append(threading.Thread(
+                target=drain_worker, args=("worker-a", worker_a), daemon=True
+            ))
+            log_threads[-1].start()
             worker_b = subprocess.Popen(common + [
                 "--node-id", "worker-b",
                 "--allow-destination", f"{endpoint_b[0]}:{endpoint_b[1]}",
@@ -125,6 +138,10 @@ def main():
                 "--target-host", endpoint_a[0], "--target-port", str(endpoint_a[1]),
             ], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             workers.append(worker_b)
+            log_threads.append(threading.Thread(
+                target=drain_worker, args=("worker-b", worker_b), daemon=True
+            ))
+            log_threads[-1].start()
 
             assert fabric.wait_for_workers({"worker-a", "worker-b"}, timeout=15), \
                 "both authenticated workers did not connect"
@@ -133,8 +150,12 @@ def main():
 
             # Four concurrent full-duplex TCP streams, initiated in both directions.
             jobs = [(proxy_a, 0), (proxy_a, 1), (proxy_b, 2), (proxy_b, 3)]
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                results = list(pool.map(lambda item: exercise(*item), jobs))
+            try:
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    results = list(pool.map(lambda item: exercise(*item), jobs))
+            except Exception:
+                print("WORKER_LOG_CAPTURE", worker_logs, flush=True)
+                raise
             assert len(results) == 4
             print("TLS_REVERSE_MUX_TWO_WORKER_PASS")
             print("BIDIRECTIONAL_WORKER_TCP_PASS")
