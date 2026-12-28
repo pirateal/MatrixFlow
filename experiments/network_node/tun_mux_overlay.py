@@ -1,0 +1,637 @@
+#!/usr/bin/env python3
+"""Four-worker IPv4 overlay over authenticated outbound MatrixFlow MuxTunnel links.
+
+This is a restricted L3 packet switch for one fixed virtual subnet. It does
+not forward the host's default route or arbitrary internet traffic.
+"""
+import argparse
+import hashlib
+import ipaddress
+import json
+import os
+import select
+import socket
+import socketserver
+import struct
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from tcp_mux import MuxTunnel
+from reverse_tcp_bridge import (
+    accept_websocket,
+    connect_websocket_retry,
+    find_rendezvous,
+    publish_rendezvous,
+    recv_frame,
+    send_frame,
+    token_proof,
+    verify_worker_github_token,
+)
+
+MTU = 1400
+SERVICE_PORT = 24000
+ISSUE_NUMBER = 526
+NODE_IPS = {
+    "worker-01": "10.239.0.11",
+    "worker-02": "10.239.0.12",
+    "worker-03": "10.239.0.13",
+    "worker-04": "10.239.0.14",
+}
+MAX_TOTAL_PACKETS = 200_000
+MAX_TOTAL_BYTES = 256 * 1024 * 1024
+MAX_NODE_PACKETS = 80_000
+MAX_NODE_BYTES = 64 * 1024 * 1024
+
+
+def recv_exact(sock, size):
+    parts = []
+    while size:
+        data = sock.recv(size)
+        if not data:
+            raise ConnectionError("overlay stream closed")
+        parts.append(data)
+        size -= len(data)
+    return b"".join(parts)
+
+
+def send_ip_packet(sock, packet, lock=None):
+    if not packet or len(packet) > MTU:
+        raise ValueError("IP packet exceeds overlay MTU")
+    frame = struct.pack("!H", len(packet)) + packet
+    if lock is None:
+        sock.sendall(frame)
+    else:
+        with lock:
+            sock.sendall(frame)
+
+
+def recv_ip_packet(sock):
+    size = struct.unpack("!H", recv_exact(sock, 2))[0]
+    if size < 20 or size > MTU:
+        raise ValueError("invalid framed IPv4 packet length")
+    packet = recv_exact(sock, size)
+    validate_ipv4(packet)
+    return packet
+
+
+def validate_ipv4(packet):
+    if len(packet) < 20 or packet[0] >> 4 != 4:
+        raise ValueError("only IPv4 packets are accepted")
+    header_length = (packet[0] & 0x0F) * 4
+    if header_length < 20 or header_length > len(packet):
+        raise ValueError("invalid IPv4 header length")
+    total_length = struct.unpack("!H", packet[2:4])[0]
+    if total_length != len(packet) or total_length > MTU:
+        raise ValueError("IPv4 total length does not match packet frame")
+    protocol = packet[9]
+    if protocol not in (1, 6, 17):
+        raise PermissionError("only ICMP, TCP, and UDP are allowed")
+    source = str(ipaddress.IPv4Address(packet[12:16]))
+    destination = str(ipaddress.IPv4Address(packet[16:20]))
+    return source, destination
+
+
+class OverlayRouter:
+    """Fixed-address packet switch with per-node and global resource limits."""
+
+    def __init__(self, node_ips=None):
+        self.node_ips = dict(node_ips or NODE_IPS)
+        self.ip_nodes = {address: node for node, address in self.node_ips.items()}
+        if len(self.ip_nodes) != len(self.node_ips):
+            raise ValueError("virtual IP addresses must be unique")
+        for address in self.node_ips.values():
+            ipaddress.IPv4Address(address)
+        self.links = {}
+        self.lock = threading.RLock()
+        self.total_packets = 0
+        self.total_bytes = 0
+        self.node_stats = {
+            node: {"packets": 0, "bytes": 0, "dropped": 0}
+            for node in self.node_ips
+        }
+        self.links_ready = threading.Event()
+        self.reports = {}
+        self.reports_ready = threading.Event()
+        self.closed = False
+
+    def register_link(self, node_id, stream_socket, start_reader=True):
+        if node_id not in self.node_ips:
+            raise PermissionError("worker is not in the virtual-address registry")
+        with self.lock:
+            if node_id in self.links:
+                raise PermissionError("worker already has an overlay link")
+            link = {"socket": stream_socket, "send_lock": threading.Lock()}
+            self.links[node_id] = link
+            if len(self.links) == len(self.node_ips):
+                self.links_ready.set()
+        if start_reader:
+            threading.Thread(
+                target=self._read_link, args=(node_id, link),
+                name=f"tun-rx-{node_id}", daemon=True
+            ).start()
+        print(json.dumps({"event": "tun_link_registered", "worker": node_id,
+                          "virtual_ip": self.node_ips[node_id]}), flush=True)
+        return link
+
+    def _read_link(self, node_id, link):
+        try:
+            while not self.closed:
+                packet = recv_ip_packet(link["socket"])
+                self.route_packet(node_id, packet)
+        except (OSError, ValueError, ConnectionError, PermissionError) as exc:
+            if not self.closed:
+                print(json.dumps({"event": "tun_link_error", "worker": node_id,
+                                  "error": type(exc).__name__,
+                                  "detail": str(exc)[:180]}), flush=True)
+        finally:
+            try:
+                link["socket"].close()
+            except OSError:
+                pass
+
+    def route_packet(self, source_node, packet):
+        source_ip, destination_ip = validate_ipv4(packet)
+        if source_ip != self.node_ips[source_node]:
+            with self.lock:
+                self.node_stats[source_node]["dropped"] += 1
+            raise PermissionError(
+                f"source spoofing rejected: {source_ip} is not {self.node_ips[source_node]}"
+            )
+        target_node = self.ip_nodes.get(destination_ip)
+        if target_node is None or target_node == source_node:
+            with self.lock:
+                self.node_stats[source_node]["dropped"] += 1
+            return False
+
+        with self.lock:
+            if self.closed:
+                raise ConnectionError("overlay router is closed")
+            stats = self.node_stats[source_node]
+            if self.total_packets >= MAX_TOTAL_PACKETS or self.total_bytes + len(packet) > MAX_TOTAL_BYTES:
+                raise RuntimeError("global overlay traffic quota exceeded")
+            if stats["packets"] >= MAX_NODE_PACKETS or stats["bytes"] + len(packet) > MAX_NODE_BYTES:
+                raise RuntimeError(f"overlay traffic quota exceeded for {source_node}")
+            target = self.links.get(target_node)
+            if target is None:
+                stats["dropped"] += 1
+                return False
+            self.total_packets += 1
+            self.total_bytes += len(packet)
+            stats["packets"] += 1
+            stats["bytes"] += len(packet)
+
+        send_ip_packet(target["socket"], packet, target["send_lock"])
+        return True
+
+    def handle_open(self, source_node, metadata):
+        if not isinstance(metadata, dict):
+            raise TypeError("overlay OPEN metadata must be an object")
+        kind = metadata.get("kind")
+        if kind == "tun_link":
+            expected = {
+                "kind": "tun_link",
+                "node_id": source_node,
+                "virtual_ip": self.node_ips[source_node],
+                "mtu": MTU,
+            }
+            if metadata != expected:
+                raise PermissionError("TUN link metadata does not match worker registry")
+            mux_end, router_end = socket.socketpair()
+            try:
+                self.register_link(source_node, router_end)
+            except Exception:
+                mux_end.close()
+                router_end.close()
+                raise
+            return mux_end
+
+        if kind == "test_report":
+            if metadata.get("node_id") != source_node:
+                raise PermissionError("report worker identity mismatch")
+            results = metadata.get("results")
+            expected_peers = set(self.node_ips) - {source_node}
+            if not isinstance(results, list) or len(results) != len(expected_peers):
+                raise ValueError("worker must report one TCP test for each peer")
+            seen = set()
+            for item in results:
+                if not isinstance(item, dict):
+                    raise ValueError("malformed peer result")
+                peer = item.get("peer")
+                digest = item.get("sha256")
+                count = item.get("bytes")
+                if peer not in expected_peers or peer in seen:
+                    raise ValueError("duplicate or unexpected peer result")
+                if not isinstance(digest, str) or len(digest) != 64:
+                    raise ValueError("invalid peer result digest")
+                if type(count) is not int or count <= 0 or count > 1 << 20:
+                    raise ValueError("invalid peer result byte count")
+                seen.add(peer)
+            with self.lock:
+                if source_node in self.reports:
+                    raise PermissionError("duplicate worker report")
+                self.reports[source_node] = results
+                if len(self.reports) == len(self.node_ips):
+                    self.reports_ready.set()
+            print(json.dumps({"event": "worker_report", "worker": source_node,
+                              "peer_tests": len(results)}), flush=True)
+            mux_end, closed_end = socket.socketpair()
+            closed_end.close()
+            return mux_end
+
+        raise PermissionError("overlay stream type is not allowlisted")
+
+    def stats(self):
+        with self.lock:
+            return {
+                "total_packets": self.total_packets,
+                "total_bytes": self.total_bytes,
+                "nodes": {key: dict(value) for key, value in self.node_stats.items()},
+            }
+
+    def close(self):
+        self.closed = True
+        with self.lock:
+            links = list(self.links.values())
+            self.links.clear()
+        for link in links:
+            try:
+                link["socket"].shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                link["socket"].close()
+            except OSError:
+                pass
+
+
+class OverlayController:
+    def __init__(self, repo, run_id, branch, head_sha, bind="127.0.0.1", port=8766):
+        self.repo, self.run_id = repo, str(run_id)
+        self.branch, self.head_sha = branch, head_sha
+        self.router = OverlayRouter()
+        self.sessions = {}
+        self.lock = threading.RLock()
+        self.ready = threading.Event()
+        self.closed = False
+        owner = self
+
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self):
+                owner.handle_worker(self.request)
+
+        class Server(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        self.server = Server((bind, port), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    @property
+    def port(self):
+        return self.server.server_address[1]
+
+    def start(self):
+        self.thread.start()
+        return self.port
+
+    def handle_worker(self, connection):
+        ws = None
+        mux = None
+        node_id = None
+        try:
+            ws = accept_websocket(connection)
+            nonce = os.urandom(24).hex()
+            send_frame(ws, {"type": "challenge", "nonce": nonce})
+            hello = recv_frame(ws)
+            node_id = hello.get("node_id")
+            if node_id not in self.router.node_ips:
+                raise PermissionError("worker ID is not authorized")
+            if hello.get("repo") != self.repo or str(hello.get("run_id")) != self.run_id:
+                raise PermissionError("worker run identity mismatch")
+            github_token = hello.get("github_token")
+            expected = token_proof(github_token or "", nonce, node_id, self.run_id)
+            if not __import__("hmac").compare_digest(hello.get("proof") or "", expected):
+                raise PermissionError("worker proof-of-possession failed")
+            verify_worker_github_token(
+                github_token, self.repo, self.run_id, node_id,
+                self.branch, self.head_sha
+            )
+            with self.lock:
+                if node_id in self.sessions:
+                    raise PermissionError("duplicate worker identity")
+                entry = {"mux": None}
+                self.sessions[node_id] = entry
+            mux = MuxTunnel(
+                ws,
+                on_open=lambda metadata, source=node_id: self.router.handle_open(source, metadata),
+                stream_id_start=1,
+            )
+            entry["mux"] = mux
+            with self.lock:
+                if len(self.sessions) == len(self.router.node_ips):
+                    self.ready.set()
+            send_frame(ws, {"type": "welcome", "worker": node_id})
+            print(json.dumps({"event": "worker_authenticated", "worker": node_id}), flush=True)
+            mux._closed.wait(300)
+        except Exception as exc:
+            print(json.dumps({"event": "worker_rejected", "worker": node_id,
+                              "error": type(exc).__name__,
+                              "detail": str(exc)[:200]}), flush=True)
+        finally:
+            if mux is not None:
+                mux.close()
+            elif ws is not None:
+                ws.close()
+            if node_id is not None:
+                with self.lock:
+                    self.sessions.pop(node_id, None)
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        self.router.close()
+        with self.lock:
+            sessions = list(self.sessions.values())
+        for entry in sessions:
+            mux = entry.get("mux")
+            if mux is not None:
+                mux.close()
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class EchoHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        parts = []
+        count = 0
+        while True:
+            data = self.request.recv(8192)
+            if not data:
+                break
+            count += len(data)
+            if count > 1 << 20:
+                return
+            parts.append(data)
+        self.request.sendall(b"".join(parts).upper())
+
+
+class OverlayEchoServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def open_tun(device):
+    tun_path = "/dev/net/tun"
+    fd = os.open(tun_path, os.O_RDWR)
+    request = struct.pack("16sH", device.encode("ascii"), 0x0001 | 0x1000)
+    try:
+        response = __import__("fcntl").ioctl(fd, 0x400454CA, request)
+    except Exception:
+        os.close(fd)
+        raise
+    actual = response[:16].split(b"\0", 1)[0].decode("ascii")
+    if actual != device:
+        os.close(fd)
+        raise RuntimeError(f"attached to unexpected TUN device {actual}")
+    return fd
+
+
+def test_peer_tcp(node_id, peer_id, peer_ip, timeout=50):
+    payload = (f"MatrixFlow IPv4 overlay {node_id} -> {peer_id}:".encode()
+               + bytes(range(256)) * 64)
+    expected = payload.upper()
+    deadline = time.monotonic() + timeout
+    last_error = None
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((peer_ip, SERVICE_PORT), timeout=5) as stream:
+                stream.settimeout(10)
+                stream.sendall(payload)
+                stream.shutdown(socket.SHUT_WR)
+                parts = []
+                total = 0
+                while True:
+                    data = stream.recv(8192)
+                    if not data:
+                        break
+                    parts.append(data)
+                    total += len(data)
+                    if total > 1 << 20:
+                        raise ValueError("TCP echo response exceeded 1 MiB")
+            actual = b"".join(parts)
+            if actual != expected:
+                raise AssertionError(f"TCP overlay payload mismatch for {peer_id}")
+            return {
+                "peer": peer_id,
+                "bytes": len(actual),
+                "sha256": hashlib.sha256(actual).hexdigest(),
+            }
+        except (OSError, TimeoutError, ConnectionError) as exc:
+            last_error = exc
+            time.sleep(0.4)
+    raise TimeoutError(f"{node_id} could not reach {peer_id}: {last_error}")
+
+
+def worker_main(args):
+    node_id = args.node_id
+    virtual_ip = NODE_IPS[node_id]
+    if args.virtual_ip != virtual_ip:
+        raise ValueError("worker virtual IP does not match the fixed registry")
+    echo = OverlayEchoServer((virtual_ip, SERVICE_PORT), EchoHandler)
+    echo_thread = threading.Thread(target=echo.serve_forever, daemon=True)
+    echo_thread.start()
+    tun_fd = open_tun(args.device)
+    mux = None
+    stream = None
+    stop = threading.Event()
+    outbound_errors = []
+
+    try:
+        url = find_rendezvous(args.github_token, args.repo, args.run_id,
+                              args.issue_number, args.timeout)
+        ws = connect_websocket_retry(url, timeout=min(50, args.timeout))
+        challenge = recv_frame(ws)
+        nonce = challenge.get("nonce")
+        if challenge.get("type") != "challenge" or not isinstance(nonce, str) or len(nonce) != 48:
+            raise PermissionError("controller challenge is invalid")
+        send_frame(ws, {
+            "type": "hello", "node_id": node_id, "repo": args.repo,
+            "run_id": str(args.run_id), "github_token": args.github_token,
+            "proof": token_proof(args.github_token, nonce, node_id, str(args.run_id)),
+        })
+        welcome = recv_frame(ws)
+        if welcome.get("type") != "welcome" or welcome.get("worker") != node_id:
+            raise PermissionError("controller rejected overlay worker")
+        mux = MuxTunnel(ws, on_open=None, stream_id_start=2)
+        stream = mux.open_stream({
+            "kind": "tun_link", "node_id": node_id,
+            "virtual_ip": virtual_ip, "mtu": MTU,
+        }, timeout=25)
+        print(json.dumps({"event": "overlay_link_up", "worker": node_id,
+                          "virtual_ip": virtual_ip, "mtu": MTU}), flush=True)
+
+        def tun_to_mux():
+            try:
+                while not stop.is_set() and not mux._closed.is_set():
+                    readable, _, _ = select.select([tun_fd], [], [], 0.1)
+                    if not readable:
+                        continue
+                    packet = os.read(tun_fd, 65535)
+                    if packet:
+                        send_ip_packet(stream, packet)
+            except Exception as exc:
+                if not stop.is_set():
+                    outbound_errors.append(exc)
+                    print(json.dumps({"event": "tun_tx_error", "worker": node_id,
+                                      "error": type(exc).__name__,
+                                      "detail": str(exc)[:180]}), flush=True)
+                    stop.set()
+
+        tx_thread = threading.Thread(target=tun_to_mux, daemon=True)
+        tx_thread.start()
+
+        results = []
+        failures = []
+
+        def run_tests():
+            try:
+                time.sleep(3)
+                peers = [(peer, ip) for peer, ip in NODE_IPS.items() if peer != node_id]
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    results.extend(list(pool.map(
+                        lambda pair: test_peer_tcp(node_id, pair[0], pair[1], args.test_timeout),
+                        peers,
+                    )))
+            except Exception as exc:
+                failures.append(exc)
+            finally:
+                stop.set()
+
+        test_thread = threading.Thread(target=run_tests, daemon=True)
+        test_thread.start()
+
+        # RX remains active while the TCP probes run; each packet is injected
+        # into the Linux kernel through this worker's TUN file descriptor.
+        while test_thread.is_alive() and not mux._closed.is_set():
+            readable, _, _ = select.select([stream], [], [], 0.1)
+            if readable:
+                packet = recv_ip_packet(stream)
+                source_ip, destination_ip = validate_ipv4(packet)
+                if destination_ip != virtual_ip:
+                    raise PermissionError(
+                        f"packet for {destination_ip} arrived at {virtual_ip}"
+                    )
+                os.write(tun_fd, packet)
+        test_thread.join(args.test_timeout + 5)
+        if test_thread.is_alive():
+            raise TimeoutError("TCP probe thread did not finish")
+        if failures:
+            raise failures[0]
+        if outbound_errors:
+            raise outbound_errors[0]
+        if len(results) != len(NODE_IPS) - 1:
+            raise AssertionError("not all peer TCP tests completed")
+        report = mux.open_stream({
+            "kind": "test_report", "node_id": node_id, "results": results,
+        }, timeout=15)
+        report.close()
+        print(json.dumps({"event": "OVERLAY_TCP_REACHABILITY_PASS",
+                          "worker": node_id, "results": results}), flush=True)
+
+        # Keep the TUN and multiplexed link alive until the controller has
+        # received all four reports and closes the fabric.
+        while not mux._closed.wait(0.25):
+            if stop.is_set():
+                readable, _, _ = select.select([stream], [], [], 0.1)
+                if readable:
+                    packet = recv_ip_packet(stream)
+                    _, destination_ip = validate_ipv4(packet)
+                    if destination_ip == virtual_ip:
+                        os.write(tun_fd, packet)
+        tx_thread.join(timeout=1)
+    finally:
+        stop.set()
+        if mux is not None:
+            mux.close()
+        elif stream is not None:
+            stream.close()
+        os.close(tun_fd)
+        echo.shutdown()
+        echo.server_close()
+
+
+def controller_main(args):
+    workers = [item.strip() for item in args.workers.split(",") if item.strip()]
+    if set(workers) != set(NODE_IPS):
+        raise ValueError("controller worker list must match the fixed four-node registry")
+    controller = OverlayController(args.repo, args.run_id, args.branch, args.head_sha,
+                                   bind=args.bind, port=args.port)
+    controller.start()
+    publish_rendezvous(
+        args.public_url, args.github_token, args.repo, args.run_id,
+        args.issue_number, workers, args.timeout + 60, args.branch, args.head_sha
+    )
+    print(json.dumps({"event": "overlay_controller_listening",
+                      "bind": args.bind, "port": controller.port,
+                      "workers": NODE_IPS}), flush=True)
+    try:
+        if not controller.ready.wait(args.timeout):
+            raise TimeoutError("all four worker sessions did not authenticate")
+        if not controller.router.links_ready.wait(args.timeout):
+            raise TimeoutError("all four workers did not establish TUN streams")
+        print("ALL_FOUR_TUN_LINKS_READY", flush=True)
+        if not controller.router.reports_ready.wait(args.timeout):
+            raise TimeoutError(
+                f"only {len(controller.router.reports)} of 4 peer test reports arrived"
+            )
+        time.sleep(0.5)
+        print("OVERLAY_IPV4_ALL_TO_ALL_PASS " + json.dumps({
+            "reports": controller.router.reports,
+            "router_stats": controller.router.stats(),
+        }, sort_keys=True), flush=True)
+        return 0
+    finally:
+        controller.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="mode", required=True)
+    c = sub.add_parser("controller")
+    c.add_argument("--bind", default="127.0.0.1")
+    c.add_argument("--port", type=int, default=8766)
+    c.add_argument("--public-url", required=True)
+    c.add_argument("--workers", default=",".join(NODE_IPS))
+    c.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"))
+    c.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"))
+    c.add_argument("--run-id", default=os.getenv("GITHUB_RUN_ID"))
+    c.add_argument("--branch", default=os.getenv("GITHUB_REF_NAME"))
+    c.add_argument("--head-sha", default=os.getenv("GITHUB_SHA"))
+    c.add_argument("--issue-number", type=int, default=ISSUE_NUMBER)
+    c.add_argument("--timeout", type=int, default=210)
+
+    w = sub.add_parser("worker")
+    w.add_argument("--node-id", choices=sorted(NODE_IPS), required=True)
+    w.add_argument("--virtual-ip", required=True)
+    w.add_argument("--device", default="mftun0")
+    w.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"))
+    w.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"))
+    w.add_argument("--run-id", default=os.getenv("GITHUB_RUN_ID"))
+    w.add_argument("--issue-number", type=int, default=ISSUE_NUMBER)
+    w.add_argument("--timeout", type=int, default=210)
+    w.add_argument("--test-timeout", type=int, default=50)
+
+    args = parser.parse_args()
+    if args.mode == "controller":
+        if not all((args.github_token, args.repo, args.run_id, args.branch, args.head_sha)):
+            parser.error("controller requires GitHub run identity and token")
+        raise SystemExit(controller_main(args))
+    if not all((args.github_token, args.repo, args.run_id)):
+        parser.error("worker requires GitHub run identity and token")
+    raise SystemExit(worker_main(args))
+
+
+if __name__ == "__main__":
+    main()
