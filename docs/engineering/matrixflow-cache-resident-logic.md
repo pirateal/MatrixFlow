@@ -137,3 +137,21 @@ The fused table delivered **10.2×** the direct implementation's throughput and 
 The same run's single-node four-axis table measured 609 M lookups/s versus 161 M direct evaluations/s (about 3.8×). The host reported 48 KiB L1 data cache per core, 2 MiB L2 per core, and 480 MiB shared L3. The 128 KiB fused table is larger than L1 but fits within the reported L2 capacity; the 512 KiB four-table set also fits within L2. Cache residency is plausible based on size, but no hardware counters were collected to prove where every access was served.
 
 This is now a fully green, repeatable software benchmark, not a physical cache circuit. The next experiment is to pack the 12-bit final fabric output more densely (target 96 KiB instead of 128 KiB), then test cold/warm cache behavior, pinned-core repeats, and available hardware performance counters. A further step is to compile the truth table into a ROM/BRAM-based FPGA implementation and compare that with the combinational RTL network, separating lookup-memory latency from combinational propagation.
+
+
+## Dense 12-bit table packing experiment — verified
+
+Workflow [52210840108](https://github.com/pirateal/MatrixFlow/actions/runs/52210840108) passed the expanded four-mode benchmark, including exhaustive equality checks for every packed output. The final fabric result contains 12 useful bits (grant, drop, route, priority, signature), so two outputs can be stored in three bytes. This reduces the fused table from 128 KiB to **96 KiB**.
+
+On an AMD EPYC 7763 runner (32 KiB L1 data per core, 512 KiB L2 per core, 32 MiB reported L3), paired median-of-five results were:
+
+| Representation | Working set | Throughput | Time/request |
+|---|---:|---:|---:|
+| Direct four-node | 0 | 46.4 M ops/s | 21.54 ns |
+| Four node tables | 512 KiB | 94.5 M ops/s | 10.58 ns |
+| Fused 16-bit table | 128 KiB | 463.7 M ops/s | 2.16 ns |
+| Packed 12-bit fused table | 96 KiB | 199.9 M ops/s | 5.00 ns |
+
+The packed representation saves 25% memory but is about **2.3× slower** than the straightforward 16-bit fused table on this runner. The bit extraction requires extra dependent byte accesses and shifts, which cost more than the saved cache footprint in this test. This is a useful negative result: maximum bit density is not automatically maximum compute throughput. Keep the 16-bit aligned table as the speed baseline; retain 12-bit packing as a capacity-oriented option for workloads where the larger table causes cache-level misses.
+
+The workflow now validates four benchmark modes and all 65,536 truth-table entries. Next compare an aligned 16-bit table with cache-line-padded layouts and vectorized multi-request lookup. The key design metric is effective requests/second per cache byte, not density alone.
