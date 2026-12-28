@@ -53,6 +53,29 @@ class DigitalTests(unittest.TestCase):
         self.assertEqual(decoder.outputs["segments_lo"] | (decoder.outputs["segments_hi"] << 4),
                          HexDecoder.SEGMENTS[counter.outputs["q"]])
 
+
+    def test_composed_alu_exhaustive(self):
+        c = Circuit("composed-alu")
+        alu = build_alu4(c)
+        operations = (
+            lambda a, b: a & b,
+            lambda a, b: a | b,
+            lambda a, b: a ^ b,
+            lambda a, b: a + b,
+        )
+        for op, fn in enumerate(operations):
+            for a in range(16):
+                for b in range(16):
+                    alu["a"].set(a)
+                    alu["b"].set(b)
+                    alu["op"].set(op)
+                    c.propagate()
+                    expected = fn(a, b)
+                    self.assertEqual(alu["result"].outputs["y"], expected & 15)
+                    if op == 3:
+                        self.assertEqual(alu["carry"].outputs["carry_out"],
+                                         (expected >> 4) & 1)
+
 class AnalogTests(unittest.TestCase):
     def test_rc_step_response(self):
         c = Circuit("rc")
