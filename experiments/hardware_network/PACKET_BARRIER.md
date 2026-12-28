@@ -1,0 +1,1 @@
+The five-node RTL exchange includes a publication barrier: each independent runner waits until the run-scoped artifact registry contains all five `mf-hw-{a..e}` packet artifacts before downloading. This prevents an early receiver from observing an incomplete peer set.
