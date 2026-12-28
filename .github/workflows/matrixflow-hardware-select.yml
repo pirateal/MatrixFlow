@@ -4,13 +4,23 @@ on:
   workflow_dispatch:
     inputs:
       project_type:
-        description: "Workload class"
+        description: "MatrixFlow workload; auto selects its preferred runner"
         required: true
         type: choice
         default: inventory
-        options: [inventory, native-cpu, cache, portability, arm-simd]
+        options:
+          - inventory
+          - native-cpu
+          - cache
+          - portability
+          - arm-simd
+          - apple-silicon
+          - intel-macos
+          - amd-x86
+          - low-memory
+          - windows-arm64
       runner_profile:
-        description: "Select exactly one GitHub-hosted runner profile"
+        description: "Override automatic selection or run every verified profile"
         required: true
         type: choice
         default: auto
@@ -23,14 +33,15 @@ on:
           - windows-arm64-standard
           - macos-arm64
           - macos-intel-x64
+          - all-verified
 
 permissions:
   contents: read
 
 jobs:
   selected-runner:
-    name: "${{ inputs.runner_profile }} / ${{ inputs.project_type }}"
-    runs-on: ${{ inputs.runner_profile == 'ubuntu-x64-standard' && 'ubuntu-latest' || inputs.runner_profile == 'ubuntu-arm64-standard' && 'ubuntu-24.04-arm' || inputs.runner_profile == 'ubuntu-x64-slim' && 'ubuntu-slim' || inputs.runner_profile == 'windows-x64-standard' && 'windows-latest' || inputs.runner_profile == 'windows-arm64-standard' && 'windows-11-arm' || inputs.runner_profile == 'macos-arm64' && 'macos-latest' || 'macos-15-intel' }}
+    name: "${{ inputs.project_type }} / ${{ inputs.runner_profile }}"
+    runs-on: ${{ inputs.runner_profile == 'all-verified' && 'ubuntu-latest' || inputs.runner_profile == 'ubuntu-x64-standard' && 'ubuntu-latest' || inputs.runner_profile == 'ubuntu-arm64-standard' && 'ubuntu-24.04-arm' || inputs.runner_profile == 'ubuntu-x64-slim' && 'ubuntu-slim' || inputs.runner_profile == 'windows-x64-standard' && 'windows-latest' || inputs.runner_profile == 'windows-arm64-standard' && 'windows-11-arm' || inputs.runner_profile == 'macos-arm64' && 'macos-latest' || inputs.runner_profile == 'macos-intel-x64' && 'macos-15-intel' || inputs.project_type == 'arm-simd' && 'ubuntu-24.04-arm' || inputs.project_type == 'portability' && 'windows-latest' || inputs.project_type == 'apple-silicon' && 'macos-latest' || inputs.project_type == 'intel-macos' && 'macos-15-intel' || inputs.project_type == 'amd-x86' && 'ubuntu-slim' || inputs.project_type == 'low-memory' && 'ubuntu-slim' || inputs.project_type == 'windows-arm64' && 'windows-11-arm' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Checkout experiment sources
@@ -63,7 +74,7 @@ jobs:
       - name: Upload measured hardware and benchmark reports
         uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-${{ inputs.project_type }}-${{ inputs.runner_profile }}
+          name: matrixflow-${{ inputs.project_type }}-${{ runner.os }}-${{ runner.arch }}
           path: |
             runner-inventory.json
             native-results.json
