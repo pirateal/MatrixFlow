@@ -17,6 +17,7 @@ fi
 COMMON=(
   -O3 -std=c11 -Wall -Wextra -Werror
   -Iexperiments/runner_probe
+  -Iexperiments/simd
   experiments/runner_probe/matrixflow_cpu_features.c
   experiments/simd/matrixflow_fp4_kernels.c
 )
