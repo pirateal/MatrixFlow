@@ -8,6 +8,10 @@ on:
         required: true
         default: "ubuntu-24.04"
         type: string
+  push:
+    paths:
+      - ".github/workflows/matrixflow-ollama-model-lab.yml"
+      - "runner-chat/model_lab.py"
 
 permissions:
   contents: read
@@ -36,6 +40,8 @@ jobs:
           sudo apt-get install -y sysbench numactl jq python3-aiohttp
           mkdir -p runner-inventory
           python3 runner-machine/probe.py --model qwen3.5:4b --output runner-inventory
+          echo "OLLAMA_NUM_THREADS=4" >> "$GITHUB_ENV"
+          echo "OLLAMA_NUM_CTX=4096" >> "$GITHUB_ENV"
           echo "## Model Lab configuration" >> "$GITHUB_STEP_SUMMARY"
           echo "- Ollama threads fixed at 4; context fixed at 4096." >> "$GITHUB_STEP_SUMMARY"
           echo "- Models are tested sequentially and removed between runs." >> "$GITHUB_STEP_SUMMARY"
