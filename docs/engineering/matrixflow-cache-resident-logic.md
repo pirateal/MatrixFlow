@@ -118,3 +118,22 @@ The fused table was approximately **10.6×** faster than direct evaluation and *
 The program's verification and three benchmark modes all completed and printed results in run [52210660243](https://github.com/pirateal/MatrixFlow/actions/runs/52210660243), but that workflow run is marked failed because its CI assertion still expected two output cases after the third fused-table mode was added. The workflow assertion has now been updated to expect three modes; the next run must pass before treating the full CI workflow as green.
 
 This remains a software LUT experiment, not a physical cache circuit or asynchronous logic measurement. The CPU is clocked, cache access has latency, and cache residency was not measured with performance counters. The 128 KiB fused table is larger than the runner's 48 KiB L1 data cache but comfortably smaller than its 1 MiB L2 per-core capacity; this suggests L2-resident operation is plausible, not proven.
+
+
+## Three-mode cache-fabric benchmark — full CI pass
+
+The corrected three-mode workflow [52210721496](https://github.com/pirateal/MatrixFlow/actions/runs/52210721496) completed successfully. It verifies all 65,536 inputs, checks all three implementations, records runner cache topology, and validates the output report.
+
+Final paired median-of-five results on an Intel Xeon 6975P-C runner:
+
+| Four-node representation | Working set | Throughput | Time/request |
+|---|---:|---:|---:|
+| Direct four-node logic | 0 table bytes | 59.6 M ops/s | 16.77 ns |
+| Four separate node tables | 512 KiB | 178.9 M ops/s | 5.59 ns |
+| Fused four-node table | 128 KiB | 608.4 M ops/s | 1.64 ns |
+
+The fused table delivered **10.2×** the direct implementation's throughput and **3.4×** the four-table implementation's throughput in this run. It performs one indexed read of the fully reduced four-node output rather than four indexed reads plus aggregation.
+
+The same run's single-node four-axis table measured 609 M lookups/s versus 161 M direct evaluations/s (about 3.8×). The host reported 48 KiB L1 data cache per core, 2 MiB L2 per core, and 480 MiB shared L3. The 128 KiB fused table is larger than L1 but fits within the reported L2 capacity; the 512 KiB four-table set also fits within L2. Cache residency is plausible based on size, but no hardware counters were collected to prove where every access was served.
+
+This is now a fully green, repeatable software benchmark, not a physical cache circuit. The next experiment is to pack the 12-bit final fabric output more densely (target 96 KiB instead of 128 KiB), then test cold/warm cache behavior, pinned-core repeats, and available hardware performance counters. A further step is to compile the truth table into a ROM/BRAM-based FPGA implementation and compare that with the combinational RTL network, separating lookup-memory latency from combinational propagation.
