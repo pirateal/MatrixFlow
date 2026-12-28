@@ -281,10 +281,11 @@ class OverlayRouter:
 
 
 class OverlayController:
-    def __init__(self, repo, run_id, branch, head_sha,
+    def __init__(self, repo, run_id, branch, head_sha, auth_validator=None,
                  bind="127.0.0.1", port=8766):
         self.repo, self.run_id = repo, str(run_id)
         self.branch, self.head_sha = branch, head_sha
+        self.auth_validator = auth_validator or verify_worker_github_token
         self.router = OverlayRouter()
         self.pending = {}
         self.muxes = {}
@@ -330,7 +331,7 @@ class OverlayController:
             expected = token_proof(github_token or "", nonce, node_id, self.run_id)
             if not hmac.compare_digest(hello.get("proof") or "", expected):
                 raise PermissionError("worker proof-of-possession failed")
-            verify_worker_github_token(
+            self.auth_validator(
                 github_token, self.repo, self.run_id, node_id,
                 self.branch, self.head_sha
             )
