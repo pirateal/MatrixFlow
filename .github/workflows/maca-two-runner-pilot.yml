@@ -1,0 +1,91 @@
+name: MACA Two-Runner Computational Pilot
+
+on:
+  push:
+    branches: [maca-two-runner-pilot]
+    paths:
+      - ".github/workflows/maca-two-runner-pilot.yml"
+      - "experiments/maca_pilot/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maca-two-runner-pilot
+  cancel-in-progress: true
+
+jobs:
+  proposer:
+    name: Runner A - AI candidate proposer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Ollama and load small coding model
+        id: model
+        continue-on-error: true
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          (ollama serve >/tmp/ollama.log 2>&1 &) 
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          ollama pull qwen2.5:0.5b
+      - name: Ask AI to propose a bounded matrix kernel configuration
+        env:
+          OLLAMA_AVAILABLE: ${{ steps.model.outcome == 'success' }}
+        run: |
+          python experiments/maca_pilot/propose.py --output candidate.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: maca-candidate
+          path: candidate.json
+          retention-days: 2
+
+  verifier:
+    name: Runner B - independent correctness and performance verifier
+    needs: proposer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install numerical dependency
+        run: python -m pip install --upgrade pip numpy
+      - uses: actions/download-artifact@v4
+        with:
+          name: maca-candidate
+          path: candidate
+      - name: Independently verify candidate against dense reference
+        run: |
+          python experiments/maca_pilot/verify.py \
+            --candidate candidate/candidate.json \
+            --output maca-verification-report.json
+          cat maca-verification-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: maca-verification-report
+          path: maca-verification-report.json
+          retention-days: 14
+      - name: Publish experiment summary
+        run: |
+          python - <<'PY'
+          import json
+          r=json.load(open("maca-verification-report.json"))
+          with open("$GITHUB_STEP_SUMMARY","a") as f:
+              f.write("# MACA two-runner pilot\n\n")
+              f.write(f"- Proposal source: {r['proposal_source']}\n")
+              f.write(f"- Candidate: {r['candidate']}\n")
+              f.write(f"- Correctness: {'PASS' if r['correct'] else 'FAIL'}\n")
+              f.write(f"- Selected over dense baseline: {r['selected_over_baseline']}\n")
+              f.write(f"- Dense median: {r['dense_median_ms']:.4f} ms\n")
+              f.write(f"- Candidate median: {r['candidate_median_ms']:.4f} ms\n")
+              f.write("\nThis pilot tests a bounded configuration search, not autonomous source-code modification.\n")
+          PY
