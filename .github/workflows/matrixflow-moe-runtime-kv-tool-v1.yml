@@ -51,12 +51,21 @@ jobs:
           cache = report["mixtral_128k_paged_cache"]
           assert cache["logical_tokens"] == 131072
           assert cache["physical_bytes"] >= cache["logical_bytes"]
+          qwen = report["profiles"][2]
+          assert qwen["kv_bytes_per_token_fp16"] == 98304
+          assert qwen["kv_contexts"]["131072"]["one_sequence_gib"] == 12.0
+          assert qwen["kv_contexts"]["262144"]["one_sequence_gib"] == 24.0
+          qwen_cache = report["qwen3_256k_paged_cache"]
+          assert qwen_cache["logical_tokens"] == 262144
+          assert qwen_cache["physical_bytes"] >= qwen_cache["logical_bytes"]
           print(json.dumps({
               "mixtral_kv_bytes_per_token": mixtral["kv_bytes_per_token_fp16"],
               "mixtral_32k_gib": mixtral["kv_contexts"]["32768"]["one_sequence_gib"],
               "mixtral_128k_gib": mixtral["kv_contexts"]["131072"]["one_sequence_gib"],
               "128k_page_count": cache["physical_pages"],
               "128k_tier_usage": cache["tier_used_bytes"],
+              "qwen3_256k_kv_gib": qwen["kv_contexts"]["262144"]["one_sequence_gib"],
+              "qwen3_256k_pages": qwen_cache["physical_pages"],
           }, indent=2))
           PY
       - uses: actions/upload-artifact@v4
