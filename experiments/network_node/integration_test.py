@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as td:
         output = server.communicate(timeout=5)[0]
         print(output, end=""); print(client.stdout, end="")
         if client.returncode: raise SystemExit(client.returncode)
-        for marker in ("AUTHENTICATED", "PING", "FP4_TASK_PASS", "TCP_FORWARD_PASS", "SHUTDOWN"):
+        for marker in ("AUTHENTICATED", "PING", "FP4_TASK_PASS", "TCP_FORWARD_PASS", "TCP_ALLOWLIST_BLOCK_PASS", "SHUTDOWN"):
             assert marker in output, "missing integration marker: " + marker
         print("TLS_REVERSE_LINK_INTEGRATION_PASS")
     finally:
