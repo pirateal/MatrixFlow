@@ -1,0 +1,23 @@
+name: MatrixFlow Circuit Component Library
+
+on:
+  push:
+    branches:
+      - matrixflow-circuit-library-v1
+    paths:
+      - "experiments/circuit_library/**"
+      - ".github/workflows/matrixflow-circuit-library.yml"
+  workflow_dispatch:
+
+jobs:
+  cpu-component-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exhaustive component and connected-circuit tests
+        working-directory: experiments/circuit_library
+        run: PYTHONPATH=. python3 -m unittest discover -s tests -v
+      - name: Run assembled controller example
+        working-directory: experiments/circuit_library
+        run: PYTHONPATH=. python3 examples/connected_controller.py
