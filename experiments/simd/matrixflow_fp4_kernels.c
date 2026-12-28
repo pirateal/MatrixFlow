@@ -14,12 +14,20 @@
 #include <arm_neon.h>
 #endif
 
+#if defined(__clang__)
+#define MF_NOVECTOR __attribute__((optnone))
+#elif defined(__GNUC__)
+#define MF_NOVECTOR __attribute__((optimize("no-tree-vectorize")))
+#else
+#define MF_NOVECTOR
+#endif
+
 static uint8_t add_packed_byte(uint8_t a, uint8_t b) {
     unsigned lo = (unsigned)(a & 15u) + (unsigned)(b & 15u);
     unsigned hi = (unsigned)(a >> 4) + (unsigned)(b >> 4) + (lo >> 4);
     return (uint8_t)(((hi & 15u) << 4) | (lo & 15u));
 }
-void mf_fp4_add_scalar(const uint8_t *a, const uint8_t *b, uint8_t *out, size_t n) {
+MF_NOVECTOR void mf_fp4_add_scalar(const uint8_t *a, const uint8_t *b, uint8_t *out, size_t n) {
     size_t i;
     for (i = 0; i < n; ++i) out[i] = add_packed_byte(a[i], b[i]);
 }
