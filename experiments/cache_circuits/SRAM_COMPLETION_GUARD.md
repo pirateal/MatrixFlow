@@ -99,3 +99,37 @@ completion detection from the memory array is the preferred long-term
 clockless solution. The local-reference-clock guard is intended as a practical
 board demonstrator and may be replaced by a characterized asynchronous
 one-shot/delay macro when its PVT behaviour is proven.
+
+
+## Validation results
+
+### Standalone timing guard — PASS
+
+- Workflow: MatrixFlow SRAM Completion Guard
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52271391682
+- Result: **PASS**
+- Nine repeated asynchronous read/write requests with varied phase relative
+  to the local 100MHz reference clock.
+- Datasheet timing calculator: 10ns read/write limit + 10ns guard =
+  20ns / two reference periods.
+- No completion during the first three reference-clock edges; completion
+  subsequently asserted and cleared immediately when CE# returned inactive.
+
+### Four-bank guarded physical-style SRAM fabric — PASS
+
+- Workflow: MatrixFlow Guarded Four-Bank SRAM Fabric
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52271142868
+- Result: **PASS**, including artifact upload.
+- Each of four SRAM interfaces used its own local completion guard.
+- 512 configuration writes completed (128 per bank).
+- 65,536 end-to-end FP4 input combinations passed.
+- 262,144 SRAM reads completed (65,536 per bank).
+- Four bidirectional DQ buses passed direction and high-impedance checks.
+- The core FP4 datapath remained asynchronous; the 100MHz clock was local
+  to the four external-memory timing guards.
+
+The integrated test also preserves a 10ns CE#-inactive recovery interval
+between memory operations, in addition to the active read/write wait. This
+reflects the SRAM minimum cycle timing requirement in the controller/test
+sequence. All timing in this result remains a behavioural simulation;
+no physical SRAM board or completion circuit has been measured.

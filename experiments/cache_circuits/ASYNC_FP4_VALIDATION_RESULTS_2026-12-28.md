@@ -322,3 +322,47 @@ The candidate-device section in
 possible 512K×8 board demonstrator, while noting supplier lifecycle
 disagreement and the 44-pin TSOP-II PCB requirement. No physical part or
 board has yet been tested.
+
+
+## Guarded four-bank SRAM fabric with local completion adapters — **PASS**
+
+- Workflow: MatrixFlow Guarded Four-Bank SRAM Fabric
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52271142868
+- Tested commit: `bb9222739ae88eeff033cc1fb58506bf7e5ae73a`
+- Result: **workflow PASS**, including artifact upload.
+- Four independent SRAM timing guards used the candidate 100MHz local
+  reference profile (10ns device bound + 10ns additional guard).
+- Configuration: exactly 128 writes to each SRAM bank; 512 writes total.
+- Compute: all 65,536 end-to-end input combinations passed.
+- SRAM traffic: exactly 65,536 reads per bank; 262,144 reads total.
+- Physical-style interface: four bidirectional DQ buses, direction checks and
+  high-impedance release passed.
+- Asynchronous fabric: fork/join, backpressure, stable output and no early
+  source acknowledgement passed.
+- The local 100MHz reference is confined to memory-completion adapters; the
+  FP4 arithmetic and inter-tile dataflow remain asynchronous.
+- The testbench holds CE# inactive for a further 10ns between memory
+  transactions to satisfy the minimum SRAM cycle spacing.
+
+The first versions revealed two real integration hazards: a toggle
+synchronizer can lose closely spaced events, and a previous cycle's done flag
+can momentarily acknowledge a new request. The final guard uses a sticky
+asynchronous event catcher, suppresses completion while a new event is
+pending, and clears the done latch asynchronously when CE# is released.
+
+## Standalone SRAM completion guard — **PASS**
+
+- Workflow: MatrixFlow SRAM Completion Guard
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52271391682
+- Result: **PASS** for nine repeated read/write requests with varied request
+  phases relative to the 100MHz reference.
+- No completion during the first three local reference edges.
+- Completion asserted after the programmed memory wait, remained high while
+  CE# was active, and cleared immediately when CE# was released.
+- Timing budget: 10ns limiting read/write parameter + 10ns guard =
+  20ns minimum timer interval (two 100MHz periods), plus synchronizer and
+  timer-start latency.
+
+These tests validate the digital interface protocol under the stated
+simulation conditions only. They do not establish a physical board's
+worst-case timing, metastability margin or SRAM data-valid behaviour.

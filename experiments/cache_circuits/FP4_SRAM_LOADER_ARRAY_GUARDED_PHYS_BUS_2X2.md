@@ -54,17 +54,26 @@ and SRAM part variation. A custom SRAM macro with replica-bitline or
 completion-detection output remains the preferred integrated clockless path.
 
 
-## Completion event capture correction
+## Completion event capture and cycle spacing — PASS
 
 The first integrated guard run showed that a plain toggle synchronizer lost
-alternate short CE# active events: the request toggled twice before the local
-100MHz reference clock could sample the intermediate state. The memory models
-therefore observed only seven completed writes before the test detected the
-wrong count. The completion guard now uses a sticky asynchronous event catcher
-that holds each request until the local timing state machine acknowledges
-capture. The separate four-phase transaction handshake prevents a new request
-from overlapping the previous memory cycle.
+alternate short CE# active events. The request could toggle twice before the
+local 100MHz reference clock sampled the intermediate state. It was replaced
+with a sticky asynchronous event catcher that retains each request until the
+local timing state machine acknowledges capture.
 
-The standalone completion guard test passed before this integration. The
-integrated guarded four-bank workflow is being rerun with the sticky catcher;
-no integrated guarded-fabric pass is claimed until that rerun succeeds.
+The completion output is also asynchronously cleared when CE# returns
+inactive. This prevents a stale completion from acknowledging a subsequent
+request before its new timing interval has elapsed. The testbench/controller
+also enforces a 10ns CE#-inactive recovery interval between SRAM cycles.
+
+- Standalone guard: https://github.com/pirateal/MatrixFlow/actions/runs/52271391682 — **PASS**
+- Guarded four-bank fabric: https://github.com/pirateal/MatrixFlow/actions/runs/52271142868 — **PASS**
+- Exact bank write totals: 128, 128, 128, 128.
+- Exact bank read totals: 65,536 per bank.
+- End-to-end input combinations: 65,536 passed.
+- Aggregate SRAM reads: 262,144.
+- Four DQ buses: write ownership, read ownership and high-Z release all passed.
+
+These are RTL simulation results using behavioural SRAM models, not physical
+board measurements or timing closure.
