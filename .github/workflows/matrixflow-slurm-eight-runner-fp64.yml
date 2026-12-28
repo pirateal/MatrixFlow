@@ -17,8 +17,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-slurm-eight-runner-fp64-${{ github.run_id }}
-  cancel-in-progress: false
+  group: matrixflow-slurm-eight-runner-pilot
+  cancel-in-progress: true
 
 jobs:
   preflight:
