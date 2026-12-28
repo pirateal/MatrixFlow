@@ -5,6 +5,7 @@ on:
     branches: [matrixflow-three-architecture-lab]
     paths:
       - "experiments/cache_circuits/fused_fp4_pipeline.c"
+      - "experiments/cache_circuits/media_stream_bench.c"
       - ".github/workflows/matrixflow-fused-fp4-pipeline.yml"
 permissions:
   contents: read
@@ -23,9 +24,23 @@ jobs:
           cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe -Iexperiments/simd experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/cache_circuits/fused_fp4_pipeline.c -o fused-results/fused_fp4
       - name: Run correctness and calibrated benchmark
         run: ./fused-results/fused_fp4 | tee fused-results/fused-benchmark.jsonl
+      - name: Compile and run packed media stream benchmark
+        run: |
+          mkdir -p media-results
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/cache_circuits/media_stream_bench.c -o media-results/media_stream_bench
+          ./media-results/media_stream_bench | tee media-results/media-stream.jsonl
+          python - <<'PY'
+          import json
+          rows=[json.loads(line) for line in open("media-results/media-stream.jsonl") if line.startswith("{")]
+          assert rows[0]["schema"] == "matrixflow-media-stream-v1"
+          assert rows[0]["correctness"] == "PASS"
+          assert len(rows) == 5, len(rows)
+          assert all(r.get("checksum") for r in rows[1:])
+          print("Media stream output validation passed.")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: matrixflow-fused-fp4-${{ github.run_id }}
-          path: fused-results/
+          path: |\n            fused-results/\n            media-results/
           retention-days: 14
