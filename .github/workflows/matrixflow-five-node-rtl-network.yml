@@ -1,0 +1,101 @@
+name: MatrixFlow Five-Node RTL Hardware Network
+run-name: MatrixFlow RTL hardware simulation and packet exchange
+
+on:
+  push:
+    branches: [matrixflow-cache-hunter-v1]
+    paths:
+      - "experiments/hardware_network/**"
+      - ".github/workflows/matrixflow-five-node-rtl-network.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-five-node-rtl-network
+  cancel-in-progress: true
+
+jobs:
+  rtl-node:
+    name: RTL node ${{ matrix.role }} (runner ${{ matrix.node_id }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - { role: a, node_id: 0 }
+          - { role: b, node_id: 1 }
+          - { role: c, node_id: 2 }
+          - { role: d, node_id: 3 }
+          - { role: e, node_id: 4 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install open-source RTL simulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+
+      - name: Compile synthesizable MatrixFlow RTL and testbench
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_fp4_node \
+            -o matrixflow_node.vvp \
+            experiments/hardware_network/rtl/matrixflow_fp4_node.sv \
+            experiments/hardware_network/tb/tb_matrixflow_fp4_node.sv
+
+      - name: Simulate local hardware node and emit its packet
+        shell: bash
+        run: |
+          set -euo pipefail
+          vvp matrixflow_node.vvp +NODE_ID=${{ matrix.node_id }} | tee rtl-node.log
+          grep '^MATRIXFLOW_RTL_NODE_PASS=' rtl-node.log
+          grep '^MFHW_PACKET=' rtl-node.log | tail -n 1 | cut -d= -f2 > packet.hex
+          test "$(wc -l < packet.hex)" -eq 1
+          echo "RTL_PACKET=$(cat packet.hex)"
+
+      - name: Publish hardware-generated packet
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-hw-${{ matrix.role }}
+          path: packet.hex
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Receive packets from all five simulated machines
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mf-hw-*
+          path: inbound/
+          merge-multiple: false
+
+      - name: Verify all peer hardware packets and checksums
+        run: |
+          python3 experiments/hardware_network/verify_packets.py \
+            --inbound inbound --local-role ${{ matrix.role }}
+
+      - name: Save node simulation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-hw-evidence-${{ matrix.role }}
+          path: |
+            rtl-node.log
+            packet.hex
+          retention-days: 7
+          if-no-files-found: ignore
+
+  network-summary:
+    name: Five-node hardware network result
+    needs: rtl-node
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Confirm complete simulated hardware exchange
+        run: |
+          echo "MATRIXFLOW_FIVE_NODE_RTL_NETWORK=PASS"
+          echo "Five independent RTL simulations; each receiver validates all five packets."
+          echo "Directed receiver validations: 25"
+          echo "This stage uses GitHub artifact transport, not live TCP."
