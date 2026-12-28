@@ -54,13 +54,24 @@ static uint32_t run_avx2(const uint32_t*t,const uint32_t*k){
  return lanes[0]+lanes[1]+lanes[2]+lanes[3]+lanes[4]+lanes[5]+lanes[6]+lanes[7];
 }
 #endif
-static void report(const char*pattern,const char*mode,uint32_t value,double sec){sink^=value;printf("VECTOR_CASE pattern=%s mode=%s ops=%llu seconds=%.6f ops_per_second=%.0f ns_per_op=%.3f checksum=%u\n",pattern,mode,(unsigned long long)TOTAL_OPS,sec,(double)TOTAL_OPS/sec,sec*1e9/(double)TOTAL_OPS,value);}
+static double median5(double v[5]){for(unsigned i=0;i<5;i++)for(unsigned j=i+1;j<5;j++)if(v[j]<v[i]){double x=v[i];v[i]=v[j];v[j]=x;}return v[2];}
+static void report(const char*pattern,const char*mode,uint32_t value,double sec){sink^=value;printf("VECTOR_CASE pattern=%s mode=%s ops=%llu median_seconds=%.6f ops_per_second=%.0f ns_per_op=%.3f checksum=%u\n",pattern,mode,(unsigned long long)TOTAL_OPS,sec,(double)TOTAL_OPS/sec,sec*1e9/(double)TOTAL_OPS,value);}
 static void bench_pattern(const char*pattern,const uint32_t*t,const uint32_t*k,int avx2){
- double s=now_s();uint32_t ref=run_scalar(t,k);s=now_s()-s;report(pattern,"scalar",ref,s);
- s=now_s();uint32_t u=run_unrolled(t,k);s=now_s()-s;report(pattern,"unrolled8",u,s);
- if(ref!=u){fprintf(stderr,"CHECKSUM_MISMATCH unrolled\n");exit(4);}
+ double ts[5],tu[5],tv[5];uint32_t ref=0,u=0,v=0;
+ for(unsigned rep=0;rep<5;rep++){
+  for(unsigned slot=0;slot<(avx2?3u:2u);slot++){
+   unsigned mode=(slot+rep)% (avx2?3u:2u);double begin;uint32_t value;
+   if(mode==0){begin=now_s();value=run_scalar(t,k);ts[rep]=now_s()-begin;if(rep==0)ref=value;else if(value!=ref){fprintf(stderr,"CHECKSUM_MISMATCH scalar repeat\n");exit(3);}}
+   else if(mode==1){begin=now_s();value=run_unrolled(t,k);tu[rep]=now_s()-begin;if(value!=ref){fprintf(stderr,"CHECKSUM_MISMATCH unrolled\n");exit(4);}u=value;}
 #if defined(__x86_64__) || defined(__i386__)
- if(avx2){s=now_s();uint32_t v=run_avx2(t,k);s=now_s()-s;report(pattern,"avx2_gather8",v,s);if(ref!=v){fprintf(stderr,"CHECKSUM_MISMATCH avx2\n");exit(5);}}
+   else {begin=now_s();value=run_avx2(t,k);tv[rep]=now_s()-begin;if(value!=ref){fprintf(stderr,"CHECKSUM_MISMATCH avx2\n");exit(5);}v=value;}
+#endif
+  }
+ }
+ report(pattern,"scalar",ref,median5(ts));
+ report(pattern,"unrolled8",u,median5(tu));
+#if defined(__x86_64__) || defined(__i386__)
+ if(avx2)report(pattern,"avx2_gather8",v,median5(tv));
 #else
  (void)avx2;
 #endif
