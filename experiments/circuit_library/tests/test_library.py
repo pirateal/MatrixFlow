@@ -1,7 +1,7 @@
 import unittest
 from matrixflow_circuits import (Adder4, Circuit, Counter4, DiodeClipper,
     Gate2, HexDecoder, InputPort, Inverter, Mux2, RCFilter,
-    Register4, SchmittOscillator, TransistorSwitch)
+    Register4, SchmittOscillator, TransistorSwitch, build_alu4)
 
 class DigitalTests(unittest.TestCase):
     def test_all_fp4_gate_pairs(self):
