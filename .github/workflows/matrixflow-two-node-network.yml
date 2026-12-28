@@ -1,0 +1,43 @@
+name: MatrixFlow Two-Architecture Network Exchange
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - ".github/workflows/matrixflow-two-node-network.yml"
+      - "experiments/network_node/two_node_relay.py"
+permissions:
+  contents: read
+  issues: write
+jobs:
+  peer:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - worker: ubuntu-x64
+            runner: ubuntu-latest
+          - worker: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+    name: Two-node exchange / ${{ matrix.worker }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Exchange and verify peer packets
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: python experiments/network_node/two_node_relay.py --worker-id "${{ matrix.worker }}" --duration-seconds 100 --poll-seconds 5
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: two-node-${{ matrix.worker }}
+          path: two-node-output/
+          retention-days: 7
