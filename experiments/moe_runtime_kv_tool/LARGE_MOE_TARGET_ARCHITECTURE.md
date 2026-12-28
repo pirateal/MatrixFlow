@@ -49,6 +49,17 @@ INT8 and 4-bit are capacity projections only. They require calibration,
 per-layer error measurements and end-to-end quality validation before use.
 Scale metadata, alignment and temporary buffers increase real allocation.
 
+## 2A. Bounded KV payload prototype
+
+The initial allocator remains a metadata/capacity model for large contexts. A separate bounded payload layer now stores actual page bytes:
+
+- `KVPagePayloadStore` supports bounded in-memory pages or a local file-backed `mmap`.
+- `PagedKVPayloadCache` wraps the metadata allocator and writes/reads actual per-token KV payloads, including prefix copies and reference-counted release.
+- The Qwen3 two-token CPU path serializes its actual post-RoPE K and V tensors to BF16 bytes, appends each token to the page store, and checks byte-exact readback.
+- The verified two-token run wrote/read 4,096 bytes total (2,048 bytes per token, one layer), in one 32 KiB page configured for 16 tokens. Internal fragmentation is reported explicitly.
+
+This verifies bounded local payload storage and page accounting. The local file-backed mmap is not a physical NVMe benchmark. `CacheTier` still models placement/capacity only; host DRAM, NVMe, RDMA/remote transfers, eviction, quantization and hardware DMA are future work.
+
 ## 3. Inference datapath
 
 Separate prompt prefill from autoregressive decode.
@@ -167,7 +178,7 @@ Stages:
 5. Load a bounded real checkpoint shard and validate expert tensor shapes.
 6. Capture real model router IDs, weights and hidden-state traces.
 7. Compare INT4/FP4/MatrixFlow representations against dense BF16/FP16 outputs.
-8. Add real paged KV payload storage and prefill/decode correctness tests.
+8. Implement and validate real paged KV payload storage. The initial memory/file-backed prototype is now present; extend it to longer prompts and actual 16-token page-boundary crossings.
 9. Define RTL/logic-cell interfaces only after reference semantics stabilize.
 
 ## 9. Acceptance criteria
@@ -175,6 +186,8 @@ Stages:
 - Exact model config and tensor-shape validation.
 - Correct top-k expert selection and weighted aggregation.
 - No KV page leaks after sequence release.
+- Bounded memory and file-backed payload pages preserve exact token bytes across append, readback, prefix sharing and release.
+- Page-boundary crossing and internal fragmentation are reported and checked.
 - Prefix sharing reduces physical pages and copy-on-write preserves isolation.
 - Tier budgets never over-allocate.
 - Tool calls cannot escape the registered allowlist.
@@ -183,5 +196,5 @@ Stages:
 - Every performance result separates prefill, decode, weight traffic, KV traffic,
   network transfer and tool wait time.
 
-No speedup, model-quality preservation, or CPU-free hardware execution is
+No speedup, model-quality preservation, tiered-storage transfer performance, or CPU-free hardware execution is
 claimed by the current reference prototype.
