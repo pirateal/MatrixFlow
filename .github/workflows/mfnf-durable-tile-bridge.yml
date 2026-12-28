@@ -26,4 +26,4 @@ jobs:
         run: |
           python -m unittest discover \
             -s experiments/distributed_tcp_fabric \
-            -p "test_mfnf_durable_tile_bridge.py" -v
+            -p "test_mfnf_durable_task_bridge.py" -v
