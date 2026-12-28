@@ -41,12 +41,16 @@ jobs:
             runs_on: macos-15-intel
     steps:
       - name: Checkout MatrixFlow worker sources
+        if: runner.os != 'Windows'
         uses: actions/checkout@v4
-        with:
-          sparse-checkout: |
-            experiments/runner_pool
-            experiments/runner_probe
-          sparse-checkout-cone-mode: false
+      - name: Fetch worker sources on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force experiments/runner_pool, experiments/runner_probe | Out-Null
+          $base = "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}"
+          Invoke-WebRequest -Uri "$base/experiments/runner_pool/worker.py" -OutFile "experiments/runner_pool/worker.py"
+          Invoke-WebRequest -Uri "$base/experiments/runner_probe/probe.py" -OutFile "experiments/runner_probe/probe.py"
       - name: Inventory and run long-lived worker
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
