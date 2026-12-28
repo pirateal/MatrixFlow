@@ -97,7 +97,10 @@ def verify_worker_ticket(ticket: str, secret: bytes, expected_run: str,
     if len(secret) < 32:
         raise ProtocolError("ticket secret must contain at least 32 bytes")
     try:
-        raw = base64.urlsafe_b64decode(ticket + "=" * (-len(ticket) % 4))
+        encoded = ticket.encode("ascii")
+        raw = base64.b64decode(
+            encoded + b"=" * (-len(encoded) % 4), altchars=b"-_", validate=True
+        )
         if len(raw) <= TAG_BYTES:
             raise ValueError("short ticket")
         payload, signature = raw[:-TAG_BYTES], raw[-TAG_BYTES:]
@@ -112,12 +115,20 @@ def verify_worker_ticket(ticket: str, secret: bytes, expected_run: str,
     current = int(time.time()) if now is None else int(now)
     if not isinstance(claims, dict) or set(claims) != {"v", "run", "worker", "iat", "exp"}:
         raise ProtocolError("invalid ticket claims")
-    if claims["v"] != 1 or claims["run"] != expected_run:
+    if (type(claims["v"]) is not int or claims["v"] != 1
+            or not isinstance(claims["run"], str)
+            or claims["run"] != expected_run):
         raise ProtocolError("ticket run/version mismatch")
+    if not isinstance(claims["worker"], str) or not isinstance(allowed_workers, set):
+        raise ProtocolError("invalid worker identity or allowlist")
+    if any(not isinstance(worker, str) for worker in allowed_workers):
+        raise ProtocolError("allowlist entries must be strings")
     if claims["worker"] not in allowed_workers:
         raise ProtocolError("worker is not allowlisted")
-    if not isinstance(claims["iat"], int) or not isinstance(claims["exp"], int):
+    if type(claims["iat"]) is not int or type(claims["exp"]) is not int:
         raise ProtocolError("invalid ticket times")
+    if claims["iat"] < 0 or claims["exp"] <= claims["iat"]:
+        raise ProtocolError("invalid ticket interval")
     if claims["iat"] > current + 30 or claims["exp"] <= current:
         raise ProtocolError("ticket expired or not yet valid")
     if claims["exp"] - claims["iat"] > 900:

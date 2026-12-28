@@ -1,3 +1,7 @@
+import base64
+import hashlib
+import hmac
+import json
 import unittest
 
 from mfnf_protocol import (
@@ -66,6 +70,23 @@ class TicketTests(unittest.TestCase):
         changed = ("A" if ticket[0] != "A" else "B") + ticket[1:]
         with self.assertRaises(ProtocolError):
             verify_worker_ticket(changed, self.secret, "run", {"worker"}, now=2)
+
+    def test_rejects_malformed_claim_types_without_leaking_type_errors(self):
+        malformed_claims = (
+            {"v": 1, "run": "run", "worker": [], "iat": 1, "exp": 60},
+            {"v": True, "run": "run", "worker": "worker", "iat": 1, "exp": 60},
+            {"v": 1, "run": "run", "worker": "worker", "iat": True, "exp": 60},
+        )
+        for claims in malformed_claims:
+            payload = json.dumps(claims, separators=(",", ":")).encode()
+            signature = hmac.new(self.secret, payload, hashlib.sha256).digest()
+            token = base64.urlsafe_b64encode(payload + signature).decode().rstrip("=")
+            with self.assertRaises(ProtocolError):
+                verify_worker_ticket(token, self.secret, "run", {"worker"}, now=2)
+
+    def test_rejects_invalid_base64(self):
+        with self.assertRaises(ProtocolError):
+            verify_worker_ticket("not a valid ticket!", self.secret, "run", {"worker"}, now=2)
 
 
 if __name__ == "__main__":
