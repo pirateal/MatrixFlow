@@ -474,7 +474,7 @@ jobs:
       - name: Compile and test 17-token KV page-boundary prefill
         working-directory: experiments/moe_runtime_kv_tool
         run: |
-          python -m py_compile checkpoint_metadata.py checkpoint_sparse_layer_smoke.py checkpoint_qwen3_layer0_forward.py checkpoint_qwen3_two_token_decode.py checkpoint_qwen3_kv_page_boundary.py kv_payload_store.py test_checkpoint_qwen3_kv_page_boundary.py test_kv_payload_store.py test_kv_tiered_storage.py
+          python -m py_compile checkpoint_metadata.py checkpoint_sparse_layer_smoke.py checkpoint_qwen3_layer0_forward.py checkpoint_qwen3_two_token_decode.py checkpoint_qwen3_kv_page_boundary.py kv_payload_store.py test_checkpoint_qwen3_kv_page_boundary.py test_kv_payload_store.py test_kv_tiered_storage.py kv_storage_device_probe.py
           python -m unittest -v test_checkpoint_qwen3_kv_page_boundary test_kv_payload_store test_kv_tiered_storage
       - name: Run 17 real tokenizer tokens with HOST-to-filesystem spill and fetch
         run: |
@@ -556,10 +556,30 @@ jobs:
               "limitations": report["limitations"],
           }, indent=2))
           PY
+      - name: Identify runner filesystem backing and verify file I/O
+        run: |
+          python experiments/moe_runtime_kv_tool/kv_storage_device_probe.py \
+            --directory "$RUNNER_TEMP" --size-mib 16 \
+            --output kv-storage-device-probe-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("kv-storage-device-probe-report.json").read_text())
+          assert report["filesystem_probe"]["byte_exact"] is True
+          assert report["filesystem_probe"]["bytes_written"] == 16 * 1024**2
+          assert report["filesystem_probe"]["bytes_read"] == 16 * 1024**2
+          assert "physical_nvme_verified" in report["mount"]
+          print(json.dumps({
+              "directory": report["directory"],
+              "mount": report["mount"],
+              "filesystem_probe": report["filesystem_probe"],
+              "limitations": report["limitations"],
+          }, indent=2))
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: matrixflow-qwen3-17-token-kv-page-boundary
-          path: qwen3-17-token-kv-page-boundary-report.json
+          path: |\n            qwen3-17-token-kv-page-boundary-report.json\n            kv-storage-device-probe-report.json
           if-no-files-found: error
           retention-days: 30
 
