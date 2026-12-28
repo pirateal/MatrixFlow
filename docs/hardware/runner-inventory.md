@@ -84,3 +84,8 @@ These measurements are exploratory. Working-set size is not a claim of guarantee
 ## Packed-FP4 SIMD baseline
 
 The first packed two-nibble arithmetic primitive now has scalar, AVX2, AVX-512 and NEON paths. Its measured correctness and throughput results are recorded in [fp4-simd-baseline-2026-12-28.md](fp4-simd-baseline-2026-12-28.md). Important semantic distinction: the current operation is two-digit base-16 addition with carry from the low nibble to the high nibble, not two independent FP4 lane additions. A lane-wise primitive with separate carry flags is the next operator to validate.
+
+
+## Independent FP4 lane arithmetic
+
+The packed-FP4 SIMD module now supports both base-16 carry-propagating addition and independent FP4 lane addition with separate carry flags. The independent-lane operator passed exhaustive input-pair and tail tests on AMD EPYC x86-64 (AVX2) and Arm Neoverse-N2 (NEON). Its throughput and exact per-runner fingerprints are documented in [fp4-independent-lane-baseline-2026-12-28.md](fp4-independent-lane-baseline-2026-12-28.md).
