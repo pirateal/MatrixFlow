@@ -426,6 +426,14 @@ def run_matrixflow_comparison(
     total_lattice_bytes = sum(
         report["total_storage_bytes"] for report in lattice_reports.values()
     )
+    selected_policy_bytes = sum(
+        report["default_selector"]["storage_bytes"]
+        for report in lattice_reports.values()
+    )
+    selected_policy_modes = {
+        projection: report["default_selector"]["mode"]
+        for projection, report in lattice_reports.items()
+    }
     report = {
         "repo_id": repo_id,
         "revision": revision,
@@ -451,14 +459,18 @@ def run_matrixflow_comparison(
         "projection_errors": projection_errors,
         "end_to_end_moe_block_errors": {
             "signed_int4": output_metrics(weighted_reference, weighted_int4),
-            "shared_expert_lattice": output_metrics(weighted_reference, weighted_lattice),
+            "shared_expert_lattice_base_only_diagnostic": output_metrics(weighted_reference, weighted_lattice),
+            "default_quality_gated_selector": output_metrics(weighted_reference, weighted_policy),
         },
         "storage": {
             "dense_bf16_bytes_three_projections": dense_bf16_bytes,
             "signed_int4_total_bytes": total_int4_bytes,
             "signed_int4_ratio_vs_bf16": dense_bf16_bytes / max(1, total_int4_bytes),
-            "shared_expert_lattice_total_bytes": total_lattice_bytes,
-            "shared_expert_lattice_ratio_vs_bf16": dense_bf16_bytes / max(1, total_lattice_bytes),
+            "diagnostic_shared_base_lattice_total_bytes": total_lattice_bytes,
+            "diagnostic_shared_base_lattice_ratio_vs_bf16": dense_bf16_bytes / max(1, total_lattice_bytes),
+            "default_quality_gated_selector_total_bytes": selected_policy_bytes,
+            "default_quality_gated_selector_ratio_vs_bf16": dense_bf16_bytes / max(1, selected_policy_bytes),
+            "default_quality_gated_selector_modes": selected_policy_modes,
             "signed_int4_projection_details": int4_reports,
             "lattice_projection_details": lattice_reports,
         },
@@ -471,13 +483,14 @@ def run_matrixflow_comparison(
         "output_norms": {
             "reference": float(torch.linalg.vector_norm(weighted_reference).item()),
             "signed_int4": float(torch.linalg.vector_norm(weighted_int4).item()),
-            "shared_expert_lattice": float(torch.linalg.vector_norm(weighted_lattice).item()),
+            "shared_expert_lattice_base_only_diagnostic": float(torch.linalg.vector_norm(weighted_lattice).item()),
+            "default_quality_gated_selector": float(torch.linalg.vector_norm(weighted_policy).item()),
         },
         "scope": "one real Qwen3 sparse MoE layer; not a full transformer forward or generation",
         "matrixflow_formats": {
             "signed_int4": "existing grouped symmetric signed INT4 packer, range -7..7",
             "lattice": "existing 5D cross-expert shared-basis lattice with FP16 bases/cores",
-            "lattice_residual_policy": "base/hybrid candidate retained for measurement; no silent int4 fallback",
+            "lattice_residual_policy": "diagnostic base is measured separately; default quality/storage selector is also executed and reported",
         },
     }
     return report
