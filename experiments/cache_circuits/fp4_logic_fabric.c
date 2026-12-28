@@ -151,12 +151,14 @@ static void pack(tile *t,size_t nt,const uint8_t *a,const uint8_t *b,const uint8
     memset(t,0,nt*sizeof(*t));
     for(size_t i=0;i<n;i++){size_t q=i/64u;unsigned lane=(unsigned)(i%64u);uint64_t m=UINT64_C(1)<<lane;
         for(unsigned k=0;k<4;k++){if((a[i]>>k)&1u)t[q].a[k]|=m;if((b[i]>>k)&1u)t[q].b[k]|=m;}
-        if(op[i]&1u)t[q].op0|=m;if(op[i]&2u)t[q].op1|=m;
+        if(op[i]&1u)t[q].op0|=m;
+        if(op[i]&2u)t[q].op1|=m;
     }
 }
 static void unpack(const tile *t,uint8_t *o,size_t n){
     for(size_t i=0;i<n;i++){size_t q=i/64u;unsigned lane=(unsigned)(i%64u);uint8_t v=0;
-        for(unsigned k=0;k<4;k++)v|=(uint8_t)(((t[q].out[k]>>lane)&1u)<<k);o[i]=v;
+        for(unsigned k=0;k<4;k++)v|=(uint8_t)(((t[q].out[k]>>lane)&1u)<<k);
+        o[i]=v;
     }
 }
 static double bench_scalar(const uint8_t *a,const uint8_t *b,const uint8_t *op,uint8_t *o,size_t n,
@@ -183,7 +185,9 @@ static int benchmark(unsigned ms,unsigned reps){
             x^=x<<13;x^=x>>17;x^=x<<5;b[i]=(uint8_t)(x&15u);
             x^=x<<13;x^=x>>17;x^=x<<5;op[i]=(uint8_t)(x&3u);}
         pack(t,nt,a,b,op,n);scalar_run(a,b,op,os,n);bitslice_run(t,nt);unpack(t,ob,n);
-        if(memcmp(os,ob,n))return 0;uint64_t h=hash8(os,n);if(hash8(ob,n)!=h)return 0;
+        if(memcmp(os,ob,n))return 0;
+        uint64_t h=hash8(os,n);
+        if(hash8(ob,n)!=h)return 0;
         double lo,hi,med;unsigned long long passes;
         med=bench_scalar(a,b,op,os,n,ms,reps,&lo,&hi,&passes);
         printf("{\"type\":\"bench\",\"backend\":\"scalar_reference\",\"logical_input_bytes\":%zu,\"lanes\":%zu,\"resident_bytes\":%zu,\"passes\":%llu,\"median_ns\":%.0f,\"min_ns\":%.0f,\"max_ns\":%.0f,\"lane_ops_s\":%.3f,\"checksum\":\"%016" PRIx64 "\"}\n",logical,n,logical,passes,med,lo,hi,(double)n*passes/(med/1e9),h);
