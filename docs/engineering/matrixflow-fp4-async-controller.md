@@ -215,3 +215,14 @@ GitHub Actions run [52209776812](https://github.com/pirateal/MatrixFlow/actions/
 - No sequential cells or memories were inferred.
 
 The 11-edge fabric-module report was produced before flattening and does not include the child controller logic in one end-to-end path. The workflow has since been updated to flatten the hierarchy before the next path report, so the full input-to-output depth can be measured. The simulation checks protocol sequencing and known outputs; it is not a physical throughput measurement or proof of safe analog completion.
+
+
+### Flattened four-node fabric synthesis result — 2026-12-28
+
+The follow-up flattened synthesis workflow [52209854783](https://github.com/pirateal/MatrixFlow/actions/runs/52209854783) also passed, including the 1,000-transaction simulation. Flattening the four controller nodes and reduction network before path analysis produced:
+
+- **550 generic Boolean cells** total: 205 AND, 60 NOT, 100 OR, and 185 XOR.
+- **19 logic edges** on the longest end-to-end combinational path from a fabric input through a node's FP4 transform/interactions and the network aggregation.
+- Zero inferred memories, zero processes, and zero sequential elements.
+
+The earlier 911-cell hierarchical statistic retained module boundaries and counted the unflattened hierarchy. The 550-cell result is the flattened, optimized network and is the more useful structural comparison. The 19-edge result is still a technology-independent logic-depth metric, not a nanosecond delay. Next map this complete fabric to the iCE40 target and measure its routed path and resource use; a safe asynchronous completion detector remains a separate required design step.
