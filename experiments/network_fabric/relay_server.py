@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Ephemeral authenticated HTTP echo endpoint for MatrixFlow runner tests."""
+import argparse, hashlib, json, os, platform, re, subprocess, tempfile, threading, time, urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+REPO = "pirateal/MatrixFlow"
+ISSUE = 526
+MAX_BYTES = 1024 * 1024
+
+def api(method, url, token, data=None):
+    raw = None if data is None else json.dumps(data).encode()
+    req = urllib.request.Request(url, data=raw, method=method, headers={"Accept":"application/vnd.github+json","Authorization":"Bearer "+token,"X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json","User-Agent":"MatrixFlow-DataPlane-Probe"})
+    with urllib.request.urlopen(req, timeout=20) as response:
+        body=response.read()
+        return json.loads(body) if body else {}
+
+def verify_payload(data, expected):
+    return len(data) <= MAX_BYTES and hashlib.sha256(data).hexdigest() == expected
+
+def download_cloudflared():
+    arch = "arm64" if platform.machine().lower() in ("aarch64","arm64") else "amd64"
+    req=urllib.request.Request("https://api.github.com/repos/cloudflare/cloudflared/releases/latest",headers={"Accept":"application/vnd.github+json","User-Agent":"MatrixFlow-DataPlane-Probe"})
+    with urllib.request.urlopen(req,timeout=30) as response: release=json.loads(response.read())
+    name="cloudflared-linux-"+arch
+    asset=next((a for a in release["assets"] if a["name"]==name),None)
+    if not asset: raise RuntimeError("No cloudflared asset for "+arch)
+    target=Path(tempfile.gettempdir())/name
+    urllib.request.urlretrieve(asset["browser_download_url"],target)
+    target.chmod(0o755)
+    return str(target),release.get("tag_name","unknown")
+
+class EchoHandler(BaseHTTPRequestHandler):
+    protocol_version="HTTP/1.1"
+    def do_POST(self):
+        if self.path!="/echo": self.send_error(404); return
+        auth=self.headers.get("Authorization","")
+        if not auth.startswith("Bearer ") or not self.server.validate_token(auth[7:].strip()):
+            self.send_error(403); return
+        try: length=int(self.headers.get("Content-Length","0"))
+        except ValueError: self.send_error(400); return
+        if length<1 or length>MAX_BYTES: self.send_error(413); return
+        payload=self.rfile.read(length)
+        digest=hashlib.sha256(payload).hexdigest()
+        if not verify_payload(payload,self.headers.get("X-MatrixFlow-SHA256","")):
+            self.send_error(422,"payload digest mismatch"); return
+        self.send_response(200)
+        self.send_header("Content-Type","application/octet-stream")
+        self.send_header("Content-Length",str(len(payload)))
+        self.send_header("X-MatrixFlow-SHA256",digest)
+        self.end_headers()
+        self.wfile.write(payload)
+    def log_message(self,fmt,*args): print("http "+(fmt%args),flush=True)
+
+class EchoServer(ThreadingHTTPServer):
+    daemon_threads=True
+    def __init__(self,address,handler):
+        super().__init__(address,handler)
+        self.valid_tokens=set()
+    def validate_token(self,token):
+        fingerprint=hashlib.sha256(token.encode()).hexdigest()
+        if fingerprint in self.valid_tokens: return True
+        try:
+            req=urllib.request.Request("https://api.github.com/repos/"+REPO,headers={"Accept":"application/vnd.github+json","Authorization":"Bearer "+token,"User-Agent":"MatrixFlow-DataPlane-Probe"})
+            with urllib.request.urlopen(req,timeout=15) as response: valid=response.status==200
+            if valid: self.valid_tokens.add(fingerprint)
+            return valid
+        except Exception as exc:
+            print("token validation failed: "+str(exc)[:180],flush=True)
+            return False
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--duration-seconds",type=int,default=300)
+    parser.add_argument("--port",type=int,default=8765)
+    args=parser.parse_args()
+    token=os.environ["GITHUB_TOKEN"]; run_id=os.environ["GITHUB_RUN_ID"]
+    server=EchoServer(("127.0.0.1",args.port),EchoHandler)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    tunnel=None; comment_id=None
+    try:
+        binary,version=download_cloudflared()
+        tunnel=subprocess.Popen([binary,"tunnel","--url","http://127.0.0.1:"+str(args.port),"--no-autoupdate"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,bufsize=1)
+        endpoint=None; deadline=time.monotonic()+150
+        while time.monotonic()<deadline and tunnel.poll() is None:
+            line=tunnel.stdout.readline()
+            if line:
+                print("cloudflared: "+line.rstrip()[-300:],flush=True)
+                match=re.search(r"https://[a-z0-9-]+\.trycloudflare\.com",line)
+                if match: endpoint=match.group(0); break
+            else: time.sleep(.2)
+        if not endpoint: raise RuntimeError("Quick Tunnel URL not announced")
+        state={"run_id":run_id,"status":"online","endpoint":endpoint,"transport":"Cloudflare Quick Tunnel HTTPS ingress","cloudflared_version":version,"published_utc":datetime.now(timezone.utc).isoformat()}
+        body="<!-- MHRF_TUNNEL run="+run_id+" -->\n"+json.dumps(state,sort_keys=True)
+        created=api("POST","https://api.github.com/repos/"+REPO+"/issues/"+str(ISSUE)+"/comments",token,{"body":body})
+        comment_id=created["id"]
+        print(json.dumps({"event":"tunnel_online",**state}),flush=True)
+        time.sleep(args.duration_seconds)
+    finally:
+        if comment_id:
+            try:
+                state={"run_id":run_id,"status":"finished","published_utc":datetime.now(timezone.utc).isoformat()}
+                body="<!-- MHRF_TUNNEL run="+run_id+" -->\n"+json.dumps(state,sort_keys=True)
+                api("PATCH","https://api.github.com/repos/"+REPO+"/issues/comments/"+str(comment_id),token,{"body":body})
+            except Exception as exc: print("shutdown publish failed: "+str(exc)[:180],flush=True)
+        if tunnel and tunnel.poll() is None:
+            tunnel.terminate()
+            try: tunnel.wait(timeout=10)
+            except subprocess.TimeoutExpired: tunnel.kill()
+        server.shutdown()
+        server.server_close()
+
+if __name__=="__main__": main()
