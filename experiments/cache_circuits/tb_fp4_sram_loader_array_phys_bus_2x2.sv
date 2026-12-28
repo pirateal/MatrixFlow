@@ -166,8 +166,8 @@ module tb_matrixflow_fp4_sram_loader_array_phys_bus_2x2;
                 $fatal(1,"end-to-end bus fabric mismatch: got=%0d expected=%0d",sink_data,expected);
             if(!(drive00&&drive01&&drive10&&drive11))
                 $fatal(1,"all four SRAMs should drive their read buses at sink stall");
-            if(dut.bus00.host_drive_enable||dut.bus01.host_drive_enable||
-               dut.bus10.host_drive_enable||dut.bus11.host_drive_enable)
+            if(dut.bus00.core.sram_dq_oe||dut.bus01.core.sram_dq_oe||
+               dut.bus10.core.sram_dq_oe||dut.bus11.core.sram_dq_oe)
                 $fatal(1,"host controller must release all DQ buses during reads");
             if(dq00!==mem00.mem_drive_data || dq01!==mem01.mem_drive_data ||
                dq10!==mem10.mem_drive_data || dq11!==mem11.mem_drive_data)

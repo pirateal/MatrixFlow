@@ -177,8 +177,8 @@ module tb_matrixflow_fp4_sram_loader_array_guarded_phys_bus_2x2;
                 $fatal(1,"all SRAMs should drive their data during the stalled sink transaction");
             if(dut.done00!==1'b1||dut.done01!==1'b1||dut.done10!==1'b1||dut.done11!==1'b1)
                 $fatal(1,"local timing guards had not completed before sink request");
-            if(dut.bus00.host_drive_enable||dut.bus01.host_drive_enable||
-               dut.bus10.host_drive_enable||dut.bus11.host_drive_enable)
+            if(dut.bus00.core.sram_dq_oe||dut.bus01.core.sram_dq_oe||
+               dut.bus10.core.sram_dq_oe||dut.bus11.core.sram_dq_oe)
                 $fatal(1,"host did not release DQ buses during reads");
 
             for(stall=0;stall<((order%7)+1);stall=stall+1) begin

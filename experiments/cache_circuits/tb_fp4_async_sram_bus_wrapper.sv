@@ -148,7 +148,7 @@ module tb_matrixflow_fp4_async_sram_bus_wrapper;
                 sram_we_n !== 1'b0 || sram_oe_n !== 1'b1)
                 $fatal(1, "invalid physical SRAM write controls/address at byte %0d", address);
             if (sram_dq !== value)
-                $fatal(1, "host failed to drive DQ during write %0d: dq=%h expected=%h CE=%b OE=%b WE=%b tile_ce=%b tile_we=%b tile_din=%h host_oe=%b mem_oe=%b", address, sram_dq, value, sram_ce_n, sram_oe_n, sram_we_n, tile_ce_n, tile_we_n, tile_din, bus_wrapper.host_drive_enable, mem_drive_enable);
+                $fatal(1, "host failed to drive DQ during write %0d: dq=%h expected=%h CE=%b OE=%b WE=%b tile_ce=%b tile_we=%b tile_din=%h host_oe=%b mem_oe=%b", address, sram_dq, value, sram_ce_n, sram_oe_n, sram_we_n, tile_ce_n, tile_we_n, tile_din, bus_wrapper.core.sram_dq_oe, mem_drive_enable);
             if (mem_drive_enable !== 1'b0)
                 $fatal(1, "SRAM drove DQ during host write");
 
@@ -184,7 +184,7 @@ module tb_matrixflow_fp4_async_sram_bus_wrapper;
                 $fatal(1, "invalid physical SRAM read controls");
             if (sram_addr !== {12'b0, (((av << 4) | bv) >> 1)})
                 $fatal(1, "physical SRAM address mismatch for %0d,%0d", av,bv);
-            if (bus_wrapper.host_drive_enable !== 1'b0)
+            if (bus_wrapper.core.sram_dq_oe !== 1'b0)
                 $fatal(1, "host still drives DQ during read");
 
             wait (out_req === 1'b1);
@@ -194,7 +194,7 @@ module tb_matrixflow_fp4_async_sram_bus_wrapper;
                 $fatal(1, "physical SRAM bus read mismatch %0d,%0d: got=%h expected=%h DQ=%h tile_dout=%h tile_pin=%h pair=%h req=%b mem_oe=%b done=%b CE=%b OE=%b WE=%b host_oe=%b",
                        av,bv,out_data,expected,sram_dq,tile_dout,tile.sram_dout,
                        tile.pair_index,out_req,mem_drive_enable,sram_cycle_done,
-                       sram_ce_n,sram_oe_n,sram_we_n,bus_wrapper.host_drive_enable);
+                       sram_ce_n,sram_oe_n,sram_we_n,bus_wrapper.core.sram_dq_oe);
             if (sram_dq !== physical_sram_model.mem_drive_data)
                 $fatal(1, "DQ bus does not carry SRAM output");
             if (mem_drive_enable !== 1'b1)
