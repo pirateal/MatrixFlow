@@ -1,0 +1,45 @@
+name: MatrixFlow FP4 Async vs Clocked Reference
+on:
+  push:
+    branches: [matrixflow-cache-hunter-v1]
+    paths:
+      - .github/workflows/matrixflow-fp4-controller-compare.yml
+      - experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv
+      - experiments/cache_nic/rtl/matrixflow_fp4_async_handshake.sv
+      - experiments/cache_nic/rtl/matrixflow_fp4_clocked_controller.sv
+      - experiments/cache_nic/rtl/tb_matrixflow_fp4_async_handshake.sv
+      - experiments/cache_nic/rtl/tb_matrixflow_fp4_clocked_controller.sv
+      - docs/engineering/matrixflow-fp4-async-controller.md
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-cache-hunter-v1
+      - name: Install HDL tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog yosys
+      - name: Run asynchronous protocol model
+        run: |
+          set -euo pipefail
+          iverilog -g2012 -s tb_matrixflow_fp4_async_handshake -o /tmp/mf-async             experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv             experiments/cache_nic/rtl/matrixflow_fp4_async_handshake.sv             experiments/cache_nic/rtl/tb_matrixflow_fp4_async_handshake.sv
+          vvp /tmp/mf-async | tee /tmp/mf-async.log
+          grep -q MATRIXFLOW_ASYNC_HANDSHAKE_PASS /tmp/mf-async.log
+      - name: Run 100 MHz clocked reference model
+        run: |
+          set -euo pipefail
+          iverilog -g2012 -s tb_matrixflow_fp4_clocked_controller -o /tmp/mf-clocked             experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv             experiments/cache_nic/rtl/matrixflow_fp4_clocked_controller.sv             experiments/cache_nic/rtl/tb_matrixflow_fp4_clocked_controller.sv
+          vvp /tmp/mf-clocked | tee /tmp/mf-clocked.log
+          grep -q MATRIXFLOW_CLOCKED_REFERENCE_PASS /tmp/mf-clocked.log
+      - name: Synthesize clocked reference and report registers and path
+        run: |
+          set -euo pipefail
+          yosys -p 'read_verilog -sv experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv experiments/cache_nic/rtl/matrixflow_fp4_clocked_controller.sv; hierarchy -top matrixflow_fp4_clocked_controller; proc; opt; techmap; opt; stat; ltp -noff' | tee /tmp/mf-clocked-yosys.log
+          grep -q 'Longest topological path' /tmp/mf-clocked-yosys.log
+          echo "CLOCKED_REFERENCE_SYNTHESIS_PASS"
