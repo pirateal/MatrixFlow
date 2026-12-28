@@ -10,6 +10,7 @@ on:
       - 'experiments/network_node/slurm_overlay.py'
       - 'experiments/network_node/slurm_cpu_bench.cpp'
       - 'experiments/network_node/tun_mux_overlay_integration_test.py'
+      - 'experiments/network_node/tun_mux_overlay_test.py'
       - '.github/workflows/matrixflow-slurm-overlay-benchmark.yml'
 
 permissions:
@@ -42,7 +43,7 @@ jobs:
   controller:
     needs: preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: write
@@ -80,12 +81,12 @@ jobs:
             --bind 127.0.0.1 --port 8766 --workers worker-01,worker-02,worker-03,worker-04 \
             --public-url "$WS_URL" --github-token "$GITHUB_TOKEN" --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
-            --issue-number 526 --timeout 240 --hold-after-report 300
+            --issue-number 526 --timeout 240 --slurm-timeout 360
 
   workers:
     needs: preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: read
