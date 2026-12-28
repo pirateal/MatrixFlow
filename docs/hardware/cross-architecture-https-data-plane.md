@@ -120,3 +120,16 @@ Tunnel endpoint publication can precede public DNS propagation. The client there
 ## Batch-size scaling sweep
 
 The next test extends the initial 32-tile comparison to 1, 8, 32 and 128 8x8 tiles, with three repetitions per size. It uses one persistent TLS connection and alternates whether individual requests or the combined request run first. This is designed to locate the request-amortisation crossover and observe whether application-frame overhead continues to fall as the tile group grows. The sweep remains intentionally small; it does not fan out additional runners.
+
+
+## Adaptive lattice coalescer
+
+The first coalescer implementation groups compatible tiles while enforcing three independent boundaries:
+
+1. Maximum tiles per batch (default 32, configurable).
+2. Maximum encoded request-frame bytes (default 64 KiB, never above the MFLB 1 MiB protocol ceiling).
+3. Maximum queue residence time (default 5 ms); partial batches flush at their latency deadline.
+
+Tile order is preserved. Duplicate tile IDs are separated into different batches because MFLB v1 requires IDs to be unique within a frame. An individual tile that cannot fit its configured frame budget is rejected rather than silently fragmented.
+
+The current policy is bounded and time/size adaptive, but its default thresholds are conservative configuration values, not learned values. Once the 1/8/32/128 tile sweep has repeatable results, the scheduler can tune the tile/byte target from observed RTT, throughput, queue depth and the caller's latency budget. That feedback controller should be introduced separately from this deterministic packing layer.

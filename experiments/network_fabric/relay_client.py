@@ -356,6 +356,55 @@ def run_lattice_batch_benchmark(connection, path, oidc_token):
     }
 
 
+def open_https_connection(host, port, max_attempts=10):
+    """Wait for temporary tunnel DNS/network readiness outside transfer timings."""
+    started = time.perf_counter()
+    retry_count = 0
+    retry_wait_seconds = 0.0
+    last_error = None
+    for attempt in range(max_attempts):
+        connection = http.client.HTTPSConnection(
+            host,
+            port,
+            timeout=8,
+            context=ssl.create_default_context(),
+        )
+        try:
+            connection.connect()
+            return (
+                connection,
+                time.perf_counter() - started,
+                retry_count,
+                retry_wait_seconds,
+            )
+        except OSError as exc:
+            connection.close()
+            if isinstance(exc, ssl.SSLError):
+                raise
+            last_error = exc
+            if attempt + 1 >= max_attempts:
+                break
+            delay = min(0.75 + attempt * 0.5, 2.5)
+            retry_count += 1
+            retry_wait_seconds += delay
+            print(
+                "tunnel connection setup retry "
+                + str(retry_count)
+                + "/"
+                + str(max_attempts - 1)
+                + ": "
+                + str(exc)[:160],
+                flush=True,
+            )
+            time.sleep(delay)
+    raise ConnectionError(
+        "Tunnel DNS/TCP setup failed after "
+        + str(max_attempts)
+        + " attempts: "
+        + str(last_error)
+    )
+
+
 def main():
     endpoint = find_endpoint()
     parsed = urllib.parse.urlsplit(endpoint)
