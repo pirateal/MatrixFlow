@@ -42,7 +42,10 @@ class TLSByteStream:
                  handshake_timeout=20):
         self.transport = transport
         self.server_side = bool(server_side)
+        # Keep transport teardown independent from the TLS I/O lock:
+        # recv() may be blocked in the underlying socket while holding _lock.
         self._lock = threading.RLock()
+        self._close_lock = threading.Lock()
         self._closed = False
         self._eof = False
         self._incoming = ssl.MemoryBIO()
@@ -197,17 +200,19 @@ class TLSByteStream:
         raw_socket.settimeout(timeout)
 
     def shutdown(self, how=socket.SHUT_RDWR):
-        with self._lock:
-            if self._closed:
-                return
-            shutdown = getattr(self.transport, "shutdown", None)
-            if shutdown is not None:
+        # Do not acquire the TLS I/O lock here. A reader can be blocked in
+        # transport.recv() while holding it; shutdown must interrupt that read.
+        shutdown = getattr(self.transport, "shutdown", None)
+        if shutdown is not None:
+            try:
                 shutdown(how)
-            else:
-                self.close()
+            except OSError:
+                pass
+        else:
+            self.close()
 
     def close(self):
-        with self._lock:
+        with self._close_lock:
             if self._closed:
                 return
             self._closed = True
