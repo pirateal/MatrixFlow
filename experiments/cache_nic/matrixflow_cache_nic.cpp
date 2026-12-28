@@ -75,11 +75,6 @@ static void scalar_datapath(const std::vector<Packet>& in, std::vector<Packet>& 
 
 static void bitsliced_datapath(const std::vector<Packet>& in, std::vector<Packet>& out,
                                const std::vector<Descriptor>& desc) {
-    static const std::array<std::uint8_t,16> lut=[] {
-        std::array<std::uint8_t,16> t{};
-        for (unsigned i=0;i<16;++i) t[i]=nonlinear_fp4(static_cast<std::uint8_t>(i));
-        return t;
-    }();
     for (std::size_t base=0;base<in.size();base+=LANES) {
         std::uint64_t valid=~std::uint64_t{0};
         for (std::size_t lane=0;lane<LANES;++lane) {
@@ -88,23 +83,25 @@ static void bitsliced_datapath(const std::vector<Packet>& in, std::vector<Packet
             out[base+lane]=p;
         }
         for (std::size_t s=0;s<SYMBOLS;++s) {
-            std::uint64_t inbits[4]{};
+            std::uint64_t x[4]{};
             for (std::size_t lane=0;lane<LANES;++lane) {
-                const auto x=in[base+lane].payload[s];
-                for (unsigned b=0;b<4;++b) if ((x>>b)&1u) inbits[b]|=(std::uint64_t{1}<<lane);
+                const auto v=in[base+lane].payload[s];
+                for (unsigned b=0;b<4;++b) if ((v>>b)&1u) x[b]|=(std::uint64_t{1}<<lane);
             }
-            std::uint64_t outbits[4]{};
-            for (unsigned value=0;value<16;++value) {
-                std::uint64_t term=valid;
-                for (unsigned b=0;b<4;++b)
-                    term &= ((value>>b)&1u) ? inbits[b] : ~inbits[b];
-                const auto y=lut[value];
-                for (unsigned b=0;b<4;++b) if ((y>>b)&1u) outbits[b]|=term;
-            }
+            // Minimized Boolean network for f(x)=(x*x+3*x+5) mod 16.
+            // x[0]=d, x[1]=c, x[2]=b, x[3]=a.
+            const std::uint64_t na=~x[3], nb=~x[2], nc=~x[1], nd=~x[0];
+            const std::uint64_t y0=valid;
+            const std::uint64_t y1=x[1]&valid;
+            const std::uint64_t y2=((x[1]&nb)|(nb&nd)|(x[2]&x[0]&nc))&valid;
+            const std::uint64_t y3=((x[2]&x[0]&na)|(x[3]&nc&nd)|
+                                    (x[1]&na&nd)|(x[0]&na&nc)|
+                                    (x[3]&x[1]&x[0]&nb))&valid;
+            const std::uint64_t y[4]={y0,y1,y2,y3};
             for (std::size_t lane=0;lane<LANES;++lane) {
-                std::uint8_t y=0;
-                for (unsigned b=0;b<4;++b) if ((outbits[b]>>lane)&1u) y|=static_cast<std::uint8_t>(1u<<b);
-                out[base+lane].payload[s]=y;
+                std::uint8_t v=0;
+                for (unsigned b=0;b<4;++b) if ((y[b]>>lane)&1u) v|=static_cast<std::uint8_t>(1u<<b);
+                out[base+lane].payload[s]=v;
             }
         }
         for (std::size_t lane=0;lane<LANES;++lane) {
@@ -114,7 +111,6 @@ static void bitsliced_datapath(const std::vector<Packet>& in, std::vector<Packet
         }
     }
 }
-
 static bool equal_packet(const Packet& a,const Packet& b) {
     return a.sequence==b.sequence && a.source==b.source && a.destination==b.destination &&
         a.length==b.length && a.flags==b.flags && a.checksum==b.checksum &&
