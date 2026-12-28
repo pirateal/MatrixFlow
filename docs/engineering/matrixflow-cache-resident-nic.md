@@ -176,3 +176,24 @@ Interpretation:
 - No CPU hardware performance counters were collected; cache residency is not proven.
 
 Next iteration: replace the Python echo hot path with a C++ UDP ring implementation, retain the same packet format and correctness checks, and compare batch sizes with CPU affinity and repeated trials. Add a separate in-memory-only datapath timing so socket overhead and MatrixFlow processing cost can be distinguished.
+
+
+## 11. Native C++ UDP loopback benchmark — verified
+
+Workflow run [52208311501](https://github.com/pirateal/MatrixFlow/actions/runs/52208311501) added a native C++ UDP echo path alongside the Python reference. The C++ path uses a dedicated server thread, fixed 64-byte frames, a nonlinear FP4 transform and batched send/receive windows. The workflow compiled it with GCC `-O3 -march=native` and all tests passed.
+
+The hosted runner reported 32 MiB L3. C++ results for 2,000 packets per window:
+
+| Window | Median RTT | p95 RTT | p99 RTT | Throughput |
+|---:|---:|---:|---:|---:|
+| 1 | 26.24 µs | 29.60 µs | 42.89 µs | 36,977 packets/s |
+| 8 | 34.21 µs | 47.67 µs | 54.34 µs | 95,461 packets/s |
+| 16 | 53.19 µs | 76.74 µs | 79.67 µs | 118,997 packets/s |
+| 32 | 85.41 µs | 116.56 µs | 126.94 µs | 147,922 packets/s |
+| 64 | 162.08 µs | 225.19 µs | 241.83 µs | 154,658 packets/s |
+
+The server echoed 10,000/10,000 frames with zero malformed frames. Every response was checked against the expected transformed payload. In this single run, window 64 achieved the highest throughput, while window 1 had the lowest RTT. This is the expected throughput/latency trade-off: batching amortizes syscall and scheduling overhead, but packets wait longer for the rest of the window.
+
+The C++ path substantially outperformed the Python reference in this runner run, but this is not a controlled language-only comparison: implementations, scheduling, and execution timing differ. These are loopback socket measurements, not physical NIC throughput. They do not prove cache residency or remove kernel/network-stack overhead. Repeat trials and hardware counters are needed before drawing performance conclusions.
+
+**Next:** add repeated trials, warm-up, CPU affinity, and per-stage timestamps; then replace the socket echo thread with a persistent cache-aligned ring and compare copy-based versus zero-copy-style ownership transfer. Keep network RTT and in-memory processing measurements separate.
