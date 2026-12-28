@@ -16,7 +16,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
       - name: Record runner and cache inventory
         run: |
           mkdir -p fp4-logic-results
@@ -57,6 +56,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: matrixflow-fp4-logic-fabric-\${{ github.run_id }}
+          name: matrixflow-fp4-logic-fabric
           path: fp4-logic-results/
           retention-days: 14

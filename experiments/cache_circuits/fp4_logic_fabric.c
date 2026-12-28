@@ -20,6 +20,10 @@ static inline uint64_t lut2(uint64_t a,uint64_t b,uint8_t t) {
     if(t&8u) r|=a&b;
     return r;
 }
+static uint8_t lut2_scalar(uint8_t a,uint8_t b,uint8_t t) {
+    unsigned index=((unsigned)(a&1u)<<1)|(unsigned)(b&1u);
+    return (uint8_t)((t>>index)&1u);
+}
 typedef struct { uint64_t a[4],b[4],op0,op1,out[4]; } tile;
 
 /* One bit in each 64-bit plane is one independent four-bit datapath. */
@@ -65,7 +69,7 @@ static int check_gates(void) {
             unsigned av=lane&1u,bv=(lane>>1)&1u;
             if(av)a|=UINT64_C(1)<<lane;
             if(bv)b|=UINT64_C(1)<<lane;
-            if(((t>>((av<<1)|bv))&1u)!=((t>>((av<<1)|bv))&1u))return 0;
+            if(lut2_scalar((uint8_t)av,(uint8_t)bv,(uint8_t)t)!=((t>>((av<<1)|bv))&1u))return 0;
         }
         uint64_t q=lut2(a,b,(uint8_t)t);
         for(unsigned lane=0;lane<64;lane++) {
