@@ -91,6 +91,8 @@ class DurableMessageQueue:
                 );
                 CREATE INDEX IF NOT EXISTS idx_mailbox_delivery
                 ON mailbox_messages(recipient, status, sequence);
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_mailbox_global_message_id
+                ON mailbox_messages(message_id);
                 CREATE INDEX IF NOT EXISTS idx_mailbox_expiry
                 ON mailbox_messages(status, expires_at, lease_until);
             """)
