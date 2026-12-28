@@ -66,7 +66,7 @@ static int profile(unsigned tiles,unsigned rounds){
  uint64_t seed=UINT64_C(0x8d12e5a4c39b760f);
  for(size_t i=0;i<n;i++){initial[i]=rng(&seed);input[i]=rng(&seed);smem[i]=initial[i];sin[i]=input[i];}
  double p0=now_s();
- for(unsigned t=0;t<tiles;t++)for(unsigned b=0;b<64;b++){uint64_t m=UINT64_C(1)<<t%64; (void)m; planes[(size_t)b*tiles+t]=(initial[(size_t)t*64+b]);vinput[(size_t)b*tiles+t]=input[(size_t)t*64+b];}
+ for(unsigned t=0;t<tiles;t++)for(unsigned b=0;b<64;b++){uint64_t pm=0,im=0;for(unsigned l=0;l<64;l++){uint64_t lane=UINT64_C(1)<<l;pm|=((initial[(size_t)t*64+l]>>b)&1u)?lane:0;im|=((input[(size_t)t*64+l]>>b)&1u)?lane:0;}planes[(size_t)b*tiles+t]=pm;vinput[(size_t)b*tiles+t]=im;}
  double p1=now_s();
  double v0=now_s();
  for(unsigned r=0;r<rounds;r++)for(unsigned t=0;t<tiles;t+=MF_VLANES){
@@ -76,7 +76,7 @@ static int profile(unsigned tiles,unsigned rounds){
  }
  double v1=now_s();
  double s0=now_s();for(unsigned r=0;r<rounds;r++)for(size_t i=0;i<n;i++)scalar_block(&smem[i],&sin[i]);double s1=now_s();
- for(unsigned t=0;t<tiles;t++)for(unsigned b=0;b<64;b++)out[(size_t)t*64+b]=planes[(size_t)b*tiles+t];
+ for(unsigned t=0;t<tiles;t++)for(unsigned l=0;l<64;l++){uint64_t value=0,lane=UINT64_C(1)<<l;for(unsigned b=0;b<64;b++)if(planes[(size_t)b*tiles+t]&lane)value|=UINT64_C(1)<<b;out[(size_t)t*64+l]=value;}
  uint64_t hv=UINT64_C(0xcbf29ce484222325),hs=hv;
  for(size_t i=0;i<n;i++){hv=mix(hv,out[i]);hs=mix(hs,smem[i]);}
  sink^=hv^hs;int ok=hv==hs;
