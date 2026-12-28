@@ -103,3 +103,14 @@ adapter.
 - Four external bidirectional DQ ports remain visible.
 - Yosys reports limited support for tri-state logic, so a vendor-specific
   synthesis and pin-level bus check are still required.
+
+
+## Short CE# inactive-gap stress — in progress
+
+The next regression tightens the controller/testbench recovery interval from
+10ns to 5ns. This is below the 10ns local reference-clock period, so the local
+clock need not observe the entire inactive interval. The five-nanosecond
+interval is above the candidate SRAM's 4ns CE# output-disable bound. This
+stress test is intended to validate asynchronous reset assertion and
+synchronised re-arm between back-to-back accesses. The updated run is pending;
+no result is claimed until CI passes.
