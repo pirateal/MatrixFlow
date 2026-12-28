@@ -29,10 +29,10 @@ def main() -> None:
     parser.add_argument("--db", required=True, type=Path)
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--secret-hex", required=True)
+    parser.add_argument("--secret-file", required=True, type=Path)
     args = parser.parse_args()
 
-    secret = bytes.fromhex(args.secret_hex)
+    secret = bytes.fromhex(args.secret_file.read_text(encoding="utf-8").strip())
     queue = DurableTaskQueue(args.db)
     envelope = TileEnvelope(
         session_id="gha-live-wss",
