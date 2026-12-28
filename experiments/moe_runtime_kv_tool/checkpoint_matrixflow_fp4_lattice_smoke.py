@@ -734,12 +734,54 @@ def run_matrixflow_comparison(
                 heldout_reference[token_index], heldout_local[token_index]
             ),
         })
+    # Separately inspect the router's actual top-k choices for every activation.
+    # The expert-compute comparison above intentionally kept routing fixed;
+    # these measurements show how those random held-out vectors would route.
+    heldout_router_routes = []
+    original_expert_set = set(expert_ids)
+    heldout_expert_union = set()
+    for token_index, token_vector in enumerate(heldout_inputs):
+        token_logits = router @ token_vector
+        token_ids, token_weights = select_topk(
+            token_logits.numpy(),
+            top_k,
+            norm_topk_prob=bool(config.get("norm_topk_prob", True)),
+            routed_scaling_factor=float(config.get("routed_scaling_factor", 1.0)),
+        )
+        token_id_list = token_ids.tolist()
+        token_id_set = set(token_id_list)
+        heldout_expert_union.update(token_id_set)
+        heldout_router_routes.append({
+            "token_index": token_index,
+            "selected_expert_ids": token_id_list,
+            "selected_weights": token_weights.tolist(),
+            "overlap_with_original_route": len(token_id_set & original_expert_set),
+            "same_route_as_original": token_id_set == original_expert_set,
+        })
+
+    heldout_router_report = {
+        "router_recomputed_for_all_tokens": True,
+        "routing_input_source": "same seeded synthetic activation batch as held-out compute test",
+        "original_route_expert_ids": expert_ids,
+        "tokens_with_exact_same_expert_set": sum(
+            item["same_route_as_original"] for item in heldout_router_routes
+        ),
+        "mean_overlap_with_original_route": float(np.mean([
+            item["overlap_with_original_route"]
+            for item in heldout_router_routes
+        ])),
+        "unique_expert_count_across_batch": len(heldout_expert_union),
+        "expert_union": sorted(heldout_expert_union),
+        "per_token_routes": heldout_router_routes,
+    }
+
     heldout_batch_report = {
         "token_count_including_original": heldout_token_count,
         "heldout_token_count_excluding_original": heldout_token_count - 1,
         "activation_source": "one original vector plus eight independent seeded Gaussian vectors",
-        "routing_policy": "fixed original selected expert IDs and fixed original router weights; router not rerun for held-out vectors",
+        "routing_policy": "fixed original selected expert IDs and fixed original router weights for the numerical comparison; a separate router-only pass measures the actual per-token top-k route changes",
         "selected_expert_ids": expert_ids,
+        "router_variation": heldout_router_report,
         "signed_int4_metrics": output_metrics(heldout_reference, heldout_int4),
         "expert_local_rank32_hybrid_metrics": output_metrics(
             heldout_reference, heldout_local
