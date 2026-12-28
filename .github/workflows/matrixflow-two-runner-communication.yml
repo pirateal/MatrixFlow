@@ -259,9 +259,9 @@ jobs:
           for f in /tmp/mf-alice-tun.pid /tmp/mf-cloudflared.pid /tmp/mf-controller.pid; do
             [ ! -f "$f" ] || sudo kill "$(cat "$f")" 2>/dev/null || true
           done
-          for i in $(seq 1 60); do
-            RUN_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" 2>/dev/null | jq -r .created_at)"
-          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&since=$RUN_CREATED_AT" 2>/dev/null || echo '[]')"
+          RUN_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" 2>/dev/null | jq -r .created_at)"
+          for i in $(seq 1 10); do
+            comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&since=$RUN_CREATED_AT" 2>/dev/null || echo '[]')"
             printf '%s' "$comments" | jq -e --arg marker "MFCOMM_${GITHUB_RUN_ID}_BOB_PASS" 'any(.[]; .body | contains($marker))' >/dev/null && break
             sleep 2
           done
