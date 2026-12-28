@@ -2,7 +2,7 @@ name: MACA Hardware Discovery and Kernel Tournament
 
 on:
   push:
-    branches: [main, maca-two-runner-pilot, maca-hardware-tournament, maca-native-cpu-tournament]
+    branches: [main, maca-two-runner-pilot, maca-hardware-tournament, maca-native-cpu-tournament, maca-fp4-packed-kernel]
     paths:
       - ".github/workflows/maca-two-runner-pilot.yml"
       - "experiments/maca_pilot/**"
@@ -161,8 +161,8 @@ jobs:
               f.write(f"# Native CPU tournament: {r['hardware_profile']['cpu']['architecture']}\n\n")
               f.write(f"- CPU: {r['hardware_profile']['cpu']['model']}\n")
               f.write(f"- Exact int32 correctness: {'PASS' if r['correct'] else 'FAIL'}\n")
-              f.write(f"- Winner tile: {r['winner_tile']}\n")
-              f.write(f"- Dense NumPy median: {r['dense_numpy']['median_ms']:.4f} ms\n")
-              f.write(f"- Native median: {r['winner_median_ms']:.4f} ms\n")
-              f.write(f"- Native relative change: {r['winner_vs_dense_percent']:+.2f}% (negative is faster)\n")
+              f.write(f"- INT8 winner: tile {r['int8']['winner_tile']} at {r['int8']['winner_median_ms']:.4f} ms\n")
+              f.write(f"- Packed FP4 winner: tile {r['fp4_packed']['winner_tile']} at {r['fp4_packed']['winner_median_ms']:.4f} ms\n")
+              f.write(f"- FP4 vs NumPy int32: {r['fp4_packed']['winner_vs_dense_percent']:+.2f}% (negative is faster)\n")
+              f.write(f"- Packed FP4 input storage reduction: {r['fp4_packed']['input_bytes']['storage_reduction_percent']:.1f}%\n")
           PY
