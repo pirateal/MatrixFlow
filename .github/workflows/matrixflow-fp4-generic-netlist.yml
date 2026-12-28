@@ -30,7 +30,8 @@ jobs:
           python - <<'PY'
           import json
           rows=[json.loads(x) for x in open("fp4-netlist-results/results.jsonl") if x.strip()]
-          assert rows[0]["schema"]=="matrixflow-fp4-generic-netlist-v1"
+          headers=[r for r in rows if r.get("type")=="header"]
+          assert headers and headers[0]["schema"]=="matrixflow-fp4-generic-netlist-v1"
           assert any(r.get("type")=="correctness" and r.get("cycle_rejected") and r.get("reversed_node_order") and r.get("status")=="PASS" for r in rows)
           benches=[r for r in rows if r.get("type")=="bench"]
           assert len(benches)==12
