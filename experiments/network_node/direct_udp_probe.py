@@ -125,7 +125,7 @@ def comment_payload(body, key):
 
 
 def packet(key, session, worker, sequence):
-    payload = (f"MatrixFlow direct UDP probe {session} {worker} {sequence}").encode()
+    payload = hashlib.sha256(f"MatrixFlow direct UDP probe {session} {worker} {sequence}".encode()).digest() * 8
     record = {
         "session": session, "worker": worker, "sequence": sequence,
         "payload": base64.b64encode(payload).decode(),
