@@ -9,6 +9,8 @@ on:
       - "experiments/network_node/tcp_mux.py"
       - "experiments/network_node/reverse_tcp_bridge.py"
       - "experiments/network_node/reverse_tcp_bridge_test.py"
+      - "experiments/network_node/virtual_port_map.py"
+      - "experiments/network_node/virtual_port_map_test.py"
       - "experiments/network_node/README.md"
       - ".github/workflows/matrixflow-remote-tcp-bridge.yml"
 
@@ -31,8 +33,11 @@ jobs:
           python -m py_compile \
             experiments/network_node/tcp_mux.py \
             experiments/network_node/reverse_tcp_bridge.py \
-            experiments/network_node/reverse_tcp_bridge_test.py
+            experiments/network_node/reverse_tcp_bridge_test.py \
+            experiments/network_node/virtual_port_map.py \
+            experiments/network_node/virtual_port_map_test.py
           python experiments/network_node/tcp_mux_test.py
+          python experiments/network_node/virtual_port_map_test.py
           python experiments/network_node/reverse_tcp_bridge_test.py
 
   controller:
@@ -114,10 +119,12 @@ jobs:
           - node_id: worker-01
             role: peer
             target_worker: worker-02
+            target_address: 10.254.0.2
             streams: 2
           - node_id: worker-02
             role: peer
             target_worker: worker-01
+            target_address: 10.254.0.1
             streams: 2
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -135,6 +142,7 @@ jobs:
             --node-id "${{ matrix.node_id }}" \
             --role "${{ matrix.role }}" \
             --target-worker "${{ matrix.target_worker }}" \
+            --target-address "${{ matrix.target_address }}" \
             --streams "${{ matrix.streams }}" \
             --github-token "$GITHUB_TOKEN" \
             --repo "$GITHUB_REPOSITORY" \
