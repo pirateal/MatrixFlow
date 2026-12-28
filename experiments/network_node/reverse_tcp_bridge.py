@@ -683,6 +683,7 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
             raise ValueError("worker requires a controller TLS certificate pin")
         raw_ws = connect_websocket_retry(url, timeout=min(45, timeout))
         ws = TLSByteStream(raw_ws, expected_fingerprint=tls_fingerprint)
+        ws.settimeout(25)
         challenge = recv_frame(ws)
         nonce = challenge.get("nonce")
         if challenge.get("type") != "challenge" or not isinstance(nonce, str) or len(nonce) != 48:
