@@ -67,7 +67,8 @@ module tb_matrixflow_fp4_sram_loader_array_guarded_phys_bus_2x2;
     wire ce00,oe00,we00,ce01,oe01,we01,ce10,oe10,we10,ce11,oe11,we11;
     wire [31:0] wr00,wr01,wr10,wr11,rd00,rd01,rd10,rd11;
     wire drive00,drive01,drive10,drive11;
-    integer i,a,b,c,d,phase,transactions,write_checks,read_checks;\n    integer ce_falls00=0,ce_falls01=0,ce_falls10=0,ce_falls11=0;
+    integer i,a,b,c,d,phase,transactions,write_checks,read_checks;
+    integer ce_falls00=0,ce_falls01=0,ce_falls10=0,ce_falls11=0;
     reg [3:0] v00,v01,v10,expected;
 
     matrixflow_fp4_sram_loader_guarded_phys_bus_2x2 dut (
