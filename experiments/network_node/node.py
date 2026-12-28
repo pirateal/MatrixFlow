@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""MatrixFlow Network Node v0.1: authenticated reverse-control link + FP4 task."""
+import argparse, hashlib, hmac, json, os, platform, socket, ssl, struct, time
+MAX_FRAME = 1 << 20
+
+def send_frame(sock, obj):
+    raw = json.dumps(obj, separators=(",", ":")).encode()
+    if len(raw) > MAX_FRAME: raise ValueError("frame too large")
+    sock.sendall(struct.pack("!I", len(raw)) + raw)
+
+def recv_exact(sock, n):
+    chunks = []
+    while n:
+        b = sock.recv(n)
+        if not b: raise ConnectionError("peer closed")
+        chunks.append(b); n -= len(b)
+    return b"".join(chunks)
+
+def recv_frame(sock):
+    n = struct.unpack("!I", recv_exact(sock, 4))[0]
+    if n <= 0 or n > MAX_FRAME: raise ValueError("invalid frame length")
+    return json.loads(recv_exact(sock, n))
+
+def fp4_add(payload):
+    """Add FP4 integer cells modulo 16, pack two nibbles per byte, report carries."""
+    a, b = payload["a"], payload["b"]
+    if len(a) != len(b) or len(a) > 65536: raise ValueError("invalid vector sizes")
+    if any(not isinstance(x, int) or x < 0 or x > 15 for x in a + b):
+        raise ValueError("FP4 cell outside 0..15")
+    out = [(x + y) & 15 for x, y in zip(a, b)]
+    packed = bytes((out[i] << 4) | (out[i + 1] if i + 1 < len(out) else 0)
+                   for i in range(0, len(out), 2))
+    return {"cells": len(out), "packed_hex": packed.hex(),
+            "sha256": hashlib.sha256(packed).hexdigest(),
+            "carry_count": sum(1 for x, y in zip(a, b) if x + y > 15)}
+
+def sign(secret, challenge):
+    return hmac.new(secret.encode(), challenge.encode(), hashlib.sha256).hexdigest()
+
+def inventory():
+    return {"node": "matrixflow-network-node", "version": "0.1",
+            "os": platform.platform(), "machine": platform.machine(),
+            "cpu": platform.processor(), "logical_cpus": os.cpu_count(),
+            "hostname": socket.gethostname()}
+
+def node_loop(args):
+    while True:
+        try:
+            raw = socket.create_connection((args.controller, args.port), timeout=15)
+            ctx = ssl.create_default_context(cafile=args.ca)
+            with ctx.wrap_socket(raw, server_hostname=args.server_name or args.controller) as s:
+                challenge = os.urandom(24).hex()
+                send_frame(s, {"type": "hello", "node_id": args.node_id,
+                    "challenge": challenge, "proof": sign(args.token, challenge),
+                    "inventory": inventory()})
+                if recv_frame(s).get("type") != "welcome":
+                    raise RuntimeError("controller rejected handshake")
+                while True:
+                    msg = recv_frame(s); typ = msg.get("type")
+                    if typ == "ping":
+                        send_frame(s, {"type": "pong", "t": msg.get("t"), "node_id": args.node_id})
+                    elif typ == "fp4_add":
+                        send_frame(s, {"type": "fp4_result", "task_id": msg.get("task_id"),
+                                       "result": fp4_add(msg["payload"])})
+                    elif typ == "inventory":
+                        send_frame(s, {"type": "inventory", "inventory": inventory()})
+                    elif typ == "shutdown":
+                        send_frame(s, {"type": "bye"}); return
+                    else:
+                        send_frame(s, {"type": "error", "error": "unknown operation"})
+        except (OSError, ssl.SSLError, ConnectionError) as exc:
+            print("RECONNECT", type(exc).__name__, flush=True)
+            time.sleep(5)
+
+def controller(args):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(args.cert, args.key)
+    with socket.socket() as srv:
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind((args.bind, args.port)); srv.listen(8)
+        print(f"listening {args.bind}:{args.port}", flush=True)
+        conn, _ = srv.accept()
+        with ctx.wrap_socket(conn, server_side=True) as s:
+            hello = recv_frame(s); challenge = hello.get("challenge", "")
+            if hello.get("type") != "hello" or not hmac.compare_digest(
+                hello.get("proof", ""), sign(args.token, challenge)):
+                raise PermissionError("node authentication failed")
+            send_frame(s, {"type": "welcome", "session": "mfn-1"})
+            print("AUTHENTICATED", json.dumps(hello.get("inventory", {})), flush=True)
+            send_frame(s, {"type": "ping", "t": time.time()})
+            print("PING", recv_frame(s), flush=True)
+            send_frame(s, {"type": "inventory"})
+            print("INVENTORY", recv_frame(s), flush=True)
+            a = [i % 16 for i in range(257)]
+            b = [(i * 7) % 16 for i in range(257)]
+            send_frame(s, {"type": "fp4_add", "task_id": "fp4-smoke-001",
+                           "payload": {"a": a, "b": b}})
+            got = recv_frame(s)
+            expected = [(x + y) & 15 for x, y in zip(a, b)]
+            packed = bytes((expected[i] << 4) | (expected[i + 1] if i + 1 < len(expected) else 0)
+                           for i in range(0, len(expected), 2))
+            assert got["type"] == "fp4_result"
+            assert got["result"]["sha256"] == hashlib.sha256(packed).hexdigest()
+            assert bytes.fromhex(got["result"]["packed_hex"]) == packed
+            print("FP4_TASK_PASS", json.dumps({"cells": len(a), "bytes": len(packed),
+                  "sha256": hashlib.sha256(packed).hexdigest()}), flush=True)
+            send_frame(s, {"type": "shutdown"})
+            print("SHUTDOWN", recv_frame(s), flush=True)
+
+def main():
+    p = argparse.ArgumentParser()
+    sub = p.add_subparsers(dest="mode", required=True)
+    n = sub.add_parser("node")
+    n.add_argument("--controller", required=True); n.add_argument("--port", type=int, default=9443)
+    n.add_argument("--token", required=True); n.add_argument("--node-id", default="arm64-node")
+    n.add_argument("--ca", required=True); n.add_argument("--server-name")
+    c = sub.add_parser("controller")
+    c.add_argument("--bind", default="0.0.0.0"); c.add_argument("--port", type=int, default=9443)
+    c.add_argument("--token", required=True); c.add_argument("--cert", required=True)
+    c.add_argument("--key", required=True)
+    args = p.parse_args()
+    node_loop(args) if args.mode == "node" else controller(args)
+
+if __name__ == "__main__":
+    main()
