@@ -36,7 +36,7 @@ static void run_case(const char*name,fused_fn fn,const uint8_t*a,const uint8_t*b
  printf("{\"summary\":\"%s\",\"median_s\":%.6f,\"min_s\":%.6f,\"max_s\":%.6f,\"logical_output_GB_s\":%.4f,\"cpu_wall_ratio\":%.4f,\"checksum\":\"%016llx\"}\n",name,s[4],s[0],s[8],(double)bytes/cpu_total/1e9,cpu_total/(TARGET_SECONDS*SAMPLES),(unsigned long long)sink);}
 int main(void){
  uint8_t*a=aligned_alloc(64,N),*b=aligned_alloc(64,N),*c=aligned_alloc(64,N),*d=aligned_alloc(64,N),*ref=aligned_alloc(64,N),*out=aligned_alloc(64,N),*t1=aligned_alloc(64,N),*t2=aligned_alloc(64,N),*f=aligned_alloc(64,N);
- if(!a||!b||!c||!d||!ref||!out||!t1||!t2||!f)return 2;uint32_t x=0x9e3779b9u;
+ if(!a||!b||!c||!d||!ref||!out||!t1||!t2||!f){return 2;}\n uint32_t x=0x9e3779b9u;
  for(size_t i=0;i<N;i++){x^=x<<13;x^=x>>17;x^=x<<5;a[i]=(uint8_t)x;x^=x<<13;x^=x>>17;x^=x<<5;b[i]=(uint8_t)x;x^=x<<13;x^=x>>17;x^=x<<5;c[i]=(uint8_t)x;x^=x<<13;x^=x>>17;x^=x<<5;d[i]=(uint8_t)x;}
  fused_scalar(a,b,c,d,ref,N);mf_fp4_backend be=mf_fp4_choose_backend();fused_fn selected=fused_scalar;const char*name="scalar";
 #if defined(__x86_64__) || defined(__i386__)
