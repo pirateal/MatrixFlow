@@ -77,6 +77,14 @@ OLMOE_1B_7B = ModelProfile(
 )
 
 
+QWEN3_30B_A3B_INSTRUCT_2507 = ModelProfile(
+    name="Qwen3-30B-A3B-Instruct-2507 (INT4 weights / FP16 KV)",
+    layers=48, hidden_size=2048, attention_heads=32, kv_heads=4,
+    head_dim=128, experts=128, top_k=8, expert_intermediate=768,
+    weight_bits=4, kv_bytes=2.0,
+)
+
+
 class CacheCapacityError(RuntimeError):
     pass
 
