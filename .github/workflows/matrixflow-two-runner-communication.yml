@@ -1,0 +1,402 @@
+name: MatrixFlow Two-Runner Bidirectional Communication and SCP
+
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-two-runner-communication.yml
+      - experiments/network_controller/mvtcp_bidir_probe.py
+      - experiments/network_controller/mvtcp_tun_worker.py
+      - experiments/network_controller/agent.py
+      - experiments/network_controller/controller.py
+      - experiments/network_controller/protocol.py
+      - experiments/network_controller/auth.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  id-token: write
+
+concurrency:
+  group: matrixflow-two-runner-communication-${{ github.run_id }}
+  cancel-in-progress: false
+
+env:
+  MFC_RENDEZVOUS_ISSUE: "526"
+  MFC_LOCAL_IP: "10.240.0.1"
+  MFC_REMOTE_IP: "10.240.0.2"
+  MFC_SSH_PORT: "2222"
+
+jobs:
+  machine-a:
+    name: Machine A · x86-64 · large-cache candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Record actual Machine A hardware
+        run: |
+          set -euo pipefail
+          echo "## Machine A · x86-64" >> "$GITHUB_STEP_SUMMARY"
+          lscpu | grep -E 'Model name|Architecture|CPU\(s\)|Socket\(s\)|NUMA node\(s\)' | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -E 'MemTotal|MemAvailable' /proc/meminfo | tee -a "$GITHUB_STEP_SUMMARY"
+          for d in /sys/devices/system/cpu/cpu0/cache/index*; do
+            [ -d "$d" ] || continue
+            printf 'L%s %s %s shared=%s\n' "$(cat "$d/level")" "$(cat "$d/type")" "$(cat "$d/size")" "$(cat "$d/shared_cpu_list")" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Install controller dependencies and create temporary SSH client key
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check "PyJWT[crypto]==2.15.1"
+          ssh-keygen -q -t ed25519 -N "" -C "matrixflow-run-${GITHUB_RUN_ID}" -f /tmp/mf_client_key
+          PUB="$(cat /tmp/mf_client_key.pub)"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments" \
+            -f body="MFCOMM_${GITHUB_RUN_ID}_CLIENT_KEY key=$PUB" >/dev/null
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Start OIDC-authenticated MatrixFlow relay and publish endpoint
+        id: relay
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          config = {
+              "oidc": {
+                  "repository": os.environ["GITHUB_REPOSITORY"],
+                  "repository_id": os.environ["GITHUB_REPOSITORY_ID"],
+                  "ref": os.environ["GITHUB_REF"],
+                  "workflow_ref": os.environ["GITHUB_WORKFLOW_REF"],
+                  "run_id": os.environ["GITHUB_RUN_ID"],
+              },
+              "users": {
+                  "alice": {"audience": "mfc-user-alice", "allow": ["bob"]},
+                  "bob": {"audience": "mfc-user-bob", "allow": ["alice"]},
+              },
+              "limits": {
+                  "max_payload_bytes": 262144,
+                  "max_queue_depth": 128,
+                  "presence_ttl_seconds": 180,
+              },
+          }
+          Path("/tmp/mf-relay-users.json").write_text(json.dumps(config), encoding="utf-8")
+          os.chmod("/tmp/mf-relay-users.json", 0o600)
+          PY
+          python -u experiments/network_controller/controller.py \
+            --config /tmp/mf-relay-users.json --host 127.0.0.1 --port 8767 \
+            > /tmp/mf-controller.log 2>&1 &
+          echo "$!" > /tmp/mf-controller.pid
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8767/health | jq -e '.ok == true' >/dev/null && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8767/health | jq -e '.ok == true' >/dev/null
+          curl -fsSL --retry 3 --retry-delay 2 \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8767 \
+            --output json > /tmp/mf-cloudflared.log 2>&1 &
+          echo "$!" > /tmp/mf-cloudflared.pid
+          URL=""
+          for i in $(seq 1 75); do
+            URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/mf-cloudflared.log | tail -1 || true)"
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          test -n "$URL"
+          READY=0
+          for i in $(seq 1 45); do
+            if curl -fsS --max-time 8 "$URL/health" | jq -e '.ok == true' >/dev/null; then READY=1; break; fi
+            sleep 2
+          done
+          test "$READY" -eq 1
+          echo "MFC_RELAY_READY=PASS"
+          echo "MFC_RELAY_URL=$URL"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments" \
+            -f body="MFCOMM_${GITHUB_RUN_ID}_GATEWAY url=$URL" >/dev/null
+
+      - name: Start Machine A authenticated TUN endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          oidc="$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-alice")"
+          token="$(printf '%s' "$oidc" | jq -r .value)"
+          test -n "$token" && test "$token" != null
+          echo "::add-mask::$token"
+          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
+          URL="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_GATEWAY" '[.[] | select(.body | contains($marker)) | .body] | first // ""' | sed -n 's/.*url=//p')"
+          test -n "$URL"
+          sudo env MFC_TOKEN="$token" python -u experiments/network_controller/mvtcp_tun_worker.py \
+            --url "$URL" --user-id alice --peer-id bob \
+            --local-ip "$MFC_LOCAL_IP" --peer-ip "$MFC_REMOTE_IP" \
+            --role client --transport udp --host-network --hold-open \
+            --ready-file /tmp/mf-alice-ready > /tmp/mf-alice-tun.log 2>&1 &
+          echo "$!" > /tmp/mf-alice-tun.pid
+          for i in $(seq 1 60); do
+            [ -f /tmp/mf-alice-ready ] && break
+            kill -0 "$(cat /tmp/mf-alice-tun.pid)" 2>/dev/null || { cat /tmp/mf-alice-tun.log; exit 1; }
+            sleep 1
+          done
+          test -f /tmp/mf-alice-ready
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments" \
+            -f body="MFCOMM_${GITHUB_RUN_ID}_ALICE_READY" >/dev/null
+          echo "MFC_ALICE_TUN_READY=PASS"
+
+      - name: Wait for Machine B and verify SSH host identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          B_READY=""
+          for i in $(seq 1 180); do
+            comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
+            B_READY="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_BOB_READY" '[.[] | select(.body | contains($marker)) | .body] | first // ""')"
+            [ -n "$B_READY" ] && break
+            sleep 2
+          done
+          test -n "$B_READY"
+          EXPECTED_FP="$(printf '%s' "$B_READY" | sed -n 's/.*hostkey=//p')"
+          test -n "$EXPECTED_FP"
+          ssh-keyscan -T 10 -p "$MFC_SSH_PORT" -t ed25519 "$MFC_REMOTE_IP" \
+            > /tmp/mf_known_hosts 2>/tmp/mf_ssh-keyscan.log
+          ACTUAL_FP="$(ssh-keygen -lf /tmp/mf_known_hosts | awk '{print $2}' | head -1)"
+          echo "EXPECTED_HOSTKEY=$EXPECTED_FP"
+          echo "ACTUAL_HOSTKEY=$ACTUAL_FP"
+          test "$ACTUAL_FP" = "$EXPECTED_FP"
+          echo "MFC_OVERLAY_SSH_HOSTKEY=PASS"
+
+      - name: SCP in both directions over MatrixFlow virtual IPs
+        run: |
+          set -euo pipefail
+          USER_NAME="$(id -un)"
+          dd if=/dev/urandom of=/tmp/mf-upload.bin bs=1024 count=64 status=none
+          LOCAL_SHA="$(sha256sum /tmp/mf-upload.bin | awk '{print $1}')"
+          SSH_OPTS=(-i /tmp/mf_client_key -p "$MFC_SSH_PORT" -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/mf_known_hosts \
+            -o ConnectTimeout=20 -o ServerAliveInterval=5)
+          scp -i /tmp/mf_client_key -P "$MFC_SSH_PORT" -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/mf_known_hosts \
+            -o ConnectTimeout=20 /tmp/mf-upload.bin \
+            "$USER_NAME@$MFC_REMOTE_IP:/tmp/mf-upload-from-a.bin"
+          REMOTE_SHA="$(ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" \
+            "sha256sum /tmp/mf-upload-from-a.bin | awk '{print \\$1}'" | awk '{print $1}')"
+          test "$LOCAL_SHA" = "$REMOTE_SHA"
+          echo "MFC_SCP_A_TO_B_PASS bytes=$(stat -c %s /tmp/mf-upload.bin) sha256=$LOCAL_SHA"
+          ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" \
+            "dd if=/dev/urandom of=/tmp/mf-reply-from-b.bin bs=1024 count=64 status=none"
+          scp -i /tmp/mf_client_key -P "$MFC_SSH_PORT" -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/mf_known_hosts \
+            -o ConnectTimeout=20 "$USER_NAME@$MFC_REMOTE_IP:/tmp/mf-reply-from-b.bin" \
+            /tmp/mf-download-from-b.bin
+          REPLY_SHA="$(ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" \
+            "sha256sum /tmp/mf-reply-from-b.bin | awk '{print \\$1}'" | awk '{print $1}')"
+          LOCAL_REPLY_SHA="$(sha256sum /tmp/mf-download-from-b.bin | awk '{print $1}')"
+          test "$REPLY_SHA" = "$LOCAL_REPLY_SHA"
+          echo "MFC_SCP_B_TO_A_PASS bytes=$(stat -c %s /tmp/mf-download-from-b.bin) sha256=$REPLY_SHA"
+
+      - name: Run bidirectional UDP and multi-stream TCP verification
+        run: |
+          set -euo pipefail
+          python -u experiments/network_controller/mvtcp_bidir_probe.py \
+            --role client --local "$MFC_LOCAL_IP" --peer "$MFC_REMOTE_IP" \
+            --output mvtcp-communication-report.json | tee /tmp/mf-bidir-client.log
+          grep -q "MFCOMM_UDP_CLIENT_PASS" /tmp/mf-bidir-client.log
+          grep -q "MFCOMM_TCP_CLIENT_PASS" /tmp/mf-bidir-client.log
+          grep -q "MFCOMM_BIDIRECTIONAL_PROBE_PASS" /tmp/mf-bidir-client.log
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments" \
+            -f body="MFCOMM_${GITHUB_RUN_ID}_DONE" >/dev/null
+          {
+            echo "## Two-runner communication result"
+            echo "- Authenticated MVTCP TUN: PASS"
+            echo "- SSH host identity over overlay: PASS"
+            echo "- SCP A → B: PASS (64 KiB, SHA-256)"
+            echo "- SCP B → A: PASS (64 KiB, SHA-256)"
+            echo "- UDP request/reply: PASS (16 × 1 KiB)"
+            echo "- TCP: PASS (4 parallel streams, 64 KiB each direction per stream)"
+            echo
+            cat mvtcp-communication-report.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Machine A communication telemetry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-two-runner-machine-a
+          path: |
+            /tmp/mf-controller.log
+            /tmp/mf-cloudflared.log
+            /tmp/mf-alice-tun.log
+            /tmp/mf-bidir-client.log
+            /tmp/mf_ssh-keyscan.log
+            mvtcp-communication-report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Stop services and remove this run's rendezvous comments
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          for f in /tmp/mf-alice-tun.pid /tmp/mf-cloudflared.pid /tmp/mf-controller.pid; do
+            [ ! -f "$f" ] || sudo kill "$(cat "$f")" 2>/dev/null || true
+          done
+          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc" 2>/dev/null || echo '[]')"
+          printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_" '.[] | select(.body | contains($marker)) | .id' | while read -r id; do
+            [ -n "$id" ] || continue
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$id" >/dev/null 2>&1 || true
+          done
+
+  machine-b:
+    name: Machine B · ARM64 · independent worker
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Record actual Machine B hardware
+        run: |
+          set -euo pipefail
+          echo "## Machine B · ARM64" >> "$GITHUB_STEP_SUMMARY"
+          lscpu | grep -E 'Model name|Architecture|CPU\(s\)|Socket\(s\)|NUMA node\(s\)' | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -E 'MemTotal|MemAvailable' /proc/meminfo | tee -a "$GITHUB_STEP_SUMMARY"
+          for d in /sys/devices/system/cpu/cpu0/cache/index*; do
+            [ -d "$d" ] || continue
+            printf 'L%s %s %s shared=%s\n' "$(cat "$d/level")" "$(cat "$d/type")" "$(cat "$d/size")" "$(cat "$d/shared_cpu_list")" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Wait for Machine A relay, key and TUN readiness
+        id: discover
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          URL=""
+          CLIENT_KEY=""
+          ALICE_READY=""
+          for i in $(seq 1 180); do
+            comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
+            URL="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_GATEWAY" '[.[] | select(.body | contains($marker)) | .body] | first // ""' | sed -n 's/.*url=//p')"
+            CLIENT_KEY="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_CLIENT_KEY" '[.[] | select(.body | contains($marker)) | .body] | first // ""' | sed -n 's/.*key=//p')"
+            ALICE_READY="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_ALICE_READY" '[.[] | select(.body | contains($marker)) | .body] | first // ""')"
+            if [ -n "$URL" ] && [ -n "$CLIENT_KEY" ] && [ -n "$ALICE_READY" ]; then break; fi
+            sleep 2
+          done
+          test -n "$URL" && test -n "$CLIENT_KEY" && test -n "$ALICE_READY"
+          printf 'restrict %s\n' "$CLIENT_KEY" > /tmp/mf_authorized_keys
+          chmod 600 /tmp/mf_authorized_keys
+          echo "MFC_MACHINE_A_RENDEZVOUS=PASS"
+
+      - name: Install OpenSSH server and create restricted overlay endpoint
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-server
+          sudo ssh-keygen -A
+          sudo mkdir -p /run/sshd
+          sudo install -o root -g root -m 600 /tmp/mf_authorized_keys /etc/ssh/mf_authorized_keys
+          echo "MFC_SSH_HOSTKEY_SHA256=$(sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')"
+          echo "MFC_SSHD_INSTALLED=PASS"
+
+      - name: Start Machine B authenticated TUN endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
+          URL="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_GATEWAY" '[.[] | select(.body | contains($marker)) | .body] | first // ""' | sed -n 's/.*url=//p')"
+          oidc="$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-bob")"
+          token="$(printf '%s' "$oidc" | jq -r .value)"
+          test -n "$token" && test "$token" != null
+          echo "::add-mask::$token"
+          sudo env MFC_TOKEN="$token" python -u experiments/network_controller/mvtcp_tun_worker.py \
+            --url "$URL" --user-id bob --peer-id alice \
+            --local-ip "$MFC_REMOTE_IP" --peer-ip "$MFC_LOCAL_IP" \
+            --role echo --transport udp --host-network --hold-open \
+            --ready-file /tmp/mf-bob-ready > /tmp/mf-bob-tun.log 2>&1 &
+          echo "$!" > /tmp/mf-bob-tun.pid
+          for i in $(seq 1 60); do
+            [ -f /tmp/mf-bob-ready ] && break
+            kill -0 "$(cat /tmp/mf-bob-tun.pid)" 2>/dev/null || { cat /tmp/mf-bob-tun.log; exit 1; }
+            sleep 1
+          done
+          test -f /tmp/mf-bob-ready
+          sudo /usr/sbin/sshd -D -e -f /etc/ssh/sshd_config -p "$MFC_SSH_PORT" \
+            -o "ListenAddress=$MFC_REMOTE_IP" \
+            -o AuthorizedKeysFile=/etc/ssh/mf_authorized_keys \
+            -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
+            -o PubkeyAuthentication=yes -o PermitRootLogin=no \
+            -o AllowTcpForwarding=no -o X11Forwarding=no -o PermitTunnel=no \
+            -o "AllowUsers=$(id -un)" -o PidFile=/tmp/mf-sshd.pid \
+            > /tmp/mf-sshd.log 2>&1 &
+          echo "$!" > /tmp/mf-sshd.pid
+          for i in $(seq 1 30); do
+            sudo ss -lnt | grep -q "10.240.0.2:$MFC_SSH_PORT" && break
+            sleep 1
+          done
+          sudo ss -lnt | grep -q "10.240.0.2:$MFC_SSH_PORT"
+          python -u experiments/network_controller/mvtcp_bidir_probe.py \
+            --role server --bind "$MFC_REMOTE_IP" --ready-file /tmp/mf-probe-ready \
+            > /tmp/mf-bidir-server.log 2>&1 &
+          echo "$!" > /tmp/mf-bidir-server.pid
+          for i in $(seq 1 30); do
+            [ -f /tmp/mf-probe-ready ] && break
+            kill -0 "$(cat /tmp/mf-bidir-server.pid)" 2>/dev/null || { cat /tmp/mf-bidir-server.log; exit 1; }
+            sleep 1
+          done
+          test -f /tmp/mf-probe-ready
+          FP="$(sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments" \
+            -f body="MFCOMM_${GITHUB_RUN_ID}_BOB_READY hostkey=$FP" >/dev/null
+          echo "MFC_BOB_TUN_SSH_PROBE_READY=PASS"
+
+      - name: Wait for Machine A tests and verify server results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          DONE=0
+          for i in $(seq 1 300); do
+            comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
+            if printf '%s' "$comments" | jq -e --arg marker "MFCOMM_${GITHUB_RUN_ID}_DONE" 'any(.[]; .body | contains($marker))' >/dev/null; then DONE=1; break; fi
+            kill -0 "$(cat /tmp/mf-bob-tun.pid)" 2>/dev/null || { cat /tmp/mf-bob-tun.log; exit 1; }
+            kill -0 "$(cat /tmp/mf-bidir-server.pid)" 2>/dev/null || { cat /tmp/mf-bidir-server.log; exit 1; }
+            sleep 2
+          done
+          test "$DONE" -eq 1
+          wait "$(cat /tmp/mf-bidir-server.pid)"
+          grep -q "MFCOMM_UDP_SERVER_PASS" /tmp/mf-bidir-server.log
+          grep -q "MFCOMM_TCP_SERVER_PASS" /tmp/mf-bidir-server.log
+          grep -q "MFCOMM_SERVER_PASS" /tmp/mf-bidir-server.log
+          echo "MFC_MACHINE_B_BIDIRECTIONAL_SERVER=PASS"
+          cat /tmp/mf-bidir-server.log
+
+      - name: Upload Machine B communication telemetry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-two-runner-machine-b
+          path: |
+            /tmp/mf-bob-tun.log
+            /tmp/mf-sshd.log
+            /tmp/mf-bidir-server.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Stop Machine B services
+        if: always()
+        run: |
+          set +e
+          for f in /tmp/mf-bidir-server.pid /tmp/mf-sshd.pid /tmp/mf-bob-tun.pid; do
+            [ ! -f "$f" ] || sudo kill "$(cat "$f")" 2>/dev/null || true
+          done
