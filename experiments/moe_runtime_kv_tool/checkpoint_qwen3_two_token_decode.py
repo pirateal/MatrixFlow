@@ -42,6 +42,7 @@ from checkpoint_matrixflow_fp4_lattice_smoke import (
     output_metrics,
 )
 from checkpoint_sparse_layer_smoke import select_topk
+from kv_payload_store import PagedKVPayloadCache
 
 
 def select_one_token_text(tokenizer: Any) -> tuple[str, int]:
@@ -274,6 +275,51 @@ def run_two_token_decode(
             "causal_attention_probabilities_shape": list(probabilities.shape),
             "causal_attention_probabilities": probabilities.tolist(),
         })
+
+    # Serialize the actual per-token K/V tensors in the model's BF16 cache
+    # format and round-trip them through a bounded file-backed page store.
+    kv_bytes_per_token = 2 * kv_heads * head_dim * 2
+    serialized_kv_payloads = []
+    for key, value in zip(key_cache_steps, value_cache_steps):
+        key_bf16 = key.to(torch.bfloat16).contiguous()
+        value_bf16 = value.to(torch.bfloat16).contiguous()
+        key_bytes = key_bf16.view(torch.uint8).numpy().tobytes()
+        value_bytes = value_bf16.view(torch.uint8).numpy().tobytes()
+        serialized_kv_payloads.append(key_bytes + value_bytes)
+    if any(len(payload) != kv_bytes_per_token for payload in serialized_kv_payloads):
+        raise CheckpointMetadataError("serialized K/V token payload has an unexpected byte count")
+
+    with PagedKVPayloadCache(
+        kv_bytes_per_token=kv_bytes_per_token,
+        page_tokens=16,
+        max_pages=2,
+        backing="file",
+    ) as payload_cache:
+        payload_cache.create_sequence("qwen3-layer0")
+        for payload in serialized_kv_payloads:
+            payload_cache.append("qwen3-layer0", [payload])
+        roundtrip_payloads = [
+            payload_cache.read_token("qwen3-layer0", index)
+            for index in range(len(serialized_kv_payloads))
+        ]
+        kv_payload_roundtrip_exact = (
+            roundtrip_payloads == serialized_kv_payloads
+        )
+        if not kv_payload_roundtrip_exact:
+            raise CheckpointMetadataError("file-backed KV payload round trip was not byte exact")
+        kv_payload_store_report = payload_cache.stats()
+        kv_payload_store_report.update({
+            "tokens_written": len(serialized_kv_payloads),
+            "kv_bytes_per_token_bf16": kv_bytes_per_token,
+            "payload_bytes_written": sum(map(len, serialized_kv_payloads)),
+            "payload_bytes_read_back": sum(map(len, roundtrip_payloads)),
+            "roundtrip_byte_exact": kv_payload_roundtrip_exact,
+            "token_payload_sha256": [
+                hashlib.sha256(payload).hexdigest()
+                for payload in serialized_kv_payloads
+            ],
+        })
+
     moe_inputs_tensor = torch.stack(moe_inputs)
     residual_tensor = torch.stack(attention_outputs)
 
@@ -462,6 +508,7 @@ def run_two_token_decode(
             ),
             "note": "the CPU reference keeps projected K/V in FP32; BF16 bytes are separately reported as the model-format cache budget",
         },
+        "kv_payload_store": kv_payload_store_report,
         "attention": {
             "query_heads": q_heads,
             "kv_heads": kv_heads,
