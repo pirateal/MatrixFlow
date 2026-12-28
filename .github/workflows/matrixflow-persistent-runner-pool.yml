@@ -46,6 +46,7 @@ jobs:
           sparse-checkout: |
             experiments/runner_pool
             experiments/runner_probe
+          sparse-checkout-cone-mode: false
       - name: Inventory and run long-lived worker
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
