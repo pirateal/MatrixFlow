@@ -105,6 +105,7 @@ jobs:
 
           if [ "$RC" -ne 0 ]; then
             echo "Single-runner inference did not complete; see captured logs." | tee -a reports/inference-summary.txt
+            exit 1
           fi
 
       - name: Upload benchmark evidence
