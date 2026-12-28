@@ -250,7 +250,7 @@ def validate_checkpoint_metadata(
         observed_shapes[name] = observed
 
     expert_pattern = re.compile(
-        r"^model\\.layers\\.(\\d+)\\.mlp\\.experts\\.(\\d+)\\."
+        r"^model\.layers\.(\d+)\.mlp\.experts\.(\d+)\."
         r"(gate_proj|up_proj|down_proj)\\.weight$"
     )
     expert_tensors: dict[tuple[int, int], set[str]] = {}
