@@ -40,6 +40,21 @@ jobs:
           grep -q 'MATRIXFLOW_CACHE_NIC_PASS' reports/cache-nic-1024.txt
           grep -q 'MATRIXFLOW_CACHE_NIC_PASS' reports/cache-nic-4096.txt
           grep -q 'MATRIXFLOW_CACHE_NIC_PASS' reports/cache-nic-32768.txt
+      - name: Install RTL verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog yosys
+      - name: Simulate combinational NIC RTL
+        run: |
+          iverilog -g2012 -s tb_matrixflow_cache_nic_core -o cache-nic-rtl-test \
+            experiments/cache_nic/rtl/matrixflow_cache_nic_core.sv \
+            experiments/cache_nic/rtl/tb_matrixflow_cache_nic_core.sv
+          vvp cache-nic-rtl-test | tee reports/cache-nic-rtl.txt
+          grep -q 'MATRIXFLOW_CACHE_NIC_RTL_PASS' reports/cache-nic-rtl.txt
+      - name: Synthesize combinational datapath and report logic
+        run: |
+          yosys -p 'read_verilog -sv experiments/cache_nic/rtl/matrixflow_cache_nic_core.sv; hierarchy -top matrixflow_cache_nic_core; proc; opt; techmap; opt; stat' \
+            | tee reports/cache-nic-yosys.txt
       - name: Publish benchmark results
         uses: actions/upload-artifact@v4
         with:
