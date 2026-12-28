@@ -1,0 +1,31 @@
+name: MatrixFlow TCP Multiplexed Reverse Tunnel Test
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - "experiments/network_node/tcp_mux.py"
+      - "experiments/network_node/tcp_mux_test.py"
+      - ".github/workflows/matrixflow-tcp-mux-test.yml"
+permissions:
+  contents: read
+jobs:
+  tcp-mux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-three-architecture-lab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile transport and test
+        run: |
+          python -m py_compile experiments/network_node/tcp_mux.py experiments/network_node/tcp_mux_test.py
+          python experiments/network_node/tcp_mux_test.py
+      - name: Regression-test existing TLS reverse link
+        run: |
+          python -m py_compile experiments/network_node/node.py experiments/network_node/integration_test.py
+          python experiments/network_node/integration_test.py
