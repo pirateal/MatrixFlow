@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   group: matrixflow-petals-live-dashboard-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   MODEL_NAME: bigscience/bloom-1b1
