@@ -99,10 +99,10 @@ int main(int argc, char **argv) {
                 printf("%s{\"working_set_bytes\":%zu,\"passes_per_repeat\":%" PRIu64 ",\"output_bytes_per_repeat\":%" PRIu64 ",\"median_seconds\":%.9f,\"logical_output_GB_per_s\":%.6f,\"ns_per_output_byte\":%.6f,\"checksum\":\"%016" PRIx64 "\"}",
                        p ? "," : "", n, passes, processed, seconds,
                        bytes_per_second / 1e9, ns_per_byte, checksum);
+                all_checksums ^= checksum;
             }
         }
         printf("]}");
-        all_checksums ^= checksum;
         if (k + 1 == backend_count) printf("\n");
     }
     printf("],\"checksum_fold\":\"%016" PRIx64 "\"}\n", all_checksums);
