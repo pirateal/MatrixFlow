@@ -19,6 +19,16 @@ static double monotonic_seconds(void) {
     return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
 
+static uint32_t permute_index(uint32_t x, uint32_t mask) {
+    /* Each operation is bijective modulo a power of two. */
+    x ^= x << 13;
+    x *= 0x9e3779b1u;
+    x ^= x << 17;
+    x *= 0x85ebca6bu;
+    x ^= x << 5;
+    return x & mask;
+}
+
 static uint64_t pointer_chase(volatile const uint32_t *next, uint32_t index, uint64_t accesses) {
     uint64_t i;
     for (i = 0; i < accesses; ++i) index = next[index];
@@ -56,7 +66,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "accesses must be >= 1000 and repeats must equal 3\n");
         return 2;
     }
-    printf("{\"schema\":\"matrixflow-cache-working-set-v1\",\"accesses_per_repeat\":%" PRIu64 ",\"repeats\":3,\"clock\":\"CLOCK_MONOTONIC\",\"pointer_type\":\"dependent_random_index_chain\",\"sequential_bytes_per_repeat_target\":%u,\"profiles\":[\n", accesses, 16u << 20);
+    printf("{\"schema\":\"matrixflow-cache-working-set-v1\",\"accesses_per_repeat\":%" PRIu64 ",\"repeats\":3,\"clock\":\"CLOCK_MONOTONIC\",\"pointer_type\":\"dependent_nonlinear_permutation_chain\",\"cycle_validation\":\"verified_full_cycle\",\"sequential_bytes_per_repeat_target\":%u,\"profiles\":[\n", accesses, 16u << 20);
     for (i = 0; i < PROFILE_COUNT; ++i) {
         size_t bytes = profiles[i];
         size_t count = bytes / sizeof(uint32_t);
@@ -70,11 +80,17 @@ int main(int argc, char **argv) {
             fprintf(stderr, "allocation failed for %zu bytes\n", bytes);
             return 1;
         }
-        /* An odd multiplier creates one full-cycle permutation modulo 2^k. */
+        /* Link a full-cycle nonlinear permutation into one dependent-load chain. */
         for (j = 0; j < count; ++j) {
-            uint32_t a = (uint32_t)(((uint64_t)j * 2654435761u + 1013904223u) & (count - 1u));
-            uint32_t b = (uint32_t)((((uint64_t)(j + 1u) * 2654435761u) + 1013904223u) & (count - 1u));
+            uint32_t a = permute_index((uint32_t)j, (uint32_t)(count - 1u));
+            uint32_t b = permute_index((uint32_t)(j + 1u), (uint32_t)(count - 1u));
             next[a] = b;
+        }
+        /* Exactly count dependent loads must return to node zero. */
+        if (pointer_chase(next, 0u, (uint64_t)count) != (uint64_t)count) {
+            fprintf(stderr, "permutation cycle validation failed for %zu bytes\n", bytes);
+            free(next);
+            return 1;
         }
         for (r = 0; r < 3; ++r) {
             double start = monotonic_seconds();
