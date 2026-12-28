@@ -574,6 +574,10 @@ def worker_main(args):
         print(json.dumps({"event": "OVERLAY_TCP_REACHABILITY_PASS",
                           "worker": node_id, "results": results}), flush=True)
 
+        if args.slurm_test:
+            from slurm_overlay import run_worker
+            run_worker(node_id)
+
         # Keep the TUN and multiplexed link alive until the controller has
         # received all four reports and closes the fabric.
         while not mux._closed.wait(0.25):
@@ -626,6 +630,9 @@ def controller_main(args):
             "reports": controller.router.reports,
             "router_stats": controller.router.stats(),
         }, sort_keys=True), flush=True)
+        if args.hold_after_report:
+            print("SLURM_OVERLAY_HOLD_SECONDS " + str(args.hold_after_report), flush=True)
+            time.sleep(args.hold_after_report)
         return 0
     finally:
         controller.close()
@@ -646,6 +653,7 @@ def main():
     c.add_argument("--head-sha", default=os.getenv("GITHUB_SHA"))
     c.add_argument("--issue-number", type=int, default=ISSUE_NUMBER)
     c.add_argument("--timeout", type=int, default=210)
+    c.add_argument("--hold-after-report", type=int, default=0)
 
     w = sub.add_parser("worker")
     w.add_argument("--node-id", choices=sorted(NODE_IPS), required=True)
@@ -657,6 +665,7 @@ def main():
     w.add_argument("--issue-number", type=int, default=ISSUE_NUMBER)
     w.add_argument("--timeout", type=int, default=210)
     w.add_argument("--test-timeout", type=int, default=50)
+    w.add_argument("--slurm-test", action="store_true")
 
     args = parser.parse_args()
     if args.mode == "controller":
