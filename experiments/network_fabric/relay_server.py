@@ -64,6 +64,37 @@ def cached_token_is_valid(expires_at, now=None):
     return float(expires_at) > current_time
 
 
+
+def client_job_state(jobs):
+    """Return the ARM64 client job status from a workflow jobs response."""
+    for job in jobs:
+        if job.get("name") == "HTTPS relay client / Ubuntu ARM64":
+            return job.get("status"), job.get("conclusion")
+    return None
+
+
+def wait_for_client_job(token, run_id, timeout_seconds=180):
+    """Keep the relay alive only until the matching ARM64 job completes."""
+    url = (
+        "https://api.github.com/repos/"
+        + REPO
+        + "/actions/runs/"
+        + str(run_id)
+        + "/jobs?per_page=100"
+    )
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        payload = api("GET", url, token)
+        state = client_job_state(payload.get("jobs", []))
+        if state and state[0] == "completed":
+            if state[1] != "success":
+                raise RuntimeError("ARM64 client job completed with " + str(state[1]))
+            print("ARM64 client job completed; stopping relay", flush=True)
+            return
+        time.sleep(min(3.0, max(0.1, deadline - time.monotonic())))
+    raise TimeoutError("ARM64 client job did not complete before relay timeout")
+
+
 def download_cloudflared(token):
     arch = (
         "arm64"
@@ -256,7 +287,7 @@ def main():
         )
         comment_id = created["id"]
         print(json.dumps({"event": "tunnel_online", **state}), flush=True)
-        time.sleep(args.duration_seconds)
+        wait_for_client_job(token, run_id, timeout_seconds=args.duration_seconds)
     finally:
         if comment_id:
             try:

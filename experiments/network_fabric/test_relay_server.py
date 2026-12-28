@@ -87,6 +87,19 @@ class RelayProtocolTests(unittest.TestCase):
         self.assertFalse(server.cached_token_is_valid(200, now=200))
         self.assertFalse(server.cached_token_is_valid(200, now=201))
 
+    def test_client_job_state_ignores_other_jobs(self):
+        jobs = [
+            {"name": "HTTPS relay server / Ubuntu x64", "status": "in_progress"},
+            {"name": "HTTPS relay client / Ubuntu ARM64", "status": "queued", "conclusion": None},
+        ]
+        self.assertEqual(server.client_job_state(jobs), ("queued", None))
+
+    def test_client_job_state_reports_completed_client(self):
+        jobs = [
+            {"name": "HTTPS relay client / Ubuntu ARM64", "status": "completed", "conclusion": "success"}
+        ]
+        self.assertEqual(server.client_job_state(jobs), ("completed", "success"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

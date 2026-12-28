@@ -31,7 +31,7 @@ Reported payload throughput is useful payload bytes divided by request/echo roun
 - Payloads are capped at 1 MiB and must match the declared SHA-256 digest.
 - Only synthetic generated data is sent.
 - The server binds to loopback; `cloudflared` is the only ingress path.
-- The tunnel and server are terminated at job completion. The cloudflared output reader is isolated in a daemon thread so a quiet pipe cannot block the startup deadline.
+- The relay polls the same workflow run for the ARM64 client job and shuts down immediately after the client finishes uploading its artifact; a bounded timeout handles a stalled or missing client. The tunnel and server are terminated at job completion. The cloudflared output reader is isolated in a daemon thread so a quiet pipe cannot block the startup deadline.
 
 This validates a centrally relayed application data plane. It does not prove direct runner-to-runner TCP, UDP, RDMA, or QUIC connectivity. WebSocket/QUIC comparison and direct peer paths remain separate experiments.
 
