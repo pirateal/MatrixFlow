@@ -1,0 +1,129 @@
+name: MatrixFlow Embodied Intelligence Live Browser Trial
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-embodied-live
+  cancel-in-progress: true
+
+jobs:
+  coordinator:
+    name: Runner 0 — secure relay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install relay dependencies and tunnel
+        run: |
+          set -euo pipefail
+          python -m pip install --user 'websockets==12.0'
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+      - name: Start relay and publish temporary endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          export MF_EI_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          echo "::add-mask::$MF_EI_TOKEN"
+          echo "$MF_EI_TOKEN" > /tmp/mf-ei-token
+          nohup env MF_EI_TOKEN="$MF_EI_TOKEN" python experiments/embodied_intelligence/live/relay.py >/tmp/mf-ei-relay.log 2>&1 &
+          for i in $(seq 1 30); do grep -q MF_EI_RELAY_READY /tmp/mf-ei-relay.log && break; sleep 1; done
+          grep -q MF_EI_RELAY_READY /tmp/mf-ei-relay.log
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8765 >/tmp/mf-ei-tunnel.log 2>&1 &
+          for i in $(seq 1 60); do
+            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/mf-ei-tunnel.log | head -n1 || true)
+            test -n "$URL" && break
+            sleep 2
+          done
+          test -n "${URL:-}"
+          WSS_URL="${URL/https:/wss:}"
+          mkdir -p /tmp/mf-ei-bootstrap
+          printf '%s\n' "$WSS_URL" > /tmp/mf-ei-bootstrap/endpoint.txt
+          printf '%s\n' "$MF_EI_TOKEN" > /tmp/mf-ei-bootstrap/token.txt
+          {
+            echo "## MatrixFlow live browser observer"
+            echo
+            echo "**WebSocket endpoint:** `$WSS_URL`"
+            echo
+            echo "**One-run token:** `$MF_EI_TOKEN`"
+            echo
+            echo "Keep this summary private. The endpoint and token expire when this workflow ends."
+            echo
+            echo "Windows setup: see `experiments/embodied_intelligence/live/README.md` on branch `mf-embodied-intelligence-live`."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "MF_EI_TUNNEL_READY=true"
+          sleep 1500
+      - name: Stop relay and tunnel
+        if: always()
+        run: |
+          pkill -f cloudflared || true
+          pkill -f 'experiments/embodied_intelligence/live/relay.py' || true
+
+  vision:
+    name: Runner 1 — vision worker
+    needs: coordinator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install vision dependencies
+        run: |
+          python -m pip install --user 'websockets==12.0' 'ultralytics==8.3.0' pillow
+      - name: Wait for coordinator endpoint and run YOLO worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/mf-ei-bootstrap
+          for i in $(seq 1 120); do
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-ei-bootstrap --dir /tmp/mf-ei-bootstrap >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          test -s /tmp/mf-ei-bootstrap/endpoint.txt
+          export MF_EI_RELAY="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
+          export MF_EI_TOKEN="$(cat /tmp/mf-ei-bootstrap/token.txt)"
+          export MF_EI_ROLE=vision
+          python experiments/embodied_intelligence/live/worker.py
+      - name: Stop vision worker
+        if: always()
+        run: pkill -f 'live/worker.py' || true
+
+  spatial:
+    name: Runner 2 — spatial worker
+    needs: coordinator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install spatial dependencies
+        run: python -m pip install --user 'websockets==12.0'
+      - name: Wait for coordinator endpoint and run spatial worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/mf-ei-bootstrap
+          for i in $(seq 1 120); do
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-ei-bootstrap --dir /tmp/mf-ei-bootstrap >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          test -s /tmp/mf-ei-bootstrap/endpoint.txt
+          export MF_EI_RELAY="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
+          export MF_EI_TOKEN="$(cat /tmp/mf-ei-bootstrap/token.txt)"
+          export MF_EI_ROLE=spatial
+          python experiments/embodied_intelligence/live/worker.py
+      - name: Stop spatial worker
+        if: always()
+        run: pkill -f 'live/worker.py' || true
