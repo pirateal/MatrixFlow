@@ -24,7 +24,7 @@ jobs:
       - name: Install Icarus Verilog
         run: |
           sudo apt-get update
-          sudo apt-get install -y iverilog
+          sudo apt-get install -y iverilog yosys
       - name: Generate four-tile FP4 configuration image
         run: |
           mkdir -p fp4-array-image
@@ -52,11 +52,30 @@ jobs:
             experiments/cache_circuits/tb_fp4_sram_loader_array_2x2.sv
           vvp fp4_sram_loader_array_tb +IMAGE=fp4-array-image/fp4_sram_loader_array.mem | tee fp4-sram-loader-array-results.txt
           grep -q "PASS: 512 SRAM writes loaded four different FP4 functions" fp4-sram-loader-array-results.txt
+      - name: Inspect synthesized asynchronous SRAM-loaded array
+        run: |
+          yosys -p "read_verilog -sv experiments/cache_circuits/fp4_async_tile.sv experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv experiments/cache_circuits/fp4_sram_loader_array_2x2.sv; hierarchy -check -top matrixflow_fp4_sram_loader_array_2x2; proc; flatten; opt; check; stat; write_json fp4_sram_loader_array_netlist.json" | tee fp4-sram-loader-array-synth.log
+          python - <<'PY'
+          import json
+          design=json.load(open("fp4_sram_loader_array_netlist.json"))
+          module=design["modules"]["matrixflow_fp4_sram_loader_array_2x2"]
+          cells=module.get("cells",{})
+          types=[cell["type"].lower() for cell in cells.values()]
+          latches=sum("dlatch" in cell_type for cell_type in types)
+          edge=[cell_type for cell_type in types if "dff" in cell_type or "adff" in cell_type]
+          clocks=[name for name in module.get("ports",{}) if "clk" in name.lower() or "clock" in name.lower()]
+          assert latches==4, f"expected four C-element latches, got {latches}: {types}"
+          assert not edge, f"unexpected edge-triggered storage: {edge}"
+          assert not clocks, f"unexpected clock inputs: {clocks}"
+          print(f"PASS: SRAM-loaded array has {latches} C-element latches, no edge-triggered storage, no clock port; {len(cells)} generic cells")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: matrixflow-fp4-sram-loaded-array-2x2
           path: |
             fp4-sram-loader-array-results.txt
+            fp4-sram-loader-array-synth.log
+            fp4_sram_loader_array_netlist.json
             fp4-array-image/
           retention-days: 14
