@@ -908,7 +908,7 @@ jobs:
           assert moe["model"]["total_parameters"] == "14.3B"
           assert moe["model"]["active_parameters"] == "2.7B"
           for result in report["models"]:
-              assert result["model"]["filename"].endswith("Q4_K_M.gguf")
+              assert result["model"]["filename"].lower().endswith("q4_k_m.gguf")
               assert result["model_file_bytes"] > 100_000_000
               assert result["model"]["resolved_revision"]
               assert len(result["runs"]) == 2
