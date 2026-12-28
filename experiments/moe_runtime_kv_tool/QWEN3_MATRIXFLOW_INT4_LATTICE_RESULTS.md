@@ -78,24 +78,57 @@ This is the first Qwen3 result in this experiment where a MatrixFlow lattice can
 
 Full validation workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52286772256
 
+## Actual per-token routing: two-token dynamic expert union
+
+The previous nine-vector comparison held the original route fixed to isolate the expert-function error. A separate bounded test then reran the real Qwen3 layer-0 router independently for two activations (the original deterministic vector and the first seeded held-out vector), fetched the union of their selected expert IDs, and executed each token with its own top-8 IDs and routing weights.
+
+| Token | Actual top-8 expert IDs |
+|---|---|
+| 0 (original) | `119, 72, 51, 107, 46, 17, 85, 1` |
+| 1 (held-out) | `120, 39, 13, 20, 29, 80, 62, 47` |
+
+The two routes have a 16-expert union. Only those experts' three BF16 projection tensors were range-fetched: 48 tensors, 150,994,944 bytes (144 MiB). No other checkpoint weights were fetched and the full model was not downloaded.
+
+| Two-token dynamically routed output | Relative L2 error | Cosine similarity |
+|---|---:|---:|
+| Plain signed INT4 | 0.11030 | 0.99395 |
+| Rank-32 expert-local lattice + INT4 residual | 0.08802 | 0.99622 |
+
+The hybrid improved relative L2 error for both individual tokens:
+
+| Token | Plain INT4 relative L2 | Rank-32 hybrid relative L2 |
+|---|---:|---:|
+| 0 | 0.09544 | 0.07493 |
+| 1 | 0.12382 | 0.09977 |
+
+Storage for the 16-expert union was 150,994,944 bytes in BF16, 38,928,384 bytes in INT4 (3.88× smaller), and 66,453,504 bytes for the rank-32 hybrid (2.27× smaller). The hybrid uses about 1.71× the INT4 storage for lower measured output error on these two routes.
+
+All three hybrid projection banks selected `shared_expert_lattice_plus_int4_residual`. This is the first test in this branch that validates the hybrid with different router-selected expert sets for different tokens, rather than forcing both tokens through one fixed expert bank.
+
+Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52288489981
+
+Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52288489981/artifacts/18047011928
+
+**Limitations:** both activations are deterministic synthetic vectors, not hidden states produced by preceding transformer layers. This is two tokens, one layer, and one small dynamic expert union. It is not full Qwen3 inference, and it does not establish accuracy across arbitrary prompts, layers, or contexts.
+
 ## Interpretation and next design
 
 The result rejects this specific shared-basis rank-8 configuration for real pretrained Qwen3 expert weights. It does not reject MatrixFlow lattices generally. Sharing the same row and column bases across eight unrelated routed experts is too restrictive for these gate/up/down matrices.
 
-The next experiment should test the rank-32 hybrid on a held-out activation batch and additional routed tokens before changing the factorization geometry. The current single-sample result suggests the following sequence:
+The two-token dynamic-route result advances beyond the fixed-route nine-vector diagnostic, but it is still a very small sample. The next experiments should:
 
-1. Validate rank-32 expert-local lattice + INT4 residual on a small held-out batch and varied activation directions; require the rank and expert route to remain explicit in every report.
-2. Compare rank 32 against INT4 on more layers, especially layers with different router/expert statistics.
-3. Test controlled sharing between experts only where measured basis similarity supports it, rather than forcing a common basis across every selected expert.
-4. Keep signed INT4 as a fallback; select the hybrid only when both the accuracy budget and storage budget pass on held-out activations.
+1. Increase the dynamic-route batch in stages and report the expert-union size, bytes fetched, working-set residency, and per-token quality; avoid large unconstrained sweeps.
+2. Validate rank-32 hybrid against INT4 on additional layers and model-produced hidden states from preceding attention/transformer computation.
+3. Test controlled sharing between experts only where measured basis similarity supports it, rather than forcing a common basis across all selected experts.
+4. Keep signed INT4 as the deterministic fallback; select the hybrid only when both accuracy and storage budgets pass on held-out routed tokens.
 
 All future tests should compare against the same BF16 checkpoint path and report projection-level and complete sparse-block errors. The current result uses one synthetic activation and one routed layer; it is not evidence about all model layers or prompt distributions.
 
 ## Reproduction
 
-Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52286772256
+Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52288489981
 
-Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52286772256/artifacts/18047540315
+Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52288489981/artifacts/18047011928
 
 Runner command:
 
@@ -105,4 +138,4 @@ python experiments/moe_runtime_kv_tool/checkpoint_matrixflow_fp4_lattice_smoke.p
   --layer 0 --seed 20261228 --rank 8
 ```
 
-All eight jobs in the referenced workflow passed, including the 40 existing MoE regression tests.
+All eight jobs in the referenced workflow passed, including the 40 existing MoE regression tests and the two-token dynamic-route execution.
