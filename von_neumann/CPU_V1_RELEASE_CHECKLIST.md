@@ -17,3 +17,12 @@
 
 ## Integration note
 The CPU is a functional synchronous 16-bit RTL candidate. Do not describe it as a completed physical processor or clockless MatrixFlow implementation. The remaining gate is engineering review and integration, not simply another green simulation.
+
+
+## Verification refresh — 2026-12-29
+
+- [x] Exact current CPU branch-head `e2ccc325c24c61a69e195c0b793a73a806fb1e57` passed [Von Neumann CPU run #585](https://github.com/pirateal/MatrixFlow/actions/runs/52183124475): `cpu-reference` and `rtl-simulation` both succeeded. RTL simulation completed 2026-12-27 22:50:51 UTC.
+- [x] Run #585 uploaded `full-cpu-mapping-report` and `controller-layout-mapping-report` (not expired at inspection).
+- [ ] CPU PR [#17](https://github.com/pirateal/MatrixFlow/pull/17) remains draft at this exact branch head. No reviewer approvals or inline review comments were present in the PR metadata inspected on 2026-12-29.
+- [ ] Remaining acceptance gates: exhaustive opcode/reserved-bit and boundary operand coverage; independent ISA/hazard review; explicit physical-memory contract and target backend integration; final freeze and human approval. A successful RTL simulation and mapping report are not silicon/FPGA sign-off.
+- [ ] External ready/valid memory backend [PR #24](https://github.com/pirateal/MatrixFlow/pull/24) remains separate and draft; do not claim it is integrated into PR #17.
