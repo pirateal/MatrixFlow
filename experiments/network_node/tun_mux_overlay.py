@@ -39,6 +39,9 @@ NODE_IPS = {
     "worker-02": "10.239.0.12",
     "worker-03": "10.239.0.13",
     "worker-04": "10.239.0.14",
+    "worker-05": "10.239.0.15",
+    "worker-06": "10.239.0.16",
+    "worker-07": "10.239.0.17",
 }
 # Keep the default packet fabric tightly bounded. The distributed-LLM pilot may
 # raise these limits explicitly for its single, short-lived authenticated run.
@@ -700,7 +703,7 @@ def worker_main(args):
             try:
                 time.sleep(3)
                 peers = [(peer, ip) for peer, ip in NODE_IPS.items() if peer != node_id]
-                with ThreadPoolExecutor(max_workers=3) as pool:
+                with ThreadPoolExecutor(max_workers=max(1, len(NODE_IPS) - 1)) as pool:
                     results.extend(list(pool.map(
                         lambda pair: test_peer_tcp(node_id, pair[0], pair[1], args.test_timeout),
                         peers,
@@ -955,7 +958,7 @@ def worker_main(args):
 def controller_main(args):
     workers = [item.strip() for item in args.workers.split(",") if item.strip()]
     if set(workers) != set(NODE_IPS):
-        raise ValueError("controller worker list must match the fixed four-node registry")
+        raise ValueError("controller worker list must match the fixed seven-node registry")
     controller = OverlayController(args.repo, args.run_id, args.branch, args.head_sha,
                                    bind=args.bind, port=args.port)
     controller.start()
@@ -968,13 +971,13 @@ def controller_main(args):
                       "workers": NODE_IPS}), flush=True)
     try:
         if not controller.ready.wait(args.timeout):
-            raise TimeoutError("all four worker sessions did not authenticate")
+            raise TimeoutError("all seven worker sessions did not authenticate")
         if not controller.router.links_ready.wait(args.timeout):
-            raise TimeoutError("all four workers did not establish TUN streams")
-        print("ALL_FOUR_TUN_LINKS_READY", flush=True)
+            raise TimeoutError("all seven workers did not establish TUN streams")
+        print("ALL_SEVEN_TUN_LINKS_READY", flush=True)
         if not controller.router.reports_ready.wait(args.timeout):
             raise TimeoutError(
-                f"only {len(controller.router.reports)} of 4 peer test reports arrived"
+                f"only {len(controller.router.reports)} of {len(NODE_IPS)} peer test reports arrived"
             )
         time.sleep(0.5)
         print("OVERLAY_IPV4_ALL_TO_ALL_PASS " + json.dumps({
