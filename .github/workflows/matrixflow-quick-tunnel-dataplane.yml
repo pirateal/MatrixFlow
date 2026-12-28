@@ -36,7 +36,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_RUN_ID: ${{ github.run_id }}
-        run: python experiments/network_fabric/relay_server.py --duration-seconds 180
+        run: python experiments/network_fabric/relay_server.py --duration-seconds 120
   relay-client:
     name: HTTPS relay client / Ubuntu ARM64
     runs-on: ubuntu-24.04-arm
