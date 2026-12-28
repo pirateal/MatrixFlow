@@ -480,6 +480,7 @@ def run_matrixflow_comparison(
     # are diagnostics only; no accuracy claim is implied by their size.
     rank_sweep_started = time.perf_counter()
     local_rank_sweep: dict[str, Any] = {}
+    sweep_dense_bf16_bytes = sum(bank.numel() * 2 for bank in banks.values())
     for sweep_rank in (16, 32):
         if sweep_rank <= rank:
             continue
@@ -505,11 +506,7 @@ def run_matrixflow_comparison(
         local_rank_sweep[str(sweep_rank)] = {
             "rank_out_in": [sweep_rank, sweep_rank],
             "storage_bytes": sweep_storage_bytes,
-            "storage_ratio_vs_bf16": dense_bf16_bytes / max(1, sweep_storage_bytes)
-                if "dense_bf16_bytes" in locals() else (
-                    sum(bank.numel() * 2 for bank in banks.values())
-                    / max(1, sweep_storage_bytes)
-                ),
+            "storage_ratio_vs_bf16": sweep_dense_bf16_bytes / max(1, sweep_storage_bytes),
             "end_to_end_metrics": output_metrics(weighted_reference, weighted_sweep),
             "gate_projection_metrics": output_metrics(gate_ref, gate_sweep),
             "up_projection_metrics": output_metrics(up_ref, up_sweep),
@@ -652,6 +649,7 @@ def run_matrixflow_comparison(
             "expert_local_default_selector_ratio_vs_bf16": dense_bf16_bytes / max(1, local_policy_storage_bytes),
             "expert_local_default_selector_modes": local_policy_modes,
             "expert_local_projection_records": local_records,
+            "expert_local_rank_sweep": local_rank_sweep,
             "signed_int4_projection_details": int4_reports,
             "lattice_projection_details": lattice_reports,
         },
@@ -660,6 +658,7 @@ def run_matrixflow_comparison(
             "signed_int4_forward_and_pack": int4_seconds,
             "lattice_decomposition_and_forward": lattice_seconds,
             "expert_local_lattice_decomposition_and_forward": local_lattice_seconds,
+            "expert_local_rank_sweep_seconds": local_rank_sweep_seconds,
             "note": "not a controlled performance benchmark; includes Python reference overhead",
         },
         "output_norms": {
