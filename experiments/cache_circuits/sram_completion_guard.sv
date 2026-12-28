@@ -49,6 +49,21 @@ module matrixflow_sram_completion_guard #(
     reg done_latched;
     reg [31:0] elapsed_cycles;
 
+    wire timing_complete = busy && !mode_capture &&
+        (write_latched ? (elapsed_cycles >= WRITE_WAIT_CYCLES-1)
+                       : (elapsed_cycles >= READ_WAIT_CYCLES-1));
+
+    // Completion is an asynchronous four-phase output: it is asserted only
+    // after the timed interval, and cleared immediately when CE# is released.
+    // Clearing done_latched on the inactive edge prevents a stale completion
+    // from acknowledging the next CE# request before its new event is timed.
+    always @(posedge ref_clk or negedge reset_n or negedge request_active_async) begin
+        if (!reset_n || !request_active_async)
+            done_latched <= 1'b0;
+        else if (timing_complete)
+            done_latched <= 1'b1;
+    end
+
     always @(posedge ref_clk or negedge reset_n) begin
         if (!reset_n) begin
             write_meta      <= 1'b0;
@@ -57,7 +72,6 @@ module matrixflow_sram_completion_guard #(
             busy            <= 1'b0;
             mode_capture    <= 1'b0;
             write_latched   <= 1'b0;
-            done_latched    <= 1'b0;
             elapsed_cycles  <= 32'd0;
         end else begin
             write_meta <= write_active_async;
@@ -71,7 +85,6 @@ module matrixflow_sram_completion_guard #(
                 clear_pending  <= 1'b1;
                 busy           <= 1'b1;
                 mode_capture   <= 1'b1;
-                done_latched   <= 1'b0;
                 elapsed_cycles <= 32'd0;
             end else if (busy && mode_capture) begin
                 // Allow the write-mode synchronizer two stages to settle
@@ -79,21 +92,11 @@ module matrixflow_sram_completion_guard #(
                 write_latched <= write_sync;
                 mode_capture <= 1'b0;
                 elapsed_cycles <= 32'd0;
-            end else if (busy && !done_latched) begin
-                if (write_latched) begin
-                    if (elapsed_cycles >= WRITE_WAIT_CYCLES-1) begin
-                        done_latched <= 1'b1;
-                        busy <= 1'b0;
-                    end else begin
-                        elapsed_cycles <= elapsed_cycles + 1'b1;
-                    end
+            end else if (busy) begin
+                if (timing_complete) begin
+                    busy <= 1'b0;
                 end else begin
-                    if (elapsed_cycles >= READ_WAIT_CYCLES-1) begin
-                        done_latched <= 1'b1;
-                        busy <= 1'b0;
-                    end else begin
-                        elapsed_cycles <= elapsed_cycles + 1'b1;
-                    end
+                    elapsed_cycles <= elapsed_cycles + 1'b1;
                 end
             end
         end
