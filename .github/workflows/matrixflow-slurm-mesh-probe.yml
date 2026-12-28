@@ -14,7 +14,7 @@ jobs:
   bootstrap:
     runs-on: ubuntu-24.04
     outputs:
-      mesh_key: \${{ steps.key.outputs.mesh_key }}
+      mesh_key: ${{ steps.key.outputs.mesh_key }}
     steps:
       - id: key
         shell: bash
@@ -26,7 +26,7 @@ jobs:
       max-parallel: 4
       matrix:
         worker: ["mf-slurm-01", "mf-slurm-02", "mf-slurm-03", "mf-slurm-04"]
-    name: "Direct UDP mesh / \${{ matrix.worker }}"
+    name: "Direct UDP mesh / ${{ matrix.worker }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -36,15 +36,15 @@ jobs:
           python-version: "3.12"
       - name: Discover peers and test all-to-all UDP
         env:
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: \${{ github.repository }}
-          GITHUB_RUN_ID: \${{ github.run_id }}
-          MF_MESH_KEY: \${{ needs.bootstrap.outputs.mesh_key }}
-        run: python experiments/network_node/slurm_mesh_probe.py --worker-id "\${{ matrix.worker }}" --duration-seconds 20
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          MF_MESH_KEY: ${{ needs.bootstrap.outputs.mesh_key }}
+        run: python experiments/network_node/slurm_mesh_probe.py --worker-id "${{ matrix.worker }}" --duration-seconds 20
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: matrixflow-slurm-mesh-\${{ matrix.worker }}
+          name: matrixflow-slurm-mesh-${{ matrix.worker }}
           path: slurm-mesh-output/
           if-no-files-found: warn
           retention-days: 7
