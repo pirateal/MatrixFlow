@@ -6,7 +6,6 @@ on:
     branches:
       - matrixflow-three-architecture-lab
     paths:
-      - "experiments/network_node/tun_mux_overlay.py"
       - "experiments/network_node/tun_mux_overlay_test.py"
       - "experiments/network_node/tun_mux_overlay_integration_test.py"
       - "experiments/network_node/tun_capability_probe.py"
