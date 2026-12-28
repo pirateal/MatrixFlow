@@ -60,3 +60,12 @@ Start with one runner profile per experiment. Run cross-platform comparisons as 
 4. Add Windows/macOS portability jobs only when the project type needs them.
 5. Add a hardware capability registry consumed by the MatrixFlow scheduler; never infer support from a runner label alone.
 6. Later, add separate-worker packet tests. Same-process packet tests do not establish network or RDMA capability.
+
+
+## Runtime ISA capability probe
+
+The repository now includes `experiments/runner_probe/matrixflow_cpu_features.h/.c`. It provides a reusable C API and JSON probe that distinguishes raw processor features from features that the OS has enabled for user-space execution. The core Linux runner workflow compiles and runs it on x86-64 and ARM64 and validates the JSON report before saving it as an artifact.
+
+On x86, the detector checks CPUID plus XCR0 state before marking AVX, AVX2, FMA or AVX-512 usable. AMX is intentionally kept unavailable to the dispatcher until the required thread-level OS permission path is implemented. On Linux ARM64, it uses `getauxval(AT_HWCAP/AT_HWCAP2)` to identify NEON, SVE/SVE2, I8MM and BF16 where the kernel exposes those capabilities. This is safer than dispatching solely from a CPU model string or a compile-time target flag.
+
+Artifacts are named `cpu-features-ubuntu-latest` and `cpu-features-ubuntu-24.04-arm` in the corresponding workflow run. Each report includes the architecture, hardware feature bits, OS-usable feature bits, XCR0 and relevant OS state. Feature detection is not yet a SIMD implementation; it is the foundation for selecting one safely.
