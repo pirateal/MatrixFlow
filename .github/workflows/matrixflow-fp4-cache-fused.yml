@@ -1,0 +1,45 @@
+name: MatrixFlow FP4 Cache-Resident Fused Block
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_cache_fused.c"
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_adapter.c"
+      - ".github/workflows/matrixflow-fp4-cache-fused.yml"
+permissions:
+  contents: read
+jobs:
+  cache-fused:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: \${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner
+        run: |
+          mkdir -p cache-fused-results
+          { date -u; uname -a; lscpu; } | tee cache-fused-results/runner.txt
+      - name: Compile
+        run: cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_tcg_fp4_cache_fused.c -o cache-fused-results/bench
+      - name: Run and validate
+        run: |
+          ./cache-fused-results/bench | tee cache-fused-results/results.jsonl
+          python3 - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("cache-fused-results/results.jsonl") if x.strip()]
+          profiles=[x for x in rows if x.get("type")=="cache_fused_block"]
+          assert len(profiles)==3, profiles
+          assert all(x["array_checksum"]==x["local_checksum"]==x["scalar_checksum"] for x in profiles), profiles
+          assert rows[-1]["status"]=="PASS"
+          print("PASS: scratch-array FP4, local-temporary FP4 and scalar checksums match.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-fp4-cache-fused-\${{ matrix.runner }}
+          path: cache-fused-results/
+          retention-days: 14
