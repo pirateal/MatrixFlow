@@ -33,12 +33,6 @@ jobs:
             experiments/network_node/reverse_tcp_bridge_test.py
           python experiments/network_node/tcp_mux_test.py
           python experiments/network_node/reverse_tcp_bridge_test.py
-      - name: Create per-run authentication token
-        id: token
-        shell: bash
-        run: |
-          TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-          echo "value=$TOKEN" >> "$GITHUB_OUTPUT"
 
   controller:
     needs: preflight
