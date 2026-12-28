@@ -29,6 +29,14 @@ jobs:
           grep -q MATRIXFLOW_VECTOR_LUT_VERIFY_PASS /tmp/mf-cache-vector.log
           grep -q MATRIXFLOW_VECTOR_LUT_PASS /tmp/mf-cache-vector.log
           test "$(grep -c '^VECTOR_CASE ' /tmp/mf-cache-vector.log)" -ge 4
+      - name: Compile and test concurrent cache controller workers
+        run: |
+          set -euo pipefail
+          gcc -O3 -march=native -std=c11 -Wall -Wextra -Werror -pthread experiments/cache_logic/fp4_cache_parallel.c -o /tmp/mf-cache-parallel
+          /tmp/mf-cache-parallel | tee /tmp/mf-cache-parallel.log
+          grep -q MATRIXFLOW_PARALLEL_TABLE_VERIFY_PASS /tmp/mf-cache-parallel.log
+          grep -q MATRIXFLOW_PARALLEL_PASS /tmp/mf-cache-parallel.log
+          test "$(grep -c '^PARALLEL_CASE ' /tmp/mf-cache-parallel.log)" -ge 6
       - name: Record runner CPU and cache topology
         run: |
           set -euo pipefail
