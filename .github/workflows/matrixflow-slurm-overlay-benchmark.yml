@@ -84,7 +84,8 @@ jobs:
           # join window retrying a hostname that has not propagated yet.
           python - "$URL" <<'PY'
           import socket, sys, time, urllib.parse
-          from experiments.network_node.reverse_tcp_bridge import resolve_doh
+          sys.path.insert(0, "experiments/network_node")
+          from reverse_tcp_bridge import resolve_doh
           host = urllib.parse.urlsplit(sys.argv[1]).hostname
           deadline = time.monotonic() + 75
           last = []
