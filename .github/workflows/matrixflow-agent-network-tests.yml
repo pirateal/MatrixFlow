@@ -1,0 +1,43 @@
+name: MatrixFlow Agent Network Tests
+
+on:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - 'experiments/agent_network/**'
+      - 'docs/architecture/MATRIXFLOW_AUTONOMOUS_CPU_AGENT_NETWORK.md'
+      - '.github/workflows/matrixflow-agent-network-tests.yml'
+  pull_request:
+    paths:
+      - 'experiments/agent_network/**'
+      - 'docs/architecture/MATRIXFLOW_AUTONOMOUS_CPU_AGENT_NETWORK.md'
+      - '.github/workflows/matrixflow-agent-network-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-agent-network-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile agent-network modules
+        run: |
+          python -m py_compile experiments/agent_network/protocol.py
+          python -m py_compile experiments/agent_network/policy.py
+          python -m py_compile experiments/agent_network/worker.py
+      - name: Run isolated protocol, policy, and worker tests
+        env:
+          PYTHONPATH: experiments/agent_network
+        run: |
+          python -m unittest discover -s experiments/agent_network -p 'test_*.py' -v
