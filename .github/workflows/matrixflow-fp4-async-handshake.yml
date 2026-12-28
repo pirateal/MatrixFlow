@@ -1,0 +1,37 @@
+name: MatrixFlow FP4 Asynchronous Handshake
+on:
+  push:
+    branches: [matrixflow-cache-hunter-v1]
+    paths:
+      - .github/workflows/matrixflow-fp4-async-handshake.yml
+      - experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv
+      - experiments/cache_nic/rtl/matrixflow_fp4_async_handshake.sv
+      - experiments/cache_nic/rtl/tb_matrixflow_fp4_async_handshake.sv
+      - docs/engineering/matrixflow-fp4-async-controller.md
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  handshake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-cache-hunter-v1
+      - name: Install HDL tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog yosys
+      - name: Simulate 1000 four-phase transactions
+        run: |
+          set -euo pipefail
+          iverilog -g2012 -s tb_matrixflow_fp4_async_handshake -o /tmp/mf-handshake             experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv             experiments/cache_nic/rtl/matrixflow_fp4_async_handshake.sv             experiments/cache_nic/rtl/tb_matrixflow_fp4_async_handshake.sv
+          vvp /tmp/mf-handshake | tee /tmp/mf-handshake.log
+          grep -q MATRIXFLOW_ASYNC_HANDSHAKE_PASS /tmp/mf-handshake.log
+      - name: Synthesize asynchronous datapath and handshake wrapper
+        run: |
+          set -euo pipefail
+          yosys -p 'read_verilog -sv experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv experiments/cache_nic/rtl/matrixflow_fp4_async_handshake.sv; hierarchy -top matrixflow_fp4_async_handshake; proc; opt; techmap; opt; stat; ltp -noff' | tee /tmp/mf-handshake-yosys.log
+          grep -q 'Longest topological path' /tmp/mf-handshake-yosys.log
+          echo "HANDSHAKE_SYNTHESIS_PASS"
