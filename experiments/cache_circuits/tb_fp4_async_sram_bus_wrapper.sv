@@ -143,6 +143,7 @@ module tb_matrixflow_fp4_async_sram_bus_wrapper;
             config_write_req = 1'b1;
 
             wait (sram_ce_n === 1'b0);
+            #0.001; // allow zero-delay continuous tri-state drivers to settle
             if (sram_addr !== {12'b0, address[6:0]} ||
                 sram_we_n !== 1'b0 || sram_oe_n !== 1'b1)
                 $fatal(1, "invalid physical SRAM write controls/address at byte %0d", address);
@@ -178,6 +179,7 @@ module tb_matrixflow_fp4_async_sram_bus_wrapper;
             end
 
             wait (sram_ce_n === 1'b0);
+            #0.001; // sample the resolved DQ/control nets after delta propagation
             if (sram_we_n !== 1'b1 || sram_oe_n !== 1'b0)
                 $fatal(1, "invalid physical SRAM read controls");
             if (sram_addr !== {12'b0, (((av << 4) | bv) >> 1)})
