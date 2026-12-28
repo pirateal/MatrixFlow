@@ -11,7 +11,10 @@ import argparse
 import json
 import os
 import platform
-import resource
+try:
+    import resource
+except ImportError:  # Windows local runs
+    resource = None
 import statistics
 import time
 from pathlib import Path
@@ -60,7 +63,9 @@ def summarize_run(
     }
 
 
-def _peak_rss_mib() -> float:
+def _peak_rss_mib() -> float | None:
+    if resource is None:
+        return None
     value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     # Linux reports KiB; macOS reports bytes. GitHub Actions is Linux.
     return float(value / 1024.0 if platform.system() == "Linux" else value / (1024.0**2))
@@ -98,7 +103,7 @@ def run_benchmark(
             f"received {resolved_revision}"
         )
 
-    load_started = time.perf_counter()
+    download_started = time.perf_counter()
     snapshot_path = snapshot_download(
         repo_id=model_id,
         revision=resolved_revision,
@@ -107,6 +112,8 @@ def run_benchmark(
             "merges.txt", "vocab.json",
         ],
     )
+    checkpoint_download_seconds = time.perf_counter() - download_started
+    model_load_started = time.perf_counter()
     tokenizer = AutoTokenizer.from_pretrained(
         snapshot_path, trust_remote_code=False, local_files_only=True
     )
@@ -119,7 +126,7 @@ def run_benchmark(
     )
     model.to("cpu")
     model.eval()
-    model_load_seconds = time.perf_counter() - load_started
+    model_load_seconds = time.perf_counter() - model_load_started
 
     messages = [{"role": "user", "content": PROMPT}]
     input_ids = tokenizer.apply_chat_template(
@@ -216,6 +223,7 @@ def run_benchmark(
             "dtype": "float32",
             "peak_process_rss_mib": _peak_rss_mib(),
             "model_snapshot_bytes": snapshot_bytes,
+            "checkpoint_download_seconds": checkpoint_download_seconds,
             "model_load_seconds": model_load_seconds,
         },
         "prompt": {
