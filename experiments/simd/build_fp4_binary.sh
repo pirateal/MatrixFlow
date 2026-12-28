@@ -5,10 +5,12 @@ cd "$ROOT"
 
 TARGET="${1:-test}"
 SVE_OBJECT=""
-if [[ "$(uname -m)" == "aarch64" && ! -f matrixflow_fp4_sve.o ]]; then
-  cc -O3 -std=c11 -Wall -Wextra -Werror -march=armv8.2-a+sve \
-    -Iexperiments/runner_probe \
-    -c experiments/simd/matrixflow_fp4_sve.c -o matrixflow_fp4_sve.o
+if [[ "$(uname -m)" == "aarch64" ]]; then
+  if [[ ! -f matrixflow_fp4_sve.o ]]; then
+    cc -O3 -std=c11 -Wall -Wextra -Werror -march=armv8.2-a+sve \
+      -Iexperiments/runner_probe \
+      -c experiments/simd/matrixflow_fp4_sve.c -o matrixflow_fp4_sve.o
+  fi
   SVE_OBJECT="matrixflow_fp4_sve.o"
 fi
 
