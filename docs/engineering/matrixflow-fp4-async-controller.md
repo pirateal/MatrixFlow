@@ -202,3 +202,16 @@ Files:
 - `.github/workflows/matrixflow-fp4-fabric4.yml`
 
 CI result pending at time of this documentation update. No multi-node throughput or speedup claim is made until the workflow passes and the fabric is mapped with a safe completion implementation.
+
+
+### Four-node fabric first CI result — 2026-12-28
+
+GitHub Actions run [52209776812](https://github.com/pirateal/MatrixFlow/actions/runs/52209776812) passed:
+
+- 1,000 deterministic four-phase fabric transactions completed.
+- Four controller nodes asserted valid together, accepted the receiver acknowledgement, and returned to idle.
+- Hierarchical Yosys synthesis reported 911 generic Boolean cells across the complete hierarchy: four 208-cell cores, four handshake wrappers, and the fabric reduction logic.
+- The fabric top module's local aggregation path was 11 logic edges; each controller core's local combinational path remains 16 edges.
+- No sequential cells or memories were inferred.
+
+The 11-edge fabric-module report was produced before flattening and does not include the child controller logic in one end-to-end path. The workflow has since been updated to flatten the hierarchy before the next path report, so the full input-to-output depth can be measured. The simulation checks protocol sequencing and known outputs; it is not a physical throughput measurement or proof of safe analog completion.
