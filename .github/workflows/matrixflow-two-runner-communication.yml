@@ -19,8 +19,8 @@ permissions:
   id-token: write
 
 concurrency:
-  group: matrixflow-two-runner-communication-${{ github.run_id }}
-  cancel-in-progress: false
+  group: matrixflow-two-runner-communication
+  cancel-in-progress: true
 
 env:
   MFC_RENDEZVOUS_ISSUE: "526"
@@ -133,7 +133,7 @@ jobs:
           test -n "$token" && test "$token" != null
           echo "::add-mask::$token"
           comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
-          URL="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_GATEWAY" '[.[] | select(.body | contains($marker)) | .body] | first // ""' | sed -n 's/.*url=//p')"
+          URL="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_GATEWAY" '.[] | select(.body | contains($marker)) | .body' | sed -n 's/.*url=//p' | head -1)"
           test -n "$URL"
           sudo env MFC_TOKEN="$token" python -u experiments/network_controller/mvtcp_tun_worker.py \
             --url "$URL" --user-id alice --peer-id bob \
@@ -159,7 +159,7 @@ jobs:
           B_READY=""
           for i in $(seq 1 180); do
             comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
-            B_READY="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_BOB_READY" '[.[] | select(.body | contains($marker)) | .body] | first // ""')"
+            B_READY="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_BOB_READY" '.[] | select(.body | contains($marker)) | .body' | head -1)"
             [ -n "$B_READY" ] && break
             sleep 2
           done
@@ -295,7 +295,7 @@ jobs:
           for i in $(seq 1 180); do
             comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
             URL="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_GATEWAY" '[.[] | select(.body | contains($marker)) | .body] | first // ""' | sed -n 's/.*url=//p')"
-            CLIENT_KEY="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_CLIENT_KEY" '[.[] | select(.body | contains($marker)) | .body] | first // ""' | sed -n 's/.*key=//p')"
+            CLIENT_KEY="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_CLIENT_KEY" '.[] | select(.body | contains($marker)) | .body' | sed -n 's/.*key=//p' | head -1)"
             ALICE_READY="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_ALICE_READY" '[.[] | select(.body | contains($marker)) | .body] | first // ""')"
             if [ -n "$URL" ] && [ -n "$CLIENT_KEY" ] && [ -n "$ALICE_READY" ]; then break; fi
             sleep 2
