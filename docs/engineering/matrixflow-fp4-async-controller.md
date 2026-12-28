@@ -226,3 +226,19 @@ The follow-up flattened synthesis workflow [52209854783](https://github.com/pira
 - Zero inferred memories, zero processes, and zero sequential elements.
 
 The earlier 911-cell hierarchical statistic retained module boundaries and counted the unflattened hierarchy. The 550-cell result is the flattened, optimized network and is the more useful structural comparison. The 19-edge result is still a technology-independent logic-depth metric, not a nanosecond delay. Next map this complete fabric to the iCE40 target and measure its routed path and resource use; a safe asynchronous completion detector remains a separate required design step.
+
+
+## Four-node iCE40 place-and-route result — 2026-12-28
+
+The updated four-node fabric workflow [52210264399](https://github.com/pirateal/MatrixFlow/actions/runs/52210264399) passed simulation, flattened synthesis, and iCE40 HX8K CT256 place-and-route.
+
+- Four-node protocol simulation: 1,000 transactions passed.
+- Flattened generic synthesis: 550 Boolean cells and 19 logic edges.
+- iCE40 mapping: **121 ICESTORM_LC** (1% rounded in nextpnr's device summary; 121 of 7,680 available).
+- Routed asynchronous input-to-output path: **10.92 ns**.
+- Critical-path estimate: **2.3 ns logic + 8.6 ns routing**.
+- No clock domain is present in the combinational fabric.
+
+I/O pins were automatically placed and unconstrained. These are nextpnr architecture estimates, not physical FPGA-board measurements. The result does not include a self-timed completion detector: the receiver still controls acknowledgement under the bundled-data assumption. The 10.92 ns data path is therefore not a complete end-to-end asynchronous transaction latency.
+
+Evidence artifact: [fabric4 iCE40 synthesis and route reports](https://github.com/pirateal/MatrixFlow/actions/runs/52210264399).
