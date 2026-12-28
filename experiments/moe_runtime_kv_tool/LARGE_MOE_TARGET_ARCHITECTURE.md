@@ -163,7 +163,7 @@ A scheduler should account separately for:
 - queueing and synchronization;
 - local compute time.
 
-## 2B. Real 17-token Qwen3 K/V page-boundary validation
+## 7A. Real 17-token Qwen3 K/V page-boundary validation
 
 The pinned Qwen3-30B-A3B-Instruct-2507 checkpoint has now been exercised with a tokenizer-verified prompt containing 16 text tokens plus BOS. The bounded CPU reference executes the real layer-0 input normalization, Q/K/V projections, Q/K head normalization, position-dependent RoPE, sequential causal GQA, attention output/residual, post-attention normalization and per-token top-8 router.
 
