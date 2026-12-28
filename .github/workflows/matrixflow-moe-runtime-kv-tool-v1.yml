@@ -855,3 +855,87 @@ jobs:
           path: qwen3-small-cpu-token-speed-report.json
           if-no-files-found: error
           retention-days: 30
+
+  checkpoint-q4-dense-vs-moe-cpu-token-speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Inspect runner capacity
+        run: |
+          lscpu
+          free -h
+          df -h /
+          python -m pip install --disable-pip-version-check huggingface_hub hf_xet
+      - name: Compile llama.cpp CPU server
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git
+          cmake -S llama.cpp -B llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF \
+            -DGGML_OPENMP=ON \
+            -DLLAMA_CURL=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=ON
+          cmake --build llama.cpp/build --config Release --target llama-server -j 4
+          test -x llama.cpp/build/bin/llama-server
+          llama.cpp/build/bin/llama-server --version
+      - name: Test benchmark configuration
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile q4_moe_benchmark.py test_q4_moe_benchmark.py
+          python -m unittest -v test_q4_moe_benchmark
+      - name: Run Q4 dense and Q4 MoE autoregressive CPU benchmarks
+        run: |
+          python experiments/moe_runtime_kv_tool/q4_moe_benchmark.py \
+            --server ./llama.cpp/build/bin/llama-server \
+            --threads 4 --generated-tokens 24 --repeats 2 \
+            --output q4-dense-moe-cpu-token-speed-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("q4-dense-moe-cpu-token-speed-report.json").read_text())
+          assert report["status"] == "completed"
+          assert report["benchmark"] == "llama_cpp_q4_dense_vs_moe_cpu_autoregressive"
+          assert report["runtime"]["threads"] == 4
+          assert len(report["models"]) == 2
+          dense, moe = report["models"]
+          assert dense["model"]["architecture"] == "dense"
+          assert moe["model"]["architecture"] == "mixture_of_experts"
+          assert moe["model"]["total_parameters"] == "14.3B"
+          assert moe["model"]["active_parameters"] == "2.7B"
+          for result in report["models"]:
+              assert result["model"]["filename"].endswith("Q4_K_M.gguf")
+              assert result["model_file_bytes"] > 100_000_000
+              assert result["model"]["resolved_revision"]
+              assert len(result["runs"]) == 2
+              assert result["median_decode_tokens_per_second"] > 0
+              assert result["median_prefill_tokens_per_second"] > 0
+              assert result["median_decode_ms_per_token"] > 0
+              for run in result["runs"]:
+                  assert run["generated_tokens"] >= 8
+                  assert run["prompt_tokens"] >= 8
+          print(json.dumps({
+              "runtime": report["runtime"],
+              "models": [{
+                  "key": m["model"]["key"],
+                  "architecture": m["model"]["architecture"],
+                  "total_parameters": m["model"]["total_parameters"],
+                  "active_parameters": m["model"]["active_parameters"],
+                  "model_file_bytes": m["model_file_bytes"],
+                  "median_prefill_tokens_per_second": m["median_prefill_tokens_per_second"],
+                  "median_decode_tokens_per_second": m["median_decode_tokens_per_second"],
+                  "median_decode_ms_per_token": m["median_decode_ms_per_token"],
+                  "runs": m["runs"],
+              } for m in report["models"]],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-q4-dense-moe-cpu-token-speed
+          path: q4-dense-moe-cpu-token-speed-report.json
+          if-no-files-found: error
+          retention-days: 30
