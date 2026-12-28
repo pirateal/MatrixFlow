@@ -209,9 +209,6 @@ size_t mf_fp4_available_backends(mf_fp4_backend *out, size_t capacity) {
     if (mf_cpu_usable(&features, MF_CPU_AVX512F) && mf_cpu_usable(&features, MF_CPU_AVX512BW))
         MF_ADD_BACKEND("avx512", mf_fp4_add_avx512, mf_fp4_add_lanes_avx512);
 #elif defined(__aarch64__)
-    /* Keep both ARM backends available for same-machine A/B benchmarking.
-     * SVE is appended last and therefore remains the default when usable.
-     */
     if (mf_cpu_usable(&features, MF_CPU_NEON))
         MF_ADD_BACKEND("neon", mf_fp4_add_neon, mf_fp4_add_lanes_neon);
 #if defined(__linux__) && (defined(__GNUC__) || defined(__clang__))
