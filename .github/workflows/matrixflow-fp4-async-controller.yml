@@ -1,0 +1,36 @@
+name: MatrixFlow FP4 Asynchronous Controller
+on:
+  push:
+    branches: [matrixflow-cache-hunter-v1]
+    paths:
+      - .github/workflows/matrixflow-fp4-async-controller.yml
+      - experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv
+      - experiments/cache_nic/rtl/tb_matrixflow_fp4_async_controller.sv
+      - docs/engineering/matrixflow-fp4-async-controller.md
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  async-controller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-cache-hunter-v1
+      - name: Install HDL tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog yosys
+      - name: Exhaustive four-axis FP4 simulation
+        run: |
+          set -euo pipefail
+          iverilog -g2012 -s tb_matrixflow_fp4_async_controller -o /tmp/mf-async             experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv             experiments/cache_nic/rtl/tb_matrixflow_fp4_async_controller.sv
+          vvp /tmp/mf-async | tee /tmp/mf-async.log
+          grep -q MATRIXFLOW_ASYNC_CONTROLLER_PASS /tmp/mf-async.log
+      - name: Synthesize and report combinational path depth
+        run: |
+          set -euo pipefail
+          yosys -p 'read_verilog -sv experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv; hierarchy -top matrixflow_fp4_async_controller; proc; opt; techmap; opt; stat; ltp -noff' | tee /tmp/mf-yosys.log
+          grep -q 'Longest topological path' /tmp/mf-yosys.log
+          echo "SYNTHESIS_AND_PATH_ANALYSIS_PASS"
