@@ -68,3 +68,5 @@ Important limitations:
 A second program, `experiments/cache_logic/fp4_fabric4_cache.c`, builds four 65,536-entry FP4 node tables and combines them using the same grant consensus, drop veto, route XOR, modulo-16 priority sum, and signature XOR reduction as the four-node RTL prototype. Its full 65,536-input domain is checked against a direct four-node reference before timing.
 
 The combined table footprint is 512 KiB. This gives us a concrete next experiment: compare direct four-node evaluation against four cache-resident node tables and measure whether the lookup advantage survives the additional table footprint and aggregation work. The workflow records CPU/cache topology in the next validation pass.
+
+The four-node benchmark masks generated keys to the defined 16^4 input domain before indexing each node table; this bounds the lookup address to 0–65,535. The CI run is used to verify this memory-safety condition as well as the arithmetic equivalence.
