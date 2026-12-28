@@ -186,6 +186,40 @@ def mandelbrot_benchmark():
     print("MATRIXFLOW_MANDELBROT_PASS " + json.dumps(report,sort_keys=True),flush=True)
     return report
 
+def slurm_launch_diagnostics():
+    print("SLURM_DIAGNOSTIC_BEGIN", flush=True)
+    run(["scontrol","ping"],15,False)
+    run(["sudo","ss","-ltnp"],15,False)
+    for node, ip in IPS.items():
+        probe = (
+            "import socket,sys; s=socket.socket(); s.settimeout(3); "
+            "rc=s.connect_ex((sys.argv[1],6818)); print(sys.argv[1],6818,rc); s.close()"
+        )
+        run(["python","-c",probe,ip],8,False)
+    results = {}
+    for node in ("worker-01","worker-02"):
+        cmd = ["srun","-N1","-n1","-w",node,"hostname"]
+        print("+", " ".join(cmd), flush=True)
+        try:
+            result = subprocess.run(cmd,text=True,stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT,timeout=20)
+            print("SLURM_SINGLE_NODE_PROBE",node,"returncode",result.returncode,
+                  "output",result.stdout[-3000:],flush=True)
+            results[node] = result.returncode == 0
+        except subprocess.TimeoutExpired as exc:
+            output = exc.stdout or b""
+            if isinstance(output,bytes): output=output.decode(errors="replace")
+            print("SLURM_SINGLE_NODE_PROBE",node,"TIMEOUT",output[-3000:],flush=True)
+            results[node] = False
+    if not all(results.values()):
+        run(["sudo","journalctl","-u","slurmctld","-n","100","--no-pager"],15,False)
+        run(["sudo","journalctl","-u","slurmd","-n","100","--no-pager"],15,False)
+        run(["sudo","tail","-n","100","/var/log/slurm/slurmctld.log"],15,False)
+        run(["sudo","tail","-n","100","/var/log/slurm/slurmd.log"],15,False)
+        raise RuntimeError("Slurm single-node launch diagnostic failed: " + repr(results))
+    print("SLURM_DIAGNOSTIC_PASS",flush=True)
+
+
 def benchmark():
     iterations_per_segment = 8_000_000
     total_iterations = len(IPS) * iterations_per_segment
@@ -197,6 +231,7 @@ def benchmark():
         time.sleep(3)
     else: raise TimeoutError("seven Slurm nodes did not reach IDLE: "+r.stdout)
 
+    slurm_launch_diagnostics()
     placement = run(["srun","-N7","-n7","hostname"],60)
     hosts = sorted(set(placement.stdout.split()))
     if set(hosts) != set(IPS):
