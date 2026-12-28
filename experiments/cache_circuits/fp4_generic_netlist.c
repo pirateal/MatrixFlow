@@ -150,11 +150,11 @@ static double bench_graph(const graph*g,const program*p,tile64*t,size_t nt,unsig
 }
 static int validate(void){
     graph g;build_alu(&g);program p;
-    if(!compile_graph(&g,&p))return 0;
+    if(!compile_graph(&g,&p)){fprintf(stderr,"compile original graph failed; nodes=%u\\n",g.n);return 0;}
     graph rev=g;reverse_node_order(&rev);program rp;
-    if(!compile_graph(&rev,&rp))return 0;
+    if(!compile_graph(&rev,&rp)){fprintf(stderr,"compile reversed graph failed; nodes=%u\\n",rev.n);return 0;}
     graph cyclic=g;cyclic.g[0].a=(uint16_t)(INPUTS+0u);program bad;
-    if(compile_graph(&cyclic,&bad))return 0;
+    if(compile_graph(&cyclic,&bad)){fprintf(stderr,"cycle was not rejected\\n");return 0;}
     for(unsigned base=0;base<1024;base+=64){
         tile64 t={0};
         for(unsigned lane=0;lane<64;lane++){
@@ -170,7 +170,7 @@ static int validate(void){
         for(unsigned lane=0;lane<64;lane++){
             unsigned v=base+lane,op=v/256u,a=(v/16u)&15u,b=v&15u;uint8_t out=0;
             for(unsigned k=0;k<4;k++)out|=(uint8_t)(((t.out[k]>>lane)&1u)<<k);
-            if(out!=refalu((uint8_t)a,(uint8_t)b,(uint8_t)op))return 0;
+            if(out!=refalu((uint8_t)a,(uint8_t)b,(uint8_t)op)){fprintf(stderr,"mismatch base=%u lane=%u a=%u b=%u op=%u got=%u want=%u\\n",base,lane,a,b,op,out,refalu((uint8_t)a,(uint8_t)b,(uint8_t)op));return 0;}
         }
     }
     printf("{\"type\":\"correctness\",\"gate_nodes\":%u,\"input_wires\":%u,\"output_wires\":%u,\"cases\":1024,\"reversed_node_order\":true,\"cycle_rejected\":true,\"status\":\"PASS\"}\n",g.n,INPUTS,OUTPUTS);

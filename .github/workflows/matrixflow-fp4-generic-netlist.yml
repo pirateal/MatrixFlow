@@ -22,7 +22,8 @@ jobs:
       - name: Compile generic netlist engine
         run: cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/cache_circuits/fp4_generic_netlist.c -o fp4-netlist-results/fp4_generic_netlist
       - name: Compile, reorder, reject cycles, exhaustively verify and benchmark
-        run: ./fp4-netlist-results/fp4_generic_netlist --target-ms 20 --repeats 7 | tee fp4-netlist-results/results.jsonl
+        run: set -o pipefail
+          ./fp4-netlist-results/fp4_generic_netlist --target-ms 20 --repeats 7 | tee fp4-netlist-results/results.jsonl
       - name: Validate benchmark checksums
         run: |
           python - <<'PY'
