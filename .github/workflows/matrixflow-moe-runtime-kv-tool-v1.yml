@@ -291,6 +291,81 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  checkpoint-qwen3-layer0-real-activation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU reference dependencies
+        run: |
+          python -m pip install --disable-pip-version-check numpy
+          python -m pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Compile and test Qwen3 layer-0 reference math
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile checkpoint_metadata.py checkpoint_expert_smoke.py checkpoint_sparse_layer_smoke.py checkpoint_matrixflow_fp4_lattice_smoke.py checkpoint_qwen3_layer0_forward.py test_checkpoint_metadata.py test_checkpoint_qwen3_layer0_forward.py
+          python -m unittest -v test_checkpoint_metadata test_checkpoint_qwen3_layer0_forward
+      - name: Execute real BOS embedding through layer-0 attention and MoE
+        run: |
+          python experiments/moe_runtime_kv_tool/checkpoint_qwen3_layer0_forward.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --rank 32 --output qwen3-layer0-real-activation-report.json
+          python - <<'PY'
+          import json, math
+          from pathlib import Path
+          report = json.loads(Path("qwen3-layer0-real-activation-report.json").read_text())
+          attention = report["attention"]
+          router = report["router"]
+          assert report["layer"] == 0
+          assert report["token_id"] >= 0
+          assert attention["query_heads"] == 32
+          assert attention["kv_heads"] == 4
+          assert attention["head_dim"] == 128
+          assert attention["num_kv_groups"] == 8
+          assert attention["position_id"] == 0
+          assert attention["rotary_position_zero_identity"] is True
+          assert attention["causal_keys_per_query"] == 1
+          assert abs(attention["attention_probability_min"] - 1.0) < 1e-7
+          assert abs(attention["attention_probability_max"] - 1.0) < 1e-7
+          assert len(router["selected_expert_ids"]) == 8
+          assert len(set(router["selected_expert_ids"])) == 8
+          assert len(router["selected_weights"]) == 8
+          assert router["router_logits_finite"] is True
+          assert report["full_embedding_matrix_downloaded"] is False
+          assert report["full_checkpoint_downloaded"] is False
+          assert report["selected_tensor_payload_bytes"] < 160 * 1024**2
+          assert len(report["unique_safetensors_shards"]) <= 16
+          for group in ("moe_output_metrics", "decoder_block_output_metrics"):
+              for method in ("signed_int4", "rank32_expert_local_hybrid"):
+                  metrics = report[group][method]
+                  assert all(math.isfinite(float(value)) for value in metrics.values())
+                  assert metrics["relative_l2_error"] >= 0
+          assert report["storage"]["selected_expert_dense_bf16_bytes"] > 0
+          assert report["storage"]["signed_int4_bytes"] > 0
+          assert report["storage"]["rank32_hybrid_bytes"] > 0
+          assert len(report["attention"]["moe_input_sha256_fp32"]) == 64
+          print(json.dumps({
+              "token_id": report["token_id"],
+              "moe_input_norm": attention["moe_input_norm"],
+              "moe_input_sha256_fp32": attention["moe_input_sha256_fp32"],
+              "selected_expert_ids": router["selected_expert_ids"],
+              "selected_tensor_payload_mib": report["selected_tensor_payload_mib"],
+              "embedding_matrix_downloaded": report["full_embedding_matrix_downloaded"],
+              "moe_output_metrics": report["moe_output_metrics"],
+              "decoder_block_output_metrics": report["decoder_block_output_metrics"],
+              "storage": report["storage"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-layer0-real-activation
+          path: qwen3-layer0-real-activation-report.json
+          if-no-files-found: error
+          retention-days: 30
+
   checkpoint-real-sparse-layer:
     runs-on: ubuntu-latest
     timeout-minutes: 20
