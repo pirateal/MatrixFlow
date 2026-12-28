@@ -9,6 +9,7 @@ session operations so its Hivemind event-loop context remains consistent.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import math
 import os
@@ -21,6 +22,7 @@ from pathlib import Path
 import torch
 from hivemind import MSGPackSerializer
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from transformers import AutoTokenizer
 from transformers.generation.streamers import BaseStreamer
@@ -45,6 +47,7 @@ ROUTE_TIMEOUT = int(os.environ.get("MF_ROUTE_TIMEOUT", "480"))
 RPC_REQUEST_TIMEOUT = int(os.environ.get("MF_RPC_REQUEST_TIMEOUT", "120"))
 MAX_SESSION_LENGTH = int(os.environ.get("MF_MAX_SESSION_LENGTH", "64"))
 TORCH_THREADS = max(1, int(os.environ.get("MFC_TORCH_THREADS", "1")))
+API_TOKEN = os.environ.get("MFC_API_TOKEN", "")
 
 runtime: dict = {
     "ready": False,
@@ -688,6 +691,21 @@ app = FastAPI(
 )
 
 
+@app.middleware("http")
+async def protect_api(request, call_next):
+    if API_TOKEN and request.url.path != "/":
+        supplied = request.headers.get("authorization", "")
+        expected = f"Bearer {API_TOKEN}"
+        if not hmac.compare_digest(supplied, expected):
+            return JSONResponse({"detail": "unauthorized"}, status_code=401)
+    return await call_next(request)
+
+
+@app.get("/")
+async def dashboard():
+    return FileResponse(Path(__file__).with_name("petals_dashboard.html"))
+
+
 @app.get("/health")
 async def health():
     return {
@@ -763,6 +781,16 @@ async def generate(request: GenerateRequest):
 @app.websocket("/generate/stream")
 async def generate_stream(websocket: WebSocket):
     await websocket.accept()
+    if API_TOKEN:
+        try:
+            auth = await websocket.receive_json()
+        except Exception:
+            await websocket.close(code=1008)
+            return
+        supplied = str(auth.get("token", "")) if isinstance(auth, dict) else ""
+        if auth.get("type") != "auth" or not hmac.compare_digest(supplied, API_TOKEN):
+            await websocket.close(code=1008)
+            return
     if not runtime["ready"]:
         await websocket.send_json({"type": "error", "error": "gateway is not ready"})
         await websocket.close(code=1013)
