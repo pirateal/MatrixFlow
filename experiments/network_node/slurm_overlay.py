@@ -106,7 +106,7 @@ def timed(args):
     result = run(["srun", *args], 180)
     wall_seconds = time.monotonic() - start
     hashes, task_times_ns = parse(result.stdout)
-    # Serial mode has one task doing all four segments. Parallel modes report
+    # Serial mode has one task doing all seven segments. Parallel modes report
     # one task duration per segment; the maximum is their critical path.
     critical_path_seconds = max(task_times_ns.values()) / 1_000_000_000
     return wall_seconds, hashes, task_times_ns, critical_path_seconds
@@ -125,7 +125,7 @@ def benchmark():
     placement = run(["srun","-N7","-n7","hostname"],60)
     hosts = sorted(set(placement.stdout.split()))
     if set(hosts) != set(IPS):
-        raise AssertionError("four-node Slurm placement mismatch: " + repr(hosts))
+        raise AssertionError("seven-node Slurm placement mismatch: " + repr(hosts))
     resources = run([
         "srun","-N4","-n4","bash","-c",
         'printf "%s|%s\\n" "$(hostname)" "$(nproc)"'
@@ -136,11 +136,11 @@ def benchmark():
             host, count = line.split("|",1)
             visible_cpus[host] = int(count)
     if set(visible_cpus) != set(IPS):
-        raise AssertionError("could not inventory CPUs on all four nodes: " + repr(visible_cpus))
+        raise AssertionError("could not inventory CPUs on all seven nodes: " + repr(visible_cpus))
 
     src=pathlib.Path(__file__).with_name("slurm_fp64_bench.cpp")
     run(["g++","-O3","-march=native","-std=c++17","-Wall","-Wextra","-Werror",str(src),"-o","/tmp/mf-slurm-fp64-bench"],60)
-    binary="/tmp/mf-slurm-bench"
+    binary="/tmp/mf-slurm-fp64-bench"
     modes = [
         ("serial_one_task", ["-N1","-n1","-w","worker-01",binary,str(len(IPS)),str(iterations_per_segment)]),
         ("one_node_four_tasks", ["-N1","-n4","-w","worker-01","--ntasks-per-node=4",binary,str(len(IPS)),str(iterations_per_segment)]),
@@ -184,7 +184,7 @@ def benchmark():
                        for name,values in compute_samples.items()}
     serial_compute = compute_medians["serial_one_task"]
     local_compute = compute_medians["one_node_four_tasks"]
-    distributed_compute = compute_medians["four_nodes_four_tasks"]
+    distributed_compute = compute_medians["seven_nodes_seven_tasks"]
     report = {
         "nodes": list(IPS),
         "observed_hosts": hosts,
@@ -246,8 +246,8 @@ def run_worker(node):
         for d in ["/var/log/slurm","/var/spool/slurmctld","/var/spool/slurmd"]:
             run(["sudo","mkdir","-p",d])
         run(["sudo","chown","-R","slurm:slurm","/var/log/slurm","/var/spool/slurmctld","/var/spool/slurmd"])
-        bench=pathlib.Path(__file__).with_name("slurm_cpu_bench.cpp")
-        run(["g++","-O3","-march=native","-std=c++17","-Wall","-Wextra","-Werror",str(bench),"-o","/tmp/mf-slurm-bench"],60)
+        bench=pathlib.Path(__file__).with_name("slurm_fp64_bench.cpp")
+        run(["g++","-O3","-march=native","-std=c++17","-Wall","-Wextra","-Werror",str(bench),"-o","/tmp/mf-slurm-fp64-bench"],60)
         run(["sudo","systemctl","restart","munge"])
         run(["munge","-n"],10)
         run(["sudo","systemctl","restart","slurmd"])
