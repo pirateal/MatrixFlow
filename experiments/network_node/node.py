@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """MatrixFlow Network Node v0.1: authenticated reverse-control link + FP4 task."""
-import argparse, hashlib, hmac, json, os, platform, socket, ssl, struct, time
+import argparse, base64, hashlib, hmac, ipaddress, json, os, platform, socket, ssl, struct, time
 MAX_FRAME = 1 << 20
 
 def send_frame(sock, obj):
@@ -34,6 +34,38 @@ def fp4_add(payload):
             "sha256": hashlib.sha256(packed).hexdigest(),
             "carry_count": sum(1 for x, y in zip(a, b) if x + y > 15)}
 
+def tcp_exchange(payload, allowed_destinations):
+    """One bounded TCP request/response to an exact, operator-approved IP:port."""
+    destination = payload.get("destination")
+    if not isinstance(destination, str) or destination not in allowed_destinations:
+        raise PermissionError("destination is not in the node allowlist")
+    host, port_text = destination.rsplit(":", 1)
+    ipaddress.ip_address(host)
+    port = int(port_text)
+    if not 1 <= port <= 65535:
+        raise ValueError("invalid destination port")
+    data = base64.b64decode(payload.get("data_b64", ""), validate=True)
+    if len(data) > 65536:
+        raise ValueError("TCP request exceeds 64 KiB")
+    with socket.create_connection((host, port), timeout=3) as upstream:
+        upstream.settimeout(3)
+        upstream.sendall(data)
+        upstream.shutdown(socket.SHUT_WR)
+        chunks, total = [], 0
+        while True:
+            chunk = upstream.recv(min(8192, 65537 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > 65536:
+                raise ValueError("TCP response exceeds 64 KiB")
+    response = b"".join(chunks)
+    return {"destination": destination, "bytes_sent": len(data),
+            "bytes_received": len(response),
+            "response_b64": base64.b64encode(response).decode(),
+            "sha256": hashlib.sha256(response).hexdigest()}
+
 def sign(secret, challenge):
     return hmac.new(secret.encode(), challenge.encode(), hashlib.sha256).hexdigest()
 
@@ -64,6 +96,14 @@ def node_loop(args):
                                        "result": fp4_add(msg["payload"])})
                     elif typ == "inventory":
                         send_frame(s, {"type": "inventory", "inventory": inventory()})
+                    elif typ == "tcp_exchange":
+                        try:
+                            result = tcp_exchange(msg.get("payload", {}), set(args.allow_destination))
+                            send_frame(s, {"type": "tcp_exchange_result",
+                                           "task_id": msg.get("task_id"), "result": result})
+                        except (ValueError, OSError, PermissionError) as exc:
+                            send_frame(s, {"type": "error", "task_id": msg.get("task_id"),
+                                           "error": str(exc)})
                     elif typ == "shutdown":
                         send_frame(s, {"type": "bye"}); return
                     else:
@@ -114,6 +154,7 @@ def main():
     n.add_argument("--controller", required=True); n.add_argument("--port", type=int, default=9443)
     n.add_argument("--token", required=True); n.add_argument("--node-id", default="arm64-node")
     n.add_argument("--ca", required=True); n.add_argument("--server-name")
+    n.add_argument("--allow-destination", action="append", default=[])
     c = sub.add_parser("controller")
     c.add_argument("--bind", default="0.0.0.0"); c.add_argument("--port", type=int, default=9443)
     c.add_argument("--token", required=True); c.add_argument("--cert", required=True)
