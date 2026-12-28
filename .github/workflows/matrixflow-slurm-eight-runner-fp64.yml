@@ -75,31 +75,6 @@ jobs:
             sleep 1
           done
           test -n "$URL"
-          python - "$URL" "$RUNNER_TEMP/cloudflared.log" <<'PY'
-          import socket, sys, time, urllib.parse
-          sys.path.insert(0, "experiments/network_node")
-          from reverse_tcp_bridge import resolve_doh
-          host = urllib.parse.urlsplit(sys.argv[1]).hostname
-          deadline = time.monotonic() + 110
-          last = []
-          while time.monotonic() < deadline:
-              try:
-                  with socket.create_connection((host, 443), timeout=4):
-                      print("MATRIXFLOW_INGRESS_TCP_READY", host, flush=True)
-                      raise SystemExit(0)
-              except OSError:
-                  pass
-              last = resolve_doh(host, timeout=5)
-              for address in last:
-                  try:
-                      with socket.create_connection((address, 443), timeout=4):
-                          print("MATRIXFLOW_INGRESS_DOH_TCP_READY", host, address, flush=True)
-                          raise SystemExit(0)
-                  except OSError:
-                      pass
-              time.sleep(2)
-          raise SystemExit("temporary ingress did not become reachable: " + repr(last))
-          PY
           WS_URL="${URL/https:/wss:}/mfrpc"
           python experiments/network_node/tun_mux_overlay.py controller \
             --bind 127.0.0.1 --port 8766 \
