@@ -113,3 +113,34 @@ def commit_result_record(queue: Any, lease: dict[str, Any], worker_id: str,
         "result_sha256": completion["result_sha256"],
         "completed": completion["completed"],
     }
+
+
+def execute_worker_session_message(session: Any, message: dict[str, Any]) -> dict[str, Any]:
+    """Execute one task received by WorkerSession and send its result envelope."""
+    worker_id = session.config.worker_id
+    result = compute_task_record(message, worker_id)
+    # WorkerSession.return_result wraps this as the protocol's result record.
+    session.return_result(result["task_id"], {
+        "worker_id": result["worker_id"],
+        "result_b64": result["result_b64"],
+        "result_sha256": result["result_sha256"],
+    })
+    return result
+
+
+def commit_worker_session_result(queue: Any, lease: dict[str, Any],
+                                  worker_id: str, message: dict[str, Any],
+                                  *, now: float | None = None) -> dict[str, Any]:
+    """Unwrap the existing WorkerSession result shape and commit its payload."""
+    if message.get("kind") != "result":
+        raise DurableSessionError("expected worker-session result record")
+    if message.get("worker_id") != worker_id or message.get("task_id") != lease.get("task_id"):
+        raise DurableSessionError("worker-session result identity mismatch")
+    result = message.get("result")
+    if not isinstance(result, dict):
+        raise DurableSessionError("worker-session result body is missing")
+    normalized = {"kind": "result", "worker_id": worker_id,
+                  "task_id": lease["task_id"],
+                  "result_b64": result.get("result_b64"),
+                  "result_sha256": result.get("result_sha256")}
+    return commit_result_record(queue, lease, worker_id, normalized, now=now)
