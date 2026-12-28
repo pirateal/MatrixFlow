@@ -32,8 +32,15 @@ static int run_profile(unsigned tiles, unsigned reps) {
  }
  double p1=now_s();
  double e0=now_s();
+ uint64_t exec_hash=UINT64_C(0x84222325cbf29ce4);
  for(unsigned r=0;r<reps;r++) for(unsigned t=0;t<tiles;t++)
-  for(unsigned o=0;o<14;o++) eval64(ops[o],&pa[t],&pb[t],(o*7u+3u)&63u,&po[t]);
+  for(unsigned o=0;o<14;o++) {
+   eval64(ops[o],&pa[t],&pb[t],(o*7u+3u)&63u,&po[t]);
+   uint64_t fold=0;
+   for(unsigned bit=0;bit<64;bit++) fold ^= po[t].bit[bit];
+   exec_hash=mix(exec_hash,fold);
+  }
+ sink ^= exec_hash;
  double e1=now_s();
  double u0=now_s();
  uint64_t h=UINT64_C(0xcbf29ce484222325);
@@ -56,11 +63,11 @@ static int run_profile(unsigned tiles, unsigned reps) {
  sink ^= h ^ hs;
  printf("{\"type\":\"benchmark\",\"tiles\":%u,\"repetitions\":%u,\"guest_values\":%llu,"
         "\"pack_seconds\":%.9f,\"execute_seconds\":%.9f,\"execute_plus_unpack_seconds\":%.9f,"
-        "\"scalar_seconds\":%.9f,\"fp4_total_seconds\":%.9f,\"fp4_values_per_second\":%.3f,"
+        "\"scalar_seconds\":%.9f,\"fp4_total_seconds\":%.9f,\"fp4_values_per_second_including_pack\":%.3f,"
         "\"scalar_values_per_second\":%.3f,\"fp4_checksum\":\"%016" PRIx64 "\",\"scalar_checksum\":\"%016" PRIx64 "\"}\n",
         tiles,reps,(unsigned long long)tiles*64*reps*14,
         p1-p0,e1-e0,u1-u0,s1-s0,(p1-p0)+(u1-u0),
-        (double)tiles*64*reps*14/(u1-u0),(double)tiles*64*reps*14/(s1-s0),h,hs);
+        (double)tiles*64*reps*14/((p1-p0)+(u1-u0)),(double)tiles*64*reps*14/(s1-s0),h,hs);
  int ok=h==hs; free(a);free(b);free(out);free(pa);free(pb);free(po); return ok;
 }
 int main(void) {
