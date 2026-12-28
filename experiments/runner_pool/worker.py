@@ -62,6 +62,20 @@ def parse_task(body, author_login, session_id, worker_id, now=None):
     except (ValueError, TypeError, KeyError, AttributeError):
         return None
 
+def task_already_reported(comments, task_id, worker_id):
+    for comment in comments:
+        body = comment.get("body", "")
+        marker = "<!-- MHRF_TASK_RESULT -->"
+        if marker not in body:
+            continue
+        try:
+            result = json.loads(body.split(marker, 1)[1].strip())
+            if result.get("task_id") == task_id and result.get("worker_id") == worker_id:
+                return True
+        except (ValueError, TypeError):
+            continue
+    return False
+
 def execute_task(task, repo_root):
     """Run one fixed command with a hard timeout and bounded returned output."""
     command, relative_cwd = TASK_COMMANDS[task["task_type"]]
@@ -82,7 +96,7 @@ def execute_task(task, repo_root):
     except OSError as exc:
         stdout, stderr, code, status = "", str(exc)[:2000], None, "error"
     duration = round(time.monotonic() - started, 3)
-    digest = hashlib.sha256((stdout + "\\n" + stderr).encode()).hexdigest()
+    digest = hashlib.sha256((stdout + "\n" + stderr).encode()).hexdigest()
     return {"status": status, "exit_code": code, "duration_seconds": duration,
             "stdout": stdout, "stderr": stderr, "output_sha256": digest}
 
@@ -142,7 +156,7 @@ def main():
                     emit({"event":"peer_packet_verified","peer":pid,"sequence":peer["sequence"],"bytes":peer["packet"]["bytes"],"observed_age_ms":observed_age_ms})
             for c in peer_comments:
                 task = parse_task(c.get("body", ""), c.get("user", {}).get("login", ""), session, node)
-                if task and task["task_id"] not in processed_tasks:
+                if task and task["task_id"] not in processed_tasks and not task_already_reported(peer_comments, task["task_id"], node):
                     processed_tasks.add(task["task_id"])
                     result = execute_task(task, Path.cwd())
                     report = {"task_id": task["task_id"], "session_id": session,
