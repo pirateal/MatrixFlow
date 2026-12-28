@@ -4,7 +4,7 @@ A reusable circuit-description/runtime layer for MatrixFlow. Components expose n
 
 ## Component inventory
 
-**Digital:** 4-bit AND/OR/XOR/NAND/NOR truth-table gates, inverter, mux, 4-bit adder with carry, input source, 4-bit register, edge-triggered 4-bit counter, hexadecimal seven-segment decoder.
+**Digital:** 4-bit AND/OR/XOR/NAND/NOR truth-table gates, inverter, mux, 4-bit adder with carry, input source, 4-bit register, edge-triggered 4-bit counter, hexadecimal seven-segment decoder. A composable 4-bit ALU builder wires AND, OR, XOR and ADD blocks into a two-level mux tree (operation codes 0–3).
 
 **Analog-inspired:** first-order RC low-pass with Q4 internal residue, Schmitt relaxation oscillator, diode forward-drop/rail clipper, behavioural NPN low-side switch.
 
@@ -27,7 +27,7 @@ From this directory:
     PYTHONPATH=. python3 -m unittest discover -s tests -v
     PYTHONPATH=. python3 examples/connected_controller.py
 
-The tests exhaustively cover every FP4 input pair for five two-input gate types, inverter/mux values, and all 4-bit adder operands/carry inputs. They also test graph wiring, oscillator-counter-display integration, RC step response, transistor switching, diode clipping, and invalid graph connections.
+The tests exhaustively cover every FP4 input pair for five two-input gate types, inverter/mux values, all 4-bit adder operands/carry inputs, and all 16×16 operand pairs for each of the ALU’s four operations. They also test graph wiring, oscillator-counter-display integration, RC step response, transistor switching, diode clipping, and invalid graph connections.
 
 
 Validation status: automated CPU runner workflow is defined in `.github/workflows/matrixflow-circuit-library.yml`.
