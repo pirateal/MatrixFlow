@@ -164,3 +164,19 @@ New source: `experiments/cache_logic/fp4_cache_vector.c`.
 The next test keeps the fused 256 KiB table (65,536 × 32-bit entries) and compares scalar random lookup, eight independent scalar lookup streams (software unrolling), and AVX2 eight-lane gather when supported. The same pre-generated key array is replayed by all implementations, with separate random and permuted-sequential key patterns. Each implementation must produce the same XOR checksum. The truth table is exhaustively checked against the direct four-node reference before timing.
 
 The key array is 4 MiB and is intentionally separate from the lookup table so both input-stream and table working sets are visible. This tests whether vector gather increases independent cache requests in flight, and whether address locality matters more than vector width. AVX2 is runtime-detected; non-AVX2 systems still run scalar and unrolled modes. Results are CPU-specific software throughput and do not imply clock-free execution.
+
+
+## AVX2 gather results — controlled median-of-five pass
+
+Workflow [52211241163](https://github.com/pirateal/MatrixFlow/actions/runs/52211241163) passed. The revised benchmark now uses a non-cancelling additive checksum, varies the table index between passes, tests a true sequential address pattern, interleaves implementation order, and reports the median of five runs. Scalar, eight-way unrolled, and AVX2 gather outputs match exactly for both patterns.
+
+Runner: Intel Xeon 6975P-C; the runner reported 96 KiB L1 data cache (2 instances), 4 MiB L2 (2 instances), and 480 MiB L3. The fused table is 256 KiB (32-bit entries) and the replay key stream is 4 MiB.
+
+| Access pattern | Scalar | Unrolled ×8 | AVX2 gather ×8 |
+|---|---:|---:|---:|
+| Random | 2.784 G ops/s | 2.308 G ops/s | 2.891 G ops/s |
+| Sequential | 3.358 G ops/s | 2.724 G ops/s | 4.566 G ops/s |
+
+For random addresses, AVX2 gather was only about **3.9%** faster than scalar. For sequential addresses, it was about **36.0%** faster. Eight-way scalar unrolling was slower in both cases. This points to a more useful architectural lesson than “SIMD is always faster”: independent gathers help most when the access pattern has locality and the CPU can overlap memory operations. Random lookups in this working set already run near the scalar execution limit, so AVX2 adds little.
+
+These figures are software throughput on a hosted CPU. The AVX2 gather instructions still execute on a clocked processor; the results do not demonstrate asynchronous execution. The benchmark is also single-threaded. Next, test multiple independent controller workers sharing the same fused table, with per-worker request streams and throughput scaling, before attempting cache-line-level arbitration or a distributed controller fabric.
