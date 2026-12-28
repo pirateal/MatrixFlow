@@ -72,7 +72,7 @@ jobs:
           path: tcp-peers/
           merge-multiple: false
 
-      - name: Attempt authenticated direct TCP handshakes
+      - name: Attempt run-scoped direct TCP handshakes
         env:
           MATRIXFLOW_ROLE: ${{ matrix.role }}
         run: python3 experiments/github_native_fabric/tcp_reachability_probe.py probe --inbound tcp-peers
