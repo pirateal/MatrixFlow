@@ -433,7 +433,7 @@ def run_page_boundary_prefill(
             "prompt tokens are supplied together; this is not autoregressive generation",
             "router is evaluated but expert MLP projections are not fetched or executed",
             "filesystem spill uses explicit file reads, writes and fsync; the runner does not prove physical NVMe media",
-            "CPU reference timing is not a throughput or speedup claim",
+            "single-pass layer-0 throughput is preliminary and is not full-model generation speed",
         ],
     }
 
