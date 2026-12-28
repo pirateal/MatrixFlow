@@ -41,7 +41,7 @@ static uint16_t *build_table(void) {
 static int verify(const uint16_t *t) {
     for(uint32_t i=0;i<DOMAIN;i++) {
         uint16_t v=fp4_logic((i>>12)&15,(i>>8)&15,(i>>4)&15,i&15);
-        if(v!=t[i]) { fprintf(stderr,"VERIFY_FAIL index=%u\\n",i); return 0; }
+        if(v!=t[i]) { fprintf(stderr,"VERIFY_FAIL index=%u\n",i); return 0; }
     }
     return 1;
 }
@@ -66,7 +66,7 @@ static void run_case(const char *name,const uint16_t *table,uint32_t mask,int lo
         sink^=acc;
     }
     double elapsed=median5(times);
-    printf("CASE name=%s working_set_bytes=%u mode=%s ops=%u median_seconds=%.6f ops_per_second=%.0f ns_per_op=%.2f\\n",
+    printf("CASE name=%s working_set_bytes=%u mode=%s ops=%u median_seconds=%.6f ops_per_second=%.0f ns_per_op=%.2f\n",
         name,(mask+1u)*(uint32_t)sizeof(uint16_t),lookup?"lookup":"direct",
         OPS,elapsed,OPS/elapsed,elapsed*1e9/OPS);
 }
@@ -74,7 +74,7 @@ int main(void) {
     uint16_t *table=build_table();
     if(!table) return 2;
     if(!verify(table)) return 3;
-    printf("MATRIXFLOW_CACHE_FP4_VERIFY_PASS domain=%u table_bytes=%u\\n",
+    printf("MATRIXFLOW_CACHE_FP4_VERIFY_PASS domain=%u table_bytes=%u\n",
         DOMAIN,DOMAIN*(unsigned)sizeof(uint16_t));
     const uint32_t sizes[]={2048,8192,16384,32768,65536};
     for(unsigned i=0;i<sizeof(sizes)/sizeof(sizes[0]);i++) {
@@ -84,7 +84,7 @@ int main(void) {
         run_case(label,table,mask,0);
         run_case(label,table,mask,1);
     }
-    printf("SINK=%u\\n",sink);
+    printf("SINK=%u\n",sink);
     free(table);
     return 0;
 }
