@@ -133,6 +133,62 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  checkpoint-matrixflow-int4-lattice-comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install MatrixFlow CPU reference dependencies
+        run: |
+          python -m pip install --disable-pip-version-check numpy
+          python -m pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Compile and test MatrixFlow error metrics
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile checkpoint_matrixflow_fp4_lattice_smoke.py test_matrixflow_fp4_lattice_smoke.py
+          python -m unittest -v test_matrixflow_fp4_lattice_smoke
+      - name: Compare real Qwen3 top-8 layer against MatrixFlow INT4 and lattice
+        run: |
+          python experiments/moe_runtime_kv_tool/checkpoint_matrixflow_fp4_lattice_smoke.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --layer 0 --seed 20261228 --rank 8 \
+            --output qwen3-matrixflow-int4-lattice-report.json
+          python - <<'PY'
+          import json, math
+          from pathlib import Path
+          report = json.loads(Path("qwen3-matrixflow-int4-lattice-report.json").read_text())
+          assert len(report["selected_expert_ids"]) == 8
+          assert report["selected_weight_payloads"]["full_checkpoint_downloaded"] is False
+          assert report["selected_weight_payloads"]["tensor_bytes"] < 100 * 1024**2
+          assert report["storage"]["signed_int4_total_bytes"] < report["storage"]["dense_bf16_bytes_three_projections"]
+          assert report["storage"]["shared_expert_lattice_total_bytes"] > 0
+          for method in ("signed_int4", "shared_expert_lattice"):
+              metrics = report["end_to_end_moe_block_errors"][method]
+              assert all(math.isfinite(float(value)) for value in metrics.values())
+              assert metrics["relative_l2_error"] >= 0
+          for projection, metrics in report["projection_errors"].items():
+              for method, values in metrics.items():
+                  assert all(math.isfinite(float(value)) for value in values.values()), (projection, method, values)
+          print(json.dumps({
+              "selected_experts": report["selected_expert_ids"],
+              "payload_mib": report["selected_weight_payloads"]["mib"],
+              "signed_int4_ratio_vs_bf16": report["storage"]["signed_int4_ratio_vs_bf16"],
+              "lattice_ratio_vs_bf16": report["storage"]["shared_expert_lattice_ratio_vs_bf16"],
+              "projection_errors": report["projection_errors"],
+              "end_to_end_errors": report["end_to_end_moe_block_errors"],
+              "lattice_modes": {key: value["mode"] for key, value in report["storage"]["lattice_projection_details"].items()},
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-real-int4-lattice-comparison
+          path: qwen3-matrixflow-int4-lattice-report.json
+          if-no-files-found: error
+          retention-days: 30
+
   checkpoint-real-sparse-layer:
     runs-on: ubuntu-latest
     timeout-minutes: 20
