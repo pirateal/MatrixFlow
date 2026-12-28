@@ -138,7 +138,7 @@ jobs:
             --public-url "$WS_URL" \
             --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
             --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
-            --github-token "$GITHUB_TOKEN" --repo "$GITHUB_REPOSITORY" \
+            --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
             --issue-number 526 --timeout 240 --slurm-timeout 360
 
