@@ -73,7 +73,13 @@ jobs:
           ollama pull "$MODEL"
           curl -fsS http://127.0.0.1:11434/api/generate -d "$(jq -n --arg model "$MODEL" --argjson ctx "$OLLAMA_NUM_CTX" --argjson threads "$OLLAMA_NUM_THREADS" '{model:$model,prompt:"",keep_alive:-1,options:{num_ctx:$ctx,num_thread:$threads}}')" >/dev/null
 
-      - name: Install gateway dependency\n        run: sudo apt-get update && sudo apt-get install -y python3-aiohttp\n\n      - name: Run token-speed and tool-calling tests\n        run: python3 runner-chat/benchmark.py\n\n      - name: Start open rolling chat web app
+      - name: Install gateway dependency
+        run: sudo apt-get update && sudo apt-get install -y python3-aiohttp
+
+      - name: Run token-speed and tool-calling tests
+        run: python3 runner-chat/benchmark.py
+
+      - name: Start open rolling chat web app
         run: |
           export OLLAMA_MODEL="$MODEL"
           export OLLAMA_NUM_THREADS="$OLLAMA_NUM_THREADS"
@@ -105,6 +111,10 @@ jobs:
                 echo "## MatrixFlow AI Resource Machine"
                 echo ""
                 echo "Live chat: $CHAT_URL"
+                echo "OpenAI-compatible API: $CHAT_URL/v1/chat/completions"
+                echo "WebSocket API: wss://$(echo "$CHAT_URL" | sed "s#https://##")/ws"
+                echo "Models endpoint: $CHAT_URL/v1/models"
+                echo "Health endpoint: $CHAT_URL/health"
                 echo "Model: $MODEL"
                 echo "CPU threads: $OLLAMA_NUM_THREADS"
                 echo "RAM at inventory: see matrixflow-ai-runner-inventory artifact"
