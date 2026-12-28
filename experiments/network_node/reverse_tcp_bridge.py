@@ -372,25 +372,37 @@ def find_rendezvous(github_token, repo, run_id, issue, timeout):
 
 class BridgeController:
     def __init__(self, workers, repo, run_id, branch, head_sha,
-                 source_worker="worker-01", auth_validator=None,
-                 bind="127.0.0.1", port=8765):
+                 source_workers=None, routes=None, expected_reports=1,
+                 auth_validator=None, bind="127.0.0.1", port=8765):
         self.repo = repo
         self.run_id = str(run_id)
         self.branch = branch
         self.head_sha = head_sha
         self.auth_validator = auth_validator or verify_worker_github_token
         self.workers = tuple(workers)
-        self.source_worker = source_worker
-        if len(self.workers) != 2 or len(set(self.workers)) != 2:
-            raise ValueError("this pilot requires exactly two distinct workers")
-        if source_worker not in self.workers:
-            raise ValueError("source worker is not in the worker set")
+        if len(self.workers) < 2 or len(set(self.workers)) != len(self.workers):
+            raise ValueError("at least two distinct workers are required")
+        self.source_workers = set(source_workers or [self.workers[0]])
+        if not self.source_workers or not self.source_workers.issubset(set(self.workers)):
+            raise ValueError("source workers must belong to the worker set")
+        if routes is None:
+            first_source = sorted(self.source_workers)[0]
+            routes = {first_source: next(w for w in self.workers if w != first_source)}
+        self.routes = dict(routes)
+        if set(self.routes) != self.source_workers:
+            raise ValueError("each source worker must have exactly one configured target")
+        if any(target not in self.workers or target == source
+               for source, target in self.routes.items()):
+            raise ValueError("route targets must be authorized peer workers")
+        if not isinstance(expected_reports, int) or not 1 <= expected_reports <= 64:
+            raise ValueError("expected_reports must be in 1..64")
+        self.expected_reports = expected_reports
         self.pending = {}
         self.muxes = {}
         self.lock = threading.RLock()
         self.ready = threading.Event()
         self.result = threading.Event()
-        self.result_record = None
+        self.result_record = {}
         self.route_count = 0
         self.closed = False
         self.done = threading.Event()
@@ -466,15 +478,15 @@ class BridgeController:
         if kind == "route":
             target = metadata.get("target_worker")
             service = metadata.get("service")
-            if source != self.source_worker:
-                raise PermissionError("only the designated source worker may open routes")
-            if target not in self.workers or target == source:
-                raise PermissionError("route target is not an authorized peer")
+            if source not in self.source_workers:
+                raise PermissionError("this worker is not authorized to originate routes")
+            if self.routes.get(source) != target:
+                raise PermissionError("route target does not match configured topology")
             if service != "echo":
                 raise PermissionError("service is not allowlisted")
             with self.lock:
-                if self.route_count >= 4:
-                    raise PermissionError("route quota exceeded")
+                if self.route_count >= 16:
+                    raise PermissionError("controller route quota exceeded")
                 self.route_count += 1
                 peer = self.muxes.get(target)
             if peer is None:
@@ -484,16 +496,31 @@ class BridgeController:
             return peer.open_stream({"kind": "service", "service": service}, timeout=15)
 
         if kind == "report":
-            if source != self.source_worker or metadata.get("result") != "PASS":
+            report_id = metadata.get("report_id")
+            if source not in self.source_workers or metadata.get("result") != "PASS":
                 raise PermissionError("invalid route result report")
+            if not isinstance(report_id, str) or not report_id.startswith(source + "-"):
+                raise ValueError("report ID does not match its source worker")
             digest = metadata.get("sha256")
             count = metadata.get("bytes")
             if not isinstance(digest, str) or len(digest) != 64:
                 raise ValueError("invalid result digest")
             if not isinstance(count, int) or count <= 0 or count > 1 << 20:
                 raise ValueError("invalid result byte count")
-            self.result_record = {"source": source, "bytes": count, "sha256": digest}
-            self.result.set()
+            with self.lock:
+                if report_id in self.result_record:
+                    raise PermissionError("duplicate route report")
+                self.result_record[report_id] = {
+                    "source": source, "bytes": count, "sha256": digest
+                }
+                report_count = len(self.result_record)
+                if report_count > self.expected_reports:
+                    raise PermissionError("unexpected extra route report")
+                if report_count == self.expected_reports:
+                    self.result.set()
+            print(json.dumps({"event": "route_report", "report_id": report_id,
+                              "source": source, "bytes": count, "sha256": digest,
+                              "completed": report_count}), flush=True)
             left, right = socket.socketpair()
             right.close()
             return left
@@ -533,20 +560,19 @@ def deny_inbound(metadata):
 
 
 def run_worker_session(url, github_token, repo, run_id, node_id, role,
-                       target_worker=None, timeout=180):
+                       target_worker=None, streams=1, timeout=180):
     echo_server = None
-    echo_thread = None
     if role == "target":
         echo_server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), EchoHandler)
         echo_server.daemon_threads = True
-        echo_thread = threading.Thread(target=echo_server.serve_forever, daemon=True)
-        echo_thread.start()
+        threading.Thread(target=echo_server.serve_forever, daemon=True).start()
         echo_address = echo_server.server_address
     else:
         echo_address = None
 
     ws = None
     mux = None
+    return_after_streams = []
     try:
         ws = connect_websocket_retry(url, timeout=min(45, timeout))
         challenge = recv_frame(ws)
@@ -565,40 +591,58 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
         if role == "source":
             if not target_worker:
                 raise ValueError("source worker requires --target-worker")
-            payload = (b"MatrixFlow-remote-route:" + node_id.encode() + b":" +
-                       bytes(range(256)) * 1024)
-            expected = payload.upper()
-            stream = mux.open_stream({"kind": "route", "target_worker": target_worker,
-                                      "service": "echo"}, timeout=25)
-            stream.settimeout(25)
-            stream.sendall(payload)
-            stream.shutdown(socket.SHUT_WR)
-            parts = []
-            total = 0
-            while True:
-                chunk = stream.recv(32768)
-                if not chunk:
-                    break
-                parts.append(chunk)
-                total += len(chunk)
-                if total > 1 << 20:
-                    raise ValueError("response exceeds 1 MiB")
-            stream.close()
-            actual = b"".join(parts)
-            digest = hashlib.sha256(actual).hexdigest()
-            if actual != expected:
-                raise AssertionError("remote TCP response did not match expected bytes")
-            report = mux.open_stream({"kind": "report", "result": "PASS",
-                                      "bytes": len(actual), "sha256": digest}, timeout=10)
-            report.close()
-            print(json.dumps({"event": "REMOTE_WORKER_TCP_ROUTE_PASS",
-                              "source": node_id, "target": target_worker,
-                              "bytes": len(actual), "sha256": digest}), flush=True)
+            if not isinstance(streams, int) or not 1 <= streams <= 4:
+                raise ValueError("streams must be in 1..4")
+
+            def transfer_one(index):
+                payload = (b"MatrixFlow-remote-route:" + node_id.encode() +
+                           b":" + str(index).encode() + b":" + bytes(range(256)) * 1024)
+                expected = payload.upper()
+                stream = mux.open_stream(
+                    {"kind": "route", "target_worker": target_worker,
+                     "service": "echo"}, timeout=25
+                )
+                try:
+                    stream.settimeout(25)
+                    stream.sendall(payload)
+                    stream.shutdown(socket.SHUT_WR)
+                    parts = []
+                    total = 0
+                    while True:
+                        chunk = stream.recv(32768)
+                        if not chunk:
+                            break
+                        parts.append(chunk)
+                        total += len(chunk)
+                        if total > 1 << 20:
+                            raise ValueError("response exceeds 1 MiB")
+                    actual = b"".join(parts)
+                    digest = hashlib.sha256(actual).hexdigest()
+                    if actual != expected:
+                        raise AssertionError("remote TCP response did not match expected bytes")
+                    report_id = f"{node_id}-{index}"
+                    report = mux.open_stream(
+                        {"kind": "report", "report_id": report_id, "result": "PASS",
+                         "bytes": len(actual), "sha256": digest}, timeout=10
+                    )
+                    report.close()
+                    print(json.dumps({"event": "REMOTE_WORKER_TCP_ROUTE_PASS",
+                                      "report_id": report_id, "source": node_id,
+                                      "target": target_worker, "bytes": len(actual),
+                                      "sha256": digest}), flush=True)
+                    return {"report_id": report_id, "bytes": len(actual), "sha256": digest}
+                finally:
+                    stream.close()
+
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=streams) as pool:
+                return_after_streams = list(pool.map(transfer_one, range(streams)))
 
         if not mux._closed.wait(timeout):
             raise TimeoutError("controller did not close the worker session")
         if role == "source":
-            return {"worker": node_id, "role": role, "route_pass": True}
+            return {"worker": node_id, "role": role, "route_pass": True,
+                    "streams": streams, "results": return_after_streams}
         return {"worker": node_id, "role": role, "service_pass": True}
     finally:
         if mux is not None:
@@ -612,20 +656,32 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
 
 def controller_main(args):
     workers = [item.strip() for item in args.workers.split(",") if item.strip()]
-    controller = BridgeController(workers, args.repo, args.run_id, args.branch,
-                                  args.head_sha, args.source_worker,
-                                  bind=args.bind, port=args.port)
+    source_workers = [item.strip() for item in args.source_workers.split(",") if item.strip()]
+    routes = {}
+    for item in args.routes.split(","):
+        source, separator, target = item.strip().partition(":")
+        if not separator or not source or not target:
+            raise ValueError("routes must use source-worker:target-worker pairs")
+        routes[source] = target
+    controller = BridgeController(
+        workers, args.repo, args.run_id, args.branch, args.head_sha,
+        source_workers=source_workers, routes=routes,
+        expected_reports=args.expected_reports, bind=args.bind, port=args.port
+    )
     controller.start()
     publish_rendezvous(args.public_url, args.github_token, args.repo,
                        args.run_id, args.issue_number, workers,
                        args.timeout + 60, args.branch, args.head_sha)
     print(json.dumps({"event": "controller_listening", "bind": args.bind,
-                      "port": controller.port, "workers": workers}), flush=True)
+                      "port": controller.port, "workers": workers,
+                      "routes": routes, "expected_reports": args.expected_reports}), flush=True)
     try:
         if not controller.ready.wait(args.timeout):
-            raise TimeoutError("both remote workers did not authenticate")
+            raise TimeoutError("all remote workers did not authenticate")
         if not controller.result.wait(args.timeout):
-            raise TimeoutError("remote worker route did not report success")
+            raise TimeoutError(
+                f"received {len(controller.result_record)} of {controller.expected_reports} route reports"
+            )
         time.sleep(0.5)
         print("REMOTE_TCP_ROUTE_PASS " + json.dumps(controller.result_record), flush=True)
         return 0
@@ -639,7 +695,8 @@ def worker_main(args):
     print(json.dumps({"event": "rendezvous_found", "worker": args.node_id,
                       "controller_host": urllib.parse.urlsplit(url).hostname}), flush=True)
     result = run_worker_session(url, args.github_token, args.repo, args.run_id,
-                                args.node_id, args.role, args.target_worker, args.timeout)
+                                args.node_id, args.role, args.target_worker,
+                                args.streams, args.timeout)
     print(json.dumps({"event": "worker_finished", **result}), flush=True)
     return 0
 
@@ -651,7 +708,9 @@ def main():
     c.add_argument("--bind", default="127.0.0.1")
     c.add_argument("--port", type=int, default=8765)
     c.add_argument("--workers", default="worker-01,worker-02")
-    c.add_argument("--source-worker", default="worker-01")
+    c.add_argument("--source-workers", default="worker-01")
+    c.add_argument("--routes", default="worker-01:worker-02")
+    c.add_argument("--expected-reports", type=int, default=1)
     c.add_argument("--timeout", type=int, default=180)
     c.add_argument("--public-url", required=True)
     c.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"))
@@ -664,6 +723,7 @@ def main():
     w.add_argument("--node-id", required=True)
     w.add_argument("--role", choices=("source", "target"), required=True)
     w.add_argument("--target-worker", default="worker-02")
+    w.add_argument("--streams", type=int, default=1)
     w.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"))
     w.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"))
     w.add_argument("--run-id", default=os.getenv("GITHUB_RUN_ID"))
