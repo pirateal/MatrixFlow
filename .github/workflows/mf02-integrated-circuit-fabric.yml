@@ -1,0 +1,19 @@
+name: MF-02 Integrated Circuit Fabric
+
+on:
+  push:
+    branches:
+      - matrixflow-mf02-integrated-circuit-fabric-v1
+    paths:
+      - "experiments/mf02_integrated_circuit_fabric/**"
+      - ".github/workflows/mf02-integrated-circuit-fabric.yml"
+  workflow_dispatch:
+
+jobs:
+  cpu-circuit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run FP4 digital and analog circuit tests
+        run: python3 experiments/mf02_integrated_circuit_fabric/mf02_circuit_fabric.py
