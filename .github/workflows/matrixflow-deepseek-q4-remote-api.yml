@@ -101,43 +101,65 @@ jobs:
             > results/cloudflared.log 2>&1 &
           echo $! > results/cloudflared.pid
           for attempt in $(seq 1 90); do
-            TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' results/cloudflared.log | head -n 1 || true)"
-            if [ -n "$TUNNEL_URL" ]; then
-              echo "$TUNNEL_URL" > results/api-base-url.txt
-              {
-                echo "DeepSeek-V2-Lite-Chat Q4_K_M API is online."
-                echo
-                echo "Base URL: $TUNNEL_URL"
-                echo "OpenAI-compatible endpoint: $TUNNEL_URL/v1/chat/completions"
-                echo "Health endpoint: $TUNNEL_URL/health"
-                echo "Authentication: Bearer API key (see api-key.txt in the run artifact)."
-                echo "Runner lifetime: until this workflow stops; maximum 350 minutes."
-              } | tee -a "$GITHUB_STEP_SUMMARY"
+            if grep -Eq 'https://[a-zA-Z0-9.-]+\\.trycloudflare\\.com' results/cloudflared.log; then
               break
             fi
             sleep 2
           done
-          test -s results/api-base-url.txt
-          # Keep the exact hostname captured from cloudflared; do not re-tokenize it.
-          test -n "$TUNNEL_URL"
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent --max-time 10 "$TUNNEL_URL/health" >/dev/null; then
-              break
-            fi
-            sleep 2
-          done
-          curl --fail --silent --max-time 10 "$TUNNEL_URL/health" >/dev/null
-          API_KEY="$(cat results/api-key.txt)"
-          echo "::add-mask::$API_KEY"
-          curl --fail --silent --show-error --max-time 90 \\
-            --url "$TUNNEL_URL/v1/models" -H "Authorization: Bearer $API_KEY" \\
-            | tee results/public-models.json
-          curl --fail --silent --show-error --max-time 180 \\
-            --url "$TUNNEL_URL/v1/chat/completions" \\
-            -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \\
-            -d '{"model":"DeepSeek-V2-Lite-Chat.Q4_K_M.gguf","messages":[{"role":"user","content":"Reply with exactly: MatrixFlow API online."}],"max_tokens":24,"stream":false}' \\
-            | tee results/public-chat-smoke-test.json
-          echo "Public OpenAI-compatible chat completion succeeded." | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY'
+          import json, re, time, urllib.request, urllib.error
+          from pathlib import Path
+
+          log = Path("results/cloudflared.log").read_text(errors="replace")
+          matches = re.findall(r'https://[a-zA-Z0-9.-]+\\.trycloudflare\\.com', log)
+          if not matches:
+              raise SystemExit("Cloudflare did not provide a valid quick-tunnel hostname")
+          base = matches[0]
+          print("Captured tunnel URL:", repr(base))
+          Path("results/api-base-url.txt").write_text(base + "\\n")
+          key = Path("results/api-key.txt").read_text().strip()
+
+          def request(path, payload=None, timeout=180):
+              data = None if payload is None else json.dumps(payload).encode()
+              headers = {"Authorization": "Bearer " + key}
+              if data is not None:
+                  headers["Content-Type"] = "application/json"
+              req = urllib.request.Request(base + path, data=data, headers=headers)
+              with urllib.request.urlopen(req, timeout=timeout) as response:
+                  body = response.read().decode()
+                  print(path, "HTTP", response.status)
+                  return body
+
+          last_error = None
+          for attempt in range(30):
+              try:
+                  request("/health", timeout=10)
+                  break
+              except Exception as exc:
+                  last_error = exc
+                  time.sleep(2)
+          else:
+              raise SystemExit("Public tunnel health check failed: " + repr(last_error))
+
+          models = request("/v1/models", timeout=30)
+          Path("results/public-models.json").write_text(models)
+          chat = request("/v1/chat/completions", {
+              "model": "DeepSeek-V2-Lite-Chat.Q4_K_M.gguf",
+              "messages": [{"role": "user", "content": "Reply with exactly: MatrixFlow API online."}],
+              "max_tokens": 24,
+              "stream": False
+          })
+          Path("results/public-chat-smoke-test.json").write_text(chat)
+          print("Public OpenAI-compatible chat completion succeeded.")
+          PY
+          {
+            echo "DeepSeek-V2-Lite-Chat Q4_K_M API is online."
+            echo
+            echo "Base URL: $(cat results/api-base-url.txt)"
+            echo "OpenAI-compatible endpoint: $(cat results/api-base-url.txt)/v1/chat/completions"
+            echo "Authentication: Bearer API key (see api-key.txt in the run artifact)."
+            echo "Runner lifetime: until this workflow stops; maximum 350 minutes."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Publish private connection bundle as run artifact
         uses: actions/upload-artifact@v4
