@@ -11,6 +11,8 @@ on:
       - "experiments/network_node/reverse_tcp_bridge_test.py"
       - "experiments/network_node/virtual_port_map.py"
       - "experiments/network_node/virtual_port_map_test.py"
+      - "experiments/network_node/slurm_port_policy.py"
+      - "experiments/network_node/slurm_port_policy_test.py"
       - "experiments/network_node/README.md"
       - ".github/workflows/matrixflow-remote-tcp-bridge.yml"
 
