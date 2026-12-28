@@ -78,8 +78,50 @@ jobs:
           set -euo pipefail
           nohup python3 experiments/hardware_network/distributed_tile_tcp.py worker --role "$ROLE" --run-id "$RUN_ID" --duration 180 > worker-service.log 2>&1 &
           echo $! > worker-service.pid
-          sleep 1
-          kill -0 "$(cat worker-service.pid)"
+          deadline=$((SECONDS+25))
+          until grep -q "WORKER_SERVICE_READY role=$ROLE" worker-service.log; do
+            kill -0 "$(cat worker-service.pid)"
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              cat worker-service.log
+              echo "worker service did not become ready"
+              exit 1
+            fi
+            sleep 0.1
+          done
+          printf '{"role":"%s","ready":true}\\n' "$ROLE" > worker-ready.json
+      - name: Publish worker readiness marker
+        if: matrix.role != 'a'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-ready-${{ matrix.role }}
+          path: worker-ready.json
+          retention-days: 1
+          if-no-files-found: error
+      - name: Wait for all four remote services to be ready
+        if: matrix.role == 'a'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          API_URL: ${{ github.api_url }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request
+          url=f"{os.environ['API_URL'].rstrip('/')}/repos/{os.environ['REPOSITORY']}/actions/runs/{os.environ['RUN_ID']}/artifacts?per_page=100"
+          headers={"Authorization":"Bearer "+os.environ["GITHUB_TOKEN"],"Accept":"application/vnd.github+json"}
+          expected={f"mf-ready-{x}" for x in "bcde"}
+          deadline=time.monotonic()+90
+          while time.monotonic()<deadline:
+              req=urllib.request.Request(url,headers=headers)
+              with urllib.request.urlopen(req,timeout=15) as r: data=json.load(r)
+              found={a["name"] for a in data.get("artifacts",[]) if not a.get("expired")}
+              if expected <= found:
+                  print("ALL_FOUR_REMOTE_SERVICES_READY")
+                  break
+              time.sleep(1)
+          else:
+              raise SystemExit("timed out waiting for remote worker readiness: "+repr(sorted(expected-found)))
+          PY
       - name: Controller sends operands and collects computed tiles over MFC1 TCP
         if: matrix.role == 'a'
         env:
