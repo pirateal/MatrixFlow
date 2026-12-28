@@ -19,6 +19,14 @@ def api(method, url, token, data=None):
 def verify_payload(data, expected):
     return len(data) <= MAX_BYTES and hashlib.sha256(data).hexdigest() == expected
 
+def valid_oidc_claims(claims, run_id):
+    expected_workflow=REPO+"/.github/workflows/matrixflow-quick-tunnel-dataplane.yml@refs/heads/matrixflow-quick-tunnel-dataplane"
+    return (
+        claims.get("repository")==REPO
+        and claims.get("workflow_ref")==expected_workflow
+        and str(claims.get("run_id"))==str(run_id)
+    )
+
 def download_cloudflared(token):
     arch = "arm64" if platform.machine().lower() in ("aarch64","arm64") else "amd64"
     req=urllib.request.Request("https://api.github.com/repos/cloudflare/cloudflared/releases/latest",headers={"Accept":"application/vnd.github+json","Authorization":"Bearer "+token,"User-Agent":"MatrixFlow-DataPlane-Probe"})
@@ -69,8 +77,7 @@ class EchoServer(ThreadingHTTPServer):
                 self.jwks=jwt.PyJWKClient("https://token.actions.githubusercontent.com/.well-known/jwks")
             signing_key=self.jwks.get_signing_key_from_jwt(token)
             claims=jwt.decode(token,signing_key.key,algorithms=["RS256"],audience="matrixflow-mhrf-dataplane",issuer="https://token.actions.githubusercontent.com",options={"require":["exp","iat","iss","aud","sub"]})
-            expected_workflow=REPO+"/.github/workflows/matrixflow-quick-tunnel-dataplane.yml@refs/heads/matrixflow-quick-tunnel-dataplane"
-            valid=(claims.get("repository")==REPO and claims.get("workflow_ref")==expected_workflow and str(claims.get("run_id"))==self.run_id)
+            valid=valid_oidc_claims(claims,self.run_id)
             if valid: self.valid_tokens.add(fingerprint)
             return valid
         except Exception as exc:
