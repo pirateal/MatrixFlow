@@ -10,6 +10,7 @@ Two representative profiles are included:
 
 - Mixtral 8x7B: 32 layers, hidden size 4096, 8 KV heads, 8 experts, top-2.
 - OLMoE 1B-7B: 16 layers, hidden size 2048, 16 KV heads, 64 experts, top-8.
+- Qwen3-30B-A3B-Instruct-2507: 48 layers, hidden size 2048, 4 KV heads, 128 experts, top-8; published context support up to 256K.
 
 The dimensions are planning profiles. Verify the exact checkpoint revision's
 config before loading it. The tool-call controller is model-agnostic: a model
@@ -49,10 +50,11 @@ structured tool-call events.
     python -m unittest -v experiments/moe_runtime_kv_tool/test_runtime.py
     python experiments/moe_runtime_kv_tool/benchmark_runtime.py
 
-The benchmark includes a 128K-token Mixtral KV capacity simulation. At the
-included Mixtral profile, FP16 KV is 128 KiB/token: 32K tokens is 4 GiB and
-128K tokens is 16 GiB for one sequence. These are capacity estimates, not an
-allocated cache or measured runtime.
+The benchmark includes a 128K-token Mixtral and 256K-token Qwen3 KV capacity
+simulation. Mixtral FP16 KV is 128 KiB/token (16 GiB at 128K). Qwen3-30B-A3B
+FP16 KV is 96 KiB/token (24 GiB at 256K). These are capacity estimates, not an
+allocated cache or measured runtime. The Qwen model card reports 30.5B total,
+3.3B activated parameters, 128 experts with 8 active, and 256K context support.
 
 ## Current limitations
 
