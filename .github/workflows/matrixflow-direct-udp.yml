@@ -1,0 +1,53 @@
+name: MatrixFlow Direct UDP Connectivity Probe
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - ".github/workflows/matrixflow-direct-udp.yml"
+      - "experiments/network_node/direct_udp_probe.py"
+permissions:
+  contents: read
+  issues: write
+jobs:
+  rendezvous-key:
+    runs-on: ubuntu-latest
+    outputs:
+      relay_key: ${{ steps.key.outputs.relay_key }}
+    steps:
+      - id: key
+        shell: bash
+        run: echo "relay_key=$(python -c 'import secrets; print(secrets.token_hex(32))')" >> "$GITHUB_OUTPUT"
+  peer:
+    needs: rendezvous-key
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - worker: ubuntu-x64
+            runner: ubuntu-latest
+          - worker: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+    name: Direct UDP / ${{ matrix.worker }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Discover public endpoints and test direct UDP
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          MF_RENDEZVOUS_KEY: ${{ needs.rendezvous-key.outputs.relay_key }}
+        run: python experiments/network_node/direct_udp_probe.py --worker-id "${{ matrix.worker }}" --duration-seconds 25
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: direct-udp-${{ matrix.worker }}
+          path: direct-udp-output/
+          retention-days: 7
