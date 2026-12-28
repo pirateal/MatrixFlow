@@ -17,8 +17,9 @@ These are different mathematical operations, both useful for exploring MatrixFlo
 - x86 AVX2, compiled with a function-specific target attribute.
 - x86 AVX-512F plus AVX-512BW, compiled with a function-specific target attribute.
 - AArch64 NEON.
+- Linux/AArch64 SVE when the SVE object is built and the process reports SVE usable. On ARM, NEON and SVE are both exposed as separate backends when available so both can be tested and benchmarked on the same allocation; SVE is the default selected backend.
 
-The runtime selector uses the MatrixFlow CPU feature detector and its usable-feature checks, not just a CPU name or compile-time target. AVX paths require OS-managed XSTATE. AMX is not used.
+The runtime selector uses the MatrixFlow CPU feature detector and its usable-feature checks, not just a CPU name or compile-time target. AVX paths require OS-managed XSTATE. AMX is not used. The Linux ARM build compiles the SVE functions into a separate target-specific object and weak-links it; non-ARM/non-SVE builds retain their portable fallback.
 
 ## Correctness
 
