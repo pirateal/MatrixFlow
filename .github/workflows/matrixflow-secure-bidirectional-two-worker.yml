@@ -13,14 +13,17 @@ on:
       - 'experiments/network_node/tcp_mux.py'
       - 'experiments/network_node/tcp_mux_test.py'
       - 'experiments/network_node/virtual_port_map.py'
+      - 'experiments/network_node/tun_mux_overlay.py'
+      - 'experiments/network_node/tun_mux_overlay_test.py'
+      - 'experiments/network_node/tun_mux_overlay_integration_test.py'
       - '.github/workflows/matrixflow-secure-bidirectional-two-worker.yml'
 
 permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-secure-bidirectional-${{ github.run_id }}
-  cancel-in-progress: false
+  group: matrixflow-secure-bidirectional-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   preflight:
@@ -35,10 +38,12 @@ jobs:
           python-version: "3.12"
       - name: Run transport and routing tests
         run: |
-          python -m py_compile experiments/network_node/secure_tls_stream.py experiments/network_node/secure_tls_stream_test.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/reverse_tcp_bridge_integration_test.py experiments/network_node/tcp_mux.py experiments/network_node/virtual_port_map.py
+          python -m py_compile experiments/network_node/secure_tls_stream.py experiments/network_node/secure_tls_stream_test.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/reverse_tcp_bridge_integration_test.py experiments/network_node/tcp_mux.py experiments/network_node/virtual_port_map.py experiments/network_node/tun_mux_overlay.py experiments/network_node/tun_mux_overlay_test.py experiments/network_node/tun_mux_overlay_integration_test.py
           python experiments/network_node/secure_tls_stream_test.py
           python experiments/network_node/tcp_mux_test.py
           python experiments/network_node/reverse_tcp_bridge_integration_test.py
+          python experiments/network_node/tun_mux_overlay_test.py
+          python experiments/network_node/tun_mux_overlay_integration_test.py
 
   controller:
     needs: preflight
