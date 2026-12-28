@@ -22,6 +22,24 @@ The benchmark now uses one persistent HTTP/1.1 connection over a single TLS sess
 
 Reported payload throughput is useful payload bytes divided by request/echo round-trip time. It is not aggregate bidirectional wire throughput, raw NIC throughput, or direct peer RTT. Keep-alive results must be compared with earlier per-request connection results as a different measurement method.
 
+
+## First persistent-connection sample — 2026-12-28
+
+Run [#52222459886](https://github.com/pirateal/MatrixFlow/actions/runs/52222459886) used an Ubuntu ARM64 client and Ubuntu x86-64 relay over one persistent HTTP/1.1 TLS connection.
+
+| Payload | Median request/echo round trip | Median useful payload throughput |
+| ---: | ---: | ---: |
+| 1 KiB | 56.3 ms | 0.017 MiB/s |
+| 64 KiB | 70.9 ms | 0.88 MiB/s |
+| 256 KiB | 126.1 ms | 1.98 MiB/s |
+| 1 MiB | 146.2 ms | 6.84 MiB/s |
+
+The client recorded 42.4 ms for initial DNS/TCP/TLS setup and 386.7 ms for the separate warm-up request. All 12 measured payload echoes passed exact-byte and SHA-256 verification.
+
+This is one tunnel route and three repetitions per size. With only three samples, the reported p95 is effectively the largest sample and is only an early indicator. The 1 MiB result is a useful payload-bytes/request-round-trip figure, not aggregate wire throughput, raw NIC capacity, or direct peer RTT. Compare later transport implementations using the same persistent-connection method and more repetitions.
+
+The raw JSON benchmark is retained as an Actions artifact on the workflow run. This measurement uses the newer persistent-session method and should not be treated as directly comparable to the earlier per-request-connection figures.
+
 ## Security boundaries
 
 - The temporary tunnel URL is public and ephemeral; it is not an authentication credential. The client accepts discovery comments only from `github-actions[bot]`, only for its exact run ID, and only when the URL is HTTPS on a `*.trycloudflare.com` hostname. This prevents a forged public issue comment from redirecting the OIDC bearer token to an arbitrary endpoint.
