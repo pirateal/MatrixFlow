@@ -10,8 +10,8 @@ module mf_async_sram_programmable_128x8_model #(
     input wire we_n,
     output reg [7:0] data_out,
     output reg cycle_done,
-    output integer write_count,
-    output integer read_count
+    output reg [31:0] write_count,
+    output reg [31:0] read_count
 );
     reg [7:0] mem [0:127];
     integer i;
@@ -90,8 +90,8 @@ module tb_matrixflow_fp4_sram_loader_array_2x2;
     wire ce01,oe01,we01,done01;
     wire ce10,oe10,we10,done10;
     wire ce11,oe11,we11,done11;
-    integer wr00,wr01,wr10,wr11;
-    integer rd00,rd01,rd10,rd11;
+    wire [31:0] wr00,wr01,wr10,wr11;
+    wire [31:0] rd00,rd01,rd10,rd11;
 
     integer a,b,c,d,phase,transactions,i;
     reg [3:0] v00,v01,v10,expected;
