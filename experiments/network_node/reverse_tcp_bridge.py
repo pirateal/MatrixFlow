@@ -550,14 +550,16 @@ class BridgeController:
                 self.pending[node_id] = ws
                 print(json.dumps({"event": "worker_authenticated", "worker": node_id}), flush=True)
                 if len(self.pending) == len(self.workers) and not self.ready.is_set():
+                    # Deliver the last raw control frame before MuxTunnel
+                    # starts consuming the same TLS byte stream.
+                    for worker in self.workers:
+                        send_frame(self.pending[worker], {"type": "welcome", "worker": worker})
                     for worker in self.workers:
                         self.muxes[worker] = MuxTunnel(
                             self.pending[worker],
                             on_open=lambda meta, source=worker: self.route_open(source, meta),
                             stream_id_start=1,
                         )
-                    for worker in self.workers:
-                        send_frame(self.pending[worker], {"type": "welcome", "worker": worker})
                     self.ready.set()
                     print("ALL_WORKERS_READY", flush=True)
             if self.ready.wait(180):
