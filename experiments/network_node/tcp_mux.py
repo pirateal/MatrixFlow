@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""MatrixFlow multiplexed TCP streams over an existing authenticated byte stream.
+
+The caller supplies an already-authenticated TLS socket. This module does not
+perform authentication or create network listeners; it multiplexes bounded,
+length-prefixed OPEN/OK/ERROR/DATA/CLOSE frames over that socket.
+"""
+import base64
+import json
+import queue
+import select
+import socket
+import struct
+import threading
+import itertools
+
+MAX_FRAME = 96 * 1024
+CHUNK = 48 * 1024
+
+
+def _recv_exact(sock, size):
+    parts = []
+    while size:
+        part = sock.recv(size)
+        if not part:
+            raise ConnectionError("multiplexed transport closed")
+        parts.append(part)
+        size -= len(part)
+    return b"".join(parts)
+
+
+class MuxTunnel:
+    """Threaded full-duplex stream multiplexer over one reliable socket."""
+
+    def __init__(self, transport, on_open=None):
+        self.transport = transport
+        self.on_open = on_open
+        self._send_lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._streams = {}
+        self._ids = itertools.count(1)
+        self._closed = threading.Event()
+        self._reader = threading.Thread(target=self._read_loop, daemon=True)
+        self._reader.start()
+
+    def _send(self, message):
+        raw = json.dumps(message, separators=(",", ":")).encode("utf-8")
+        if not raw or len(raw) > MAX_FRAME:
+            raise ValueError("invalid multiplex frame size")
+        packet = struct.pack("!I", len(raw)) + raw
+        with self._send_lock:
+            if self._closed.is_set():
+                raise ConnectionError("tunnel is closed")
+            self.transport.sendall(packet)
+
+    def _new_stream(self, stream_id):
+        inbound = queue.Queue(maxsize=64)
+        ready = threading.Event()
+        state = {"in": inbound, "ready": ready, "error": None}
+        with self._lock:
+            self._streams[stream_id] = state
+        return state
+
+    def open_stream(self, metadata, timeout=10):
+        """Open a remote stream; return a socket-like local endpoint."""
+        if not isinstance(metadata, dict):
+            raise TypeError("stream metadata must be an object")
+        stream_id = next(self._ids)
+        local, pump_sock = socket.socketpair()
+        state = self._new_stream(stream_id)
+        threading.Thread(target=self._pump, args=(stream_id, pump_sock, state),
+                         daemon=True).start()
+        self._send({"t": "OPEN", "id": stream_id, "meta": metadata})
+        if not state["ready"].wait(timeout):
+            self._finish(stream_id)
+            local.close()
+            raise TimeoutError("remote stream open timed out")
+        if state["error"]:
+            local.close()
+            raise ConnectionError(state["error"])
+        return local
+
+    def _read_loop(self):
+        try:
+            while not self._closed.is_set():
+                size = struct.unpack("!I", _recv_exact(self.transport, 4))[0]
+                if size < 2 or size > MAX_FRAME:
+                    raise ValueError("invalid multiplex frame length")
+                msg = json.loads(_recv_exact(self.transport, size))
+                typ, sid = msg.get("t"), msg.get("id")
+                if typ == "OPEN":
+                    self._accept_open(sid, msg.get("meta", {}))
+                elif typ in ("OK", "ERROR"):
+                    with self._lock:
+                        state = self._streams.get(sid)
+                    if state:
+                        if typ == "ERROR":
+                            state["error"] = str(msg.get("error", "remote open failed"))
+                        state["ready"].set()
+                elif typ == "DATA":
+                    data = base64.b64decode(msg.get("b", ""), validate=True)
+                    if len(data) > CHUNK:
+                        raise ValueError("oversized data chunk")
+                    with self._lock:
+                        state = self._streams.get(sid)
+                    if state:
+                        state["in"].put(data)
+                elif typ == "CLOSE":
+                    with self._lock:
+                        state = self._streams.get(sid)
+                    if state:
+                        state["in"].put(None)
+                else:
+                    raise ValueError("unknown multiplex frame")
+        except (OSError, ValueError, ConnectionError, json.JSONDecodeError) as exc:
+            self._closed.set()
+            with self._lock:
+                states = list(self._streams.values())
+            for state in states:
+                try:
+                    state["in"].put_nowait(None)
+                except queue.Full:
+                    pass
+                state["ready"].set()
+                state["error"] = str(exc)
+
+    def _accept_open(self, sid, metadata):
+        if not isinstance(sid, int) or sid <= 0 or not isinstance(metadata, dict):
+            self._send({"t": "ERROR", "id": sid, "error": "invalid OPEN"})
+            return
+        state = self._new_stream(sid)
+        try:
+            if self.on_open is None:
+                raise PermissionError("inbound streams are disabled")
+            upstream = self.on_open(metadata)
+            if not isinstance(upstream, socket.socket):
+                raise TypeError("stream handler must return a socket")
+            self._send({"t": "OK", "id": sid})
+            threading.Thread(target=self._pump, args=(sid, upstream, state),
+                             daemon=True).start()
+        except Exception as exc:
+            state["error"] = str(exc)
+            state["ready"].set()
+            self._send({"t": "ERROR", "id": sid, "error": str(exc)[:256]})
+            with self._lock:
+                self._streams.pop(sid, None)
+
+    def _pump(self, sid, endpoint, state):
+        try:
+            endpoint.setblocking(False)
+            while not self._closed.is_set():
+                readable, _, _ = select.select([endpoint], [], [], 0.02)
+                if readable:
+                    data = endpoint.recv(CHUNK)
+                    if not data:
+                        self._send({"t": "CLOSE", "id": sid})
+                        break
+                    self._send({"t": "DATA", "id": sid,
+                                "b": base64.b64encode(data).decode("ascii")})
+                try:
+                    incoming = state["in"].get_nowait()
+                except queue.Empty:
+                    incoming = ...
+                if incoming is None:
+                    break
+                if incoming is not ...:
+                    endpoint.setblocking(True)
+                    endpoint.sendall(incoming)
+                    endpoint.setblocking(False)
+        except (OSError, ConnectionError, ValueError):
+            pass
+        finally:
+            endpoint.close()
+            with self._lock:
+                self._streams.pop(sid, None)
+
+    def _finish(self, sid):
+        with self._lock:
+            state = self._streams.pop(sid, None)
+        if state:
+            try:
+                state["in"].put_nowait(None)
+            except queue.Full:
+                pass
+        try:
+            self._send({"t": "CLOSE", "id": sid})
+        except (OSError, ConnectionError):
+            pass
+
+    def close(self):
+        self._closed.set()
+        try:
+            self.transport.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.transport.close()
