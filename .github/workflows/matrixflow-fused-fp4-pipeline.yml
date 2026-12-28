@@ -42,5 +42,7 @@ jobs:
         if: always()
         with:
           name: matrixflow-fused-fp4-${{ github.run_id }}
-          path: |\n            fused-results/\n            media-results/
+          path: |
+            fused-results/
+            media-results/
           retention-days: 14
