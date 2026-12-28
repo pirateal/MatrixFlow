@@ -1,0 +1,142 @@
+name: MatrixFlow Project 2501 — Changing World and Episodic Memory
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - ".github/workflows/matrixflow-project-2501-changing-world.yml"
+      - "experiments/ghostmesh/project_2501_changing_world.py"
+      - "docs/hardware/project-2501-changing-world-episodic-memory-2026-12-29.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-project-2501-changing-world-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  agents:
+    name: "Episodic agent / ${{ matrix.worker_id }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - worker_id: worker-x86-01
+            worker_index: 0
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - worker_id: worker-x86-02
+            worker_index: 1
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - worker_id: worker-arm-01
+            worker_index: 2
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+          - worker_id: worker-arm-02
+            worker_index: 3
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/ghostmesh/project_2501_changing_world.py
+      - name: Verify architecture and Python syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          python --version
+          python -m py_compile experiments/ghostmesh/project_2501_changing_world.py
+          python experiments/ghostmesh/project_2501_changing_world.py self-test
+      - name: Train agent through the changing world
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/ghostmesh/project_2501_changing_world.py worker \
+            --worker-id "${{ matrix.worker_id }}" \
+            --worker-index "${{ matrix.worker_index }}" \
+            --output agent.json
+          python -m json.tool agent.json > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: project-2501-agent-${{ matrix.worker_id }}
+          path: agent.json
+          if-no-files-found: error
+          retention-days: 7
+
+  coordinator:
+    name: Coordinator / episodic exchange, fusion and global verification
+    needs: agents
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/ghostmesh/project_2501_changing_world.py
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: project-2501-agent-worker-*
+          path: results
+          merge-multiple: false
+      - name: Replay workers and assemble collective intelligence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m py_compile experiments/ghostmesh/project_2501_changing_world.py
+          python experiments/ghostmesh/project_2501_changing_world.py self-test
+          python experiments/ghostmesh/project_2501_changing_world.py verify \
+            --results-dir results \
+            --report-dir project-2501-changing-world-report
+      - name: Validate report and experiment invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, math, pathlib
+          report = json.loads(pathlib.Path(
+              "project-2501-changing-world-report/project-2501-changing-world-report.json"
+          ).read_text())
+          assert report["verification"]["verified_worker_receipts"] == 4
+          assert report["verification"]["training_replays"] == 8
+          assert report["verification"]["clone_fp4_fingerprints_identical_across_architectures"]
+          assert report["verification"]["all_four_specialist_identities_preserved"]
+          assert report["verification"]["all_four_skill_exchange_capsules_delivered"]
+          memory = report["memory_exchange"]
+          assert len(memory["bank_roots"]) == 4
+          assert len(memory["exchange_ledger"]) == 4
+          assert memory["memory_tamper_detected"] is True
+          assert memory["memory_reconstructed_from_verified_receipts"] is True
+          methods = {
+              "identical_clones", "parameter_average", "peer_memory_exchange",
+              "shared_memory_generalist", "matrixflow_identity_fusion"
+          }
+          for distribution in ("standard", "phase_order_shifted"):
+              assert set(report["evaluations"][distribution]) == methods
+              for metrics in report["evaluations"][distribution].values():
+                  for field in ("bit_accuracy", "joint_step_exact", "positive_reward_episode_rate"):
+                      value = metrics[field]["mean"]
+                      assert math.isfinite(value) and 0.0 <= value <= 1.0
+                  assert math.isfinite(metrics["delayed_team_reward"]["mean"])
+          print("PROJECT_2501_CHANGING_WORLD_ACCEPTANCE_PASS")
+          for name, metrics in report["evaluations"]["standard"].items():
+              print(f"{name}: bit={metrics['bit_accuracy']['mean']:.4f}, "
+                    f"joint={metrics['joint_step_exact']['mean']:.4f}, "
+                    f"team_reward={metrics['delayed_team_reward']['mean']:.4f}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-project-2501-changing-world-report
+          path: project-2501-changing-world-report/
+          if-no-files-found: error
+          retention-days: 30
