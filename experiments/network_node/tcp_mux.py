@@ -116,6 +116,7 @@ class MuxTunnel:
             self._closed.set()
             with self._lock:
                 states = list(self._streams.values())
+            print("MUX_READ_ERROR", type(exc).__name__, str(exc)[:200], flush=True)
             for state in states:
                 try:
                     state["in"].put_nowait(None)
@@ -139,6 +140,7 @@ class MuxTunnel:
             threading.Thread(target=self._pump, args=(sid, upstream, state),
                              daemon=True).start()
         except Exception as exc:
+            print("MUX_OPEN_ERROR", sid, type(exc).__name__, str(exc)[:200], flush=True)
             state["error"] = str(exc)
             state["ready"].set()
             self._send({"t": "ERROR", "id": sid, "error": str(exc)[:256]})
@@ -174,8 +176,8 @@ class MuxTunnel:
                     endpoint.setblocking(True)
                     endpoint.sendall(incoming)
                     endpoint.setblocking(False)
-        except (OSError, ConnectionError, ValueError):
-            pass
+        except (OSError, ConnectionError, ValueError) as exc:
+            print("MUX_STREAM_ERROR", sid, type(exc).__name__, str(exc)[:200], flush=True)
         finally:
             endpoint.close()
             with self._lock:
