@@ -1,4 +1,4 @@
-\`timescale 1ns/1ps
+`timescale 1ns/1ps
 
 module mf_async_sram_512kx8_bus_model #(
     parameter integer READ_DELAY = 10,
