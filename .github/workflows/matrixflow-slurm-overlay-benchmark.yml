@@ -7,6 +7,7 @@ on:
       - matrixflow-three-architecture-lab
     paths:
       - 'experiments/network_node/tun_mux_overlay.py'
+      - 'experiments/network_node/reverse_tcp_bridge.py'
       - 'experiments/network_node/slurm_overlay.py'
       - 'experiments/network_node/slurm_overlay_test.py'
       - 'experiments/network_node/slurm_cpu_bench.cpp'
