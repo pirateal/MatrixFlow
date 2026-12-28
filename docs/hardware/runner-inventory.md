@@ -89,3 +89,8 @@ The first packed two-nibble arithmetic primitive now has scalar, AVX2, AVX-512 a
 ## Independent FP4 lane arithmetic
 
 The packed-FP4 SIMD module now supports both base-16 carry-propagating addition and independent FP4 lane addition with separate carry flags. The independent-lane operator passed exhaustive input-pair and tail tests on AMD EPYC x86-64 (AVX2) and Arm Neoverse-N2 (NEON). Its throughput and exact per-runner fingerprints are documented in [fp4-independent-lane-baseline-2026-12-28.md](fp4-independent-lane-baseline-2026-12-28.md).
+
+
+## ARM SVE implementation and comparison
+
+The runtime-dispatched FP4 kernel now has both NEON and SVE backends on Linux/AArch64. The workflow builds the SVE implementation as a separate target-specific object, links it weakly, and only dispatches to it when runtime feature detection confirms SVE is usable. Both NEON and SVE remain available for A/B comparison on the same machine. The Neoverse-N2 runner passed the exhaustive tests for scalar, NEON and SVE. The measured performance comparison is documented in the ARM SVE/NEON comparison report for 2026-12-28.
