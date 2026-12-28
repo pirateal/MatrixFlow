@@ -31,12 +31,14 @@ class ModelProfile:
                     self.expert_intermediate, self.weight_bits)
         if any(v <= 0 for v in positive):
             raise ValueError("model dimensions and bit widths must be positive")
-        if self.attention_heads * self.head_dim != self.hidden_size:
-            raise ValueError("attention_heads * head_dim must equal hidden_size")
         if self.kv_heads > self.attention_heads or self.top_k > self.experts:
             raise ValueError("invalid KV-head or expert top-k count")
         if self.kv_bytes <= 0:
             raise ValueError("kv_bytes must be positive")
+
+    @property
+    def query_projection_size(self) -> int:
+        return self.attention_heads * self.head_dim
 
     @property
     def kv_bytes_per_token(self) -> int:
