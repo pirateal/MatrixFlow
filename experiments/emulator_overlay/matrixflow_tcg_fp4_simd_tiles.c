@@ -1,5 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
+#define main matrixflow_adapter_correctness_main
 #include "matrixflow_tcg_fp4_adapter.c"
+#undef main
 #include <time.h>
 #if defined(__x86_64__) || defined(_M_X64)
 typedef uint64_t mf_vec __attribute__((vector_size(32)));
@@ -61,7 +63,6 @@ static int profile(unsigned tiles,unsigned rounds){
  size_t bytes=(size_t)64*tiles*sizeof(uint64_t),n=(size_t)tiles*64;
  uint64_t *initial=calloc(n,8),*input=calloc(n,8),*smem=calloc(n,8),*sin=calloc(n,8),*out=calloc(n,8);
  uint64_t *planes=calloc((size_t)64*tiles,8),*vinput=calloc((size_t)64*tiles,8);
- mf_vec *vstate=(mf_vec*)planes,*vin=(mf_vec*)vinput;
  if(!initial||!input||!smem||!sin||!out||!planes||!vinput)return 0;
  uint64_t seed=UINT64_C(0x8d12e5a4c39b760f);
  for(size_t i=0;i<n;i++){initial[i]=rng(&seed);input[i]=rng(&seed);smem[i]=initial[i];sin[i]=input[i];}
