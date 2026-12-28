@@ -34,7 +34,6 @@ TASK_COMMANDS = {
     "runner_protocol_tests": ([sys.executable, "-m", "unittest", "discover", "-s", "experiments/runner_pool", "-p", "test_worker.py", "-v"], "."),
     "network_node_unit_tests": ([sys.executable, "-m", "unittest", "discover", "-s", "experiments/network_node", "-p", "test_node.py", "-v"], "."),
     "network_node_integration": ([sys.executable, "integration_test.py"], "experiments/network_node"),
-    "control_plane_unit_tests": ([sys.executable, "-m", "unittest", "-v"], "experiments/network_fabric"),
 }
 def parse_task(body, author_login, session_id, worker_id, now=None):
     """Accept only owner-issued, targeted, expiring tasks from the fixed allowlist."""
@@ -163,7 +162,7 @@ def main():
                               "worker_id": node, "task_type": task["task_type"], **result,
                               "reported_utc": utc()}
                     api("POST", root+"/issues/"+str(ISSUE)+"/comments", token,
-                        {"body": "<!-- MHRF_TASK_RESULT -->\\n"+json.dumps(report, sort_keys=True)})
+                        {"body": "<!-- MHRF_TASK_RESULT -->\n"+json.dumps(report, sort_keys=True)})
                     emit({"event": "task_completed", "task_id": task["task_id"],
                           "task_type": task["task_type"], "status": result["status"],
                           "duration_seconds": result.get("duration_seconds")})
