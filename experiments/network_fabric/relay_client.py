@@ -217,70 +217,85 @@ def verify_lattice_result(response_frame, tiles, batch_id, sequence):
 
 
 def run_lattice_batch_benchmark(connection, path, oidc_token):
-    """Compare N authenticated tile requests with one combined lattice frame."""
+    """Sweep tile counts, comparing N authenticated requests with one batch."""
     repetitions = 3
-    tiles = make_lattice_tiles()
-    nodes_per_batch = sum(tile.rows * tile.cols for tile in tiles)
-    samples = []
+    tile_counts = (1, 8, 32, 128)
+    all_samples = []
+    results_by_size = []
 
-    for repeat in range(repetitions):
-        batch_id = hashlib.sha256(
-            (RUN_ID + "-lattice-batch-" + str(repeat)).encode()
-        ).digest()[:16]
-        sequence = repeat
+    for size_index, tile_count in enumerate(tile_counts):
+        tiles = make_lattice_tiles(tile_count=tile_count)
+        nodes_per_batch = sum(tile.rows * tile.cols for tile in tiles)
+        size_samples = []
 
-        def run_individual():
-            started = time.perf_counter()
-            request_bytes = 0
-            response_bytes = 0
-            request_latencies = []
-            for index, tile in enumerate(tiles):
-                frame = encode_request((tile,), batch_id, index)
+        for repeat in range(repetitions):
+            batch_id = hashlib.sha256(
+                (
+                    RUN_ID
+                    + "-lattice-sweep-"
+                    + str(tile_count)
+                    + "-"
+                    + str(repeat)
+                ).encode()
+            ).digest()[:16]
+            sequence = repeat
+
+            def run_individual():
+                started = time.perf_counter()
+                request_bytes = 0
+                response_bytes = 0
+                request_latencies = []
+                for index, tile in enumerate(tiles):
+                    frame = encode_request((tile,), batch_id, index)
+                    elapsed, returned = send_lattice_request(
+                        connection, path, frame, oidc_token
+                    )
+                    verify_lattice_result(returned, (tile,), batch_id, index)
+                    request_bytes += len(frame)
+                    response_bytes += len(returned)
+                    request_latencies.append(elapsed)
+                return {
+                    "seconds": time.perf_counter() - started,
+                    "request_bytes": request_bytes,
+                    "response_bytes": response_bytes,
+                    "request_latencies": request_latencies,
+                }
+
+            def run_batched():
+                started = time.perf_counter()
+                frame = encode_request(tiles, batch_id, sequence)
                 elapsed, returned = send_lattice_request(
                     connection, path, frame, oidc_token
                 )
-                verify_lattice_result(returned, (tile,), batch_id, index)
-                request_bytes += len(frame)
-                response_bytes += len(returned)
-                request_latencies.append(elapsed)
-            return {
-                "seconds": time.perf_counter() - started,
-                "request_bytes": request_bytes,
-                "response_bytes": response_bytes,
-                "request_latencies": request_latencies,
-            }
+                verify_lattice_result(returned, tiles, batch_id, sequence)
+                return {
+                    "seconds": time.perf_counter() - started,
+                    "request_bytes": len(frame),
+                    "response_bytes": len(returned),
+                    "request_latency": elapsed,
+                }
 
-        def run_batched():
-            started = time.perf_counter()
-            frame = encode_request(tiles, batch_id, sequence)
-            elapsed, returned = send_lattice_request(
-                connection, path, frame, oidc_token
+            # Alternate order across both batch sizes and repetitions.
+            if (size_index + repeat) % 2 == 0:
+                individual = run_individual()
+                batched = run_batched()
+            else:
+                batched = run_batched()
+                individual = run_individual()
+
+            individual_app_bytes = (
+                individual["request_bytes"] + individual["response_bytes"]
             )
-            verify_lattice_result(returned, tiles, batch_id, sequence)
-            return {
-                "seconds": time.perf_counter() - started,
-                "request_bytes": len(frame),
-                "response_bytes": len(returned),
-                "request_latency": elapsed,
-            }
-
-        if repeat % 2 == 0:
-            individual = run_individual()
-            batched = run_batched()
-        else:
-            batched = run_batched()
-            individual = run_individual()
-
-        individual_app_bytes = individual["request_bytes"] + individual["response_bytes"]
-        batch_app_bytes = batched["request_bytes"] + batched["response_bytes"]
-        samples.append(
-            {
-                "individual_request_count": len(tiles),
+            batch_app_bytes = batched["request_bytes"] + batched["response_bytes"]
+            sample = {
+                "tiles_per_batch": tile_count,
+                "individual_request_count": tile_count,
                 "batched_request_count": 1,
                 "logical_fp4_additions": nodes_per_batch,
                 "individual_wall_seconds": individual["seconds"],
                 "batched_wall_seconds": batched["seconds"],
-                "batching_speedup": individual["seconds"] / max(batched["seconds"], 1e-9),
+                "batching_speedup": individual["seconds"]
+                / max(batched["seconds"], 1e-9),
                 "individual_application_frame_bytes_round_trip": individual_app_bytes,
                 "batched_application_frame_bytes_round_trip": batch_app_bytes,
                 "application_frame_byte_reduction_percent": 100.0
@@ -295,89 +310,50 @@ def run_lattice_batch_benchmark(connection, path, oidc_token):
                 "batched_request_latency_seconds": batched["request_latency"],
                 "integrity": "passed",
             }
+            size_samples.append(sample)
+            all_samples.append(sample)
+
+        results_by_size.append(
+            {
+                "tiles_per_batch": tile_count,
+                "fp4_node_additions_per_batch": nodes_per_batch,
+                "repetitions": repetitions,
+                "median_batching_speedup": statistics.median(
+                    item["batching_speedup"] for item in size_samples
+                ),
+                "median_individual_fp4_additions_per_second": statistics.median(
+                    item["individual_fp4_additions_per_second"]
+                    for item in size_samples
+                ),
+                "median_batched_fp4_additions_per_second": statistics.median(
+                    item["batched_fp4_additions_per_second"]
+                    for item in size_samples
+                ),
+                "median_application_frame_byte_reduction_percent": statistics.median(
+                    item["application_frame_byte_reduction_percent"]
+                    for item in size_samples
+                ),
+                "samples": size_samples,
+            }
         )
 
-    speedups = [sample["batching_speedup"] for sample in samples]
-    individual_rates = [
-        sample["individual_fp4_additions_per_second"] for sample in samples
-    ]
-    batched_rates = [
-        sample["batched_fp4_additions_per_second"] for sample in samples
-    ]
-    byte_reductions = [
-        sample["application_frame_byte_reduction_percent"] for sample in samples
-    ]
     return {
         "protocol": "MFLB v1",
         "operation": "elementwise FP4 addition modulo 16",
         "tile_shape": [8, 8],
-        "tiles_per_batch": len(tiles),
-        "fp4_node_additions_per_batch": nodes_per_batch,
-        "repetitions": repetitions,
-        "single_tile_requests_per_repetition": len(tiles),
+        "tile_count_sweep": list(tile_counts),
+        "repetitions_per_tile_count": repetitions,
         "combined_batch_requests_per_repetition": 1,
-        "median_batching_speedup": statistics.median(speedups),
-        "median_individual_fp4_additions_per_second": statistics.median(individual_rates),
-        "median_batched_fp4_additions_per_second": statistics.median(batched_rates),
-        "median_application_frame_byte_reduction_percent": statistics.median(byte_reductions),
         "measurement_scope": (
-            "Same established HTTPS/TLS connection. Wall time includes frame "
-            "encoding/decoding, server reference-kernel work and request/response "
-            "round trips. Application-frame bytes count request plus response "
-            "bodies only; HTTP headers, TLS records and tunnel overhead are excluded."
+            "Same established HTTPS/TLS connection. Wall time includes client "
+            "frame encoding/decoding, server reference-kernel work and request/"
+            "response round trips. Application-frame bytes count request plus "
+            "response bodies only; HTTP headers, TLS records and tunnel overhead "
+            "are excluded. Connection setup and OIDC warm-up are excluded."
         ),
-        "samples": samples,
+        "results_by_tile_count": results_by_size,
+        "samples": all_samples,
     }
-
-
-def open_https_connection(host, port, max_attempts=10):
-    """Wait for ephemeral tunnel DNS/network readiness outside measured transfers."""
-    started = time.perf_counter()
-    retry_count = 0
-    retry_wait_seconds = 0.0
-    last_error = None
-    for attempt in range(max_attempts):
-        connection = http.client.HTTPSConnection(
-            host,
-            port,
-            timeout=8,
-            context=ssl.create_default_context(),
-        )
-        try:
-            connection.connect()
-            return (
-                connection,
-                time.perf_counter() - started,
-                retry_count,
-                retry_wait_seconds,
-            )
-        except OSError as exc:
-            connection.close()
-            # Certificate/protocol errors are not DNS propagation and must fail fast.
-            if isinstance(exc, ssl.SSLError):
-                raise
-            last_error = exc
-            if attempt + 1 >= max_attempts:
-                break
-            delay = min(0.75 + attempt * 0.5, 2.5)
-            retry_count += 1
-            retry_wait_seconds += delay
-            print(
-                "tunnel connection setup retry "
-                + str(retry_count)
-                + "/"
-                + str(max_attempts - 1)
-                + ": "
-                + str(exc)[:160],
-                flush=True,
-            )
-            time.sleep(delay)
-    raise ConnectionError(
-        "Tunnel DNS/TCP setup failed after "
-        + str(max_attempts)
-        + " attempts: "
-        + str(last_error)
-    )
 
 
 def main():

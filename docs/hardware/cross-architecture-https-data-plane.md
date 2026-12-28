@@ -107,7 +107,7 @@ The next transport experiment sends groups of small FP4 lattice tiles in one aut
 
 ### Comparison method
 
-The client reuses one already established TLS connection for both cases. It sends the same 32 tiles either as 32 separately framed requests or as one combined frame, repeats the comparison three times, verifies every returned tile, and records wall time, request count, application-frame bytes, FP4 additions per second, and batching speedup. It alternates which method runs first to reduce ordering bias.
+The client reuses one already established TLS connection for both cases. It sweeps 1, 8, 32 and 128 tiles. For each size it sends the same work either as one request per tile or as one combined frame, repeats the comparison three times, verifies every returned tile, and records wall time, request count, application-frame bytes, FP4 additions per second, and batching speedup. It alternates which method runs first to reduce ordering bias.
 
 The application-byte metric includes request and response frame bodies, but excludes HTTP headers, TLS records, and Cloudflare tunnel overhead. The timing includes client encode/decode work, request/response transfer, and server reference-kernel processing. Connection setup and the initial OIDC warm-up are excluded. This is a same-connection comparison, not a raw network bandwidth test.
 
@@ -115,3 +115,8 @@ The expected architectural benefit is fewer round trips and less repeated batch-
 
 
 Tunnel endpoint publication can precede public DNS propagation. The client therefore retries only initial DNS/TCP connection setup with bounded backoff (up to ten attempts); certificate/protocol errors still fail immediately. Connection setup duration, retry count and backoff wait are reported separately from steady-state request measurements. If the retry budget is exhausted, the test fails rather than counting startup waiting as transfer latency.
+
+
+## Batch-size scaling sweep
+
+The next test extends the initial 32-tile comparison to 1, 8, 32 and 128 8x8 tiles, with three repetitions per size. It uses one persistent TLS connection and alternates whether individual requests or the combined request run first. This is designed to locate the request-amortisation crossover and observe whether application-frame overhead continues to fall as the tile group grows. The sweep remains intentionally small; it does not fan out additional runners.
