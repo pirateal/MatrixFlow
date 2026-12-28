@@ -46,6 +46,7 @@ jobs:
       - name: Compile and run native C architecture benchmark
         run: |
           bash experiments/simd/build_fp4_binary.sh native-bench > native-results.json
+          python experiments/three_architecture/validate_native_results.py native-results.json
           cat native-results.json
       - name: Test safe runtime ISA dispatch API
         run: |

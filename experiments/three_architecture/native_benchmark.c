@@ -248,7 +248,7 @@ int main(int argc,char **argv) {
         printf("%s{\"architecture\":\"%s\",\"instructions\":%" PRIu64 ",\"median_instructions_per_second\":%.2f,\"median_programs_per_second\":%.2f,\"base_state_checksum\":\"%016" PRIx64 "\",\"vector_backend\":\"%s\",\"vadd4_bytes_per_instruction\":%u,\"median_vadd4_lane_additions_per_second\":%.2f,\"vadd4_state_checksum\":\"%016" PRIx64 "\"}",
                a?",":"",names[a],count,base_median,base_median/10.0,base_hash,
                selected_backend.name,VECTOR_N,vector_median,vector_hash);
-        printf("%s\n",a==2?"":",");
+        printf("\n");
     }
     puts("]}");
     return 0;
