@@ -40,8 +40,12 @@ jobs:
           - id: macos-intel
             runs_on: macos-15-intel
     steps:
-      - name: Checkout MatrixFlow
+      - name: Checkout MatrixFlow worker sources
         uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            experiments/runner_pool
+            experiments/runner_probe
       - name: Inventory and run long-lived worker
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
