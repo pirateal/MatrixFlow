@@ -27,6 +27,65 @@ def parse(body):
     b=body.find("-->",a)
     try: return json.loads(body[b+3:].strip())
     except Exception: return None
+
+TASK_MARKER = "<!-- MHRF_TASK -->"
+TASK_OWNER = "pirateal"
+TASK_COMMANDS = {
+    "runner_protocol_tests": ([sys.executable, "-m", "unittest", "discover", "-s", "experiments/runner_pool", "-p", "test_worker.py", "-v"], "."),
+    "network_node_unit_tests": ([sys.executable, "-m", "unittest", "discover", "-s", "experiments/network_node", "-p", "test_node.py", "-v"], "."),
+    "network_node_integration": ([sys.executable, "integration_test.py"], "experiments/network_node"),
+    "control_plane_unit_tests": ([sys.executable, "-m", "unittest", "-v"], "experiments/network_fabric"),
+}
+def parse_task(body, author_login, session_id, worker_id, now=None):
+    """Accept only owner-issued, targeted, expiring tasks from the fixed allowlist."""
+    if author_login != TASK_OWNER or TASK_MARKER not in body:
+        return None
+    try:
+        task = json.loads(body.split(TASK_MARKER, 1)[1].strip())
+        required = {"task_id", "session_id", "target_worker", "task_type", "expires_utc", "max_runtime_seconds"}
+        if set(task) != required:
+            return None
+        if not isinstance(task["task_id"], str) or not task["task_id"] or len(task["task_id"]) > 64:
+            return None
+        if task["session_id"] != session_id or task["target_worker"] != worker_id:
+            return None
+        if task["task_type"] not in TASK_COMMANDS:
+            return None
+        limit = task["max_runtime_seconds"]
+        if type(limit) is not int or not 1 <= limit <= 120:
+            return None
+        expires = datetime.fromisoformat(task["expires_utc"].replace("Z", "+00:00"))
+        current = now or datetime.now(timezone.utc)
+        if expires.tzinfo is None or expires <= current or expires > current + __import__("datetime").timedelta(hours=1):
+            return None
+        return task
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+def execute_task(task, repo_root):
+    """Run one fixed command with a hard timeout and bounded returned output."""
+    command, relative_cwd = TASK_COMMANDS[task["task_type"]]
+    cwd = Path(repo_root) / relative_cwd
+    if not cwd.is_dir():
+        return {"status": "unavailable", "exit_code": None, "stdout": "", "stderr": "task working directory missing"}
+    started = time.monotonic()
+    try:
+        completed = subprocess.run(command, cwd=cwd, capture_output=True, text=True,
+                                   timeout=task["max_runtime_seconds"], check=False)
+        stdout, stderr = completed.stdout[-6000:], completed.stderr[-2000:]
+        code = completed.returncode
+        status = "passed" if code == 0 else "failed"
+    except subprocess.TimeoutExpired as exc:
+        stdout = (exc.stdout or "")[-6000:] if isinstance(exc.stdout, str) else ""
+        stderr = (exc.stderr or "")[-2000:] if isinstance(exc.stderr, str) else ""
+        code, status = None, "timed_out"
+    except OSError as exc:
+        stdout, stderr, code, status = "", str(exc)[:2000], None, "error"
+    duration = round(time.monotonic() - started, 3)
+    digest = hashlib.sha256((stdout + "\\n" + stderr).encode()).hexdigest()
+    return {"status": status, "exit_code": code, "duration_seconds": duration,
+            "stdout": stdout, "stderr": stderr, "output_sha256": digest}
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--worker-id",required=True)
@@ -45,7 +104,7 @@ def main():
     except Exception as e: inv["probe_error"]=str(e)
     (out/"inventory.json").write_text(json.dumps(inv,indent=2))
     started=time.monotonic(); deadline=started+a.duration_minutes*60
-    comment_id=None; seq=0; last_publish=0; received={}; log=out/"worker-events.jsonl"; poll_count=0; api_seconds=0.0; last_metrics=time.monotonic()
+    comment_id=None; seq=0; last_publish=0; received={}; log=out/"worker-events.jsonl"; poll_count=0; api_seconds=0.0; last_metrics=time.monotonic(); processed_tasks=set()
     def emit(x):
         x["utc"]=utc()
         with log.open("a",encoding="utf-8") as f: f.write(json.dumps(x)+"\n")
@@ -81,6 +140,19 @@ def main():
                     except Exception: observed_age_ms=None
                     received[pid]={"sequence":peer["sequence"],"sha256":peer["packet"]["sha256"],"verified":True,"observed_age_ms":observed_age_ms,"observed_utc":utc()}
                     emit({"event":"peer_packet_verified","peer":pid,"sequence":peer["sequence"],"bytes":peer["packet"]["bytes"],"observed_age_ms":observed_age_ms})
+            for c in peer_comments:
+                task = parse_task(c.get("body", ""), c.get("user", {}).get("login", ""), session, node)
+                if task and task["task_id"] not in processed_tasks:
+                    processed_tasks.add(task["task_id"])
+                    result = execute_task(task, Path.cwd())
+                    report = {"task_id": task["task_id"], "session_id": session,
+                              "worker_id": node, "task_type": task["task_type"], **result,
+                              "reported_utc": utc()}
+                    api("POST", root+"/issues/"+str(ISSUE)+"/comments", token,
+                        {"body": "<!-- MHRF_TASK_RESULT -->\\n"+json.dumps(report, sort_keys=True)})
+                    emit({"event": "task_completed", "task_id": task["task_id"],
+                          "task_type": task["task_type"], "status": result["status"],
+                          "duration_seconds": result.get("duration_seconds")})
         except Exception as e: emit({"event":"relay_poll_error","error":str(e)[:400]})
         if time.monotonic()-last_metrics>=60:
             emit({"event":"relay_metrics","polls_last_interval":poll_count,"mean_api_get_seconds":round(api_seconds/max(1,poll_count),4),"verified_peers":len(received)})
