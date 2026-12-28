@@ -1,0 +1,54 @@
+name: MatrixFlow Linux TUN Overlay Capability
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - "experiments/network_node/tun_capability_probe.py"
+      - ".github/workflows/matrixflow-tun-capability.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  tun-capability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node: mf-tun-01
+            address: 10.239.0.11/24
+          - node: mf-tun-02
+            address: 10.239.0.12/24
+          - node: mf-tun-03
+            address: 10.239.0.13/24
+          - node: mf-tun-04
+            address: 10.239.0.14/24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-three-architecture-lab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create isolated TUN interface and verify kernel attachment
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEVICE="mftun0"
+          cleanup() { sudo ip link del "$DEVICE" 2>/dev/null || true; }
+          trap cleanup EXIT
+          sudo modprobe tun || true
+          test -c /dev/net/tun
+          sudo ip tuntap add dev "$DEVICE" mode tun
+          sudo ip link set dev "$DEVICE" mtu 1400 up
+          sudo ip address add "${{ matrix.address }}" dev "$DEVICE"
+          sudo python experiments/network_node/tun_capability_probe.py \
+            --device "$DEVICE" \
+            --expected-address "${{ matrix.address }}" \
+            --expected-mtu 1400
+          echo "TUN_CAPABILITY_PASS ${{ matrix.node }}"
