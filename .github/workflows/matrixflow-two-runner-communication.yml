@@ -194,17 +194,17 @@ jobs:
           scp -i /tmp/mf_client_key -P "$MFC_SSH_PORT" -o BatchMode=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/mf_known_hosts \
             -o ConnectTimeout=20 /tmp/mf-upload.bin \
-            "$USER_NAME@$MFC_REMOTE_IP:/tmp/mf-upload-from-a.bin"
+            "$USER_NAME@$MFC_REMOTE_IP:/tmp/mf-upload-from-a.bin" 2>&1 | tee -a /tmp/mf-scp.log
           REMOTE_SHA="$(ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" "sha256sum /tmp/mf-upload-from-a.bin" | cut -d' ' -f1)"
           test "$LOCAL_SHA" = "$REMOTE_SHA"
           echo "MFC_SCP_A_TO_B_PASS bytes=$(stat -c %s /tmp/mf-upload.bin) sha256=$LOCAL_SHA"
           ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" \
-            "dd if=/dev/urandom of=/tmp/mf-reply-from-b.bin bs=1024 count=64 status=none"
+            "dd if=/dev/urandom of=/tmp/mf-reply-from-b.bin bs=1024 count=64 status=none" 2>&1 | tee -a /tmp/mf-scp.log
           scp -i /tmp/mf_client_key -P "$MFC_SSH_PORT" -o BatchMode=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/mf_known_hosts \
             -o ConnectTimeout=20 "$USER_NAME@$MFC_REMOTE_IP:/tmp/mf-reply-from-b.bin" \
-            /tmp/mf-download-from-b.bin
-          REPLY_SHA="$(ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" "sha256sum /tmp/mf-reply-from-b.bin" | cut -d' ' -f1)"
+            /tmp/mf-download-from-b.bin 2>&1 | tee -a /tmp/mf-scp.log
+          REPLY_SHA="$(ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" "sha256sum /tmp/mf-reply-from-b.bin" 2>&1 | tee -a /tmp/mf-scp.log | cut -d' ' -f1)"
           LOCAL_REPLY_SHA="$(sha256sum /tmp/mf-download-from-b.bin | awk '{print $1}')"
           test "$REPLY_SHA" = "$LOCAL_REPLY_SHA"
           echo "MFC_SCP_B_TO_A_PASS bytes=$(stat -c %s /tmp/mf-download-from-b.bin) sha256=$REPLY_SHA"
@@ -245,6 +245,7 @@ jobs:
             /tmp/mf-alice-tun.log
             /tmp/mf-bidir-client.log
             /tmp/mf_ssh-keyscan.log
+            /tmp/mf-scp.log
             mvtcp-communication-report.json
           if-no-files-found: ignore
           retention-days: 7
@@ -317,7 +318,8 @@ jobs:
           sudo apt-get install -y -qq openssh-server
           sudo ssh-keygen -A
           sudo mkdir -p /run/sshd
-          sudo install -o root -g root -m 600 /tmp/mf_authorized_keys /etc/ssh/mf_authorized_keys
+          sudo install -o "$(id -un)" -g "$(id -gn)" -m 600 /tmp/mf_authorized_keys /etc/ssh/mf_authorized_keys
+          sudo rm -f /run/sshd/mf-sshd.pid /tmp/mf-sshd-shell.pid
           echo "MFC_SSH_HOSTKEY_SHA256=$(sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')"
           echo "MFC_SSHD_INSTALLED=PASS"
 
@@ -352,9 +354,9 @@ jobs:
             -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
             -o PubkeyAuthentication=yes -o PermitRootLogin=no \
             -o AllowTcpForwarding=no -o X11Forwarding=no -o PermitTunnel=no \
-            -o "AllowUsers=$(id -un)" -o PidFile=/tmp/mf-sshd.pid \
+            -o "AllowUsers=$(id -un)" -o PidFile=/run/sshd/mf-sshd.pid \
             > /tmp/mf-sshd.log 2>&1 &
-          echo "$!" > /tmp/mf-sshd.pid
+          echo "$!" > /tmp/mf-sshd-shell.pid
           for i in $(seq 1 30); do
             sudo ss -lnt | grep -q "10.240.0.2:$MFC_SSH_PORT" && break
             sleep 1
