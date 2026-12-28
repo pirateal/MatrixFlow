@@ -44,7 +44,7 @@ int main(void){
  printf("MATRIXFLOW_CACHE_FABRIC4_VERIFY_PASS domain=%u nodes=4 table_bytes=%u total_bytes=%u\n",DOMAIN,DOMAIN*2u,DOMAIN*8u);
  for(unsigned mode=0;mode<2;mode++){double best=1e9;uint32_t state=0x4d463034u;
   for(unsigned rep=0;rep<REPEATS;rep++){uint32_t acc=0;double start=now_s();
-   for(uint32_t i=0;i<OPS;i++){uint32_t k=rng(&state);uint16_t v=mode?combine(t[0],t[1],t[2],t[3],k):fabric_direct(k);acc=(acc<<1|acc>>31)^v;}
+   for(uint32_t i=0;i<OPS;i++){uint32_t k=rng(&state)&(DOMAIN-1u);uint16_t v=mode?combine(t[0],t[1],t[2],t[3],k):fabric_direct(k);acc=(acc<<1|acc>>31)^v;}
    double elapsed=now_s()-start;if(elapsed<best)best=elapsed;sink^=acc;}
   printf("FABRIC_CASE mode=%s working_set_bytes=%u ops=%u best_seconds=%.6f ops_per_second=%.0f ns_per_op=%.2f\n",
    mode?"four_lut":"four_direct",DOMAIN*8u,OPS,best,OPS/best,best*1e9/OPS);}
