@@ -99,5 +99,8 @@ module matrixflow_sram_completion_guard #(
         end
     end
 
-    assign cycle_done = request_active_async & done_latched;
+    // Suppress completion from the previous cycle as soon as a new
+    // asynchronous request is captured; the local state machine must consume
+    // and time the new event before completion can reassert.
+    assign cycle_done = request_active_async & done_latched & ~request_pending;
 endmodule
