@@ -888,7 +888,7 @@ jobs:
         run: |
           python -m py_compile q4_moe_benchmark.py test_q4_moe_benchmark.py
           python -m unittest -v test_q4_moe_benchmark
-      - name: Run Q4 dense and Q4 MoE autoregressive CPU benchmarks
+      - name: Run six Q4 dense and Q4 MoE autoregressive CPU benchmarks
         run: |
           python experiments/moe_runtime_kv_tool/q4_moe_benchmark.py \
             --server ./llama.cpp/build/bin/llama-server \
@@ -901,12 +901,16 @@ jobs:
           assert report["status"] == "completed"
           assert report["benchmark"] == "llama_cpp_q4_dense_vs_moe_cpu_autoregressive"
           assert report["runtime"]["threads"] == 4
-          assert len(report["models"]) == 2
-          dense, moe = report["models"]
-          assert dense["model"]["architecture"] == "dense"
-          assert moe["model"]["architecture"] == "mixture_of_experts"
+          assert len(report["models"]) == 6
+          assert len({item["model"]["key"] for item in report["models"]}) == 6
+          moe = next(item for item in report["models"] if item["model"]["architecture"] == "mixture_of_experts")
           assert moe["model"]["total_parameters"] == "14.3B"
           assert moe["model"]["active_parameters"] == "2.7B"
+          expected_keys = {
+              "qwen3_06b_q4km", "qwen3_17b_q4km", "llama32_1b_q4km",
+              "gemma3_1b_q4km", "phi4_mini_q4km", "qwen15_moe_a27b_q4km",
+          }
+          assert {item["model"]["key"] for item in report["models"]} == expected_keys
           for result in report["models"]:
               assert result["model"]["filename"].lower().endswith("q4_k_m.gguf")
               assert result["model_file_bytes"] > 100_000_000
