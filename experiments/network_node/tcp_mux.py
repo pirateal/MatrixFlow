@@ -148,22 +148,29 @@ class MuxTunnel:
     def _pump(self, sid, endpoint, state):
         try:
             endpoint.setblocking(False)
-            while not self._closed.is_set():
-                readable, _, _ = select.select([endpoint], [], [], 0.02)
+            local_eof = False
+            remote_eof = False
+            while not self._closed.is_set() and not (local_eof and remote_eof):
+                readable, _, _ = select.select([endpoint] if not local_eof else [], [], [], 0.02)
                 if readable:
                     data = endpoint.recv(CHUNK)
                     if not data:
+                        local_eof = True
                         self._send({"t": "CLOSE", "id": sid})
-                        break
-                    self._send({"t": "DATA", "id": sid,
-                                "b": base64.b64encode(data).decode("ascii")})
+                    else:
+                        self._send({"t": "DATA", "id": sid,
+                                    "b": base64.b64encode(data).decode("ascii")})
                 try:
                     incoming = state["in"].get_nowait()
                 except queue.Empty:
                     incoming = ...
                 if incoming is None:
-                    break
-                if incoming is not ...:
+                    remote_eof = True
+                    try:
+                        endpoint.shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
+                elif incoming is not ...:
                     endpoint.setblocking(True)
                     endpoint.sendall(incoming)
                     endpoint.setblocking(False)
