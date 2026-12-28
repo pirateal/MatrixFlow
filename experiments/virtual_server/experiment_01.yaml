@@ -1,0 +1,68 @@
+experiment:
+  id: matrixflow-virtual-server-01
+  status: configured-not-yet-run
+  branch: matrixflow-three-architecture-lab
+  platform: github-hosted-ubuntu-24.04
+  runner_count: 5
+  repetitions: 3
+
+roles:
+  hub:
+    count: 1
+    duties: [registry, scheduler, health_monitor, overlay_router]
+  compute:
+    count: 2
+    duties: [partitioned_cpu_workload, result_checksum]
+  storage_primary:
+    count: 1
+    duties: [object_write, manifest, checksum]
+  storage_replica:
+    count: 1
+    duties: [replication, integrity_verify, failover_reads]
+
+network:
+  topology: hub_routed_authenticated_overlay
+  worker_connections: outbound_only
+  unrestricted_forwarding: false
+  record_metrics:
+    - round_trip_latency_ms
+    - throughput_mbps
+    - bytes_sent
+    - bytes_received
+    - relay_cpu_percent
+
+storage:
+  mode: application_level_replication
+  replicas: 2
+  integrity: sha256
+  simulate_primary_failure: true
+  simulate_replica_failure: true
+  durable_after_runner_exit: false
+  block_device_raid: false
+
+compute:
+  workers: 2
+  deterministic: true
+  compare_to_single_worker_baseline: true
+  exact_result_required: true
+  report:
+    - compute_only_seconds
+    - end_to_end_seconds
+    - scheduling_overhead_seconds
+    - data_transfer_bytes
+    - per_worker_cpu
+
+failure_tests:
+  - compute_worker_loss
+  - storage_primary_loss
+  - storage_replica_loss
+  - network_partition
+  - hub_single_point_of_failure_documented
+
+pass_criteria:
+  - all_five_nodes_registered
+  - compute_matches_serial_baseline
+  - primary_replica_sha256_match
+  - replica_read_after_primary_loss
+  - incomplete_work_rejected
+  - measured_end_to_end_and_compute_timings
