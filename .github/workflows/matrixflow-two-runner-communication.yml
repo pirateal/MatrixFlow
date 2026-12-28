@@ -192,8 +192,7 @@ jobs:
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/mf_known_hosts \
             -o ConnectTimeout=20 /tmp/mf-upload.bin \
             "$USER_NAME@$MFC_REMOTE_IP:/tmp/mf-upload-from-a.bin"
-          REMOTE_SHA="$(ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" \
-            sha256sum /tmp/mf-upload-from-a.bin" | cut -d' ' -f1)"
+          REMOTE_SHA="$(ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" "sha256sum /tmp/mf-upload-from-a.bin" | cut -d' ' -f1)"
           test "$LOCAL_SHA" = "$REMOTE_SHA"
           echo "MFC_SCP_A_TO_B_PASS bytes=$(stat -c %s /tmp/mf-upload.bin) sha256=$LOCAL_SHA"
           ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" \
@@ -202,8 +201,7 @@ jobs:
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/mf_known_hosts \
             -o ConnectTimeout=20 "$USER_NAME@$MFC_REMOTE_IP:/tmp/mf-reply-from-b.bin" \
             /tmp/mf-download-from-b.bin
-          REPLY_SHA="$(ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" \
-            sha256sum /tmp/mf-reply-from-b.bin" | cut -d' ' -f1)"
+          REPLY_SHA="$(ssh "${SSH_OPTS[@]}" "$USER_NAME@$MFC_REMOTE_IP" "sha256sum /tmp/mf-reply-from-b.bin" | cut -d' ' -f1)"
           LOCAL_REPLY_SHA="$(sha256sum /tmp/mf-download-from-b.bin | awk '{print $1}')"
           test "$REPLY_SHA" = "$LOCAL_REPLY_SHA"
           echo "MFC_SCP_B_TO_A_PASS bytes=$(stat -c %s /tmp/mf-download-from-b.bin) sha256=$REPLY_SHA"
