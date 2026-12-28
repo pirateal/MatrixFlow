@@ -1,0 +1,84 @@
+name: MatrixFlow CPU Token Speed Benchmark
+
+on:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - '.github/workflows/matrixflow-token-speed-benchmark.yml'
+      - 'experiments/agent_network/benchmarks/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-token-speed-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qwen3-cpu-token-speed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout llama.cpp
+        uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          path: llama.cpp
+
+      - name: Checkout MatrixFlow benchmark harness
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: MatrixFlow
+
+      - name: Record runner hardware
+        run: |
+          mkdir -p results
+          {
+            echo "UTC: $(date -u +%FT%TZ)"
+            echo "Runner: $RUNNER_NAME"
+            echo "CPU:"
+            lscpu
+            echo "Memory:"
+            free -h
+            echo "Kernel:"
+            uname -a
+          } | tee results/runner-hardware.txt
+
+      - name: Build llama.cpp CPU benchmark
+        run: |
+          cmake -S llama.cpp -B llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF \
+            -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_SERVER=OFF \
+            -DLLAMA_BUILD_TESTS=OFF
+          cmake --build llama.cpp/build --config Release --target llama-bench -j 2
+
+      - name: Download fixed Qwen3 0.6B Q4_K_M model
+        run: |
+          curl --fail --location --retry 3 \
+            "https://huggingface.co/tensorblock/Qwen_Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf" \
+            --output qwen3-0.6b-q4_k_m.gguf
+          sha256sum qwen3-0.6b-q4_k_m.gguf | tee results/model-sha256.txt
+          ls -lh qwen3-0.6b-q4_k_m.gguf | tee results/model-size.txt
+
+      - name: Run prompt and generation throughput benchmark
+        run: |
+          set -o pipefail
+          llama.cpp/build/bin/llama-bench \
+            -m qwen3-0.6b-q4_k_m.gguf \
+            -p 512 -n 128 -r 2 -t 2 -o json \
+            | tee results/llama-bench.json
+
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-cpu-token-speed-${{ github.run_id }}
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
