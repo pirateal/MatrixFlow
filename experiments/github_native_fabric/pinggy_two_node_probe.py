@@ -63,6 +63,7 @@ def main():
     q=sub.add_parser("wait"); q.add_argument("--timeout",type=int,default=90)
     q=sub.add_parser("probe"); q.add_argument("--peers",default="pinggy-peers")
     q=sub.add_parser("cleanup"); q.add_argument("--state",default="pinggy-endpoint")
+    q=sub.add_parser("_listen"); q.add_argument("--role",choices=ROLES,required=True); q.add_argument("--duration",type=int,default=180)
     a=p.parse_args(); run_id=os.environ["GITHUB_RUN_ID"]
 
     if a.cmd == "serve":
@@ -107,8 +108,7 @@ def main():
         return
 
     if a.cmd == "_listen":
-        q2=argparse.ArgumentParser(); q2.add_argument("--role",choices=ROLES,required=True); q2.add_argument("--duration",type=int,default=180)
-        z=q2.parse_args(sys.argv[2:]); listener(z.role,os.environ["GITHUB_RUN_ID"],z.duration); return
+        listener(a.role,run_id,a.duration); return
 
     if a.cmd == "wait":
         expected={"mf-pinggy-"+r for r in ROLES}; deadline=time.monotonic()+a.timeout
