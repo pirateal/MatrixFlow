@@ -1,0 +1,46 @@
+name: MatrixFlow Guarded Four-Bank SRAM Fabric
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/sram_completion_guard.sv"
+      - "experiments/cache_circuits/fp4_async_tile.sv"
+      - "experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv"
+      - "experiments/cache_circuits/fp4_sram_loader_array_2x2.sv"
+      - "experiments/cache_circuits/fp4_async_sram_bus_wrapper.sv"
+      - "experiments/cache_circuits/fp4_sram_loader_array_guarded_phys_bus_2x2.sv"
+      - "experiments/cache_circuits/tb_fp4_sram_loader_array_guarded_phys_bus_2x2.sv"
+      - "experiments/cache_circuits/fp4_lut_image.py"
+      - "experiments/cache_circuits/sram_timing_budget.py"
+      - ".github/workflows/matrixflow-fp4-sram-loader-guarded.yml"
+permissions:
+  contents: read
+jobs:
+  guarded-four-bank-fabric:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Install Icarus Verilog
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+      - name: Build timing budget and four-table image
+        run: |
+          mkdir -p guarded-fabric-results
+          python experiments/cache_circuits/sram_timing_budget.py --ref-mhz 100 --guard-ns 10 --json guarded-fabric-results/timing-budget.json
+          python experiments/cache_circuits/fp4_lut_image.py --rows 2 --cols 2 --ops nonlinear xor_product add mul --alignment 64 --output guarded-fabric-results/fp4-image.bin --manifest guarded-fabric-results/fp4-image.json --memhex guarded-fabric-results/fp4-image.mem
+      - name: Program and run four SRAM banks through guarded bidirectional buses
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_fp4_sram_loader_array_guarded_phys_bus_2x2 -o guarded_fabric_tb experiments/cache_circuits/sram_completion_guard.sv experiments/cache_circuits/fp4_async_tile.sv experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv experiments/cache_circuits/fp4_sram_loader_array_2x2.sv experiments/cache_circuits/fp4_async_sram_bus_wrapper.sv experiments/cache_circuits/fp4_sram_loader_array_guarded_phys_bus_2x2.sv experiments/cache_circuits/tb_fp4_sram_loader_array_guarded_phys_bus_2x2.sv
+          vvp guarded_fabric_tb +IMAGE=guarded-fabric-results/fp4-image.mem | tee guarded-fabric-results/simulation.txt
+          grep -q "PASS: four SRAM banks; local 100MHz completion guards" guarded-fabric-results/simulation.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-guarded-four-bank-sram-fabric
+          path: guarded-fabric-results/
+          retention-days: 14
