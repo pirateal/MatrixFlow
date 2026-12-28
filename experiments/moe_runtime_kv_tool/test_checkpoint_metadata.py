@@ -17,7 +17,7 @@ class SafetensorsHeaderTests(unittest.TestCase):
         }
         payload = json.dumps(header, separators=(",", ":")).encode()
         parsed = safetensors_header_from_bytes(struct.pack("<Q", len(payload)) + payload)
-        self.assertEqual(parsed["layer.weight"], {"shape": [3, 4], "dtype": "BF16"})
+        self.assertEqual(parsed["layer.weight"], {"shape": [3, 4], "dtype": "BF16", "data_offsets": [0, 24]})
 
     def test_reject_truncated_header(self):
         with self.assertRaises(CheckpointMetadataError):
