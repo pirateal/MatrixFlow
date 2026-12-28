@@ -22,3 +22,32 @@ Run the controller on a reachable host with a DNS name and trusted TLS certifica
 
 ## Explicit limitations
 v0.1 proves a secure reverse control channel and remote computation dispatch. It does **not** yet implement arbitrary IP forwarding, SOCKS, NAT, WireGuard, multi-node scheduling, or a production relay. Those are subsequent layers. The next network milestone is a policy-limited TCP stream-forwarding task over the authenticated channel, followed by multi-node task scheduling. Do not expose this prototype as a public gateway until authorization, rate limits, destination allowlists, audit logs, and operational controls are added.
+
+
+## Two-architecture packet exchange (verified)
+The `matrixflow-two-node-network.yml` workflow starts independent Ubuntu x86-64
+and ARM64 workers. They exchange 256-byte packets through the GitHub issue
+comment API and verify each received packet with SHA-256. This confirms
+cross-architecture packet serialization and integrity, but the relay is not a
+direct network path. Successful run:
+https://github.com/pirateal/MatrixFlow/actions/runs/52220654584
+
+## Direct UDP connectivity probe (next stage)
+Run `.github/workflows/matrixflow-direct-udp.yml` manually from the
+`matrixflow-three-architecture-lab` branch. It starts one x86-64 and one ARM64
+worker, discovers each worker's public UDP mapping with STUN, then exchanges
+authenticated test datagrams directly between those endpoints.
+
+GitHub issue comments are used only for rendezvous. The endpoint records are
+encrypted and authenticated with a per-run key shared through a workflow job
+output; raw public IP/port values are not posted in plaintext. The UDP data
+packets do not travel through GitHub. The probe sends bounded 256-byte payloads,
+verifies packet HMAC and SHA-256, and records sent/received counts.
+
+A successful receive proves a direct UDP path between these two hosted workers
+for that run. A failure may indicate blocked UDP, symmetric NAT, or incompatible
+mapping behaviour; it does not by itself prove that all direct connectivity is
+impossible. TCP/QUIC relay fallback remains necessary for arbitrary networks.
+
+This probe does not forward user traffic, scan ports, or execute remote
+commands. Traffic forwarding remains a separate, policy-controlled milestone.
