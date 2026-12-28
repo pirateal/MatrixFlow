@@ -58,10 +58,10 @@ jobs:
             -DLLAMA_BUILD_TESTS=OFF
           cmake --build llama.cpp/build --config Release --target llama-bench -j 2
 
-      - name: Download fixed Qwen3 0.6B Q4_K_M model
+      - name: Download pinned Qwen3 0.6B Q4_K_M model
         run: |
           curl --fail --location --retry 3 \
-            "https://huggingface.co/tensorblock/Qwen_Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf" \
+            "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/8e42d41f70cb6c571f58c3f31bd9287b372d97cc/Qwen3-0.6B-Q4_K_M.gguf" \
             --output qwen3-0.6b-q4_k_m.gguf
           sha256sum qwen3-0.6b-q4_k_m.gguf | tee results/model-sha256.txt
           ls -lh qwen3-0.6b-q4_k_m.gguf | tee results/model-size.txt
