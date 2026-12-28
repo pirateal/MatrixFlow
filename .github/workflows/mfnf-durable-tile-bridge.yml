@@ -225,11 +225,18 @@ jobs:
           run-id: ${{ github.run_id }}
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
-      - name: Check worker-side DNS before connecting
+      - name: Diagnose worker-side DNS before connecting
         run: |
+          set -euo pipefail
           host="$(python -c 'import json,sys; from urllib.parse import urlsplit; print(urlsplit(json.load(open(sys.argv[1]))["url"]).hostname)' "$RUNNER_TEMP/mfnf-connection/connection.json")"
-          echo "Worker-side DNS lookup for $host:"
+          echo "Worker system-resolver lookup for $host:"
           getent ahostsv4 "$host" || true
+          echo "Cloudflare public DNS-over-HTTPS A lookup:"
+          curl -fsS --get -H 'accept: application/dns-json' --data-urlencode "name=$host" --data-urlencode 'type=A' 'https://cloudflare-dns.com/dns-query' || true
+          echo
+          echo "Google public DNS-over-HTTPS A lookup:"
+          curl -fsS --get -H 'accept: application/dns-json' --data-urlencode "name=$host" --data-urlencode 'type=A' 'https://dns.google/resolve' || true
+          echo
       - name: Connect outbound and execute the leased tile over live WSS
         run: |
           python experiments/distributed_tcp_fabric/mfnf_websocket_worker.py --connection "$RUNNER_TEMP/mfnf-connection/connection.json" --worker-id gha-wss-worker-1
