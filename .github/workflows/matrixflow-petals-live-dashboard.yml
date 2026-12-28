@@ -213,6 +213,12 @@ jobs:
             exit 1
           fi
           echo "MFC_API_TOKEN=$ACCESS_KEY" >> "$GITHUB_ENV"
+      - name: Publish temporary dashboard access key
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-dashboard-access
+          path: petals-dashboard-access-key.txt
+          retention-days: 1
       - name: Run verified four-worker generation smoke test
         run: |
           set -euo pipefail
@@ -231,7 +237,6 @@ jobs:
         with:
           name: petals-dashboard-session
           path: |
-            petals-dashboard-access-key.txt
             petals-dashboard-gateway.log
             petals-dashboard-benchmark.log
             petals_api_last_metrics.json
