@@ -1,0 +1,93 @@
+name: MatrixFlow CPU Training Lab
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - 'experiments/unsloth_matrixflow_cpu/**'
+      - '.github/workflows/matrixflow-cpu-training-lab.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-cpu-training-lab-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install numerical dependency
+        run: python -m pip install --disable-pip-version-check "numpy>=1.26,<3"
+      - name: Compile and test
+        run: |
+          python -m py_compile experiments/unsloth_matrixflow_cpu/cpu_training_lab.py experiments/unsloth_matrixflow_cpu/test_cpu_training_lab.py
+          cd experiments/unsloth_matrixflow_cpu
+          python -m unittest -v
+
+  workers:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        worker_id: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install numerical dependency
+        run: python -m pip install --disable-pip-version-check "numpy>=1.26,<3"
+      - name: Run CPU training experiment
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          NUMEXPR_NUM_THREADS: "1"
+        run: |
+          python experiments/unsloth_matrixflow_cpu/cpu_training_lab.py --worker-id ${{ matrix.worker_id }} --output result-${{ matrix.worker_id }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-cpu-result-${{ matrix.worker_id }}
+          path: result-${{ matrix.worker_id }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  collect:
+    needs: workers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: matrixflow-cpu-result-*
+          path: results
+          merge-multiple: true
+      - name: Aggregate eight worker results
+        run: |
+          python experiments/unsloth_matrixflow_cpu/aggregate_results.py results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-cpu-training-report
+          path: results/summary.json
+          retention-days: 14
