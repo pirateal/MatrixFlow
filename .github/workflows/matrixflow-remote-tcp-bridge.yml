@@ -1,0 +1,146 @@
+name: MatrixFlow Remote Two-Worker TCP Bridge
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - "experiments/network_node/tcp_mux.py"
+      - "experiments/network_node/reverse_tcp_bridge.py"
+      - "experiments/network_node/reverse_tcp_bridge_test.py"
+      - ".github/workflows/matrixflow-remote-tcp-bridge.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      token: ${{ steps.token.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-three-architecture-lab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and run local two-worker integration
+        run: |
+          python -m py_compile \
+            experiments/network_node/tcp_mux.py \
+            experiments/network_node/reverse_tcp_bridge.py \
+            experiments/network_node/reverse_tcp_bridge_test.py
+          python experiments/network_node/tcp_mux_test.py
+          python experiments/network_node/reverse_tcp_bridge_test.py
+      - name: Create per-run authentication token
+        id: token
+        shell: bash
+        run: |
+          TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          echo "::add-mask::$TOKEN"
+          echo "value=$TOKEN" >> "$GITHUB_OUTPUT"
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      issues: write
+    env:
+      MF_SHARED_TOKEN: ${{ needs.preflight.outputs.token }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-three-architecture-lab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install cloudflared
+        run: |
+          curl -fsSL \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Publish temporary controller ingress and route worker TCP
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$MF_SHARED_TOKEN"
+          cloudflared tunnel --url http://127.0.0.1:8765 \
+            --no-autoupdate --loglevel info \
+            > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' \
+              "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then
+            cat "$RUNNER_TEMP/cloudflared.log"
+            echo "Cloudflare Quick Tunnel did not publish a URL"
+            exit 1
+          fi
+          WS_URL="${URL/https:/wss:}/mfrpc"
+          echo "Temporary controller ingress established: $URL"
+          python experiments/network_node/reverse_tcp_bridge.py controller \
+            --bind 127.0.0.1 --port 8765 \
+            --workers worker-01,worker-02 \
+            --source-worker worker-01 \
+            --token "$MF_SHARED_TOKEN" \
+            --public-url "$WS_URL" \
+            --github-token "$GITHUB_TOKEN" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --issue-number 526 \
+            --timeout 210
+
+  workers:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: worker-01
+            role: source
+            target_worker: worker-02
+          - node_id: worker-02
+            role: target
+            target_worker: worker-02
+    env:
+      MF_SHARED_TOKEN: ${{ needs.preflight.outputs.token }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-three-architecture-lab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Connect outbound and run routed TCP test
+        run: |
+          echo "::add-mask::$MF_SHARED_TOKEN"
+          python -m py_compile experiments/network_node/reverse_tcp_bridge.py
+          python experiments/network_node/reverse_tcp_bridge.py worker \
+            --node-id "${{ matrix.node_id }}" \
+            --role "${{ matrix.role }}" \
+            --target-worker "${{ matrix.target_worker }}" \
+            --token "$MF_SHARED_TOKEN" \
+            --github-token "$GITHUB_TOKEN" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --issue-number 526 \
+            --timeout 210
