@@ -37,7 +37,7 @@ Keep the value private. The workflow uses this same secret on the coordinator an
    py -m venv .venv
    .\.venv\Scripts\Activate.ps1
    python -m pip install --upgrade pip
-   pip install websockets mss pillow
+   pip install websockets mss pillow pygetwindow
    ```
 
 5. Download `windows_observer.py` from the branch path `experiments/embodied_intelligence/live/windows_observer.py` into that folder, then run:
@@ -46,7 +46,7 @@ Keep the value private. The workflow uses this same secret on the coordinator an
    python .\windows_observer.py --url "wss://YOUR-TUNNEL.trycloudflare.com" --token "YOUR-MF_EI_ACCESS_TOKEN"
    ```
 
-6. Keep the browser game visible on the primary monitor. Use Ctrl+C to stop the observer.
+6. The observer lists visible windows. Enter the number for the browser/game window. It captures that window's client area (not the whole monitor). Keep it visible and unobstructed; use Ctrl+C to stop the observer. You can inspect titles first with `python .\windows_observer.py --list-windows`.
 7. Cancel the Actions run when finished. The relay and temporary tunnel stop with the workflow.
 
 ## What this proves
@@ -57,6 +57,6 @@ The workflow tests live communication from Windows to Runner 0, then Runner 0 to
 
 - The tunnel is temporary and exists only while the workflow runs.
 - The shared authentication token is supplied through the private GitHub Actions repository secret and must also be entered locally.
-- The observer transmits screenshots of the selected monitor. Close private windows and show only the game before starting.
+- The observer transmits screenshots from the selected browser/game window only. The selected window must remain visible and unobstructed; Windows desktop-region capture cannot reliably see content covered by another window or minimized.
 - No remote shell, file transfer, arbitrary browser scripting, or keyboard/mouse control is provided.
 - GitHub-hosted runners are ephemeral CPU machines; this is a short experiment, not a persistent inference service.
