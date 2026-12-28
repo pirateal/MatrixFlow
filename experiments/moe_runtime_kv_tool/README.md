@@ -507,3 +507,34 @@ The expanded job is
 `checkpoint-q4-dense-vs-moe-cpu-token-speed` in
 `.github/workflows/matrixflow-moe-runtime-kv-tool-v1.yml`. It tests six
 models with two measured repeats each and a 90-minute job limit.
+
+
+## Router-driven expert residency experiment
+
+The new `checkpoint-expert-residency-simulation` job adds a bounded,
+trace-driven first measurement for the Qwen3-30B-A3B layer-0 expert bank.
+It downloads the real router tensor only, applies it to 32 deterministic
+synthetic activation vectors, and records the actual top-8 expert IDs selected
+by that checkpoint router. The activation vectors are synthetic; they are not
+hidden states produced by a full transformer.
+
+The simulator replays those 256 expert accesses through independent LRU
+residency models with capacities of 1, 2, 4, 8 and 16 complete expert payloads.
+For Qwen3-30B-A3B, each expert has gate, up and down BF16 matrices with a
+combined payload of 9 MiB per layer. The report records hits, misses,
+evictions, hit rate and modelled payload bytes fetched from a backing tier.
+No expert MLP weights are downloaded or executed in this stage.
+
+**Interpretation boundary:** these capacities are software residency-tier
+sizes, not claims about a CPU's L2/L3 cache. Modelled payload bytes are not
+measured DRAM traffic, and the result does not establish a token-speed
+improvement. The next gate is to feed longer routes from model-produced
+activations into the same simulator, then measure real expert dispatch and
+memory behaviour on a known CPU host with hardware counters where available.
+Only after that should the residency policy be compared by end-to-end
+generated tokens/second.
+
+Workflow: `checkpoint-expert-residency-simulation` in
+`.github/workflows/matrixflow-moe-runtime-kv-tool-v1.yml`.
+
+Artifact: `matrixflow-qwen3-expert-residency-report`.
