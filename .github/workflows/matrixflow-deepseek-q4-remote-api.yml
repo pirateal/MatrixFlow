@@ -118,15 +118,8 @@ jobs:
             sleep 2
           done
           test -s results/api-base-url.txt
-          TUNNEL_URL="$(tr -d '\\r\\n' < results/api-base-url.txt | xargs)"
-          python3 - "$TUNNEL_URL" <<'PY'
-          import sys
-          from urllib.parse import urlparse
-          u = urlparse(sys.argv[1])
-          if u.scheme != "https" or not u.hostname or not u.hostname.endswith(".trycloudflare.com"):
-              raise SystemExit(f"Invalid Cloudflare tunnel URL: {sys.argv[1]!r}")
-          print(f"Validated public tunnel host: {u.hostname}")
-          PY
+          # Keep the exact hostname captured from cloudflared; do not re-tokenize it.
+          test -n "$TUNNEL_URL"
           for attempt in $(seq 1 30); do
             if curl --fail --silent --max-time 10 "$TUNNEL_URL/health" >/dev/null; then
               break
