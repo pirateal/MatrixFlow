@@ -1,0 +1,245 @@
+name: MatrixFlow Petals Live Four-Worker Dashboard
+
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-petals-live-dashboard.yml
+      - experiments/petals-eight-worker/petals_api_gateway.py
+      - experiments/petals-eight-worker/petals_dashboard.html
+      - experiments/petals-eight-worker/test_petals_four_peer_multimodel.py
+      - experiments/petals-eight-worker/run_server_ipfs.py
+      - experiments/petals-eight-worker/run_worker_supervised.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-petals-live-dashboard-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MODEL_NAME: HuggingFaceTB/SmolLM-135M-Instruct
+  MF_MODEL_KEY: smollm135m
+  MF_DHT_PREFIX: matrixflow-live-dashboard-${{ github.run_id }}
+  MF_EXPECTED_BLOCKS: "30"
+  MF_EXPECTED_WORKERS: "4"
+  MF_ROUTE_TIMEOUT: "900"
+  MF_RPC_REQUEST_TIMEOUT: "180"
+  MF_MAX_SESSION_LENGTH: "256"
+  MF_TEST_GENERATION_TOKENS: "8"
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  MFC_REQUIRE_RELAY_CIRCUIT: "1"
+  MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY"
+  OPENBLAS_NUM_THREADS: "4"
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+  NUMEXPR_NUM_THREADS: "4"
+  MFC_TORCH_THREADS: "4"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+
+jobs:
+  petals-worker:
+    name: Petals worker ${{ matrix.peer_name }} / blocks ${{ matrix.peer_blocks }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 62
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - { peer_name: peer-0, peer_blocks: "0:8" }
+          - { peer_name: peer-1, peer_blocks: "8:16" }
+          - { peer_name: peer-2, peer_blocks: "16:23" }
+          - { peer_name: peer-3, peer_blocks: "23:30" }
+    env:
+      PEER_NAME: ${{ matrix.peer_name }}
+      PEER_BLOCKS: ${{ matrix.peer_blocks }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      GITHUB_RUN_ID: ${{ github.run_id }}
+      MF_CLIENT_JOB_NAME: "Petals dashboard / SmolLM-135M on four CPU workers"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals CPU runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo 'numpy==1.26.4' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Measure runner hardware and publish assigned model blocks
+        timeout-minutes: 57
+        run: |
+          set -euo pipefail
+          CPU_COUNT="$(nproc)"
+          RAM_GIB="$(awk '/MemTotal:/ {printf "%.0f", $2/1048576}' /proc/meminfo)"
+          MF_PUBLIC_NAME="mf-${PEER_NAME}-${CPU_COUNT}cpu-${RAM_GIB}GiB"
+          echo "RUNNER_CPU_COUNT=$CPU_COUNT"
+          echo "RUNNER_RAM_GIB=$RAM_GIB"
+          echo "RUNNER_CPU_MODEL=$(lscpu | awk -F: '/Model name/ {sub(/^[ \t]+/, "", $2); print $2; exit}')"
+          echo "RUNNER_RAM=$(free -h | awk '/Mem:/ {print $2}')"
+          echo "MODEL_BLOCK_RANGE=$PEER_BLOCKS"
+          LOG_FILE="petals-live-${PEER_NAME}.log"
+          set +e
+          timeout --foreground --signal=TERM --kill-after=15s 3450s \
+            python -u experiments/petals-eight-worker/run_worker_supervised.py \
+              --poll-interval 10 \
+              --max-runtime 3400 \
+              --client-job-name "$MF_CLIENT_JOB_NAME" \
+              -- \
+              python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+                --initial_peers "$BOOTSTRAP_PEER" \
+                --dht_prefix "$MF_DHT_PREFIX" \
+                --public_name "$MF_PUBLIC_NAME" \
+                --daemon_startup_timeout 420 \
+                --throughput 1.0 \
+                --device cpu \
+                --torch_dtype float32 \
+                --block_indices "$PEER_BLOCKS" \
+                --num_handlers 1 \
+                --sender_threads 1 \
+                --max_batch_size 16 \
+                --inference_max_length 256 \
+                --max_disk_space 6GB \
+                --update_period 15 \
+                --expiration 180 \
+                --balance_quality 0 > "$LOG_FILE" 2>&1
+          server_status=$?
+          set -e
+          echo "WORKER_SUPERVISOR_EXIT=$server_status"
+          grep -Ei "MFC_PETALS_TRANSPORT_CIRCUITS=|MFC_SERVER_BLOCK_COMPUTE=|Announced that blocks range|Loaded .* block|accessible via relays|peer|relay|DHT" "$LOG_FILE" | tail -100 || true
+          if ! grep -Eq "MFC_PETALS_TRANSPORT_CIRCUITS=[1-9]" "$LOG_FILE"; then
+            echo "PETALS_RELAY_TRANSPORT=FAIL no inbound relay circuit"
+            exit 1
+          fi
+          echo "PETALS_RELAY_TRANSPORT=PASS"
+          if [ "$server_status" -ne 0 ] && [ "$server_status" -ne 124 ] && [ "$server_status" -ne 137 ]; then
+            exit "$server_status"
+          fi
+      - name: Upload worker telemetry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-live-${{ matrix.peer_name }}-telemetry
+          path: petals-live-*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  dashboard:
+    name: Petals dashboard / SmolLM-135M on four CPU workers
+    runs-on: ubuntu-latest
+    timeout-minutes: 62
+    env:
+      MFC_API_HOST: "127.0.0.1"
+      MFC_API_PORT: "8000"
+      MFC_TORCH_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install Petals gateway and web dashboard dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo 'numpy==1.26.4' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python -m pip install "fastapi==0.103.2" "uvicorn==0.34.0" "pydantic==1.10.27" "websockets==13.1"
+          python -m py_compile experiments/petals-eight-worker/petals_api_gateway.py experiments/petals-eight-worker/test_petals_four_peer_multimodel.py
+      - name: Start authenticated gateway and temporary browser tunnel
+        run: |
+          set -euo pipefail
+          ACCESS_KEY="$(openssl rand -hex 32)"
+          printf '%s\n' "$ACCESS_KEY" > petals-dashboard-access-key.txt
+          export MFC_API_TOKEN="$ACCESS_KEY"
+          python -u experiments/petals-eight-worker/petals_api_gateway.py > petals-dashboard-gateway.log 2>&1 &
+          echo "$!" > petals-gateway.pid
+          curl -fsSL --retry 3 --retry-delay 2 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o cloudflared
+          chmod +x cloudflared
+          ./cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8000 > cloudflared.log 2>&1 &
+          echo "$!" > cloudflared.pid
+          for i in $(seq 1 90); do
+            DASHBOARD_URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' cloudflared.log | head -1 || true)"
+            if [ -n "$DASHBOARD_URL" ]; then break; fi
+            sleep 2
+          done
+          if [ -z "${DASHBOARD_URL:-}" ]; then
+            cat cloudflared.log
+            exit 1
+          fi
+          {
+            echo "## MatrixFlow Petals live dashboard"
+            echo
+            echo "**Dashboard:** $DASHBOARD_URL"
+            echo
+            echo "The access key is in the `petals-dashboard-access-key` workflow artifact. Download it while signed into GitHub, then enter it with the dashboard's **Access key** button."
+            echo
+            echo "Four independent CPU workers are assigned the 30 SmolLM transformer blocks. This gateway is a fifth runner used for routing, browser chat and telemetry."
+            echo
+            echo "The temporary tunnel and runners are removed when this job finishes."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "MFC_DASHBOARD_URL=$DASHBOARD_URL"
+          for i in $(seq 1 900); do
+            if curl -fsS -H "Authorization: Bearer $ACCESS_KEY" http://127.0.0.1:8000/health > /tmp/petals-health.json; then
+              if grep -q '"status": "ready"' /tmp/petals-health.json; then
+                cat /tmp/petals-health.json
+                echo "MFC_DASHBOARD_API_READY=PASS"
+                break
+              fi
+            fi
+            if ! kill -0 "$(cat petals-gateway.pid)" 2>/dev/null; then
+              cat petals-dashboard-gateway.log
+              exit 1
+            fi
+            sleep 2
+          done
+          if ! grep -q "MFC_API_READY=PASS" petals-dashboard-gateway.log; then
+            echo "MFC_DASHBOARD_API_READY=FAIL"
+            tail -200 petals-dashboard-gateway.log
+            exit 1
+          fi
+          echo "MFC_API_TOKEN=$ACCESS_KEY" >> "$GITHUB_ENV"
+      - name: Run verified four-worker generation smoke test
+        run: |
+          set -euo pipefail
+          python -u experiments/petals-eight-worker/test_petals_four_peer_multimodel.py | tee petals-dashboard-benchmark.log
+          grep -q "MFC_MULTI_MODEL_BLOCK_COVERAGE=PASS" petals-dashboard-benchmark.log
+          grep -q "MFC_MULTI_MODEL_GENERATION=PASS" petals-dashboard-benchmark.log
+          echo "PETALS_LIVE_DASHBOARD_INFERENCE=PASS"
+      - name: Keep the interactive dashboard available
+        run: |
+          set -euo pipefail
+          echo "Dashboard is live for a 30-minute interactive session."
+          sleep 1800
+      - name: Upload gateway, benchmark and access-key artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-dashboard-session
+          path: |
+            petals-dashboard-access-key.txt
+            petals-dashboard-gateway.log
+            petals-dashboard-benchmark.log
+            petals_api_last_metrics.json
+            cloudflared.log
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Stop temporary services
+        if: always()
+        run: |
+          if [ -f cloudflared.pid ]; then kill "$(cat cloudflared.pid)" 2>/dev/null || true; fi
+          if [ -f petals-gateway.pid ]; then kill "$(cat petals-gateway.pid)" 2>/dev/null || true; fi
