@@ -53,3 +53,25 @@ jobs:
           test -s /tmp/mf-fabric4-ice40.asc
           echo "MATRIXFLOW_FABRIC4_ICE40_ROUTE_PASS (nextpnr exit=$route_status; auto-placed I/O)"
           grep -E 'ICESTORM_LC:|Max delay|logic, .*routing|Routing complete' /tmp/mf-fabric4-ice40-route.log | tail -20
+
+      - name: Publish routed fabric evidence
+        if: always()
+        run: |
+          {
+            echo "### Four-node MatrixFlow iCE40 fabric"
+            echo "Target: iCE40 HX8K CT256; automatically placed I/O; no physical board measurement."
+            if [ -f /tmp/mf-fabric4-ice40-route.log ]; then
+              grep -E 'ICESTORM_LC:|Max delay|logic, .*routing|Routing complete|Program finished normally' /tmp/mf-fabric4-ice40-route.log | tail -30 || true
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload synthesis and routing reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-fabric4-ice40-evidence
+          path: |
+            /tmp/mf-fabric4-ice40-synth.log
+            /tmp/mf-fabric4-ice40-route.log
+            /tmp/mf-fabric4-ice40.asc
+          if-no-files-found: ignore
+          retention-days: 14
