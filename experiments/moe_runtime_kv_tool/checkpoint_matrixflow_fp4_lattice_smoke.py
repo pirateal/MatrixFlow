@@ -632,6 +632,128 @@ def run_matrixflow_comparison(
         "seconds": local_rank32_policy_seconds,
     }
 
+    # Held-out activations: keep the selected expert IDs and routing weights
+    # fixed to isolate the expert computation from router generalization.
+    heldout_started = time.perf_counter()
+    heldout_rng = torch.Generator(device="cpu").manual_seed(seed + 1)
+    heldout_random = torch.randn(
+        (8, hidden), generator=heldout_rng, dtype=torch.float32
+    ) * torch.float32(0.025)
+    heldout_inputs = torch.cat([activation.unsqueeze(0), heldout_random], dim=0)
+    heldout_token_count = int(heldout_inputs.shape[0])
+
+    heldout_gate_ref = torch.stack([
+        heldout_inputs @ banks["gate_proj"][expert_index].T
+        for expert_index in range(top_k)
+    ], dim=1)
+    heldout_up_ref = torch.stack([
+        heldout_inputs @ banks["up_proj"][expert_index].T
+        for expert_index in range(top_k)
+    ], dim=1)
+    heldout_hidden_ref = F.silu(heldout_gate_ref) * heldout_up_ref
+    heldout_down_ref = torch.stack([
+        heldout_hidden_ref[:, expert_index, :]
+        @ banks["down_proj"][expert_index].T
+        for expert_index in range(top_k)
+    ], dim=1)
+    heldout_reference = (
+        heldout_down_ref * route.view(1, top_k, 1)
+    ).sum(dim=1)
+
+    heldout_gate_i4 = torch.stack([
+        packed_int4_linear_groupwise(
+            heldout_inputs,
+            _expert_residual_view(
+                int4_packed["gate_proj"], expert_index,
+                banks["gate_proj"].shape[1],
+            ),
+        )
+        for expert_index in range(top_k)
+    ], dim=1)
+    heldout_up_i4 = torch.stack([
+        packed_int4_linear_groupwise(
+            heldout_inputs,
+            _expert_residual_view(
+                int4_packed["up_proj"], expert_index,
+                banks["up_proj"].shape[1],
+            ),
+        )
+        for expert_index in range(top_k)
+    ], dim=1)
+    heldout_hidden_i4 = F.silu(heldout_gate_i4) * heldout_up_i4
+    heldout_down_i4 = torch.stack([
+        packed_int4_linear_groupwise(
+            heldout_hidden_i4[:, expert_index, :],
+            _expert_residual_view(
+                int4_packed["down_proj"], expert_index,
+                banks["down_proj"].shape[1],
+            ),
+        )
+        for expert_index in range(top_k)
+    ], dim=1)
+    heldout_int4 = (
+        heldout_down_i4 * route.view(1, top_k, 1)
+    ).sum(dim=1)
+
+    heldout_gate_local, heldout_gate_records = _expert_local_lattice_batch(
+        banks["gate_proj"], heldout_inputs, rank=32,
+    )
+    heldout_up_local, heldout_up_records = _expert_local_lattice_batch(
+        banks["up_proj"], heldout_inputs, rank=32,
+    )
+    heldout_hidden_local = F.silu(heldout_gate_local) * heldout_up_local
+    heldout_down_local, heldout_down_records = _expert_local_lattice_batch(
+        banks["down_proj"], heldout_hidden_local, rank=32,
+    )
+    heldout_local = (
+        heldout_down_local * route.view(1, top_k, 1)
+    ).sum(dim=1)
+
+    heldout_local_records = {
+        "gate_proj": heldout_gate_records,
+        "up_proj": heldout_up_records,
+        "down_proj": heldout_down_records,
+    }
+    heldout_local_storage_bytes = sum(
+        item["storage_bytes"]
+        for records in heldout_local_records.values()
+        for item in records
+    )
+    heldout_local_modes = {
+        projection: sorted(set(item["mode"] for item in records))
+        for projection, records in heldout_local_records.items()
+    }
+    heldout_per_token = []
+    for token_index in range(heldout_token_count):
+        heldout_per_token.append({
+            "token_index": token_index,
+            "signed_int4": output_metrics(
+                heldout_reference[token_index], heldout_int4[token_index]
+            ),
+            "expert_local_rank32_hybrid": output_metrics(
+                heldout_reference[token_index], heldout_local[token_index]
+            ),
+        })
+    heldout_batch_report = {
+        "token_count_including_original": heldout_token_count,
+        "heldout_token_count_excluding_original": heldout_token_count - 1,
+        "activation_source": "one original vector plus eight independent seeded Gaussian vectors",
+        "routing_policy": "fixed original selected expert IDs and fixed original router weights; router not rerun for held-out vectors",
+        "selected_expert_ids": expert_ids,
+        "signed_int4_metrics": output_metrics(heldout_reference, heldout_int4),
+        "expert_local_rank32_hybrid_metrics": output_metrics(
+            heldout_reference, heldout_local
+        ),
+        "expert_local_rank32_hybrid_storage_bytes": heldout_local_storage_bytes,
+        "expert_local_rank32_hybrid_storage_ratio_vs_bf16": (
+            sum(bank.numel() * 2 for bank in banks.values())
+            / max(1, heldout_local_storage_bytes)
+        ),
+        "expert_local_rank32_hybrid_modes": heldout_local_modes,
+        "per_token_metrics": heldout_per_token,
+        "seconds": time.perf_counter() - heldout_started,
+    }
+
     local_records = {
         "gate_proj": {
             "diagnostic_base": gate_local_base_records,
@@ -764,6 +886,7 @@ def run_matrixflow_comparison(
             "expert_local_projection_records": local_records,
             "expert_local_rank_sweep": local_rank_sweep,
             "expert_local_rank32_default_selector": local_rank32_policy_report,
+            "expert_local_rank32_heldout_batch": heldout_batch_report,
             "signed_int4_projection_details": int4_reports,
             "lattice_projection_details": lattice_reports,
         },
