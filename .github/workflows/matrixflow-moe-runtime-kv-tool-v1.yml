@@ -459,6 +459,94 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  checkpoint-qwen3-17-token-kv-page-boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU reference and tokenizer dependencies
+        run: |
+          python -m pip install --disable-pip-version-check numpy tokenizers
+          python -m pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Compile and test 17-token KV page-boundary prefill
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile checkpoint_metadata.py checkpoint_sparse_layer_smoke.py checkpoint_qwen3_layer0_forward.py checkpoint_qwen3_two_token_decode.py checkpoint_qwen3_kv_page_boundary.py kv_payload_store.py test_checkpoint_qwen3_kv_page_boundary.py test_kv_payload_store.py
+          python -m unittest -v test_checkpoint_qwen3_kv_page_boundary test_kv_payload_store
+      - name: Run 17 real tokenizer tokens across two K/V payload pages
+        run: |
+          python experiments/moe_runtime_kv_tool/checkpoint_qwen3_kv_page_boundary.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --output qwen3-17-token-kv-page-boundary-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("qwen3-17-token-kv-page-boundary-report.json").read_text())
+          prompt = report["prompt"]
+          assert prompt["input_token_count_including_bos"] == 17
+          assert len(prompt["input_ids"]) == 17
+          assert prompt["input_ids"][0] == prompt["bos_token_id"]
+          assert prompt["text_token_count"] == 16
+          assert prompt["tokenizer_json_bytes"] > 0
+          assert len(prompt["tokenizer_json_sha256"]) == 64
+          assert report["layer"] == 0
+          assert report["full_embedding_matrix_downloaded"] is False
+          assert report["full_checkpoint_downloaded"] is False
+          assert report["selected_tensor_payload_bytes"] < 64 * 1024**2
+          execution = report["execution"]
+          assert execution["attention_query_heads"] == 32
+          assert execution["attention_kv_heads"] == 4
+          assert execution["head_dim"] == 128
+          assert execution["final_attention_probability_shape"] == [32, 17]
+          assert execution["all_attention_probabilities_normalized"] is True
+          assert len(execution["router_selected_expert_ids_per_token"]) == 17
+          assert all(len(ids) == 8 for ids in execution["router_selected_expert_ids_per_token"])
+          cache = report["kv_cache"]
+          assert cache["final_sequence_length"] == 17
+          assert len(cache["updates"]) == 17
+          assert [item["cache_sequence_length"] for item in cache["updates"]] == list(range(1, 18))
+          assert cache["updates"][15]["logical_page_count"] == 1
+          assert cache["updates"][16]["logical_page_count"] == 2
+          assert cache["updates"][16]["attention_probability_shape"] == [32, 17]
+          payload = report["kv_payload_store"]
+          assert payload["payload_store"]["backing"] == "file"
+          assert payload["tokens_written"] == 17
+          assert payload["kv_bytes_per_token_bf16"] == 2048
+          assert payload["payload_bytes_written"] == 17 * 2048
+          assert payload["payload_bytes_read_back"] == 17 * 2048
+          assert payload["sequence_bytes_read_back"] == 17 * 2048
+          assert payload["roundtrip_byte_exact"] is True
+          assert payload["sequence_roundtrip_byte_exact"] is True
+          assert payload["page_count_after_token_16"] == 1
+          assert payload["page_count_after_token_17"] == 2
+          assert payload["payload_store"]["allocated_pages"] == 2
+          assert payload["payload_store"]["page_bytes"] == 16 * 2048
+          assert payload["payload_store"]["physical_allocated_bytes"] == 2 * 16 * 2048
+          assert payload["logical_payload_bytes"] == 17 * 2048
+          assert payload["payload_internal_fragmentation_bytes"] == 15 * 2048
+          assert [item["token_count"] for item in payload["page_table"]] == [16, 1]
+          assert len(payload["token_payload_sha256"]) == 17
+          assert all(len(value) == 64 for value in payload["token_payload_sha256"])
+          print(json.dumps({
+              "prompt": prompt,
+              "execution": execution,
+              "kv_cache_final_sequence_length": cache["final_sequence_length"],
+              "kv_page_table": payload["page_table"],
+              "kv_payload_store": payload,
+              "selected_tensor_payload_mib": round(report["selected_tensor_payload_bytes"] / 1024**2, 3),
+              "limitations": report["limitations"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-17-token-kv-page-boundary
+          path: qwen3-17-token-kv-page-boundary-report.json
+          if-no-files-found: error
+          retention-days: 30
+
   checkpoint-real-sparse-layer:
     runs-on: ubuntu-latest
     timeout-minutes: 20
