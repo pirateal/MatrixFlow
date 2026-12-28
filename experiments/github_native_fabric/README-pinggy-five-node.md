@@ -2,7 +2,8 @@
 
 Date: 2026-12-28
 Branch: `matrixflow-cache-hunter-v1`
-Workflow run: https://github.com/pirateal/MatrixFlow/actions/runs/52203306064
+Initial MFC1 mesh run: https://github.com/pirateal/MatrixFlow/actions/runs/52203306064
+Persistent-session retest: https://github.com/pirateal/MatrixFlow/actions/runs/52203461539
 Workflow: `.github/workflows/matrixflow-pinggy-two-node.yml`
 Implementation: `experiments/github_native_fabric/pinggy_two_node_probe.py` using `experiments/network_controller/protocol.py`
 
@@ -38,6 +39,24 @@ Each worker runs a local MatrixFlow TCP service bound to loopback. The service n
 The tunnel remains alive until every worker has published its peer-test results. This barrier prevents an early-finishing worker from closing its endpoint while another worker is still attempting connections.
 
 Pinggy is acting as the NAT/firewall traversal and TCP forwarding layer. MatrixFlow owns the worker identity, peer discovery exchange, binary test framing, payload validation and acknowledgement checks.
+
+
+## Persistent MFC1 sessions — verified
+
+The follow-up [workflow run #52203461539](https://github.com/pirateal/MatrixFlow/actions/runs/52203461539) retained one TCP socket for each directed peer session and sent four sequential MFC1 DATA frames on that same socket. The receiver returned an MFC1 ACK after each frame, and the sender verified the message ID, nonce, sender/recipient identities, accepted byte count and SHA-256 digest before sending the next frame.
+
+| Measure | Result |
+|---|---:|
+| Workers | 5 |
+| Directed persistent sessions | 20 of 20 passed |
+| MFC1 DATA messages | 80 |
+| MFC1 acknowledgements | 80 |
+| Payload per message | 16,384 bytes |
+| Total verified payload | 1,310,720 bytes (1.25 MiB) |
+| Session elapsed mean | 1,006 ms per four-message session |
+| Session elapsed range | 320–2,978 ms |
+
+This proves that the service can keep a TCP connection open and exchange multiple consecutive MatrixFlow frames with each peer, not merely complete a one-shot connection. The timing includes tunnel connection, four DATA/ACK exchanges and relay overhead; it is not a pure RTT measurement.
 
 ## What this proves — and what it does not
 
