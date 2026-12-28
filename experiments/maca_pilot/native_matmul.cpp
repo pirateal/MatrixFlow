@@ -31,15 +31,34 @@ extern "C" void mf_matmul_i4_packed_i32(
     int32_t* __restrict__ c, int m, int n, int k, int tile
 ) {
     const int as=(k+1)/2, bs=(n+1)/2;
+    // Decode active A/B tiles into bounded scratch and reuse decoded values.
+    int8_t a_tile[64*64];
+    int8_t b_tile[64*64];
     std::fill(c,c+static_cast<std::size_t>(m)*n,0);
-    for(int ii=0;ii<m;ii+=tile) for(int kk=0;kk<k;kk+=tile)
-    for(int jj=0;jj<n;jj+=tile) {
-        const int ie=std::min(ii+tile,m),ke=std::min(kk+tile,k),je=std::min(jj+tile,n);
-        for(int i=ii;i<ie;++i) {
-            const uint8_t* ap=a+i*as; int32_t* cp=c+i*n;
-            for(int p=kk;p<ke;++p) {
-                const int32_t av=unpack_s4(ap,p); const uint8_t* bp=b+p*bs;
-                for(int j=jj;j<je;++j) cp[j]+=av*unpack_s4(bp,j);
+    for(int ii=0;ii<m;ii+=tile) {
+        const int im=std::min(tile,m-ii);
+        for(int kk=0;kk<k;kk+=tile) {
+            const int km=std::min(tile,k-kk);
+            for(int i=0;i<im;++i) {
+                const uint8_t* ap=a+(ii+i)*as;
+                for(int p=0;p<km;++p)
+                    a_tile[i*tile+p]=static_cast<int8_t>(unpack_s4(ap,kk+p));
+            }
+            for(int jj=0;jj<n;jj+=tile) {
+                const int jn=std::min(tile,n-jj);
+                for(int p=0;p<km;++p) {
+                    const uint8_t* bp=b+(kk+p)*bs;
+                    for(int j=0;j<jn;++j)
+                        b_tile[p*tile+j]=static_cast<int8_t>(unpack_s4(bp,jj+j));
+                }
+                for(int i=0;i<im;++i) {
+                    int32_t* cp=c+(ii+i)*n+jj;
+                    for(int p=0;p<km;++p) {
+                        const int32_t av=a_tile[i*tile+p];
+                        const int8_t* bp=b_tile+p*tile;
+                        for(int j=0;j<jn;++j) cp[j]+=av*static_cast<int32_t>(bp[j]);
+                    }
+                }
             }
         }
     }
