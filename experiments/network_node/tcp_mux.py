@@ -13,6 +13,7 @@ import socket
 import struct
 import threading
 import itertools
+import time
 
 MAX_FRAME = 96 * 1024
 CHUNK = 48 * 1024
@@ -32,7 +33,8 @@ def _recv_exact(sock, size):
 class MuxTunnel:
     """Threaded full-duplex stream multiplexer over one reliable socket."""
 
-    def __init__(self, transport, on_open=None, stream_id_start=1):
+    def __init__(self, transport, on_open=None, stream_id_start=1,
+                 heartbeat_interval=20.0):
         self.transport = transport
         self.on_open = on_open
         self._send_lock = threading.Lock()
@@ -41,8 +43,11 @@ class MuxTunnel:
         self._open_slots = threading.BoundedSemaphore(64)
         self._ids = itertools.count(stream_id_start, 2)
         self._closed = threading.Event()
+        self._heartbeat_interval = max(0.05, float(heartbeat_interval))
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
+        self._heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
+        self._heartbeat.start()
 
     def _send(self, message):
         raw = json.dumps(message, separators=(",", ":")).encode("utf-8")
@@ -80,6 +85,20 @@ class MuxTunnel:
             local.close()
             raise ConnectionError(state["error"])
         return local
+
+    def _heartbeat_loop(self):
+        # Keep long-lived reverse tunnels alive while workers perform quiet
+        # setup tasks (package installation, scheduler startup, etc.).
+        while not self._closed.wait(self._heartbeat_interval):
+            try:
+                self._send({"t": "PING", "id": 0, "ts": time.monotonic_ns()})
+            except (OSError, ConnectionError):
+                self._closed.set()
+                try:
+                    self.transport.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                return
 
     def _read_loop(self):
         try:
@@ -121,6 +140,10 @@ class MuxTunnel:
                         state = self._streams.get(sid)
                     if state:
                         state["in"].put(data)
+                elif typ == "PING":
+                    self._send({"t": "PONG", "id": 0, "ts": msg.get("ts")})
+                elif typ == "PONG":
+                    continue
                 elif typ == "CLOSE":
                     with self._lock:
                         state = self._streams.get(sid)
