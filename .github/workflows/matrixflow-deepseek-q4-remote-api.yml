@@ -101,22 +101,22 @@ jobs:
             > results/cloudflared.log 2>&1 &
           echo $! > results/cloudflared.pid
           for attempt in $(seq 1 90); do
-            if grep -Eq 'https://[a-zA-Z0-9.-]+\\.trycloudflare\\.com' results/cloudflared.log; then
+            if grep -Eq 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' results/cloudflared.log; then
               break
             fi
             sleep 2
           done
           python3 - <<'PY'
-          import json, re, time, urllib.request, urllib.error
+          import json, re, time, urllib.request
           from pathlib import Path
 
           log = Path("results/cloudflared.log").read_text(errors="replace")
-          matches = re.findall(r'https://[a-zA-Z0-9.-]+\\.trycloudflare\\.com', log)
+          matches = re.findall(r'https://[a-zA-Z0-9.-]+\.trycloudflare\.com', log)
           if not matches:
               raise SystemExit("Cloudflare did not provide a valid quick-tunnel hostname")
           base = matches[0]
           print("Captured tunnel URL:", repr(base))
-          Path("results/api-base-url.txt").write_text(base + "\\n")
+          Path("results/api-base-url.txt").write_text(base + "\n")
           key = Path("results/api-key.txt").read_text().strip()
 
           def request(path, payload=None, timeout=180):
