@@ -71,6 +71,10 @@ jobs:
         with:
           name: maca-candidate
           path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: maca-runner-a-hardware
+          path: runner-a-hardware
       - name: Independently verify and benchmark all allowed candidates
         run: |
           python experiments/maca_pilot/verify.py \
@@ -84,6 +88,7 @@ jobs:
           path: |
             maca-verification-report.json
             hardware-runner-b.json
+            runner-a-hardware/hardware-runner-a.json
           retention-days: 14
       - name: Publish experiment summary
         env:
