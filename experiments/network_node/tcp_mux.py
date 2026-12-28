@@ -32,13 +32,13 @@ def _recv_exact(sock, size):
 class MuxTunnel:
     """Threaded full-duplex stream multiplexer over one reliable socket."""
 
-    def __init__(self, transport, on_open=None):
+    def __init__(self, transport, on_open=None, stream_id_start=1):
         self.transport = transport
         self.on_open = on_open
         self._send_lock = threading.Lock()
         self._lock = threading.RLock()
         self._streams = {}
-        self._ids = itertools.count(1)
+        self._ids = itertools.count(stream_id_start, 2)
         self._closed = threading.Event()
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
