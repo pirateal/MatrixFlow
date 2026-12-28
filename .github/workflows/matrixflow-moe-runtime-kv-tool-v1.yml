@@ -320,14 +320,10 @@ jobs:
           attention = report["attention"]
           router = report["router"]
           assert report["layer"] == 0
-          timing = report["timing"]
-          assert timing["layer0_compute_tokens_per_second"] > 0
-          assert timing["per_token_compute_ms_mean"] > 0
-          assert timing["kv_payload_append_ms_mean"] >= 0
-          assert timing["filesystem_spill_seconds"] >= 0
-          assert timing["filesystem_fetch_seconds"] >= 0
-          assert timing["warmup_passes"] == 0
-          assert timing["repetitions"] == 1
+          timings = report["timings_seconds"]
+          assert timings["rank32_hybrid_decomposition_and_forward"] > 0
+          assert "CPU reference diagnostic timing" in timings["note"]
+          assert "timing" not in report
           assert report["token_id"] >= 0
           assert attention["query_heads"] == 32
           assert attention["kv_heads"] == 4
