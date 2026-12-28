@@ -382,3 +382,24 @@ worst-case timing, metastability margin or SRAM data-valid behaviour.
 Yosys warns that generic tri-state support is limited. This is a frontend
 structural check, not proof that a particular FPGA/ASIC implements the
 bidirectional memory bus or the asynchronous cells correctly.
+
+
+## Split-bus FPGA I/O boundary — **PASS**
+
+The SRAM bus has been refactored into a vendor-neutral core with separate
+`sram_dq_in`, `sram_dq_out`, and `sram_dq_oe` signals. Tri-state behaviour
+is isolated in the board-facing adapter. The split core's Yosys netlist has
+three generic cells and zero tri-state cells.
+
+- Standalone split core simulation and synthesis: PASS
+  https://github.com/pirateal/MatrixFlow/actions/runs/52273495753
+- Single-bank bus integration: PASS
+  https://github.com/pirateal/MatrixFlow/actions/runs/52273611461
+- Four-bank bus integration: PASS
+  https://github.com/pirateal/MatrixFlow/actions/runs/52273611394
+- Guarded four-bank integration: PASS
+  https://github.com/pirateal/MatrixFlow/actions/runs/52273611363
+
+The full four-bank tests continue to pass 65,536 end-to-end combinations and
+262,144 SRAM reads. This validates RTL behaviour only. A vendor-specific
+IOBUF/ALTIOBUF mapping and electrical board validation remain outstanding.

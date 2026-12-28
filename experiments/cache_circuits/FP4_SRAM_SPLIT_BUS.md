@@ -39,3 +39,22 @@ This is a vendor-neutral split-bus interface and a generic behavioural pad
 adapter. It is not yet mapped to a particular FPGA's I/O primitive. A board
 target, voltage standard, pin constraints, SRAM part and vendor timing flow
 are required before claiming FPGA implementation or electrical correctness.
+
+
+## CI validation — PASS
+
+- Split core standalone test: PASS in synthesis workflow run
+  https://github.com/pirateal/MatrixFlow/actions/runs/52273495753
+- Yosys generic synthesis of split core: PASS; three generic cells and
+  **zero tri-state cells** in `matrixflow_fp4_async_sram_bus_core`.
+- Full single-bank physical-style bus regression: PASS
+  https://github.com/pirateal/MatrixFlow/actions/runs/52273611461
+- Four-bank physical-style bus regression: PASS
+  https://github.com/pirateal/MatrixFlow/actions/runs/52273611394
+- Four-bank guarded SRAM regression: PASS
+  https://github.com/pirateal/MatrixFlow/actions/runs/52273611363
+
+The earlier testbenches referenced the old wrapper-internal signal name
+`host_drive_enable`. They now inspect the split core's `sram_dq_oe`
+contract instead. The three integration workflows pass with the refactored
+bus hierarchy.

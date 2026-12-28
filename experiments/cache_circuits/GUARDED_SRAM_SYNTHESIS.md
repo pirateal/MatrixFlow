@@ -43,3 +43,22 @@ Yosys emitted a warning that its generic tri-state support is limited. The
 frontend netlist check therefore verifies interface structure, not a final
 physical implementation of the bidirectional DQ pins. A target FPGA/ASIC
 library flow and pin-level board checks are still required.
+
+
+## Split bus core validation — PASS
+
+- Standalone split bus simulation and Yosys check: run
+  https://github.com/pirateal/MatrixFlow/actions/runs/52273495753
+- Core generic netlist: three cells, zero tri-state cells.
+- Single-bank physical-style bus regression: run
+  https://github.com/pirateal/MatrixFlow/actions/runs/52273611461 — PASS.
+- Four-bank physical-style bus regression: run
+  https://github.com/pirateal/MatrixFlow/actions/runs/52273611394 — PASS.
+- Guarded four-bank SRAM regression: run
+  https://github.com/pirateal/MatrixFlow/actions/runs/52273611363 — PASS.
+
+The top-level board adapter still has one generic `inout` boundary and Yosys
+may warn about limited generic tri-state support there. The split core itself
+is free of tri-state cells. The remaining hardware task is mapping the board
+adapter to a specific FPGA I/O primitive and checking the actual board's
+voltage and timing constraints.
