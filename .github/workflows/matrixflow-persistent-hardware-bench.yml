@@ -1,0 +1,118 @@
+name: MatrixFlow Persistent Hardware Bench
+
+on:
+  push:
+    branches:
+      - experiments/macos-runner-probe
+    paths:
+      - .github/workflows/matrixflow-persistent-hardware-bench.yml
+  workflow_dispatch:
+    inputs:
+      hold_minutes:
+        description: "How long to keep each acquired machine alive (1-350 minutes)"
+        required: true
+        default: "350"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-persistent-hardware-bench-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  acquire:
+    name: "Acquire ${{ matrix.platform }} / ${{ matrix.arch }}"
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - platform: Linux
+            arch: x86_64
+            runner: ubuntu-24.04
+          - platform: Linux
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+          - platform: Windows
+            arch: x86_64
+            runner: windows-2025
+          - platform: Windows
+            arch: aarch64
+            runner: windows-11-arm
+          - platform: macOS
+            arch: arm64
+            runner: macos-26
+          - platform: macOS
+            arch: x86_64
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    env:
+      HOLD_MINUTES: ${{ inputs.hold_minutes || '350' }}
+      MF_NODE_NAME: ${{ matrix.platform }}-${{ matrix.arch }}
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Probe hardware and publish node identity
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, platform, socket, subprocess, sys, time
+          def cmd(args):
+              try:
+                  return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL).strip()
+              except Exception:
+                  return ""
+          info = {
+              "node": os.environ.get("MF_NODE_NAME"),
+              "hostname": socket.gethostname(),
+              "os": platform.platform(),
+              "system": platform.system(),
+              "release": platform.release(),
+              "machine": platform.machine(),
+              "processor": platform.processor(),
+              "python": sys.version.split()[0],
+              "logical_cpus": os.cpu_count(),
+              "cpu_detail": cmd(["sysctl", "-n", "machdep.cpu.brand_string"]) or cmd(["bash","-lc","grep -m1 'model name' /proc/cpuinfo | cut -d: -f2"]) or cmd(["bash","-lc","powershell -NoProfile -Command '(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)'"]),
+              "memory": cmd(["bash","-lc","grep MemTotal /proc/meminfo"]) or cmd(["bash","-lc","sysctl -n hw.memsize"]) or cmd(["bash","-lc","powershell -NoProfile -Command '[math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory)'"]),
+              "runner_name": os.environ.get("RUNNER_NAME"),
+              "runner_arch": os.environ.get("RUNNER_ARCH"),
+              "runner_os": os.environ.get("RUNNER_OS"),
+              "github_run_id": os.environ.get("GITHUB_RUN_ID"),
+              "probe_unix": int(time.time())
+          }
+          print("MATRIXFLOW_NODE_MANIFEST=" + json.dumps(info, sort_keys=True))
+          with open("matrixflow-node-manifest.json","w") as f:
+              json.dump(info,f,indent=2)
+          PY
+
+      - name: Hold node for MatrixFlow experiments
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, time
+          try:
+              minutes = int(os.environ.get("HOLD_MINUTES","350"))
+          except ValueError:
+              minutes = 350
+          minutes = max(1, min(350, minutes))
+          end = time.time() + minutes * 60
+          print(f"MatrixFlow worker alive for up to {minutes} minutes.")
+          while time.time() < end:
+              remaining = int(end-time.time())
+              print(f"MATRIXFLOW_HEARTBEAT node={os.environ.get('MF_NODE_NAME')} remaining_seconds={remaining}", flush=True)
+              time.sleep(min(60, max(1, remaining)))
+          print("MatrixFlow hold period complete.")
+          PY
+
+      - name: Upload node manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-node-${{ matrix.platform }}-${{ matrix.arch }}
+          path: matrixflow-node-manifest.json
+          if-no-files-found: ignore
+          retention-days: 7
