@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Two-node MatrixFlow live TCP test over temporary Pinggy reverse tunnels.
+
+Only run-scoped diagnostic handshakes are exchanged. Do not send secrets or
+production data through this prototype. Pinggy endpoints are public and dynamic.
+"""
+import argparse, hashlib, json, os, pathlib, re, socket, subprocess, sys, time, urllib.request
+
+ROLES = ("a", "b")
+PORTS = {"a": 43210, "b": 43211}
+PROTO = "matrixflow.pinggy-probe.v1"
+ENDPOINT_RE = re.compile(r"tcp://([A-Za-z0-9.-]+):(\d+)")
+
+def listener(role, run_id, duration):
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", PORTS[role]))
+    srv.listen(16)
+    srv.settimeout(1)
+    print(f"PINGGY_LOCAL_LISTENER_READY role={role} port={PORTS[role]}", flush=True)
+    deadline = time.monotonic() + duration
+    while time.monotonic() < deadline:
+        try: conn, addr = srv.accept()
+        except socket.timeout: continue
+        with conn:
+            conn.settimeout(5)
+            try:
+                data = b""
+                while not data.endswith(b"\n") and len(data) < 4096:
+                    part = conn.recv(1024)
+                    if not part: break
+                    data += part
+                msg = json.loads(data.decode())
+                valid = (msg.get("protocol") == PROTO and msg.get("run_id") == run_id
+                         and msg.get("target") == role and msg.get("source") in ROLES)
+                reply = {"ok": bool(valid), "role": role, "nonce": msg.get("nonce")}
+                conn.sendall((json.dumps(reply) + "\n").encode())
+                print(f"PINGGY_INBOUND_{'PASS' if valid else 'REJECT'} role={role}", flush=True)
+            except Exception as exc:
+                print(f"PINGGY_INBOUND_ERROR role={role} error={type(exc).__name__}", flush=True)
+    srv.close()
+
+def artifact_names():
+    repo, run, token = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_TOKEN"]
+    url = f"https://api.github.com/repos/{repo}/actions/runs/{run}/artifacts?per_page=100"
+    req = urllib.request.Request(url, headers={"Authorization":"Bearer "+token,
+        "Accept":"application/vnd.github+json", "X-GitHub-Api-Version":"2022-11-28"})
+    with urllib.request.urlopen(req, timeout=12) as r:
+        return {x["name"] for x in json.load(r).get("artifacts", []) if not x.get("expired")}
+
+def read_line(sock):
+    data = b""
+    while not data.endswith(b"\n") and len(data) < 4096:
+        part = sock.recv(1024)
+        if not part: break
+        data += part
+    return json.loads(data.decode())
+
+def main():
+    p = argparse.ArgumentParser()
+    sub = p.add_subparsers(dest="cmd", required=True)
+    q=sub.add_parser("serve"); q.add_argument("--role",choices=ROLES,required=True); q.add_argument("--out",default="pinggy-endpoint")
+    q=sub.add_parser("wait"); q.add_argument("--timeout",type=int,default=90)
+    q=sub.add_parser("probe"); q.add_argument("--peers",default="pinggy-peers")
+    q=sub.add_parser("cleanup"); q.add_argument("--state",default="pinggy-endpoint")
+    a=p.parse_args(); run_id=os.environ["GITHUB_RUN_ID"]
+
+    if a.cmd == "serve":
+        root=pathlib.Path(a.out); root.mkdir(parents=True,exist_ok=True)
+        role=a.role; local_port=PORTS[role]
+        listener_log=open(root/"listener.log","w")
+        lp=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).resolve()),"_listen",
+            "--role",role,"--duration","180"],stdin=subprocess.DEVNULL,stdout=listener_log,
+            stderr=subprocess.STDOUT,start_new_session=True)
+        ready=False
+        for _ in range(30):
+            if lp.poll() is not None: raise SystemExit("Local listener exited")
+            try:
+                with socket.create_connection(("127.0.0.1",local_port),timeout=.3): ready=True
+                break
+            except OSError: time.sleep(.2)
+        if not ready: lp.terminate(); raise SystemExit("Local listener loopback check failed")
+        sshlog=open(root/"pinggy-ssh.log","w")
+        cmd=["sshpass","-p","","ssh","-p","443","-o","StrictHostKeyChecking=accept-new",
+             "-o","ServerAliveInterval=20","-o","ExitOnForwardFailure=yes",
+             "-R",f"0:127.0.0.1:{local_port}","tcp@free.pinggy.io"]
+        sp=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=sshlog,stderr=subprocess.STDOUT,
+                            start_new_session=True)
+        endpoint=None; deadline=time.monotonic()+35
+        while time.monotonic()<deadline:
+            if sp.poll() is not None: break
+            try:
+                content=(root/"pinggy-ssh.log").read_text(errors="replace")
+                matches=ENDPOINT_RE.findall(content)
+                if matches:
+                    host,port=matches[-1]; endpoint={"host":host,"port":int(port)}; break
+            except OSError: pass
+            time.sleep(.5)
+        if not endpoint:
+            sp.terminate()
+            lp.terminate()
+            tail=(root/"pinggy-ssh.log").read_text(errors="replace")[-3000:]
+            raise SystemExit("Pinggy endpoint not detected. SSH output:\n"+tail)
+        data={"protocol":PROTO,"role":role,**endpoint,"listener_pid":lp.pid,"tunnel_pid":sp.pid}
+        (root/"endpoint.json").write_text(json.dumps(data,indent=2))
+        print(f"PINGGY_ENDPOINT_READY role={role} host={endpoint['host']} port={endpoint['port']}")
+        return
+
+    if a.cmd == "_listen":
+        q2=argparse.ArgumentParser(); q2.add_argument("--role",choices=ROLES,required=True); q2.add_argument("--duration",type=int,default=180)
+        z=q2.parse_args(sys.argv[2:]); listener(z.role,os.environ["GITHUB_RUN_ID"],z.duration); return
+
+    if a.cmd == "wait":
+        expected={"mf-pinggy-"+r for r in ROLES}; deadline=time.monotonic()+a.timeout
+        while time.monotonic()<deadline:
+            if expected <= artifact_names():
+                print("PINGGY_ENDPOINTS_READY count=2"); return
+            time.sleep(3)
+        raise SystemExit("PINGGY_ENDPOINT_TIMEOUT missing="+repr(sorted(expected-artifact_names())))
+
+    if a.cmd == "probe":
+        role=os.environ["MATRIXFLOW_ROLE"]; results=[]
+        for peer in ROLES:
+            if peer==role: continue
+            ep=json.loads((pathlib.Path(a.peers)/("mf-pinggy-"+peer)/"endpoint.json").read_text())
+            if ep.get("protocol")!=PROTO or ep.get("role")!=peer: raise SystemExit("Invalid peer endpoint")
+            nonce=hashlib.sha256(f"{run_id}:{role}:{peer}".encode()).hexdigest()[:24]
+            msg={"protocol":PROTO,"run_id":run_id,"source":role,"target":peer,"nonce":nonce}
+            start=time.perf_counter(); status="FAIL"; detail=""
+            try:
+                with socket.create_connection((ep["host"],ep["port"]),timeout=12) as sock:
+                    sock.settimeout(8); sock.sendall((json.dumps(msg)+"\n").encode()); reply=read_line(sock)
+                elapsed=(time.perf_counter()-start)*1000
+                if reply.get("ok") and reply.get("role")==peer and reply.get("nonce")==nonce: status="PASS"
+                else: detail="invalid_handshake"
+            except Exception as exc:
+                elapsed=None; detail=type(exc).__name__
+            print(f"PINGGY_EDGE_{status} {role}->{peer} latency_ms={elapsed if elapsed is not None else 'NA'} detail={detail}")
+            results.append(status)
+        print(f"PINGGY_NODE_SUMMARY role={role} outbound_pass={results.count('PASS')}/{len(results)}")
+        return
+
+    if a.cmd == "cleanup":
+        root=pathlib.Path(a.state); f=root/"endpoint.json"
+        if f.exists():
+            ep=json.loads(f.read_text())
+            for key in ("tunnel_pid","listener_pid"):
+                try: os.kill(int(ep[key]),15)
+                except (OSError,KeyError,ValueError): pass
+        return
+
+if __name__=="__main__":
+    main()
