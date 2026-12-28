@@ -355,6 +355,7 @@ class BridgeController:
         self.result_record = None
         self.route_count = 0
         self.closed = False
+        self.done = threading.Event()
         owner = self
 
         class Handler(socketserver.BaseRequestHandler):
@@ -406,7 +407,8 @@ class BridgeController:
                         send_frame(self.pending[worker], {"type": "welcome", "worker": worker})
                     self.ready.set()
                     print("ALL_WORKERS_READY", flush=True)
-            self.ready.wait(180)
+            if self.ready.wait(180):
+                self.done.wait(180)
         except Exception as exc:
             print(json.dumps({"event": "worker_connection_error", "error": str(exc)[:240]}), flush=True)
             if ws is not None and not self.ready.is_set():
@@ -460,6 +462,7 @@ class BridgeController:
         if self.closed:
             return
         self.closed = True
+        self.done.set()
         with self.lock:
             muxes = list(self.muxes.values())
         for mux in muxes:
