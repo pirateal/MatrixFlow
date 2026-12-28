@@ -4,7 +4,10 @@
 Only run-scoped diagnostic handshakes are exchanged. Do not send secrets or
 production data through this prototype. Pinggy endpoints are public and dynamic.
 """
-import argparse, hashlib, json, os, pathlib, re, socket, subprocess, sys, time, urllib.request
+import argparse, hashlib, json, os, pathlib, re, socket, struct, subprocess, sys, time, urllib.request
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "experiments" / "network_controller"))
+from protocol import encode_frame, decode_frame
 
 ROLES = ("a", "b", "c", "d", "e")
 PORTS = {role: 43210 + index for index, role in enumerate(ROLES)}
@@ -25,27 +28,18 @@ def listener(role, run_id, duration):
         with conn:
             conn.settimeout(5)
             try:
-                header = bytearray()
-                while not header.endswith(b"\n") and len(header) < 4096:
-                    part = conn.recv(1)
-                    if not part: break
-                    header.extend(part)
-                msg = json.loads(header.decode())
-                size = int(msg.get("payload_bytes", -1))
-                if size < 0 or size > 65536:
-                    raise ValueError("payload size outside test bounds")
-                payload = bytearray()
-                while len(payload) < size:
-                    part = conn.recv(min(8192, size - len(payload)))
-                    if not part: break
-                    payload.extend(part)
+                msg, payload = recv_mfc1(conn)
                 digest = hashlib.sha256(payload).hexdigest()
-                valid = (msg.get("protocol") == PROTO and msg.get("run_id") == run_id
+                valid = (msg.get("protocol") == "MFC1" and msg.get("run_id") == run_id
                          and msg.get("target") == role and msg.get("source") in ROLES
-                         and len(payload) == size and digest == msg.get("sha256"))
-                reply = {"ok": bool(valid), "role": role, "nonce": msg.get("nonce"),
-                         "payload_bytes": len(payload), "sha256": digest}
-                conn.sendall((json.dumps(reply) + "\n").encode())
+                         and msg.get("kind") == "DATA" and len(payload) == msg.get("payload_bytes"))
+                ack = encode_frame({
+                    "kind": "ACK", "run_id": run_id, "source": role,
+                    "target": msg.get("source"), "message_id": msg.get("message_id"),
+                    "nonce": msg.get("nonce"), "accepted_bytes": len(payload),
+                    "payload_sha256": digest, "accepted": bool(valid)
+                }, b"")
+                conn.sendall(ack)
                 print(f"PINGGY_INBOUND_{'PASS' if valid else 'REJECT'} role={role} bytes={len(payload)} sha256={digest}", flush=True)
             except Exception as exc:
                 print(f"PINGGY_INBOUND_ERROR role={role} error={type(exc).__name__}:{exc}", flush=True)
@@ -58,6 +52,30 @@ def artifact_names():
         "Accept":"application/vnd.github+json", "X-GitHub-Api-Version":"2022-11-28"})
     with urllib.request.urlopen(req, timeout=12) as r:
         return {x["name"] for x in json.load(r).get("artifacts", []) if not x.get("expired")}
+
+def recv_exact(sock, size):
+    data = bytearray()
+    while len(data) < size:
+        part = sock.recv(min(8192, size - len(data)))
+        if not part:
+            raise ConnectionError("peer closed before complete MFC1 frame")
+        data.extend(part)
+    return bytes(data)
+
+def recv_mfc1(sock):
+    fixed = recv_exact(sock, 8)
+    if fixed[:4] != b"MFC1":
+        raise ValueError("invalid MFC1 magic")
+    header_size = struct.unpack("!I", fixed[4:8])[0]
+    if header_size < 2 or header_size > 4096:
+        raise ValueError("invalid MFC1 header size")
+    header = recv_exact(sock, header_size)
+    metadata = json.loads(header.decode("utf-8"))
+    payload_size = int(metadata.get("payload_bytes", -1))
+    if payload_size < 0 or payload_size > 65536:
+        raise ValueError("MFC1 payload outside test bounds")
+    payload = recv_exact(sock, payload_size)
+    return decode_frame(fixed + header + payload)
 
 def read_line(sock):
     data = b""
@@ -147,8 +165,10 @@ def main():
             nonce=hashlib.sha256(f"{run_id}:{role}:{peer}".encode()).hexdigest()[:24]
             payload=bytes((i*17 + ROLES.index(role)*31) & 255 for i in range(16384))
             digest=hashlib.sha256(payload).hexdigest()
-            msg={"protocol":PROTO,"run_id":run_id,"source":role,"target":peer,"nonce":nonce,
-                 "payload_bytes":len(payload),"sha256":digest}
+            msg=encode_frame({
+                "kind":"DATA","run_id":run_id,"source":role,"target":peer,
+                "message_id":nonce,"nonce":nonce,"content_type":"application/octet-stream"
+            },payload)
             start=time.perf_counter(); status="FAIL"; detail=""
             try:
                 addresses=socket.getaddrinfo(ep["host"],ep["port"],family=socket.AF_INET,type=socket.SOCK_STREAM)
@@ -156,11 +176,14 @@ def main():
                 family,socktype,proto,_,sockaddr=addresses[0]
                 with socket.socket(family,socktype,proto) as sock:
                     sock.settimeout(12); sock.connect(sockaddr)
-                    sock.settimeout(8); sock.sendall((json.dumps(msg)+"\n").encode()+payload); reply=read_line(sock)
+                    sock.settimeout(8); sock.sendall(msg); reply,ack_payload=recv_mfc1(sock)
                 elapsed=(time.perf_counter()-start)*1000
-                if (reply.get("ok") and reply.get("role")==peer and reply.get("nonce")==nonce
-                    and reply.get("payload_bytes")==len(payload) and reply.get("sha256")==digest): status="PASS"
-                else: detail="invalid_binary_ack"
+                if (reply.get("protocol")=="MFC1" and reply.get("kind")=="ACK"
+                    and reply.get("accepted") is True and reply.get("source")==peer
+                    and reply.get("target")==role and reply.get("message_id")==nonce
+                    and reply.get("nonce")==nonce and reply.get("accepted_bytes")==len(payload)
+                    and reply.get("payload_sha256")==digest and ack_payload==b""): status="PASS"
+                else: detail="invalid_mfc1_ack"
             except Exception as exc:
                 elapsed=None; detail=type(exc).__name__+":"+str(exc)
             print(f"PINGGY_EDGE_{status} {role}->{peer} latency_ms={elapsed if elapsed is not None else 'NA'} detail={detail}")
