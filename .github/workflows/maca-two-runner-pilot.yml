@@ -2,7 +2,7 @@ name: MACA Hardware Discovery and Kernel Tournament
 
 on:
   push:
-    branches: [main, maca-two-runner-pilot, maca-hardware-tournament, maca-native-cpu-tournament, maca-fp4-packed-kernel, maca-cache-aware-fp4]
+    branches: [main, maca-two-runner-pilot, maca-hardware-tournament, maca-native-cpu-tournament, maca-fp4-packed-kernel, maca-cache-aware-fp4, maca-ai-cache-policy]
     paths:
       - ".github/workflows/maca-two-runner-pilot.yml"
       - "experiments/maca_pilot/**"
@@ -52,6 +52,18 @@ jobs:
           name: maca-candidate
           path: candidate.json
           retention-days: 2
+      - name: Ask AI for cache-aware native tile policy
+        env:
+          OLLAMA_AVAILABLE: ${{ steps.model.outcome == 'success' }}
+        run: |
+          python experiments/maca_pilot/propose_native.py \
+            --hardware hardware-runner-a.json \
+            --output native-candidate.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: maca-native-candidate
+          path: native-candidate.json
+          retention-days: 2
 
   verifier:
     name: Runner B - hardware discovery and independent tournament
@@ -71,6 +83,10 @@ jobs:
         with:
           name: maca-candidate
           path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: maca-native-candidate
+          path: native-candidate
       - uses: actions/download-artifact@v4
         with:
           name: maca-runner-a-hardware
@@ -137,10 +153,15 @@ jobs:
           python -m pip install --upgrade pip numpy
       - name: Discover native runner hardware
         run: python experiments/maca_pilot/hardware.py --output hardware-native.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: maca-native-candidate
+          path: native-candidate
       - name: Compile, verify and benchmark native kernel candidates
         run: |
           python experiments/maca_pilot/native_tournament.py \
             --hardware hardware-native.json \
+            --candidate native-candidate/native-candidate.json \
             --output native-tournament-${{ matrix.arch }}.json
       - uses: actions/upload-artifact@v4
         with:

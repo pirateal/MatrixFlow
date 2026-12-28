@@ -92,7 +92,7 @@ def bind_kernels(library):
     return i8, fp4
 
 
-def benchmark_shape(name, m, k, n, index, kernels, capacities):
+def benchmark_shape(name, m, k, n, index, kernels, capacities, candidate_tiles):
     i8_kernel, fp4_kernel = kernels
     rng = np.random.default_rng(20261228 + index)
     a = rng.integers(-8, 8, size=(m, k), dtype=np.int8)
@@ -127,10 +127,20 @@ def benchmark_shape(name, m, k, n, index, kernels, capacities):
     output_bytes = int(m * n * np.dtype(np.int32).itemsize)
     work_i8 = input_i8 + output_bytes
     work_fp4 = input_fp4 + output_bytes
+    proposed_tile = candidate_tiles.get(name, 64)
+    proposed_int8 = next(x for x in int8_candidates if x["tile"] == proposed_tile)
+    proposed_fp4 = next(x for x in fp4_candidates if x["tile"] == proposed_tile)
 
     return {
         "name": name, "shape": {"m": m, "k": k, "n": n},
         "multiply_accumulate_count": int(m * n * k),
+        "ai_proposal": {
+            "tile": proposed_tile,
+            "matched_int8_winner": proposed_tile == win8["tile"],
+            "int8_median_ms": proposed_int8["median_ms"],
+            "matched_fp4_winner": proposed_tile == win4["tile"],
+            "fp4_median_ms": proposed_fp4["median_ms"]
+        },
         "working_set_bytes": {
             "int8_inputs_plus_int32_output": work_i8,
             "fp4_inputs_plus_int32_output": work_fp4,
@@ -160,6 +170,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", default="experiments/maca_pilot/native_matmul.cpp")
     parser.add_argument("--hardware", required=True)
+    parser.add_argument("--candidate")
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     compiler = shutil.which("g++") or shutil.which("clang++")
@@ -169,6 +180,18 @@ def main():
     with open(args.hardware, encoding="utf-8") as handle:
         hardware = json.load(handle)
     capacities = cache_capacities(hardware)
+    proposal = {}
+    if args.candidate:
+        with open(args.candidate, encoding="utf-8") as handle:
+            proposal = json.load(handle)
+    proposed_tiles = {}
+    for name, _, _, _ in SHAPES:
+        value = proposal.get("candidate_tiles", {}).get(name, 64)
+        try:
+            value = int(value)
+        except Exception:
+            value = 64
+        proposed_tiles[name] = value if value in TILES else 64
     source = Path(args.source).resolve()
     with tempfile.TemporaryDirectory(prefix="maca-cache-") as temp:
         library_path = Path(temp) / "libmaca_native.so"
@@ -180,7 +203,7 @@ def main():
         library = ctypes.CDLL(str(library_path))
         kernels = bind_kernels(library)
         workloads = [
-            benchmark_shape(name, m, k, n, i, kernels, capacities)
+            benchmark_shape(name, m, k, n, i, kernels, capacities, proposed_tiles)
             for i, (name, m, k, n) in enumerate(SHAPES)
         ]
 
@@ -193,6 +216,12 @@ def main():
         "tile_candidates": list(TILES),
         "hardware_profile": hardware,
         "cache_capacities_bytes": capacities,
+        "ai_proposal": {
+            "source": proposal.get("proposal_source", "bounded-fallback"),
+            "reason": proposal.get("reason", "No native tile proposal supplied"),
+            "hardware_source": proposal.get("hardware_source", {}),
+            "candidate_tiles": proposed_tiles
+        },
         "all_exact": all(
             all(x["correct"] for x in w["int8"]["candidates"] + w["fp4_packed"]["candidates"])
             for w in workloads
