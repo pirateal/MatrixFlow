@@ -120,8 +120,9 @@ The GitHub CPU runner has now verified:
 - The expected Q/K/V/O projection shapes and router shape.
 - All 6,144 layer/expert groups and 18,432 individual gate/up/down projection tensors.
 - One real expert (layer 0, expert 0): its three BF16 tensors were range-fetched by their Safetensors offsets (9,437,184 bytes total), converted to FP32, and executed as a single-token SwiGLU MLP on CPU. The output was finite with shape [2048].
+- One complete sparse layer (layer 0): the real BF16 router selected top-8 experts [119, 72, 51, 107, 46, 17, 85, 1] from a deterministic seeded synthetic activation. The runner fetched the router plus only those experts' gate/up/down tensors (72.5 MiB total), computed all eight expert outputs, and combined them with the configured routing weights. The resulting 2048-element output was finite (FP32 norm 0.004582760389894247).
 
-Latest complete workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52283171810
+Latest complete workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52283748239 (seven jobs passed, including real top-8 sparse-layer execution).
 
 The expert smoke uses a deterministic synthetic input vector and real checkpoint weights. It is a real single-expert compute test, not a full transformer forward pass or a performance benchmark.
 
