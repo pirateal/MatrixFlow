@@ -19,6 +19,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from tcp_mux import MuxTunnel
+from secure_tls_stream import TLSByteStream, certificate_sha256
 from dual_ic import Server as DualICServer, Client as DualICClient, transform as dual_ic_transform
 from reverse_tcp_bridge import (
     accept_websocket,
@@ -339,10 +340,13 @@ class OverlayRouter:
 
 
 class OverlayController:
-    def __init__(self, repo, run_id, branch, head_sha, auth_validator=None,
-                 bind="127.0.0.1", port=8766):
+    def __init__(self, repo, run_id, branch, head_sha, certfile, keyfile,
+                 auth_validator=None, bind="127.0.0.1", port=8766):
         self.repo, self.run_id = repo, str(run_id)
         self.branch, self.head_sha = branch, head_sha
+        if not certfile or not keyfile:
+            raise ValueError("controller TLS certificate and private key are required")
+        self.certfile, self.keyfile = certfile, keyfile
         self.auth_validator = auth_validator or verify_worker_github_token
         self.router = OverlayRouter()
         self.pending = {}
@@ -352,11 +356,19 @@ class OverlayController:
         self.ready = threading.Event()
         self.done = threading.Event()
         self.closed = False
+        self.connection_slots = threading.BoundedSemaphore(8)
         owner = self
 
         class Handler(socketserver.BaseRequestHandler):
             def handle(self):
-                owner.handle_worker(self.request)
+                if not owner.connection_slots.acquire(blocking=False):
+                    self.request.close()
+                    print(json.dumps({"event": "worker_connection_limit"}), flush=True)
+                    return
+                try:
+                    owner.handle_worker(self.request)
+                finally:
+                    owner.connection_slots.release()
 
         class Server(socketserver.ThreadingTCPServer):
             allow_reuse_address = True
@@ -377,7 +389,10 @@ class OverlayController:
         ws = None
         node_id = None
         try:
-            ws = accept_websocket(connection)
+            raw_ws = accept_websocket(connection)
+            ws = TLSByteStream(
+                raw_ws, server_side=True, certfile=self.certfile, keyfile=self.keyfile
+            )
             nonce = os.urandom(24).hex()
             send_frame(ws, {"type": "challenge", "nonce": nonce})
             hello = recv_frame(ws)
@@ -478,7 +493,7 @@ class OverlayController:
                 try:
                     # WSByteStream handles the matching pong transparently;
                     # no extra MuxTunnel bytes enter the receive stream.
-                    ws._send_ws_frame(b"matrixflow-auth-pending", opcode=9)
+                    ws.send_websocket_ping(b"matrixflow-auth-pending")
                 except (OSError, ConnectionError) as exc:
                     if self.pending.get(node_id) is ws:
                         self.pending.pop(node_id, None)
@@ -592,8 +607,9 @@ def await_worker_welcome(ws, node_id):
         raise PermissionError("controller returned an invalid worker-session response")
 
 
-def establish_worker_session(url, github_token, repo, run_id, node_id, timeout=180):
-    """Retry the complete authenticated WebSocket handshake until welcome."""
+def establish_worker_session(url, github_token, repo, run_id, node_id,
+                             tls_fingerprint, timeout=180):
+    """Retry a pinned TLS 1.3 + run-scoped GitHub worker handshake."""
     deadline = time.monotonic() + max(30, min(180, timeout - 20))
     last_error = None
     attempt = 0
@@ -602,7 +618,10 @@ def establish_worker_session(url, github_token, repo, run_id, node_id, timeout=1
         attempt += 1
         try:
             remaining = max(5, deadline - time.monotonic())
-            ws = connect_websocket_retry(url, timeout=min(60, remaining))
+            raw_ws = connect_websocket_retry(url, timeout=min(60, remaining))
+            ws = TLSByteStream(
+                raw_ws, expected_fingerprint=tls_fingerprint
+            )
             challenge = recv_frame(ws)
             nonce = challenge.get("nonce")
             if challenge.get("type") != "challenge" or not isinstance(nonce, str) or len(nonce) != 48:
@@ -660,10 +679,13 @@ def worker_main(args):
     outbound_errors = []
 
     try:
-        url = find_rendezvous(args.github_token, args.repo, args.run_id,
-                              args.issue_number, args.timeout)
+        rendezvous = find_rendezvous(
+            args.github_token, args.repo, args.run_id, args.issue_number,
+            args.timeout, require_tls=True, return_record=True
+        )
         ws = establish_worker_session(
-            url, args.github_token, args.repo, args.run_id, node_id, args.timeout
+            rendezvous["url"], args.github_token, args.repo, args.run_id,
+            node_id, rendezvous["tls_fingerprint"], args.timeout
         )
         mux = MuxTunnel(ws, on_open=None, stream_id_start=2)
         stream = mux.open_stream({
@@ -956,12 +978,16 @@ def controller_main(args):
     workers = [item.strip() for item in args.workers.split(",") if item.strip()]
     if set(workers) != set(NODE_IPS):
         raise ValueError("controller worker list must match the fixed four-node registry")
-    controller = OverlayController(args.repo, args.run_id, args.branch, args.head_sha,
-                                   bind=args.bind, port=args.port)
+    controller = OverlayController(
+        args.repo, args.run_id, args.branch, args.head_sha,
+        certfile=args.tls_cert, keyfile=args.tls_key,
+        bind=args.bind, port=args.port
+    )
     controller.start()
     publish_rendezvous(
         args.public_url, args.github_token, args.repo, args.run_id,
-        args.issue_number, workers, args.timeout + 60, args.branch, args.head_sha
+        args.issue_number, workers, args.timeout + 60, args.branch, args.head_sha,
+        tls_fingerprint=certificate_sha256(args.tls_cert)
     )
     print(json.dumps({"event": "overlay_controller_listening",
                       "bind": args.bind, "port": controller.port,
@@ -1007,6 +1033,10 @@ def main():
     c.add_argument("--bind", default="127.0.0.1")
     c.add_argument("--port", type=int, default=8766)
     c.add_argument("--public-url", required=True)
+    c.add_argument("--tls-cert", required=True,
+                    help="ephemeral controller TLS certificate (PEM)")
+    c.add_argument("--tls-key", required=True,
+                    help="ephemeral controller TLS private key (PEM)")
     c.add_argument("--workers", default=",".join(NODE_IPS))
     c.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"))
     c.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"))
