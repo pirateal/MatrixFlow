@@ -73,7 +73,7 @@ jobs:
           ollama pull "$MODEL"
           curl -fsS http://127.0.0.1:11434/api/generate -d "$(jq -n --arg model "$MODEL" --argjson ctx "$OLLAMA_NUM_CTX" --argjson threads "$OLLAMA_NUM_THREADS" '{model:$model,prompt:"",keep_alive:-1,options:{num_ctx:$ctx,num_thread:$threads}}')" >/dev/null
 
-      - name: Start open rolling chat web app
+      - name: Install gateway dependency\n        run: sudo apt-get update && sudo apt-get install -y python3-aiohttp\n\n      - name: Run token-speed and tool-calling tests\n        run: python3 runner-chat/benchmark.py\n\n      - name: Start open rolling chat web app
         run: |
           export OLLAMA_MODEL="$MODEL"
           export OLLAMA_NUM_THREADS="$OLLAMA_NUM_THREADS"
