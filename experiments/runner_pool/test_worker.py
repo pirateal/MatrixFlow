@@ -73,7 +73,7 @@ class BoundedTaskProtocolTests(unittest.TestCase):
     def test_task_result_is_idempotently_detected(self):
         import json
         result = {"task_id": "unit-test-001", "worker_id": "ubuntu-arm64"}
-        comments = [{"body": "<!-- MHRF_TASK_RESULT -->\\n" + json.dumps(result)}]
+        comments = [{"body": "<!-- MHRF_TASK_RESULT -->\n" + json.dumps(result)}]
         self.assertTrue(worker.task_already_reported(comments, "unit-test-001", "ubuntu-arm64"))
         self.assertFalse(worker.task_already_reported(comments, "another-task", "ubuntu-arm64"))
 
