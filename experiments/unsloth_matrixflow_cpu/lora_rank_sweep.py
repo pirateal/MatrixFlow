@@ -1,4 +1,4 @@
-"""Deterministic CPU LoRA rank/seed experiment for GitHub runner matrix."""
+""""Deterministic CPU LoRA rank/seed experiment for GitHub runner matrix."""
 import argparse
 import json
 import os
@@ -51,7 +51,7 @@ def run(rank: int, seed: int, steps: int = 300):
     with torch.no_grad():
         pred = xv @ (base + (alpha / rank) * (b @ a)).T
         fp32 = torch.mean((pred-yv)**2).item()
-        qpred = xv @ (base + (alpha / rank) * (lattice16(b) @ lattice16(a)))
+        qpred = xv @ (base + (alpha / rank) * (lattice16(b) @ lattice16(a)).T).T
         qerr = torch.mean((qpred-yv)**2).item()
     params = a.numel()+b.numel()
     return {
