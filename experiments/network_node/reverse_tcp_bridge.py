@@ -398,7 +398,7 @@ def publish_rendezvous(public_url, github_token, repo, run_id, issue,
 
 def find_rendezvous(github_token, repo, run_id, issue, timeout):
     url = (f"{API}/repos/{repo}/issues/{issue}/comments"
-           "?per_page=100&sort=updated&direction=desc")
+           "?per_page=10&sort=created&direction=desc")
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         for comment in github_api("GET", url, github_token):
