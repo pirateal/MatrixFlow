@@ -16,23 +16,27 @@ static int profile(unsigned tiles,unsigned rounds){
  for(size_t i=0;i<n;i++){a[i]=rng(&seed);b[i]=rng(&seed);}
  double p0=now_s();for(unsigned t=0;t<tiles;t++){pack64(&pa[t],a+(size_t)t*64);pack64(&pb[t],b+(size_t)t*64);}double p1=now_s();
  double f0=now_s();
+ for(unsigned t=0;t<tiles;t++) x[t]=pa[t];
  for(unsigned r=0;r<rounds;r++)for(unsigned t=0;t<tiles;t++){
   mf_word64 *cur=&x[t],*next=&y[t];
-  *cur=pa[t];
   for(unsigned o=0;o<sizeof(chain_ops)/sizeof(chain_ops[0]);o++){
    eval64(chain_ops[o],cur,&pb[t],chain_imm[o],next);
    mf_word64 *tmp=cur;cur=next;next=tmp;
   }
   x[t]=*cur;
+  __asm__ __volatile__("" : : "m"(x[t]) : "memory");
  }
  double f1=now_s();
  double u0=now_s();uint64_t hf=UINT64_C(0xcbf29ce484222325);
  for(unsigned t=0;t<tiles;t++){unpack64(&x[t],out+(size_t)t*64);for(unsigned l=0;l<64;l++)hf=mix(hf,out[(size_t)t*64+l]);}
  double u1=now_s();
  double s0=now_s();uint64_t hs=UINT64_C(0xcbf29ce484222325);
+ for(size_t i=0;i<n;i++) out[i]=a[i];
  for(unsigned r=0;r<rounds;r++)for(size_t i=0;i<n;i++){
-  uint64_t v=a[i];for(unsigned o=0;o<sizeof(chain_ops)/sizeof(chain_ops[0]);o++)v=scalar(chain_ops[o],v,b[i],chain_imm[o]);
-  if(r+1==rounds)out[i]=v;
+  uint64_t v=out[i];
+  for(unsigned o=0;o<sizeof(chain_ops)/sizeof(chain_ops[0]);o++)v=scalar(chain_ops[o],v,b[i],chain_imm[o]);
+  __asm__ __volatile__("" : "+r"(v));
+  out[i]=v;
  }
  for(size_t i=0;i<n;i++)hs=mix(hs,out[i]);
  double s1=now_s();sink^=hf^hs;
@@ -42,7 +46,7 @@ static int profile(unsigned tiles,unsigned rounds){
  int ok=hf==hs;free(a);free(b);free(out);free(pa);free(pb);free(x);free(y);return ok;
 }
 int main(void){
- puts("{\"type\":\"header\",\"method\":\"pack once, run dependent 14-op chains in persistent bit-sliced tiles, unpack once; compare scalar C\",\"timing\":\"CLOCK_MONOTONIC\"}");
+ puts("{\"type\":\"header\",\"method\":\"pack once, run recurrent dependent 14-op chains across rounds in persistent bit-sliced tiles, unpack once; compare scalar C\",\"timing\":\"CLOCK_MONOTONIC\"}");
  if(!profile(1,20000)||!profile(16,4000)||!profile(128,1000)){fputs("persistent tile checksum mismatch or allocation failure\n",stderr);return 1;}
  printf("{\"type\":\"summary\",\"status\":\"PASS\",\"sink\":\"%016" PRIx64 "\"}\n",(uint64_t)sink);return 0;
 }
