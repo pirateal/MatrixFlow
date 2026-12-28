@@ -42,9 +42,14 @@ class TLSByteStream:
                  handshake_timeout=20):
         self.transport = transport
         self.server_side = bool(server_side)
-        # Keep transport teardown independent from the TLS I/O lock:
-        # recv() may be blocked in the underlying socket while holding _lock.
-        self._lock = threading.RLock()
+        # Serialize SSLObject operations, but never hold that lock while
+        # waiting on the transport. A dedicated transport-read lock lets one
+        # reader and one writer safely feed MemoryBIO in a full-duplex session.
+        self._ssl_lock = threading.RLock()
+        self._recv_lock = threading.Lock()
+        self._send_lock = threading.Lock()
+        self._transport_read_lock = threading.Lock()
+        self._flush_lock = threading.Lock()
         self._close_lock = threading.Lock()
         self._closed = False
         self._eof = False
@@ -110,43 +115,61 @@ class TLSByteStream:
         return candidate if isinstance(candidate, socket.socket) else None
 
     def _flush_locked(self):
-        while True:
-            data = self._outgoing.read()
-            if not data:
-                return
-            self.transport.sendall(data)
+        # The outgoing BIO is drained in TLS-record order. Do not hold the
+        # SSL operation lock while a socket send blocks.
+        with self._flush_lock:
+            while True:
+                with self._ssl_lock:
+                    data = self._outgoing.read()
+                if not data:
+                    return
+                self.transport.sendall(data)
 
     def _receive_locked(self):
+        # Called only while _transport_read_lock is held. A waiting writer can
+        # acquire this lock after one transport read even if recv() continues
+        # waiting for more application data.
+        with self._ssl_lock:
+            if self._incoming.pending() or self._eof:
+                return
         data = self.transport.recv(_MAX_READ)
-        if not data:
-            if not self._eof:
-                self._eof = True
-                self._incoming.write_eof()
-            return
-        self._incoming.write(data)
+        with self._ssl_lock:
+            if not data:
+                if not self._eof:
+                    self._eof = True
+                    self._incoming.write_eof()
+                return
+            self._incoming.write(data)
+
+    def _receive_transport(self):
+        with self._transport_read_lock:
+            self._receive_locked()
 
     def _handshake(self):
         while True:
             try:
-                self._ssl.do_handshake()
+                with self._ssl_lock:
+                    self._ssl.do_handshake()
                 self._flush_locked()
                 return
             except ssl.SSLWantReadError:
                 self._flush_locked()
-                self._receive_locked()
-                if self._eof:
-                    raise ConnectionError("transport closed during TLS handshake")
+                self._receive_transport()
+                with self._ssl_lock:
+                    if self._eof:
+                        raise ConnectionError("transport closed during TLS handshake")
             except ssl.SSLWantWriteError:
                 self._flush_locked()
 
     def sendall(self, data):
         view = memoryview(data)
-        with self._lock:
+        with self._send_lock:
             if self._closed:
                 raise ConnectionError("TLS stream is closed")
             while view:
                 try:
-                    sent = self._ssl.write(view)
+                    with self._ssl_lock:
+                        sent = self._ssl.write(view)
                     if sent <= 0:
                         raise ConnectionError("TLS write made no progress")
                     view = view[sent:]
@@ -155,29 +178,32 @@ class TLSByteStream:
                     self._flush_locked()
                 except ssl.SSLWantReadError:
                     self._flush_locked()
-                    self._receive_locked()
-                    if self._eof:
-                        raise ConnectionError("TLS peer closed during write")
+                    self._receive_transport()
+                    with self._ssl_lock:
+                        if self._eof:
+                            raise ConnectionError("TLS peer closed during write")
 
     def recv(self, size):
         if size <= 0:
             return b""
-        with self._lock:
+        with self._recv_lock:
             if self._closed:
                 return b""
             while True:
                 try:
-                    data = self._ssl.read(size)
+                    with self._ssl_lock:
+                        data = self._ssl.read(size)
                     self._flush_locked()
                     return data
                 except ssl.SSLWantReadError:
                     self._flush_locked()
-                    self._receive_locked()
-                    if self._eof:
-                        try:
-                            return self._ssl.read(size)
-                        except (ssl.SSLEOFError, ssl.SSLZeroReturnError):
-                            return b""
+                    self._receive_transport()
+                    with self._ssl_lock:
+                        if self._eof:
+                            try:
+                                return self._ssl.read(size)
+                            except (ssl.SSLEOFError, ssl.SSLZeroReturnError):
+                                return b""
                 except ssl.SSLWantWriteError:
                     self._flush_locked()
                 except ssl.SSLZeroReturnError:
