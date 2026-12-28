@@ -24,10 +24,10 @@ Reported payload throughput is useful payload bytes divided by request/echo roun
 
 ## Security boundaries
 
-- The temporary tunnel URL is public and ephemeral; it is not an authentication credential.
+- The temporary tunnel URL is public and ephemeral; it is not an authentication credential. The client accepts discovery comments only from `github-actions[bot]`, only for its exact run ID, and only when the URL is HTTPS on a `*.trycloudflare.com` hostname. This prevents a forged public issue comment from redirecting the OIDC bearer token to an arbitrary endpoint.
 - Every `/echo` request must carry a valid short-lived GitHub Actions OIDC token. The server verifies its RS256 signature and requires the expected issuer, audience, repository, workflow file, branch, and same workflow run ID.
 - The server job has only `contents: read` and `issues: write`; the client job has `contents: read`, `issues: read`, and `id-token: write`. The client does not receive issue-write permission, and the server does not receive OIDC-token minting permission.
-- OIDC tokens travel only in the HTTPS Authorization header and are never written to issue comments or benchmark artifacts. The regular GitHub API token is used only for release metadata and issue-comment coordination.
+- OIDC tokens travel only in the HTTPS Authorization header and are never written to issue comments or benchmark artifacts. The server caches a verified token only until its signed `exp` time. The regular GitHub API token is used only for release metadata and issue-comment coordination.
 - Payloads are capped at 1 MiB and must match the declared SHA-256 digest.
 - Only synthetic generated data is sent.
 - The server binds to loopback; `cloudflared` is the only ingress path.

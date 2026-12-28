@@ -70,6 +70,23 @@ class RelayProtocolTests(unittest.TestCase):
         }
         self.assertFalse(server.valid_oidc_claims(claims, 12345))
 
+    def test_oidc_claims_reject_different_workflow_or_branch(self):
+        claims = {
+            "repository": server.REPO,
+            "workflow_ref": (
+                server.REPO
+                + "/.github/workflows/another-workflow.yml"
+                + "@refs/heads/other-branch"
+            ),
+            "run_id": "12345",
+        }
+        self.assertFalse(server.valid_oidc_claims(claims, 12345))
+
+    def test_cached_oidc_token_expires(self):
+        self.assertTrue(server.cached_token_is_valid(200, now=199))
+        self.assertFalse(server.cached_token_is_valid(200, now=200))
+        self.assertFalse(server.cached_token_is_valid(200, now=201))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

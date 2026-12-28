@@ -57,6 +57,13 @@ def valid_oidc_claims(claims, run_id):
     )
 
 
+
+def cached_token_is_valid(expires_at, now=None):
+    """A cached OIDC token remains trusted only until its signed exp claim."""
+    current_time = time.time() if now is None else now
+    return float(expires_at) > current_time
+
+
 def download_cloudflared(token):
     arch = (
         "arm64"
@@ -126,36 +133,45 @@ class EchoServer(ThreadingHTTPServer):
     def __init__(self, address, handler, run_id):
         super().__init__(address, handler)
         self.run_id = str(run_id)
-        self.valid_tokens = set()
+        self.valid_tokens = {}
+        self._token_lock = threading.Lock()
         self.jwks = None
 
     def validate_token(self, token):
         fingerprint = hashlib.sha256(token.encode()).hexdigest()
-        if fingerprint in self.valid_tokens:
-            return True
-        try:
-            import jwt
+        with self._token_lock:
+            cached_expiry = self.valid_tokens.get(fingerprint)
+            if cached_expiry is not None:
+                if cached_token_is_valid(cached_expiry):
+                    return True
+                del self.valid_tokens[fingerprint]
 
-            if self.jwks is None:
-                self.jwks = jwt.PyJWKClient(
-                    "https://token.actions.githubusercontent.com/.well-known/jwks"
+            try:
+                import jwt
+
+                if self.jwks is None:
+                    self.jwks = jwt.PyJWKClient(
+                        "https://token.actions.githubusercontent.com/.well-known/jwks"
+                    )
+                signing_key = self.jwks.get_signing_key_from_jwt(token)
+                claims = jwt.decode(
+                    token,
+                    signing_key.key,
+                    algorithms=["RS256"],
+                    audience="matrixflow-mhrf-dataplane",
+                    issuer="https://token.actions.githubusercontent.com",
+                    options={"require": ["exp", "iat", "iss", "aud", "sub"]},
                 )
-            signing_key = self.jwks.get_signing_key_from_jwt(token)
-            claims = jwt.decode(
-                token,
-                signing_key.key,
-                algorithms=["RS256"],
-                audience="matrixflow-mhrf-dataplane",
-                issuer="https://token.actions.githubusercontent.com",
-                options={"require": ["exp", "iat", "iss", "aud", "sub"]},
-            )
-            valid = valid_oidc_claims(claims, self.run_id)
-            if valid:
-                self.valid_tokens.add(fingerprint)
-            return valid
-        except Exception as exc:
-            print("OIDC validation failed: " + str(exc)[:180], flush=True)
-            return False
+                if not valid_oidc_claims(claims, self.run_id):
+                    return False
+                expires_at = claims["exp"]
+                if not cached_token_is_valid(expires_at):
+                    return False
+                self.valid_tokens[fingerprint] = expires_at
+                return True
+            except Exception as exc:
+                print("OIDC validation failed: " + str(exc)[:180], flush=True)
+                return False
 
 
 def _pipe_reader(stream, output):

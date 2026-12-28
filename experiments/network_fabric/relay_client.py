@@ -15,8 +15,8 @@ from pathlib import Path
 
 REPO = "pirateal/MatrixFlow"
 ISSUE = 526
-RUN_ID = os.environ["GITHUB_RUN_ID"]
-TOKEN = os.environ["GITHUB_TOKEN"]
+RUN_ID = os.getenv("GITHUB_RUN_ID", "test-run")
+TOKEN = os.getenv("GITHUB_TOKEN", "")
 OIDC_AUDIENCE = "matrixflow-mhrf-dataplane"
 
 
@@ -51,6 +51,48 @@ def api(url):
         return json.loads(response.read())
 
 
+
+def valid_tunnel_endpoint(endpoint):
+    """Restrict rendezvous destinations to HTTPS Cloudflare Quick Tunnels."""
+    try:
+        parsed = urllib.parse.urlsplit(endpoint)
+        hostname = (parsed.hostname or "").lower()
+        return (
+            parsed.scheme == "https"
+            and hostname.endswith(".trycloudflare.com")
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 443)
+            and parsed.path in ("", "/")
+            and not parsed.query
+            and not parsed.fragment
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def endpoint_from_comment(comment, run_id):
+    """Accept only the Actions bot's announcement for this exact workflow run."""
+    if (comment.get("user") or {}).get("login") != "github-actions[bot]":
+        return None
+
+    body = comment.get("body", "")
+    marker = "<!-- MHRF_TUNNEL run=" + str(run_id) + " -->"
+    if marker not in body:
+        return None
+    try:
+        state = json.loads(body.split("-->", 1)[1].strip())
+    except (IndexError, json.JSONDecodeError, TypeError):
+        return None
+
+    if state.get("status") != "online" or str(state.get("run_id")) != str(run_id):
+        return None
+    endpoint = state.get("endpoint")
+    if isinstance(endpoint, str) and valid_tunnel_endpoint(endpoint):
+        return endpoint
+    return None
+
+
 def find_endpoint():
     url = (
         "https://api.github.com/repos/"
@@ -62,16 +104,9 @@ def find_endpoint():
     deadline = time.monotonic() + 210
     while time.monotonic() < deadline:
         for comment in api(url):
-            body = comment.get("body", "")
-            marker = "<!-- MHRF_TUNNEL run=" + RUN_ID + " -->"
-            if marker not in body:
-                continue
-            try:
-                state = json.loads(body.split("-->", 1)[1].strip())
-            except Exception:
-                continue
-            if state.get("status") == "online" and state.get("endpoint"):
-                return state["endpoint"]
+            endpoint = endpoint_from_comment(comment, RUN_ID)
+            if endpoint:
+                return endpoint
         time.sleep(5)
     raise TimeoutError("No active data-plane endpoint for run " + RUN_ID)
 
