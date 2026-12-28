@@ -26,6 +26,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y yosys
           yosys -V
+      - name: Test split SRAM bus core
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_fp4_async_sram_bus_core -o bus_core_tb experiments/cache_circuits/fp4_async_sram_bus_wrapper.sv experiments/cache_circuits/tb_fp4_async_sram_bus_core.sv
+          vvp bus_core_tb | tee bus-core-simulation.txt
+          grep -q "PASS: split SRAM bus core" bus-core-simulation.txt
+      - name: Synthesize split SRAM bus core without tri-state cells
+        run: |
+          yosys -p 'read_verilog -sv experiments/cache_circuits/fp4_async_sram_bus_wrapper.sv; hierarchy -check -top matrixflow_fp4_async_sram_bus_core; proc; opt; check; stat; write_json guarded-synth-results/sram_bus_core.json' | tee guarded-synth-results/sram_bus_core_yosys.log
+          python - <<'PY'
+          import json
+          d=json.load(open("guarded-synth-results/sram_bus_core.json"))
+          m=d["modules"]["matrixflow_fp4_async_sram_bus_core"]
+          cells=m.get("cells",{})
+          bad=[]
+          for name,cell in cells.items():
+              if "tribuf" in cell["type"].lower():
+                  bad.append((name,cell["type"]))
+          assert not bad, f"tri-state cells found in split bus core: {bad}"
+          print(f"PASS: split bus core has {len(cells)} generic cells and no tri-state cells")
+          print("The only inout/high-Z logic remains in the board-facing pad adapter.")
+          PY
       - name: Inspect guarded four-bank asynchronous fabric
         run: |
           mkdir -p guarded-synth-results
@@ -70,5 +91,7 @@ jobs:
         if: always()
         with:
           name: matrixflow-guarded-sram-synthesis
-          path: guarded-synth-results/
+          path: |
+            guarded-synth-results/
+            bus-core-simulation.txt
           retention-days: 14
