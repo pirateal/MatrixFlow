@@ -1,0 +1,85 @@
+# MatrixFlow MoE Runtime, KV Cache and Tool Control v1
+
+This branch adds a system-level layer above the existing MatrixFlow MoE
+projection experiments. It targets large sparse language models, long context,
+expert residency and tool-call orchestration.
+
+## Target architectures
+
+Two representative profiles are included:
+
+- Mixtral 8x7B: 32 layers, hidden size 4096, 8 KV heads, 8 experts, top-2.
+- OLMoE 1B-7B: 16 layers, hidden size 2048, 16 KV heads, 64 experts, top-8.
+
+The dimensions are planning profiles. Verify the exact checkpoint revision's
+config before loading it. The tool-call controller is model-agnostic: a model
+adapter must translate the model's chat template and output tokens into
+structured tool-call events.
+
+## Implemented
+
+### Paged KV capacity model
+
+- KV bytes/token derived from layers, K/V, KV heads, head dimension and dtype.
+- Fixed-size pages with local-memory, host-DRAM, NVMe and remote-memory tiers.
+- Prefix-page sharing across sequences.
+- Copy-on-write when a sequence appends to a shared partial page.
+- Explicit capacity failures and per-tier byte accounting.
+- Large-context accounting without allocating model-sized KV payloads.
+
+### MoE dispatch and expert residency
+
+- Deterministic top-k routing and normalized selected-expert weights.
+- Batch dispatch grouped by expert.
+- LRU model of resident expert weight banks.
+- INT4 expert-bank byte estimates, with scales and metadata called out separately.
+
+### Tool-call control plane
+
+- Structured tool-call events and bounded multi-step controller.
+- Strict allowlist and argument validation.
+- No model-generated Python, shell, or arbitrary code execution.
+- Demo calculator is a local deterministic tool only.
+- Intended hardware boundary: NPU emits a tool-request event; a host/service
+  tool broker validates and executes approved tools; results return as tokens
+  for the NPU to resume generation.
+
+## Run on a CPU runner
+
+    python -m unittest -v experiments/moe_runtime_kv_tool/test_runtime.py
+    python experiments/moe_runtime_kv_tool/benchmark_runtime.py
+
+The benchmark includes a 128K-token Mixtral KV capacity simulation. At the
+included Mixtral profile, FP16 KV is 128 KiB/token: 32K tokens is 4 GiB and
+128K tokens is 16 GiB for one sequence. These are capacity estimates, not an
+allocated cache or measured runtime.
+
+## Current limitations
+
+- This is a control/memory architecture reference, not a complete model runtime.
+- The KV manager accounts page placement; it does not yet store tensor payloads
+  or implement real DMA, CXL, RDMA, NVMe I/O, compression or eviction.
+- Expert cache models residency only; it does not yet load real expert shards.
+- Router tests use synthetic logits; model-specific router adapters remain.
+- Tool calls use a generic JSON event; actual model templates and constrained
+  decoding must be added per checkpoint.
+- No model is fully generated end-to-end by this branch yet.
+- No CPU-free hardware execution or speedup is claimed.
+
+## Next gates
+
+1. Run this CPU architecture gate and the existing MoE regression tests.
+2. Validate exact config and expert/KV shapes against a selected public checkpoint.
+3. Capture real routed expert IDs and per-token KV shapes from model execution.
+4. Add a bounded real checkpoint expert-load test.
+5. Add an actual paged KV payload backend and correctness tests.
+6. Connect the MoE router/dispatch and KV page table to a common execution plan.
+7. Add a model-specific tool-call adapter and end-to-end tool/resume test.
+8. Only then design the RTL/FP4 hardware interface for router, page-table,
+   expert-cache and tool-event controllers.
+
+## Engineering boundary
+
+GitHub Actions is used as a CPU simulation and verification platform. It is not
+the final inference processor. Large model payloads are not downloaded in the
+default workflow; optional checkpoint jobs must be separately enabled.
