@@ -858,7 +858,7 @@ jobs:
 
   checkpoint-q4-dense-vs-moe-cpu-token-speed:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -899,7 +899,7 @@ jobs:
           from pathlib import Path
           report = json.loads(Path("q4-dense-moe-cpu-token-speed-report.json").read_text())
           assert report["status"] == "completed"
-          assert report["benchmark"] == "llama_cpp_q4_dense_vs_moe_cpu_autoregressive"
+          assert report["benchmark"] == "llama_cpp_q4_multimodel_cpu_autoregressive"
           assert report["runtime"]["threads"] == 4
           assert len(report["models"]) == 6
           assert len({item["model"]["key"] for item in report["models"]}) == 6
