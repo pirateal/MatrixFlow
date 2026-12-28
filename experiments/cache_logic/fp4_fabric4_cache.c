@@ -91,5 +91,7 @@ int main(void) {
     bench("four_node_lut",1,t,fused);
     bench("fused_lut",2,t,fused);
     printf("SINK=%u\n",sink);
-    for(unsigned n=0;n<4;n++) { free(t[n]); }\n    free(fused);\n    return 0;
+    for(unsigned n=0;n<4;n++) { free(t[n]); }
+    free(fused);
+    return 0;
 }
