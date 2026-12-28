@@ -15,6 +15,10 @@ For a 32×32 fabric:
 - 131,072 bytes (128 KiB) of truth-table image, before optional padding
 - Every tile gets its own operation image selected from the operation pattern.
 
+An optional `--memhex` output emits one two-digit hexadecimal byte per line,
+ready for SystemVerilog `$readmemh` initialization. This representation is
+byte-identical to the binary image and is useful for RTL simulation.
+
 The JSON manifest records tile coordinates, operation name, byte offset,
 table length, per-table SHA-256, packed-image SHA-256 and a 1,024-bit
 SystemVerilog parameter literal for each table.

@@ -140,6 +140,7 @@ def main() -> int:
     parser.add_argument("--alignment", type=int, default=64)
     parser.add_argument("--output", type=Path, default=Path("fp4_logic_image.bin"))
     parser.add_argument("--manifest", type=Path, default=Path("fp4_logic_image.json"))
+    parser.add_argument("--memhex", type=Path, default=None, help="optional one-byte-per-line $readmemh image")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
 
@@ -150,10 +151,14 @@ def main() -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(image)
+    if args.memhex is not None:
+        args.memhex.parent.mkdir(parents=True, exist_ok=True)
+        args.memhex.write_text("".join(f"{byte:02x}\\n" for byte in image), encoding="ascii")
     args.manifest.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({
         "image": str(args.output),
         "manifest": str(args.manifest),
+        "memhex": str(args.memhex) if args.memhex is not None else None,
         "grid": manifest["grid"],
         "table_bytes": TABLE_BYTES,
         "image_bytes": len(image),

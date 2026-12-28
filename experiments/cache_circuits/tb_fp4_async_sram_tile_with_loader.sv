@@ -23,6 +23,8 @@ module tb_matrixflow_fp4_async_sram_tile_with_loader;
     reg out_ack = 0;
 
     reg [7:0] sram_mem [0:127];
+    reg [7:0] logic_image [0:127];
+    reg [1023:0] image_filename;
     integer i, a, b, writes, reads;
 
     matrixflow_fp4_async_sram_tile_with_loader dut (
@@ -141,9 +143,15 @@ module tb_matrixflow_fp4_async_sram_tile_with_loader;
         reads = 0;
         #2 reset_n=1;
 
-        // Program the complete packed FP4 truth table as 128 bytes.
-        for (i=0; i<128; i=i+1)
-            write_byte(i, {fp4_from_index(2*i+1), fp4_from_index(2*i)});
+        // Load the exact byte image emitted by fp4_lut_image.py.
+        if (!$value$plusargs("IMAGE=%s", image_filename))
+            image_filename = "fp4_logic_image.mem";
+        $readmemh(image_filename, logic_image);
+        for (i=0; i<128; i=i+1) begin
+            if ((^logic_image[i]) === 1'bx)
+                $fatal(1, "undefined or missing byte %0d in %0s", i, image_filename);
+            write_byte(i, logic_image[i]);
+        end
 
         if (writes != 128)
             $fatal(1, "expected 128 completed SRAM writes, got %0d", writes);
