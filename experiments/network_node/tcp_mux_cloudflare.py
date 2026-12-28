@@ -105,6 +105,7 @@ class OIDCVerifier:
     def __init__(self, repository, run_id, ref, audience):
         self.repository = repository
         self.run_id = str(run_id)
+        self.run_attempt = str(os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
         self.ref = ref
         self.audience = audience
         self.jwks = PyJWKClient(ISSUER + "/.well-known/jwks", cache_keys=True)
@@ -120,6 +121,8 @@ class OIDCVerifier:
             raise PermissionError("OIDC repository claim mismatch")
         if str(claims.get("run_id")) != self.run_id:
             raise PermissionError("OIDC workflow run claim mismatch")
+        if str(claims.get("run_attempt", "1")) != self.run_attempt:
+            raise PermissionError("OIDC workflow attempt claim mismatch")
         if claims.get("ref") != self.ref:
             raise PermissionError("OIDC ref claim mismatch")
         return claims
@@ -168,7 +171,7 @@ def fetch_comments():
 
 
 def session_marker():
-    return str(os.environ["GITHUB_RUN_ID"])
+    return str(os.environ["GITHUB_RUN_ID"]) + "-" + str(os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
 
 
 def validate_rendezvous(comment_body, verifier):
