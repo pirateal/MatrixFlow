@@ -66,7 +66,7 @@ def simulate_qwen_256k() -> dict:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--contexts", nargs="+", type=int, default=[8192, 32768, 131072])
+    parser.add_argument("--contexts", nargs="+", type=int, default=[8192, 32768, 131072, 262144])
     parser.add_argument("--smoke", action="store_true")
     args = parser.parse_args()
     contexts = [min(v, 4096) for v in args.contexts] if args.smoke else args.contexts
