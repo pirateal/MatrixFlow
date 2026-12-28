@@ -153,7 +153,7 @@ def main() -> int:
     args.output.write_bytes(image)
     if args.memhex is not None:
         args.memhex.parent.mkdir(parents=True, exist_ok=True)
-        args.memhex.write_text("".join(f"{byte:02x}\\n" for byte in image), encoding="ascii")
+        args.memhex.write_text("".join(f"{byte:02x}\n" for byte in image), encoding="ascii")
     args.manifest.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({
         "image": str(args.output),
