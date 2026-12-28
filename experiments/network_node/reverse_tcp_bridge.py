@@ -665,7 +665,7 @@ def deny_inbound(metadata):
 
 def run_worker_session(url, github_token, repo, run_id, node_id, role,
                        target_worker=None, target_address=None, streams=1, timeout=180,
-                       tls_fingerprint=None):
+                       tls_fingerprint=None, on_report_sent=None):
     echo_server = None
     if role in ("target", "peer"):
         echo_server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), EchoHandler)
@@ -736,6 +736,8 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
                          "bytes": len(actual), "sha256": digest}, timeout=10
                     )
                     report.close()
+                    if on_report_sent is not None:
+                        on_report_sent(report_id)
                     print(json.dumps({"event": "REMOTE_WORKER_TCP_ROUTE_PASS",
                                       "report_id": report_id, "source": node_id,
                                       "target": target_worker, "bytes": len(actual),
