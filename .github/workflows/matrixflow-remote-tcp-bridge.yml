@@ -9,6 +9,7 @@ on:
       - "experiments/network_node/tcp_mux.py"
       - "experiments/network_node/reverse_tcp_bridge.py"
       - "experiments/network_node/reverse_tcp_bridge_test.py"
+      - "experiments/network_node/README.md"
       - ".github/workflows/matrixflow-remote-tcp-bridge.yml"
 
 permissions:
