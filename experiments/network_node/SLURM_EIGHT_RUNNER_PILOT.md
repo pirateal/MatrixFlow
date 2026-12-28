@@ -46,9 +46,11 @@ The preflight compiles the FP64 benchmark and runs parser/overlay unit tests bef
 
 After FP64 scheduling is stable, add a deterministic Mandelbrot renderer:
 
-- Split the image into horizontal row bands, one band per Slurm task.
-- Each task returns its pixel block plus row index and checksum.
-- The controller verifies no missing/overlapping rows, reassembles the PPM image, and stores it as a workflow artifact.
-- Compare one-node and multi-node render time, including scheduling and result-transfer overhead.
+- Render a deterministic 512×512 RGB Mandelbrot image with 700 maximum iterations.
+- Compare one serial task, four tasks on one node, and eight Slurm tasks across all seven compute nodes (one relay plus seven compute runners in the eight-runner workflow).
+- Each task returns its assigned scanlines; the controller verifies every row appears exactly once and reconstructs a binary PPM image.
+- Upload the reconstructed image as a GitHub Actions artifact and compare end-to-end render times, including scheduling and result transfer.
 
 This is a better first visual workload than video encoding: it is deterministic, independently tileable, has a small result format, and requires no GPU or large input dataset.
+
+The Mandelbrot implementation is in `slurm_mandelbrot.cpp`; the row parser and benchmark orchestration are in `slurm_overlay.py`. The worker-01 job uploads `matrixflow-mandelbrot-512x512` after successful reconstruction.
