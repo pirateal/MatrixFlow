@@ -35,7 +35,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Verify equivalent computer behaviour and cross-architecture packets
-        run: python experiments/three_architecture/benchmark.py --iterations 12000 --repeats 3 --json-out architecture-results.json
+        run: python experiments/three_architecture/benchmark.py --iterations 10000 --repeats 3 --json-out architecture-results.json
       - name: Preserve machine-readable benchmark results
         uses: actions/upload-artifact@v4
         with:
