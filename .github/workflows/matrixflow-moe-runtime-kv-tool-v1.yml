@@ -366,6 +366,86 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  checkpoint-qwen3-two-token-kv-decode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU reference and tokenizer dependencies
+        run: |
+          python -m pip install --disable-pip-version-check numpy tokenizers
+          python -m pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Compile and test sequential RoPE and KV cache logic
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile checkpoint_metadata.py checkpoint_expert_smoke.py checkpoint_sparse_layer_smoke.py checkpoint_matrixflow_fp4_lattice_smoke.py checkpoint_qwen3_layer0_forward.py checkpoint_qwen3_two_token_decode.py test_checkpoint_qwen3_two_token_decode.py
+          python -m unittest -v test_checkpoint_qwen3_two_token_decode
+      - name: Execute two real tokenizer IDs through sequential layer-0 decode
+        run: |
+          python experiments/moe_runtime_kv_tool/checkpoint_qwen3_two_token_decode.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --rank 32 --output qwen3-two-token-kv-decode-report.json
+          python - <<'PY'
+          import json, math
+          from pathlib import Path
+          report = json.loads(Path("qwen3-two-token-kv-decode-report.json").read_text())
+          assert report["layer"] == 0
+          assert len(report["input_ids"]) == 2
+          assert report["input_ids"][0] == report["tokenizer"]["bos_token_id"]
+          assert report["input_ids"][1] == report["tokenizer"]["text_token_id"]
+          assert report["tokenizer"]["tokenizer_json_bytes"] > 0
+          assert len(report["tokenizer"]["tokenizer_json_sha256"]) == 64
+          rope = report["rope"]
+          assert rope["rope_theta"] == 10000000.0
+          assert rope["position_ids"] == [0, 1]
+          assert rope["per_position_changes"][0]["query_delta_norm"] == 0.0
+          assert rope["per_position_changes"][1]["query_delta_norm"] > 0.0
+          assert rope["per_position_changes"][1]["key_delta_norm"] > 0.0
+          cache = report["kv_cache"]
+          assert [item["cache_sequence_length"] for item in cache["updates"]] == [1, 2]
+          assert [item["position"] for item in cache["updates"]] == [0, 1]
+          assert cache["final_sequence_length"] == 2
+          assert cache["equivalent_bf16_storage_bytes"] == 4096
+          attention = report["attention"]
+          assert attention["query_heads"] == 32
+          assert attention["kv_heads"] == 4
+          assert attention["num_kv_groups"] == 8
+          assert attention["probability_shapes"] == [[32, 1], [32, 2]]
+          assert attention["causal_mask_verified_by_cache_lengths"] == [1, 2]
+          router = report["router"]
+          assert len(router["selected_expert_ids_per_token"]) == 2
+          assert all(len(ids) == 8 for ids in router["selected_expert_ids_per_token"])
+          assert 8 <= router["expert_union_count"] <= 16
+          assert report["full_embedding_matrix_downloaded"] is False
+          assert report["full_checkpoint_downloaded"] is False
+          assert report["selected_tensor_payload_bytes"] < 180 * 1024**2
+          for group in ("moe_output_metrics", "decoder_block_output_metrics"):
+              for method in ("signed_int4", "rank32_expert_local_hybrid"):
+                  assert all(math.isfinite(float(v)) for v in report[group][method].values())
+          assert len(report["per_token_metrics"]) == 2
+          print(json.dumps({
+              "input_text": report["input_text"],
+              "input_ids": report["input_ids"],
+              "rope": rope,
+              "kv_cache": cache,
+              "router": router,
+              "selected_tensor_payload_mib": report["selected_tensor_payload_mib"],
+              "moe_output_metrics": report["moe_output_metrics"],
+              "decoder_block_output_metrics": report["decoder_block_output_metrics"],
+              "per_token_metrics": report["per_token_metrics"],
+              "storage": report["storage"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-two-token-kv-decode
+          path: qwen3-two-token-kv-decode-report.json
+          if-no-files-found: error
+          retention-days: 30
+
   checkpoint-real-sparse-layer:
     runs-on: ubuntu-latest
     timeout-minutes: 20
