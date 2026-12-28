@@ -6,6 +6,7 @@ not forward the host's default route or arbitrary internet traffic.
 """
 import argparse
 import hashlib
+import hmac
 import ipaddress
 import json
 import os
@@ -26,7 +27,6 @@ from reverse_tcp_bridge import (
     recv_frame,
     send_frame,
     token_proof,
-    verify_worker_github_token,
 )
 
 MTU = 1400
@@ -266,9 +266,11 @@ class OverlayRouter:
 
 
 class OverlayController:
-    def __init__(self, repo, run_id, branch, head_sha, bind="127.0.0.1", port=8766):
+    def __init__(self, repo, run_id, branch, head_sha, auth_key,
+                 bind="127.0.0.1", port=8766):
         self.repo, self.run_id = repo, str(run_id)
         self.branch, self.head_sha = branch, head_sha
+        self.auth_key = auth_key
         self.router = OverlayRouter()
         self.sessions = {}
         self.lock = threading.RLock()
@@ -309,14 +311,9 @@ class OverlayController:
                 raise PermissionError("worker ID is not authorized")
             if hello.get("repo") != self.repo or str(hello.get("run_id")) != self.run_id:
                 raise PermissionError("worker run identity mismatch")
-            github_token = hello.get("github_token")
-            expected = token_proof(github_token or "", nonce, node_id, self.run_id)
-            if not __import__("hmac").compare_digest(hello.get("proof") or "", expected):
+            expected = token_proof(self.auth_key, nonce, node_id, self.run_id)
+            if not hmac.compare_digest(hello.get("proof") or "", expected):
                 raise PermissionError("worker proof-of-possession failed")
-            verify_worker_github_token(
-                github_token, self.repo, self.run_id, node_id,
-                self.branch, self.head_sha
-            )
             with self.lock:
                 if node_id in self.sessions:
                     raise PermissionError("duplicate worker identity")
@@ -451,6 +448,8 @@ def worker_main(args):
     try:
         url = find_rendezvous(args.github_token, args.repo, args.run_id,
                               args.issue_number, args.timeout)
+        if not args.auth_key or len(args.auth_key) < 64:
+            raise PermissionError("per-run overlay authentication key is missing")
         ws = connect_websocket_retry(url, timeout=min(50, args.timeout))
         challenge = recv_frame(ws)
         nonce = challenge.get("nonce")
@@ -458,8 +457,8 @@ def worker_main(args):
             raise PermissionError("controller challenge is invalid")
         send_frame(ws, {
             "type": "hello", "node_id": node_id, "repo": args.repo,
-            "run_id": str(args.run_id), "github_token": args.github_token,
-            "proof": token_proof(args.github_token, nonce, node_id, str(args.run_id)),
+            "run_id": str(args.run_id),
+            "proof": token_proof(args.auth_key, nonce, node_id, str(args.run_id)),
         })
         welcome = recv_frame(ws)
         if welcome.get("type") != "welcome" or welcome.get("worker") != node_id:
@@ -567,7 +566,7 @@ def controller_main(args):
     if set(workers) != set(NODE_IPS):
         raise ValueError("controller worker list must match the fixed four-node registry")
     controller = OverlayController(args.repo, args.run_id, args.branch, args.head_sha,
-                                   bind=args.bind, port=args.port)
+                                   args.auth_key, bind=args.bind, port=args.port)
     controller.start()
     publish_rendezvous(
         args.public_url, args.github_token, args.repo, args.run_id,
@@ -605,6 +604,7 @@ def main():
     c.add_argument("--public-url", required=True)
     c.add_argument("--workers", default=",".join(NODE_IPS))
     c.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"))
+    c.add_argument("--auth-key", default=os.getenv("MF_OVERLAY_KEY"))
     c.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"))
     c.add_argument("--run-id", default=os.getenv("GITHUB_RUN_ID"))
     c.add_argument("--branch", default=os.getenv("GITHUB_REF_NAME"))
@@ -617,6 +617,7 @@ def main():
     w.add_argument("--virtual-ip", required=True)
     w.add_argument("--device", default="mftun0")
     w.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"))
+    w.add_argument("--auth-key", default=os.getenv("MF_OVERLAY_KEY"))
     w.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"))
     w.add_argument("--run-id", default=os.getenv("GITHUB_RUN_ID"))
     w.add_argument("--issue-number", type=int, default=ISSUE_NUMBER)
@@ -625,11 +626,11 @@ def main():
 
     args = parser.parse_args()
     if args.mode == "controller":
-        if not all((args.github_token, args.repo, args.run_id, args.branch, args.head_sha)):
-            parser.error("controller requires GitHub run identity and token")
+        if not all((args.github_token, args.repo, args.run_id, args.branch, args.head_sha, args.auth_key)):
+            parser.error("controller requires GitHub run identity, API token, and per-run auth key")
         raise SystemExit(controller_main(args))
-    if not all((args.github_token, args.repo, args.run_id)):
-        parser.error("worker requires GitHub run identity and token")
+    if not all((args.github_token, args.repo, args.run_id, args.auth_key)):
+        parser.error("worker requires GitHub API token, run identity, and per-run auth key")
     raise SystemExit(worker_main(args))
 
 
