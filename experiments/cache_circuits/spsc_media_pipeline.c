@@ -12,6 +12,7 @@
 #define N (W*H)
 #define FRAMES 1000u
 #define RING 4u
+/* Stress profiles exercise producer/consumer backpressure and explicit drop accounting. */
 typedef void(*kernel)(const uint8_t*,const uint8_t*,const uint8_t*,const uint8_t*,uint8_t*,size_t);
 typedef struct{uint8_t *p[4],*o;double stamp;} slot;
 typedef struct{slot s[RING];atomic_uint_fast64_t head,tail;atomic_int done;uint64_t drops,processed;double *lat;uint32_t seed;kernel fn;unsigned consumer_delay_us;uint64_t max_depth;} pipe_t;
@@ -30,4 +31,4 @@ int main(void){uint8_t*a=aligned_alloc(64,N),*b=aligned_alloc(64,N),*c=aligned_a
 #if defined(__x86_64__) || defined(__i386__)
 __builtin_cpu_init();if(__builtin_cpu_supports("avx512f")&&__builtin_cpu_supports("avx512bw")){fn=avx512;name="avx512";}else if(__builtin_cpu_supports("avx2")){fn=avx2;name="avx2";}
 #endif
-fn(a,b,c,d,o,N);if(memcmp(r,o,N)){fprintf(stderr,"kernel mismatch\n");return 5;}printf("{\"schema\":\"matrixflow-spsc-media-v1\",\"frame_bytes\":%u,\"ring_slots\":%u,\"correctness\":\"PASS\",\"backend\":\"%s\"}\n",N,RING,name);int rc=0;const unsigned delays[]={0u,2000u};for(size_t q=0;q<sizeof(delays)/sizeof(delays[0]);q++){rc=run("scalar",scalar,delays[q]);if(rc)return rc;rc=run(name,fn,delays[q]);if(rc)return rc;}free(a);free(b);free(c);free(d);free(r);free(o);return rc;}
+fn(a,b,c,d,o,N);if(memcmp(r,o,N)){fprintf(stderr,"kernel mismatch\n");return 5;}printf("{\"schema\":\"matrixflow-spsc-media-v2\",\"frame_bytes\":%u,\"ring_slots\":%u,\"correctness\":\"PASS\",\"backend\":\"%s\"}\n",N,RING,name);int rc=0;const unsigned delays[]={0u,2000u};for(size_t q=0;q<sizeof(delays)/sizeof(delays[0]);q++){rc=run("scalar",scalar,delays[q]);if(rc)return rc;rc=run(name,fn,delays[q]);if(rc)return rc;}free(a);free(b);free(c);free(d);free(r);free(o);return rc;}
