@@ -6,12 +6,13 @@ This experiment compares three representations of one small, general-purpose com
 2. **Hex matrix:** a 4x4 register digit matrix and a 16x16 address matrix, with hexadecimal-cell carry.
 3. **Multidimensional:** a 2x2x4 register tensor and a 2x16x16 RAM tensor, with carry propagation between nibble planes.
 
-All three run the same instruction stream and share the same architectural contract: eight 8-bit registers, 256 byte-addressable memory locations, LOAD/STORE, immediate loads, ADD (base-16 carry propagation), ADD4 (two independent FP4 lanes with separate carry flags), XOR, compare, conditional branch and HALT.
+All three run the same instruction stream and share the same architectural contract: eight 8-bit registers, 256 byte-addressable memory locations, LOAD/STORE, immediate loads, ADD (base-16 carry propagation), ADD4 (two independent FP4 lanes with separate carry flags), VADD4 (batch independent FP4-lane arithmetic over a memory range, routed through the runtime-selected SIMD backend), XOR, compare, conditional branch and HALT.
 
 ## What is tested
 
 - Identical register and memory outcomes across all three representations.
 - Exhaustive validation of all 65,536 input byte pairs for the ADD4 instruction on all three representations, including independent carry flags.
+- VADD4 batch execution over a 64-byte memory vector on all three representations; SIMD backend outputs are checked against the independent scalar result.
 - Both taken and not-taken conditional branches.
 - A canonical checksummed binary packet transferred FP4 -> hex -> multidimensional -> FP4.
 - Median instruction throughput over repeated runs.

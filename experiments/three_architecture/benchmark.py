@@ -31,6 +31,15 @@ NOT_TAKEN_PROGRAM = [
     ("HALT",),
 ]
 LANE_ADD_PROGRAM = [("ADD4", 2, 3, 0, 1)]
+VECTOR_ADD_PROGRAM = [("VADD4", 0, 1, 2, 3, 4)]
+VECTOR_N = 64
+
+def initialise_vector_workload(cpu):
+    for i in range(VECTOR_N):
+        cpu.write(i, (i * 37 + 0xAB) & 255)
+        cpu.write(64 + i, (i * 91 + 0x23) & 255)
+    for register, value in enumerate((128, 192, 0, 64, VECTOR_N)):
+        cpu.setreg(register, value)
 
 class FP4Computer:
     name = "fp4"
@@ -172,6 +181,19 @@ def execute(cpu, program, repetitions=1):
                 result, flags = add4_independent_lanes(cpu.getreg(a), cpu.getreg(b))
                 cpu.setreg(dst_sum, result)
                 cpu.setreg(dst_flags, flags)
+            elif op == "VADD4":
+                _, dst_sum, dst_flags, src_a, src_b, length_reg = ins
+                dst_sum_base = cpu.getreg(dst_sum)
+                dst_flags_base = cpu.getreg(dst_flags)
+                src_a_base = cpu.getreg(src_a)
+                src_b_base = cpu.getreg(src_b)
+                length = cpu.getreg(length_reg)
+                for i in range(length):
+                    result, flags = add4_independent_lanes(
+                        cpu.read((src_a_base + i) & 255),
+                        cpu.read((src_b_base + i) & 255))
+                    cpu.write((dst_sum_base + i) & 255, result)
+                    cpu.write((dst_flags_base + i) & 255, flags)
             elif op == "XOR":
                 _, dst, a, b = ins; cpu.setreg(dst, cpu.getreg(a) ^ cpu.getreg(b))
             elif op == "CMP":
@@ -244,7 +266,15 @@ def verify():
                 expected_sum, expected_flags = add4_independent_lanes(a, b)
                 assert cpu.getreg(2) == expected_sum
                 assert cpu.getreg(3) == expected_flags and (expected_flags & 0xFC) == 0
-        regs, _ = cpu.snapshot()
+        initialise_vector_workload(cpu)
+        assert execute(cpu, VECTOR_ADD_PROGRAM) == 1
+        for i in range(VECTOR_N):
+            av = (i * 37 + 0xAB) & 255
+            bv = (i * 91 + 0x23) & 255
+            expected_sum, expected_flags = add4_independent_lanes(av, bv)
+            assert cpu.read(128 + i) == expected_sum
+            assert cpu.read(192 + i) == expected_flags
+        regs, memory = cpu.snapshot()
         snapshots.append((regs, memory))
     assert snapshots[0] == snapshots[1] == snapshots[2], "architecture state mismatch"
     # Cross-representation communication: FP4 -> hex -> multidimensional -> FP4.
@@ -260,7 +290,8 @@ def verify():
     return {"status":"passed", "architectures":["fp4","hex","multidimensional"],
             "program_instructions":10, "branch_paths":["taken","not_taken"],
             "cross_architecture_hops":3, "packet_bytes":len(packet_encode(nodes[0],0)),
-            "fp4_lane_exhaustive_pairs":65536}
+            "fp4_lane_exhaustive_pairs":65536, "vadd4_vector_length":VECTOR_N,
+            "vadd4_vector_test":"passed"}
 
 def benchmark(cls, iterations, repeats):
     rates = []

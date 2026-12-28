@@ -45,8 +45,7 @@ jobs:
         run: python experiments/three_architecture/benchmark.py --iterations 10000 --repeats 3 --json-out architecture-results.json
       - name: Compile and run native C architecture benchmark
         run: |
-          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/three_architecture/native_benchmark.c -o native_benchmark
-          ./native_benchmark --iterations 1000000 --repeats 3 > native-results.json
+          bash experiments/simd/build_fp4_binary.sh native-bench > native-results.json
           cat native-results.json
       - name: Test safe runtime ISA dispatch API
         run: |

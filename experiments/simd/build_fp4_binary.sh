@@ -36,6 +36,10 @@ case "$TARGET" in
     cc "${COMMON[@]}" "${EXTRA[@]}" experiments/simd/bench_fp4_lanes.c -o bench_fp4_lanes
     exec ./bench_fp4_lanes --target-bytes 33554432 --repeats 3
     ;;
+  native-bench)
+    cc "${COMMON[@]}" "${EXTRA[@]}" experiments/three_architecture/native_benchmark.c -o native_benchmark
+    exec ./native_benchmark --iterations 1000000 --repeats 3
+    ;;
   *)
     echo "usage: $0 {test|base16-bench|lane-bench}" >&2
     exit 2
