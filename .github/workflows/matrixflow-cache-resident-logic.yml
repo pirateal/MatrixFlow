@@ -17,6 +17,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: matrixflow-cache-hunter-v1
+      - name: Compile MatrixFlow FP4 netlist into cache LUT
+        run: |
+          set -euo pipefail
+          python3 experiments/cache_logic/compile_fp4_lut.py --netlist experiments/cache_logic/fp4_fabric4_netlist.json --output /tmp/mf-fabric4.lut
+          test "$(stat -c %s /tmp/mf-fabric4.lut)" -eq 131080
       - name: Compile optimized portable C benchmark
         run: |
           set -euo pipefail
@@ -48,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           gcc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/cache_logic/fp4_fabric4_cache.c -o /tmp/mf-cache-fabric4
-          /tmp/mf-cache-fabric4 | tee /tmp/mf-cache-fabric4.log
+          /tmp/mf-cache-fabric4 /tmp/mf-fabric4.lut | tee /tmp/mf-cache-fabric4.log
           grep -q MATRIXFLOW_CACHE_FABRIC4_VERIFY_PASS /tmp/mf-cache-fabric4.log
           test "$(grep -c '^FABRIC_CASE ' /tmp/mf-cache-fabric4.log)" -eq 4
       - name: Verify truth table and measure cache working sets
