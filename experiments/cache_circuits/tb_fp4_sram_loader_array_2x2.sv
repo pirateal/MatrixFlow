@@ -157,6 +157,18 @@ module tb_matrixflow_fp4_sram_loader_array_2x2;
     function [3:0] f3(input [3:0] x,input [3:0] y);
         begin f3=(x*y)&15; end
     endfunction
+    function [3:0] f0_entry(input integer index);
+        begin f0_entry=f0((index>>4)&15,index&15); end
+    endfunction
+    function [3:0] f1_entry(input integer index);
+        begin f1_entry=f1((index>>4)&15,index&15); end
+    endfunction
+    function [3:0] f2_entry(input integer index);
+        begin f2_entry=f2((index>>4)&15,index&15); end
+    endfunction
+    function [3:0] f3_entry(input integer index);
+        begin f3_entry=f3((index>>4)&15,index&15); end
+    endfunction
 
     // Load one byte into all four banks, but each bank gets its own function.
     task automatic program_byte(input integer address);
@@ -166,10 +178,10 @@ module tb_matrixflow_fp4_sram_loader_array_2x2;
             cfg_addr[20:14] = address[6:0];
             cfg_addr[27:21] = address[6:0];
 
-            cfg_data[7:0]   = {f0(2*address+1), f0(2*address)};
-            cfg_data[15:8]  = {f1(2*address+1), f1(2*address)};
-            cfg_data[23:16] = {f2(2*address+1), f2(2*address)};
-            cfg_data[31:24] = {f3(2*address+1), f3(2*address)};
+            cfg_data[7:0]   = {f0_entry(2*address+1), f0_entry(2*address)};
+            cfg_data[15:8]  = {f1_entry(2*address+1), f1_entry(2*address)};
+            cfg_data[23:16] = {f2_entry(2*address+1), f2_entry(2*address)};
+            cfg_data[31:24] = {f3_entry(2*address+1), f3_entry(2*address)};
 
             #1;
             cfg_req = 4'b1111;
