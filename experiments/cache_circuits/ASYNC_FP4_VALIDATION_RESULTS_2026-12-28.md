@@ -292,3 +292,33 @@ handshake/control structure only, not physical memory integration or cell area.
 The unequal response delays are deliberately not physical SRAM speed
 measurements. They verify that the four-tile network follows each bank's
 local completion event rather than relying on lockstep memory timing.
+
+
+## Bidirectional physical-style SRAM bus wrapper — **PASS**
+
+- Workflow: MatrixFlow Asynchronous SRAM Bidirectional Bus
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52266769968
+- Tested commit: `8f373732ca0a38f7344271fbd8a321da93a259bb`
+- Result: **workflow PASS**, including artifact upload.
+- Wrapper: `fp4_async_sram_bus_wrapper.sv`
+- SRAM contract: 19-bit address, 8-bit bidirectional DQ, active-low CE/OE/WE.
+- Address mapping: tile A[6:0] mapped to SRAM A[6:0], A[18:7] tied low.
+- Configuration: 128-byte logic image loaded with 128 acknowledged writes.
+- Compute: all 256 FP4 input pairs read and checked.
+- Bus direction: host drives DQ only during writes; SRAM model drives DQ only during reads; both release DQ during idle.
+- High-impedance checks passed after every write and read transaction.
+- Four-phase request/acknowledge and variable downstream stalls passed.
+- Result line: `PASS: physical-style 19-bit SRAM address mapping; bidirectional DQ writes/reads; 128-byte configuration; 256 FP4 lookups; bus high-Z checks; asynchronous handshakes; no clock`
+- Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52266769968/artifacts/18036629648
+
+The SRAM timing model used 10ns read and 12ns write delays only to exercise
+the protocol. Those are simulation parameters, not characterized device
+access times. The one-picosecond testbench settle points allow Verilog
+continuous assignments and tri-state resolution to propagate before checks;
+they are not hardware delay elements.
+
+The candidate-device section in
+`FP4_ASYNC_SRAM_BUS_WRAPPER.md` documents ISSI IS61WV5128BLL-10TLI as a
+possible 512K×8 board demonstrator, while noting supplier lifecycle
+disagreement and the 44-pin TSOP-II PCB requirement. No physical part or
+board has yet been tested.
