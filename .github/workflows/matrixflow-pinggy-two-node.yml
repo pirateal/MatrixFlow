@@ -1,5 +1,5 @@
-name: MatrixFlow Two-Node Pinggy TCP Fabric Test
-run-name: MatrixFlow Pinggy live TCP (two runners)
+name: MatrixFlow Five-Node Pinggy TCP Fabric Test
+run-name: MatrixFlow Pinggy live TCP (five runners)
 
 on:
   push:
@@ -20,12 +20,12 @@ jobs:
   probe:
     name: Pinggy node ${{ matrix.role }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 8
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 5
       matrix:
-        role: [a, b]
+        role: [a, b, c, d, e]
     steps:
       - uses: actions/checkout@v4
 
