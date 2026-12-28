@@ -23,7 +23,7 @@ class Q4MoeBenchmarkConfigTests(unittest.TestCase):
         for model in MODELS:
             self.assertTrue(model["filename"].lower().endswith("q4_k_m.gguf"))
             self.assertTrue(model["repo_id"])
-            self.assertIn("\\n", model["chat_suffix"] if "\\n" in model["chat_suffix"] else "\\n")
+            self.assertTrue(model["chat_prefix"] and model["chat_suffix"])
 
     def test_prompt_is_common(self):
         self.assertIn("CPU cache locality", PROMPT)
