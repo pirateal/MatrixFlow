@@ -34,7 +34,7 @@ jobs:
           retention-days: 14
 
   slurm:
-    name: "Slurm node / \${{ matrix.node }}"
+    name: "Slurm node / ${{ matrix.node }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
@@ -48,7 +48,7 @@ jobs:
         run: |
           mkdir -p slurm-output
           {
-            echo "runner_label=\${{ matrix.node }}"
+            echo "runner_label=${{ matrix.node }}"
             uname -a
             lscpu
             free -h
@@ -165,7 +165,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: matrixflow-slurm-\${{ matrix.node }}
+          name: matrixflow-slurm-${{ matrix.node }}
           path: slurm-output/
           if-no-files-found: warn
           retention-days: 14
