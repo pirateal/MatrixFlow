@@ -40,11 +40,42 @@ This is one tunnel route and three repetitions per size. With only three samples
 
 The raw JSON benchmark is retained as an Actions artifact on the workflow run. This measurement uses the newer persistent-session method and should not be treated as directly comparable to the earlier per-request-connection figures.
 
+
+## Second persistent-connection sample — 2026-12-28
+
+Run [#52223097220](https://github.com/pirateal/MatrixFlow/actions/runs/52223097220) completed successfully on an Ubuntu ARM64 client and Ubuntu x86-64 relay. The client recorded eight bounded startup retries while the temporary tunnel hostname propagated; the initial DNS/TCP/TLS connection setup was 16.51 seconds in total, including 16 seconds of retry wait. This time is reported separately and excluded from the steady-state payload and FP4 lattice measurements.
+
+| Payload | Median request/echo round trip | Median useful payload throughput |
+| ---: | ---: | ---: |
+| 1 KiB | 66.9 ms | 0.015 MiB/s |
+| 64 KiB | 46.0 ms | 1.36 MiB/s |
+| 256 KiB | 80.1 ms | 3.12 MiB/s |
+| 1 MiB | 59.9 ms | 16.69 MiB/s |
+
+All payload echoes passed exact-byte and SHA-256 verification. This is a second route sample, not evidence of a guaranteed 16.69 MiB/s service rate. The difference from the first sample illustrates why route-specific results and setup delays must be retained separately.
+
+## First FP4 lattice-batching result — run #52223097220
+
+The same successful run also compared a 32-tile workload: 32 independent 8×8 tiles, 64 FP4 nodes per tile, and 2,048 modulo-16 additions per repetition. Both methods used the same already established TLS connection. Each method was timed from before frame encoding through request/response transfer and result decoding/verification.
+
+| Metric | 32 individual tile requests | One combined batch |
+| --- | ---: | ---: |
+| Requests per repetition | 32 | 1 |
+| Median wall time | 2.165 s | 69.5 ms |
+| Median FP4 additions/s (end-to-end) | 946 | 29,457 |
+| Request + response application-frame bytes | 8,448 B | 3,984 B |
+
+Across three alternating-order repetitions, the median combined-batch speedup was **31.25×** and application-frame body bytes fell **52.84%**. Every returned tile passed exact-value checks and the batch-frame SHA-256 verification.
+
+This is a transport and batching result, not a 31× arithmetic-kernel acceleration. Each method performs the same 2,048 modulo-16 additions; the benefit comes mainly from reducing 32 request/response round trips to one and avoiding repeated per-frame headers. The measured additions/s include frame encoding/decoding, network round trips, and server reference-kernel processing; they are not raw CPU arithmetic throughput or a claim about MatrixFlow NPU performance. There were only three repetitions on one temporary Cloudflare route, so repeat with more samples and alternate routes before treating the ratio as stable.
+
+The server and client jobs both completed successfully in run #52223097220. The x86-64 server log confirms it detected the ARM64 client job's successful completion and shut down the temporary relay. The workflow artifact contains both the full tunnel benchmark and the dedicated FP4 batch report.
+
 ## Security boundaries
 
 - The temporary tunnel URL is public and ephemeral; it is not an authentication credential. The client accepts discovery comments only from `github-actions[bot]`, only for its exact run ID, and only when the URL is HTTPS on a `*.trycloudflare.com` hostname. This prevents a forged public issue comment from redirecting the OIDC bearer token to an arbitrary endpoint.
 - Every `/echo` request must carry a valid short-lived GitHub Actions OIDC token. The server verifies its RS256 signature and requires the expected issuer, audience, repository, workflow file, branch, and same workflow run ID.
-- The server job has only `contents: read` and `issues: write`; the client job has `contents: read`, `issues: read`, and `id-token: write`. The client does not receive issue-write permission, and the server does not receive OIDC-token minting permission.
+- The server job has only `actions: read`, `contents: read`, and `issues: write`; the client job has `contents: read`, `issues: read`, and `id-token: write`. The client does not receive issue-write permission, and the server does not receive OIDC-token minting permission.
 - OIDC tokens travel only in the HTTPS Authorization header and are never written to issue comments or benchmark artifacts. The server caches a verified token only until its signed `exp` time. The regular GitHub API token is used only for release metadata and issue-comment coordination.
 - Payloads are capped at 1 MiB and must match the declared SHA-256 digest.
 - Only synthetic generated data is sent.
