@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #define DOMAIN 65536u
 #define OPS 8000000u
@@ -66,6 +67,24 @@ static uint16_t *build_node(unsigned n) {
     }
     return t;
 }
+static uint16_t *load_fused(const char *path) {
+    FILE *fp=fopen(path,"rb");
+    if(!fp) { perror("open compiled LUT"); return NULL; }
+    unsigned char magic[8], raw[DOMAIN*2u];
+    const unsigned char expected[8]={'M','F','L','U','T','1',0,0};
+    if(fread(magic,1,8,fp)!=8 || memcmp(magic,expected,8)!=0 ||
+       fread(raw,1,sizeof(raw),fp)!=sizeof(raw) || fgetc(fp)!=EOF) {
+        fprintf(stderr,"COMPILED_LUT_FORMAT_FAIL\\n");
+        fclose(fp);
+        return NULL;
+    }
+    fclose(fp);
+    uint16_t *table=malloc(DOMAIN*sizeof(*table));
+    if(!table) return NULL;
+    for(uint32_t i=0;i<DOMAIN;i++)
+        table[i]=(uint16_t)raw[i*2u] | ((uint16_t)raw[i*2u+1u]<<8);
+    return table;
+}
 static uint16_t *build_fused(void) {
     uint16_t*t=malloc(DOMAIN*sizeof(*t)); if(!t)return NULL;
     for(uint32_t k=0;k<DOMAIN;k++) t[k]=fabric_direct(k);
@@ -100,9 +119,9 @@ static void bench(const char*name,unsigned mode,uint16_t *const t[4],const uint1
     printf("FABRIC_CASE mode=%s working_set_bytes=%u ops=%u median_seconds=%.6f ops_per_second=%.0f ns_per_op=%.2f\n",
         name,bytes,OPS,elapsed,OPS/elapsed,elapsed*1e9/OPS);
 }
-int main(void) {
+int main(int argc,char **argv) {
     uint16_t*t[4]; for(unsigned n=0;n<4;n++) if(!(t[n]=build_node(n))) return 2;
-    uint16_t*fused=build_fused(); if(!fused)return 2;
+    uint16_t*fused=argc>1?load_fused(argv[1]):build_fused(); if(!fused)return 2;
     uint8_t*packed=build_packed(); if(!packed)return 2;
     for(uint32_t k=0;k<DOMAIN;k++) {
         uint16_t expected=fabric_direct(k);
