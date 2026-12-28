@@ -71,8 +71,12 @@ def main():
         if not controller.ready.wait(10):
             raise AssertionError("both TLS-authenticated peers did not join")
         if not controller.result.wait(15):
+            controller.close()
+            for thread in threads:
+                thread.join(5)
             raise AssertionError(
-                "both directed transfers did not complete: %r" % controller.result_record
+                "both directed transfers did not complete; reports=%r worker_errors=%r"
+                % (controller.result_record, errors)
             )
         controller.close()
         for thread in threads:
