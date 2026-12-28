@@ -51,3 +51,22 @@ silicon. The design interface now contains the programming bus and computation
 data path, but a real design still needs a selected SRAM component/macro,
 bidirectional bus wrapper, safe completion timing adapter, voltage/temperature
 timing closure, hazard/metastability analysis, and FPGA/ASIC mapping.
+
+
+## Independent per-bank timing stress
+
+The latest testbench revision assigns different read and write completion
+delays to each simulated bank:
+
+| Tile | Read completion delay | Write completion delay |
+|---|---:|---:|
+| T00 | 4 simulation units | 5 simulation units |
+| T01 | 6 simulation units | 7 simulation units |
+| T10 | 8 simulation units | 9 simulation units |
+| T11 | 10 simulation units | 11 simulation units |
+
+This deliberately prevents the four memory interfaces from appearing to
+complete in lockstep. The asynchronous request/acknowledge network must wait
+for each local completion and still preserve the end-to-end result and
+backpressure protocol. These values are simulation-only stress parameters,
+not physical SRAM access-time claims.

@@ -1,6 +1,9 @@
 `timescale 1ns/1ps
 
-module mf_async_sram_programmable_128x8_model (
+module mf_async_sram_programmable_128x8_model #(
+    parameter integer READ_DELAY = 4,
+    parameter integer WRITE_DELAY = 5
+) (
     input wire [6:0] address,
     input wire [7:0] data_in,
     input wire ce_n,
@@ -28,14 +31,14 @@ module mf_async_sram_programmable_128x8_model (
     always @(negedge ce_n) begin
         cycle_done = 1'b0;
         if (!we_n) begin
-            #5;
+            #WRITE_DELAY;
             if (!ce_n && oe_n && !we_n) begin
                 mem[address] = data_in;
                 write_count = write_count + 1;
                 cycle_done = 1'b1;
             end
         end else begin
-            #4;
+            #READ_DELAY;
             if (!ce_n && !oe_n && we_n) begin
                 data_out = mem[address];
                 read_count = read_count + 1;
@@ -113,19 +116,19 @@ module tb_matrixflow_fp4_sram_loader_array_2x2;
         .sram_ce_n11(ce11), .sram_oe_n11(oe11), .sram_we_n11(we11), .sram_done11(done11)
     );
 
-    mf_async_sram_programmable_128x8_model mem00(
+    mf_async_sram_programmable_128x8_model #(.READ_DELAY(4), .WRITE_DELAY(5)) mem00(
         .address(a00),.data_in(di00),.ce_n(ce00),.oe_n(oe00),.we_n(we00),
         .data_out(do00),.cycle_done(done00),.write_count(wr00),.read_count(rd00)
     );
-    mf_async_sram_programmable_128x8_model mem01(
+    mf_async_sram_programmable_128x8_model #(.READ_DELAY(6), .WRITE_DELAY(7)) mem01(
         .address(a01),.data_in(di01),.ce_n(ce01),.oe_n(oe01),.we_n(we01),
         .data_out(do01),.cycle_done(done01),.write_count(wr01),.read_count(rd01)
     );
-    mf_async_sram_programmable_128x8_model mem10(
+    mf_async_sram_programmable_128x8_model #(.READ_DELAY(8), .WRITE_DELAY(9)) mem10(
         .address(a10),.data_in(di10),.ce_n(ce10),.oe_n(oe10),.we_n(we10),
         .data_out(do10),.cycle_done(done10),.write_count(wr10),.read_count(rd10)
     );
-    mf_async_sram_programmable_128x8_model mem11(
+    mf_async_sram_programmable_128x8_model #(.READ_DELAY(10), .WRITE_DELAY(11)) mem11(
         .address(a11),.data_in(di11),.ce_n(ce11),.oe_n(oe11),.we_n(we11),
         .data_out(do11),.cycle_done(done11),.write_count(wr11),.read_count(rd11)
     );
