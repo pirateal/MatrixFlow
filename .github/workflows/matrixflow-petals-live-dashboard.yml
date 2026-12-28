@@ -19,13 +19,13 @@ permissions:
 
 concurrency:
   group: matrixflow-petals-live-dashboard-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
-  MODEL_NAME: HuggingFaceTB/SmolLM-135M-Instruct
-  MF_MODEL_KEY: smollm135m
+  MODEL_NAME: bigscience/bloom-1b1
+  MF_MODEL_KEY: bloom1b1
   MF_DHT_PREFIX: matrixflow-live-dashboard-${{ github.run_id }}
-  MF_EXPECTED_BLOCKS: "30"
+  MF_EXPECTED_BLOCKS: "24"
   MF_EXPECTED_WORKERS: "4"
   MF_ROUTE_TIMEOUT: "900"
   MF_RPC_REQUEST_TIMEOUT: "180"
@@ -54,17 +54,17 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { peer_name: peer-0, peer_blocks: "0:8" }
-          - { peer_name: peer-1, peer_blocks: "8:16" }
-          - { peer_name: peer-2, peer_blocks: "16:23" }
-          - { peer_name: peer-3, peer_blocks: "23:30" }
+          - { peer_name: peer-0, peer_blocks: "0:6" }
+          - { peer_name: peer-1, peer_blocks: "6:12" }
+          - { peer_name: peer-2, peer_blocks: "12:18" }
+          - { peer_name: peer-3, peer_blocks: "18:24" }
     env:
       PEER_NAME: ${{ matrix.peer_name }}
       PEER_BLOCKS: ${{ matrix.peer_blocks }}
       GITHUB_TOKEN: ${{ github.token }}
       GITHUB_REPOSITORY: ${{ github.repository }}
       GITHUB_RUN_ID: ${{ github.run_id }}
-      MF_CLIENT_JOB_NAME: "Petals dashboard / SmolLM-135M on four CPU workers"
+      MF_CLIENT_JOB_NAME: "Petals dashboard / BLOOM-1.1B on four CPU workers"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
