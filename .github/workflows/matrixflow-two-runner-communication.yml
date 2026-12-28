@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   issues: write
   id-token: write
 
@@ -132,7 +133,8 @@ jobs:
           token="$(printf '%s' "$oidc" | jq -r .value)"
           test -n "$token" && test "$token" != null
           echo "::add-mask::$token"
-          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
+          RUN_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | jq -r .created_at)"
+          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&since=$RUN_CREATED_AT")"
           URL="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_GATEWAY" '.[] | select(.body | contains($marker)) | .body' | sed -n 's/.*url=//p' | head -1)"
           test -n "$URL"
           sudo env MFC_TOKEN="$token" python -u experiments/network_controller/mvtcp_tun_worker.py \
@@ -158,7 +160,8 @@ jobs:
           set -euo pipefail
           B_READY=""
           for i in $(seq 1 180); do
-            comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
+            RUN_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | jq -r .created_at)"
+          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&since=$RUN_CREATED_AT")"
             B_READY="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_BOB_READY" '.[] | select(.body | contains($marker)) | .body' | head -1)"
             [ -n "$B_READY" ] && break
             sleep 2
@@ -179,7 +182,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          COMMENTS="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
+          RUN_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | jq -r .created_at)"
+          COMMENTS="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&since=$RUN_CREATED_AT")"
           B_READY="$(printf '%s' "$COMMENTS" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_BOB_READY" '.[] | select(.body | contains($marker)) | .body')"
           USER_NAME="$(printf '%s' "$B_READY" | sed -n 's/.*user=\([^ ]*\).*/\1/p')"
           test -n "$USER_NAME"
@@ -256,7 +260,8 @@ jobs:
             [ ! -f "$f" ] || sudo kill "$(cat "$f")" 2>/dev/null || true
           done
           for i in $(seq 1 60); do
-            comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc" 2>/dev/null || echo '[]')"
+            RUN_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" 2>/dev/null | jq -r .created_at)"
+          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&since=$RUN_CREATED_AT" 2>/dev/null || echo '[]')"
             printf '%s' "$comments" | jq -e --arg marker "MFCOMM_${GITHUB_RUN_ID}_BOB_PASS" 'any(.[]; .body | contains($marker))' >/dev/null && break
             sleep 2
           done
@@ -293,7 +298,8 @@ jobs:
           CLIENT_KEY=""
           ALICE_READY=""
           for i in $(seq 1 180); do
-            comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
+            RUN_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | jq -r .created_at)"
+          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&since=$RUN_CREATED_AT")"
             URL="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_GATEWAY" '.[] | select(.body | contains($marker)) | .body' | sed -n 's/.*url=//p')"
             CLIENT_KEY="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_CLIENT_KEY" '.[] | select(.body | contains($marker)) | .body' | sed -n 's/.*key=//p' | head -1)"
             ALICE_READY="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_ALICE_READY" '.[] | select(.body | contains($marker)) | .body')"
@@ -321,7 +327,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
+          RUN_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | jq -r .created_at)"
+          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&since=$RUN_CREATED_AT")"
           URL="$(printf '%s' "$comments" | jq -r --arg marker "MFCOMM_${GITHUB_RUN_ID}_GATEWAY" '.[] | select(.body | contains($marker)) | .body' | sed -n 's/.*url=//p')"
           oidc="$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mfc-user-bob")"
@@ -377,7 +384,8 @@ jobs:
           DONE=0
           SERVER_DONE=0
           for i in $(seq 1 300); do
-            comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&sort=created&direction=desc")"
+            RUN_CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | jq -r .created_at)"
+          comments="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments?per_page=100&since=$RUN_CREATED_AT")"
             if printf '%s' "$comments" | jq -e --arg marker "MFCOMM_${GITHUB_RUN_ID}_DONE" 'any(.[]; .body | contains($marker))' >/dev/null; then DONE=1; fi
             if ! kill -0 "$(cat /tmp/mf-bidir-server.pid)" 2>/dev/null; then
               if grep -q "MFCOMM_SERVER_PASS" /tmp/mf-bidir-server.log; then SERVER_DONE=1; else cat /tmp/mf-bidir-server.log; exit 1; fi
