@@ -109,6 +109,8 @@ def run_worker(node):
         for d in ["/var/log/slurm","/var/spool/slurmctld","/var/spool/slurmd"]:
             run(["sudo","mkdir","-p",d])
         run(["sudo","chown","-R","slurm:slurm","/var/log/slurm","/var/spool/slurmctld","/var/spool/slurmd"])
+        bench=pathlib.Path(__file__).with_name("slurm_cpu_bench.cpp")
+        run(["g++","-O3","-march=native","-std=c++17",str(bench),"-o","/tmp/mf-slurm-bench"],60)
         run(["sudo","systemctl","restart","munge"])
         run(["munge","-n"],10)
         run(["sudo","systemctl","restart","slurmd"])
