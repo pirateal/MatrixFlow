@@ -90,18 +90,31 @@ jobs:
           done
           test -n "$URL"
           HOST="${URL#https://}"
-          DNS_READY=0
-          for attempt in $(seq 1 60); do
-            if getent ahostsv4 "$HOST" >/dev/null 2>&1; then
-              DNS_READY=1
-              break
-            fi
-            sleep 2
-          done
-          if [ "$DNS_READY" -ne 1 ]; then
-            echo "::error::Quick Tunnel hostname did not resolve before rendezvous publication"
-            exit 1
-          fi
+          PYTHONPATH=experiments/network_node python - "$HOST" <<'PY'
+          import json
+          import socket
+          import sys
+          import time
+          from reverse_tcp_bridge import resolve_doh
+
+          host = sys.argv[1]
+          for attempt in range(1, 61):
+              try:
+                  addresses = [item[4][0] for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
+              except OSError:
+                  addresses = resolve_doh(host, timeout=5)
+              if addresses:
+                  print(json.dumps({
+                      "event": "quick_tunnel_dns_ready",
+                      "attempt": attempt,
+                      "address_count": len(set(addresses)),
+                      "resolver": "system_or_https_doh",
+                  }), flush=True)
+                  break
+              time.sleep(2)
+          else:
+              raise SystemExit("Quick Tunnel hostname did not resolve using system DNS or HTTPS DoH")
+          PY
           WS_URL="${URL/https:/wss:}/mfrpc"
           python experiments/network_node/reverse_tcp_bridge.py controller \
             --bind 127.0.0.1 --port 8765 \
