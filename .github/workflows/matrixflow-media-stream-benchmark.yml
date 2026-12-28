@@ -1,0 +1,41 @@
+name: MatrixFlow Packed Media Stream Benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/media_stream_bench.c"
+      - ".github/workflows/matrixflow-media-stream-benchmark.yml"
+permissions:
+  contents: read
+jobs:
+  media-stream:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner
+        run: |
+          mkdir -p media-results
+          { date -u; lscpu; echo '--- cache hierarchy ---'; for d in /sys/devices/system/cpu/cpu0/cache/index*; do echo "[$d]"; cat "$d"/{level,type,size,coherency_line_size} 2>/dev/null || true; done; } > media-results/runner.txt
+      - name: Compile streaming benchmark
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/cache_circuits/media_stream_bench.c -o media-results/media_stream_bench
+      - name: Run media buffer correctness and streaming profiles
+        run: |
+          ./media-results/media_stream_bench | tee media-results/media-stream.jsonl
+          python - <<'PY'
+          import json
+          rows=[json.loads(line) for line in open("media-results/media-stream.jsonl") if line.startswith("{")]
+          assert rows[0]["schema"] == "matrixflow-media-stream-v1"
+          assert rows[0]["correctness"] == "PASS"
+          assert len(rows) == 5, len(rows)
+          assert all(r.get("checksum") for r in rows[1:])
+          print("Media stream output validation passed.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-media-stream-${{ github.run_id }}
+          path: media-results/
+          retention-days: 14
