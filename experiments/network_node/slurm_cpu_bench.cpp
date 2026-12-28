@@ -6,10 +6,10 @@
 
 static constexpr uint64_t ITERATIONS_PER_SEGMENT = 30000000ULL;
 
-static uint64_t segment(uint64_t index) {
+static uint64_t segment(uint64_t index, uint64_t iterations) {
     uint64_t x = 0x9e3779b97f4a7c15ULL ^ (index * 0xd6e8feb86659fd93ULL);
     uint64_t sum = 0;
-    for (uint64_t i = 0; i < ITERATIONS_PER_SEGMENT; ++i) {
+    for (uint64_t i = 0; i < iterations; ++i) {
         x ^= x >> 12;
         x ^= x << 25;
         x ^= x >> 27;
@@ -20,9 +20,12 @@ static uint64_t segment(uint64_t index) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) return 2;
+    if (argc != 2 && argc != 3) return 2;
     const int segments = std::atoi(argv[1]);
-    if (segments <= 0 || segments > 1024) return 2;
+    const uint64_t iterations = argc == 3
+        ? static_cast<uint64_t>(std::strtoull(argv[2], nullptr, 10))
+        : ITERATIONS_PER_SEGMENT;
+    if (segments <= 0 || segments > 1024 || iterations == 0) return 2;
     const int tasks = std::getenv("SLURM_NTASKS")
         ? std::atoi(std::getenv("SLURM_NTASKS")) : 1;
     const int rank = std::getenv("SLURM_PROCID")
@@ -34,11 +37,11 @@ int main(int argc, char **argv) {
 
     if (tasks == 1) {
         for (int i = 0; i < segments; ++i) {
-            hashes[i] = segment(static_cast<uint64_t>(i));
+            hashes[i] = segment(static_cast<uint64_t>(i), iterations);
         }
     } else {
         if (tasks != segments || rank >= segments) return 4;
-        hashes[rank] = segment(static_cast<uint64_t>(rank));
+        hashes[rank] = segment(static_cast<uint64_t>(rank), iterations);
     }
 
     const auto stop = std::chrono::steady_clock::now();
