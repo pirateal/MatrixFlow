@@ -118,7 +118,15 @@ jobs:
             sleep 2
           done
           test -s results/api-base-url.txt
-          TUNNEL_URL="$(cat results/api-base-url.txt)"
+          TUNNEL_URL="$(tr -d '\\r\\n' < results/api-base-url.txt | xargs)"
+          python3 - "$TUNNEL_URL" <<'PY'
+          import sys
+          from urllib.parse import urlparse
+          u = urlparse(sys.argv[1])
+          if u.scheme != "https" or not u.hostname or not u.hostname.endswith(".trycloudflare.com"):
+              raise SystemExit(f"Invalid Cloudflare tunnel URL: {sys.argv[1]!r}")
+          print(f"Validated public tunnel host: {u.hostname}")
+          PY
           for attempt in $(seq 1 30); do
             if curl --fail --silent --max-time 10 "$TUNNEL_URL/health" >/dev/null; then
               break
@@ -129,10 +137,10 @@ jobs:
           API_KEY="$(cat results/api-key.txt)"
           echo "::add-mask::$API_KEY"
           curl --fail --silent --show-error --max-time 90 \\
-            "$TUNNEL_URL/v1/models" -H "Authorization: Bearer $API_KEY" \\
+            --url "$TUNNEL_URL/v1/models" -H "Authorization: Bearer $API_KEY" \\
             | tee results/public-models.json
           curl --fail --silent --show-error --max-time 180 \\
-            "$TUNNEL_URL/v1/chat/completions" \\
+            --url "$TUNNEL_URL/v1/chat/completions" \\
             -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \\
             -d '{"model":"DeepSeek-V2-Lite-Chat.Q4_K_M.gguf","messages":[{"role":"user","content":"Reply with exactly: MatrixFlow API online."}],"max_tokens":24,"stream":false}' \\
             | tee results/public-chat-smoke-test.json
