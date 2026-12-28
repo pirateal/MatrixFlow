@@ -174,7 +174,10 @@ def session_marker():
     return str(os.environ["GITHUB_RUN_ID"]) + "-" + str(os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
 
 
-def validate_rendezvous(comment_body, verifier):
+def validate_rendezvous(comment, verifier):
+    if comment.get("user", {}).get("login") != "github-actions[bot]":
+        return None
+    comment_body = comment.get("body", "")
     marker = f"<!-- MF-MUX-CF:{session_marker()} -->"
     if marker not in comment_body:
         return None
@@ -198,7 +201,7 @@ def wait_for_rendezvous(timeout=100):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         for comment in fetch_comments():
-            url = validate_rendezvous(comment.get("body", ""), verifier)
+            url = validate_rendezvous(comment, verifier)
             if url:
                 print("AUTHENTICATED_RENDEZVOUS", url, flush=True)
                 return url
@@ -438,6 +441,8 @@ def wait_for_both_workers(timeout=60):
     while time.monotonic() < deadline:
         found = set()
         for comment in fetch_comments():
+            if comment.get("user", {}).get("login") != "github-actions[bot]":
+                continue
             body = comment.get("body", "")
             for marker in markers:
                 if marker in body and '"status": "pass"' in body:
