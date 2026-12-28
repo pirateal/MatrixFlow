@@ -42,7 +42,7 @@ class AdaptiveLatticeCoalescer:
     def __init__(
         self,
         *,
-        max_tiles: int = 32,
+        max_tiles: int = 128,
         max_frame_bytes: int = 64 * 1024,
         max_queue_delay_ms: float = 5.0,
         clock: Callable[[], float] = time.monotonic,
@@ -121,15 +121,16 @@ class AdaptiveLatticeCoalescer:
         self, tile: LatticeTile, *, now: float | None = None
     ) -> tuple[CoalescedBatch, ...]:
         current = self._now(now)
-        emitted: list[CoalescedBatch] = []
-
-        due = self.flush_if_due(now=current)
-        if due is not None:
-            emitted.append(due)
-
+        # Validate before mutating the queue. An invalid incoming tile must not
+        # cause an otherwise due batch to be flushed and lost to the caller.
         tile_bytes = estimate_request_frame_bytes(tile)
         if tile_bytes > self.max_frame_bytes:
             raise ValueError("single tile exceeds configured frame budget")
+
+        emitted: list[CoalescedBatch] = []
+        due = self.flush_if_due(now=current)
+        if due is not None:
+            emitted.append(due)
 
         if self._pending and any(
             existing.tile_id == tile.tile_id for existing in self._pending

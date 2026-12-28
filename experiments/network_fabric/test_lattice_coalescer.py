@@ -78,6 +78,25 @@ class LatticeCoalescerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "single tile"):
             coalescer.add(tile, now=0)
 
+    def test_default_policy_allows_up_to_128_tiles(self):
+        coalescer = AdaptiveLatticeCoalescer()
+        self.assertEqual(coalescer.max_tiles, 128)
+        self.assertEqual(coalescer.max_frame_bytes, 64 * 1024)
+        self.assertEqual(coalescer.max_queue_delay_ms, 5.0)
+
+    def test_invalid_tile_does_not_flush_due_pending_batch(self):
+        coalescer = AdaptiveLatticeCoalescer(
+            max_tiles=8, max_frame_bytes=150, max_queue_delay_ms=5
+        )
+        first = make_tile(1)
+        too_large = make_tile(2, rows=16, cols=16)
+        coalescer.add(first, now=1.0)
+        with self.assertRaisesRegex(ValueError, "single tile"):
+            coalescer.add(too_large, now=1.010)
+        self.assertEqual(coalescer.pending_tiles, 1)
+        flushed = coalescer.flush(now=1.010)
+        self.assertEqual(flushed.tiles, (first,))
+
     def test_zero_delay_flushes_on_next_add(self):
         coalescer = AdaptiveLatticeCoalescer(
             max_tiles=8, max_queue_delay_ms=0

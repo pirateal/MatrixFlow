@@ -133,3 +133,29 @@ The first coalescer implementation groups compatible tiles while enforcing three
 Tile order is preserved. Duplicate tile IDs are separated into different batches because MFLB v1 requires IDs to be unique within a frame. An individual tile that cannot fit its configured frame budget is rejected rather than silently fragmented.
 
 The current policy is bounded and time/size adaptive, but its default thresholds are conservative configuration values, not learned values. Once the 1/8/32/128 tile sweep has repeatable results, the scheduler can tune the tile/byte target from observed RTT, throughput, queue depth and the caller's latency budget. That feedback controller should be introduced separately from this deterministic packing layer.
+
+
+## Verified batch-size sweep — 2026-12-28
+
+[GitHub Actions run #52223792326](https://github.com/pirateal/MatrixFlow/actions/runs/52223792326) completed successfully with both Ubuntu x86-64 server and Ubuntu ARM64 client jobs. The server-side unit suite passed **37 tests**, including MFLB framing, coalescer limits, queue deadlines, duplicate-ID handling, and bounded DNS retry behavior.
+
+All measurements use the same established TLS connection. Each tile is an 8x8 FP4 tile, so the workload performs 64 additions per tile. Three repetitions were collected for each size; reported throughput is the median end-to-end logical addition rate for each path.
+
+| Tiles | FP4 additions | Individual requests (median) | One coalesced request (median) | Speedup | Application frame bytes reduced |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 64 | 56.8 ms | 58.8 ms | 0.92x | 0.00% |
+| 8 | 512 | 388.1 ms | 50.5 ms | 7.69x | 47.73% |
+| 32 | 2,048 | 1.653 s | 53.4 ms | 30.95x | 52.84% |
+| 128 | 8,192 | 6.446 s | 58.0 ms | 112.73x | 54.12% |
+
+All individual and coalesced responses passed exact FP4 result comparison and SHA-256 frame verification. The 128-tile request and result remained well below the 64 KiB coalescer frame budget.
+
+### Interpretation and current policy
+
+- One tile should be sent directly; coalescing a single tile adds a small amount of local framing/policy overhead and did not improve latency.
+- Eight tiles already amortise the sequential HTTPS round trips substantially on this tunnel route.
+- Larger groups gain more throughput. The 128-tile test reached a median end-to-end rate of about 141,247 logical FP4 additions/s compared with about 1,271 additions/s when the same work was sent as 128 serial requests.
+- This ratio is specific to sequential request/response dispatch through a temporary Cloudflare tunnel. It does not compare against pipelined or multiplexed requests, direct sockets, or a faster LAN, and does not establish an arithmetic-kernel speedup.
+- The coalescer's default maximum is therefore set to 128 tiles, with a 64 KiB encoded-request budget and 5 ms oldest-item deadline. Whichever limit is hit first flushes the batch. This is a measured experimental cap, not a universal optimum; the scheduler should retain per-workload latency budgets and later learn from actual transport metrics.
+
+The current implementation is bounded by tile count, encoded bytes and queue residence time. The next adaptive-controller step should change these limits only from measured RTT, throughput, backlog and caller latency requirements. It must not wait indefinitely just to create a larger packet.
