@@ -155,3 +155,12 @@ On an AMD EPYC 7763 runner (32 KiB L1 data per core, 512 KiB L2 per core, 32 MiB
 The packed representation saves 25% memory but is about **2.3× slower** than the straightforward 16-bit fused table on this runner. The bit extraction requires extra dependent byte accesses and shifts, which cost more than the saved cache footprint in this test. This is a useful negative result: maximum bit density is not automatically maximum compute throughput. Keep the 16-bit aligned table as the speed baseline; retain 12-bit packing as a capacity-oriented option for workloads where the larger table causes cache-level misses.
 
 The workflow now validates four benchmark modes and all 65,536 truth-table entries. Next compare an aligned 16-bit table with cache-line-padded layouts and vectorized multi-request lookup. The key design metric is effective requests/second per cache byte, not density alone.
+
+
+## Vectorised cache-resident execution experiment
+
+New source: `experiments/cache_logic/fp4_cache_vector.c`.
+
+The next test keeps the fused 256 KiB table (65,536 × 32-bit entries) and compares scalar random lookup, eight independent scalar lookup streams (software unrolling), and AVX2 eight-lane gather when supported. The same pre-generated key array is replayed by all implementations, with separate random and permuted-sequential key patterns. Each implementation must produce the same XOR checksum. The truth table is exhaustively checked against the direct four-node reference before timing.
+
+The key array is 4 MiB and is intentionally separate from the lookup table so both input-stream and table working sets are visible. This tests whether vector gather increases independent cache requests in flight, and whether address locality matters more than vector width. AVX2 is runtime-detected; non-AVX2 systems still run scalar and unrolled modes. Results are CPU-specific software throughput and do not imply clock-free execution.
