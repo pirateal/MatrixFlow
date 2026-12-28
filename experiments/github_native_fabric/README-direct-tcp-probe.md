@@ -7,7 +7,7 @@ Probe: `experiments/github_native_fabric/tcp_reachability_probe.py`
 
 ## Result
 
-The five-runner cohort acquired successfully and all five workers completed the probe. Each worker opened a temporary TCP listener on a role-specific port, published its public-facing address as a short-lived workflow artifact, waited for all five endpoints, and attempted outbound TCP handshakes to each of the other four workers.
+The five-runner cohort acquired successfully and all five workers completed the probe. Each worker launched a temporary TCP listener process on a role-specific port, published its public-facing address as a short-lived workflow artifact, waited for all five endpoints, and attempted outbound TCP handshakes to each of the other four workers. The initial run did not include a local loopback readiness handshake before endpoint publication.
 
 | Metric | Result |
 |---|---:|
@@ -23,7 +23,7 @@ All five workers reported `TCP_DIRECT_SUMMARY ... outbound_pass=0/4`. Every dire
 
 ## Interpretation
 
-This is evidence that the tested GitHub-hosted runner environment does not permit direct inbound TCP connectivity between these ephemeral worker VMs on the tested ports. It is not evidence that TCP is generally unsuitable, nor that all GitHub networking paths are blocked. The probe tested one direct public-IP listener topology and one port range.
+This is strong evidence that the tested GitHub-hosted runner environment does not permit direct inbound TCP connectivity between these ephemeral worker VMs on the tested ports, but the first run's listener readiness was not independently verified by loopback. The four successful loopback checks in the follow-up support that the listener process can bind locally; the cancelled fifth job prevents a complete repeated mesh test. It is not evidence that TCP is generally unsuitable, nor that all GitHub networking paths are blocked. The probe tested one direct public-IP listener topology and one port range.
 
 The earlier five-node FP4 artifact experiment remains valid as a store-and-forward exchange, but it is not a live peer network. This test establishes the distinction empirically.
 
