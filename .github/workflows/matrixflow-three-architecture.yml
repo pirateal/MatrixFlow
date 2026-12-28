@@ -50,6 +50,10 @@ jobs:
         run: |
           cc -O2 -std=c11 -Wall -Wextra -Werror experiments/runner_probe/matrixflow_cpu_features.c experiments/runner_probe/test_cpu_feature_api.c -o test_cpu_feature_api
           ./test_cpu_feature_api
+      - name: Capture guest-visible CPU, cache, memory and device inventory
+        run: |
+          python experiments/runner_probe/probe.py > runner-inventory.json
+          cat runner-inventory.json
       - name: Detect hardware and OS-usable CPU instruction features
         run: |
           cc -O2 -std=c11 -Wall -Wextra -Werror experiments/runner_probe/matrixflow_cpu_features.c experiments/runner_probe/cpu_feature_probe.c -o cpu_feature_probe
@@ -73,6 +77,12 @@ jobs:
         with:
           name: native-results-${{ matrix.os }}
           path: native-results.json
+          if-no-files-found: error
+      - name: Preserve per-run runner hardware inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: runner-inventory-${{ matrix.os }}
+          path: runner-inventory.json
           if-no-files-found: error
       - name: Preserve runtime CPU feature report
         uses: actions/upload-artifact@v4
