@@ -230,11 +230,23 @@ The existing quality/storage selector was run separately and selected `int4_fall
 
 The result rejects this shared-basis rank-8 geometry for these pretrained weights, not the broader MatrixFlow approach. The next lattice experiment needs a different multidimensional structure—such as expert-local bases or limited sharing between similar experts, plus local nonlinear interactions and selectively placed residuals.
 
+## 17-token Qwen3 KV page-boundary prefill
+
+checkpoint_qwen3_kv_page_boundary.py extends the model-produced layer-0 attention path to a 17-token prompt. The pinned Qwen3 tokenizer supplies exactly 16 text tokens; BOS is prepended to make 17 total. The runner uses the real checkpoint embedding rows and layer-0 Q/K/V/O, Q/K normalization, RoPE, causal GQA, residual/post-attention RMSNorm and router. It records the real top-8 route for every token, but deliberately does not download or execute expert MLP banks in this page-storage experiment.
+
+The CPU workflow checkpoint-qwen3-17-token-kv-page-boundary passed in run [52294835233](https://github.com/pirateal/MatrixFlow/actions/runs/52294835233). The final attention probability tensor is [32, 17]; the maximum per-head probability-sum error is 2.384185791015625e-7. The 17 token routes cover 24 unique expert IDs. The runner fetched 38,298,112 bytes (36.524 MiB) across 13 tensor records in one Safetensors shard, without downloading the full embedding matrix or checkpoint.
+
+Each token's actual post-RoPE K and V tensors were serialized as BF16 and appended to the file-backed payload cache. Token 16 completed page 0; token 17 allocated page 1. The page table is [16, 1] tokens. All 34,816 logical payload bytes were read back both token-by-token and as a contiguous sequence with exact byte equality. Two 32 KiB pages allocate 65,536 physical bytes, leaving 30,720 bytes of internal fragmentation.
+
+Artifact: [17-token page-boundary report](https://github.com/pirateal/MatrixFlow/actions/runs/52294835233/artifacts/18049992125).
+
+This remains a one-layer prefill reference: the 17 prompt tokens are supplied together, expert MLPs and later layers are not run, and the file-backed mmap is local temporary-file storage—not an NVMe, remote-tier, RDMA, or throughput benchmark.
+
 ## Current limitations
 
 - This remains a control/memory architecture reference, not a complete model runtime.
-- The KV runtime now has bounded memory and local file-backed mmap payload pages, and the two-token Qwen3 path verifies real BF16 K/V bytes by exact write/read round trip. Host/NVMe/remote tier transfers, actual DMA/CXL/RDMA, page eviction/replacement, long-context paging and KV compression/quantization are not implemented. Tier labels remain metadata, not measured physical placement.
-- Real checkpoint weights have now been executed with synthetic activations and model-produced token activations. The real-input path includes two-token sequential layer-0 attention at positions 0 and 1, non-zero RoPE, per-step K/V cache append, actual routing and selected MoE experts. It remains one layer and two supplied tokens; later transformer layers and autoregressive generation are not executed.
+- The KV runtime has bounded memory and local file-backed mmap payload pages. The real two-token path verifies exact BF16 K/V round-trip in one page; the 17-token Qwen3 path verifies exact round-trip across a 16-token page boundary. Host/NVMe/remote tier transfers, actual DMA/CXL/RDMA, page eviction/replacement, long-context paging and KV compression/quantization are not implemented. Tier labels remain metadata, not measured physical placement.
+- Real checkpoint weights have now been executed with synthetic activations and model-produced token activations. The two-token path includes sequential layer-0 attention, non-zero RoPE, actual routing and selected MoE experts. The 17-token prefill path executes layer-0 attention and top-8 routing across a page boundary, but not the expert MLPs. Later transformer layers and autoregressive generation are not executed.
 - Shared-basis and expert-local rank-8/16 lattice bases are rejected for accuracy. The expert-local rank-32 lattice + INT4 residual has passed the quality selector and beaten INT4 on two dynamic synthetic routes, one BOS activation, and both tokens in a real-tokenizer two-token sequential layer-0 pass. Evidence remains limited to layer 0 and this very short input.
 - Tool calls use a generic JSON event; actual model templates and constrained decoding must be added per checkpoint.
 - No model is fully generated end-to-end by this branch yet.
@@ -242,14 +254,12 @@ The result rejects this shared-basis rank-8 geometry for these pretrained weight
 
 ## Next gates
 
-1. Extend the real-input path to a short 4–8 token prompt and cross a KV page boundary, validating cache append, page-table updates and causal masks.
-2. Carry model-produced activations through consecutive transformer layers and compare INT4 against the rank-32 hybrid on additional layers and routes.
-3. Measure expert-union residency, cache hit rates, weight-transfer costs and per-token latency on the CPU runner; keep INT4 as fallback.
-4. Extend real K/V payload tests to a prompt that crosses the 16-token page boundary; verify page-table state and exact readback across pages.
-5. Add explicit spill/move operations between local, host, NVMe and remote payload backends, with actual I/O accounting, before claiming tiered storage.
-6. Connect the MoE router/dispatch and KV page table to a common execution plan and the MHRF worker fabric.
-7. Integrate the allowlisted tool broker with a checkpoint-specific generation adapter and test tool-call/resume against real model output.
-8. Only then design the hardware-facing interface for router, page-table, expert-cache and tool-event controllers.
+1. Carry model-produced activations through consecutive transformer layers and compare INT4 against the rank-32 hybrid on additional layers and dynamic routes.
+2. Measure expert-union residency, cache hit rates, weight-transfer costs and per-token latency on the CPU runner; keep INT4 as fallback.
+3. Add explicit spill/move operations between local, host, NVMe and remote payload backends, with real I/O accounting, before claiming tiered storage.
+4. Connect the MoE router/dispatch and KV page table to a common execution plan and the MHRF worker fabric.
+5. Integrate the allowlisted tool broker with a checkpoint-specific generation adapter and test tool-call/resume against real model output.
+6. Only then design the hardware-facing interface for router, page-table, expert-cache and tool-event controllers.
 
 ## Engineering boundary
 
