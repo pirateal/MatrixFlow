@@ -476,6 +476,52 @@ def run_matrixflow_comparison(
     weighted_local_policy = (down_local_policy * route.unsqueeze(1)).sum(dim=0)
     local_lattice_seconds = time.perf_counter() - local_started
 
+    # Rank sweep on the same real tensors and input. The base-only candidates
+    # are diagnostics only; no accuracy claim is implied by their size.
+    rank_sweep_started = time.perf_counter()
+    local_rank_sweep: dict[str, Any] = {}
+    for sweep_rank in (16, 32):
+        if sweep_rank <= rank:
+            continue
+        gate_sweep, gate_sweep_records = _expert_local_lattice_projection(
+            banks["gate_proj"], activation, rank=sweep_rank,
+            retain_base_for_diagnostics=True,
+        )
+        up_sweep, up_sweep_records = _expert_local_lattice_projection(
+            banks["up_proj"], activation, rank=sweep_rank,
+            retain_base_for_diagnostics=True,
+        )
+        hidden_sweep = F.silu(gate_sweep) * up_sweep
+        down_sweep, down_sweep_records = _expert_local_lattice_projection(
+            banks["down_proj"], hidden_sweep, rank=sweep_rank,
+            retain_base_for_diagnostics=True,
+        )
+        weighted_sweep = (down_sweep * route.unsqueeze(1)).sum(dim=0)
+        sweep_storage_bytes = sum(
+            item["storage_bytes"]
+            for group in (gate_sweep_records, up_sweep_records, down_sweep_records)
+            for item in group
+        )
+        local_rank_sweep[str(sweep_rank)] = {
+            "rank_out_in": [sweep_rank, sweep_rank],
+            "storage_bytes": sweep_storage_bytes,
+            "storage_ratio_vs_bf16": dense_bf16_bytes / max(1, sweep_storage_bytes)
+                if "dense_bf16_bytes" in locals() else (
+                    sum(bank.numel() * 2 for bank in banks.values())
+                    / max(1, sweep_storage_bytes)
+                ),
+            "end_to_end_metrics": output_metrics(weighted_reference, weighted_sweep),
+            "gate_projection_metrics": output_metrics(gate_ref, gate_sweep),
+            "up_projection_metrics": output_metrics(up_ref, up_sweep),
+            "output_norm": float(torch.linalg.vector_norm(weighted_sweep).item()),
+            "expert_base_relative_errors": {
+                "gate": [item["base_relative_error"] for item in gate_sweep_records],
+                "up": [item["base_relative_error"] for item in up_sweep_records],
+                "down": [item["base_relative_error"] for item in down_sweep_records],
+            },
+        }
+    local_rank_sweep_seconds = time.perf_counter() - rank_sweep_started
+
     local_records = {
         "gate_proj": {
             "diagnostic_base": gate_local_base_records,
