@@ -40,7 +40,6 @@ jobs:
         shell: bash
         run: |
           TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-          echo "::add-mask::$TOKEN"
           echo "value=$TOKEN" >> "$GITHUB_OUTPUT"
 
   controller:
