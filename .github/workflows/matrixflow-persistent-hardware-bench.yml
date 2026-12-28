@@ -59,7 +59,9 @@ jobs:
       - name: Probe hardware and publish node identity
         shell: bash
         run: |
-          python3 - <<'PY'
+          PYTHON=python3
+          command -v "$PYTHON" >/dev/null 2>&1 || PYTHON=python
+          "$PYTHON" - <<'PY'
           import json, os, platform, socket, subprocess, sys, time
           def cmd(args):
               try:
@@ -92,7 +94,9 @@ jobs:
       - name: Hold node for MatrixFlow experiments
         shell: bash
         run: |
-          python3 - <<'PY'
+          PYTHON=python3
+          command -v "$PYTHON" >/dev/null 2>&1 || PYTHON=python
+          "$PYTHON" - <<'PY'
           import os, time
           try:
               minutes = int(os.environ.get("HOLD_MINUTES","350"))
