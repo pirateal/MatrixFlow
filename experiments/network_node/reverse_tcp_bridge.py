@@ -526,13 +526,16 @@ class BridgeController:
     def handle_client(self, conn):
         ws = None
         try:
+            conn.settimeout(10)
             raw_ws = accept_websocket(conn)
             ws = TLSByteStream(
                 raw_ws, server_side=True, certfile=self.certfile, keyfile=self.keyfile
             )
+            ws.settimeout(15)
             nonce = secrets.token_hex(24)
             send_frame(ws, {"type": "challenge", "nonce": nonce})
             hello = recv_frame(ws)
+            ws.settimeout(None)
             node_id = hello.get("node_id")
             if node_id not in self.workers:
                 raise PermissionError("worker ID is not authorized")
