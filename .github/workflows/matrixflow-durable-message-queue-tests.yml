@@ -1,0 +1,31 @@
+name: MatrixFlow durable message queue tests
+
+on:
+  pull_request:
+    paths:
+      - "experiments/network_controller/durable_message_queue.py"
+      - "experiments/network_controller/test_durable_message_queue.py"
+      - ".github/workflows/matrixflow-durable-message-queue-tests.yml"
+  push:
+    branches:
+      - matrixflow-network-fabric-v2
+    paths:
+      - "experiments/network_controller/durable_message_queue.py"
+      - "experiments/network_controller/test_durable_message_queue.py"
+      - ".github/workflows/matrixflow-durable-message-queue-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  durable-message-queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run durable mailbox tests
+        working-directory: experiments/network_controller
+        run: python -m unittest -v test_durable_message_queue.py
