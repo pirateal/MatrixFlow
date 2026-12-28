@@ -271,11 +271,15 @@ def validate_checkpoint_metadata(
         if projections != {"gate_proj", "up_proj", "down_proj"}
     )
     if set(expert_tensors) != expected_expert_keys or incomplete_experts:
+        expert_name_samples = [name for name in actual if "expert" in name.lower()][:40]
+        mlp_name_samples = [name for name in actual if ".mlp." in name.lower()][:20]
         raise CheckpointMetadataError(
             "expert tensor inventory incomplete: "
             f"found {len(expert_tensors)} layer/expert groups; "
             f"expected {len(expected_expert_keys)}; "
-            f"incomplete examples={incomplete_experts[:5]}"
+            f"incomplete examples={incomplete_experts[:5]}; "
+            f"expert name samples={expert_name_samples}; "
+            f"MLP name samples={mlp_name_samples}"
         )
 
     indexed_counts = Counter(weight_map.values())
