@@ -1,0 +1,51 @@
+name: MatrixFlow SRAM Completion Guard
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/sram_completion_guard.sv"
+      - "experiments/cache_circuits/tb_sram_completion_guard.sv"
+      - "experiments/cache_circuits/sram_timing_budget.py"
+      - "experiments/cache_circuits/SRAM_COMPLETION_GUARD.md"
+      - ".github/workflows/matrixflow-sram-completion-guard.yml"
+permissions:
+  contents: read
+jobs:
+  completion-guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Install Icarus Verilog
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+      - name: Calculate datasheet-based timing budget
+        run: |
+          mkdir -p sram-guard-results
+          python experiments/cache_circuits/sram_timing_budget.py --ref-mhz 100 --guard-ns 10 --json sram-guard-results/timing-budget.json
+          python - <<'PY'
+          import json
+          x=json.load(open("sram-guard-results/timing-budget.json"))
+          assert x["read"]["limiting_datasheet_parameter_ns"] == 10
+          assert x["read"]["required_minimum_ns_with_guard"] == 20
+          assert x["read"]["minimum_timer_cycles"] == 2
+          assert x["write"]["limiting_datasheet_parameter_ns"] == 10
+          assert x["write"]["required_minimum_ns_with_guard"] == 20
+          assert x["write"]["minimum_timer_cycles"] == 2
+          print("PASS: 10ns read/write bound + 10ns guard = 20ns / 2 cycles at 100MHz")
+          PY
+      - name: Verify asynchronous request completion
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_sram_completion_guard -o sram_completion_guard_tb experiments/cache_circuits/sram_completion_guard.sv experiments/cache_circuits/tb_sram_completion_guard.sv
+          vvp sram_completion_guard_tb | tee sram-guard-results/simulation.txt
+          grep -q "PASS: 9 asynchronous read/write requests" sram-guard-results/simulation.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-sram-completion-guard
+          path: sram-guard-results/
+          retention-days: 14

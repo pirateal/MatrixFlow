@@ -1,0 +1,96 @@
+# MatrixFlow asynchronous SRAM completion guard
+
+## Why this block exists
+
+A commodity asynchronous SRAM provides address, CE#, OE#, WE# and DQ pins.
+It does not normally provide a `data_valid` output. The MatrixFlow tile uses
+`sram_cycle_done` as an abstract completion event, so a physical design must
+generate that signal conservatively.
+
+This prototype adds a local-reference-clock timing guard. It is not a clock
+for the FP4 fabric: the tile datapath and inter-tile request/acknowledge
+handshakes remain asynchronous. The reference clock is used only to impose a
+safe minimum wait at the external SRAM boundary.
+
+## Candidate timing profile
+
+The initial profile is the ISSI IS61WV5128BLL-10TLI 512K×8 asynchronous SRAM.
+The manufacturer's datasheet gives the -10 speed-grade timing limits:
+
+| Parameter | Symbol | Maximum/minimum bound |
+|---|---|---:|
+| Read cycle time | tRC | 10 ns minimum cycle |
+| Address access | tAA | 10 ns maximum |
+| CE access | tACE | 10 ns maximum |
+| OE access | tDOE | 4.5 ns maximum |
+| Write cycle | tWC | 10 ns minimum cycle |
+| CE to write end | tSCE | 8 ns minimum |
+| Address setup to write end | tAW | 8 ns minimum |
+| WE pulse, OE high | tPWE1 | 8 ns minimum |
+| Data setup to write end | tSD | 6 ns minimum |
+
+The current bus wrapper keeps OE# HIGH during writes, so the applicable
+minimum WE pulse is tPWE1. If a future wrapper permits OE# LOW during writes,
+the more conservative tPWE2 requirement (10 ns minimum) must be used.
+
+For this profile, the limiting read parameter is 10 ns and the limiting write
+parameter is 10 ns. With an additional 10 ns design guard, the minimum
+programmed waits are 20 ns for reads and 20 ns for writes.
+
+At a 100 MHz local reference frequency, that is two reference periods. The
+implemented RTL adds request-event synchronisation and a timer-start state
+before counting those periods, so the actual request-to-completion interval
+is longer. The simulation test checks that the guard never completes early.
+
+Official manufacturer datasheet:
+https://www.issi.com/WW/pdf/61-64WV5128Axx-Bxx.pdf
+
+Relevant datasheet read/write tables are pages 9 and 12 in the PDF pagination
+(the document pages may differ from the viewer's zero-based page numbering).
+
+## Circuit operation
+
+1. A rising edge of the SRAM active request (CE# low) toggles a local event bit.
+2. The event crosses a two-stage synchronizer into the local reference-clock
+   domain.
+3. WE# is sampled to select the read or write timing budget.
+4. A counter waits the configured number of reference-clock periods.
+5. The guard asserts `cycle_done` while the request remains active.
+6. When CE# rises, `cycle_done` is gated low immediately.
+
+The event-toggle approach is used instead of synchronizing the request level
+alone, so a short four-phase inactive interval does not disappear between
+reference-clock samples. The design assumes successive SRAM active edges are
+separated by at least the guard duration plus handshake time, which the tile's
+request/acknowledge transaction naturally enforces.
+
+## Verification
+
+The Icarus Verilog test runs repeated read and write cycles with different
+request phases relative to the 100 MHz local reference. It checks:
+- no completion before the synchronizer and timer sequence has elapsed;
+- completion occurs for both read and write modes;
+- completion remains asserted while CE# remains active;
+- completion clears immediately when CE# is released;
+- repeated cycles do not reuse stale completion.
+
+The Python calculator emits a machine-readable budget and independently
+checks the 10 ns + 10 ns = 20 ns, two-cycle values.
+
+## Critical physical-design limitations
+
+This is a conservative digital timing prototype, not a characterized board
+implementation. The reference clock source must meet frequency and jitter
+limits. A real design must budget PCB propagation, output loading, input
+thresholds, level translators (if any), SRAM timing across voltage and
+temperature, local oscillator tolerance, and receiver setup/hold.
+
+The guard does not measure when DQ actually becomes valid. It assumes the
+datasheet's worst-case access interval has elapsed. It is therefore a
+bundled-data completion adapter, not delay-insensitive completion detection.
+
+For a custom on-die MatrixFlow SRAM macro, replica-bitline completion or
+completion detection from the memory array is the preferred long-term
+clockless solution. The local-reference-clock guard is intended as a practical
+board demonstrator and may be replaced by a characterized asynchronous
+one-shot/delay macro when its PVT behaviour is proven.
