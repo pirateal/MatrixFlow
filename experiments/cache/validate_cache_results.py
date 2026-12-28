@@ -9,6 +9,8 @@ with open(sys.argv[1], "r", encoding="utf-8") as stream:
     report = json.load(stream)
 assert report.get("schema") == "matrixflow-cache-working-set-v1"
 assert report.get("clock") == "CLOCK_MONOTONIC"
+assert report.get("pointer_type") == "dependent_nonlinear_permutation_chain"
+assert report.get("cycle_validation") == "verified_full_cycle"
 assert report.get("repeats") == 3
 profiles = report.get("profiles")
 assert isinstance(profiles, list) and len(profiles) == 13
