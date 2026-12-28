@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare Q4_K_M dense and MoE autoregressive CPU generation with llama.cpp."""
 from __future__ import annotations
-import argparse, json, os, platform, shutil, socket, subprocess, time, urllib.error, urllib.request
+import argparse, json, os, platform, shutil, socket, subprocess, tempfile, time, urllib.error, urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +16,46 @@ MODELS = [
         "active_parameters": "0.6B",
         "chat_prefix": "<|im_start|>user\n",
         "chat_suffix": "<|im_end|>\n<|im_start|>assistant\n<think>\n</think>\n",
+    },
+    {
+        "key": "qwen3_17b_q4km",
+        "repo_id": "bartowski/Qwen_Qwen3-1.7B-GGUF",
+        "filename": "Qwen3-1.7B-Q4_K_M.gguf",
+        "architecture": "dense",
+        "total_parameters": "1.7B",
+        "active_parameters": "1.7B",
+        "chat_prefix": "<|im_start|>user\\n",
+        "chat_suffix": "<|im_end|>\\n<|im_start|>assistant\\n<think>\\n</think>\\n",
+    },
+    {
+        "key": "llama32_1b_q4km",
+        "repo_id": "bartowski/Llama-3.2-1B-Instruct-GGUF",
+        "filename": "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+        "architecture": "dense",
+        "total_parameters": "1.0B",
+        "active_parameters": "1.0B",
+        "chat_prefix": "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\\n\\n",
+        "chat_suffix": "<|eot_id|><|start_header_id|>assistant<|end_header_id|>\\n\\n",
+    },
+    {
+        "key": "gemma3_1b_q4km",
+        "repo_id": "bartowski/google_gemma-3-1b-it-GGUF",
+        "filename": "google_gemma-3-1b-it-Q4_K_M.gguf",
+        "architecture": "dense",
+        "total_parameters": "1.0B",
+        "active_parameters": "1.0B",
+        "chat_prefix": "<start_of_turn>user\\n",
+        "chat_suffix": "<end_of_turn>\\n<start_of_turn>model\\n",
+    },
+    {
+        "key": "phi4_mini_q4km",
+        "repo_id": "bartowski/microsoft_Phi-4-mini-instruct-GGUF",
+        "filename": "Phi-4-mini-instruct-Q4_K_M.gguf",
+        "architecture": "dense",
+        "total_parameters": "3.8B",
+        "active_parameters": "3.8B",
+        "chat_prefix": "<|user|>",
+        "chat_suffix": "<|end|><|assistant|>",
     },
     {
         "key": "qwen15_moe_a27b_q4km",
@@ -133,17 +173,21 @@ def main() -> None:
         revision = info.sha
         if not revision:
             raise RuntimeError(f"could not resolve immutable revision for {model['repo_id']}")
-        path = Path(hf_hub_download(
-            repo_id=model["repo_id"], filename=model["filename"], revision=revision
-        ))
-        report = run_one(model, path, args.server, args.threads,
-                         args.generated_tokens, args.repeats, 8080 + index)
-        report["model"]["resolved_revision"] = revision
-        report["model"]["model_path_name"] = path.name
-        reports.append(report)
+        # Keep only one checkpoint on the runner disk at a time. Some MoE
+        # checkpoints are large; an isolated cache avoids accumulating blobs.
+        with tempfile.TemporaryDirectory(prefix=f"mf-{model['key']}-") as cache:
+            path = Path(hf_hub_download(
+                repo_id=model["repo_id"], filename=model["filename"],
+                revision=revision, cache_dir=cache
+            ))
+            report = run_one(model, path, args.server, args.threads,
+                             args.generated_tokens, args.repeats, 8080 + index)
+            report["model"]["resolved_revision"] = revision
+            report["model"]["model_path_name"] = path.name
+            reports.append(report)
     result = {
         "status": "completed",
-        "benchmark": "llama_cpp_q4_dense_vs_moe_cpu_autoregressive",
+        "benchmark": "llama_cpp_q4_multimodel_cpu_autoregressive",
         "runtime": {
             "platform": platform.platform(), "logical_cpu_count": os.cpu_count(),
             "threads": args.threads, "backend": "llama.cpp CPU, no GPU layers",
@@ -159,7 +203,7 @@ def main() -> None:
             "q4_quantization": "Q4_K_M",
             "matrixflow_custom_kernels_used": False,
             "comparison_note": (
-                "Both models use llama.cpp and Q4_K_M, identical user prompt, "
+                 "All models use llama.cpp and Q4_K_M, identical user prompt, "
                 "thread count and requested output length. Compare decode tok/s "
                 "within this benchmark. The earlier Transformers FP32 result uses "
                 "a different runtime and should be treated as a separate baseline."
