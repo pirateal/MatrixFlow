@@ -143,8 +143,8 @@ def benchmark():
     binary="/tmp/mf-slurm-bench"
     modes = [
         ("serial_one_task", ["-N1","-n1","-w","worker-01",binary,"4",str(iterations_per_segment)]),
-        ("one_node_four_tasks", ["-N1","-n4","-w","worker-01","--ntasks-per-node=4",binary,"4"]),
-        ("four_nodes_four_tasks", ["-N4","-n4","--ntasks-per-node=1",binary,"4"]),
+        ("one_node_four_tasks", ["-N1","-n4","-w","worker-01","--ntasks-per-node=4",binary,"4",str(iterations_per_segment)]),
+        ("four_nodes_four_tasks", ["-N4","-n4","--ntasks-per-node=1",binary,"4",str(iterations_per_segment)]),
     ]
 
     expected = None
