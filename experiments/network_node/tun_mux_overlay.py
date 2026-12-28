@@ -434,7 +434,8 @@ def test_peer_tcp(node_id, peer_id, peer_ip, timeout=50):
 def worker_main(args):
     node_id = args.node_id
     virtual_ip = NODE_IPS[node_id]
-    if args.virtual_ip != virtual_ip:
+    supplied_ip = str(ipaddress.ip_interface(args.virtual_ip).ip)
+    if supplied_ip != virtual_ip:
         raise ValueError("worker virtual IP does not match the fixed registry")
     echo = OverlayEchoServer((virtual_ip, SERVICE_PORT), EchoHandler)
     echo_thread = threading.Thread(target=echo.serve_forever, daemon=True)
