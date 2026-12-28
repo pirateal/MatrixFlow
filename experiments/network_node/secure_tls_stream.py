@@ -130,7 +130,7 @@ class TLSByteStream:
         # acquire this lock after one transport read even if recv() continues
         # waiting for more application data.
         with self._ssl_lock:
-            if self._incoming.pending() or self._eof:
+            if self._incoming.pending or self._eof:
                 return
         data = self.transport.recv(_MAX_READ)
         with self._ssl_lock:
