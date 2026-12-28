@@ -163,6 +163,18 @@ A scheduler should account separately for:
 - queueing and synchronization;
 - local compute time.
 
+## 2B. Real 17-token Qwen3 K/V page-boundary validation
+
+The pinned Qwen3-30B-A3B-Instruct-2507 checkpoint has now been exercised with a tokenizer-verified prompt containing 16 text tokens plus BOS. The bounded CPU reference executes the real layer-0 input normalization, Q/K/V projections, Q/K head normalization, position-dependent RoPE, sequential causal GQA, attention output/residual, post-attention normalization and per-token top-8 router.
+
+The test writes each post-RoPE K and V pair as BF16 to the file-backed payload cache as the sequence advances. It verifies one page after token 16 and a second page after token 17. The resulting page table contains 16 tokens in page 0 and one token in page 1. The 17 K/V payloads total 34,816 bytes and were recovered byte-exactly both token-by-token and as one contiguous sequence. Two 32 KiB pages allocate 65,536 physical bytes; the final 30,720 bytes are internal fragmentation.
+
+The final causal attention probability tensor is [32, 17], with maximum per-head normalization error 2.38e-7. Router top-8 selection runs for all 17 positions and produces a 24-expert union. This page test does not fetch expert MLP banks; it is focused on sequential attention and cache-page correctness. The runner uses only 38.30 MB of selected checkpoint tensor payload and does not download the full embedding matrix or full model.
+
+Verification: workflow run [52294835233](https://github.com/pirateal/MatrixFlow/actions/runs/52294835233); artifact [report](https://github.com/pirateal/MatrixFlow/actions/runs/52294835233/artifacts/18049992125).
+
+Boundary: this is one transformer layer with supplied prompt tokens, not autoregressive generation or a multi-layer forward. File-backed mmap is local temporary-file storage and does not establish NVMe, host/remote tier transfer, DMA, CXL, RDMA or performance.
+
 ## 8. GitHub Runner verification plan
 
 GitHub-hosted Ubuntu CPU runners are the first reproducible test environment.
@@ -178,7 +190,7 @@ Stages:
 5. Load a bounded real checkpoint shard and validate expert tensor shapes.
 6. Capture real model router IDs, weights and hidden-state traces.
 7. Compare INT4/FP4/MatrixFlow representations against dense BF16/FP16 outputs.
-8. Implement and validate real paged KV payload storage. The initial memory/file-backed prototype is now present; extend it to longer prompts and actual 16-token page-boundary crossings.
+8. Implement and validate real paged KV payload storage. Bounded memory/file-backed storage and a 17-token Qwen3 page-boundary crossing are now verified; next add spill/move operations and test them with real I/O backends.
 9. Define RTL/logic-cell interfaces only after reference semantics stabilize.
 
 ## 9. Acceptance criteria
@@ -187,7 +199,7 @@ Stages:
 - Correct top-k expert selection and weighted aggregation.
 - No KV page leaks after sequence release.
 - Bounded memory and file-backed payload pages preserve exact token bytes across append, readback, prefix sharing and release.
-- Page-boundary crossing and internal fragmentation are reported and checked.
+- Real 17-token Qwen3 prefill crosses a 16-token page boundary; page-table entries, exact K/V payload readback and internal fragmentation are reported and checked.
 - Prefix sharing reduces physical pages and copy-on-write preserves isolation.
 - Tier budgets never over-allocate.
 - Tool calls cannot escape the registered allowlist.
