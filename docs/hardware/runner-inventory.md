@@ -1,0 +1,62 @@
+# MatrixFlow Hardware Resource Registry
+
+**Probe evidence:** GitHub Actions run [#52214339499](https://github.com/pirateal/MatrixFlow/actions/runs/52214339499), 7/7 jobs completed successfully on 2026-12-28.
+
+This is a measured inventory of runner environments assigned to this repository. CPU names and resource figures are guest-visible. They do not prove dedicated bare-metal ownership, exclusive access to the host, or a stable hardware SKU across future jobs.
+
+## Verified runner profiles
+
+| Profile | Runner label | OS / ISA | Observed CPU | Exposed resources | Status |
+|---|---|---|---|---:|---|
+| ubuntu-x64-standard | `ubuntu-latest` | Linux / x86-64 | Intel Xeon 6975P-C or Xeon Platinum 8573C (varied between assignments) | 4 logical CPUs, 16 GB | Verified |
+| ubuntu-arm64-standard | `ubuntu-24.04-arm` | Linux / AArch64 | ARM Neoverse-N2 | 4 CPUs, 16 GB | Verified |
+| ubuntu-x64-slim | `ubuntu-slim` | Linux container / x86-64 | AMD EPYC 7763 | 1 CPU, 5 GB | Verified |
+| windows-x64-standard | `windows-latest` | Windows Server / x86-64 | AMD EPYC 9V74 | 4 logical CPUs, 16 GB | Verified |
+| windows-arm64-standard | `windows-11-arm` | Windows 11 / AArch64 | Not reliably captured | Not reliably captured | Partial |
+| macos-arm64 | `macos-latest` | macOS / AArch64 | Apple M1 virtualized guest | 3 CPUs, 7 GB | Verified |
+| macos-intel-x64 | `macos-15-intel` | macOS / x86-64 | Intel Core i7-8700B | 4 CPUs, about 14 GB | Verified |
+
+The machine-readable source of truth is [runner_catalog.json](../../experiments/runner_probe/runner_catalog.json).
+
+## Cache and instruction-set observations
+
+The probe collected OS-visible cache and CPU-feature information. Examples reported by the probe included:
+
+- Intel Xeon guest: L1 data and L2/L3 cache sizes varied with the exposed CPU model; L3 reports ranged broadly (roughly 260–480 MB aggregate in the probe output).
+- Neoverse-N2: 64 KB L1 data and 1 MB L2 per core were reported; a 128 MB L3 figure was also exposed.
+- Intel Core i7-8700B: 32 KB L1 instruction and data, 256 KB L2 and 12 MB L3.
+- Apple M1 guest: OS reported 192 KB L1 instruction, 128 KB L1 data and 12 MB L2; no L3 was reported.
+- Neoverse feature flags included SVE/SVE2, I8MM and BF16 in the guest-visible CPU feature list.
+
+**Measurement caution:** cache values may be per-core, per-cluster or aggregate depending on the OS reporting interface. They are inventory clues, not a guarantee that a benchmark's data fits in a particular cache. Confirm cache behaviour with controlled working sets, affinity where available, hardware performance counters where exposed, and latency curves. Feature flags should be checked at runtime before dispatching specialised instructions.
+
+## OS and architecture coverage
+
+The probe verified Linux x86-64 and AArch64, Windows x86-64, macOS x86-64 and Apple Silicon AArch64. Windows ARM64 was assigned but its detailed CPU query timed out. Other Ubuntu and macOS image versions may be available as GitHub-hosted labels, but are not considered verified by this report until this repository probes them.
+
+## Larger runners and GPUs: not part of verified pool
+
+GitHub documents larger-runner families with higher CPU/RAM configurations and some GPU options. They require eligible organisation/plan configuration and explicit provisioning. The published examples are **not** evidence that this repository can currently request them. The standard-runner probe did not verify an accessible CUDA GPU. GPU work remains disabled in the runner selector until a GPU runner is actually provisioned and probed.
+
+## Project-type scheduling policy
+
+Use the manual workflow `.github/workflows/matrixflow-hardware-select.yml` to select a profile and project type:
+
+| Project type | Preferred profile(s) | Purpose |
+|---|---|---|
+| `inventory` | Any profile | Capture CPU, OS, memory, cache and feature flags |
+| `native-cpu` | Ubuntu x64, Ubuntu ARM64 | Portable C11 correctness and throughput |
+| `cache` | Ubuntu x64, Ubuntu ARM64 | Working-set latency/throughput and cache-counter experiments |
+| `portability` | Windows x64, macOS Intel, macOS ARM64 | ABI, compiler and OS compatibility |
+| `arm-simd` | Ubuntu ARM64, macOS ARM64 | Runtime-gated NEON/SVE/SVE2 experiments |
+
+Start with one runner profile per experiment. Use `all-verified` only for a deliberate cross-platform comparison. Keep Windows ARM64 in inventory/re-probe mode until CPU details and a repeatable native toolchain are confirmed.
+
+## Next milestones
+
+1. Re-probe Windows ARM64 and capture the full JSON artifact.
+2. Add native C smoke tests on Ubuntu x64 and Ubuntu ARM64 first.
+3. Add a cache working-set microbenchmark with explicit size/stride profiles and optional performance counters.
+4. Add Windows/macOS portability jobs only when the project type needs them.
+5. Add a hardware capability registry consumed by the MatrixFlow scheduler; never infer support from a runner label alone.
+6. Later, add separate-worker packet tests. Same-process packet tests do not establish network or RDMA capability.
