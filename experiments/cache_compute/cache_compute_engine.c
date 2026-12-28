@@ -358,6 +358,26 @@ static int verify_scalar_reference(const Data *data) {
     return 1;
 }
 
+static uint32_t next_random(uint32_t *state) {
+    uint32_t x = *state;
+    if (x == 0u) x = UINT32_C(0x6d2b79f5);
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return x;
+}
+
+static void shuffle_flat_order(unsigned order[3], uint32_t seed, size_t profile_bytes) {
+    uint32_t state = seed ^ (uint32_t)profile_bytes ^ (uint32_t)(profile_bytes >> 32);
+    for (unsigned i = 2u; i > 0u; --i) {
+        unsigned j = next_random(&state) % (i + 1u);
+        unsigned tmp = order[i];
+        order[i] = order[j];
+        order[j] = tmp;
+    }
+}
+
 static double median(double *values, unsigned count) {
     for (unsigned i = 0; i < count; ++i) {
         for (unsigned j = i + 1u; j < count; ++j) {
@@ -428,6 +448,7 @@ static const char *architecture(void) {
 int main(int argc, char **argv) {
     size_t max_bytes = 64u << 20;
     unsigned repeats = 3u;
+    uint32_t order_seed = 1u;
     CacheInfo cache;
     TilePlan plan;
     mf_fp4_backend backend;
@@ -438,8 +459,10 @@ int main(int argc, char **argv) {
             max_bytes = (size_t)strtoull(argv[++i], NULL, 10);
         else if (strcmp(argv[i], "--repeats") == 0 && i + 1 < argc)
             repeats = (unsigned)strtoul(argv[++i], NULL, 10);
+        else if (strcmp(argv[i], "--order-seed") == 0 && i + 1 < argc)
+            order_seed = (uint32_t)strtoul(argv[++i], NULL, 10);
         else {
-            fprintf(stderr, "usage: %s [--max-bytes N] [--repeats 3]\\n", argv[0]);
+            fprintf(stderr, "usage: %s [--max-bytes N] [--repeats 3] [--order-seed N]\\n", argv[0]);
             return 2;
         }
     }
@@ -464,7 +487,8 @@ int main(int argc, char **argv) {
            "\"l3_bytes_per_array\":%zu,\"cache_fraction_target\":0.5,"
            "\"active_array_budget\":%u},",
            plan.l1_tile, plan.l2_tile, plan.l3_tile, ARRAY_COUNT);
-    printf("\"repeats\":%u,\"lattice_cell_side\":%u,\"profiles\":[", repeats, LATTICE_SIDE);
+    printf("\"repeats\":%u,\"order_seed\":%u,\"lattice_cell_side\":%u,\"profiles\":[",
+           repeats, order_seed, LATTICE_SIDE);
 
     for (size_t profile = 0; profile < sizeof(profiles) / sizeof(profiles[0]); ++profile) {
         size_t bytes = profiles[profile];
@@ -472,6 +496,14 @@ int main(int argc, char **argv) {
         Data flat, lattice;
         Result results[4];
         Checksums expected;
+        unsigned order[3] = {0u, 1u, 2u};
+        static const char *flat_ids[3] = {"A", "B", "C"};
+        static const char *flat_names[3] = {
+            "baseline_flat", "cache_blocked", "fused_pipeline"
+        };
+        static run_fn flat_functions[3] = {
+            call_baseline, call_blocked, call_fused
+        };
         if (bytes > max_bytes) continue;
         side = integer_sqrt(bytes);
         if (side * side != bytes || side % LATTICE_SIDE != 0u) {
@@ -483,21 +515,24 @@ int main(int argc, char **argv) {
             return 4;
         }
         init_data(&flat);
-        results[0] = measure("A", "baseline_flat", &flat, &backend, &plan, call_baseline, repeats);
+        /* Produce the scalar-checked reference before timing any strategy. */
+        run_baseline(&flat, &backend);
         if (!verify_scalar_reference(&flat)) {
             fprintf(stderr, "scalar reference mismatch in baseline for %zu bytes\\n", bytes);
             free_data(&flat); return 5;
         }
-        expected = results[0].checksums;
-        results[1] = measure("B", "cache_blocked", &flat, &backend, &plan, call_blocked, repeats);
-        if (!same_checksums(&expected, &results[1].checksums)) {
-            fprintf(stderr, "B cache-blocked checksum mismatch for %zu bytes\\n", bytes);
-            free_data(&flat); return 6;
-        }
-        results[2] = measure("C", "fused_pipeline", &flat, &backend, &plan, call_fused, repeats);
-        if (!same_checksums(&expected, &results[2].checksums)) {
-            fprintf(stderr, "C fused-pipeline checksum mismatch for %zu bytes\\n", bytes);
-            free_data(&flat); return 7;
+        expected = collect_checksums(&flat);
+        shuffle_flat_order(order, order_seed + (uint32_t)profiles_run, bytes);
+        for (unsigned position = 0; position < 3u; ++position) {
+            unsigned strategy = order[position];
+            results[strategy] = measure(flat_ids[strategy], flat_names[strategy],
+                                        &flat, &backend, &plan,
+                                        flat_functions[strategy], repeats);
+            if (!same_checksums(&expected, &results[strategy].checksums)) {
+                fprintf(stderr, "%s checksum mismatch for %zu bytes\\n",
+                        flat_ids[strategy], bytes);
+                free_data(&flat); return 6 + (int)strategy;
+            }
         }
         free_data(&flat);
 
@@ -516,8 +551,10 @@ int main(int argc, char **argv) {
         free_data(&lattice);
 
         printf("%s{\"bytes_per_input_array\":%zu,\"logical_matrix_side\":%zu,"
-               "\"aggregate_nine_array_footprint_bytes\":%zu,\"strategies\":[",
-               profiles_run ? "," : "", bytes, side, bytes * ARRAY_COUNT);
+               "\"aggregate_nine_array_footprint_bytes\":%zu,\"execution_order\":["
+               "\"%s\",\"%s\",\"%s\",\"D\"],\"strategies\":[",
+               profiles_run ? "," : "", bytes, side, bytes * ARRAY_COUNT,
+               flat_ids[order[0]], flat_ids[order[1]], flat_ids[order[2]]);
         for (unsigned s = 0; s < 4u; ++s) {
             printf("%s{\"id\":\"%s\",\"name\":\"%s\",\"median_ms\":%.6f,"
                    "\"logical_fp4_lane_gops\":%.6f,",
