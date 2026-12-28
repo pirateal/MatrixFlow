@@ -221,6 +221,8 @@ The hosted two-runner test passed in Actions run [#20](https://github.com/pirate
 
 The first attempts exposed a temporary Quick Tunnel DNS failure. A system-DNS-only readiness gate reproduced it; the later system-DNS plus HTTPS DoH readiness gate passed, after which both hosted workers connected. The successful workflow used a temporary Quick Tunnel only as the relay edge. This does not yet qualify the four-host TUN/Slurm overlay, reconnect/failure handling, or a permanent named Cloudflare Tunnel/Access deployment.
 
+The first four-distinct-runner qualification attempt had a successful local preflight and all four workers reported that their Linux TUN devices, virtual addresses, and MTU were available. That run was cancelled while the controller was still in tunnel-readiness setup; it produced no four-host data-plane result. The second attempt also passed preflight, but its controller job failed immediately because the inline DNS script did not add `experiments/network_node` to Python's import path before importing `reverse_tcp_bridge`. That failure is a workflow-script error, not a network result. The missing path was added in commit `3195deea7e77a27c3cb0e716d19ef77f44add6b1`. The corrected qualification run is queued behind the previous workflow's worker jobs. Do not infer any four-host connectivity result from these attempts.
+
 ## 10. Engineering invariants
 
 1. No raw worker credential is sent before the pinned inner TLS handshake.
