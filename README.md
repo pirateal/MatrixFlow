@@ -154,3 +154,8 @@ Workflows: [bidirectional exchange](https://github.com/pirateal/MatrixFlow/actio
 
 These milestones establish communication and transport integrity. They do **not** yet prove llama.cpp model sharding or a distributed-inference speedup.
 
+
+
+## CPU LLM Model Comparison
+
+Compare compact and larger Ollama models on a four-thread, 16 GiB CPU runner while retaining the same OpenAI-compatible HTTP and WebSocket API: [16GB CPU Model Lab](docs/CPU_MODEL_LAB_16GB.md) · [Launch model benchmark workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-ollama-model-lab.yml).
