@@ -36,11 +36,11 @@ async def browser_chat(request):
                     item=json.loads(raw)
                     msg=item.get("message",{})
                     if msg.get("content"):
-                        await resp.write(("data: "+json.dumps({"token":msg["content"]})+"\\n\\n").encode())
+                        await resp.write(("data: "+json.dumps({"token":msg["content"]})+"\n\n").encode())
                     if msg.get("tool_calls"):
-                        await resp.write(("data: "+json.dumps({"tool_calls":msg["tool_calls"]})+"\\n\\n").encode())
+                        await resp.write(("data: "+json.dumps({"tool_calls":msg["tool_calls"]})+"\n\n").encode())
                     if item.get("done"):
-                        await resp.write(b'data: {"done":true}\\n\\n')
+                        await resp.write(b'data: {"done":true}\n\n')
                         break
     except Exception as exc:
         print("browser-chat-error:",repr(exc),flush=True)
