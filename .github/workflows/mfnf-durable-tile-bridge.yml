@@ -14,6 +14,8 @@ on:
       - "experiments/distributed_tcp_fabric/mfnf_worker_session.py"
       - "experiments/distributed_tcp_fabric/mfnf_coordinator_session.py"
       - "experiments/distributed_tcp_fabric/test_mfnf_coordinator_tls.py"
+      - "experiments/distributed_tcp_fabric/mfnf_websocket_transport.py"
+      - "experiments/distributed_tcp_fabric/test_mfnf_websocket_transport.py"
       - "experiments/network_controller/durable_task_queue.py"
       - "experiments/distributed_tcp_fabric/mfnf_multirunner_artifact_test.py"
       - ".github/workflows/mfnf-durable-tile-bridge.yml"
@@ -33,7 +35,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/mfnf-tls"
           openssl req -x509 -newkey rsa:2048 -nodes -keyout "$RUNNER_TEMP/mfnf-tls/server.key" -out "$RUNNER_TEMP/mfnf-tls/ca.crt" -days 1 -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
           cp "$RUNNER_TEMP/mfnf-tls/ca.crt" "$RUNNER_TEMP/mfnf-tls/server.crt"
-      - name: Run durable tile bridge, session, and TLS tests
+      - name: Run durable tile bridge, session, TLS, and WebSocket tests
         env:
           MFNF_TLS_CERT: ${{ runner.temp }}/mfnf-tls/server.crt
           MFNF_TLS_KEY: ${{ runner.temp }}/mfnf-tls/server.key
@@ -41,6 +43,7 @@ jobs:
         run: |
           python -m unittest discover -s experiments/distributed_tcp_fabric -p "test_mfnf_durable_*.py" -v
           python -m unittest discover -s experiments/distributed_tcp_fabric -p "test_mfnf_coordinator_tls.py" -v
+          python -m unittest discover -s experiments/distributed_tcp_fabric -p "test_mfnf_websocket_transport.py" -v
 
   multirunner-prepare:
     runs-on: ubuntu-latest
