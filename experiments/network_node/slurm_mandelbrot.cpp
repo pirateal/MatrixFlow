@@ -40,7 +40,8 @@ int main(int argc, char **argv) {
         for (int x = 0; x < width; ++x) {
             unsigned char r, g, b;
             pixel(x, y, width, height, max_iter, r, g, b);
-            for (unsigned char v : {r, g, b}) {
+            const unsigned char channels[3] = {r, g, b};
+            for (unsigned char v : channels) {
                 hex.push_back(digits[v >> 4]);
                 hex.push_back(digits[v & 15]);
             }
