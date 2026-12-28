@@ -41,3 +41,6 @@ The next hardware-oriented step is to map the same tile interface to:
 
 For cache work, keep the event queue and tile state compact, then measure
 working-set sensitivity and cache contention separately from correctness.
+
+
+CI is defined in `.github/workflows/matrixflow-event-fp4-fabric.yml` and pins checkout to the triggering commit SHA.
