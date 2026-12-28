@@ -744,7 +744,6 @@ async def health():
         "max_session_length": MAX_SESSION_LENGTH,
         "torch_threads": TORCH_THREADS,
         "cpu_count": os.cpu_count(),
-        "torch_threads": TORCH_THREADS,
         "host_memory_total_gb": round(_host_memory_total_bytes() / (1024 ** 3), 2),
         "process_rss_mb": round(_process_rss_bytes() / (1024 ** 2), 1),
         "warmup_seconds": runtime["warmup_seconds"],
