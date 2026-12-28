@@ -75,7 +75,20 @@ jobs:
       - name: Exchange live run-scoped TCP handshakes
         env:
           MATRIXFLOW_ROLE: ${{ matrix.role }}
-        run: python3 experiments/github_native_fabric/pinggy_two_node_probe.py probe --peers pinggy-peers
+        run: python3 experiments/github_native_fabric/pinggy_two_node_probe.py probe --peers pinggy-peers --result pinggy-result/result.json
+
+      - name: Publish this node's connection results
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-pinggy-result-${{ matrix.role }}
+          path: pinggy-result/result.json
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Keep tunnel alive until both directions are tested
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 experiments/github_native_fabric/pinggy_two_node_probe.py wait-results --timeout 90
 
       - name: Stop temporary service and tunnel
         if: always()
