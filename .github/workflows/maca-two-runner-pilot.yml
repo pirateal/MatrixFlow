@@ -2,7 +2,7 @@ name: MACA Hardware Discovery and Kernel Tournament
 
 on:
   push:
-    branches: [main, maca-two-runner-pilot, maca-hardware-tournament, maca-native-cpu-tournament, maca-fp4-packed-kernel, maca-cache-aware-fp4, maca-ai-cache-policy, maca-4d-lattice-fp4]
+    branches: [main, maca-two-runner-pilot, maca-hardware-tournament, maca-native-cpu-tournament, maca-fp4-packed-kernel, maca-cache-aware-fp4, maca-ai-cache-policy, maca-4d-lattice-fp4, maca-hardware-policy-registry]
     paths:
       - ".github/workflows/maca-two-runner-pilot.yml"
       - "experiments/maca_pilot/**"
@@ -185,4 +185,49 @@ jobs:
               f.write(f"- All exact correctness gates: {'PASS' if r['all_exact'] else 'FAIL'}\n")
               for w in r["workloads"]:
                   f.write(f"- {w['name']} {w['shape']}: INT8 {w['int8']['winner_tile']} {w['int8']['winner_median_ms']:.3f} ms; row-FP4 {w['fp4_row_major']['winner_tile']} {w['fp4_row_major']['winner_median_ms']:.3f} ms; 4D-lattice FP4 {w['fp4_lattice4d']['winner_tile']} {w['fp4_lattice4d']['winner_median_ms']:.3f} ms; AI tile {w['ai_proposal']['tile']}\n")
+          PY
+
+
+  hardware-policy-registry:
+    name: Build cross-architecture hardware policy registry
+    needs: native-tournament
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: maca-native-x86_64
+          path: reports/x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: maca-native-arm64
+          path: reports/arm64
+      - name: Aggregate hardware and verified tile policies
+        run: |
+          python experiments/maca_pilot/registry.py \
+            --x86 reports/x86_64/native-tournament-x86_64.json \
+            --arm reports/arm64/native-tournament-arm64.json \
+            --output maca-hardware-policy-registry.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: maca-hardware-policy-registry
+          path: maca-hardware-policy-registry.json
+          retention-days: 30
+      - name: Publish registry summary
+        env:
+          GITHUB_STEP_SUMMARY: ${{ github.step_summary }}
+        run: |
+          python - <<'PY'
+          import json, os
+          r=json.load(open("maca-hardware-policy-registry.json"))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write("# MACA hardware policy registry\\n\\n")
+              for arch, host in r["hosts"].items():
+                  f.write(f"- {arch}: {host['cpu_model']} ({host['logical_cpus']} logical CPUs)\\n")
+              for name, policies in r["cross_architecture_tile_policy"].items():
+                  f.write(f"- {name}: x86 tile {policies['x86_64']['lattice4d_fp4_tile']}; ARM tile {policies['arm64']['lattice4d_fp4_tile']}\\n")
           PY
