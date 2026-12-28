@@ -57,7 +57,7 @@ static void fused_vec_block(mf_vec *mem,const mf_vec *input){
 static void scalar_block(uint64_t *mem,const uint64_t *input){
  uint64_t a=*mem,b=*input,x=a+b,y=b^a,z=x<<3,sel=(x<b)?z:y;
  uint64_t q=sel+x,w=b^q,d=q-w,e=d|sel,f=e&w,g=f>>5;
- uint64_t h=(g!=q)?g:e;*mem=h+q;
+ uint64_t h=(g!=q)?g:f;*mem=h+q;
 }
 static int profile(unsigned tiles,unsigned rounds){
  size_t bytes=(size_t)64*tiles*sizeof(uint64_t),n=(size_t)tiles*64;
