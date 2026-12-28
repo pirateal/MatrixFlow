@@ -89,6 +89,19 @@ jobs:
             sleep 1
           done
           test -n "$URL"
+          HOST="${URL#https://}"
+          DNS_READY=0
+          for attempt in $(seq 1 60); do
+            if getent ahostsv4 "$HOST" >/dev/null 2>&1; then
+              DNS_READY=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$DNS_READY" -ne 1 ]; then
+            echo "::error::Quick Tunnel hostname did not resolve before rendezvous publication"
+            exit 1
+          fi
           WS_URL="${URL/https:/wss:}/mfrpc"
           python experiments/network_node/reverse_tcp_bridge.py controller \
             --bind 127.0.0.1 --port 8765 \
