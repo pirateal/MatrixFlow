@@ -2,7 +2,7 @@ name: MACA Hardware Discovery and Kernel Tournament
 
 on:
   push:
-    branches: [main, maca-two-runner-pilot, maca-hardware-tournament, maca-native-cpu-tournament, maca-fp4-packed-kernel, maca-cache-aware-fp4, maca-ai-cache-policy]
+    branches: [main, maca-two-runner-pilot, maca-hardware-tournament, maca-native-cpu-tournament, maca-fp4-packed-kernel, maca-cache-aware-fp4, maca-ai-cache-policy, maca-4d-lattice-fp4]
     paths:
       - ".github/workflows/maca-two-runner-pilot.yml"
       - "experiments/maca_pilot/**"
@@ -184,5 +184,5 @@ jobs:
               f.write(f"- CPU: {h['cpu']['model']}\n")
               f.write(f"- All exact correctness gates: {'PASS' if r['all_exact'] else 'FAIL'}\n")
               for w in r["workloads"]:
-                  f.write(f"- {w['name']} {w['shape']}: INT8 tile {w['int8']['winner_tile']} {w['int8']['winner_median_ms']:.3f} ms; FP4 tile {w['fp4_packed']['winner_tile']} {w['fp4_packed']['winner_median_ms']:.3f} ms; FP4 storage reduction {w['fp4_packed']['input_bytes']['storage_reduction_percent']:.0f}%; estimated cache fit {w['working_set_bytes']['fp4_cache_fit_estimate']}\n")
+                  f.write(f"- {w['name']} {w['shape']}: INT8 {w['int8']['winner_tile']} {w['int8']['winner_median_ms']:.3f} ms; row-FP4 {w['fp4_row_major']['winner_tile']} {w['fp4_row_major']['winner_median_ms']:.3f} ms; 4D-lattice FP4 {w['fp4_lattice4d']['winner_tile']} {w['fp4_lattice4d']['winner_median_ms']:.3f} ms; AI tile {w['ai_proposal']['tile']}\n")
           PY
