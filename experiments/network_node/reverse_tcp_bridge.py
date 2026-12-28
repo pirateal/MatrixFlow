@@ -562,7 +562,7 @@ def deny_inbound(metadata):
 def run_worker_session(url, github_token, repo, run_id, node_id, role,
                        target_worker=None, streams=1, timeout=180):
     echo_server = None
-    if role == "target":
+    if role in ("target", "peer"):
         echo_server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), EchoHandler)
         echo_server.daemon_threads = True
         threading.Thread(target=echo_server.serve_forever, daemon=True).start()
@@ -585,10 +585,10 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
         welcome = recv_frame(ws)
         if welcome.get("type") != "welcome" or welcome.get("worker") != node_id:
             raise PermissionError("controller did not authorize worker session")
-        callback = (lambda metadata: service_handler(metadata, echo_address)) if role == "target" else deny_inbound
+        callback = (lambda metadata: service_handler(metadata, echo_address)) if role in ("target", "peer") else deny_inbound
         mux = MuxTunnel(ws, on_open=callback, stream_id_start=2)
 
-        if role == "source":
+        if role in ("source", "peer"):
             if not target_worker:
                 raise ValueError("source worker requires --target-worker")
             if not isinstance(streams, int) or not 1 <= streams <= 4:
@@ -640,8 +640,9 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
 
         if not mux._closed.wait(timeout):
             raise TimeoutError("controller did not close the worker session")
-        if role == "source":
+        if role in ("source", "peer"):
             return {"worker": node_id, "role": role, "route_pass": True,
+                    "service_pass": echo_server is not None,
                     "streams": streams, "results": return_after_streams}
         return {"worker": node_id, "role": role, "service_pass": True}
     finally:
@@ -721,7 +722,7 @@ def main():
     c.add_argument("--issue-number", type=int, default=526)
     w = subs.add_parser("worker")
     w.add_argument("--node-id", required=True)
-    w.add_argument("--role", choices=("source", "target"), required=True)
+    w.add_argument("--role", choices=("source", "target", "peer"), required=True)
     w.add_argument("--target-worker", default="worker-02")
     w.add_argument("--streams", type=int, default=1)
     w.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"))
