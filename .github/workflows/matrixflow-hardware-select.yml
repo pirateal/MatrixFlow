@@ -13,8 +13,9 @@ on:
         description: "Select exactly one GitHub-hosted runner profile"
         required: true
         type: choice
-        default: ubuntu-x64-standard
+        default: auto
         options:
+          - auto
           - ubuntu-x64-standard
           - ubuntu-arm64-standard
           - ubuntu-x64-slim
