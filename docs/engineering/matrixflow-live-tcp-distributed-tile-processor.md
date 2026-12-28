@@ -81,3 +81,42 @@ The same deterministic 20×20 Z16 multiplication was repeated 100 times per assi
 The first distributed implementation is much slower for this small workload: approximately 78.3 times the single-runner baseline. This is not evidence that distributed processing is inherently slower. It demonstrates that the current control path is dominated by network round-trip and sequential scheduling overhead. Each remote tile needs only about 6–8 ms of CPU time, while each network round trip costs roughly 220–521 ms.
 
 The controller currently sends tasks to workers one at a time. The next benchmark improvement should be concurrent fan-out/fan-in, so all workers calculate while requests are in flight, followed by larger tile sizes that amortize connection and transport costs. Keep the current result as the honest baseline; do not describe this version as a speedup.
+
+
+## Concurrent fan-out/fan-in benchmark — 2026-12-28
+
+GitHub Actions run: https://github.com/pirateal/MatrixFlow/actions/runs/52207378932
+
+The controller was changed to launch all four remote tile requests concurrently with a thread pool, calculate Node A's local tile while remote work was in flight, and gather remote results as they completed. The five-node live TCP run completed successfully.
+
+| Measurement | Result |
+|---|---:|
+| Runner jobs | 5/5 successful |
+| Remote workers | 4 |
+| Matrix output | 400 elements |
+| Reference mismatches | 0 |
+| Single-runner baseline | 0.03339 s |
+| Concurrent distributed wall time | 2.52625 s |
+| Controller local tile compute | 0.00667 s |
+| Remote worker compute | 0.00557–0.01223 s |
+| Remote TCP round trips | 0.116–0.276 s |
+| Request payload total | 8,049 B |
+| Response payload total | 1,693 B |
+| Total application payload | 9,742 B |
+| Distributed/baseline ratio | 0.0132× |
+
+The final matrix SHA-256 was identical to the earlier verified live-TCP calculation:
+`afc9eae2333ba1b7bb135a9c6eb18f8cc4014af1d7abe70610196c0595ea5132`.
+
+### Interpretation
+
+The concurrent fan-out/fan-in implementation passed its correctness test. It reduced the observed wall time from the earlier sequential run's 3.71690 s to 2.52625 s, about a 1.47× improvement in this pair of runs. This comparison is indicative rather than a controlled performance claim because the GitHub-hosted runner conditions and baseline timings varied.
+
+The distributed run remains much slower than the local baseline for a 20×20 matrix. Remote CPU work is only a few milliseconds per tile, while network round trips are hundreds of milliseconds. The distributed/baseline ratio is approximately 0.0132×, so this is not a speedup result.
+
+The total distributed wall time also exceeds the measured successful round trips. This indicates additional connection-startup, retry, and coordination overhead that the successful round-trip metric alone does not expose. The next revision adds:
+- A worker-ready artifact barrier so Node A starts the timed calculation only after all four remote services confirm that they are listening.
+- Per-worker connection-attempt counts.
+- A shorter retry delay for transient connection failures.
+
+The readiness-barrier revision is a separate follow-up experiment; its performance must be reported only after its own workflow run completes successfully.
