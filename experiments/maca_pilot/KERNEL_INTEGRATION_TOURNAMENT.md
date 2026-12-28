@@ -2,58 +2,71 @@
 
 ## Objective
 
-Establish a measured, exact CPU baseline for the existing MatrixFlow native INT8,
-row-packed signed FP4, and 4D-lattice signed FP4 matrix multiplication kernels.
-This is a staged integration effort, not a claim that packed FP4 is already faster.
+Establish exact, measured CPU implementations for MatrixFlow INT8, packed signed
+FP4, and multidimensional FP4 matrix multiplication. The tournament separates
+storage density, numerical correctness, and execution speed; one is not evidence
+of the others.
 
-## Existing implementation
+## Current implementations
 
-The tournament reuses \`experiments/maca_pilot/native_matmul.cpp\`:
+In `experiments/maca_pilot/native_matmul.cpp`:
 
-- \`mf_matmul_i8_i32\`: INT8 operands and INT32 accumulation.
-- \`mf_matmul_i4_packed_i32\`: two signed two's-complement FP4 values per byte,
-  decoded into bounded tile scratch buffers before accumulation.
-- \`mf_matmul_i4_lattice4d_i32\`: blocked 4D layout, with local tiles stored
-  contiguously and decoded into bounded scratch buffers.
+- `mf_matmul_i8_i32`: INT8 operands with INT32 accumulation.
+- `mf_matmul_i4_packed_i32`: row-major signed FP4, two's-complement nibbles,
+  decoded into bounded tile scratch buffers.
+- `mf_matmul_i4_lattice4d_i32`: blocked 4D physical layout with bounded scratch.
+- `mf_matmul_i4_packed_avx2_i32`: runtime-dispatched fused AVX2 prototype.
+  It decodes packed row-major nibbles directly into vector lanes, accumulates
+  bounded K chunks in INT16, then widens to INT32. It avoids full decoded tile
+  scratch buffers on supported x86 GCC/Clang hosts and falls back to the
+  existing packed kernel elsewhere.
 
 The 4D layout is a distinct physical ordering of the same logical matrix values.
-It must not be described as additional mathematical information or lossless
-compression beyond the exact nibble representation.
+It is not additional mathematical information or compression beyond the exact
+nibble representation.
 
-## Stage 1: runner smoke test
+## Stage 1: baseline smoke test
 
-The GitHub Actions workflow compiles the existing C++ source on Ubuntu 24.04,
-records guest-visible CPU details, then checks exact output against NumPy INT32
-matrix multiplication for square 128x128 and 256x256 matrices at tile sizes
-16, 32, and 64. It records seven timing samples after warmup.
+GitHub Actions compiles the C++ source on Ubuntu 24.04, records runner details,
+and checks exact results against NumPy INT32 GEMM for square 128x128 and 256x256
+matrices at tiles 16, 32, and 64. Seven timing samples are taken after warmup.
 
-The workflow is intentionally small. It does not run large sweeps or modify
-\`main\`. The report records exactness, median/min/max timings, packed input
-bytes, and relative timing comparisons.
+Run 52276938739 passed all original INT8, row-FP4, and 4D-FP4 exactness checks.
+The original scalar FP4 kernels were slower than INT8 despite using half the
+input bytes. See the workflow artifact for full measurements.
+
+## Stage 2: fused AVX2 prototype
+
+Run 52278147795 passed exactness for all six shape/tile combinations.
+
+The fused AVX2 kernel improved on row-packed scalar FP4 in all six cases. It
+beat the existing INT8 kernel at tile 16 for both tested sizes, but did not
+establish a general INT8 speed advantage at tiles 32 and 64. The 4D layout
+showed no consistent advantage over row-packed FP4.
+
+Detailed timings and interpretation:
+`experiments/maca_pilot/AVX2_FUSED_FP4_RESULTS.md`.
 
 ## Interpretation rules
 
-- Correctness is mandatory; a timing result with an incorrect output is invalid.
-- Compare the same shapes, tile sizes, compiler flags, and runner environment.
-- A smaller packed input payload does not prove lower total memory traffic.
-- Current FP4 kernels perform scalar nibble decoding into scratch tiles; they are
-  not yet SIMD-specialized and may be slower than the INT8 baseline.
-- Hosted runner CPU models and available instruction sets vary. Record actual
-  capabilities rather than assuming AVX2 or AVX-512.
-- These first results are exploratory single-runner measurements, not a
-  cross-machine performance claim.
+- Correctness is mandatory; timings with incorrect output are invalid.
+- Compare identical shapes, tile sizes, compiler flags, and runner environment.
+- Packed input payload is not total memory traffic; include scratch, output,
+  conversion, and cache effects when evaluating end-to-end performance.
+- Hosted runner CPU models and instruction sets vary. Record actual capabilities.
+- A single runner is exploratory evidence, not a cross-machine performance claim.
+- Do not replace the portable implementation as the default based on one run.
 
 ## Next stages
 
-1. Inspect Stage 1 correctness and timing results.
-2. Add explicit runtime CPU feature detection and a portable baseline.
-3. Prototype AVX2 nibble unpack and fused multiply-accumulate kernels only if
-   the baseline identifies a worthwhile bottleneck.
-4. Compare row-major and multidimensional layouts with equivalent work and
-   exactness requirements.
-5. Add ARM and CUDA backends as separate, capability-verified paths.
-6. Integrate the best validated kernels into MatrixFlow's higher-level
-   tensor/lattice execution path.
+1. Repeat a compact tile-16/tile-32 comparison on another runner CPU class.
+2. Inspect compiler assembly and available hardware counters to verify the
+   intended AVX2 path and locate remaining bottlenecks.
+3. Prototype reuse of packed B vectors across multiple output rows.
+4. Compare row-packed and multidimensional layouts under equivalent work.
+5. Add ARM and CUDA backends as separate capability-verified paths.
+6. Integrate only validated kernels into the higher-level MatrixFlow tensor and
+   lattice execution path.
 
-All development remains on \`matrixflow-kernel-integration\` until explicitly
-approved for integration elsewhere.
+All development remains on `matrixflow-kernel-integration`; nothing is merged
+into `main`.
