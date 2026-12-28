@@ -28,9 +28,9 @@ jobs:
         run: |
           mkdir -p fp4-sram-image
           python experiments/cache_circuits/fp4_lut_image.py --self-test \\
-            --rows 1 --cols 1 --ops nonlinear --alignment 64 \\
-            --output fp4-sram-image/fp4_logic_image.bin \\
-            --manifest fp4-sram-image/fp4_logic_image.json \\
+            --rows 1 --cols 1 --ops nonlinear --alignment 64 \
+            --output fp4-sram-image/fp4_logic_image.bin \
+            --manifest fp4-sram-image/fp4_logic_image.json \
             --memhex fp4-sram-image/fp4_logic_image.mem
       - name: Simulate SRAM programming followed by FP4 execution
         run: |
