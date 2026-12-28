@@ -1,0 +1,33 @@
+name: MatrixFlow 2x2 Asynchronous FP4 Array
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/fp4_async_array_2x2.sv"
+      - "experiments/cache_circuits/tb_fp4_async_array_2x2.sv"
+      - "experiments/cache_circuits/ASYNC_FP4_ARRAY_2X2.md"
+      - ".github/workflows/matrixflow-async-fp4-array.yml"
+permissions:
+  contents: read
+jobs:
+  array-simulation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ github.sha }}
+      - name: Install Icarus Verilog
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+      - name: Compile and simulate four-tile fabric
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_fp4_async_array_2x2 \
+            -o async_fp4_array_tb \
+            experiments/cache_circuits/fp4_async_tile.sv \
+            experiments/cache_circuits/fp4_async_array_2x2.sv \
+            experiments/cache_circuits/tb_fp4_async_array_2x2.sv
+          vvp async_fp4_array_tb | tee async-array-results.txt
+          grep -q "PASS: 65536 boundary combinations" async-array-results.txt
