@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Five-node MatrixFlow Z16 tile compute over live MFC1/Pinggy TCP.
 
+Workflow expression and endpoint orchestration validated for the five-runner job matrix.
+
 Node a schedules work and gathers results. Nodes b-e receive operands and
 row assignments, calculate their own tiles, and return results over TCP.
 Only deterministic synthetic test matrices are transmitted.
