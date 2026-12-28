@@ -149,6 +149,8 @@ module tb_matrixflow_fp4_sram_loader_array_guarded_phys_bus_2x2;
             #0.001;
             if(dq00!==8'hzz||dq01!==8'hzz||dq10!==8'hzz||dq11!==8'hzz)
                 $fatal(1,"DQ not high-Z after write");
+            // Respect the SRAM minimum cycle/recovery spacing.
+            #10;
             write_checks=write_checks+4;
         end
     endtask
@@ -199,6 +201,8 @@ module tb_matrixflow_fp4_sram_loader_array_guarded_phys_bus_2x2;
                 $fatal(1,"DQ bus not high-Z after read cycle");
             if(drive00||drive01||drive10||drive11)
                 $fatal(1,"SRAM DQ drivers failed to release");
+            // Preserve at least 10ns of CE#-inactive recovery before reaccess.
+            #10;
             read_checks=read_checks+4;
             transactions=transactions+1;
         end
