@@ -2,6 +2,14 @@ name: MatrixFlow Four-Node Slurm Overlay Benchmark
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - 'experiments/network_node/tun_mux_overlay.py'
+      - 'experiments/network_node/slurm_overlay.py'
+      - 'experiments/network_node/slurm_cpu_bench.cpp'
+      - '.github/workflows/matrixflow-slurm-overlay-benchmark.yml'
 
 permissions:
   contents: read
