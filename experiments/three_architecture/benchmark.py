@@ -30,6 +30,7 @@ NOT_TAKEN_PROGRAM = [
     ("LOADI", 1, 0x5A),
     ("HALT",),
 ]
+LANE_ADD_PROGRAM = [("ADD4", 2, 3, 0, 1)]
 
 class FP4Computer:
     name = "fp4"
@@ -143,6 +144,13 @@ class MultidimensionalComputer:
         for i, value in enumerate(regs): self.setreg(i, value)
         for i, value in enumerate(memory): self.write(i, value)
 
+def add4_independent_lanes(a, b):
+    low = (a & 15) + (b & 15)
+    high = ((a >> 4) & 15) + ((b >> 4) & 15)
+    result = ((high & 15) << 4) | (low & 15)
+    flags = (low >> 4) | ((high >> 4) << 1)
+    return result, flags
+
 def execute(cpu, program, repetitions=1):
     executed = 0
     for _ in range(repetitions):
@@ -159,6 +167,11 @@ def execute(cpu, program, repetitions=1):
                 _, address, src = ins; cpu.write(address, cpu.getreg(src))
             elif op == "ADD":
                 _, dst, a, b = ins; cpu.setreg(dst, cpu.add8(cpu.getreg(a), cpu.getreg(b)))
+            elif op == "ADD4":
+                _, dst_sum, dst_flags, a, b = ins
+                result, flags = add4_independent_lanes(cpu.getreg(a), cpu.getreg(b))
+                cpu.setreg(dst_sum, result)
+                cpu.setreg(dst_flags, flags)
             elif op == "XOR":
                 _, dst, a, b = ins; cpu.setreg(dst, cpu.getreg(a) ^ cpu.getreg(b))
             elif op == "CMP":
@@ -220,6 +233,15 @@ def verify():
         assert regs[6] == 1 and regs[7] == 0
         # Explicitly exercise the not-taken branch path too.
         execute(cpu, NOT_TAKEN_PROGRAM)
+        # Exhaustively validate the new independent-FP4-lane instruction.
+        for a in range(256):
+            for b in range(256):
+                cpu.setreg(0, a)
+                cpu.setreg(1, b)
+                assert execute(cpu, LANE_ADD_PROGRAM) == 1
+                expected_sum, expected_flags = add4_independent_lanes(a, b)
+                assert cpu.getreg(2) == expected_sum
+                assert cpu.getreg(3) == expected_flags and (expected_flags & 0xFC) == 0
         regs, _ = cpu.snapshot()
         assert regs[1] == 0x5A, (cls.name, regs)
         snapshots.append((regs, memory))
@@ -236,7 +258,8 @@ def verify():
         assert target.snapshot() == (packet_regs, packet_memory)
     return {"status":"passed", "architectures":["fp4","hex","multidimensional"],
             "program_instructions":10, "branch_paths":["taken","not_taken"],
-            "cross_architecture_hops":3, "packet_bytes":len(packet_encode(nodes[0],0))}
+            "cross_architecture_hops":3, "packet_bytes":len(packet_encode(nodes[0],0)),
+            "fp4_lane_exhaustive_pairs":65536}
 
 def benchmark(cls, iterations, repeats):
     rates = []

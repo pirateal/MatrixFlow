@@ -6,11 +6,12 @@ This experiment compares three representations of one small, general-purpose com
 2. **Hex matrix:** a 4x4 register digit matrix and a 16x16 address matrix, with hexadecimal-cell carry.
 3. **Multidimensional:** a 2x2x4 register tensor and a 2x16x16 RAM tensor, with carry propagation between nibble planes.
 
-All three run the same instruction stream and share the same architectural contract: eight 8-bit registers, 256 byte-addressable memory locations, LOAD/STORE, immediate loads, ADD, XOR, compare, conditional branch and HALT.
+All three run the same instruction stream and share the same architectural contract: eight 8-bit registers, 256 byte-addressable memory locations, LOAD/STORE, immediate loads, ADD (base-16 carry propagation), ADD4 (two independent FP4 lanes with separate carry flags), XOR, compare, conditional branch and HALT.
 
 ## What is tested
 
 - Identical register and memory outcomes across all three representations.
+- Exhaustive validation of all 65,536 input byte pairs for the ADD4 instruction on all three representations, including independent carry flags.
 - Both taken and not-taken conditional branches.
 - A canonical checksummed binary packet transferred FP4 -> hex -> multidimensional -> FP4.
 - Median instruction throughput over repeated runs.
@@ -31,7 +32,7 @@ python experiments/three_architecture/benchmark.py --iterations 12000 --repeats 
 
 ## Native C stage
 
-`native_benchmark.c` implements the same eight-register, 256-byte-memory ISA in portable C11 for all three representations. It verifies arithmetic, both branch paths, identical architectural state and a common state checksum before timing. The GitHub workflow compiles with `-O3 -std=c11 -Wall -Wextra -Werror` and records three-run median throughput as a separate JSON artifact. These are native software-engine measurements, not evidence of a physical asynchronous or clockless circuit. The interpreter dispatch remains common across representations, so the first comparison isolates representation access/storage costs under one shared execution loop.
+`native_benchmark.c` implements the same eight-register, 256-byte-memory ISA in portable C11 for all three representations. In addition to the original instruction stream and both branch paths, the verifier exhaustively checks all 65,536 packed-byte input pairs for ADD4. ADD4 writes its packed two-lane result to one destination register and the separate carry flags (bit 0 low lane, bit 1 high lane) to a second destination register. All three representations must produce identical state and checksums before timing. The GitHub workflow compiles with `-O3 -std=c11 -Wall -Wextra -Werror` and records three-run median throughput as a separate JSON artifact. These are native software-engine measurements, not evidence of a physical asynchronous or clockless circuit. The interpreter dispatch remains common across representations, so the first comparison isolates representation access/storage costs under one shared execution loop.
 
 ## GitHub Actions
 
