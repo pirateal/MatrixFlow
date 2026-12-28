@@ -42,6 +42,24 @@ The normal `decompose_expert_bank` selection policy was run separately from the 
 
 This is an important control result: the selector did not accept the 104× base-only representation merely because its storage was small. It retained the more accurate INT4 path.
 
+## Expert-local basis experiment
+
+A follow-up kept the same checkpoint revision, layer, selected experts, activation, tile sizes and rank 8, but independently fitted row/column bases for each selected expert rather than sharing one basis across the eight experts.
+
+| Representation | Stored bytes | Ratio vs BF16 | End-to-end relative L2 error | Cosine similarity |
+|---|---:|---:|---:|---:|
+| Shared rank-8 base-only lattice | 724,992 | 104.14× smaller | 0.99541 | 0.65180 |
+| Expert-local rank-8 base-only lattices | 1,671,168 | 45.18× smaller | 0.98438 | 0.47433 |
+| Expert-local quality-gated selection | 19,464,192 | 3.88× smaller | 0.09544 | 0.99549 |
+
+Independent bases improved the end-to-end relative L2 error only slightly: 99.54% to 98.44%. The cosine similarity actually decreased on this single activation. Gate and up projection base-only relative errors were 0.95342 and 0.96628 respectively. The expert-local base is therefore still not usable.
+
+The normal per-expert selector chose `int4_fallback` for every selected expert in all three projections. Its output and storage matched the shared-bank INT4 fallback. The larger 45.18× diagnostic compression ratio is not accepted as a quality result.
+
+Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52286103051
+
+This rejects the hypothesis that the rank-8 failure is caused mainly by sharing bases across experts. The local rank-8 tile factorization itself is too low-capacity for these weight matrices. Next test a controlled rank sweep (8, 16 and 32) using the same real weights and deterministic activation, reporting the accuracy/storage trade-off before adding nonlinear interactions.
+
 ## Interpretation and next design
 
 The result rejects this specific shared-basis rank-8 configuration for real pretrained Qwen3 expert weights. It does not reject MatrixFlow lattices generally. Sharing the same row and column bases across eight unrelated routed experts is too restrictive for these gate/up/down matrices.
