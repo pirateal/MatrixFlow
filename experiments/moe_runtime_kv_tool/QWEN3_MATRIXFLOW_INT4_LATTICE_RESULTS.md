@@ -211,3 +211,30 @@ All 10 workflow jobs passed, including the 40 existing MatrixFlow MoE regression
 
 **Limitations:** This is a sequential two-token pass through one decoder layer; the two input token IDs are supplied in advance, so it is not autoregressive token generation. The reference keeps K/V in FP32 and reports BF16 cache size separately. It does not yet validate page eviction, multi-page long-context KV, KV quantization, multiple transformer layers or model-generated continuation tokens.
 
+
+## Bounded KV page payload round trip
+
+The two-token decode now stores the real projected K and V cache tensors instead of only reporting their theoretical size. For each of the two positions, the test converts that layer's rotated key and value tensors to BF16, concatenates their bytes into a 2,048-byte token payload, and appends the payload to `PagedKVPayloadCache`.
+
+The payload backend used bounded local file-backed `mmap` storage with a 16-token page size and a two-page capacity. The two token payloads occupied one 32,768-byte physical page. The runner then read each token payload back and verified exact byte equality:
+
+| Payload check | Measured result |
+|---|---:|
+| Tokens written | 2 |
+| Bytes per token (one layer, BF16 K+V) | 2,048 B |
+| Total payload bytes written | 4,096 B |
+| Total payload bytes read back | 4,096 B |
+| Byte-exact round trip | Passed |
+| Physical page bytes allocated | 32,768 B |
+| Internal fragmentation | 28,672 B |
+
+This verifies actual byte storage and retrieval for the K/V tensors produced by the two-token decode, including page metadata and fragmentation accounting. The existing unit tests also passed for memory and file-backed storage, page crossing, full-page prefix sharing, partial-prefix copy isolation, reference-counted release, payload-size validation and bounded-capacity failure.
+
+Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52293089551
+
+Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52293089551/artifacts/18047918909
+
+All 10 workflow jobs passed. The sequential decode job ran 11 tests (5 RoPE/KV attention tests and 6 payload-store tests) before executing the real Qwen3 two-token test.
+
+**Storage boundary:** this was local file-backed mmap, not an NVMe benchmark. The `CacheTier` field still describes simulated placement/capacity. No host-DRAM/NVMe/remote-tier transfer, DMA, RDMA, eviction, cache quantization or long-context paging is claimed. The Qwen integration currently stores two tokens in one 16-token page; page crossing is covered separately by bounded synthetic-payload unit tests.
+
