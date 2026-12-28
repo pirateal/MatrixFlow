@@ -64,8 +64,7 @@ jobs:
           python experiments/runner_probe/validate_cpu_features.py cpu-features.json
       - name: Exhaustively verify runtime-dispatched packed FP4 kernels
         run: |
-          cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/simd/test_fp4_kernels.c -o test_fp4_kernels
-          ./test_fp4_kernels | tee simd-results.json
+          bash experiments/simd/build_fp4_binary.sh test | tee simd-results.json
       - name: Preserve packed-FP4 SIMD test results
         uses: actions/upload-artifact@v4
         with:
@@ -74,8 +73,7 @@ jobs:
           if-no-files-found: error
       - name: Benchmark every available packed-FP4 backend
         run: |
-          cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/simd/bench_fp4_kernels.c -o bench_fp4_kernels
-          ./bench_fp4_kernels --target-bytes 33554432 --repeats 3 > simd-bench-results.json
+          bash experiments/simd/build_fp4_binary.sh base16-bench > simd-bench-results.json
           python experiments/simd/validate_fp4_simd_bench.py simd-bench-results.json
           cat simd-bench-results.json
       - name: Preserve packed-FP4 SIMD performance report
@@ -86,8 +84,7 @@ jobs:
           if-no-files-found: error
       - name: Benchmark independent FP4 lane addition
         run: |
-          cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/simd/bench_fp4_lanes.c -o bench_fp4_lanes
-          ./bench_fp4_lanes --target-bytes 33554432 --repeats 3 > lane-simd-bench-results.json
+          bash experiments/simd/build_fp4_binary.sh lane-bench > lane-simd-bench-results.json
           python experiments/simd/validate_fp4_lane_bench.py lane-simd-bench-results.json
           cat lane-simd-bench-results.json
       - name: Preserve independent FP4 lane performance report
