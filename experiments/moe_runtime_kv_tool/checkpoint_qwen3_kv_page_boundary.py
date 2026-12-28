@@ -14,6 +14,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +35,8 @@ from checkpoint_qwen3_layer0_forward import (
     rms_norm,
 )
 from checkpoint_sparse_layer_smoke import select_topk
-from kv_payload_store import PagedKVPayloadCache
+from kv_payload_store import TieredPagedKVPayloadCache
+from moe_runtime import CacheTier
 from checkpoint_qwen3_two_token_decode import (
     apply_qwen3_rope,
     causal_gqa_decode_step,
@@ -167,128 +169,173 @@ def run_page_boundary_prefill(
     payload_hashes: list[str] = []
     expected_payloads: list[bytes] = []
 
-    with PagedKVPayloadCache(
-        kv_bytes_per_token=kv_bytes_per_token,
-        page_tokens=page_tokens,
-        max_pages=2,
-        backing="file",
-    ) as payload_cache:
-        sequence_id = "qwen3-layer0-prompt"
-        payload_cache.create_sequence(sequence_id)
-        for position, (token_id, embedding) in enumerate(zip(input_ids, embedding_batch)):
-            normalized = rms_norm(embedding, tensors["input_layernorm"], epsilon)
-            query = (tensors["q_proj"] @ normalized).reshape(q_heads, head_dim)
-            key = (tensors["k_proj"] @ normalized).reshape(kv_heads, head_dim)
-            value = (tensors["v_proj"] @ normalized).reshape(kv_heads, head_dim)
-            query = rms_norm(query, tensors["q_norm"], epsilon)
-            key = rms_norm(key, tensors["k_norm"], epsilon)
-            query = apply_qwen3_rope(query, position, rope_theta=rope_theta)
-            key = apply_qwen3_rope(key, position, rope_theta=rope_theta)
+    with tempfile.TemporaryDirectory(prefix="matrixflow-qwen3-kv-spill-") as spill_directory:
+        spill_path = Path(spill_directory) / "qwen3-kv-pages.bin"
+        with TieredPagedKVPayloadCache(
+            kv_bytes_per_token=kv_bytes_per_token,
+            page_tokens=page_tokens,
+            host_pages=2,
+            nvme_pages=1,
+            disk_path=spill_path,
+        ) as payload_cache:
+            sequence_id = "qwen3-layer0-prompt"
+            payload_cache.create_sequence(sequence_id)
+            for position, (token_id, embedding) in enumerate(zip(input_ids, embedding_batch)):
+                normalized = rms_norm(embedding, tensors["input_layernorm"], epsilon)
+                query = (tensors["q_proj"] @ normalized).reshape(q_heads, head_dim)
+                key = (tensors["k_proj"] @ normalized).reshape(kv_heads, head_dim)
+                value = (tensors["v_proj"] @ normalized).reshape(kv_heads, head_dim)
+                query = rms_norm(query, tensors["q_norm"], epsilon)
+                key = rms_norm(key, tensors["k_norm"], epsilon)
+                query = apply_qwen3_rope(query, position, rope_theta=rope_theta)
+                key = apply_qwen3_rope(key, position, rope_theta=rope_theta)
 
-            key_steps.append(key)
-            value_steps.append(value)
-            attended, probabilities = causal_gqa_decode_step(
-                query,
-                torch.stack(key_steps),
-                torch.stack(value_steps),
-                num_query_heads=q_heads,
-                num_kv_heads=kv_heads,
-                head_dim=head_dim,
-            )
-            post_attention = embedding + tensors["o_proj"] @ attended
-            moe_input = rms_norm(
-                post_attention,
-                tensors["post_attention_layernorm"],
-                epsilon,
-            )
-            router_logits = tensors["router"] @ moe_input
-            ids, weights = select_topk(
-                router_logits.numpy(),
-                top_k,
-                norm_topk_prob=bool(config.get("norm_topk_prob", True)),
-                routed_scaling_factor=float(config.get("routed_scaling_factor", 1.0)),
-            )
-            route_ids.append([int(value) for value in ids.tolist()])
-            route_weights.append([float(value) for value in weights.tolist()])
-
-            probability_error = float(
-                torch.max(torch.abs(probabilities.sum(dim=-1) - 1.0)).item()
-            )
-            attention_sum_error_max = max(attention_sum_error_max, probability_error)
-            if not torch.isfinite(probabilities).all() or probability_error > 1e-5:
-                raise CheckpointMetadataError(
-                    f"causal attention probabilities failed at position {position}"
+                key_steps.append(key)
+                value_steps.append(value)
+                attended, probabilities = causal_gqa_decode_step(
+                    query,
+                    torch.stack(key_steps),
+                    torch.stack(value_steps),
+                    num_query_heads=q_heads,
+                    num_kv_heads=kv_heads,
+                    head_dim=head_dim,
                 )
+                post_attention = embedding + tensors["o_proj"] @ attended
+                moe_input = rms_norm(
+                    post_attention,
+                    tensors["post_attention_layernorm"],
+                    epsilon,
+                )
+                router_logits = tensors["router"] @ moe_input
+                ids, weights = select_topk(
+                    router_logits.numpy(),
+                    top_k,
+                    norm_topk_prob=bool(config.get("norm_topk_prob", True)),
+                    routed_scaling_factor=float(config.get("routed_scaling_factor", 1.0)),
+                )
+                route_ids.append([int(value) for value in ids.tolist()])
+                route_weights.append([float(value) for value in weights.tolist()])
 
-            key_bf16 = key.to(torch.bfloat16).contiguous()
-            value_bf16 = value.to(torch.bfloat16).contiguous()
-            payload = (
-                key_bf16.view(torch.uint8).numpy().tobytes()
-                + value_bf16.view(torch.uint8).numpy().tobytes()
-            )
-            if len(payload) != kv_bytes_per_token:
-                raise CheckpointMetadataError("unexpected serialized BF16 K/V byte count")
-            payload_cache.append(sequence_id, [payload])
-            expected_payloads.append(payload)
-            payload_hashes.append(hashlib.sha256(payload).hexdigest())
+                probability_error = float(
+                    torch.max(torch.abs(probabilities.sum(dim=-1) - 1.0)).item()
+                )
+                attention_sum_error_max = max(attention_sum_error_max, probability_error)
+                if not torch.isfinite(probabilities).all() or probability_error > 1e-5:
+                    raise CheckpointMetadataError(
+                        f"causal attention probabilities failed at position {position}"
+                    )
 
+                key_bf16 = key.to(torch.bfloat16).contiguous()
+                value_bf16 = value.to(torch.bfloat16).contiguous()
+                payload = (
+                    key_bf16.view(torch.uint8).numpy().tobytes()
+                    + value_bf16.view(torch.uint8).numpy().tobytes()
+                )
+                if len(payload) != kv_bytes_per_token:
+                    raise CheckpointMetadataError("unexpected serialized BF16 K/V byte count")
+                payload_cache.append(sequence_id, [payload])
+                expected_payloads.append(payload)
+                payload_hashes.append(hashlib.sha256(payload).hexdigest())
+
+                page_ids = list(payload_cache.cache.sequences[sequence_id])
+                page_count = len(page_ids)
+                expected_page_count = math.ceil((position + 1) / page_tokens)
+                if page_count != expected_page_count:
+                    raise CheckpointMetadataError(
+                        f"page count {page_count} != expected {expected_page_count} at position {position}"
+                    )
+                if position == page_tokens - 1:
+                    page_count_after_token_16 = page_count
+                if position == page_tokens:
+                    page_count_after_token_17 = page_count
+                cache_updates.append({
+                    "position": position,
+                    "token_id": int(token_id),
+                    "cache_sequence_length": position + 1,
+                    "attention_probability_shape": list(probabilities.shape),
+                    "attention_probability_sum_max_error": probability_error,
+                    "logical_page_count": page_count,
+                    "logical_page_ids": page_ids,
+                    "bf16_kv_payload_bytes": len(payload),
+                })
+
+            roundtrip_payloads = [
+                payload_cache.read_token(sequence_id, index)
+                for index in range(len(expected_payloads))
+            ]
+            payload_roundtrip_exact = roundtrip_payloads == expected_payloads
+            if not payload_roundtrip_exact:
+                raise CheckpointMetadataError("17-token K/V memory-tier readback was not byte exact")
+            expected_sequence = b"".join(expected_payloads)
+            full_sequence_roundtrip = payload_cache.read_sequence(sequence_id)
+            if full_sequence_roundtrip != expected_sequence:
+                raise CheckpointMetadataError("contiguous K/V sequence readback differs from payloads")
+
+            # Spill the oldest full page to the filesystem tier, read the
+            # complete mixed-tier sequence, then fetch it back into host RAM.
             page_ids = list(payload_cache.cache.sequences[sequence_id])
-            page_count = len(page_ids)
-            expected_page_count = math.ceil((position + 1) / page_tokens)
-            if page_count != expected_page_count:
-                raise CheckpointMetadataError(
-                    f"page count {page_count} != expected {expected_page_count} at position {position}"
-                )
-            if position == page_tokens - 1:
-                page_count_after_token_16 = page_count
-            if position == page_tokens:
-                page_count_after_token_17 = page_count
-            cache_updates.append({
-                "position": position,
-                "token_id": int(token_id),
-                "cache_sequence_length": position + 1,
-                "attention_probability_shape": list(probabilities.shape),
-                "attention_probability_sum_max_error": probability_error,
-                "logical_page_count": page_count,
-                "logical_page_ids": page_ids,
-                "bf16_kv_payload_bytes": len(payload),
+            spill_page_id = page_ids[0]
+            payload_cache.spill_page(spill_page_id)
+            spilled_sequence = payload_cache.read_sequence(sequence_id)
+            spill_exact = spilled_sequence == expected_sequence
+            spill_snapshot = payload_cache.stats()
+            if not spill_exact:
+                raise CheckpointMetadataError("sequence read after HOST->NVME spill was not byte exact")
+            if payload_cache.cache.pages[spill_page_id].tier != CacheTier.NVME:
+                raise CheckpointMetadataError("spilled page metadata did not move to NVME tier")
+
+            payload_cache.fetch_page(spill_page_id)
+            restored_sequence = payload_cache.read_sequence(sequence_id)
+            restore_exact = restored_sequence == expected_sequence
+            if not restore_exact:
+                raise CheckpointMetadataError("sequence read after NVME->HOST fetch was not byte exact")
+            if payload_cache.cache.pages[spill_page_id].tier != CacheTier.HOST:
+                raise CheckpointMetadataError("fetched page metadata did not return to HOST tier")
+
+            store_report = payload_cache.stats()
+            page_ids = list(payload_cache.cache.sequences[sequence_id])
+            page_table = [
+                {
+                    "logical_page_index": page_index,
+                    "page_id": page_id,
+                    "token_count": int(payload_cache.cache.pages[page_id].token_count),
+                    "tier": payload_cache.cache.pages[page_id].tier.name.lower(),
+                }
+                for page_index, page_id in enumerate(page_ids)
+            ]
+            store_report.update({
+                "tokens_written": len(expected_payloads),
+                "kv_bytes_per_token_bf16": kv_bytes_per_token,
+                "payload_bytes_written": sum(map(len, expected_payloads)),
+                "payload_bytes_read_back": sum(map(len, roundtrip_payloads)),
+                "sequence_bytes_read_back": len(full_sequence_roundtrip),
+                "roundtrip_byte_exact": payload_roundtrip_exact,
+                "sequence_roundtrip_byte_exact": full_sequence_roundtrip == expected_sequence,
+                "token_payload_sha256": payload_hashes,
+                "page_table": page_table,
+                "page_count_after_token_16": page_count_after_token_16,
+                "page_count_after_token_17": page_count_after_token_17,
+                "host_nvme_transfer_test": {
+                    "spilled_page_id": spill_page_id,
+                    "page_bytes_transferred_each_direction": payload_cache.page_bytes,
+                    "spill_sequence_byte_exact": spill_exact,
+                    "fetch_sequence_byte_exact": restore_exact,
+                    "page_tier_while_spilled": "nvme",
+                    "page_tier_after_fetch": "host",
+                    "spill_snapshot": {
+                        "host_pages": spill_snapshot["host_payload_store"]["allocated_pages"],
+                        "nvme_pages": spill_snapshot["nvme_payload_store"]["allocated_pages"],
+                        "page_tiers": spill_snapshot["page_tiers"],
+                    },
+                    "filesystem_io_after_both_transfers": store_report["nvme_payload_store"],
+                    "transfer_accounting": store_report["transfers"],
+                    "file_backing_label": "ordinary filesystem file I/O; not verified physical NVMe",
+                },
+                "logical_payload_bytes": len(expected_sequence),
+                "physical_allocated_bytes": store_report["allocator"]["physical_bytes"],
+                "payload_internal_fragmentation_bytes": store_report["allocator"]["internal_fragmentation_bytes"],
+                "page_bytes": payload_cache.page_bytes,
             })
-
-        roundtrip_payloads = [
-            payload_cache.read_token(sequence_id, index)
-            for index in range(len(expected_payloads))
-        ]
-        payload_roundtrip_exact = roundtrip_payloads == expected_payloads
-        if not payload_roundtrip_exact:
-            raise CheckpointMetadataError("17-token K/V file-backed readback was not byte exact")
-        full_sequence_roundtrip = payload_cache.read_sequence(sequence_id)
-        expected_sequence = b"".join(expected_payloads)
-        if full_sequence_roundtrip != expected_sequence:
-            raise CheckpointMetadataError("contiguous K/V sequence readback differs from payloads")
-
-        store_report = payload_cache.stats()
-        page_ids = list(payload_cache.cache.sequences[sequence_id])
-        page_table = [
-            {
-                "logical_page_index": page_index,
-                "page_id": page_id,
-                "token_count": int(payload_cache.cache.pages[page_id].token_count),
-            }
-            for page_index, page_id in enumerate(page_ids)
-        ]
-        store_report.update({
-            "tokens_written": len(expected_payloads),
-            "kv_bytes_per_token_bf16": kv_bytes_per_token,
-            "payload_bytes_written": sum(map(len, expected_payloads)),
-            "payload_bytes_read_back": sum(map(len, roundtrip_payloads)),
-            "sequence_bytes_read_back": len(full_sequence_roundtrip),
-            "roundtrip_byte_exact": payload_roundtrip_exact,
-            "sequence_roundtrip_byte_exact": full_sequence_roundtrip == expected_sequence,
-            "token_payload_sha256": payload_hashes,
-            "page_table": page_table,
-            "page_count_after_token_16": page_count_after_token_16,
-            "page_count_after_token_17": page_count_after_token_17,
-        })
 
     return {
         "repo_id": repo_id,
@@ -344,7 +391,7 @@ def run_page_boundary_prefill(
             "one decoder layer only",
             "prompt tokens are supplied together; this is not autoregressive generation",
             "router is evaluated but expert MLP projections are not fetched or executed",
-            "file-backed mmap is local temporary-file storage, not an NVMe or remote-tier benchmark",
+            "filesystem spill uses explicit file reads, writes and fsync; the runner does not prove physical NVMe media",
             "CPU reference timing is not a throughput or speedup claim",
         ],
     }
