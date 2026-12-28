@@ -32,5 +32,13 @@ for(int i=1;i<argc;++i){if(!strcmp(argv[i],"--worker-id")&&i+1<argc)worker=argv[
 if(count<64||count%64||!repeats||repeats>7||(cell&&cell!=8&&cell!=16&&cell!=32&&cell!=64&&cell!=128))return 2;
 Work w;if(!alloc_work(&w,count,cell)){free_work(&w);return 3;}init(&w,start);mf_fp4_backend b=mf_fp4_choose_backend();execute(&w,&b);if(!verify(&w,start)){free_work(&w);return 4;}
 double t[7];for(unsigned r=0;r<repeats;++r){double a=seconds_now();execute(&w,&b);t[r]=seconds_now()-a;if(t[r]<=0)t[r]=1e-9;}if(!verify(&w,start)){free_work(&w);return 5;}
-for(unsigned i=0;i<repeats;++i)for(unsigned j=i+1;j<repeats;++j)if(t[j]<t[i]){double q=t[i];t[i]=t[j];t[j]=q;}double med=repeats&1?t[repeats/2]:(t[repeats/2-1]+t[repeats/2])/2;
+for (unsigned i = 0; i < repeats; ++i) {
+    for (unsigned j = i + 1; j < repeats; ++j) {
+        if (t[j] < t[i]) {
+            double q = t[i]; t[i] = t[j]; t[j] = q;
+        }
+    }
+}
+double med = (repeats & 1u) ? t[repeats / 2u]
+    : (t[repeats / 2u - 1u] + t[repeats / 2u]) / 2.0;
 printf("{\"worker_id\":\"%s\",\"task_id\":\"%s\",\"architecture\":\"%s\",\"backend\":\"%s\",\"start\":%" PRIu64 ",\"count\":%zu,\"layout\":\"%s\",\"cell_side\":%zu,\"median_ms\":%.6f,\"bytes_per_second\":%.3f,\"checksum\":\"%016" PRIx64 "\",\"scalar_reference\":true}\n",worker,task,arch(),b.name,start,count,cell?"cell":"flat",cell,med*1000.0,(double)count/med,digest(&w));free_work(&w);return 0;}
