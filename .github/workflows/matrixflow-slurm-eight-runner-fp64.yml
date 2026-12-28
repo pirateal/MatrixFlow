@@ -30,9 +30,11 @@ jobs:
       - name: Compile and test FP64 workload
         run: |
           python -m py_compile experiments/network_node/tun_mux_overlay.py experiments/network_node/slurm_overlay.py experiments/network_node/slurm_overlay_test.py
+          python experiments/network_node/tun_mux_overlay_test.py
           python experiments/network_node/slurm_overlay_test.py
           g++ -O3 -march=native -std=c++17 -Wall -Wextra -Werror experiments/network_node/slurm_fp64_bench.cpp -o /tmp/mf-fp64
           SLURM_NTASKS=1 SLURM_PROCID=0 /tmp/mf-fp64 7 1000
+          test "$(/tmp/mf-fp64 7 1000 | grep -c '^RESULT ')" -eq 7
 
   controller:
     needs: preflight
