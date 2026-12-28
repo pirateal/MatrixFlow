@@ -237,3 +237,11 @@ Stages:
 
 No speedup, model-quality preservation, tiered-storage transfer performance, or CPU-free hardware execution is
 claimed by the current reference prototype.
+
+## CPU token-speed measurement gate
+
+Before claiming that the large MoE/KV architecture improves generation speed, establish a genuine autoregressive CPU baseline. The workflow now runs the full dense Qwen3-0.6B checkpoint on CPU, performs greedy token feedback with `past_key_values` reuse, and records prefill throughput, decode tokens/second, decode milliseconds/token, model-prefill time-to-first-token, end-to-end generated tokens/second, checkpoint download/load time and peak RSS.
+
+This small dense checkpoint is intentionally a practical full-model reference for hosted CPU runners. It does not stand in for the 30B-A3B MoE target. The 30B-A3B path currently verifies selected layer-0 operations, expert routing and KV paging, not full-model autoregressive generation.
+
+The next performance gate is a controlled A/B run on the same CPU host: baseline inference versus MatrixFlow's own execution path, identical checkpoint revision, prompt, output length, CPU thread count and KV settings. Distributed CPU inference must then be measured separately, including inter-worker transfer time and synchronization overhead; summed worker compute rates must not be presented as user-visible token throughput.
