@@ -64,3 +64,21 @@ A clock-free combinational path may avoid waiting for a clock edge, but it does 
 - `experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv`
 - `experiments/cache_nic/rtl/tb_matrixflow_fp4_async_controller.sv`
 - `.github/workflows/matrixflow-fp4-async-controller.yml`
+
+
+## First verification result — 2026-12-28
+
+GitHub Actions run [52208660097](https://github.com/pirateal/MatrixFlow/actions/runs/52208660097) completed successfully.
+
+- Exhaustive 4D FP4 simulation: **65,536 / 65,536 vectors passed**.
+- Yosys generic synthesis: **208 simple Boolean cells** after `proc; opt; techmap; opt`.
+  - AND: 89
+  - NOT: 32
+  - OR: 43
+  - XOR: 44
+- Yosys longest topological path: **16 logic edges** from an input bit to an output bit in this generic mapped netlist.
+- No memories, sequential processes, or clocked state were inferred.
+
+The 16-edge path is a structural depth result, not 16 clock cycles and not a time measurement. Generic cell count is not an FPGA LUT count. The circuit has passed logical verification and synthesis, but **physical latency and sustained throughput remain unmeasured**. No nanosecond or packets-per-second claim is justified yet.
+
+One useful optimization target is visible in the path report: the longest path crosses the nonlinear FP4 transform, a cross-axis XOR, and the carry chain in the interaction addition. A next revision should test a minimized Boolean implementation of the interaction arithmetic against the current inferred adders, preserving the same truth table. We should keep both versions and compare mapped depth and cell count before choosing.
