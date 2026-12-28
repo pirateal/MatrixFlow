@@ -57,8 +57,17 @@ def recv_exact(sock, size):
 
 
 def send_ip_packet(sock, packet, lock=None):
-    if not packet or len(packet) > MTU:
+    if not packet:
+        raise ValueError("empty IP packet")
+    # The first prototype is deliberately IPv4-only. Linux may emit IPv6
+    # control traffic (for example link-local neighbour discovery) on a TUN
+    # interface; discard it without taking down the worker's overlay link.
+    if packet[0] >> 4 == 6:
+        return False
+    if len(packet) > MTU:
         raise ValueError("IP packet exceeds overlay MTU")
+    if packet[0] >> 4 != 4:
+        raise ValueError("unsupported IP version")
     frame = struct.pack("!H", len(packet)) + packet
     if lock is None:
         sock.sendall(frame)
@@ -72,6 +81,9 @@ def recv_ip_packet(sock):
     if size < 20 or size > MTU:
         raise ValueError("invalid framed IPv4 packet length")
     packet = recv_exact(sock, size)
+    # Ignore IPv6 frames while keeping the framed stream synchronized.
+    if packet[0] >> 4 == 6:
+        return None
     validate_ipv4(packet)
     return packet
 
@@ -139,6 +151,8 @@ class OverlayRouter:
         try:
             while not self.closed:
                 packet = recv_ip_packet(link["socket"])
+                if packet is None:
+                    continue
                 self.route_packet(node_id, packet)
         except (OSError, ValueError, ConnectionError, PermissionError) as exc:
             if not self.closed:
@@ -566,9 +580,10 @@ def worker_main(args):
                 readable, _, _ = select.select([stream], [], [], 0.1)
                 if readable:
                     packet = recv_ip_packet(stream)
-                    _, destination_ip = validate_ipv4(packet)
-                    if destination_ip == virtual_ip:
-                        os.write(tun_fd, packet)
+                    if packet is not None:
+                        _, destination_ip = validate_ipv4(packet)
+                        if destination_ip == virtual_ip:
+                            os.write(tun_fd, packet)
         tx_thread.join(timeout=1)
     finally:
         stop.set()
