@@ -101,7 +101,7 @@ jobs:
             > results/cloudflared.log 2>&1 &
           echo $! > results/cloudflared.pid
           for attempt in $(seq 1 90); do
-            TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' results/cloudflared.log | head -n 1 || true)"
+            TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' results/cloudflared.log | head -n 1 || true)"
             if [ -n "$TUNNEL_URL" ]; then
               echo "$TUNNEL_URL" > results/api-base-url.txt
               {
