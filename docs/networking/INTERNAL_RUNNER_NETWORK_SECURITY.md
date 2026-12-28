@@ -1,0 +1,209 @@
+# MatrixFlow Internal Runner Network and Routing Design
+
+**Status:** Secure transport implementation in progress; hosted-runner qualification pending  
+**Branch:** `matrixflow-internal-network-secure-v1`  
+**Updated:** 2026-12-29
+
+## 1. Objective
+
+Build a private, run-scoped network fabric between ephemeral MatrixFlow workers. The internal network must be authenticated, encrypted, bidirectional, bounded, observable, and independent of any public ingress provider.
+
+Cloudflare is an optional reachability edge for environments where the controller cannot accept direct inbound connections. It is not the worker identity authority, not the route-policy engine, and not a substitute for end-to-end encryption.
+
+The qualification sequence is:
+
+1. Local TLS and multiplexing tests.
+2. Two independent workers, each opening a new routed connection to the other.
+3. Two-worker full-duplex and disconnect/reconnect tests.
+4. Four-worker TUN overlay, with each worker testing every other worker.
+5. Slurm and distributed CPU workloads over the qualified overlay.
+6. Only then, controlled external ingress through a named Cloudflare Tunnel.
+
+## 2. Existing runner constraint and chosen topology
+
+Ordinary hosted runners are commonly behind NAT and platform network isolation. A worker cannot be assumed to accept unsolicited inbound TCP. Previous direct inbound attempts timed out; that is evidence of an unsuccessful path, not proof of one particular firewall or NAT cause.
+
+The practical topology is therefore a controller-routed overlay:
+
+- Each worker creates an **outbound** connection to the controller.
+- The controller associates that connection with a run-scoped worker identity.
+- MuxTunnel creates bounded logical streams over the worker's single encrypted channel.
+- The controller opens a matching stream to the target worker and relays bytes.
+- Both workers can independently initiate streams, so application communication is bidirectional even though neither runner needs a public listener.
+
+This is a logical peer network implemented as hub-and-spoke transport. It is **not** a direct physical full mesh between runner VMs. Direct worker-to-worker connections may be added later as an optimization, with the authenticated controller relay retained as fallback.
+
+## 3. Layered architecture
+
+| Layer | Responsibility | Trust boundary |
+|---|---|---|
+| GitHub Actions control plane | Create jobs, provide short-lived `GITHUB_TOKEN`, coordinate worker/run metadata | GitHub API |
+| Rendezvous record | Publish run ID, repo/ref/SHA, worker set, expiry, WebSocket URL, controller certificate fingerprint | Authenticated GitHub API; no secrets in comment |
+| Edge ingress | Forward WSS/WebSocket traffic to controller when direct inbound is unavailable | Cloudflare may terminate the outer TLS connection |
+| Inner secure channel | TLS 1.3 over the WebSocket byte stream; worker pins controller certificate SHA-256 before sending its GitHub token | End-to-end worker-to-controller encryption |
+| Peer admission | Validate one-time nonce proof, repository, run, branch/SHA, worker ID, and active Actions job | Controller validates with GitHub API |
+| Multiplexing | MuxTunnel framed OPEN/OK/ERROR/DATA/CLOSE streams with bounded frame and stream queues | Inside TLS |
+| Routing | Worker-ID allowlists, virtual worker addresses, route/service mapping | Controller route policy |
+| Worker data plane | TUN IPv4 packets or named TCP services | Fixed private worker subnet / service allowlist |
+| Workload | Slurm, CPU tasks, MatrixFlow message transport | Only after peer admission |
+
+### Why inner TLS is required
+
+The earlier implementation used WebSocket Secure (WSS) from workers to Cloudflare, with Cloudflare forwarding to the local controller. The outer TLS session ends at the Cloudflare edge. Without a second encrypted layer, the edge could inspect the worker hello, including the raw GitHub token, and the relayed application traffic.
+
+The new `TLSByteStream` wraps TLS 1.3 **inside** the WebSocket byte stream. The controller generates a short-lived certificate for each run and publishes its SHA-256 fingerprint in the GitHub rendezvous comment. A worker obtains that record over the authenticated GitHub API, establishes TLS 1.3, and rejects any certificate whose fingerprint does not match. The worker sends its GitHub token only after that pin check.
+
+The controller does not request a worker TLS client certificate in this prototype. Worker identity is instead authenticated by validating the short-lived GitHub Actions token and the worker's current job identity over the inner TLS channel. This is server-certificate pinning plus application-level worker authentication, **not mTLS**.
+
+Cloudflare can still observe connection metadata such as timing, sizes, and the destination hostname, and it can interrupt or deny the relay. It cannot read the inner TLS application bytes or impersonate the pinned controller without changing the authenticated GitHub rendezvous record.
+
+## 4. Identity and session lifecycle
+
+Each connection is tied to:
+
+- repository full name;
+- workflow run ID;
+- branch and commit SHA;
+- registered worker ID;
+- the active Actions job name for that worker;
+- fresh controller challenge nonce;
+- run-specific controller certificate fingerprint;
+- rendezvous expiry.
+
+The controller checks the GitHub API using the presented job token. The token must be able to read the specified Actions run and its jobs. The run repository, run ID, branch, SHA, and active worker job must match. The HMAC proof binds the fresh nonce, worker ID, and run ID.
+
+Admission is fail-closed. A worker is not considered connected because it has a virtual IP, published rendezvous, or a running tunnel process. It is connected only after:
+
+1. pinned TLS 1.3 has completed;
+2. the controller validates the run and worker job;
+3. the worker receives its own `welcome`;
+4. MuxTunnel is established;
+5. the worker opens its allowed data-plane stream;
+6. an application-level transfer returns the expected bytes.
+
+The controller certificate private key is generated in the controller job's temporary directory, has restricted file permissions, is never published, and is deleted during cleanup. Worker tokens, private keys, and OIDC assertions must never be printed, put in command-line arguments, uploaded as artifacts, or committed.
+
+## 5. Routing model
+
+### 5.1 Two-worker service route
+
+`VirtualPortRegistry` maps a fixed virtual IPv4 address to a worker ID and maps a small TCP port allowlist to named services. The initial test uses TCP port `19391` and the `echo` service only.
+
+A worker cannot ask the controller to connect to an arbitrary host or port. The controller resolves the requested virtual address, checks that the source worker is allowed to reach that target, and opens the named service on the target's authenticated MuxTunnel session. No shell, arbitrary SOCKS proxy, arbitrary destination, or internet gateway is exposed.
+
+The two-worker qualification has two independent route initiations:
+
+- worker-01 opens a fresh stream to worker-02;
+- worker-02 opens a fresh stream to worker-01.
+
+Each transfer verifies returned bytes and SHA-256, then reports its result to the controller.
+
+### 5.2 Four-worker IPv4 overlay
+
+The TUN overlay uses a fixed private virtual subnet:
+
+| Worker | Overlay IPv4 |
+|---|---|
+| worker-01 | 10.239.0.11 |
+| worker-02 | 10.239.0.12 |
+| worker-03 | 10.239.0.13 |
+| worker-04 | 10.239.0.14 |
+
+The current packet switch:
+
+- accepts only registered workers;
+- validates that packet source IP matches the authenticated worker's assigned address;
+- routes only to registered overlay destination addresses;
+- drops unknown destinations;
+- accepts only ICMP, TCP, and UDP at this prototype stage;
+- enforces an MTU of 1400 bytes and bounded per-node/global traffic quotas;
+- does not forward the host default route or arbitrary internet traffic.
+
+The overlay is centrally relayed through the controller. A worker may communicate with any registered peer, but the packets travel over the controller's authenticated worker links. This supports Slurm's fixed internal port policy and other approved cluster services without exposing those ports publicly.
+
+### 5.3 Route policy boundaries
+
+Keep the following distinctions in reports:
+
+- **Direct:** verified worker-to-worker socket path.
+- **Controller relay:** an authenticated worker stream routed via the MatrixFlow controller.
+- **TUN overlay:** IPv4 traffic routed through the MatrixFlow packet switch over authenticated worker streams.
+- **Artifact relay:** storage-mediated exchange, not a live network data plane.
+
+A successful reply over an A-initiated stream does not prove that B can independently initiate a new stream to A. Record the two initiation directions separately.
+
+## 6. Cloudflare edge policy
+
+The current runner prototype uses a temporary Cloudflare Quick Tunnel only as an outbound-established ingress path to the controller. Keep it bound to a loopback controller listener, with only the specific WebSocket endpoint available.
+
+Before a permanent external endpoint is enabled:
+
+- use a named, managed Cloudflare Tunnel rather than a random Quick Tunnel hostname;
+- configure a dedicated hostname and a narrow ingress rule for the worker WebSocket endpoint;
+- add Cloudflare Access or an equivalent edge admission rule for the intended callers;
+- retain inner TLS pinning and run-scoped worker authorization even when Access is enabled;
+- apply rate limits and connection limits;
+- do not expose the TUN subnet, Slurm ports, worker echo services, arbitrary proxying, or controller administration routes;
+- do not enable general private-network routing or advertise worker routes to external clients;
+- log edge connection metadata without credentials or payload contents.
+
+Cloudflare Access protects the edge; the MatrixFlow inner TLS and worker admission protect the worker fabric. Neither should be treated as a replacement for the other.
+
+## 7. Failure diagnosis
+
+Classify a failed connection in this order:
+
+1. runner lifecycle: both jobs active at the same time;
+2. rendezvous: correct run, branch, SHA, and non-expired URL record;
+3. DNS and edge reachability: controller hostname and ingress reachable;
+4. WebSocket handshake: correct path and protocol upgrade;
+5. inner TLS: TLS 1.3 negotiated and certificate pin matched;
+6. peer admission: nonce proof, GitHub run, worker ID, and active job accepted;
+7. MuxTunnel: bounded stream OPEN/OK and heartbeat;
+8. route policy: worker address, service name, port, and source-target mapping accepted;
+9. data plane: both directions, bytes, digests, latency, and reconnect state;
+10. application: destination workload processed and acknowledged the request.
+
+Use explicit failure codes such as `RENDEZVOUS_NOT_FOUND`, `EDGE_UNREACHABLE`, `WS_UPGRADE_FAILED`, `TLS_HANDSHAKE_FAILED`, `TLS_PIN_MISMATCH`, `PEER_AUTH_FAILED`, `WRONG_RUN`, `WRONG_WORKER_JOB`, `MUX_OPEN_FAILED`, `ROUTE_DENIED`, `PEER_LOST`, and `PAYLOAD_MISMATCH`.
+
+## 8. Test plan and acceptance gates
+
+### Gate A — Local transport
+- TLS 1.3 succeeds over a local socket pair.
+- Correct pin is accepted; incorrect/malformed pin is rejected.
+- Bidirectional payload transfer succeeds.
+- Shutdown interrupts a blocked TLS reader.
+- MuxTunnel stream tests pass.
+
+### Gate B — Two hosted workers
+- Both workers independently authenticate into the same run.
+- worker-01 → worker-02 succeeds on a newly opened stream.
+- worker-02 → worker-01 succeeds on a separate newly opened stream.
+- Both responses match expected bytes and SHA-256.
+- Invalid pin, wrong run, wrong worker, duplicate worker, and unauthenticated access are rejected.
+- Worker and controller teardown leave no active tunnel or reusable credentials.
+
+### Gate C — Four-worker overlay
+- All four workers authenticate independently.
+- Every worker sends to every other worker and receives from each.
+- Reports distinguish all directed paths and transfer digests.
+- Source-IP spoofing, unknown destination, unsupported protocol, oversized packet, and traffic-quota violations are rejected.
+- No default route or arbitrary internet forwarding is present.
+
+### Gate D — Workloads and external edge
+- Existing Slurm port-policy and scheduler tests pass over the secure TUN overlay.
+- MHRF / distributed CPU workload integration runs only after Gate C.
+- External Cloudflare hostname/Access configuration is reviewed and tested separately; no internal peer port is made public.
+
+**Current status:** code and workflows for the TLS-wrapped two-worker service relay and TLS-wrapped four-worker TUN path have been added to this branch. The local and hosted validations have not yet been observed passing. Do not call the system production-secure or fully qualified until the test jobs complete and their results are reviewed.
+
+## 9. Engineering invariants
+
+1. No raw worker credential is sent before the pinned inner TLS handshake.
+2. No route is accepted based only on a caller-supplied IP address.
+3. Every route resolves from an authenticated worker identity to a registered peer/service.
+4. The controller never becomes a general-purpose proxy or public IP gateway.
+5. Public edge access is separate from private worker membership and application authorization.
+6. Every connection and report is scoped to one workflow run and expires with it.
+7. A result is reported per direction, not inferred from reverse traffic on an existing stream.
+8. Start with two workers and short transfers; scale to four only after the first gates pass.
