@@ -20,12 +20,12 @@ jobs:
           { date -u; lscpu; echo '--- caches ---'; for d in /sys/devices/system/cpu/cpu0/cache/index*; do echo "[$d]"; cat "$d"/{level,type,size,coherency_line_size} 2>/dev/null || true; done; } > fused-results/runner.txt
       - name: Compile fused circuit
         run: |
-          cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/cache_circuits/fused_fp4_pipeline.c -o fused-results/fused_fp4
+          cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe -Iexperiments/simd experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/cache_circuits/fused_fp4_pipeline.c -o fused-results/fused_fp4
       - name: Run correctness and calibrated benchmark
         run: ./fused-results/fused_fp4 | tee fused-results/fused-benchmark.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: matrixflow-fused-fp4-\${{ github.run_id }}
+          name: matrixflow-fused-fp4-${{ github.run_id }}
           path: fused-results/
           retention-days: 14
