@@ -1,0 +1,219 @@
+name: MatrixFlow Cache Compute Engine
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - "experiments/cache_compute/**"
+      - "experiments/cache/**"
+      - "experiments/simd/**"
+      - "experiments/runner_probe/**"
+      - "experiments/three_architecture/native_benchmark.c"
+      - "experiments/three_architecture/validate_native_results.py"
+      - ".github/workflows/matrixflow-cache-compute-engine.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-cache-compute-engine-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  architecture-benchmarks:
+    name: "MCCE / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64-standard
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64-standard
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - name: Checkout only required MatrixFlow sources
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/cache
+            experiments/cache_compute
+            experiments/runner_probe
+            experiments/simd
+            experiments/three_architecture/native_benchmark.c
+            experiments/three_architecture/validate_native_results.py
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Record actual runner hardware and cache topology
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/runner_probe/probe.py > runner-inventory.json
+          cc -O2 -std=c11 -Wall -Wextra -Werror \
+            -Iexperiments/runner_probe \
+            experiments/runner_probe/matrixflow_cpu_features.c \
+            experiments/runner_probe/cpu_feature_probe.c \
+            -o cpu_feature_probe
+          ./cpu_feature_probe > cpu-features.json
+          python experiments/runner_probe/validate_cpu_features.py cpu-features.json
+          python - <<'PY'
+          import json, platform
+          report=json.load(open("runner-inventory.json", encoding="utf-8"))
+          print("MCCE_RUNNER_ARCH", platform.machine())
+          print("MCCE_RUNNER_CPU", report.get("cpu", {}).get("processor"))
+          print("MCCE_CACHE_ENTRIES", len(report.get("cache", [])))
+          PY
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+
+      - name: Run existing exhaustive FP4 SIMD correctness tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash experiments/simd/build_fp4_binary.sh test | tee fp4-kernel-tests.txt
+
+      - name: Run existing three-representation native benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash experiments/simd/build_fp4_binary.sh native-bench > native-three-architecture.json
+          python experiments/three_architecture/validate_native_results.py native-three-architecture.json
+
+      - name: Run existing cache working-set diagnostic
+        shell: bash
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            experiments/cache/cache_workset_bench.c -o cache_workset_bench
+          ./cache_workset_bench --accesses 50000 --repeats 3 > cache-working-set.json
+          python experiments/cache/validate_cache_results.py cache-working-set.json
+
+      - name: Compile MCCE with the existing runtime FP4 kernels
+        shell: bash
+        run: |
+          set -euo pipefail
+          SVE_OBJECT=()
+          if [ "$(uname -m)" = "aarch64" ]; then
+            cc -O3 -std=c11 -Wall -Wextra -Werror -march=armv8.2-a+sve \
+              -Iexperiments/runner_probe -Iexperiments/simd \
+              -c experiments/simd/matrixflow_fp4_sve.c -o "$RUNNER_TEMP/matrixflow_fp4_sve.o"
+            SVE_OBJECT+=("$RUNNER_TEMP/matrixflow_fp4_sve.o")
+          fi
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            -Iexperiments/runner_probe -Iexperiments/simd \
+            experiments/runner_probe/matrixflow_cpu_features.c \
+            experiments/simd/matrixflow_fp4_kernels.c \
+            experiments/cache_compute/cache_compute_engine.c \
+            "${SVE_OBJECT[@]}" -o cache_compute_engine
+
+      - name: Run A baseline, B cache blocking, C fused and D 4D lattice
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./cache_compute_engine --max-bytes 67108864 --repeats 3 > mcce-results.json
+          python -m json.tool mcce-results.json > /dev/null
+          python experiments/cache_compute/validate_report.py mcce-results.json
+          cat mcce-results.json
+
+      - name: Upload per-runner evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-mcce-${{ matrix.profile }}
+          path: |
+            runner-inventory.json
+            cpu-features.json
+            fp4-kernel-tests.txt
+            native-three-architecture.json
+            cache-working-set.json
+            mcce-results.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  cross-architecture-validation:
+    name: Cross-architecture result and checksum validation
+    needs: architecture-benchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout validators
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: experiments/cache_compute
+
+      - name: Download x86-64 and ARM64 reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: matrixflow-mcce-*
+          path: mcce-artifacts
+          merge-multiple: false
+
+      - name: Verify both architectures completed identical logical work
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import glob, json, os
+          reports=glob.glob("mcce-artifacts/**/mcce-results.json", recursive=True)
+          assert len(reports)==2, f"expected two MCCE reports, found {reports}"
+          loaded={}
+          for path in reports:
+              with open(path, encoding="utf-8") as stream:
+                  report=json.load(stream)
+              assert report["correctness"]=="passed"
+              loaded[report["architecture"]]=report
+          assert set(loaded)=={"x86_64","aarch64"}, set(loaded)
+          x86={p["bytes_per_input_array"]:p for p in loaded["x86_64"]["profiles"]}
+          arm={p["bytes_per_input_array"]:p for p in loaded["aarch64"]["profiles"]}
+          assert set(x86)==set(arm), "x86/ARM working-set profile sets differ"
+          for size in x86:
+              xs=x86[size]["strategies"]
+              ars=arm[size]["strategies"]
+              assert [s["id"] for s in xs]==[s["id"] for s in ars]
+              for left,right in zip(xs,ars):
+                  assert left["checksums"]==right["checksums"], (
+                      f"cross-ISA logical output mismatch at {size} bytes, strategy {left['id']}"
+                  )
+          lines=[
+              "# MatrixFlow Cache Compute Engine — cross-architecture validation",
+              "",
+              "- x86-64 and ARM64 reports both present.",
+              "- All four strategies passed scalar-reference and intra-runner checksum validation.",
+              "- All logical intermediate and final checksums match across x86-64 and ARM64.",
+              "- Performance numbers remain architecture- and allocation-specific; compare within each runner first.",
+              "",
+              "| Input bytes per array | x86-64 baseline ms | x86-64 blocked ms | x86-64 fused ms | x86-64 lattice ms | ARM64 baseline ms | ARM64 blocked ms | ARM64 fused ms | ARM64 lattice ms |",
+              "|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+          ]
+          for size in sorted(x86):
+              a={s["id"]:s for s in x86[size]["strategies"]}
+              b={s["id"]:s for s in arm[size]["strategies"]}
+              lines.append(
+                  f"| {size:,} | {a['A']['median_ms']:.3f} | {a['B']['median_ms']:.3f} "
+                  f"| {a['C']['median_ms']:.3f} | {a['D']['median_ms']:.3f} "
+                  f"| {b['A']['median_ms']:.3f} | {b['B']['median_ms']:.3f} "
+                  f"| {b['C']['median_ms']:.3f} | {b['D']['median_ms']:.3f} |"
+              )
+          os.makedirs("mcce-summary", exist_ok=True)
+          with open("mcce-summary/CROSS-ARCHITECTURE.md","w",encoding="utf-8") as out:
+              out.write("\n".join(lines)+"\n")
+          print("\n".join(lines))
+          PY
+
+      - name: Upload combined comparison
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-mcce-cross-architecture-summary
+          path: mcce-summary/CROSS-ARCHITECTURE.md
+          if-no-files-found: error
+          retention-days: 30
