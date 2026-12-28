@@ -61,7 +61,8 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     q=sub.add_parser("serve"); q.add_argument("--role",choices=ROLES,required=True); q.add_argument("--out",default="pinggy-endpoint")
     q=sub.add_parser("wait"); q.add_argument("--timeout",type=int,default=90)
-    q=sub.add_parser("probe"); q.add_argument("--peers",default="pinggy-peers")
+    q=sub.add_parser("probe"); q.add_argument("--peers",default="pinggy-peers"); q.add_argument("--result",default="pinggy-result/result.json")
+    q=sub.add_parser("wait-results"); q.add_argument("--timeout",type=int,default=90)
     q=sub.add_parser("cleanup"); q.add_argument("--state",default="pinggy-endpoint")
     q=sub.add_parser("_listen"); q.add_argument("--role",choices=ROLES,required=True); q.add_argument("--duration",type=int,default=180)
     a=p.parse_args(); run_id=os.environ["GITHUB_RUN_ID"]
@@ -110,6 +111,14 @@ def main():
     if a.cmd == "_listen":
         listener(a.role,run_id,a.duration); return
 
+    if a.cmd == "wait-results":
+        expected={"mf-pinggy-result-"+r for r in ROLES}; deadline=time.monotonic()+a.timeout
+        while time.monotonic()<deadline:
+            if expected <= artifact_names():
+                print("PINGGY_BOTH_DIRECTIONS_ATTEMPTED=TRUE"); return
+            time.sleep(3)
+        raise SystemExit("PINGGY_RESULT_TIMEOUT missing="+repr(sorted(expected-artifact_names())))
+
     if a.cmd == "wait":
         expected={"mf-pinggy-"+r for r in ROLES}; deadline=time.monotonic()+a.timeout
         while time.monotonic()<deadline:
@@ -119,7 +128,7 @@ def main():
         raise SystemExit("PINGGY_ENDPOINT_TIMEOUT missing="+repr(sorted(expected-artifact_names())))
 
     if a.cmd == "probe":
-        role=os.environ["MATRIXFLOW_ROLE"]; results=[]
+        role=os.environ["MATRIXFLOW_ROLE"]; results=[]; records=[]
         for peer in ROLES:
             if peer==role: continue
             ep=json.loads((pathlib.Path(a.peers)/("mf-pinggy-"+peer)/"endpoint.json").read_text())
@@ -140,7 +149,10 @@ def main():
             except Exception as exc:
                 elapsed=None; detail=type(exc).__name__+":"+str(exc)
             print(f"PINGGY_EDGE_{status} {role}->{peer} latency_ms={elapsed if elapsed is not None else 'NA'} detail={detail}")
+            records.append({"source":role,"target":peer,"status":status,"latency_ms":elapsed,"detail":detail})
             results.append(status)
+        result_path=pathlib.Path(a.result); result_path.parent.mkdir(parents=True,exist_ok=True)
+        result_path.write_text(json.dumps({"role":role,"records":records},indent=2))
         print(f"PINGGY_NODE_SUMMARY role={role} outbound_pass={results.count('PASS')}/{len(results)}")
         return
 
