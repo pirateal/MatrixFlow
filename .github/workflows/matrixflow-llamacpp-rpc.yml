@@ -1,4 +1,4 @@
-name: MatrixFlow llama.cpp Four-Runner RPC Inference
+name: MatrixFlow Four-Runner Distributed CPU LLM Smoke Test
 
 on:
   workflow_dispatch:
@@ -8,12 +8,12 @@ on:
         required: true
         default: "4"
       predict_tokens:
-        description: Tokens to generate in each benchmark run
+        description: Tokens to generate in the short distributed CPU smoke test
         required: true
-        default: "64"
+        default: "32"
   push:
     branches:
-      - matrixflow-llama70b-rpc-v1
+      - matrixflow-distributed-cpu-llm-v1
     paths:
       - ".github/workflows/matrixflow-llamacpp-rpc.yml"
       - "runner-rpc/**"
@@ -33,16 +33,15 @@ env:
   RPC_PORT: "50052"
   CPU_THREADS: ${{ inputs.cpu_threads || '4' }}
   PREDICT_TOKENS: ${{ inputs.predict_tokens || '64' }}
-  MODEL_REPO: "bartowski/Qwen2.5-32B-Instruct-GGUF"
-  MODEL_REVISION: "main"
-  MODEL_FILE: "Qwen2.5-32B-Instruct-Q4_K_M.gguf"
-  MODEL_MIN_BYTES: "18000000000"
-  MODEL_ESTIMATED_BYTES: "19850000000"
+  MODEL_REPO: "ggml-org/gemma-3-1b-it-GGUF"
+  MODEL_REVISION: "f9c28bc"
+  MODEL_FILE: "gemma-3-1b-it-Q4_K_M.gguf"
+  MODEL_MIN_BYTES: "750000000"
+  MODEL_ESTIMATED_BYTES: "806058240"
   MODEL_CONTEXT: "512"
 
 jobs:
   runner:
-    if: false
     name: CPU RPC runner ${{ matrix.node }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
