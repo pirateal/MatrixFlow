@@ -15,7 +15,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-        with:
       - name: Record runner and cache inventory
         run: |
           mkdir -p fp4-logic-results
