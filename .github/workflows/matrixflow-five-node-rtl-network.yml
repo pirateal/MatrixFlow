@@ -2,6 +2,7 @@ name: MatrixFlow Five-Node RTL Hardware Network
 run-name: MatrixFlow RTL hardware simulation and packet exchange
 
 on:
+  workflow_dispatch:
   push:
     branches: [matrixflow-cache-hunter-v1]
     paths:
