@@ -112,6 +112,26 @@ jobs:
           done
           test -n "${CHAT_URL:-}" || { cat /tmp/cloudflared.log; echo "::error::Cloudflare Quick Tunnel did not provide a URL"; exit 1; }
 
+      - name: Start restricted SSH debug session
+        id: tmate
+        uses: mxschmitt/action-tmate@v3
+        with:
+          limit-access-to-actor: true
+          detached: true
+
+      - name: Publish SSH connection details
+        env:
+          SSH_COMMAND: ${{ steps.tmate.outputs.ssh-command }}
+        run: |
+          {
+            echo "## Restricted SSH debug access"
+            echo ""
+            echo "SSH connection command:"
+            echo "$SSH_COMMAND"
+            echo ""
+            echo "Access is restricted to SSH public keys registered on the GitHub account that triggered this run."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Keep API runner alive
         run: |
           echo "MatrixFlow API online with $MODEL; cancel this workflow to power down."
@@ -120,3 +140,23 @@ jobs:
             kill -0 "$(cat /tmp/cloudflared.pid)" || { echo "Cloudflare tunnel stopped"; cat /tmp/cloudflared.log; exit 1; }
             sleep 30
           done
+
+      - name: Collect debug logs
+        if: always()
+        run: |
+          mkdir -p debug-artifacts
+          for f in /tmp/matrixflow-chat.log /tmp/cloudflared.log; do
+            if [ -f "$f" ]; then cp "$f" debug-artifacts/; fi
+          done
+          sudo journalctl -u ollama --no-pager -n 500 > debug-artifacts/ollama-journal.log 2>&1 || true
+          free -h > debug-artifacts/memory-at-exit.txt
+          ps auxww > debug-artifacts/processes-at-exit.txt
+
+      - name: Upload debug logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-model-lab-debug-logs
+          path: debug-artifacts/
+          retention-days: 7
+          if-no-files-found: warn
