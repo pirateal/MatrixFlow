@@ -8,7 +8,7 @@ Move beyond the GitHub issue-comment control plane and measure application paylo
 - cloudflared creates a temporary outbound tunnel to that service.
 - The server publishes only the temporary public endpoint and workflow run ID to issue #526.
 - Ubuntu ARM64 runner discovers the endpoint and sends binary payloads using its own short-lived repository-scoped GitHub Actions token.
-- The server validates the token against the GitHub repository API, checks payload length and SHA-256, and echoes the exact bytes.
+- The client presents a short-lived GitHub Actions OIDC identity token. The server validates its signature using GitHub's published JWKS and checks the audience, repository, workflow ref, and exact workflow run ID before accepting the request. The server checks payload length and SHA-256, then echoes the exact bytes.
 - The client verifies the returned bytes and records latency and throughput.
 
 ## Measurements
@@ -18,8 +18,8 @@ Timing includes HTTPS, Cloudflare ingress/relay, server processing, and response
 
 ## Security boundaries
 - The temporary tunnel URL is public and ephemeral; it is not an authentication credential.
-- Every /echo request must carry a valid GitHub Actions token with access to this repository.
-- Tokens travel only in the HTTPS Authorization header and are never written to issue comments or benchmark artifacts.
+- Every /echo request must carry a valid short-lived GitHub Actions OIDC token. The server verifies GitHub's RS256 signature and requires the expected repository, workflow file, branch, audience, and same workflow run ID.
+- OIDC tokens travel only in the HTTPS Authorization header and are never written to issue comments or benchmark artifacts. The regular GitHub API token is used only for release metadata and issue-comment coordination.
 - Payloads are capped at 1 MiB and must match the declared SHA-256 digest.
 - Only synthetic generated data is sent.
 - The server binds to loopback; cloudflared is the only ingress path.
