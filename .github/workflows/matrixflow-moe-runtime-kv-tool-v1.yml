@@ -58,6 +58,10 @@ jobs:
           qwen_cache = report["qwen3_256k_paged_cache"]
           assert qwen_cache["logical_tokens"] == 262144
           assert qwen_cache["physical_bytes"] >= qwen_cache["logical_bytes"]
+          dispatch = report["qwen3_distributed_dispatch"]
+          assert dispatch["assignments"] == 16 * 8
+          assert len(dispatch["unique_workers_per_token"]) == 16
+          assert dispatch["estimated_total_bytes_per_layer"] > 0
           print(json.dumps({
               "mixtral_kv_bytes_per_token": mixtral["kv_bytes_per_token_fp16"],
               "mixtral_32k_gib": mixtral["kv_contexts"]["32768"]["one_sequence_gib"],
