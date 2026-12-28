@@ -28,3 +28,6 @@ From this directory:
     PYTHONPATH=. python3 examples/connected_controller.py
 
 The tests exhaustively cover every FP4 input pair for five two-input gate types, inverter/mux values, and all 4-bit adder operands/carry inputs. They also test graph wiring, oscillator-counter-display integration, RC step response, transistor switching, diode clipping, and invalid graph connections.
+
+
+Validation status: automated CPU runner workflow is defined in `.github/workflows/matrixflow-circuit-library.yml`.
