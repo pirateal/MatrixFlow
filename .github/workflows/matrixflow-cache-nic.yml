@@ -1,0 +1,48 @@
+name: MatrixFlow Cache-Resident NIC Prototype
+
+on:
+  push:
+    branches: [matrixflow-cache-hunter-v1]
+    paths:
+      - .github/workflows/matrixflow-cache-nic.yml
+      - experiments/cache_nic/**
+      - docs/engineering/matrixflow-cache-resident-nic.md
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cache-nic:
+    name: Cache NIC datapath benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-cache-hunter-v1
+      - name: Record runner hardware
+        run: |
+          lscpu
+          grep -m1 'model name' /proc/cpuinfo || true
+          grep . /sys/devices/system/cpu/cpu0/cache/index*/{level,type,size,ways_of_associativity,coherency_line_size} 2>/dev/null || true
+      - name: Compile cache NIC datapath
+        run: |
+          g++ -std=c++20 -O3 -march=native -Wall -Wextra -Wpedantic \
+            experiments/cache_nic/matrixflow_cache_nic.cpp -o matrixflow-cache-nic
+      - name: Run staged cache working-set tests
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          for n in 1024 4096 32768; do
+            ./matrixflow-cache-nic "$n" | tee "reports/cache-nic-$n.txt"
+          done
+          grep -q 'MATRIXFLOW_CACHE_NIC_PASS' reports/cache-nic-1024.txt
+          grep -q 'MATRIXFLOW_CACHE_NIC_PASS' reports/cache-nic-4096.txt
+          grep -q 'MATRIXFLOW_CACHE_NIC_PASS' reports/cache-nic-32768.txt
+      - name: Publish benchmark results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-cache-nic-results
+          path: reports/
+          retention-days: 30
