@@ -147,7 +147,7 @@ module tb_matrixflow_fp4_async_sram_bus_wrapper;
                 sram_we_n !== 1'b0 || sram_oe_n !== 1'b1)
                 $fatal(1, "invalid physical SRAM write controls/address at byte %0d", address);
             if (sram_dq !== value)
-                $fatal(1, "host failed to drive DQ during write %0d", address);
+                $fatal(1, "host failed to drive DQ during write %0d: dq=%h expected=%h CE=%b OE=%b WE=%b tile_ce=%b tile_we=%b tile_din=%h host_oe=%b mem_oe=%b", address, sram_dq, value, sram_ce_n, sram_oe_n, sram_we_n, tile_ce_n, tile_we_n, tile_din, bus_wrapper.host_drive_enable, mem_drive_enable);
             if (mem_drive_enable !== 1'b0)
                 $fatal(1, "SRAM drove DQ during host write");
 
