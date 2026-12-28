@@ -21,7 +21,8 @@ module matrixflow_fp4_async_sram_bus_wrapper (
 
     // The controller drives the shared bus only during an active write.
     // For reads and idle periods it releases DQ to high impedance.
-    wire host_drive_enable = (~tile_ce_n) & (~tile_we_n);
+    wire host_drive_enable;
+    assign host_drive_enable = (~tile_ce_n) & (~tile_we_n);
     assign sram_dq = host_drive_enable ? tile_din : 8'hzz;
 
     // During reads the SRAM drives DQ; during writes this resolves to
