@@ -15,7 +15,9 @@ Two representative profiles are included:
 The dimensions are planning profiles. Verify the exact checkpoint revision's
 config before loading it. The tool-call controller is model-agnostic: a model
 adapter must translate the model's chat template and output tokens into
-structured tool-call events.
+structured tool-call events. Qwen3-30B-A3B-Instruct-2507 is the preferred
+large-model target because its model card describes improved tool usage and
+256K long-context support.
 
 ## Implemented
 
@@ -53,7 +55,9 @@ structured tool-call events.
 The benchmark includes a 128K-token Mixtral and 256K-token Qwen3 KV capacity
 simulation. Mixtral FP16 KV is 128 KiB/token (16 GiB at 128K). Qwen3-30B-A3B
 FP16 KV is 96 KiB/token (24 GiB at 256K). These are capacity estimates, not an
-allocated cache or measured runtime. The Qwen model card reports 30.5B total,
+allocated cache or measured runtime. At 256K, hypothetical INT8 and packed
+4-bit KV would reduce the Qwen cache to 12 GiB and 6 GiB respectively; neither
+format is implemented or quality-validated here. The Qwen model card reports 30.5B total,
 3.3B activated parameters, 128 experts with 8 active, and 256K context support.
 
 ## Current limitations
