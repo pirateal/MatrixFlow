@@ -10,11 +10,11 @@ A conventional asynchronous SRAM is selected by address, chip enable and
 output enable. Its data outputs become valid after the relevant maximum access
 time has elapsed. Timing names vary by vendor, but common terms include:
 
-- (t_{AA}): address-to-data access time
-- (t_{ACE}) / (t_{ACS}): chip-enable-to-data access time
-- (t_{DOE}) / (t_{OE}): output-enable-to-data access time
-- (t_{OH}): output data hold time
-- (t_{RC}): minimum read cycle time
+- `tAA`: address-to-data access time
+- `tACE` / `tACS`: chip-enable-to-data access time
+- `tDOE` / `tOE`: output-enable-to-data access time
+- `tOH`: output data hold time
+- `tRC`: minimum read cycle time
 
 It does not usually emit a separate `data_valid` or `ready` wire. The TI
 asynchronous-SRAM interface note explains that the memory is not synchronized
@@ -30,7 +30,7 @@ References:
 ## 2. Timing contract for this tile
 
 Let the address, chip-enable and output-enable arrive at the SRAM pins at
-(T_A), (T_{CE}) and (T_{OE}). A conservative controller-side data-valid
+`T_A`, `T_CE` and `T_OE`. A conservative controller-side data-valid
 bound is:
 
 [
