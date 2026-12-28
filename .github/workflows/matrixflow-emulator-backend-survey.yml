@@ -1,0 +1,83 @@
+name: MatrixFlow Emulator Backend Survey
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/emulator_overlay/**"
+      - ".github/workflows/matrixflow-emulator-backend-survey.yml"
+permissions:
+  contents: read
+jobs:
+  qemu-tci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential ninja-build pkg-config libglib2.0-dev libpixman-1-dev zlib1g-dev libffi-dev python3-venv
+      - name: Record runner
+        run: |
+          mkdir -p emulator-results/qemu
+          { date -u; uname -a; lscpu; } | tee emulator-results/qemu/runner.txt
+      - name: Fetch and configure QEMU TCI
+        run: |
+          git clone --depth 1 https://github.com/qemu/qemu.git external-qemu
+          git -C external-qemu rev-parse HEAD | tee emulator-results/qemu/commit.txt
+          cd external-qemu
+          ./configure --target-list=x86_64-linux-user --enable-tcg-interpreter --disable-werror --disable-docs --disable-tools
+      - name: Build QEMU x86-64 user emulator
+        run: |
+          make -C external-qemu -j2 qemu-x86_64
+          external-qemu/build/qemu-x86_64 --version | tee emulator-results/qemu/version.txt
+      - name: Execute native and emulated x86-64 reference program
+        run: |
+          cat > emulator-results/qemu/probe.c <<'EOF'
+          #include <stdint.h>
+          #include <stdio.h>
+          int main(void) {
+              uint64_t a=0x123456789abcdef0ULL, b=0x0fedcba987654321ULL;
+              uint64_t x=(a^b)+(a&b);
+              printf("x86_64-probe:%016llx\n",(unsigned long long)x);
+              return x == 0x1fffffffffffffffULL ? 0 : 7;
+          }
+          EOF
+          cc -O2 emulator-results/qemu/probe.c -o emulator-results/qemu/probe
+          ./emulator-results/qemu/probe | tee emulator-results/qemu/native.txt
+          external-qemu/build/qemu-x86_64 emulator-results/qemu/probe | tee emulator-results/qemu/tci.txt
+          diff -u emulator-results/qemu/native.txt emulator-results/qemu/tci.txt
+          grep -q 'x86_64-probe:1fffffffffffffff' emulator-results/qemu/tci.txt
+          echo "PASS: QEMU x86-64 user-mode TCI executes reference binary identically" | tee emulator-results/qemu/status.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-qemu-tci-survey
+          path: emulator-results/qemu/
+          retention-days: 14
+  tcg-rs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Record runner and fetch tcg-rs
+        run: |
+          mkdir -p emulator-results/tcg-rs
+          rustc --version | tee emulator-results/tcg-rs/rust-version.txt
+          cargo --version | tee -a emulator-results/tcg-rs/rust-version.txt
+          git clone --depth 1 https://github.com/gevico/tcg-rs.git external-tcg-rs
+          git -C external-tcg-rs rev-parse HEAD | tee emulator-results/tcg-rs/commit.txt
+          git -C external-tcg-rs log -1 --format=%s | tee emulator-results/tcg-rs/commit-subject.txt
+      - name: Run tcg-rs workspace tests
+        run: |
+          cd external-tcg-rs
+          cargo test --workspace --locked 2>&1 | tee ../emulator-results/tcg-rs/cargo-test.log
+          echo "PASS: tcg-rs workspace test suite" | tee ../emulator-results/tcg-rs/status.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-tcg-rs-survey
+          path: emulator-results/tcg-rs/
+          retention-days: 14
