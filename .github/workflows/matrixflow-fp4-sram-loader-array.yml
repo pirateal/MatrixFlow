@@ -1,0 +1,42 @@
+name: MatrixFlow SRAM-Loaded 2x2 FP4 Fabric
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/fp4_async_tile.sv"
+      - "experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv"
+      - "experiments/cache_circuits/fp4_sram_loader_array_2x2.sv"
+      - "experiments/cache_circuits/tb_fp4_sram_loader_array_2x2.sv"
+      - "experiments/cache_circuits/FP4_SRAM_LOADER_ARRAY_2X2.md"
+      - ".github/workflows/matrixflow-fp4-sram-loader-array.yml"
+permissions:
+  contents: read
+jobs:
+  program-and-execute-array:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Install Icarus Verilog
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+      - name: Program four SRAM banks and exhaustively test the array
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_fp4_sram_loader_array_2x2 \
+            -o fp4_sram_loader_array_tb \
+            experiments/cache_circuits/fp4_async_tile.sv \
+            experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv \
+            experiments/cache_circuits/fp4_sram_loader_array_2x2.sv \
+            experiments/cache_circuits/tb_fp4_sram_loader_array_2x2.sv
+          vvp fp4_sram_loader_array_tb | tee fp4-sram-loader-array-results.txt
+          grep -q "PASS: 512 SRAM writes loaded four different FP4 functions" fp4-sram-loader-array-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-fp4-sram-loaded-array-2x2
+          path: fp4-sram-loader-array-results.txt
+          retention-days: 14
