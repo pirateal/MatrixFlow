@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   model-lab:
-    runs-on: \${{ inputs.runner_label || 'ubuntu-24.04' }}
+    runs-on: ${{ inputs.runner_label || 'ubuntu-24.04' }}
     timeout-minutes: 350
     env:
       OLLAMA_HOST: 127.0.0.1:11434
@@ -104,7 +104,7 @@ jobs:
             fi
             sleep 2
           done
-          test -n "\${CHAT_URL:-}" || { cat /tmp/cloudflared.log; echo "::error::Cloudflare Quick Tunnel did not provide a URL"; exit 1; }
+          test -n "${CHAT_URL:-}" || { cat /tmp/cloudflared.log; echo "::error::Cloudflare Quick Tunnel did not provide a URL"; exit 1; }
 
       - name: Keep API runner alive
         run: |
