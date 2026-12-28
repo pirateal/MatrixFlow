@@ -1,0 +1,630 @@
+#!/usr/bin/env python3
+"""Authenticated controller-routed TCP streams over outbound WebSocket/TLS links.
+
+The WebSocket is only the reachable ingress. MatrixFlow authenticates each
+worker with a per-run HMAC token, then tcp_mux carries independent byte streams.
+Routes are worker-ID + named-service allowlisted; no arbitrary host/port or shell.
+"""
+import argparse
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import socket
+import socketserver
+import ssl
+import struct
+import threading
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from tcp_mux import MuxTunnel
+
+MAX_HTTP_HEADER = 8192
+MAX_WS_MESSAGE = 128 * 1024
+RENDEZVOUS_MARKER = "<!-- MF-REVERSE-TCP-BRIDGE-1 -->"
+API = "https://api.github.com"
+
+
+def recv_exact(sock, size):
+    chunks = []
+    while size:
+        part = sock.recv(size)
+        if not part:
+            raise ConnectionError("peer closed")
+        chunks.append(part)
+        size -= len(part)
+    return b"".join(chunks)
+
+
+def send_frame(sock, obj):
+    raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+    if not raw or len(raw) > 1 << 20:
+        raise ValueError("control frame too large")
+    sock.sendall(struct.pack("!I", len(raw)) + raw)
+
+
+def recv_frame(sock):
+    size = struct.unpack("!I", recv_exact(sock, 4))[0]
+    if size < 2 or size > 1 << 20:
+        raise ValueError("invalid control frame size")
+    return json.loads(recv_exact(sock, size))
+
+
+def token_proof(token, nonce):
+    return hmac.new(token.encode(), nonce.encode(), hashlib.sha256).hexdigest()
+
+
+def _read_http_header(sock):
+    raw = bytearray()
+    while not raw.endswith(b"\r\n\r\n"):
+        if len(raw) >= MAX_HTTP_HEADER:
+            raise ValueError("WebSocket HTTP header too large")
+        part = sock.recv(1)
+        if not part:
+            raise ConnectionError("closed during WebSocket handshake")
+        raw.extend(part)
+    return bytes(raw)
+
+
+def _parse_headers(raw):
+    lines = raw.decode("latin-1").split("\r\n")
+    first = lines[0]
+    headers = {}
+    for line in lines[1:]:
+        if not line or ":" not in line:
+            continue
+        name, value = line.split(":", 1)
+        headers[name.strip().lower()] = value.strip()
+    return first, headers
+
+
+def accept_websocket(sock):
+    first, headers = _parse_headers(_read_http_header(sock))
+    if not first.startswith("GET /mfrpc "):
+        raise PermissionError("only /mfrpc WebSocket endpoint is allowed")
+    if headers.get("upgrade", "").lower() != "websocket":
+        raise ValueError("missing WebSocket upgrade")
+    if "upgrade" not in headers.get("connection", "").lower():
+        raise ValueError("invalid WebSocket Connection header")
+    if headers.get("sec-websocket-version") != "13":
+        raise ValueError("unsupported WebSocket version")
+    key = headers.get("sec-websocket-key", "")
+    try:
+        decoded = base64.b64decode(key, validate=True)
+    except Exception as exc:
+        raise ValueError("invalid WebSocket key") from exc
+    if len(decoded) != 16:
+        raise ValueError("invalid WebSocket key length")
+    accept = base64.b64encode(hashlib.sha1(
+        (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()
+    ).digest()).decode()
+    response = (
+        "HTTP/1.1 101 Switching Protocols\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        "Sec-WebSocket-Accept: " + accept + "\r\n\r\n"
+    )
+    sock.sendall(response.encode("ascii"))
+    return WSByteStream(sock, client=False)
+
+
+class WSByteStream:
+    """Socket-like byte stream adapter over WebSocket binary messages."""
+
+    def __init__(self, sock, client):
+        self.sock = sock
+        self.client = client
+        self._send_lock = threading.Lock()
+        self._recv_lock = threading.Lock()
+        self._buffer = bytearray()
+        self._fragment = bytearray()
+        self._fragment_active = False
+        self._eof = False
+        self._closed = False
+
+    def _send_ws_frame(self, payload, opcode=2):
+        if len(payload) > MAX_WS_MESSAGE:
+            raise ValueError("WebSocket message exceeds limit")
+        first = 0x80 | opcode
+        mask_bit = 0x80 if self.client else 0
+        length = len(payload)
+        if length < 126:
+            header = bytes((first, mask_bit | length))
+        elif length <= 65535:
+            header = bytes((first, mask_bit | 126)) + struct.pack("!H", length)
+        else:
+            header = bytes((first, mask_bit | 127)) + struct.pack("!Q", length)
+        if self.client:
+            mask = secrets.token_bytes(4)
+            encoded = bytes(value ^ mask[i & 3] for i, value in enumerate(payload))
+            packet = header + mask + encoded
+        else:
+            packet = header + payload
+        with self._send_lock:
+            if self._closed:
+                raise ConnectionError("WebSocket is closed")
+            self.sock.sendall(packet)
+
+    def sendall(self, data):
+        self._send_ws_frame(bytes(data), opcode=2)
+
+    def _read_ws_message(self):
+        while True:
+            first, second = recv_exact(self.sock, 2)
+            fin = bool(first & 0x80)
+            if first & 0x70:
+                raise ValueError("WebSocket extensions are not negotiated")
+            opcode = first & 0x0F
+            masked = bool(second & 0x80)
+            if masked == self.client:
+                raise ValueError("invalid WebSocket masking direction")
+            length = second & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", recv_exact(self.sock, 2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", recv_exact(self.sock, 8))[0]
+            if length > MAX_WS_MESSAGE:
+                raise ValueError("WebSocket frame exceeds limit")
+            if opcode >= 8 and (not fin or length > 125):
+                raise ValueError("invalid WebSocket control frame")
+            mask = recv_exact(self.sock, 4) if masked else b""
+            payload = recv_exact(self.sock, length) if length else b""
+            if masked:
+                payload = bytes(value ^ mask[i & 3] for i, value in enumerate(payload))
+
+            if opcode == 9:  # ping
+                self._send_ws_frame(payload, opcode=10)
+                continue
+            if opcode == 10:  # pong
+                continue
+            if opcode == 8:  # close
+                try:
+                    self._send_ws_frame(payload[:125], opcode=8)
+                except OSError:
+                    pass
+                self._eof = True
+                return b""
+            if opcode == 2:
+                if self._fragment_active:
+                    raise ValueError("nested WebSocket data frame")
+                if fin:
+                    return payload
+                self._fragment = bytearray(payload)
+                self._fragment_active = True
+                continue
+            if opcode == 0 and self._fragment_active:
+                self._fragment.extend(payload)
+                if len(self._fragment) > MAX_WS_MESSAGE:
+                    raise ValueError("fragmented WebSocket message too large")
+                if fin:
+                    result = bytes(self._fragment)
+                    self._fragment.clear()
+                    self._fragment_active = False
+                    return result
+                continue
+            raise ValueError("unsupported WebSocket opcode")
+
+    def recv(self, size):
+        if size <= 0:
+            return b""
+        with self._recv_lock:
+            while not self._buffer and not self._eof:
+                message = self._read_ws_message()
+                if message:
+                    self._buffer.extend(message)
+            if not self._buffer:
+                return b""
+            result = bytes(self._buffer[:size])
+            del self._buffer[:size]
+            return result
+
+    def shutdown(self, how):
+        try:
+            self.sock.shutdown(how)
+        except OSError:
+            pass
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def connect_websocket(url, timeout=20):
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("ws", "wss") or not parsed.hostname:
+        raise ValueError("rendezvous URL must be ws:// or wss://")
+    if parsed.path not in ("", "/", "/mfrpc"):
+        raise ValueError("unexpected WebSocket path")
+    port = parsed.port or (443 if parsed.scheme == "wss" else 80)
+    raw = socket.create_connection((parsed.hostname, port), timeout=timeout)
+    if parsed.scheme == "wss":
+        context = ssl.create_default_context()
+        sock = context.wrap_socket(raw, server_hostname=parsed.hostname)
+    else:
+        sock = raw
+    sock.settimeout(timeout)
+    key = base64.b64encode(secrets.token_bytes(16)).decode()
+    path = "/mfrpc"
+    if parsed.query:
+        path += "?" + parsed.query
+    request = (
+        "GET " + path + " HTTP/1.1\r\n"
+        "Host: " + parsed.netloc + "\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        "Sec-WebSocket-Key: " + key + "\r\n"
+        "Sec-WebSocket-Version: 13\r\n"
+        "User-Agent: MatrixFlow-Reverse-TCP-Bridge/1\r\n\r\n"
+    )
+    sock.sendall(request.encode("ascii"))
+    first, headers = _parse_headers(_read_http_header(sock))
+    expected = base64.b64encode(hashlib.sha1(
+        (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()
+    ).digest()).decode()
+    if " 101 " not in first or headers.get("sec-websocket-accept") != expected:
+        raise ConnectionError("WebSocket upgrade rejected: " + first)
+    sock.settimeout(None)
+    return WSByteStream(sock, client=True)
+
+
+def github_api(method, url, token, payload=None):
+    body = None if payload is None else json.dumps(payload).encode()
+    request = urllib.request.Request(url, data=body, method=method, headers={
+        "Accept": "application/vnd.github+json",
+        "Authorization": "Bearer " + token,
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
+        "User-Agent": "MatrixFlow-Reverse-TCP-Bridge",
+    })
+    with urllib.request.urlopen(request, timeout=20) as response:
+        content = response.read()
+        return json.loads(content) if content else {}
+
+
+def sign_record(record, token):
+    raw = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
+    return hmac.new(token.encode(), raw, hashlib.sha256).hexdigest()
+
+
+def publish_rendezvous(public_url, token, github_token, repo, run_id, issue, workers, ttl):
+    record = {
+        "run_id": str(run_id),
+        "url": public_url,
+        "workers": sorted(workers),
+        "expires": int(time.time() + ttl),
+    }
+    item = {"record": record, "mac": sign_record(record, token)}
+    body = RENDEZVOUS_MARKER + "\n" + json.dumps(item, separators=(",", ":"))
+    url = f"{API}/repos/{repo}/issues/{issue}/comments"
+    github_api("POST", url, github_token, {"body": body})
+    print(json.dumps({"event": "rendezvous_published", "url": public_url,
+                      "workers": sorted(workers), "expires": record["expires"]}), flush=True)
+
+
+def find_rendezvous(token, github_token, repo, run_id, issue, timeout):
+    url = (f"{API}/repos/{repo}/issues/{issue}/comments"
+           "?per_page=100&sort=updated&direction=desc")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for comment in github_api("GET", url, github_token):
+            body = comment.get("body", "")
+            if RENDEZVOUS_MARKER not in body:
+                continue
+            try:
+                item = json.loads(body.split(RENDEZVOUS_MARKER, 1)[1].strip())
+                record, mac = item["record"], item["mac"]
+                if str(record.get("run_id")) != str(run_id):
+                    continue
+                if int(record.get("expires", 0)) < time.time():
+                    continue
+                if not hmac.compare_digest(mac, sign_record(record, token)):
+                    continue
+                if not str(record.get("url", "")).startswith("wss://"):
+                    continue
+                return record["url"]
+            except (ValueError, KeyError, TypeError):
+                continue
+        time.sleep(2)
+    raise TimeoutError("no valid controller rendezvous record appeared")
+
+
+class BridgeController:
+    def __init__(self, token, workers, source_worker="worker-01", bind="127.0.0.1", port=8765):
+        self.token = token
+        self.workers = tuple(workers)
+        self.source_worker = source_worker
+        if len(self.workers) != 2 or len(set(self.workers)) != 2:
+            raise ValueError("this pilot requires exactly two distinct workers")
+        if source_worker not in self.workers:
+            raise ValueError("source worker is not in the worker set")
+        self.pending = {}
+        self.muxes = {}
+        self.lock = threading.RLock()
+        self.ready = threading.Event()
+        self.result = threading.Event()
+        self.result_record = None
+        self.route_count = 0
+        self.closed = False
+        owner = self
+
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self):
+                owner.handle_client(self.request)
+
+        class Server(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        self.server = Server((bind, port), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    @property
+    def port(self):
+        return self.server.server_address[1]
+
+    def start(self):
+        self.thread.start()
+        return self.port
+
+    def handle_client(self, conn):
+        ws = None
+        try:
+            ws = accept_websocket(conn)
+            hello = recv_frame(ws)
+            node_id = hello.get("node_id")
+            nonce = hello.get("nonce")
+            proof = hello.get("proof")
+            if node_id not in self.workers:
+                raise PermissionError("worker ID is not authorized")
+            if not isinstance(nonce, str) or len(nonce) != 48:
+                raise PermissionError("invalid authentication nonce")
+            if not hmac.compare_digest(proof or "", token_proof(self.token, nonce)):
+                raise PermissionError("worker authentication failed")
+            with self.lock:
+                if node_id in self.pending:
+                    raise PermissionError("duplicate worker identity")
+                self.pending[node_id] = ws
+                print(json.dumps({"event": "worker_authenticated", "worker": node_id}), flush=True)
+                if len(self.pending) == len(self.workers) and not self.ready.is_set():
+                    for worker in self.workers:
+                        self.muxes[worker] = MuxTunnel(
+                            self.pending[worker],
+                            on_open=lambda meta, source=worker: self.route_open(source, meta),
+                            stream_id_start=1,
+                        )
+                    for worker in self.workers:
+                        send_frame(self.pending[worker], {"type": "welcome", "worker": worker})
+                    self.ready.set()
+                    print("ALL_WORKERS_READY", flush=True)
+            self.ready.wait(180)
+        except Exception as exc:
+            print(json.dumps({"event": "worker_connection_error", "error": str(exc)[:240]}), flush=True)
+            if ws is not None and not self.ready.is_set():
+                ws.close()
+            else:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+    def route_open(self, source, metadata):
+        kind = metadata.get("kind")
+        if kind == "route":
+            target = metadata.get("target_worker")
+            service = metadata.get("service")
+            if source != self.source_worker:
+                raise PermissionError("only the designated source worker may open routes")
+            if target not in self.workers or target == source:
+                raise PermissionError("route target is not an authorized peer")
+            if service != "echo":
+                raise PermissionError("service is not allowlisted")
+            with self.lock:
+                if self.route_count >= 4:
+                    raise PermissionError("route quota exceeded")
+                self.route_count += 1
+                peer = self.muxes.get(target)
+            if peer is None:
+                raise ConnectionError("target worker is not connected")
+            print(json.dumps({"event": "route_open", "source": source,
+                              "target": target, "service": service}), flush=True)
+            return peer.open_stream({"kind": "service", "service": service}, timeout=15)
+
+        if kind == "report":
+            if source != self.source_worker or metadata.get("result") != "PASS":
+                raise PermissionError("invalid route result report")
+            digest = metadata.get("sha256")
+            count = metadata.get("bytes")
+            if not isinstance(digest, str) or len(digest) != 64:
+                raise ValueError("invalid result digest")
+            if not isinstance(count, int) or count <= 0 or count > 1 << 20:
+                raise ValueError("invalid result byte count")
+            self.result_record = {"source": source, "bytes": count, "sha256": digest}
+            self.result.set()
+            left, right = socket.socketpair()
+            right.close()
+            return left
+
+        raise PermissionError("stream operation is not allowlisted")
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        with self.lock:
+            muxes = list(self.muxes.values())
+        for mux in muxes:
+            mux.close()
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class EchoHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        while True:
+            chunk = self.request.recv(32768)
+            if not chunk:
+                return
+            self.request.sendall(chunk.upper())
+
+
+def service_handler(metadata, echo_address):
+    if metadata != {"kind": "service", "service": "echo"}:
+        raise PermissionError("worker service is not allowlisted")
+    return socket.create_connection(echo_address, timeout=10)
+
+
+def deny_inbound(metadata):
+    raise PermissionError("inbound worker streams are disabled")
+
+
+def run_worker_session(url, token, node_id, role, target_worker=None, timeout=180):
+    echo_server = None
+    echo_thread = None
+    if role == "target":
+        echo_server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), EchoHandler)
+        echo_server.daemon_threads = True
+        echo_thread = threading.Thread(target=echo_server.serve_forever, daemon=True)
+        echo_thread.start()
+        echo_address = echo_server.server_address
+    else:
+        echo_address = None
+
+    ws = None
+    mux = None
+    try:
+        ws = connect_websocket(url)
+        nonce = secrets.token_hex(24)
+        send_frame(ws, {"type": "hello", "node_id": node_id, "nonce": nonce,
+                        "proof": token_proof(token, nonce)})
+        welcome = recv_frame(ws)
+        if welcome.get("type") != "welcome" or welcome.get("worker") != node_id:
+            raise PermissionError("controller did not authorize worker session")
+        callback = (lambda metadata: service_handler(metadata, echo_address)) if role == "target" else deny_inbound
+        mux = MuxTunnel(ws, on_open=callback, stream_id_start=2)
+
+        if role == "source":
+            if not target_worker:
+                raise ValueError("source worker requires --target-worker")
+            payload = (b"MatrixFlow-remote-route:" + node_id.encode() + b":" +
+                       bytes(range(256)) * 1024)
+            expected = payload.upper()
+            stream = mux.open_stream({"kind": "route", "target_worker": target_worker,
+                                      "service": "echo"}, timeout=25)
+            stream.settimeout(25)
+            stream.sendall(payload)
+            stream.shutdown(socket.SHUT_WR)
+            parts = []
+            total = 0
+            while True:
+                chunk = stream.recv(32768)
+                if not chunk:
+                    break
+                parts.append(chunk)
+                total += len(chunk)
+                if total > 1 << 20:
+                    raise ValueError("response exceeds 1 MiB")
+            stream.close()
+            actual = b"".join(parts)
+            digest = hashlib.sha256(actual).hexdigest()
+            if actual != expected:
+                raise AssertionError("remote TCP response did not match expected bytes")
+            report = mux.open_stream({"kind": "report", "result": "PASS",
+                                      "bytes": len(actual), "sha256": digest}, timeout=10)
+            report.close()
+            print(json.dumps({"event": "REMOTE_WORKER_TCP_ROUTE_PASS",
+                              "source": node_id, "target": target_worker,
+                              "bytes": len(actual), "sha256": digest}), flush=True)
+
+        if not mux._closed.wait(timeout):
+            raise TimeoutError("controller did not close the worker session")
+        if role == "source":
+            return {"worker": node_id, "role": role, "route_pass": True}
+        return {"worker": node_id, "role": role, "service_pass": True}
+    finally:
+        if mux is not None:
+            mux.close()
+        elif ws is not None:
+            ws.close()
+        if echo_server is not None:
+            echo_server.shutdown()
+            echo_server.server_close()
+
+
+def controller_main(args):
+    workers = [item.strip() for item in args.workers.split(",") if item.strip()]
+    controller = BridgeController(args.token, workers, args.source_worker, args.bind, args.port)
+    controller.start()
+    publish_rendezvous(args.public_url, args.token, args.github_token, args.repo,
+                       args.run_id, args.issue_number, workers, args.timeout + 60)
+    print(json.dumps({"event": "controller_listening", "bind": args.bind,
+                      "port": controller.port, "workers": workers}), flush=True)
+    try:
+        if not controller.ready.wait(args.timeout):
+            raise TimeoutError("both remote workers did not authenticate")
+        if not controller.result.wait(args.timeout):
+            raise TimeoutError("remote worker route did not report success")
+        time.sleep(0.5)
+        print("REMOTE_TCP_ROUTE_PASS " + json.dumps(controller.result_record), flush=True)
+        return 0
+    finally:
+        controller.close()
+
+
+def worker_main(args):
+    url = find_rendezvous(args.token, args.github_token, args.repo,
+                          args.run_id, args.issue_number, args.timeout)
+    print(json.dumps({"event": "rendezvous_found", "worker": args.node_id,
+                      "controller_host": urllib.parse.urlsplit(url).hostname}), flush=True)
+    result = run_worker_session(url, args.token, args.node_id, args.role,
+                                args.target_worker, args.timeout)
+    print(json.dumps({"event": "worker_finished", **result}), flush=True)
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    subs = parser.add_subparsers(dest="mode", required=True)
+    c = subs.add_parser("controller")
+    c.add_argument("--bind", default="127.0.0.1")
+    c.add_argument("--port", type=int, default=8765)
+    c.add_argument("--token", required=True)
+    c.add_argument("--workers", default="worker-01,worker-02")
+    c.add_argument("--source-worker", default="worker-01")
+    c.add_argument("--timeout", type=int, default=180)
+    c.add_argument("--public-url", required=True)
+    c.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"), required=False)
+    c.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"), required=False)
+    c.add_argument("--run-id", default=os.getenv("GITHUB_RUN_ID"), required=False)
+    c.add_argument("--issue-number", type=int, default=526)
+    w = subs.add_parser("worker")
+    w.add_argument("--node-id", required=True)
+    w.add_argument("--role", choices=("source", "target"), required=True)
+    w.add_argument("--target-worker", default="worker-02")
+    w.add_argument("--token", required=True)
+    w.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"), required=False)
+    w.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"), required=False)
+    w.add_argument("--run-id", default=os.getenv("GITHUB_RUN_ID"), required=False)
+    w.add_argument("--issue-number", type=int, default=526)
+    w.add_argument("--timeout", type=int, default=180)
+    args = parser.parse_args()
+    if args.mode == "controller":
+        if not all((args.github_token, args.repo, args.run_id)):
+            parser.error("controller requires GitHub token, repo, and run ID")
+        raise SystemExit(controller_main(args))
+    if not all((args.github_token, args.repo, args.run_id)):
+        parser.error("worker requires GitHub token, repo, and run ID")
+    raise SystemExit(worker_main(args))
+
+
+if __name__ == "__main__":
+    main()
