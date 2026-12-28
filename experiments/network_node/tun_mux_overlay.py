@@ -843,15 +843,12 @@ def worker_main(args):
             # blocking TCP calls. Without this independent RX pump, the
             # client cannot receive its own TCP responses and other peers
             # cannot continue probing this worker.
-            while not mux._closed.wait(0.1):
+            while not benchmark_done.is_set() and not mux._closed.is_set():
                 readable, _, _ = select.select([stream], [], [], 0.1)
                 if readable:
                     try:
                         packet = recv_ip_packet(stream)
                     except ConnectionError:
-                        # The controller closes the overlay after collecting
-                        # the reports. Treat that orderly teardown as success,
-                        # not as a failed worker after the benchmark completed.
                         if mux._closed.wait(0.5):
                             break
                         raise
