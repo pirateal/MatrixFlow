@@ -94,8 +94,9 @@ class OverlayPacketRouterTests(unittest.TestCase):
             "status": "done", "detail": "",
             "report": {"four_nodes_four_tasks_median_seconds": 1.25},
         })
+        stream.sendall(b"ACK")
         stream.close()
-        self.assertTrue(self.router.slurm_done.is_set())
+        self.assertTrue(self.router.slurm_done.wait(1))
         self.assertEqual(self.router.slurm_completion["status"], "done")
         self.assertEqual(
             self.router.slurm_completion["report"]["four_nodes_four_tasks_median_seconds"],
