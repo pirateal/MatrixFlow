@@ -1,0 +1,134 @@
+name: MatrixFlow Six-Runner Hardware Acquisition and Cache Survey
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-six-runner-acquisition
+  cancel-in-progress: false
+
+jobs:
+  inventory:
+    name: Candidate ${{ matrix.id }} · ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - { id: candidate-01, arch: x86_64, runner: ubuntu-24.04 }
+          - { id: candidate-02, arch: x86_64, runner: ubuntu-24.04 }
+          - { id: candidate-03, arch: x86_64, runner: ubuntu-24.04 }
+          - { id: candidate-04, arch: arm64, runner: ubuntu-24.04-arm }
+          - { id: candidate-05, arch: arm64, runner: ubuntu-24.04-arm }
+          - { id: candidate-06, arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - name: Measure actual CPU, cache, memory, NUMA, disk and network
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p inventory
+          python - <<'PY'
+          import glob, json, os, platform, re, subprocess, time
+          from pathlib import Path
+
+          def read(path, default=None):
+              try: return Path(path).read_text().strip()
+              except Exception: return default
+
+          def cmd(args, timeout=15):
+              try:
+                  return subprocess.run(args, text=True, capture_output=True, timeout=timeout).stdout.strip()
+              except Exception as exc:
+                  return f"UNAVAILABLE: {type(exc).__name__}: {exc}"
+
+          cpu = {
+              "architecture": platform.machine(),
+              "logical_cpus": os.cpu_count(),
+              "model": cmd(["bash","-lc","lscpu | awk -F: '/Model name/ {sub(/^[ \\t]+/, \"\", $2); print $2; exit}'"]),
+              "vendor": cmd(["bash","-lc","lscpu | awk -F: '/Vendor ID/ {gsub(/^[ \\t]+/, \"\", $2); print $2; exit}'"]),
+              "sockets": cmd(["bash","-lc","lscpu | awk -F: '/Socket\\(s\\)/ {gsub(/^[ \\t]+/, \"\", $2); print $2; exit}'"]),
+              "cores_per_socket": cmd(["bash","-lc","lscpu | awk -F: '/Core\\(s\\) per socket/ {gsub(/^[ \\t]+/, \"\", $2); print $2; exit}'"]),
+              "numa": cmd(["bash","-lc","lscpu | awk -F: '/NUMA node\\(s\\)/ {gsub(/^[ \\t]+/, \"\", $2); print $2; exit}'"]),
+              "flags": cmd(["bash","-lc","lscpu | awk -F: '/Flags/ {print $2; exit}'"])[:4000],
+          }
+          caches=[]
+          for idx in sorted(glob.glob("/sys/devices/system/cpu/cpu0/cache/index*")):
+              try:
+                  caches.append({
+                      "level": int(read(idx+"/level","0")),
+                      "type": read(idx+"/type"),
+                      "size": read(idx+"/size"),
+                      "size_bytes": int(re.sub(r"[^0-9]","",read(idx+"/size","0"))) * (1024 if "K" in read(idx+"/size","").upper() else 1024*1024 if "M" in read(idx+"/size","").upper() else 1),
+                      "line_bytes": int(read(idx+"/coherency_line_size","0")),
+                      "ways": int(read(idx+"/ways_of_associativity","0")),
+                      "shared_cpu_list": read(idx+"/shared_cpu_list"),
+                  })
+              except Exception: pass
+          meminfo={}
+          for line in read("/proc/meminfo","").splitlines():
+              p=line.split()
+              if len(p)>=2 and p[0].rstrip(":") in ("MemTotal","MemAvailable","SwapTotal","HugePages_Total"):
+                  meminfo[p[0].rstrip(":")]=int(p[1])*1024
+          memory={
+              "meminfo_bytes":meminfo,
+              "cgroup_max":read("/sys/fs/cgroup/memory.max"),
+              "cgroup_current":read("/sys/fs/cgroup/memory.current"),
+              "numa_nodes":cmd(["bash","-lc","numactl --hardware 2>/dev/null || true"]),
+          }
+          storage={
+              "df":cmd(["bash","-lc","df -hT / /tmp"]),
+              "lsblk":cmd(["bash","-lc","lsblk -b -o NAME,SIZE,TYPE,ROTA,MODEL,MOUNTPOINTS"]),
+          }
+          net={
+              "interfaces":cmd(["bash","-lc","ip -brief address"]),
+              "routes":cmd(["bash","-lc","ip route"]),
+              "egress_ip":cmd(["bash","-lc","curl -4 -fsS --max-time 8 https://api.ipify.org || true"]),
+          }
+          # Small bounded probes; report measured rates rather than advertised links.
+          disk=cmd(["bash","-lc","dd if=/dev/zero of=/tmp/mf-acq.bin bs=4M count=32 conv=fdatasync status=none && rm -f /tmp/mf-acq.bin && echo 128MiB-write-PASS"])
+          cpu_hash=cmd(["bash","-lc","openssl speed -seconds 2 sha256 2>&1 | tail -n 3"],timeout=10)
+          download=cmd(["bash","-lc","curl -4 -fsS --max-time 20 -o /dev/null -w 'bytes=%{size_download} seconds=%{time_total} bytes_per_sec=%{speed_download}' 'https://speed.cloudflare.com/__down?bytes=5000000' || true"],timeout=25)
+          report={
+              "candidate":os.environ.get("CANDIDATE_ID"),
+              "requested_arch":os.environ.get("REQUESTED_ARCH"),
+              "timestamp_utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),
+              "os":platform.platform(),
+              "cpu":cpu,
+              "cache":caches,
+              "memory":memory,
+              "storage":storage,
+              "network":net,
+              "bounded_probes":{"disk_write":disk,"sha256":cpu_hash,"download_5mb":download},
+          }
+          Path("inventory/hardware.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+          print(json.dumps(report,indent=2))
+          PY
+        env:
+          CANDIDATE_ID: ${{ matrix.id }}
+          REQUESTED_ARCH: ${{ matrix.arch }}
+      - name: Publish candidate summary
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          x=json.load(open("inventory/hardware.json"))
+          print("## "+x["candidate"])
+          print("| Metric | Measured value |")
+          print("|---|---|")
+          print("| Architecture | "+x["cpu"]["architecture"]+" |")
+          print("| CPU | "+x["cpu"]["model"]+" |")
+          print("| Logical CPUs | "+str(x["cpu"]["logical_cpus"])+" |")
+          print("| Cache | "+", ".join(f"L{c['level']} {c['type']} {c['size']}" for c in x["cache"])+" |")
+          print("| RAM | "+str(round(x["memory"]["meminfo_bytes"].get("MemTotal",0)/1024**3,2))+" GiB |")
+          print("| NUMA | "+str(x["cpu"]["numa"])+" |")
+          print("| Egress IP | "+str(x["network"]["egress_ip"])+" |")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-hardware-${{ matrix.id }}
+          path: inventory/hardware.json
+          retention-days: 14
