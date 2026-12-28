@@ -144,6 +144,17 @@ def controller(args):
             assert bytes.fromhex(got["result"]["packed_hex"]) == packed
             print("FP4_TASK_PASS", json.dumps({"cells": len(a), "bytes": len(packed),
                   "sha256": hashlib.sha256(packed).hexdigest()}), flush=True)
+            tcp_data = b"MatrixFlow TCP forwarding smoke test"
+            send_frame(s, {"type": "tcp_exchange", "task_id": "tcp-smoke-001",
+                           "payload": {"destination": args.tcp_test_destination,
+                                       "data_b64": base64.b64encode(tcp_data).decode()}})
+            tcp_result = recv_frame(s)
+            assert tcp_result["type"] == "tcp_exchange_result"
+            reply = base64.b64decode(tcp_result["result"]["response_b64"], validate=True)
+            assert reply == tcp_data.upper()
+            assert tcp_result["result"]["sha256"] == hashlib.sha256(reply).hexdigest()
+            print("TCP_FORWARD_PASS", json.dumps({"sent": len(tcp_data),
+                  "received": len(reply), "sha256": hashlib.sha256(reply).hexdigest()}), flush=True)
             send_frame(s, {"type": "shutdown"})
             print("SHUTDOWN", recv_frame(s), flush=True)
 
@@ -159,6 +170,7 @@ def main():
     c.add_argument("--bind", default="0.0.0.0"); c.add_argument("--port", type=int, default=9443)
     c.add_argument("--token", required=True); c.add_argument("--cert", required=True)
     c.add_argument("--key", required=True)
+    c.add_argument("--tcp-test-destination", default="127.0.0.1:9000")
     args = p.parse_args()
     node_loop(args) if args.mode == "node" else controller(args)
 
