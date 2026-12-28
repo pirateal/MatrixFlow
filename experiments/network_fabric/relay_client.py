@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Cross-runner payload echo and latency/throughput benchmark."""
-import hashlib, json, os, statistics, time, urllib.parse, urllib.request
+import hashlib, json, os, statistics, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
