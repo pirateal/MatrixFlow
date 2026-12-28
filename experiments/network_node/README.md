@@ -238,3 +238,32 @@ Proposed control-plane mapping:
 - Per-worker and global stream quotas, connection timeouts, and audit records.
 
 Only after each configured port has passed bidirectional reachability and byte-integrity tests should we install MUNGE/Slurm and attempt one shared cluster. This port-map layer is an application-level TCP fabric; it should not be described as a general-purpose IP VPN.
+
+
+## Virtual worker addresses and bounded TCP port map (implementation pilot)
+
+The reverse-link controller now assigns deterministic controller-namespace IPv4
+addresses from an explicitly ordered worker registry. The two-worker pilot uses
+`10.254.0.1` for `worker-01` and `10.254.0.2` for `worker-02`.
+A source opens a virtual route using only the target address and TCP port;
+the controller resolves that pair to an authenticated worker and an exact
+named local service. The pilot allowlists virtual TCP port `19391` as the
+worker-local `echo` service.
+
+The registry rejects unknown addresses, malformed addresses, and ports that
+are not explicitly configured. It does not bind a host interface, create an
+IP subnet, or forward arbitrary packets. Addresses are stable while the
+configured worker ordering and subnet remain unchanged; changing the ordering
+is an address-plan change.
+
+Local checks:
+```bash
+python experiments/network_node/virtual_port_map_test.py
+python experiments/network_node/reverse_tcp_bridge_test.py
+```
+
+The remote workflow passes each worker's virtual peer address and uses the
+same authenticated WSS reverse links. The next stage is to test additional
+named port policies and a four-worker address plan, then add bounded Slurm
+control/daemon and job-step ports. The Slurm ports are not enabled by this
+pilot.
