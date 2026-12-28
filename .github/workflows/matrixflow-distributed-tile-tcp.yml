@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   node:
-    name: Live TCP node \${{ matrix.role }}
+    name: Live TCP node ${{ matrix.role }}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     strategy:
@@ -32,19 +32,19 @@ jobs:
           sudo apt-get install -y -qq openssh-client
           python3 -m py_compile experiments/network_controller/protocol.py experiments/hardware_network/distributed_tile_tcp.py
       - name: Publish node TCP tunnel endpoint
-        run: python3 experiments/hardware_network/distributed_tile_tcp.py endpoint --role "\${{ matrix.role }}" --out tcp-endpoint
+        run: python3 experiments/hardware_network/distributed_tile_tcp.py endpoint --role "${{ matrix.role }}" --out tcp-endpoint
       - uses: actions/upload-artifact@v4
         with:
-          name: mf-tcp-\${{ matrix.role }}
+          name: mf-tcp-${{ matrix.role }}
           path: tcp-endpoint/endpoint.json
           retention-days: 1
           if-no-files-found: error
       - name: Wait for all five endpoints
         env:
-          GITHUB_TOKEN: \${{ github.token }}
-          REPOSITORY: \${{ github.repository }}
-          RUN_ID: \${{ github.run_id }}
-          API_URL: \${{ github.api_url }}
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          API_URL: ${{ github.api_url }}
         run: |
           python3 - <<'PY'
           import json, os, time, urllib.request
@@ -72,8 +72,8 @@ jobs:
       - name: Run assigned tile worker service
         if: matrix.role != 'a'
         env:
-          ROLE: \${{ matrix.role }}
-          RUN_ID: \${{ github.run_id }}
+          ROLE: ${{ matrix.role }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           nohup python3 experiments/hardware_network/distributed_tile_tcp.py worker --role "$ROLE" --run-id "$RUN_ID" --duration 180 > worker-service.log 2>&1 &
@@ -83,7 +83,7 @@ jobs:
       - name: Controller sends operands and collects computed tiles over MFC1 TCP
         if: matrix.role == 'a'
         env:
-          RUN_ID: \${{ github.run_id }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           python3 experiments/hardware_network/distributed_tile_tcp.py controller --role a --run-id "$RUN_ID" --endpoint-dir tcp-peers --report tcp-result/report.json
@@ -99,10 +99,10 @@ jobs:
       - name: Workers wait for controller verification
         if: matrix.role != 'a'
         env:
-          GITHUB_TOKEN: \${{ github.token }}
-          REPOSITORY: \${{ github.repository }}
-          RUN_ID: \${{ github.run_id }}
-          API_URL: \${{ github.api_url }}
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          API_URL: ${{ github.api_url }}
         run: |
           python3 - <<'PY'
           import json, os, time, urllib.request
@@ -128,7 +128,7 @@ jobs:
         if: always() && matrix.role != 'a'
         uses: actions/upload-artifact@v4
         with:
-          name: mf-tcp-diagnostics-\${{ matrix.role }}
+          name: mf-tcp-diagnostics-${{ matrix.role }}
           path: worker-service.log
           retention-days: 3
           if-no-files-found: ignore
