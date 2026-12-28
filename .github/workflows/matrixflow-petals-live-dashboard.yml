@@ -138,7 +138,7 @@ jobs:
           retention-days: 7
 
   dashboard:
-    name: Petals dashboard / SmolLM-135M on four CPU workers
+    name: Petals dashboard / BLOOM-1.1B on four CPU workers
     runs-on: ubuntu-latest
     timeout-minutes: 62
     env:
