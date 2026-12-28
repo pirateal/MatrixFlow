@@ -67,7 +67,7 @@ module tb_matrixflow_fp4_sram_loader_array_guarded_phys_bus_2x2;
     wire ce00,oe00,we00,ce01,oe01,we01,ce10,oe10,we10,ce11,oe11,we11;
     wire [31:0] wr00,wr01,wr10,wr11,rd00,rd01,rd10,rd11;
     wire drive00,drive01,drive10,drive11;
-    integer i,a,b,c,d,phase,transactions,write_checks,read_checks;
+    integer i,a,b,c,d,phase,transactions,write_checks,read_checks;\n    integer ce_falls00=0,ce_falls01=0,ce_falls10=0,ce_falls11=0;
     reg [3:0] v00,v01,v10,expected;
 
     matrixflow_fp4_sram_loader_guarded_phys_bus_2x2 dut (
@@ -104,6 +104,11 @@ module tb_matrixflow_fp4_sram_loader_array_guarded_phys_bus_2x2;
         .write_count(wr11),.read_count(rd11),.mem_drive_enable(drive11)
     );
 
+    always @(negedge ce00) begin ce_falls00=ce_falls00+1; end
+    always @(negedge ce01) begin ce_falls01=ce_falls01+1; end
+    always @(negedge ce10) begin ce_falls10=ce_falls10+1; end
+    always @(negedge ce11) begin ce_falls11=ce_falls11+1; end
+
     function [3:0] f0(input [3:0] x,input [3:0] y);
         begin f0=(x+y+((x^y)>>1)+1)&15; end
     endfunction
@@ -128,6 +133,11 @@ module tb_matrixflow_fp4_sram_loader_array_guarded_phys_bus_2x2;
             #1 cfg_req=4'b1111;
             wait(cfg_ack===4'b1111);
             #0.001;
+            if(address<10)
+                $display("WRITE_DIAG addr=%0d time=%0t CE=%b%b%b%b WE=%b%b%b%b DONE=%b%b%b%b counts=%0d,%0d,%0d,%0d DQ=%h,%h,%h,%h",
+                    address,$time,ce11,ce10,ce01,ce00,we11,we10,we01,we00,
+                    dut.done11,dut.done10,dut.done01,dut.done00,
+                    wr00,wr01,wr10,wr11,dq00,dq01,dq10,dq11);
             if(dq00!==cfg_data[7:0]||dq01!==cfg_data[15:8]||
                dq10!==cfg_data[23:16]||dq11!==cfg_data[31:24])
                 $fatal(1,"host DQ drive mismatch during write %0d",address);
@@ -204,6 +214,9 @@ module tb_matrixflow_fp4_sram_loader_array_guarded_phys_bus_2x2;
                 $fatal(1,"missing configuration image byte %0d",i);
         transactions=0;write_checks=0;read_checks=0;
         for(i=0;i<128;i=i+1) program_byte(i);
+        $display("WRITE_TOTAL_DIAG model=%0d,%0d,%0d,%0d CE_FALLS=%0d,%0d,%0d,%0d done=%b%b%b%b",
+                 wr00,wr01,wr10,wr11,ce_falls00,ce_falls01,ce_falls10,ce_falls11,
+                 dut.done11,dut.done10,dut.done01,dut.done00);
         if(wr00!=128||wr01!=128||wr10!=128||wr11!=128)
             $fatal(1,"write counts wrong %0d,%0d,%0d,%0d",wr00,wr01,wr10,wr11);
         if(write_checks!=512) $fatal(1,"write bus checks wrong");
