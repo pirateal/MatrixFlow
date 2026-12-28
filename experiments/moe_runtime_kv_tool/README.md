@@ -109,29 +109,40 @@ Run it on a CPU machine with NumPy installed:
       --layer 0 --expert 0
 
 
+## Verified checkpoint work
+
+Pinned Qwen3 revision: 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe.
+
+The GitHub CPU runner has now verified:
+
+- config.json and model.safetensors.index.json against the immutable checkpoint revision.
+- All 16 shard headers, and every indexed tensor name against the header of its assigned shard.
+- The expected Q/K/V/O projection shapes and router shape.
+- All 6,144 layer/expert groups and 18,432 individual gate/up/down projection tensors.
+- One real expert (layer 0, expert 0): its three BF16 tensors were range-fetched by their Safetensors offsets (9,437,184 bytes total), converted to FP32, and executed as a single-token SwiGLU MLP on CPU. The output was finite with shape [2048].
+
+Latest complete workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52283171810
+
+The expert smoke uses a deterministic synthetic input vector and real checkpoint weights. It is a real single-expert compute test, not a full transformer forward pass or a performance benchmark.
+
 ## Current limitations
 
-- This is a control/memory architecture reference, not a complete model runtime.
-- The KV manager accounts page placement; it does not yet store tensor payloads
-  or implement real DMA, CXL, RDMA, NVMe I/O, compression or eviction.
-- Expert cache models residency only; it does not yet load real expert shards.
-- Router tests use synthetic logits; model-specific router adapters remain.
-- Tool calls use a generic JSON event; actual model templates and constrained
-  decoding must be added per checkpoint.
+- This remains a control/memory architecture reference, not a complete model runtime.
+- The KV manager accounts page placement; it does not yet store KV tensor payloads or implement real DMA, CXL, RDMA, NVMe I/O, compression or eviction.
+- The expert smoke loads one selected expert's real tensors. A reusable expert cache/loader, router-driven top-k execution across all selected experts, and multi-layer generation are not implemented yet.
+- Router tests in the general runtime still use synthetic logits; model-specific router integration is the next gate.
+- Tool calls use a generic JSON event; actual model templates and constrained decoding must be added per checkpoint.
 - No model is fully generated end-to-end by this branch yet.
 - No CPU-free hardware execution or speedup is claimed.
 
 ## Next gates
 
-1. Run this CPU architecture gate and the existing MoE regression tests.
-2. Validate exact config and expert/KV shapes against a selected public checkpoint.
-3. Capture real routed expert IDs and per-token KV shapes from model execution.
-4. Add a bounded real checkpoint expert-load test.
-5. Add an actual paged KV payload backend and correctness tests.
-6. Connect the MoE router/dispatch and KV page table to a common execution plan.
-7. Add a model-specific tool-call adapter and end-to-end tool/resume test.
-8. Only then design the RTL/FP4 hardware interface for router, page-table,
-   expert-cache and tool-event controllers.
+1. Execute a real Qwen3 layer-0 router with a deterministic activation, select top-8 experts, fetch only those expert tensors, and combine their weighted outputs.
+2. Connect the real router and expert path to MatrixFlow FP4/lattice tiles, with explicit reconstruction-error and output-equivalence measurements.
+3. Add a real paged KV payload backend with bounded memory and file-backed tests.
+4. Connect the MoE router/dispatch and KV page table to a common execution plan.
+5. Integrate the allowlisted tool broker with a checkpoint-specific generation adapter and test tool-call/resume against real model output.
+6. Only then design the hardware-facing interface for router, page-table, expert-cache and tool-event controllers.
 
 ## Engineering boundary
 
