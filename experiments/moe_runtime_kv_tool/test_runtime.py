@@ -2,7 +2,7 @@ import unittest
 
 from moe_runtime import (
     CacheCapacityError, CacheTier, ExpertWeightCache, MIXTRAL_8X7B,
-    OLMOE_1B_7B, PagedKVCache, TopKRouter,
+    OLMOE_1B_7B, QWEN3_30B_A3B_INSTRUCT_2507, PagedKVCache, TopKRouter,
 )
 from tool_runtime import build_demo_registry, ToolCallController, ToolCallError
 
@@ -19,6 +19,14 @@ class ModelProfileTests(unittest.TestCase):
         self.assertEqual(OLMOE_1B_7B.kv_bytes_per_token, 128 * 1024)
         self.assertEqual(OLMOE_1B_7B.experts, 64)
         self.assertEqual(OLMOE_1B_7B.top_k, 8)
+
+    def test_qwen3_30b_a3b_256k_kv(self):
+        profile = QWEN3_30B_A3B_INSTRUCT_2507
+        self.assertEqual(profile.kv_bytes_per_token, 96 * 1024)
+        self.assertEqual(profile.kv_bytes_for_tokens(131072), 12 * 1024**3)
+        self.assertEqual(profile.kv_bytes_for_tokens(262144), 24 * 1024**3)
+        self.assertEqual(profile.experts, 128)
+        self.assertEqual(profile.top_k, 8)
 
     def test_invalid_profile_rejected(self):
         with self.assertRaises(ValueError):
@@ -94,7 +102,7 @@ class RouterAndExpertCacheTests(unittest.TestCase):
         self.assertEqual(len(grouped[0]), 1)
 
     def test_expert_cache_lru(self):
-        cache = ExpertWeightCache(100)
+        cache = ExpertWeightCache(110)
         cache.access(0, 60)
         cache.access(1, 40)
         cache.access(0, 60)
