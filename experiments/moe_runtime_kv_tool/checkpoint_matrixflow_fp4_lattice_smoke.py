@@ -215,6 +215,66 @@ def _expert_local_lattice_projection(
     return torch.stack(outputs), records
 
 
+def _expert_local_lattice_batch(
+    weights: torch.Tensor,
+    inputs: torch.Tensor,
+    *,
+    rank: int,
+    retain_base_for_diagnostics: bool = False,
+) -> tuple[torch.Tensor, list[dict[str, Any]]]:
+    """Apply an independently fitted expert lattice across a fixed-route batch.
+
+    For gate/up, inputs are [batch, in_features] and shared across experts.
+    For down, inputs are [batch, top_k, intermediate_features].
+    """
+    from matrixflow_moe_lattice import (
+        decompose_expert_bank,
+        multi_expert_lattice_forward,
+        multi_expert_storage_report,
+    )
+
+    if inputs.ndim not in (2, 3):
+        raise ValueError("batch input must be [batch,in] or [batch,top_k,in]")
+    if inputs.shape[0] <= 0 or inputs.shape[-1] != weights.shape[-1]:
+        raise ValueError("batch input shape does not match local expert weight bank")
+    if inputs.ndim == 3 and inputs.shape[1] != weights.shape[0]:
+        raise ValueError("per-expert batch top-k dimension does not match weight bank")
+
+    outputs = []
+    records = []
+    for expert_index in range(weights.shape[0]):
+        lattice = decompose_expert_bank(
+            weights[expert_index:expert_index + 1].contiguous(),
+            tile_out=64,
+            tile_in=128,
+            rank_out=rank,
+            rank_in=rank,
+            alternating_passes=0,
+            residual_group_size=128,
+            base_only_tolerance=0.01,
+            min_hybrid_error_improvement=0.10,
+            max_storage_fraction_of_fp16=0.75,
+            retain_lattice_base_for_calibration=retain_base_for_diagnostics,
+        )
+        local_input = (
+            inputs if inputs.ndim == 2 else inputs[:, expert_index, :]
+        )
+        local_output = multi_expert_lattice_forward(
+            local_input, [0], lattice
+        )[:, 0, :]
+        outputs.append(local_output)
+        storage = multi_expert_storage_report(lattice)
+        records.append({
+            "expert_index_within_selected_topk": expert_index,
+            "mode": lattice.mode,
+            "selected_relative_error": lattice.selected_relative_error,
+            "int4_baseline_relative_error": lattice.int4_baseline_relative_error,
+            "storage_bytes": lattice.storage_nbytes,
+            "storage_ratio_vs_fp16": storage["storage_ratio_vs_fp16"],
+        })
+    return torch.stack(outputs, dim=1), records
+
+
 def run_matrixflow_comparison(
     repo_id: str = DEFAULT_REPO_ID,
     revision: str = DEFAULT_REVISION,
