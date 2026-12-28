@@ -1,0 +1,87 @@
+name: MatrixFlow Two-Node Pinggy TCP Fabric Test
+run-name: MatrixFlow Pinggy live TCP (two runners)
+
+on:
+  push:
+    branches: [matrixflow-cache-hunter-v1]
+    paths:
+      - "experiments/github_native_fabric/pinggy_two_node_probe.py"
+      - ".github/workflows/matrixflow-pinggy-two-node.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-pinggy-two-node
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: Pinggy node ${{ matrix.role }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        role: [a, b]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enforce five-minute acquisition window
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_API_URL: ${{ github.api_url }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime, json, os, urllib.request
+          url=f"{os.environ['GH_API_URL'].rstrip('/')}/repos/{os.environ['GH_REPOSITORY']}/actions/runs/{os.environ['GH_RUN_ID']}"
+          req=urllib.request.Request(url,headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"})
+          with urllib.request.urlopen(req,timeout=15) as r: run=json.load(r)
+          created=datetime.datetime.fromisoformat(run["created_at"].replace("Z","+00:00"))
+          waited=(datetime.datetime.now(datetime.timezone.utc)-created).total_seconds()
+          print(f"RUNNER_ACQUISITION_WAIT_SECONDS={waited:.1f}")
+          if waited>300: raise SystemExit("ACQUISITION_WINDOW_EXCEEDED")
+          PY
+
+      - name: Install SSH tunnel helper
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
+      - name: Start local service and Pinggy TCP tunnel
+        run: python3 experiments/github_native_fabric/pinggy_two_node_probe.py serve --role "${{ matrix.role }}" --out pinggy-endpoint
+
+      - name: Publish temporary endpoint metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-pinggy-${{ matrix.role }}
+          path: pinggy-endpoint/endpoint.json
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Wait for both tunnel endpoints
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 experiments/github_native_fabric/pinggy_two_node_probe.py wait --timeout 90
+
+      - name: Download peer endpoint metadata
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mf-pinggy-*
+          path: pinggy-peers/
+          merge-multiple: false
+
+      - name: Exchange live run-scoped TCP handshakes
+        env:
+          MATRIXFLOW_ROLE: ${{ matrix.role }}
+        run: python3 experiments/github_native_fabric/pinggy_two_node_probe.py probe --peers pinggy-peers
+
+      - name: Stop temporary service and tunnel
+        if: always()
+        run: python3 experiments/github_native_fabric/pinggy_two_node_probe.py cleanup --state pinggy-endpoint
