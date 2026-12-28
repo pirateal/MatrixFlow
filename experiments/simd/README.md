@@ -40,6 +40,6 @@ This is a packed-FP4 addition primitive, not yet a full MatrixFlow ALU or end-to
 
 After exhaustive correctness passes, the Linux architecture workflow measures every runtime-available backend over 4 KiB, 16 KiB, 64 KiB, 256 KiB, 1 MiB, 4 MiB and 16 MiB output buffers. In CI, each profile performs at least 32 MiB of output work per repeat and uses three timed repeats.
 
-The scalar reference is compiled with loop vectorization disabled (GCC/Clang-specific function attributes) so the baseline is not silently transformed into a vector kernel by the compiler. The report includes logical output GB/s and ns per output byte. These are arithmetic-kernel throughput figures, not DRAM bandwidth. The benchmark checksums all output buffers after timing and stores machine-readable JSON in a separate per-runner artifact.
+The scalar reference is compiled with loop vectorization disabled (GCC/Clang-specific function attributes) so the baseline is not silently transformed into a vector kernel by the compiler. Each working-set size is the size of one array; the total A+B+output footprint is three times that value. The report includes logical output GB/s and ns per output byte. These are arithmetic-kernel throughput figures, not DRAM bandwidth. The benchmark checksums all output buffers after timing and stores machine-readable JSON in a separate per-runner artifact.
 
 The benchmark is intentionally run only after the exhaustive equality tests. Performance results are not accepted as valid for a backend that fails the scalar reference test.

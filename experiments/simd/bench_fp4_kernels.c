@@ -96,8 +96,8 @@ int main(int argc, char **argv) {
                 double seconds = median3(elapsed[0], elapsed[1], elapsed[2]);
                 double bytes_per_second = (double)processed / seconds;
                 double ns_per_byte = (seconds * 1e9) / (double)processed;
-                printf("%s{\"working_set_bytes\":%zu,\"passes_per_repeat\":%" PRIu64 ",\"output_bytes_per_repeat\":%" PRIu64 ",\"median_seconds\":%.9f,\"logical_output_GB_per_s\":%.6f,\"ns_per_output_byte\":%.6f,\"checksum\":\"%016" PRIx64 "\"}",
-                       p ? "," : "", n, passes, processed, seconds,
+                printf("%s{\"working_set_bytes\":%zu,\"total_a_b_out_working_set_bytes\":%zu,\"passes_per_repeat\":%" PRIu64 ",\"output_bytes_per_repeat\":%" PRIu64 ",\"median_seconds\":%.9f,\"logical_output_GB_per_s\":%.6f,\"ns_per_output_byte\":%.6f,\"checksum\":\"%016" PRIx64 "\"}",
+                       p ? "," : "", n, n * 3u, passes, processed, seconds,
                        bytes_per_second / 1e9, ns_per_byte, checksum);
                 all_checksums ^= checksum;
             }

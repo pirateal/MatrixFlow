@@ -20,6 +20,7 @@ for backend in backends:
     profiles = backend["profiles"]
     assert [p["working_set_bytes"] for p in profiles] == expected
     for p in profiles:
+        assert p["total_a_b_out_working_set_bytes"] == 3 * p["working_set_bytes"]
         assert p["passes_per_repeat"] >= 1
         assert p["output_bytes_per_repeat"] >= p["working_set_bytes"]
         assert p["median_seconds"] > 0
