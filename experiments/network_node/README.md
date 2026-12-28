@@ -158,3 +158,46 @@ transport. This pilot validates two remote workers through a central relay;
 it does not validate direct peer links, stable virtual IP addresses, RDMA, or
 Slurm. The next stage after a successful run is a four-worker test with fixed
 virtual port mappings and bounded Slurm communication ports.
+
+## Authenticated multi-worker reverse TCP bridge (verified)
+
+The next transport stage is implemented in `reverse_tcp_bridge.py`. Each worker
+opens its own outbound WebSocket connection to a temporary controller ingress.
+The controller authenticates the worker against the current GitHub Actions run,
+then creates a separate `MuxTunnel` for that worker. A source worker can open a
+stream naming an approved peer worker and service; the controller opens the
+matching stream over the peer's reverse link and joins the two stream endpoints.
+
+This pilot deliberately exposes one named service (`echo`) rather than arbitrary
+IP addresses or ports. Worker IDs, repository, run ID, branch, commit, and active
+matrix job name are checked. Workers use their own short-lived, read-scoped
+GitHub Actions token for proof of possession; no shared token is placed in
+workflow outputs. WebSocket/TLS provides the reachable ingress while the
+MatrixFlow multiplexer carries the stream frames.
+
+Verified GitHub Actions run:
+https://github.com/pirateal/MatrixFlow/actions/runs/52228643324
+
+Observed result:
+- One controller runner plus two independent worker runners.
+- Both workers initiated outbound connections; neither needed an inbound port.
+- `worker-01` opened a TCP stream to the allowlisted `echo` service on
+  `worker-02`, routed through the controller's two reverse links.
+- 262,178 response bytes were returned and compared byte-for-byte.
+- Source and controller reported SHA-256
+  `b3815a748ff1928938e594070025098e12ea819b0d70d97732a1bc5bc9b24c83`.
+- The controller, source-worker, and target-worker jobs all completed
+  successfully.
+
+The Cloudflare Quick Tunnel is temporary test ingress, not a production
+transport or a permanent address. This result proves a real cross-runner TCP
+stream path through the controller. It does not yet provide a transparent
+virtual IP subnet, generic port forwarding, RDMA, or a four-node Slurm cluster.
+
+Next steps:
+1. Extend the controller/worker registry to four nodes and test simultaneous
+   streams with bounded per-worker and global quotas.
+2. Add stable MatrixFlow virtual worker addresses and a TCP port policy suitable
+   for Slurm control and job-step traffic.
+3. Verify bidirectional reachability for every required Slurm port before
+   deploying one shared four-node Slurm cluster.
