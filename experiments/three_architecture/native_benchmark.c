@@ -7,7 +7,7 @@
 #define MEM 256
 #define REGS 8
 typedef enum { FP4=0, HEX=1, MD=2 } Arch;
-typedef struct { uint8_t regs[8], ram[128]; } FP4State;
+typedef struct { uint8_t regs[8], ram[256]; } FP4State;
 typedef struct { uint8_t regs[4][4], ram[16][16]; } HexState;
 typedef struct { uint8_t regs[2][2][4], ram[2][16][16]; } MDState;
 typedef struct { Arch arch; union { FP4State fp4; HexState hex; MDState md; } u; } CPU;
