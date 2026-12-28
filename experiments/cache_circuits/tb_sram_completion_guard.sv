@@ -12,7 +12,7 @@ module tb_matrixflow_sram_completion_guard;
     reg ref_clk=0;
     always #5 ref_clk=~ref_clk; // 100 MHz local timing reference
 
-    reg reset_n=0;
+    reg reset_n=1;
     reg request_active_async=0;
     reg write_active_async=0;
     wire cycle_done;
@@ -88,7 +88,8 @@ module tb_matrixflow_sram_completion_guard;
     endtask
 
     initial begin
-        #12 reset_n=1;
+        #1 reset_n=0;
+        #11 reset_n=1;
         // Exercise multiple phases relative to the local reference clock and
         // alternate read/write modes over repeated four-phase transactions.
         for(phase=1;phase<=9;phase=phase+1) begin
