@@ -1,0 +1,252 @@
+name: MatrixFlow Six-Runner Selected Hardware Pool and Two-Node Petals
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-six-runner-pool-petals.yml
+      - experiments/hardware_resource_fabric/runner_inventory.py
+      - experiments/hardware_resource_fabric/select_runner_pair.py
+      - experiments/petals-eight-worker/run_server_ipfs.py
+      - experiments/petals-eight-worker/ipfs_hivemind_patch.py
+      - experiments/petals-eight-worker/petals_api_gateway.py
+      - experiments/petals-eight-worker/test_petals_api_gateway.py
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: matrixflow-six-runner-pool-petals
+  cancel-in-progress: true
+env:
+  MFC_POOL_ISSUE: "526"
+  MODEL_NAME: bigscience/bloom-560m
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  MF_DHT_PREFIX: matrixflow-six-pool-${ github.run_id }
+  MF_EXPECTED_BLOCKS: "24"
+  MF_EXPECTED_WORKERS: "2"
+  MF_ROUTE_TIMEOUT: "600"
+  MF_MAX_SESSION_LENGTH: "64"
+  MF_TEST_GENERATION_TOKENS: "8"
+  MFC_TORCH_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+jobs:
+  candidate:
+    name: Pool candidate ${ matrix.id } · ${ matrix.arch }
+    runs-on: ${ matrix.runner }
+    timeout-minutes: 42
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - { id: candidate-01, arch: x86_64, runner: ubuntu-24.04 }
+          - { id: candidate-02, arch: x86_64, runner: ubuntu-24.04 }
+          - { id: candidate-03, arch: x86_64, runner: ubuntu-24.04 }
+          - { id: candidate-04, arch: arm64, runner: ubuntu-24.04-arm }
+          - { id: candidate-05, arch: arm64, runner: ubuntu-24.04-arm }
+          - { id: candidate-06, arch: arm64, runner: ubuntu-24.04-arm }
+    env:
+      CANDIDATE_ID: ${ matrix.id }
+      REQUESTED_ARCH: ${ matrix.arch }
+      GH_TOKEN: ${ github.token }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inventory this exact machine
+        run: |
+          set -euo pipefail
+          mkdir -p inventory
+          python experiments/hardware_resource_fabric/runner_inventory.py
+      - name: Publish inventory to coordinator
+        run: |
+          set -euo pipefail
+          REPORT="$(base64 -w0 inventory/hardware.json)"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments" \
+            -f body="MFCPOOL_${ GITHUB_RUN_ID }_CANDIDATE id=$CANDIDATE_ID report=$REPORT" >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-pool-${ matrix.id }-inventory
+          path: inventory/hardware.json
+          retention-days: 7
+      - name: Wait for pair selection
+        id: selection
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          SELECT_BODY=""
+          for i in $(seq 1 180); do
+            COMMENTS="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments?per_page=100")"
+            SELECT_BODY="$(printf '%s' "$COMMENTS" | jq -r --arg marker "MFCPOOL_${ GITHUB_RUN_ID }_SELECTED" '.[] | select(.body | contains($marker)) | .body' | tail -1)"
+            [ -n "$SELECT_BODY" ] && break
+            sleep 2
+          done
+          test -n "$SELECT_BODY"
+          PRIMARY="$(printf '%s' "$SELECT_BODY" | sed -n 's/.*primary=\([^ ]*\).*/\1/p')"
+          SECONDARY="$(printf '%s' "$SELECT_BODY" | sed -n 's/.*secondary=\([^ ]*\).*/\1/p')"
+          if [ "$CANDIDATE_ID" = "$PRIMARY" ]; then
+            echo "selected=true" >> "$GITHUB_OUTPUT"
+            echo "role=primary" >> "$GITHUB_OUTPUT"
+            echo "blocks=0:12" >> "$GITHUB_OUTPUT"
+          elif [ "$CANDIDATE_ID" = "$SECONDARY" ]; then
+            echo "selected=true" >> "$GITHUB_OUTPUT"
+            echo "role=secondary" >> "$GITHUB_OUTPUT"
+            echo "blocks=12:24" >> "$GITHUB_OUTPUT"
+          else
+            echo "selected=false" >> "$GITHUB_OUTPUT"
+            echo "MFC_POOL_RELEASED=PASS candidate=$CANDIDATE_ID"
+          fi
+      - name: Install Petals CPU runtime on selected machines
+        if: steps.selection.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \
+            "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python -m pip install "fastapi==0.103.2" "uvicorn==0.34.0" "pydantic==1.10.27" "websockets==13.1"
+          python -m py_compile experiments/petals-eight-worker/run_server_ipfs.py experiments/petals-eight-worker/ipfs_hivemind_patch.py experiments/petals-eight-worker/petals_api_gateway.py experiments/petals-eight-worker/test_petals_api_gateway.py
+      - name: Start assigned Petals model blocks
+        if: steps.selection.outputs.selected == 'true'
+        env:
+          WORKER_ROLE: ${ steps.selection.outputs.role }
+          BLOCK_RANGE: ${ steps.selection.outputs.blocks }
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          echo "MFC_SELECTED_ROLE=$WORKER_ROLE blocks=$BLOCK_RANGE"
+          lscpu | grep -E 'Model name|Architecture|CPU\(s\)' || true
+          for d in /sys/devices/system/cpu/cpu0/cache/index*; do
+            [ "$(cat "$d/level" 2>/dev/null || true)" != "3" ] || echo "L3=$(cat "$d/size")"
+          done
+          python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+            --initial_peers "$BOOTSTRAP_PEER" --dht_prefix "$MF_DHT_PREFIX" \
+            --public_name "matrixflow-$CANDIDATE_ID-$WORKER_ROLE" \
+            --daemon_startup_timeout 420 --throughput 1.0 --device cpu --torch_dtype float32 \
+            --block_indices "$BLOCK_RANGE" --num_handlers 1 --sender_threads 1 \
+            --max_batch_size 8 --inference_max_length 64 --max_disk_space 4GB \
+            --update_period 15 --expiration 180 --balance_quality 0 > petals-worker.log 2>&1 &
+          echo "$!" > petals-worker.pid
+          READY=0
+          for i in $(seq 1 600); do
+            if grep -Eqi "Announced that blocks range|Running a server|accessible via relays" petals-worker.log; then READY=1; break; fi
+            if ! kill -0 "$(cat petals-worker.pid)" 2>/dev/null; then cat petals-worker.log; exit 1; fi
+            sleep 2
+          done
+          if [ "$READY" -ne 1 ]; then tail -200 petals-worker.log; exit 1; fi
+          tail -80 petals-worker.log
+          echo "MFC_SELECTED_WORKER_READY=PASS role=$WORKER_ROLE"
+      - name: Primary runs local gateway and generation test
+        if: steps.selection.outputs.role == 'primary'
+        id: inference
+        timeout-minutes: 22
+        run: |
+          set -euo pipefail
+          export MFC_API_HOST=127.0.0.1 MFC_API_PORT=8000
+          export MF_EXPECTED_BLOCKS=24 MF_EXPECTED_WORKERS=2 MF_ROUTE_TIMEOUT=600 MF_MAX_SESSION_LENGTH=64
+          export MFC_TORCH_THREADS=1
+          python -u experiments/petals-eight-worker/petals_api_gateway.py > petals-gateway.log 2>&1 &
+          echo "$!" > petals-gateway.pid
+          python -u experiments/petals-eight-worker/test_petals_api_gateway.py 2>&1 | tee petals-api-test.log
+          grep -q "MFC_API_HTTP_TEST=PASS" petals-api-test.log
+          grep -q "MFC_API_WEBSOCKET_TEST=PASS" petals-api-test.log
+          grep -q "MFC_API_END_TO_END_TEST=PASS" petals-api-test.log
+          echo "MFC_SELECTED_TWO_NODE_PETALS_INFERENCE=PASS"
+      - name: Secondary holds worker until primary completes
+        if: steps.selection.outputs.role == 'secondary'
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          RESULT=""
+          for i in $(seq 1 750); do
+            COMMENTS="$(gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments?per_page=100")"
+            RESULT="$(printf '%s' "$COMMENTS" | jq -r --arg marker "MFCPOOL_${ GITHUB_RUN_ID }_PETALS_RESULT" '.[] | select(.body | contains($marker)) | .body' | tail -1)"
+            [ -n "$RESULT" ] && break
+            kill -0 "$(cat petals-worker.pid)" 2>/dev/null || { tail -200 petals-worker.log; exit 1; }
+            sleep 2
+          done
+          test -n "$RESULT"
+          printf '%s' "$RESULT" | grep -q "status=success"
+          echo "MFC_SECONDARY_HELD_THROUGH_INFERENCE=PASS"
+      - name: Publish primary inference outcome
+        if: always() && steps.selection.outputs.role == 'primary'
+        env:
+          INFERENCE_OUTCOME: ${ steps.inference.outcome }
+        run: |
+          set +e
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments" \
+            -f body="MFCPOOL_${ GITHUB_RUN_ID }_PETALS_RESULT status=$INFERENCE_OUTCOME" >/dev/null
+      - name: Upload selected runner telemetry
+        if: always() && steps.selection.outputs.selected == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-selected-${ matrix.id }-petals
+          path: |
+            inventory/hardware.json
+            petals-worker.log
+            petals-gateway.log
+            petals-api-test.log
+            petals_api_benchmark.json
+            petals_api_last_metrics.json
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Stop Petals processes
+        if: always() && steps.selection.outputs.selected == 'true'
+        run: |
+          set +e
+          [ ! -f petals-gateway.pid ] || kill "$(cat petals-gateway.pid)" 2>/dev/null || true
+          [ ! -f petals-worker.pid ] || kill "$(cat petals-worker.pid)" 2>/dev/null || true
+          sleep 2
+
+  select:
+    name: Rank six live candidates and select two
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${ github.token }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for inventories, rank and publish selection
+        run: |
+          set -euo pipefail
+          FOUND=0
+          for i in $(seq 1 180); do
+            gh api "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments?per_page=100" > /tmp/mf-pool-comments.json
+            COUNT="$(jq --arg marker "MFCPOOL_${ GITHUB_RUN_ID }_CANDIDATE " '[.[] | select(.body | contains($marker))] | length' /tmp/mf-pool-comments.json)"
+            if [ "$COUNT" -ge 6 ]; then FOUND=1; break; fi
+            sleep 2
+          done
+          test "$FOUND" -eq 1
+          python experiments/hardware_resource_fabric/select_runner_pair.py "$GITHUB_RUN_ID" /tmp/mf-pool-comments.json > /tmp/mf-pool-selection.json
+          cat /tmp/mf-pool-selection.json
+          PRIMARY="$(jq -r .primary.id /tmp/mf-pool-selection.json)"
+          SECONDARY="$(jq -r .secondary.id /tmp/mf-pool-selection.json)"
+          PRIMARY_CPU="$(jq -r .primary.cpu /tmp/mf-pool-selection.json)"
+          SECONDARY_CPU="$(jq -r .secondary.cpu /tmp/mf-pool-selection.json)"
+          PRIMARY_L3="$(jq -r '.primary.l3_bytes/1048576|floor' /tmp/mf-pool-selection.json)"
+          SECONDARY_L3="$(jq -r '.secondary.l3_bytes/1048576|floor' /tmp/mf-pool-selection.json)"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$MFC_POOL_ISSUE/comments" \
+            -f body="MFCPOOL_${ GITHUB_RUN_ID }_SELECTED primary=$PRIMARY secondary=$SECONDARY policy=l3-first" >/dev/null
+          echo "MFC_SIX_RUNNER_SELECTION=PASS primary=$PRIMARY ($PRIMARY_CPU, $PRIMARY_L3 MiB L3) secondary=$SECONDARY ($SECONDARY_CPU, $SECONDARY_L3 MiB L3)"
+          {
+            echo "## Same-runner hardware selection"
+            echo "- Primary: $PRIMARY — $PRIMARY_CPU — $PRIMARY_L3 MiB L3"
+            echo "- Secondary: $SECONDARY — $SECONDARY_CPU — $SECONDARY_L3 MiB L3"
+            echo "- Selected jobs continue on their original runner instances."
+            echo "- Four unselected candidates release their runners."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload selection record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-six-runner-selection
+          path: /tmp/mf-pool-selection.json
+          if-no-files-found: ignore
+          retention-days: 14
