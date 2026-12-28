@@ -166,6 +166,55 @@ def _decompose_and_run_projection(
     ), selected_output
 
 
+def _expert_local_lattice_projection(
+    weights: torch.Tensor,
+    inputs: torch.Tensor,
+    *,
+    rank: int,
+    retain_base_for_diagnostics: bool,
+) -> tuple[torch.Tensor, list[dict[str, Any]]]:
+    """Fit one independent lattice per expert; inputs may be shared or per-expert."""
+    from matrixflow_moe_lattice import (
+        decompose_expert_bank,
+        multi_expert_lattice_forward,
+        multi_expert_storage_report,
+    )
+
+    outputs = []
+    records = []
+    for expert_index in range(weights.shape[0]):
+        local_weights = weights[expert_index:expert_index + 1].contiguous()
+        lattice = decompose_expert_bank(
+            local_weights,
+            tile_out=64,
+            tile_in=128,
+            rank_out=rank,
+            rank_in=rank,
+            alternating_passes=0,
+            residual_group_size=128,
+            base_only_tolerance=0.01,
+            min_hybrid_error_improvement=0.10,
+            max_storage_fraction_of_fp16=0.75,
+            retain_lattice_base_for_calibration=retain_base_for_diagnostics,
+        )
+        local_input = inputs if inputs.ndim == 1 else inputs[expert_index]
+        output = multi_expert_lattice_forward(
+            local_input, [0], lattice
+        ).reshape(-1, weights.shape[1])[0]
+        outputs.append(output)
+        storage = multi_expert_storage_report(lattice)
+        records.append({
+            "expert_index_within_selected_topk": expert_index,
+            "mode": lattice.mode,
+            "base_relative_error": lattice.base_relative_error,
+            "selected_relative_error": lattice.selected_relative_error,
+            "int4_baseline_relative_error": lattice.int4_baseline_relative_error,
+            "storage_bytes": lattice.storage_nbytes,
+            "storage_ratio_vs_fp16": storage["storage_ratio_vs_fp16"],
+        })
+    return torch.stack(outputs), records
+
+
 def run_matrixflow_comparison(
     repo_id: str = DEFAULT_REPO_ID,
     revision: str = DEFAULT_REVISION,
