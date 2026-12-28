@@ -60,3 +60,11 @@ Branch: `matrixflow-three-architecture-lab`
 3. Add a repeated transaction stream to test throughput, bubbles, and backpressure under load.
 4. Introduce local SRAM-backed configuration/state only after the asynchronous network protocol is stable.
 5. Compare the asynchronous implementation with a clocked baseline for area, maximum throughput, energy, and correctness.
+
+
+## Event-model workflow rerun
+
+- Corrected workflow run: https://github.com/pirateal/MatrixFlow/actions/runs/52258936312
+- Tested commit: `d457a548ae239a520958d301d87ba52d994ebe31`
+- Result: **workflow PASS**, including the artifact upload.
+- This confirms the earlier failure was limited to the escaped artifact-name expression; the event-model validation itself had already passed.
