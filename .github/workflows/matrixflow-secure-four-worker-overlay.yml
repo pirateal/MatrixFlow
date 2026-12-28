@@ -98,6 +98,7 @@ jobs:
           import socket
           import sys
           import time
+          sys.path.insert(0, "experiments/network_node")
           from reverse_tcp_bridge import resolve_doh
 
           host = sys.argv[1]
