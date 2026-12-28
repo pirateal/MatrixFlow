@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import math
+import re
 from typing import Any, Callable
 
 
@@ -124,3 +125,80 @@ class ToolCallController:
             history.append({"role": "assistant", "tool_call": event})
             history.append({"role": "tool", "content": result})
             calls += 1
+
+
+_QWEN3_TOOL_BLOCK = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL)
+
+
+def parse_qwen3_tool_calls(text: str, first_call_index: int = 0) -> tuple[list[dict[str, Any]], str]:
+    """Parse Qwen3/Hermes-style <tool_call>{JSON}</tool_call> blocks.
+
+    Qwen3 raw generations may contain multiple tool calls and additional
+    reasoning/content. The model's arguments field must decode to an object.
+    """
+    matches = list(_QWEN3_TOOL_BLOCK.finditer(text))
+    if not matches:
+        return [], text.strip()
+    calls = []
+    for offset, match in enumerate(matches):
+        try:
+            payload = json.loads(match.group(1))
+        except json.JSONDecodeError as exc:
+            raise ToolCallError("Qwen3 tool_call block contains invalid JSON") from exc
+        if not isinstance(payload, dict):
+            raise ToolCallError("Qwen3 tool_call payload must be an object")
+        name = payload.get("name")
+        arguments = payload.get("arguments")
+        if not isinstance(name, str) or not isinstance(arguments, dict):
+            raise ToolCallError("Qwen3 tool_call requires name and object arguments")
+        calls.append({
+            "id": str(payload.get("id") or f"qwen3-call-{first_call_index + offset + 1}"),
+            "name": name,
+            "arguments": arguments,
+        })
+    residual = _QWEN3_TOOL_BLOCK.sub("", text).strip()
+    return calls, residual
+
+
+class Qwen3ToolCallController:
+    """Qwen3-specific multi-tool controller with special user tool responses."""
+
+    def __init__(self, registry: ToolRegistry, max_tool_calls: int = 8):
+        if max_tool_calls < 0:
+            raise ValueError("max_tool_calls cannot be negative")
+        self.registry = registry
+        self.max_tool_calls = max_tool_calls
+
+    def run_turn(self, model_step: Callable[[list[dict[str, Any]]], str],
+                 messages: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        history = list(messages or [])
+        calls_executed = 0
+        while True:
+            generated = model_step(history)
+            calls, residual = parse_qwen3_tool_calls(generated, calls_executed)
+            if not calls:
+                return {
+                    "status": "complete",
+                    "text": residual,
+                    "tool_calls": calls_executed,
+                    "messages": history,
+                }
+            if calls_executed + len(calls) > self.max_tool_calls:
+                raise ToolCallError("Qwen3 tool-call limit exceeded")
+            history.append({
+                "role": "assistant",
+                "content": residual,
+                "tool_calls": calls,
+            })
+            responses = []
+            for call in calls:
+                result = self.registry.execute(call)
+                responses.append(
+                    "<tool_response>" +
+                    json.dumps({"name": call["name"], "result": result["result"]},
+                               sort_keys=True) +
+                    "</tool_response>"
+                )
+            # Qwen3's documented template supplies tool results as a user message.
+            history.append({"role": "user", "content": "\n".join(responses)})
+            calls_executed += len(calls)
