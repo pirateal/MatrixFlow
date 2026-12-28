@@ -197,3 +197,15 @@ The server echoed 10,000/10,000 frames with zero malformed frames. Every respons
 The C++ path substantially outperformed the Python reference in this runner run, but this is not a controlled language-only comparison: implementations, scheduling, and execution timing differ. These are loopback socket measurements, not physical NIC throughput. They do not prove cache residency or remove kernel/network-stack overhead. Repeat trials and hardware counters are needed before drawing performance conclusions.
 
 **Next:** add repeated trials, warm-up, CPU affinity, and per-stage timestamps; then replace the socket echo thread with a persistent cache-aligned ring and compare copy-based versus zero-copy-style ownership transfer. Keep network RTT and in-memory processing measurements separate.
+
+
+## 12. Cache-resident controller integration — next validation pass
+
+The cache NIC prototype and the four-node asynchronous FP4 RTL fabric are now two views of the same design direction:
+
+- **CPU/cache view:** packet descriptors and FP4 payloads are held in aligned memory and processed as batches. This is a clocked software implementation; cache locality and measured CPU throughput are the relevant metrics.
+- **RTL view:** four independent combinational FP4 nodes process permuted views of the same request and combine grant/drop/hold, route, priority, and signature outputs. This is a clock-free combinational logic network; FPGA placement/routing estimates and a safe asynchronous completion protocol are the relevant metrics.
+
+The next validation pass reruns the compact 1,024 / 4,096 / 32,768 packet working sets, then maps the four-node RTL fabric to iCE40 HX8K. These measurements must remain separate: CPU packets/s cannot be compared directly with FPGA path delay, and neither proves cache residency or board-level timing by itself.
+
+The longer-term cache-native design should keep data in a plane-native representation across multiple operations. The previous scalar-versus-bit-sliced measurements show that repeatedly packing and unpacking bit planes is currently a bottleneck. The experiment therefore needs to test a multi-stage pipeline that performs several FP4 operations before reconstructing packet bytes, while preserving a scalar reference for exactness.
