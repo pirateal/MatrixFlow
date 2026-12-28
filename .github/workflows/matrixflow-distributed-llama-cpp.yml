@@ -1,0 +1,272 @@
+name: MatrixFlow Four-Runner Distributed llama.cpp CPU RAM Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - ".github/workflows/matrixflow-distributed-llama-cpp.yml"
+      - "experiments/distributed_llm/**"
+      - "experiments/network_node/tun_mux_overlay.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-distributed-llama-cpp-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  distributed-cpu:
+    name: "LLM node ${{ matrix.node_id }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - node_id: worker-01
+            virtual_ip: 10.239.0.11/24
+          - node_id: worker-02
+            virtual_ip: 10.239.0.12/24
+          - node_id: worker-03
+            virtual_ip: 10.239.0.13/24
+          - node_id: worker-04
+            virtual_ip: 10.239.0.14/24
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MATRIXFLOW_OVERLAY_MAX_TOTAL_PACKETS: "32000000"
+      MATRIXFLOW_OVERLAY_MAX_TOTAL_BYTES: "42949672960"
+      MATRIXFLOW_OVERLAY_MAX_NODE_PACKETS: "24000000"
+      MATRIXFLOW_OVERLAY_MAX_NODE_BYTES: "34359738368"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Install CPU build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cmake git libcurl4-openssl-dev libssl-dev pkg-config
+
+      - name: Record actual runner hardware and available storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p runner-report
+          {
+            echo "NODE_ID=${{ matrix.node_id }}"
+            date -u
+            uname -a
+            echo
+            lscpu
+            echo
+            free -b
+            echo
+            cat /proc/meminfo
+            echo
+            df -B1 -h /
+            echo
+            lsblk
+          } | tee runner-report/inventory.txt
+          python - <<'PY' | tee runner-report/inventory.json
+          import json, os, platform
+          mem = {}
+          with open("/proc/meminfo") as f:
+              for line in f:
+                  k, v = line.split(":", 1)
+                  if k in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
+                      mem[k] = int(v.strip().split()[0]) * 1024
+          print(json.dumps({
+              "node_id": "${{ matrix.node_id }}",
+              "machine": platform.machine(),
+              "platform": platform.platform(),
+              "logical_cpus": os.cpu_count(),
+              "memory_bytes": mem,
+          }, indent=2, sort_keys=True))
+          PY
+
+      - name: Build llama.cpp with remote CPU RPC enabled
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git
+          cmake -S llama.cpp -B llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_RPC=ON \
+            -DGGML_NATIVE=ON \
+            -DLLAMA_BUILD_TESTS=OFF
+          cmake --build llama.cpp/build --config Release -j 2
+          test -x llama.cpp/build/bin/llama-cli
+          test -x llama.cpp/build/bin/ggml-rpc-server
+          llama.cpp/build/bin/ggml-rpc-server --help > runner-report/rpc-server-help.txt 2>&1 || true
+          llama.cpp/build/bin/llama-cli --version | tee runner-report/llama-version.txt
+
+      - name: Start node-local RPC service and join MatrixFlow fabric
+        if: matrix.node_id != 'worker-01'
+        shell: bash
+        env:
+          NODE_ID: ${{ matrix.node_id }}
+          VIRTUAL_CIDR: ${{ matrix.virtual_ip }}
+        run: |
+          set -euo pipefail
+          VIRTUAL_IP="${VIRTUAL_CIDR%/*}"
+          sudo modprobe tun || true
+          test -c /dev/net/tun
+          sudo ip tuntap add dev mftun0 mode tun
+          sudo ip link set dev mftun0 mtu 1400 up
+          sudo ip address add "$VIRTUAL_CIDR" dev mftun0
+          sudo llama.cpp/build/bin/ggml-rpc-server -H "$VIRTUAL_IP" -p 50052 \
+            > runner-report/rpc-server.log 2>&1 &
+          RPC_PID=$!
+          echo "$RPC_PID" > runner-report/rpc-server.pid
+          python - "$VIRTUAL_IP" <<'PY'
+          import socket, sys, time
+          host = sys.argv[1]
+          end = time.time() + 30
+          while time.time() < end:
+              try:
+                  with socket.create_connection((host, 50052), timeout=2):
+                      print("RPC_LISTENER_READY", host, 50052)
+                      break
+              except OSError:
+                  time.sleep(1)
+          else:
+              raise SystemExit("RPC listener did not start")
+          PY
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_OVERLAY_MAX_TOTAL_PACKETS,MATRIXFLOW_OVERLAY_MAX_TOTAL_BYTES,MATRIXFLOW_OVERLAY_MAX_NODE_PACKETS,MATRIXFLOW_OVERLAY_MAX_NODE_BYTES \
+            python experiments/network_node/tun_mux_overlay.py worker \
+            --node-id "$NODE_ID" --virtual-ip "$VIRTUAL_CIDR" --timeout 4200 \
+            2>&1 | tee runner-report/worker.log
+
+      - name: Host controller, connect fourth worker and benchmark 32B model
+        if: matrix.node_id == 'worker-01'
+        shell: bash
+        env:
+          VIRTUAL_CIDR: ${{ matrix.virtual_ip }}
+        run: |
+          set -euo pipefail
+          VIRTUAL_IP="${VIRTUAL_CIDR%/*}"
+          mkdir -p runner-report
+          sudo modprobe tun || true
+          test -c /dev/net/tun
+          sudo ip tuntap add dev mftun0 mode tun
+          sudo ip link set dev mftun0 mtu 1400 up
+          sudo ip address add "$VIRTUAL_CIDR" dev mftun0
+
+          # The first runner doubles as the controller and local CPU device,
+          # keeping the experiment to exactly four hosted runners.
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8766 \
+            --no-autoupdate --loglevel info > runner-report/cloudflared.log 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$WORKER_PID" "$CONTROLLER_PID" "$TUNNEL_PID" 2>/dev/null || true' EXIT
+
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' runner-report/cloudflared.log | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then
+            cat runner-report/cloudflared.log
+            echo "Temporary WebSocket ingress did not start"
+            exit 1
+          fi
+          WS_URL="${URL/https:/wss:}/mfrpc"
+
+          python experiments/network_node/tun_mux_overlay.py controller \
+            --bind 127.0.0.1 --port 8766 \
+            --workers worker-01,worker-02,worker-03,worker-04 \
+            --public-url "$WS_URL" --github-token "$GITHUB_TOKEN" \
+            --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
+            --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
+            --issue-number 526 --timeout 300 --hold-after-report 3600 \
+            > runner-report/controller.log 2>&1 &
+          CONTROLLER_PID=$!
+
+          for attempt in $(seq 1 30); do
+            if grep -q "overlay_controller_listening" runner-report/controller.log; then break; fi
+            if ! kill -0 "$CONTROLLER_PID" 2>/dev/null; then
+              cat runner-report/controller.log
+              exit 1
+            fi
+            sleep 1
+          done
+
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_OVERLAY_MAX_TOTAL_PACKETS,MATRIXFLOW_OVERLAY_MAX_TOTAL_BYTES,MATRIXFLOW_OVERLAY_MAX_NODE_PACKETS,MATRIXFLOW_OVERLAY_MAX_NODE_BYTES \
+            python experiments/network_node/tun_mux_overlay.py worker \
+            --node-id worker-01 --virtual-ip "$VIRTUAL_CIDR" --timeout 4200 \
+            > runner-report/worker.log 2>&1 &
+          WORKER_PID=$!
+
+          echo "Waiting for all four authenticated workers and their peer checks..."
+          for attempt in $(seq 1 360); do
+            if grep -q "OVERLAY_IPV4_ALL_TO_ALL_PASS" runner-report/controller.log; then break; fi
+            if ! kill -0 "$CONTROLLER_PID" 2>/dev/null; then
+              cat runner-report/controller.log
+              cat runner-report/worker.log
+              exit 1
+            fi
+            sleep 5
+          done
+          if ! grep -q "OVERLAY_IPV4_ALL_TO_ALL_PASS" runner-report/controller.log; then
+            cat runner-report/controller.log
+            cat runner-report/worker.log
+            echo "Four-node overlay did not become ready"
+            exit 1
+          fi
+          echo "MATRIXFLOW_FOUR_NODE_OVERLAY_READY"
+
+          RPC_SERVERS="10.239.0.12:50052,10.239.0.13:50052,10.239.0.14:50052"
+          python - "$RPC_SERVERS" <<'PY'
+          import socket, sys, time
+          for endpoint in sys.argv[1].split(","):
+              host, port = endpoint.rsplit(":", 1)
+              end = time.time() + 120
+              while time.time() < end:
+                  try:
+                      with socket.create_connection((host, int(port)), timeout=5):
+                          print("REMOTE_RPC_REACHABLE", endpoint)
+                          break
+                  except OSError:
+                      time.sleep(2)
+              else:
+                  raise SystemExit("remote RPC endpoint unreachable: " + endpoint)
+          PY
+
+          echo "Downloading 32B Q4_K_M GGUF model (about 19.85 GB)..."
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/powershell || true
+          python -m pip install --user -U huggingface_hub
+          mkdir -p /tmp/matrixflow-qwen32b
+          hf download bartowski/Qwen2.5-32B-Instruct-GGUF \
+            Qwen2.5-32B-Instruct-Q4_K_M.gguf \
+            --local-dir /tmp/matrixflow-qwen32b --max-workers 8
+          MODEL="/tmp/matrixflow-qwen32b/Qwen2.5-32B-Instruct-Q4_K_M.gguf"
+          test -s "$MODEL"
+          stat "$MODEL" | tee runner-report/model-file.txt
+
+          python experiments/distributed_llm/run_inference.py \
+            --cli llama.cpp/build/bin/llama-cli \
+            --model "$MODEL" --rpc "$RPC_SERVERS" \
+            --threads "$(nproc)" --tokens 48 --context 512 \
+            --output-dir runner-report
+          echo "MATRIXFLOW_DISTRIBUTED_LLM_BENCHMARK_COMPLETE"
+          cat runner-report/inference.json
+
+      - name: Upload hardware, network and inference results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-distributed-llm-${{ matrix.node_id }}-${{ github.run_id }}
+          path: runner-report/
+          if-no-files-found: warn
+          retention-days: 14
