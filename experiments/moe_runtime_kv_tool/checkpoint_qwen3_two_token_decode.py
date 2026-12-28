@@ -364,7 +364,11 @@ def run_two_token_decode(
         return torch.stack([
             torch.stack([
                 packed_int4_linear_groupwise(
-                    inputs_batch[token_index],
+                    (
+                        inputs_batch[token_index]
+                        if inputs_batch.ndim == 2
+                        else inputs_batch[token_index, slot]
+                    ),
                     _expert_residual_view(packed, slot, out_features),
                 )
                 for slot in range(union_size)
