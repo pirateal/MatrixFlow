@@ -579,7 +579,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: matrixflow-qwen3-17-token-kv-page-boundary
-          path: |\n            qwen3-17-token-kv-page-boundary-report.json\n            kv-storage-device-probe-report.json
+          path: |
+            qwen3-17-token-kv-page-boundary-report.json
+            kv-storage-device-probe-report.json
           if-no-files-found: error
           retention-days: 30
 
