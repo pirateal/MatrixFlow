@@ -2,7 +2,7 @@
 """Bounded hardware inventory for ephemeral MatrixFlow Linux runners."""
 # Survey revision: enumerate unique shared cache instances and TCP connect timings.
 from __future__ import annotations
-import glob, json, os, platform, re, socket, subprocess, time
+import glob, hashlib, json, os, platform, re, socket, subprocess, time
 from pathlib import Path
 
 def read(path, default=None):
@@ -62,6 +62,14 @@ for host, port in (("github.com", 443), ("api.cloudflare.com", 443), ("bootstrap
     except Exception as exc:
         connect[f"{host}:{port}"] = {"samples_ms": samples, "error": f"{type(exc).__name__}: {exc}"}
 
+hash_block = bytes(8 * 1024 * 1024)
+hash_started = time.perf_counter()
+hasher = hashlib.sha256()
+for _ in range(8):
+    hasher.update(hash_block)
+hash_seconds = time.perf_counter() - hash_started
+hash_probe = {"bytes": 64 * 1024 * 1024, "seconds": round(hash_seconds, 6), "mib_per_second": round(64 / hash_seconds, 2), "sha256": hasher.hexdigest()}
+
 report = {
     "candidate": os.environ.get("CANDIDATE_ID", "manual"),
     "requested_arch": os.environ.get("REQUESTED_ARCH", platform.machine()),
@@ -101,7 +109,7 @@ report = {
     },
     "bounded_probes": {
         "disk_write": cmd(["bash", "-lc", "dd if=/dev/zero of=/tmp/mf-acq.bin bs=4M count=32 conv=fdatasync status=none && rm -f /tmp/mf-acq.bin && echo 128MiB-write-PASS"]),
-        "sha256": cmd(["bash", "-lc", "openssl speed -seconds 2 sha256 2>&1 | tail -n 3"], timeout=10),
+        "sha256": hash_probe,
         "download_5mb": cmd(["bash", "-lc", "curl -4 -fsS --max-time 20 -o /dev/null -w 'bytes=%{size_download} seconds=%{time_total} bytes_per_sec=%{speed_download}' 'https://speed.cloudflare.com/__down?bytes=5000000' || true"], timeout=25),
     },
 }
