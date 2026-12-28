@@ -104,6 +104,67 @@ jobs:
             test_adaptive_w2_selector
 
 
+
+  checkpoint-metadata-unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile and test checkpoint metadata inspector
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile checkpoint_metadata.py test_checkpoint_metadata.py
+          python -m unittest -v test_checkpoint_metadata
+
+  checkpoint-live-shard-metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Inspect pinned Qwen3 config, index and Safetensors headers only
+        run: |
+          python experiments/moe_runtime_kv_tool/checkpoint_metadata.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --output qwen3-checkpoint-metadata-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("qwen3-checkpoint-metadata-report.json").read_text())
+          assert report["repo_id"] == "Qwen/Qwen3-30B-A3B-Instruct-2507"
+          assert report["revision"] == "0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe"
+          assert report["dimensions"]["layers"] == 48
+          assert report["dimensions"]["experts"] == 128
+          assert report["dimensions"]["top_k"] == 8
+          assert report["dimensions"]["head_dim"] == 128
+          assert report["kv_bytes_per_token_fp16"] == 98304
+          assert report["shard_count"] == 16
+          assert report["expert_layer_groups_verified"] == 48 * 128
+          assert report["expert_tensors_verified"] == 48 * 128 * 3
+          assert report["index_header_consistency"] == "passed"
+          assert report["weight_payloads_downloaded"] is False
+          print(json.dumps({
+              "revision": report["revision"],
+              "tensor_count": report["tensor_count"],
+              "safetensors_shards": report["shard_count"],
+              "expert_layer_groups_verified": report["expert_layer_groups_verified"],
+              "expert_projection_tensors_verified": report["expert_tensors_verified"],
+              "kv_bytes_per_token_fp16": report["kv_bytes_per_token_fp16"],
+              "weight_payloads_downloaded": report["weight_payloads_downloaded"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-checkpoint-metadata
+          path: qwen3-checkpoint-metadata-report.json
+          if-no-files-found: error
+          retention-days: 30
+
   checkpoint-config-validation:
     runs-on: ubuntu-latest
     timeout-minutes: 5
