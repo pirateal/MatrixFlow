@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Four-runner authenticated UDP mesh reachability probe.
 
+Revision: corrected workflow expression wiring; no change to probe protocol.
+
 GitHub issue comments carry signed endpoint announcements only. Test datagrams
 travel directly between runner UDP sockets; no datagram payload is relayed.
 """
