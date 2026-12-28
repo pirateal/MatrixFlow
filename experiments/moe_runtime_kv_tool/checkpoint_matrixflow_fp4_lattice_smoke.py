@@ -638,7 +638,7 @@ def run_matrixflow_comparison(
     heldout_rng = torch.Generator(device="cpu").manual_seed(seed + 1)
     heldout_random = torch.randn(
         (8, hidden), generator=heldout_rng, dtype=torch.float32
-    ) * torch.float32(0.025)
+    ) * 0.025
     heldout_inputs = torch.cat([activation.unsqueeze(0), heldout_random], dim=0)
     heldout_token_count = int(heldout_inputs.shape[0])
 
