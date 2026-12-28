@@ -1,10 +1,15 @@
 # MatrixFlow packed-FP4 SIMD kernels
 
-This module implements packed FP4 addition with runtime-selected CPU kernels.
+This module implements two packed-FP4 arithmetic operations with runtime-selected CPU kernels.
 
 ## Data contract
 
-Each byte stores one two-digit base-16 value: low nibble and high nibble. Addition propagates carry from the low digit into the high digit and truncates the final result to eight bits. This is a two-nibble representation of one 8-bit value, not two independent FP4 lanes. A separate lane-wise operator should add the two FP4 values independently and return each lane's carry flag separately.
+Each byte contains two 4-bit values: low nibble and high nibble.
+
+1. Base-16 two-digit addition treats the packed byte as one two-digit hexadecimal value. Carry from the low digit propagates into the high digit. This is a packed 8-bit adder built from two 4-bit digit stages.
+2. Independent-lane FP4 addition adds the low nibble and high nibble separately. Carry does not cross between lanes. The sum byte contains the two 4-bit results; a second byte per input element carries two overflow flags: bit 0 for the low lane, bit 1 for the high lane.
+
+These are different mathematical operations, both useful for exploring MatrixFlow's packed logic organisation.
 
 ## Backends
 
@@ -17,13 +22,13 @@ The runtime selector uses the MatrixFlow CPU feature detector and its usable-fea
 
 ## Correctness
 
-The test enumerates all 256 x 256 pairs of packed input bytes (65,536 combinations) for every backend exposed by the current runner. It then checks vector-boundary/tail lengths and deterministic random inputs. Every backend must match the scalar result byte-for-byte.
+The test enumerates all 256 × 256 pairs of packed input bytes (65,536 combinations) for both operations on every backend exposed by the current runner. It also checks vector-boundary/tail lengths and deterministic random inputs. For the lane-wise operation, the carry output is checked to use only bits 0 and 1. Every backend must match the scalar result byte-for-byte for both sums and carry flags.
 
 ## Build and run
 
 Compile with:
 
-    cc -O3 -std=c11 -Wall -Wextra -Werror experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/simd/test_fp4_kernels.c -o test_fp4_kernels
+    cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/simd/test_fp4_kernels.c -o test_fp4_kernels
 
 Then run:
 
@@ -31,15 +36,10 @@ Then run:
 
 Do not globally pass AVX2 or AVX-512 target flags. The ISA-specific functions have their own target attributes and are selected only after runtime checks, keeping the binary safe on older x86 CPUs.
 
+## Performance
+
+The separate throughput benchmark currently measures the base-16 two-digit adder. Independent-lane throughput will be added after its exhaustive correctness tests pass on both x86-64 and ARM64.
+
 ## Scope
 
-This is a packed-FP4 addition primitive, not yet a full MatrixFlow ALU or end-to-end accelerator. The next stage measures each backend over cache-resident and larger buffers, then integrates this primitive with the common three-architecture execution layer.
-
-
-## Performance benchmark
-
-After exhaustive correctness passes, the Linux architecture workflow measures every runtime-available backend over 4 KiB, 16 KiB, 64 KiB, 256 KiB, 1 MiB, 4 MiB and 16 MiB output buffers. In CI, each profile performs at least 32 MiB of output work per repeat and uses three timed repeats.
-
-The scalar reference is compiled with loop vectorization disabled (GCC/Clang-specific function attributes) so the baseline is not silently transformed into a vector kernel by the compiler. Each working-set size is the size of one array; the total A+B+output footprint is three times that value. The report includes logical output GB/s and ns per output byte. These are arithmetic-kernel throughput figures, not DRAM bandwidth. The benchmark checksums all output buffers after timing and stores machine-readable JSON in a separate per-runner artifact.
-
-The benchmark is intentionally run only after the exhaustive equality tests. Performance results are not accepted as valid for a backend that fails the scalar reference test.
+These are arithmetic primitives, not yet a full MatrixFlow ALU or end-to-end accelerator. The next stage benchmarks both operators over cache-resident and larger buffers, then integrates them with the common three-architecture execution layer.
