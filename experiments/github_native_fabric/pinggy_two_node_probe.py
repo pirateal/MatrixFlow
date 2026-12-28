@@ -179,7 +179,12 @@ def main():
                     sock.settimeout(12); sock.connect(sockaddr); sock.settimeout(8)
                     for sequence in range(4):
                         nonce=f"{base_nonce}-{sequence}"
-                        payload=bytes((i*17 + ROLES.index(role)*31 + sequence*13) & 255 for i in range(16384))
+                        payload_path=pathlib.Path("node-payload.bin")
+                        if not payload_path.is_file():
+                            raise FileNotFoundError("cache_virtual_logic_node did not create node-payload.bin")
+                        payload=payload_path.read_bytes()
+                        if len(payload)!=16384:
+                            raise ValueError(f"expected 16384-byte computed payload, got {len(payload)}")
                         digest=hashlib.sha256(payload).hexdigest(); digests.append(digest)
                         frame=encode_frame({
                             "kind":"DATA","run_id":run_id,"source":role,"target":peer,
@@ -197,7 +202,7 @@ def main():
             except Exception as exc:
                 elapsed=None; detail=type(exc).__name__+":"+str(exc)
             print(f"PINGGY_EDGE_{status} {role}->{peer} latency_ms={elapsed if elapsed is not None else 'NA'} detail={detail}")
-            records.append({"source":role,"target":peer,"status":status,"latency_ms":elapsed,"messages":4,"payload_bytes":65536,"sha256s":digests,"detail":detail})
+            records.append({"source":role,"target":peer,"status":status,"latency_ms":elapsed,"messages":4,"payload_bytes":65536,"payload_source":"cache-resident MatrixFlow virtual logic output","sha256s":digests,"detail":detail})
             results.append(status)
         result_path=pathlib.Path(a.result); result_path.parent.mkdir(parents=True,exist_ok=True)
         result_path.write_text(json.dumps({"role":role,"records":records},indent=2))
