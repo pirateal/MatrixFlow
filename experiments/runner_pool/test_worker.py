@@ -46,7 +46,7 @@ class BoundedTaskProtocolTests(unittest.TestCase):
             "max_runtime_seconds": 30,
         }
         task.update(changes)
-        return "<!-- MHRF_TASK -->\\n" + __import__("json").dumps(task)
+        return "<!-- MHRF_TASK -->\n" + __import__("json").dumps(task)
 
     def test_owner_task_is_accepted_for_exact_worker(self):
         task = worker.parse_task(self.make_task(), "pirateal", "matrixflow-hosted-pool-v1", "ubuntu-arm64")
