@@ -29,7 +29,7 @@ Keep the value private. The workflow uses this same secret on the coordinator an
 ## Launch
 
 1. Open the [MatrixFlow Embodied Intelligence Live Browser Trial workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-embodied-live.yml).
-2. Select branch `mf-embodied-intelligence-live` in the branch selector, then select **Run workflow**.
+2. Select the `main` branch, then select **Run workflow**.
 3. Wait for the coordinator job summary. Copy its temporary `wss://...` endpoint.
 4. On Windows, open PowerShell in a working folder and run:
 
