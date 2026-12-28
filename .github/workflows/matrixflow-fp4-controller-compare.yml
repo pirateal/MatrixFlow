@@ -24,7 +24,7 @@ jobs:
       - name: Install HDL tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y iverilog yosys
+          sudo apt-get install -y iverilog yosys nextpnr-ice40 fpga-icestorm
       - name: Run asynchronous protocol model
         run: |
           set -euo pipefail
@@ -43,3 +43,18 @@ jobs:
           yosys -p 'read_verilog -sv experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv experiments/cache_nic/rtl/matrixflow_fp4_clocked_controller.sv; hierarchy -top matrixflow_fp4_clocked_controller; proc; opt; techmap; opt; stat; ltp -noff' | tee /tmp/mf-clocked-yosys.log
           grep -q 'Longest topological path' /tmp/mf-clocked-yosys.log
           echo "CLOCKED_REFERENCE_SYNTHESIS_PASS"
+
+      - name: Map and place-route clock-free core on iCE40 HX8K
+        run: |
+          set -euo pipefail
+          yosys -p 'read_verilog -sv experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv; synth_ice40 -top matrixflow_fp4_async_controller -json /tmp/mf-async-ice40.json' | tee /tmp/mf-async-ice40-synth.log
+          nextpnr-ice40 --hx8k --package ct256 --json /tmp/mf-async-ice40.json --asc /tmp/mf-async-ice40.asc --pcf-allow-unconstrained | tee /tmp/mf-async-ice40-route.log
+          grep -q 'Routing complete' /tmp/mf-async-ice40-route.log
+          echo "MATRIXFLOW_ASYNC_ICE40_ROUTE_PASS"
+      - name: Map and place-route clocked reference on iCE40 HX8K
+        run: |
+          set -euo pipefail
+          yosys -p 'read_verilog -sv experiments/cache_nic/rtl/matrixflow_fp4_async_controller.sv experiments/cache_nic/rtl/matrixflow_fp4_clocked_controller.sv; synth_ice40 -top matrixflow_fp4_clocked_controller -json /tmp/mf-clocked-ice40.json' | tee /tmp/mf-clocked-ice40-synth.log
+          nextpnr-ice40 --hx8k --package ct256 --json /tmp/mf-clocked-ice40.json --asc /tmp/mf-clocked-ice40.asc --pcf-allow-unconstrained --freq 100 | tee /tmp/mf-clocked-ice40-route.log
+          grep -q 'Routing complete' /tmp/mf-clocked-ice40-route.log
+          echo "MATRIXFLOW_CLOCKED_ICE40_ROUTE_PASS"
