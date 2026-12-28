@@ -1,0 +1,41 @@
+name: MatrixFlow Persistent FP4 Tile Benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/emulator_overlay/**"
+      - ".github/workflows/matrixflow-persistent-fp4-tiles.yml"
+permissions:
+  contents: read
+jobs:
+  persistent-tiles:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner
+        run: |
+          mkdir -p persistent-tile-results
+          { date -u; lscpu; echo '--- cache ---'; for d in /sys/devices/system/cpu/cpu0/cache/index*; do echo "[$d]"; cat "$d"/{level,type,size,coherency_line_size,ways_of_associativity,number_of_sets} 2>/dev/null || true; done; } | tee persistent-tile-results/runner.txt
+      - name: Compile
+        run: |
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_tcg_fp4_persistent_tiles.c -o persistent-tile-results/bench
+      - name: Run persistent tile benchmark
+        run: |
+          ./persistent-tile-results/bench | tee persistent-tile-results/results.jsonl
+          python - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("persistent-tile-results/results.jsonl") if x.strip()]
+          profiles=[x for x in rows if x.get("type")=="persistent_tile"]
+          assert len(profiles)==3, profiles
+          assert all(x["fp4_checksum"]==x["scalar_checksum"] for x in profiles), profiles
+          assert rows[-1]["status"]=="PASS"
+          print("PASS: persistent tile scalar/FP4 checksums match for all profiles.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-persistent-fp4-tile-results
+          path: persistent-tile-results/
+          retention-days: 14
