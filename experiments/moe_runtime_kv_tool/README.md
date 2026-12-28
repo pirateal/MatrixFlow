@@ -41,6 +41,8 @@ large-model target because its model card describes improved tool usage and
 ### Tool-call control plane
 
 - Structured tool-call events and bounded multi-step controller.
+- Qwen3/Hermes raw-text adapter supporting multiple tool calls in one assistant turn.
+- Qwen3 tool results are returned in special user messages before generation resumes.
 - Strict allowlist and argument validation.
 - No model-generated Python, shell, or arbitrary code execution.
 - Demo calculator is a local deterministic tool only.
