@@ -263,3 +263,32 @@ handshake/control structure only, not physical memory integration or cell area.
 - Artifact (simulation result, synthesis log, JSON netlist, binary image,
   `$readmemh` image and manifest):
   https://github.com/pirateal/MatrixFlow/actions/runs/52264016996/artifacts/18036537901
+
+
+## Independent SRAM access-time stress — **PASS**
+
+- Workflow: MatrixFlow SRAM-Loaded 2x2 FP4 Fabric
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52264295979
+- Tested commit: `10ece187ad3f67d4e1706b8f0368ca8ce3a15588`
+- Result: **workflow PASS**, including artifact upload.
+- The same generated 512-byte/four-function image was used.
+- Each SRAM model used a different simulation-only completion delay:
+
+| Tile | Read delay | Write delay |
+|---|---:|---:|
+| T00 | 4 | 5 |
+| T01 | 6 | 7 |
+| T10 | 8 | 9 |
+| T11 | 10 | 11 |
+
+- Programming: 512 acknowledged SRAM writes passed.
+- Computation: all 65,536 end-to-end input combinations passed.
+- Memory traffic: 262,144 reads; exactly 65,536 per bank.
+- Fork/join, variable backpressure, stable output and no early acknowledgements passed.
+- Synthesis: 66 generic cells, including four `$dlatch` C-elements; no DFFs,
+  no clock port, zero Yosys structural problems.
+- Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52264295979/artifacts/18037452191
+
+The unequal response delays are deliberately not physical SRAM speed
+measurements. They verify that the four-tile network follows each bank's
+local completion event rather than relying on lockstep memory timing.
