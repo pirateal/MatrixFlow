@@ -108,7 +108,7 @@ def test_digital_primitives():
                 assert s + 2*co == a+b+c
 
 def test_interconnected_system():
-    clock_bus, count_bus, display_bus, analog_bus = Bus(), Bus(), Bus(), Bus()
+    clock_bus, count_bus, display_low_bus, display_high_bus, analog_bus = Bus(), Bus(), Bus(), Bus(), Bus()
     osc, counter, decoder = RelaxationOscillator4(), FourBitCounter(), HexDecoder()
     previous_clock = 0
     rising_edges = 0
@@ -120,13 +120,13 @@ def test_interconnected_system():
         if edge: rising_edges += 1
         previous_clock = clock_bus.read()
         count_bus.write(counter.clock(edge))
-        display_bus.write(decoder.decode(count_bus.read()) & MASK)
+        display_word = decoder.decode(count_bus.read())\n        display_low_bus.write(display_word & MASK)\n        display_high_bus.write((display_word >> 4) & 0x7)
         analog_bus.write(capacitor)
         trace.append((clock_bus.read(), count_bus.read(),
-                      display_bus.read(), analog_bus.read()))
+                      display_low_bus.read(), display_high_bus.read(), analog_bus.read()))
     assert rising_edges >= 5
     assert count_bus.read() == (rising_edges & MASK)
-    assert all(0 <= v <= 15 for row in trace for v in (row[0],row[1],row[3]))
+    assert all(0 <= v <= 15 for row in trace for v in (row[0],row[1],row[2],row[4]))\n    assert all(0 <= row[3] <= 7 for row in trace)
     assert len({row[1] for row in trace}) > 1
     return trace, rising_edges
 
@@ -148,7 +148,7 @@ def main():
     print("MF-02 analog RC filter test: PASS (monotonic step response)")
     print("MF-02 interconnected circuit test: PASS")
     print(f"ticks=160; oscillator rising edges={edges}; final counter={trace[-1][1]}")
-    print(f"final display nibble={trace[-1][2]}; final capacitor FP4={trace[-1][3]}")
+    print(f"final display FP4 pair=({trace[-1][2]}, {trace[-1][3]}); final capacitor FP4={trace[-1][4]}")
     print(f"simulation validation time={elapsed*1000:.3f} ms")
 
 if __name__ == "__main__":
