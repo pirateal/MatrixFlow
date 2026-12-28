@@ -310,3 +310,25 @@ Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52297452795/artifa
 
 The new device probe was compiled and executed as part of the page-boundary job; the complete workflow's 11 jobs passed. The probe reports NVMe only when a visible NVMe block device/transport appears in the mount's resolved device chain. This hosted runner did not expose one.
 
+
+
+## Preliminary Qwen3 layer-0 CPU token-speed measurement
+
+The 17-token page-boundary runner now records per-token compute timing separately from checkpoint downloads and KV payload I/O. It times QKV projections, Q/K RMSNorm, RoPE, causal GQA, O projection, residual/post-attention RMSNorm and the actual layer-0 router. KV page append, readback, filesystem spill and fetch are timed separately.
+
+The first single-pass GitHub-hosted CPU result reported:
+
+| Measurement | Result |
+|---|---:|
+| Input | 17 pinned-tokenizer IDs, including BOS |
+| Layer-0 compute throughput | 304.72 tokens/s |
+| Mean per-token layer-0 compute | 3.282 ms |
+| Median per-token compute | 3.210 ms |
+| P95 per-token compute | 4.577 ms |
+| Mean KV payload append | 0.0336 ms/token |
+| Checkpoint tensor fetch | 2.301 s |
+| End-to-end script wall time | 2.367 s |
+
+The compute throughput excludes checkpoint tensor fetch and measures the operations listed above; the KV payload append is reported separately. This is a **single pass with zero warmup and one repetition**, so treat it as a preliminary runner-specific measurement, not a stable benchmark. The 17-token workload executes only Qwen3 layer 0 and does not execute expert MLPs or the remaining 47 layers. It is not full-model autoregressive generation tokens/second and is not directly comparable with published Qwen3 throughput.
+
+Workflow attempt: [52298548350](https://github.com/pirateal/MatrixFlow/actions/runs/52298548350). The model execution produced the timing report, but the workflow's final validation script initially failed because the timing dictionary was not assigned in that script. The validation reference has been corrected; see the subsequent workflow run for the final CI result.
