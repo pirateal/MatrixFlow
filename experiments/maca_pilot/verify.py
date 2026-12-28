@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Runner B: validate a constrained proposal against a deterministic dense reference."""
+"""Runner B: verify AI proposal and run a bounded row-block kernel tournament."""
 import argparse
 import json
+import platform
 import statistics
 import time
 import numpy as np
 
 ALLOWED_BLOCKS = (8, 16, 32, 64)
 
+
 def dense(a, b):
     return a @ b
+
 
 def row_blocked(a, b, block_rows):
     out = np.empty((a.shape[0], b.shape[1]), dtype=np.int32)
@@ -18,64 +21,107 @@ def row_blocked(a, b, block_rows):
         out[start:stop] = a[start:stop] @ b
     return out
 
-def median_ms(fn, repeats=7):
-    samples = []
+
+def samples_ms(fn, repeats=11):
+    values = []
     for _ in range(repeats):
         start = time.perf_counter_ns()
         fn()
-        samples.append((time.perf_counter_ns() - start) / 1e6)
-    return statistics.median(samples)
+        values.append((time.perf_counter_ns() - start) / 1e6)
+    return values
+
+
+def robust_stats(values):
+    median = statistics.median(values)
+    deviations = [abs(x - median) for x in values]
+    return {
+        "median_ms": median,
+        "mad_ms": statistics.median(deviations),
+        "min_ms": min(values),
+        "max_ms": max(values),
+        "samples_ms": values,
+    }
+
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--candidate", required=True)
+    parser.add_argument("--hardware", required=True)
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
 
     with open(args.candidate, encoding="utf-8") as f:
         proposal = json.load(f)
+    with open(args.hardware, encoding="utf-8") as f:
+        hardware = json.load(f)
 
     candidate = proposal.get("candidate", {})
-    strategy = candidate.get("strategy")
     block = candidate.get("block_rows")
-    if strategy != "row_blocked_int32" or block not in ALLOWED_BLOCKS:
-        raise SystemExit("Rejected: candidate is outside the verifier allowlist")
+    if candidate.get("strategy") != "row_blocked_int32" or block not in ALLOWED_BLOCKS:
+        raise SystemExit("Rejected: candidate is outside verifier allowlist")
 
     rng = np.random.default_rng(20261228)
-    # Values stay small enough that int32 accumulation is exact for this workload.
     a = rng.integers(-8, 8, size=(512, 384), dtype=np.int32)
     b = rng.integers(-8, 8, size=(384, 256), dtype=np.int32)
     reference = dense(a, b)
-    actual = row_blocked(a, b, block)
-    correct = bool(np.array_equal(reference, actual))
-    if not correct:
-        raise SystemExit("Candidate failed exact equality against dense reference")
 
-    # Warm up both paths before timing. Correctness is a hard gate; speed is measured,
-    # never assumed. Small timing differences are not treated as robust general gains.
+    # Hard correctness gate for the AI-proposed candidate and every tournament entry.
+    candidate_output = row_blocked(a, b, block)
+    if not np.array_equal(reference, candidate_output):
+        raise SystemExit("AI proposal failed exact equality")
+    tournament = []
+    for rows in ALLOWED_BLOCKS:
+        output = row_blocked(a, b, rows)
+        exact = bool(np.array_equal(reference, output))
+        if not exact:
+            raise SystemExit(f"Tournament candidate {rows} failed exact equality")
+        fn = lambda rows=rows: row_blocked(a, b, rows)
+        fn()
+        timing = robust_stats(samples_ms(fn))
+        tournament.append({
+            "block_rows": rows,
+            "correct": exact,
+            **timing,
+        })
+
     dense_fn = lambda: dense(a, b)
-    candidate_fn = lambda: row_blocked(a, b, block)
     dense_fn()
-    candidate_fn()
-    dense_time = median_ms(dense_fn)
-    candidate_time = median_ms(candidate_fn)
+    dense_timing = robust_stats(samples_ms(dense_fn))
+    winner = min(tournament, key=lambda item: item["median_ms"])
+    relative = (winner["median_ms"] / dense_timing["median_ms"] - 1.0) * 100.0
 
     report = {
-        "schema_version": 1,
+        "schema_version": 2,
         "proposal_source": proposal.get("proposal_source", "unknown"),
         "proposal_reason": proposal.get("reason", ""),
         "candidate": candidate,
-        "workload": {"a_shape": list(a.shape), "b_shape": list(b.shape), "dtype": "int32", "seed": 20261228},
-        "correct": correct,
-        "max_absolute_error": int(np.max(np.abs(reference - actual))),
-        "dense_median_ms": dense_time,
-        "candidate_median_ms": candidate_time,
-        "selected_over_baseline": bool(correct and candidate_time < dense_time),
-        "note": "One hosted-runner microbenchmark; timing is noisy and does not establish a general speedup."
+        "candidate_selected_by_tournament": candidate.get("block_rows") == winner["block_rows"],
+        "workload": {
+            "a_shape": list(a.shape),
+            "b_shape": list(b.shape),
+            "dtype": "int32",
+            "seed": 20261228,
+            "numpy_version": np.__version__,
+            "python_version": platform.python_version(),
+        },
+        "correct": True,
+        "max_absolute_error": int(np.max(np.abs(reference - candidate_output))),
+        "hardware_profile": hardware,
+        "tournament": {
+            "repeats_per_candidate": 11,
+            "dense": dense_timing,
+            "dense_median_ms": dense_timing["median_ms"],
+            "candidates": tournament,
+            "winner_block_rows": winner["block_rows"],
+            "winner_median_ms": winner["median_ms"],
+            "winner_vs_dense_percent": relative,
+            "interpretation": "Negative means faster than dense; one-runner result is exploratory, not a general performance claim."
+        },
     }
     with open(args.output, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
     print(json.dumps(report, indent=2))
+
 
 if __name__ == "__main__":
     main()
