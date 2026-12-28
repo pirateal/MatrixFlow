@@ -31,7 +31,7 @@ static inline void vsub(mf_vec a[64],mf_vec b[64],mf_vec o[64]){
  for(unsigned i=0;i<64;i++){mf_vec nb=vnot(b[i]),p=vxor(a[i],nb),g=vand(a[i],nb);o[i]=vxor(p,c);c=vor(g,vand(p,c));}
 }
 static inline mf_vec vult(mf_vec a[64],mf_vec b[64]){
- mf_vec c;for(unsigned j=0;j<MF_VLANES;j++)((uint64_t*)&c)[j]=UINT64_MAX;
+ mf_vec c;memset(&c,0xff,sizeof(c));
  for(unsigned i=0;i<64;i++){mf_vec nb=vnot(b[i]),p=vxor(a[i],nb),g=vand(a[i],nb);c=vor(g,vand(p,c));}
  return vnot(c);
 }
