@@ -10,9 +10,9 @@
 #include <immintrin.h>
 #endif
 #define DOMAIN 65536u
-#define KEY_COUNT (1u<<18)
+#define KEY_COUNT (1u<<20)
 #define PASSES 8u
-#define REPEATS 3u
+#define REPEATS 5u
 #define MAX_WORKERS 4u
 #define TOTAL_PER_WORKER ((uint64_t)KEY_COUNT*PASSES)
 static pthread_barrier_t start_barrier,finish_barrier;
@@ -83,7 +83,7 @@ static void run_case(const char*pattern,unsigned workers,int avx2,const uint32_t
  for(unsigned i=0;i<workers;i++)pthread_join(th[i],NULL);
  pthread_barrier_destroy(&start_barrier);pthread_barrier_destroy(&finish_barrier);
  for(unsigned i=0;i<REPEATS;i++)for(unsigned j=i+1;j<REPEATS;j++)if(times[j]<times[i]){double z=times[i];times[i]=times[j];times[j]=z;}
- double med=times[1];uint64_t ops=TOTAL_PER_WORKER*workers;
+ double med=times[REPEATS/2];uint64_t ops=TOTAL_PER_WORKER*workers;
  printf("PARALLEL_CASE pattern=%s mode=%s workers=%u ops=%llu median_seconds=%.6f ops_per_second=%.0f ns_per_op=%.3f\n",pattern,avx2?"avx2_gather8":"scalar",workers,(unsigned long long)ops,med,(double)ops/med,med*1e9/(double)ops);
 }
 int main(void){
