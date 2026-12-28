@@ -69,7 +69,7 @@ jobs:
           trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
           URL=""
           for attempt in $(seq 1 90); do
-            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\\.trycloudflare\\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
             if [ -n "$URL" ]; then break; fi
             sleep 1
           done
