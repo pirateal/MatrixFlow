@@ -1,0 +1,74 @@
+# Local CPU agent demo
+
+This is the first runnable, single-node MatrixFlow agent proof. It connects a
+local llama.cpp server to a MatrixFlow worker and exposes exactly one tool:
+`system.inspect` (read-only CPU/runtime metadata).
+
+## 1. Start the model server
+
+Build/install llama.cpp and obtain a compatible Qwen3 GGUF model. Start the
+server with the model's chat template enabled:
+
+```bash
+llama-server -m /path/to/qwen3-worker-q4_k_m.gguf --host 127.0.0.1 --port 8080 --jinja
+```
+
+The filename above is a placeholder: use the actual GGUF file you downloaded.
+Start with a model that fits the host's RAM and CPU budget. CPU-only inference
+is supported; no CUDA or GPU is required.
+
+## 2. Run the MatrixFlow demo
+
+From the repository root:
+
+```bash
+PYTHONPATH=experiments/agent_network python experiments/agent_network/run_local_demo.py "Inspect this worker and summarize its CPU and runtime."
+```
+
+On Windows Command Prompt:
+
+```bat
+set PYTHONPATH=experiments\agent_network
+python experiments\agent_network\run_local_demo.py "Inspect this worker and summarize its CPU and runtime."
+```
+
+Optional endpoint override:
+
+```bash
+MATRIXFLOW_LLM_ENDPOINT=http://127.0.0.1:8080
+```
+
+Or pass `--endpoint http://127.0.0.1:8080`.
+
+## 3. What happens
+
+1. The CLI sends the user prompt to the OpenAI-compatible chat endpoint.
+2. The model may propose the registered `system.inspect` tool.
+3. MatrixFlow validates the tool name and argument schema.
+4. The dispatcher checks its explicit capability grant.
+5. The worker applies its permission policy and calls the bounded inspection
+   executor.
+6. The structured result is returned to the model for a natural-language reply.
+
+The orchestrator permits at most three tool rounds, two calls per round, and
+32 KiB per tool result. It does not expose arbitrary shell commands, Python
+execution, filesystem access, or network tools.
+
+## 4. Test without a model
+
+Run the unit suite from the repository root:
+
+```bash
+PYTHONPATH=experiments/agent_network python -m unittest discover -s experiments/agent_network -p "test_*.py" -v
+```
+
+The unit tests use fake clients/executors and do not launch a model or run host
+commands. A passing unit suite is not proof that a particular GGUF model emits
+valid tool calls; validate that separately with the local server.
+
+## 5. Network boundary
+
+The default endpoint is loopback only. Keep the inference server bound to
+`127.0.0.1` for this first test. Do not expose the unauthenticated local
+inference endpoint to the public internet. Remote workers and authenticated
+transport are a later milestone.
