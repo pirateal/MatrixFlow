@@ -320,6 +320,14 @@ jobs:
           attention = report["attention"]
           router = report["router"]
           assert report["layer"] == 0
+          timing = report["timing"]
+          assert timing["layer0_compute_tokens_per_second"] > 0
+          assert timing["per_token_compute_ms_mean"] > 0
+          assert timing["kv_payload_append_ms_mean"] >= 0
+          assert timing["filesystem_spill_seconds"] >= 0
+          assert timing["filesystem_fetch_seconds"] >= 0
+          assert timing["warmup_passes"] == 0
+          assert timing["repetitions"] == 1
           assert report["token_id"] >= 0
           assert attention["query_heads"] == 32
           assert attention["kv_heads"] == 4
@@ -549,6 +557,7 @@ jobs:
           print(json.dumps({
               "prompt": prompt,
               "execution": execution,
+              "timing": timing,
               "kv_cache_final_sequence_length": cache["final_sequence_length"],
               "kv_page_table": payload["page_table"],
               "kv_payload_store": payload,
