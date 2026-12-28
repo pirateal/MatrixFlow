@@ -11,7 +11,7 @@ module matrixflow_fp4_async_controller (
     output logic       drop,
     output logic       hold_req,
     output logic [1:0] route,
-    output logic [3:0] priority,
+    output logic [3:0] priority_out,
     output logic [3:0] lattice_signature
 );
     logic [3:0] n_opcode, n_class, n_qos, n_congestion;
@@ -48,7 +48,7 @@ module matrixflow_fp4_async_controller (
         interaction = (cross_a ^ cross_b) + (cross_c ^ cross_d);
 
         route = cross_a[1:0] ^ cross_c[3:2];
-        priority = n_qos + n_class - n_congestion + {3'b000,flags[1]};
+        priority_out = n_qos + n_class - n_congestion + {3'b000,flags[1]};
         lattice_signature = interaction ^ {n_opcode[0],n_class[1],n_qos[2],n_congestion[3]};
 
         drop = req_valid && (congestion == 4'hf) && flags[2];
