@@ -1,0 +1,154 @@
+name: MatrixFlow Eight-Runner Slurm FP64 Pilot
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-slurm-eight-runner-pilot
+    paths:
+      - 'experiments/network_node/tun_mux_overlay.py'
+      - 'experiments/network_node/slurm_overlay.py'
+      - 'experiments/network_node/slurm_overlay_test.py'
+      - 'experiments/network_node/slurm_fp64_bench.cpp'
+      - '.github/workflows/matrixflow-slurm-eight-runner-fp64.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-slurm-eight-runner-fp64-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Compile and test FP64 workload
+        run: |
+          python -m py_compile experiments/network_node/tun_mux_overlay.py experiments/network_node/slurm_overlay.py experiments/network_node/slurm_overlay_test.py
+          python experiments/network_node/slurm_overlay_test.py
+          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Werror experiments/network_node/slurm_fp64_bench.cpp -o /tmp/mf-fp64
+          SLURM_NTASKS=1 SLURM_PROCID=0 /tmp/mf-fp64 7 1000
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install temporary WebSocket ingress
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Start seven-worker packet switch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --url http://127.0.0.1:8766 --no-autoupdate --loglevel info > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          test -n "$URL"
+          python - "$URL" "$RUNNER_TEMP/cloudflared.log" <<'PY'
+          import socket, sys, time, urllib.parse
+          sys.path.insert(0, "experiments/network_node")
+          from reverse_tcp_bridge import resolve_doh
+          host = urllib.parse.urlsplit(sys.argv[1]).hostname
+          deadline = time.monotonic() + 110
+          last = []
+          while time.monotonic() < deadline:
+              try:
+                  with socket.create_connection((host, 443), timeout=4):
+                      print("MATRIXFLOW_INGRESS_TCP_READY", host, flush=True)
+                      raise SystemExit(0)
+              except OSError:
+                  pass
+              last = resolve_doh(host, timeout=5)
+              for address in last:
+                  try:
+                      with socket.create_connection((address, 443), timeout=4):
+                          print("MATRIXFLOW_INGRESS_DOH_TCP_READY", host, address, flush=True)
+                          raise SystemExit(0)
+                  except OSError:
+                      pass
+              time.sleep(2)
+          raise SystemExit("temporary ingress did not become reachable: " + repr(last))
+          PY
+          WS_URL="${URL/https:/wss:}/mfrpc"
+          python experiments/network_node/tun_mux_overlay.py controller \
+            --bind 127.0.0.1 --port 8766 \
+            --workers worker-01,worker-02,worker-03,worker-04,worker-05,worker-06,worker-07 \
+            --public-url "$WS_URL" --github-token "$GITHUB_TOKEN" --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
+            --issue-number 526 --timeout 360 --slurm-timeout 540
+
+  workers:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {node_id: worker-01, virtual_ip: 10.239.0.11/24}
+          - {node_id: worker-02, virtual_ip: 10.239.0.12/24}
+          - {node_id: worker-03, virtual_ip: 10.239.0.13/24}
+          - {node_id: worker-04, virtual_ip: 10.239.0.14/24}
+          - {node_id: worker-05, virtual_ip: 10.239.0.15/24}
+          - {node_id: worker-06, virtual_ip: 10.239.0.16/24}
+          - {node_id: worker-07, virtual_ip: 10.239.0.17/24}
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Join seven-node MatrixFlow overlay and Slurm cluster
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEVICE=mftun0
+          cleanup() { sudo ip link del "$DEVICE" 2>/dev/null || true; }
+          trap cleanup EXIT
+          sudo modprobe tun || true
+          test -c /dev/net/tun
+          sudo ip tuntap add dev "$DEVICE" mode tun
+          sudo ip link set dev "$DEVICE" mtu 1400 up
+          sudo ip address add "${{ matrix.virtual_ip }}" dev "$DEVICE"
+          PYTHON="$(command -v python)"
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+            "$PYTHON" experiments/network_node/tun_capability_probe.py --device "$DEVICE" \
+            --expected-address "${{ matrix.virtual_ip }}" --expected-mtu 1400
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+            "$PYTHON" -m py_compile experiments/network_node/tun_mux_overlay.py experiments/network_node/slurm_overlay.py
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+            "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
+            --node-id "${{ matrix.node_id }}" --virtual-ip "${{ matrix.virtual_ip }}" --slurm-test --dual-ic-test
