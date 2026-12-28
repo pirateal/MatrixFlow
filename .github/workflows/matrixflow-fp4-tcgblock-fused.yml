@@ -1,0 +1,45 @@
+name: MatrixFlow FP4 Fused TCG-Like Block Benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_tcgblock_fused.c"
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_adapter.c"
+      - ".github/workflows/matrixflow-fp4-tcgblock-fused.yml"
+permissions:
+  contents: read
+jobs:
+  fused-block:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record CPU
+        run: |
+          mkdir -p fused-results
+          { date -u; uname -a; lscpu; } | tee fused-results/runner.txt
+      - name: Compile
+        run: cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_tcg_fp4_tcgblock_fused.c -o fused-results/bench
+      - name: Run and validate
+        run: |
+          ./fused-results/bench | tee fused-results/results.jsonl
+          python3 - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("fused-results/results.jsonl") if x.strip()]
+          profiles=[x for x in rows if x.get("type")=="fused_tcg_block"]
+          assert len(profiles)==3, profiles
+          assert all(x["generic_checksum"]==x["scalar_checksum"]==x["fused_checksum"] for x in profiles), profiles
+          assert rows[-1]["status"]=="PASS"
+          print("PASS: generic FP4, fused FP4 and scalar block checksums all match.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-fp4-fused-block-${{ matrix.runner }}
+          path: fused-results/
+          retention-days: 14
