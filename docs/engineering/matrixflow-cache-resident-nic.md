@@ -108,3 +108,47 @@ RTL files:
 - `experiments/cache_nic/rtl/tb_matrixflow_cache_nic_core.sv`
 
 The testbench checks every FP4 symbol at every payload position, 512 deterministic multi-symbol packets, checksum rejection, and downstream backpressure. The workflow now includes Icarus Verilog simulation and Yosys synthesis/statistics. The RTL verification result is pending its own workflow completion and must not be treated as passed until then.
+
+
+## 8. RTL simulation and synthesis result — 2026-12-28
+
+Workflow run [52207974900](https://github.com/pirateal/MatrixFlow/actions/runs/52207974900) completed successfully.
+
+- Icarus Verilog exhaustive symbol/position test: 256 cases passed.
+- Deterministic multi-symbol packets: 512 passed.
+- Corrupt ingress checksum: correctly consumed and dropped.
+- Valid packet under downstream backpressure: ready/valid behavior passed.
+- Yosys elaboration and generic logic synthesis completed.
+
+Yosys generic post-techmap statistics for `matrixflow_cache_nic_core`:
+
+| Generic logic cell | Count |
+|---|---:|
+| AND | 227 |
+| NOT | 66 |
+| OR | 101 |
+| XOR | 94 |
+| **Total generic cells** | **488** |
+
+This is a generic Boolean cell count after Yosys `techmap`, not an FPGA LUT count, ASIC gate-equivalent count, or timing result. No target FPGA family was selected and no place-and-route or static timing analysis has been performed.
+
+The same run's software benchmark also passed all three working-set sizes on the workflow runner:
+
+| Packets | Scalar packets/s | Minimized bit-sliced packets/s | Ratio |
+|---:|---:|---:|---:|
+| 1,024 | 64.35 M | 21.30 M | 0.331× |
+| 4,096 | 59.38 M | 21.39 M | 0.360× |
+| 32,768 | 60.72 M | 20.58 M | 0.339× |
+
+The software bit-sliced implementation is still slower, despite the minimized Boolean equations. This reinforces the need to retain the plane-native representation across multiple pipeline stages rather than repeatedly gather and scatter packet symbols. The RTL result is encouraging as a real synthesizable combinational datapath, but its physical timing and area are not yet known.
+
+## 9. Next experiment: live loopback NIC boundary
+
+The next prototype should connect the software cache-resident ring to a real local UDP socket boundary. It should measure separately:
+- UDP send/receive round-trip latency (median, p95, p99).
+- Packet throughput and loss at increasing batch sizes.
+- Cache-resident transform-only time.
+- Full receive → ring → transform → send time.
+- Scalar and MatrixFlow bit-plane data layouts.
+
+This separates the physical/network-stack boundary from the MatrixFlow datapath. After local loopback is stable, the same compact packet format can be used between the existing MFC1/Pinggy workers. The first target should be lower CPU cost and better throughput under batching, not an unsupported promise of zero network latency.
