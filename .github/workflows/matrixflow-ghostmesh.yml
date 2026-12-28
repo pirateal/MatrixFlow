@@ -7,6 +7,7 @@ on:
       - matrixflow-three-architecture-lab
     paths:
       - ".github/workflows/matrixflow-ghostmesh.yml"
+      - "experiments/ghostmesh/**"
 
 permissions:
   contents: read
