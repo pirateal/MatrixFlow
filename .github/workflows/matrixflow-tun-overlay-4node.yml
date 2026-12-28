@@ -1,0 +1,157 @@
+name: MatrixFlow Four-Node IPv4 TUN Overlay
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - "experiments/network_node/tun_mux_overlay.py"
+      - "experiments/network_node/tun_mux_overlay_test.py"
+      - "experiments/network_node/tun_capability_probe.py"
+      - ".github/workflows/matrixflow-tun-overlay-4node.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      auth_key: ${{ steps.auth.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-three-architecture-lab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile packet fabric and run router tests
+        run: |
+          python -m py_compile \
+            experiments/network_node/tcp_mux.py \
+            experiments/network_node/reverse_tcp_bridge.py \
+            experiments/network_node/tun_mux_overlay.py \
+            experiments/network_node/tun_mux_overlay_test.py
+          python experiments/network_node/tun_mux_overlay_test.py
+      - name: Generate one-run HMAC authentication key
+        id: auth
+        shell: bash
+        run: |
+          KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MF_OVERLAY_KEY: ${{ needs.preflight.outputs.auth_key }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-three-architecture-lab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Cloudflare temporary ingress
+        shell: bash
+        run: |
+          curl -fsSL \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Start packet switch and await four workers
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --url http://127.0.0.1:8766 \
+            --no-autoupdate --loglevel info \
+            > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' \
+              "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then
+            cat "$RUNNER_TEMP/cloudflared.log"
+            echo "Cloudflare Quick Tunnel did not publish a URL"
+            exit 1
+          fi
+          WS_URL="${URL/https:/wss:}/mfrpc"
+          echo "Temporary WSS ingress is ready: $URL"
+          python experiments/network_node/tun_mux_overlay.py controller \
+            --bind 127.0.0.1 --port 8766 \
+            --workers worker-01,worker-02,worker-03,worker-04 \
+            --public-url "$WS_URL" \
+            --github-token "$GITHUB_TOKEN" \
+            --auth-key "$MF_OVERLAY_KEY" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --branch "$GITHUB_REF_NAME" \
+            --head-sha "$GITHUB_SHA" \
+            --issue-number 526 \
+            --timeout 240
+
+  workers:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      issues: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: worker-01
+            virtual_ip: 10.239.0.11/24
+          - node_id: worker-02
+            virtual_ip: 10.239.0.12/24
+          - node_id: worker-03
+            virtual_ip: 10.239.0.13/24
+          - node_id: worker-04
+            virtual_ip: 10.239.0.14/24
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MF_OVERLAY_KEY: ${{ needs.preflight.outputs.auth_key }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-three-architecture-lab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create fixed-address TUN interface and start overlay node
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEVICE="mftun0"
+          cleanup() { sudo ip link del "$DEVICE" 2>/dev/null || true; }
+          trap cleanup EXIT
+          sudo modprobe tun || true
+          test -c /dev/net/tun
+          sudo ip tuntap add dev "$DEVICE" mode tun
+          sudo ip link set dev "$DEVICE" mtu 1400 up
+          sudo ip address add "${{ matrix.virtual_ip }}" dev "$DEVICE"
+          PYTHON="$(command -v python)"
+          sudo "$PYTHON" experiments/network_node/tun_capability_probe.py \
+            --device "$DEVICE" \
+            --expected-address "${{ matrix.virtual_ip }}" \
+            --expected-mtu 1400
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MF_OVERLAY_KEY \
+            "$PYTHON" -m py_compile experiments/network_node/tun_mux_overlay.py
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MF_OVERLAY_KEY \
+            "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
+            --node-id "${{ matrix.node_id }}" \
+            --virtual-ip "${{ matrix.virtual_ip }}"
