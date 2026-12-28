@@ -33,3 +33,8 @@ The CI run captures the guest-visible CPU/cache inventory. It does not assert th
 This is a generic Boolean gate graph for a four-bit ALU, not yet a fully gate-level general-purpose CPU. The next step is to express program counter, instruction decode, register file read/write muxes, status flags, branch control and instruction sequencing with the same graph/state model. Once the gate graph is general, other blocks (shifter, comparator, counter, memory decoder, DSP primitives and serial controllers) can use the same representation.
 
 A four-bit truth-table node can express any two-input Boolean function. Composing such nodes is sufficient for arbitrary finite combinational Boolean logic. Sequential logic additionally needs explicit state and a chosen event/clock/handshake model. Pure Boolean logic does not by itself model analogue, RF, power or physical interface behaviour.
+
+
+## First runner result
+
+The generic netlist runner passed: [run 52277518265](https://github.com/pirateal/MatrixFlow/actions/runs/52277518265). Its measurements and validation coverage are recorded in [FP4_GENERIC_NETLIST_RESULTS_2026-12-28.md](FP4_GENERIC_NETLIST_RESULTS_2026-12-28.md).

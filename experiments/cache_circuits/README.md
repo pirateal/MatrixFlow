@@ -21,3 +21,7 @@ The lookup-table versions are software circuits executed by CPU instructions. Th
 - `FP4_LOGIC_FABRIC.md`: gate encoding, architecture, validation scope and staged follow-on work.
 - `FP4_LOGIC_FABRIC_RESULTS_2026-12-28.md`: GitHub runner measurements and interpretation.
 - Workflow: [MatrixFlow FP4 Logic Fabric](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-fp4-logic-fabric.yml).
+
+- `FP4_GENERIC_NETLIST.md`: reusable LUT2 gate graph, compiler, topology validation and bit-sliced executor.
+- `FP4_GENERIC_NETLIST_RESULTS_2026-12-28.md`: generic netlist runner correctness and benchmark results.
+- Workflow: [MatrixFlow FP4 Generic Netlist Compiler](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-fp4-generic-netlist.yml).
