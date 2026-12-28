@@ -68,3 +68,22 @@ Branch: `matrixflow-three-architecture-lab`
 - Tested commit: `d457a548ae239a520958d301d87ba52d994ebe31`
 - Result: **workflow PASS**, including the artifact upload.
 - This confirms the earlier failure was limited to the escaped artifact-name expression; the event-model validation itself had already passed.
+
+
+## Generic synthesis inspection
+
+- Workflow: MatrixFlow Asynchronous FP4 Synthesis Inspection
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52259232870
+- Result: **PASS**
+- Tool: Yosys 0.33 on Ubuntu 24.04
+- Top-level 2×2 generic netlist: 41 cells, 120 wires, 231 wire bits
+- Inferred state: exactly 4 `$dlatch` cells, one per tile
+- Edge-triggered storage: none
+- Clock/clk top-level ports: none
+- Yosys structural check: 0 problems
+- Artifact: [synthesis log and JSON netlist](https://github.com/pirateal/MatrixFlow/actions/runs/52259232870/artifacts/18033649315)
+
+This verifies that the generic Yosys flow preserves the four C-element state holders
+as latches and does not introduce clocked flip-flops at this stage. It is not a
+technology-mapped FPGA/ASIC result and does not establish safe physical routing,
+metastability margins, power or maximum operating rate.
