@@ -61,10 +61,13 @@ static int profile(unsigned tiles,unsigned rounds){
  double g0=now_s();for(unsigned r=0;r<rounds;r++)for(unsigned t=0;t<tiles;t++){mf_word64*rr=gr+(size_t)t*9;rr[0]=gmem[t];rr[1]=pin[t];eval64(MF_ADD,&rr[0],&rr[1],0,&rr[2]);eval64(MF_XOR,&rr[1],&rr[0],0x5a5a,&rr[3]);eval64(MF_SHL,&rr[2],&rr[1],3,&rr[4]);eval64(MF_ULT,&rr[2],&rr[1],0,&rr[5]);uint64_t m=rr[5].bit[0];for(unsigned i=0;i<64;i++)rr[6].bit[i]=(m&rr[4].bit[i])|(~m&rr[3].bit[i]);eval64(MF_ADD,&rr[6],&rr[2],0,&rr[7]);eval64(MF_XOR,&rr[1],&rr[7],0,&rr[8]);eval64(MF_SUB,&rr[7],&rr[8],0,&rr[2]);eval64(MF_OR,&rr[2],&rr[6],0,&rr[3]);eval64(MF_AND,&rr[3],&rr[8],0,&rr[4]);eval64(MF_SHR,&rr[4],&rr[2],5,&rr[6]);eval64(MF_NE,&rr[6],&rr[7],0,&rr[5]);m=rr[5].bit[0];for(unsigned i=0;i<64;i++)rr[8].bit[i]=(m&rr[6].bit[i])|(~m&rr[4].bit[i]);eval64(MF_ADD,&rr[8],&rr[7],0,&gmem[t]);}double g1=now_s();
  double f0=now_s();for(unsigned r=0;r<rounds;r++)for(unsigned t=0;t<tiles;t++)fused_block(fr+(size_t)t*9,&fmem[t],&pin[t]);double f1=now_s();
  double s0=now_s();for(unsigned r=0;r<rounds;r++)for(size_t i=0;i<n;i++){uint64_t rr[9];scalar_block(rr,&smem[i],&sin[i]);__asm__ __volatile__("" : "+m"(smem[i]) : : "memory");}double s1=now_s();
+ double gu0=now_s();for(unsigned t=0;t<tiles;t++)unpack64(&gmem[t],out+(size_t)t*64);double gu1=now_s();
  uint64_t hg=UINT64_C(0xcbf29ce484222325),hf=hg,hs=hg;
- for(unsigned t=0;t<tiles;t++){unpack64(&gmem[t],out+(size_t)t*64);for(unsigned l=0;l<64;l++)hg=mix(hg,out[(size_t)t*64+l]);unpack64(&fmem[t],out+(size_t)t*64);for(unsigned l=0;l<64;l++)hf=mix(hf,out[(size_t)t*64+l]);}
+ for(size_t i=0;i<n;i++)hg=mix(hg,out[i]);
+ double fu0=now_s();for(unsigned t=0;t<tiles;t++)unpack64(&fmem[t],out+(size_t)t*64);double fu1=now_s();
+ for(size_t i=0;i<n;i++)hf=mix(hf,out[i]);
  for(size_t i=0;i<n;i++)hs=mix(hs,smem[i]);sink^=hg^hf^hs;
- double pack=p1-p0,gt=(g1-g0)+pack,ft=(f1-f0)+pack,st=s1-s0;int ok=hg==hs&&hf==hs;
+ double pack=p1-p0,gt=(g1-g0)+pack+(gu1-gu0),ft=(f1-f0)+pack+(fu1-fu0),st=s1-s0;int ok=hg==hs&&hf==hs;
  printf("{\"type\":\"fused_tcg_block\",\"tiles\":%u,\"rounds\":%u,\"lane_blocks\":%zu,\"pack_s\":%.9f,\"generic_fp4_s\":%.9f,\"fused_fp4_s\":%.9f,\"scalar_s\":%.9f,\"generic_speedup\":%.3f,\"fused_speedup\":%.3f,\"generic_checksum\":\"%016" PRIx64 "\",\"fused_checksum\":\"%016" PRIx64 "\",\"scalar_checksum\":\"%016" PRIx64 "\"}\n",tiles,rounds,n,pack,gt,ft,st,st/gt,st/ft,hg,hf,hs);
  free(initial);free(input);free(smem);free(sin);free(out);free(gmem);free(fmem);free(pin);free(gr);free(fr);return ok;
 }
