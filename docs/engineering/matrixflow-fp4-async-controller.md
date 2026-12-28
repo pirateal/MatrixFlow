@@ -82,3 +82,30 @@ GitHub Actions run [52208660097](https://github.com/pirateal/MatrixFlow/actions/
 The 16-edge path is a structural depth result, not 16 clock cycles and not a time measurement. Generic cell count is not an FPGA LUT count. The circuit has passed logical verification and synthesis, but **physical latency and sustained throughput remain unmeasured**. No nanosecond or packets-per-second claim is justified yet.
 
 One useful optimization target is visible in the path report: the longest path crosses the nonlinear FP4 transform, a cross-axis XOR, and the carry chain in the interaction addition. A next revision should test a minimized Boolean implementation of the interaction arithmetic against the current inferred adders, preserving the same truth table. We should keep both versions and compare mapped depth and cell count before choosing.
+
+
+## Four-phase asynchronous handshake extension
+
+Added a clock-free wrapper at `experiments/cache_nic/rtl/matrixflow_fp4_async_handshake.sv`.
+
+Interface behavior:
+- `in_req` is the sender's request level; the sender must hold all FP4 data and flags stable while the request is active.
+- `out_valid` follows `in_req`; the combinational controller outputs are presented with the request.
+- The receiving endpoint asserts `out_ack` only after it has allowed the data path to settle and captured the outputs.
+- `in_ack` follows `out_ack` while `in_req` is active.
+- The sender lowers `in_req`; the receiver then lowers `out_ack`, returning the channel to idle.
+
+This is a four-phase bundled-data protocol wrapper. It contains no clock or internal state. Importantly, it delegates completion detection to the receiving endpoint: the receiver must meet the bundled-data timing contract and must not acknowledge before the slowest output is stable. The wrapper does not magically detect analog settling, and the current RTL does not include a delay line or a Muller C-element completion tree.
+
+The testbench drives 1,000 transactions and checks request, acknowledge, return-to-zero, and idle phases. It includes explicit testbench settling/consumer delays. The resulting simulated time and derived transaction rate are protocol-model numbers only; they are **not** silicon latency, physical throughput, or a fair comparison with a clocked design.
+
+A real hardware comparison requires:
+1. A selected FPGA/ASIC target and placed-and-routed timing.
+2. A safe completion mechanism (matched-delay bundled data or dual-rail completion detection) with timing constraints.
+3. A clocked reference controller implementing the identical decision function.
+4. Measurement of both request-to-result latency and sustained transaction rate, including handshake overhead.
+
+Files:
+- `experiments/cache_nic/rtl/matrixflow_fp4_async_handshake.sv`
+- `experiments/cache_nic/rtl/tb_matrixflow_fp4_async_handshake.sv`
+- `.github/workflows/matrixflow-fp4-async-handshake.yml`
