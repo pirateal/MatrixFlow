@@ -36,7 +36,7 @@ jobs:
           python experiments/network_node/reverse_tcp_bridge_test.py
 
   controller:
-    if: \${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[remote-fabric]') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[remote-fabric]') }}
     needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 6
@@ -45,7 +45,7 @@ jobs:
       issues: write
       actions: read
     env:
-      GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,7 +81,7 @@ jobs:
             echo "Cloudflare Quick Tunnel did not publish a URL"
             exit 1
           fi
-          WS_URL="\${URL/https:/wss:}/mfrpc"
+          WS_URL="${URL/https:/wss:}/mfrpc"
           echo "Temporary controller ingress established: $URL"
           python experiments/network_node/reverse_tcp_bridge.py controller \
             --bind 127.0.0.1 --port 8765 \
@@ -99,7 +99,7 @@ jobs:
             --timeout 210
 
   workers:
-    if: \${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[remote-fabric]') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[remote-fabric]') }}
     needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -120,7 +120,7 @@ jobs:
             target_worker: worker-01
             streams: 2
     env:
-      GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -132,10 +132,10 @@ jobs:
         run: |
           python -m py_compile experiments/network_node/reverse_tcp_bridge.py
           python experiments/network_node/reverse_tcp_bridge.py worker \
-            --node-id "\${{ matrix.node_id }}" \
-            --role "\${{ matrix.role }}" \
-            --target-worker "\${{ matrix.target_worker }}" \
-            --streams "\${{ matrix.streams }}" \
+            --node-id "${{ matrix.node_id }}" \
+            --role "${{ matrix.role }}" \
+            --target-worker "${{ matrix.target_worker }}" \
+            --streams "${{ matrix.streams }}" \
             --github-token "$GITHUB_TOKEN" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" \
