@@ -287,7 +287,6 @@ static void run_multidimensional(Data *data, const mf_fp4_backend *backend) {
     for (size_t outer_y = 0; outer_y < grid; ++outer_y) {
         for (size_t outer_x = 0; outer_x < grid; ++outer_x) {
             size_t cell = (outer_y * grid + outer_x) * LATTICE_TILE_BYTES;
-            run_fused_cell:
             apply_stage(data, backend, 0u, cell, LATTICE_TILE_BYTES);
             apply_stage(data, backend, 1u, cell, LATTICE_TILE_BYTES);
             apply_stage(data, backend, 2u, cell, LATTICE_TILE_BYTES);
