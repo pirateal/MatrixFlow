@@ -103,7 +103,8 @@ int main(int argc, char **argv) {
             }
         }
         printf("]}");
-        if (k + 1 == backend_count) printf("\n");
+        if (k + 1 < backend_count) printf(",");
+        printf("\n");
     }
     printf("],\"checksum_fold\":\"%016" PRIx64 "\"}\n", all_checksums);
     free(a); free(b); free(out);
