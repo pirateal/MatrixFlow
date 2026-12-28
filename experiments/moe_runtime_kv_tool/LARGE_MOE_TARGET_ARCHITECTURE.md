@@ -1,0 +1,175 @@
+# MatrixFlow Large MoE Inference Architecture — Qwen3-30B-A3B
+
+**Status:** design and CPU reference prototype  
+**Primary model target:** Qwen3-30B-A3B-Instruct-2507  
+**Secondary comparison:** Mixtral 8x7B and existing OLMoE/TinyMoE work
+
+## 1. Why this model
+
+The Qwen3-30B-A3B-Instruct-2507 model card reports 30.5B total parameters,
+3.3B activated parameters, 48 transformer layers, 32 query heads, 4 KV heads,
+128 experts and 8 selected experts per token. Its model card describes improved
+tool usage and 256K long-context understanding.
+
+The public config identifies the architecture as Qwen3MoeForCausalLM and gives
+hidden size 2048, head dimension 128, MoE intermediate size 768 and
+max_position_embeddings 262144.
+
+This is a useful target because it combines a large expert bank, sparse
+per-token computation, native agent/tool-use training and a demanding KV
+working set. Exact checkpoint revision/config must be pinned for every
+reproducible experiment.
+
+## 2. KV cache sizing
+
+For standard FP16/BF16 K and V cache:
+
+    bytes_per_token =
+        layers * 2(K,V) * kv_heads * head_dim * bytes_per_element
+
+For Qwen3-30B-A3B-Instruct-2507:
+
+    48 * 2 * 4 * 128 * 2 = 98,304 bytes/token = 96 KiB/token
+
+| Context | One sequence FP16 KV | Four sequences |
+|---:|---:|---:|
+| 32K | 3 GiB | 12 GiB |
+| 128K | 12 GiB | 48 GiB |
+| 256K | 24 GiB | 96 GiB |
+
+Hypothetical lower-precision capacity at 256K:
+
+| KV representation | Estimated one-sequence capacity |
+|---|---:|
+| FP16/BF16 | 24 GiB |
+| INT8 | 12 GiB |
+| Packed 4-bit | 6 GiB |
+
+INT8 and 4-bit are capacity projections only. They require calibration,
+per-layer error measurements and end-to-end quality validation before use.
+Scale metadata, alignment and temporary buffers increase real allocation.
+
+## 3. Inference datapath
+
+Separate prompt prefill from autoregressive decode.
+
+### Prefill
+
+1. Token IDs and position metadata enter the embedding/position path.
+2. Each layer performs Q/K/V projections and GQA attention.
+3. K/V blocks are appended to the paged KV store.
+4. The MoE router computes 128 expert scores.
+5. Top-8 experts are selected and normalized.
+6. Gate/up/down projections execute for selected experts.
+7. Expert outputs are weighted and accumulated.
+8. Residual and normalization stages advance to the next layer.
+
+Prefill is a batched matrix-matrix workload. It should use larger tiles and
+reuse weight/activation blocks.
+
+### Decode
+
+1. Consume the newest token state.
+2. Execute attention against the existing paged KV blocks.
+3. Route the token to the selected experts.
+4. Execute the selected expert projections.
+5. Produce vocabulary logits and select the next token.
+6. Append new K/V values and feed the selected token back into the next step.
+
+Decode is generally a low-batch, memory-sensitive workload. The design must
+optimize weight movement, KV locality and expert residency, not only peak MACs.
+
+## 4. MatrixFlow hardware-inspired compute fabric
+
+The goal is not to copy an FPGA bitstream or require an FPGA board. Use
+FPGA-style dataflow and configurable logic as the architectural reference,
+then express the compute structures through MatrixFlow FP4/lattice primitives
+and validate them on CPU runners before selecting a hardware implementation.
+
+Proposed logical units:
+
+- **Token sequencer:** deterministic layer/operation state machine and decode loop.
+- **GQA attention unit:** query/key/value transforms, grouped attention and KV page lookup.
+- **MoE router unit:** 128-way score evaluation, top-8 selection and dispatch descriptors.
+- **Expert tile units:** packed low-bit weights, gate/up/SiLU/down execution and accumulation.
+- **KV page-table unit:** sequence IDs, block tables, prefix sharing, copy-on-write and tier locations.
+- **Weight/activation DMA:** asynchronous movement between local, host, NVMe and remote tiers.
+- **Tool event controller:** recognizes a model-specific tool-call event and pauses generation safely.
+- **Output/sampling unit:** logits processing, sampling and token feedback.
+
+FP4 is a representation choice to test, not a claim that arbitrary BF16 model
+weights can be converted to four bits without quality loss. Keep a BF16/FP16
+reference and exact dense fallback until each candidate passes its error budget.
+
+## 5. Tool-call boundary
+
+The NPU should not execute arbitrary tools or shell commands.
+
+1. The model emits a tool-call token sequence.
+2. A model adapter parses the checkpoint's native format into a structured event.
+3. The hardware controller enters TOOL_WAIT and emits the event plus call ID.
+4. An external allowlisted tool broker validates name and arguments.
+5. The broker returns a structured result.
+6. The result is tokenized and supplied as tool output.
+7. The controller resumes the same conversation/KV state.
+
+This permits autonomous inference while keeping network, filesystem and other
+side effects outside the neural compute fabric. The current Python demo
+implements a strict allowlist and a deterministic calculator only.
+
+## 6. Memory hierarchy and distributed execution
+
+Target a tiered memory model:
+
+- local accelerator/cache-resident working set for active tiles and hot KV pages;
+- host DRAM for resident model weights and most KV pages;
+- NVMe for cold KV pages, checkpoint staging and spill;
+- MatrixFlow Hardware Resource Fabric for remote expert/weight/KV placement.
+
+Do not move every token's full hidden state across nodes. Place experts by layer,
+batch token dispatch to each expert owner, coalesce transfers, and return only
+the expert output vectors and required metadata. The existing MHRF work on
+binary batching, authenticated relay and cross-runner workers can provide the
+transport experiments, but relay throughput must not be mistaken for RDMA.
+
+A scheduler should account separately for:
+- expert weight bytes fetched;
+- KV page bytes read/written;
+- activation bytes transferred;
+- routing metadata;
+- queueing and synchronization;
+- local compute time.
+
+## 7. GitHub Runner verification plan
+
+GitHub-hosted Ubuntu CPU runners are the first reproducible test environment.
+They validate software semantics and capacity models; they do not prove
+physical CPU-free execution.
+
+Stages:
+
+1. Verify official model config and KV arithmetic.
+2. Test paged allocation, prefix sharing, copy-on-write and tier spill.
+3. Test top-k routing and expert-bank residency.
+4. Test tool event, allowlist, result return and generation resume.
+5. Load a bounded real checkpoint shard and validate expert tensor shapes.
+6. Capture real model router IDs, weights and hidden-state traces.
+7. Compare INT4/FP4/MatrixFlow representations against dense BF16/FP16 outputs.
+8. Add real paged KV payload storage and prefill/decode correctness tests.
+9. Define RTL/logic-cell interfaces only after reference semantics stabilize.
+
+## 8. Acceptance criteria
+
+- Exact model config and tensor-shape validation.
+- Correct top-k expert selection and weighted aggregation.
+- No KV page leaks after sequence release.
+- Prefix sharing reduces physical pages and copy-on-write preserves isolation.
+- Tier budgets never over-allocate.
+- Tool calls cannot escape the registered allowlist.
+- Model output error, perplexity and task/tool success are measured against the
+  unmodified checkpoint.
+- Every performance result separates prefill, decode, weight traffic, KV traffic,
+  network transfer and tool wait time.
+
+No speedup, model-quality preservation, or CPU-free hardware execution is
+claimed by the current reference prototype.
