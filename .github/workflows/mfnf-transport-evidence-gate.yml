@@ -1,0 +1,28 @@
+name: MFNF transport evidence gate
+
+on:
+  push:
+    branches:
+      - mfnf-transport-evidence-gate-v1
+    paths:
+      - 'experiments/network_node/mfnf_transport_evidence.py'
+      - 'experiments/network_node/mfnf_transport_evidence_test.py'
+      - '.github/workflows/mfnf-transport-evidence-gate.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-evidence-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile and test offline evidence gate
+        run: |
+          python -m py_compile experiments/network_node/mfnf_transport_evidence.py experiments/network_node/mfnf_transport_evidence_test.py
+          python experiments/network_node/mfnf_transport_evidence_test.py
