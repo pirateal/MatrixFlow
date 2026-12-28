@@ -24,6 +24,7 @@ import urllib.request
 from pathlib import Path
 
 from tcp_mux import MuxTunnel
+from virtual_port_map import VirtualPortRegistry
 
 MAX_HTTP_HEADER = 8192
 MAX_WS_MESSAGE = 128 * 1024
@@ -427,7 +428,8 @@ def find_rendezvous(github_token, repo, run_id, issue, timeout):
 class BridgeController:
     def __init__(self, workers, repo, run_id, branch, head_sha,
                  source_workers=None, routes=None, expected_reports=1,
-                 auth_validator=None, bind="127.0.0.1", port=8765):
+                 auth_validator=None, bind="127.0.0.1", port=8765,
+                 virtual_ports=None):
         self.repo = repo
         self.run_id = str(run_id)
         self.branch = branch
@@ -451,6 +453,7 @@ class BridgeController:
         if not isinstance(expected_reports, int) or not 1 <= expected_reports <= 64:
             raise ValueError("expected_reports must be in 1..64")
         self.expected_reports = expected_reports
+        self.virtual_ports = virtual_ports or VirtualPortRegistry(self.workers)
         self.pending = {}
         self.muxes = {}
         self.lock = threading.RLock()
@@ -529,15 +532,14 @@ class BridgeController:
 
     def route_open(self, source, metadata):
         kind = metadata.get("kind")
-        if kind == "route":
-            target = metadata.get("target_worker")
-            service = metadata.get("service")
+        if kind == "vport":
             if source not in self.source_workers:
                 raise PermissionError("this worker is not authorized to originate routes")
+            target, service = self.virtual_ports.resolve(
+                metadata.get("address"), metadata.get("port")
+            )
             if self.routes.get(source) != target:
-                raise PermissionError("route target does not match configured topology")
-            if service != "echo":
-                raise PermissionError("service is not allowlisted")
+                raise PermissionError("virtual address target is not permitted for this source")
             with self.lock:
                 if self.route_count >= 16:
                     raise PermissionError("controller route quota exceeded")
@@ -545,8 +547,9 @@ class BridgeController:
                 peer = self.muxes.get(target)
             if peer is None:
                 raise ConnectionError("target worker is not connected")
-            print(json.dumps({"event": "route_open", "source": source,
-                              "target": target, "service": service}), flush=True)
+            print(json.dumps({"event": "virtual_port_open", "source": source,
+                              "target": target, "address": metadata.get("address"),
+                              "port": metadata.get("port"), "service": service}), flush=True)
             return peer.open_stream({"kind": "service", "service": service}, timeout=15)
 
         if kind == "report":
@@ -614,7 +617,7 @@ def deny_inbound(metadata):
 
 
 def run_worker_session(url, github_token, repo, run_id, node_id, role,
-                       target_worker=None, streams=1, timeout=180):
+                       target_worker=None, target_address=None, streams=1, timeout=180):
     echo_server = None
     if role in ("target", "peer"):
         echo_server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), EchoHandler)
@@ -643,8 +646,8 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
         mux = MuxTunnel(ws, on_open=callback, stream_id_start=2)
 
         if role in ("source", "peer"):
-            if not target_worker:
-                raise ValueError("source worker requires --target-worker")
+            if not target_worker or not target_address:
+                raise ValueError("source worker requires --target-worker and --target-address")
             if not isinstance(streams, int) or not 1 <= streams <= 4:
                 raise ValueError("streams must be in 1..4")
 
@@ -653,8 +656,8 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
                            b":" + str(index).encode() + b":" + bytes(range(256)) * 1024)
                 expected = payload.upper()
                 stream = mux.open_stream(
-                    {"kind": "route", "target_worker": target_worker,
-                     "service": "echo"}, timeout=25
+                    {"kind": "vport", "address": target_address,
+                     "port": 19391}, timeout=25
                 )
                 try:
                     stream.settimeout(25)
@@ -751,7 +754,7 @@ def worker_main(args):
                       "controller_host": urllib.parse.urlsplit(url).hostname}), flush=True)
     result = run_worker_session(url, args.github_token, args.repo, args.run_id,
                                 args.node_id, args.role, args.target_worker,
-                                args.streams, args.timeout)
+                                args.target_address, args.streams, args.timeout)
     print(json.dumps({"event": "worker_finished", **result}), flush=True)
     return 0
 
@@ -778,6 +781,7 @@ def main():
     w.add_argument("--node-id", required=True)
     w.add_argument("--role", choices=("source", "target", "peer"), required=True)
     w.add_argument("--target-worker", default="worker-02")
+    w.add_argument("--target-address", default="10.254.0.2")
     w.add_argument("--streams", type=int, default=1)
     w.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"))
     w.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"))
