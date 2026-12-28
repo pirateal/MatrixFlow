@@ -1,0 +1,116 @@
+name: MatrixFlow AI Model Lab (16GB CPU)
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner_label:
+        description: "Linux runner label (target profile: 16 GiB RAM / 4 CPU threads)"
+        required: true
+        default: "ubuntu-24.04"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-ai-model-lab
+  cancel-in-progress: true
+
+jobs:
+  model-lab:
+    runs-on: \${{ inputs.runner_label || 'ubuntu-24.04' }}
+    timeout-minutes: 350
+    env:
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_NUM_THREADS: "4"
+      OLLAMA_NUM_CTX: "4096"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Inventory runner and run short CPU checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y sysbench numactl jq python3-aiohttp
+          mkdir -p runner-inventory
+          python3 runner-machine/probe.py --model qwen3.5:4b --output runner-inventory
+          echo "## Model Lab configuration" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Ollama threads fixed at 4; context fixed at 4096." >> "$GITHUB_STEP_SUMMARY"
+          echo "- Models are tested sequentially and removed between runs." >> "$GITHUB_STEP_SUMMARY"
+          sysbench cpu --threads=4 --time=10 run | tee runner-inventory/sysbench-cpu.txt
+          sysbench memory --threads=4 --memory-block-size=1M --memory-total-size=2G run | tee runner-inventory/sysbench-memory.txt
+          free -h | tee runner-inventory/memory-before-models.txt
+          df -h . | tee runner-inventory/disk-before-models.txt
+
+      - name: Install Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl enable ollama
+          sudo systemctl start ollama
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags
+
+      - name: Compare four CPU models
+        run: python3 runner-chat/model_lab.py
+
+      - name: Start the same MatrixFlow API gateway
+        run: |
+          export OLLAMA_MODEL="$MODEL"
+          export OLLAMA_NUM_THREADS=4
+          export OLLAMA_NUM_CTX=4096
+          nohup python3 runner-chat/server.py > /tmp/matrixflow-chat.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/health >/dev/null && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/health
+
+      - name: Upload model comparison and hardware report
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-16gb-cpu-model-report
+          path: runner-inventory/
+          retention-days: 30
+
+      - name: Start Cloudflare Quick Tunnel
+        run: |
+          curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 > /tmp/cloudflared.log 2>&1 &
+          echo $! > /tmp/cloudflared.pid
+          for i in $(seq 1 60); do
+            CHAT_URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n 1 || true)
+            if [ -n "$CHAT_URL" ]; then
+              {
+                echo "## MatrixFlow 16GB CPU Model Lab — Live API"
+                echo ""
+                echo "Selected model: $MODEL"
+                echo "Browser chat: $CHAT_URL/"
+                echo "OpenAI-compatible API: $CHAT_URL/v1/chat/completions"
+                echo "WebSocket API: wss://$(echo "$CHAT_URL" | sed 's#https://##')/ws"
+                echo "Models: $CHAT_URL/v1/models"
+                echo "Health: $CHAT_URL/health"
+                echo ""
+                echo "Download the matrixflow-16gb-cpu-model-report artifact for benchmark details."
+                echo "WARNING: Public unauthenticated temporary endpoint. Do not send secrets or private data."
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "MatrixFlow API: $CHAT_URL"
+              break
+            fi
+            sleep 2
+          done
+          test -n "\${CHAT_URL:-}" || { cat /tmp/cloudflared.log; echo "::error::Cloudflare Quick Tunnel did not provide a URL"; exit 1; }
+
+      - name: Keep API runner alive
+        run: |
+          echo "MatrixFlow API online with $MODEL; cancel this workflow to power down."
+          while true; do
+            curl -fsS http://127.0.0.1:8080/health >/dev/null || { echo "Chat server stopped"; exit 1; }
+            kill -0 "$(cat /tmp/cloudflared.pid)" || { echo "Cloudflare tunnel stopped"; cat /tmp/cloudflared.log; exit 1; }
+            sleep 30
+          done
