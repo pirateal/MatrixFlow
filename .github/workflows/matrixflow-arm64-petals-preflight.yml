@@ -1,4 +1,4 @@
-name: MatrixFlow ARM64 Petals Runtime Compatibility Preflight
+name: MatrixFlow Cross-Architecture Petals Runtime Compatibility Preflight
 on:
   push:
     branches: [cache-aware-matrixflow-lab]
@@ -13,9 +13,15 @@ concurrency:
   group: matrixflow-arm64-petals-preflight
   cancel-in-progress: true
 jobs:
-  arm64-preflight:
-    runs-on: ubuntu-24.04-arm
-    # ARM64 Petals runtime compatibility gate.
+  runtime-preflight:
+    name: Petals runtime / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
@@ -44,7 +50,7 @@ jobs:
           python - <<'PY'
           import numpy, torch, petals, hivemind
           torch.set_num_threads(1)
-          print("ARCH=arm64")
+          print("ARCH="+__import__("platform").machine())
           print("TORCH="+torch.__version__)
           print("NUMPY="+numpy.__version__)
           print("PETALS="+petals.__version__)
@@ -65,5 +71,5 @@ jobs:
           print("MODEL_TYPE="+str(cfg.model_type))
           print("BLOCKS="+str(cfg.num_hidden_layers))
           assert int(cfg.num_hidden_layers)==24
-          print("MFC_ARM64_PETALS_RUNTIME_PREFLIGHT=PASS")
+          print("MFC_PETALS_RUNTIME_PREFLIGHT=PASS")
           PY
