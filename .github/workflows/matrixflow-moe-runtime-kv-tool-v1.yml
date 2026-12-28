@@ -493,6 +493,7 @@ jobs:
           import json
           from pathlib import Path
           report = json.loads(Path("qwen3-17-token-kv-page-boundary-report.json").read_text())
+          timing = report["timing"]
           prompt = report["prompt"]
           assert prompt["input_token_count_including_bos"] == 17
           assert len(prompt["input_ids"]) == 17
@@ -504,6 +505,13 @@ jobs:
           assert report["full_embedding_matrix_downloaded"] is False
           assert report["full_checkpoint_downloaded"] is False
           assert report["selected_tensor_payload_bytes"] < 64 * 1024**2
+          assert timing["layer0_compute_tokens_per_second"] > 0
+          assert timing["per_token_compute_ms_mean"] > 0
+          assert timing["kv_payload_append_ms_mean"] >= 0
+          assert timing["filesystem_spill_seconds"] >= 0
+          assert timing["filesystem_fetch_seconds"] >= 0
+          assert timing["warmup_passes"] == 0
+          assert timing["repetitions"] == 1
           execution = report["execution"]
           assert execution["attention_query_heads"] == 32
           assert execution["attention_kv_heads"] == 4
