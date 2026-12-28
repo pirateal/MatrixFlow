@@ -55,8 +55,9 @@ def recv_frame(sock):
     return json.loads(recv_exact(sock, size))
 
 
-def token_proof(token, nonce):
-    return hmac.new(token.encode(), nonce.encode(), hashlib.sha256).hexdigest()
+def token_proof(token, nonce, node_id, run_id):
+    message = f"{nonce}:{node_id}:{run_id}".encode()
+    return hmac.new(token.encode(), message, hashlib.sha256).hexdigest()
 
 
 def _read_http_header(sock):
@@ -277,6 +278,22 @@ def connect_websocket(url, timeout=20):
     return WSByteStream(sock, client=True)
 
 
+def connect_websocket_retry(url, timeout=45):
+    deadline = time.monotonic() + timeout
+    last_error = None
+    attempt = 0
+    while time.monotonic() < deadline:
+        attempt += 1
+        try:
+            return connect_websocket(url, timeout=min(10, max(2, deadline - time.monotonic())))
+        except (OSError, ssl.SSLError, ConnectionError, TimeoutError) as exc:
+            last_error = exc
+            print(json.dumps({"event": "websocket_retry", "attempt": attempt,
+                              "error": type(exc).__name__}), flush=True)
+            time.sleep(min(3, max(0.5, deadline - time.monotonic())))
+    raise TimeoutError("WebSocket ingress did not become reachable: " + str(last_error))
+
+
 def github_api(method, url, token, payload=None):
     body = None if payload is None else json.dumps(payload).encode()
     request = urllib.request.Request(url, data=body, method=method, headers={
@@ -291,43 +308,58 @@ def github_api(method, url, token, payload=None):
         return json.loads(content) if content else {}
 
 
-def sign_record(record, token):
-    raw = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
-    return hmac.new(token.encode(), raw, hashlib.sha256).hexdigest()
+def verify_worker_github_token(token, repo, run_id, worker_id, branch, head_sha):
+    if not isinstance(token, str) or len(token) < 30:
+        raise PermissionError("missing short-lived GitHub Actions token")
+    run_url = f"{API}/repos/{repo}/actions/runs/{run_id}"
+    run = github_api("GET", run_url, token)
+    if str(run.get("id")) != str(run_id):
+        raise PermissionError("GitHub token cannot verify this Actions run")
+    if (run.get("repository") or {}).get("full_name") != repo:
+        raise PermissionError("GitHub token belongs to another repository")
+    if run.get("head_branch") != branch or run.get("head_sha") != head_sha:
+        raise PermissionError("GitHub Actions run ref does not match this controller")
+    jobs_url = f"{API}/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"
+    jobs = github_api("GET", jobs_url, token).get("jobs", [])
+    prefix = f"workers ({worker_id}, "
+    if not any(job.get("name", "").startswith(prefix) and
+               job.get("status") == "in_progress" for job in jobs):
+        raise PermissionError("no active authorized worker job matches this identity")
 
 
-def publish_rendezvous(public_url, token, github_token, repo, run_id, issue, workers, ttl):
+def publish_rendezvous(public_url, github_token, repo, run_id, issue,
+                       workers, ttl, branch, head_sha):
     record = {
-        "run_id": str(run_id),
-        "url": public_url,
-        "workers": sorted(workers),
-        "expires": int(time.time() + ttl),
+        "run_id": str(run_id), "repo": repo, "branch": branch,
+        "head_sha": head_sha, "url": public_url,
+        "workers": sorted(workers), "expires": int(time.time() + ttl),
     }
-    item = {"record": record, "mac": sign_record(record, token)}
-    body = RENDEZVOUS_MARKER + "\n" + json.dumps(item, separators=(",", ":"))
+    body = RENDEZVOUS_MARKER + "\n" + json.dumps({"record": record}, separators=(",", ":"))
     url = f"{API}/repos/{repo}/issues/{issue}/comments"
     github_api("POST", url, github_token, {"body": body})
     print(json.dumps({"event": "rendezvous_published", "url": public_url,
                       "workers": sorted(workers), "expires": record["expires"]}), flush=True)
 
 
-def find_rendezvous(token, github_token, repo, run_id, issue, timeout):
+def find_rendezvous(github_token, repo, run_id, issue, timeout):
     url = (f"{API}/repos/{repo}/issues/{issue}/comments"
            "?per_page=100&sort=updated&direction=desc")
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         for comment in github_api("GET", url, github_token):
+            if (comment.get("user") or {}).get("login") != "github-actions[bot]":
+                continue
             body = comment.get("body", "")
             if RENDEZVOUS_MARKER not in body:
                 continue
             try:
                 item = json.loads(body.split(RENDEZVOUS_MARKER, 1)[1].strip())
-                record, mac = item["record"], item["mac"]
-                if str(record.get("run_id")) != str(run_id):
+                record = item["record"]
+                if str(record.get("run_id")) != str(run_id) or record.get("repo") != repo:
                     continue
                 if int(record.get("expires", 0)) < time.time():
                     continue
-                if not hmac.compare_digest(mac, sign_record(record, token)):
+                if record.get("branch") != "matrixflow-three-architecture-lab":
                     continue
                 if not str(record.get("url", "")).startswith("wss://"):
                     continue
@@ -339,8 +371,14 @@ def find_rendezvous(token, github_token, repo, run_id, issue, timeout):
 
 
 class BridgeController:
-    def __init__(self, token, workers, source_worker="worker-01", bind="127.0.0.1", port=8765):
-        self.token = token
+    def __init__(self, workers, repo, run_id, branch, head_sha,
+                 source_worker="worker-01", auth_validator=None,
+                 bind="127.0.0.1", port=8765):
+        self.repo = repo
+        self.run_id = str(run_id)
+        self.branch = branch
+        self.head_sha = head_sha
+        self.auth_validator = auth_validator or verify_worker_github_token
         self.workers = tuple(workers)
         self.source_worker = source_worker
         if len(self.workers) != 2 or len(set(self.workers)) != 2:
@@ -381,16 +419,20 @@ class BridgeController:
         ws = None
         try:
             ws = accept_websocket(conn)
+            nonce = secrets.token_hex(24)
+            send_frame(ws, {"type": "challenge", "nonce": nonce})
             hello = recv_frame(ws)
             node_id = hello.get("node_id")
-            nonce = hello.get("nonce")
-            proof = hello.get("proof")
             if node_id not in self.workers:
                 raise PermissionError("worker ID is not authorized")
-            if not isinstance(nonce, str) or len(nonce) != 48:
-                raise PermissionError("invalid authentication nonce")
-            if not hmac.compare_digest(proof or "", token_proof(self.token, nonce)):
-                raise PermissionError("worker authentication failed")
+            if hello.get("repo") != self.repo or str(hello.get("run_id")) != self.run_id:
+                raise PermissionError("worker run identity does not match the controller")
+            github_token = hello.get("github_token")
+            expected = token_proof(github_token or "", nonce, node_id, self.run_id)
+            if not hmac.compare_digest(hello.get("proof") or "", expected):
+                raise PermissionError("worker proof-of-possession failed")
+            self.auth_validator(github_token, self.repo, self.run_id, node_id,
+                                self.branch, self.head_sha)
             with self.lock:
                 if node_id in self.pending:
                     raise PermissionError("duplicate worker identity")
@@ -490,7 +532,8 @@ def deny_inbound(metadata):
     raise PermissionError("inbound worker streams are disabled")
 
 
-def run_worker_session(url, token, node_id, role, target_worker=None, timeout=180):
+def run_worker_session(url, github_token, repo, run_id, node_id, role,
+                       target_worker=None, timeout=180):
     echo_server = None
     echo_thread = None
     if role == "target":
@@ -505,10 +548,14 @@ def run_worker_session(url, token, node_id, role, target_worker=None, timeout=18
     ws = None
     mux = None
     try:
-        ws = connect_websocket(url)
-        nonce = secrets.token_hex(24)
-        send_frame(ws, {"type": "hello", "node_id": node_id, "nonce": nonce,
-                        "proof": token_proof(token, nonce)})
+        ws = connect_websocket_retry(url, timeout=min(45, timeout))
+        challenge = recv_frame(ws)
+        nonce = challenge.get("nonce")
+        if challenge.get("type") != "challenge" or not isinstance(nonce, str) or len(nonce) != 48:
+            raise PermissionError("controller challenge is invalid")
+        send_frame(ws, {"type": "hello", "node_id": node_id, "repo": repo,
+                        "run_id": str(run_id), "github_token": github_token,
+                        "proof": token_proof(github_token, nonce, node_id, str(run_id))})
         welcome = recv_frame(ws)
         if welcome.get("type") != "welcome" or welcome.get("worker") != node_id:
             raise PermissionError("controller did not authorize worker session")
@@ -565,10 +612,13 @@ def run_worker_session(url, token, node_id, role, target_worker=None, timeout=18
 
 def controller_main(args):
     workers = [item.strip() for item in args.workers.split(",") if item.strip()]
-    controller = BridgeController(args.token, workers, args.source_worker, args.bind, args.port)
+    controller = BridgeController(workers, args.repo, args.run_id, args.branch,
+                                  args.head_sha, args.source_worker,
+                                  bind=args.bind, port=args.port)
     controller.start()
-    publish_rendezvous(args.public_url, args.token, args.github_token, args.repo,
-                       args.run_id, args.issue_number, workers, args.timeout + 60)
+    publish_rendezvous(args.public_url, args.github_token, args.repo,
+                       args.run_id, args.issue_number, workers,
+                       args.timeout + 60, args.branch, args.head_sha)
     print(json.dumps({"event": "controller_listening", "bind": args.bind,
                       "port": controller.port, "workers": workers}), flush=True)
     try:
@@ -584,12 +634,12 @@ def controller_main(args):
 
 
 def worker_main(args):
-    url = find_rendezvous(args.token, args.github_token, args.repo,
-                          args.run_id, args.issue_number, args.timeout)
+    url = find_rendezvous(args.github_token, args.repo, args.run_id,
+                          args.issue_number, args.timeout)
     print(json.dumps({"event": "rendezvous_found", "worker": args.node_id,
                       "controller_host": urllib.parse.urlsplit(url).hostname}), flush=True)
-    result = run_worker_session(url, args.token, args.node_id, args.role,
-                                args.target_worker, args.timeout)
+    result = run_worker_session(url, args.github_token, args.repo, args.run_id,
+                                args.node_id, args.role, args.target_worker, args.timeout)
     print(json.dumps({"event": "worker_finished", **result}), flush=True)
     return 0
 
@@ -600,29 +650,29 @@ def main():
     c = subs.add_parser("controller")
     c.add_argument("--bind", default="127.0.0.1")
     c.add_argument("--port", type=int, default=8765)
-    c.add_argument("--token", required=True)
     c.add_argument("--workers", default="worker-01,worker-02")
     c.add_argument("--source-worker", default="worker-01")
     c.add_argument("--timeout", type=int, default=180)
     c.add_argument("--public-url", required=True)
-    c.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"), required=False)
-    c.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"), required=False)
-    c.add_argument("--run-id", default=os.getenv("GITHUB_RUN_ID"), required=False)
+    c.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"))
+    c.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"))
+    c.add_argument("--run-id", default=os.getenv("GITHUB_RUN_ID"))
+    c.add_argument("--branch", default=os.getenv("GITHUB_REF_NAME"))
+    c.add_argument("--head-sha", default=os.getenv("GITHUB_SHA"))
     c.add_argument("--issue-number", type=int, default=526)
     w = subs.add_parser("worker")
     w.add_argument("--node-id", required=True)
     w.add_argument("--role", choices=("source", "target"), required=True)
     w.add_argument("--target-worker", default="worker-02")
-    w.add_argument("--token", required=True)
-    w.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"), required=False)
-    w.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"), required=False)
-    w.add_argument("--run-id", default=os.getenv("GITHUB_RUN_ID"), required=False)
+    w.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"))
+    w.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"))
+    w.add_argument("--run-id", default=os.getenv("GITHUB_RUN_ID"))
     w.add_argument("--issue-number", type=int, default=526)
     w.add_argument("--timeout", type=int, default=180)
     args = parser.parse_args()
     if args.mode == "controller":
-        if not all((args.github_token, args.repo, args.run_id)):
-            parser.error("controller requires GitHub token, repo, and run ID")
+        if not all((args.github_token, args.repo, args.run_id, args.branch, args.head_sha)):
+            parser.error("controller requires GitHub token, repo, run ID, branch, and head SHA")
         raise SystemExit(controller_main(args))
     if not all((args.github_token, args.repo, args.run_id)):
         parser.error("worker requires GitHub token, repo, and run ID")
