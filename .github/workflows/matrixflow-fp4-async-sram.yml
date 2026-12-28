@@ -1,0 +1,40 @@
+name: MatrixFlow Asynchronous SRAM FP4 Read Tile
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/fp4_async_tile.sv"
+      - "experiments/cache_circuits/fp4_async_sram_read_tile.sv"
+      - "experiments/cache_circuits/tb_fp4_async_sram_read_tile.sv"
+      - "experiments/cache_circuits/FP4_ASYNC_SRAM_READ_TILE.md"
+      - ".github/workflows/matrixflow-fp4-async-sram.yml"
+permissions:
+  contents: read
+jobs:
+  sram-read-tile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Install Icarus Verilog
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+      - name: Simulate external asynchronous SRAM interface
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_fp4_async_sram_read_tile \
+            -o fp4_async_sram_tb \
+            experiments/cache_circuits/fp4_async_tile.sv \
+            experiments/cache_circuits/fp4_async_sram_read_tile.sv \
+            experiments/cache_circuits/tb_fp4_async_sram_read_tile.sv
+          vvp fp4_async_sram_tb | tee fp4-async-sram-results.txt
+          grep -q "PASS: 256 FP4 pairs read from 128x8 async SRAM model" fp4-async-sram-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-async-sram-fp4-read-tile
+          path: fp4-async-sram-results.txt
+          retention-days: 14
