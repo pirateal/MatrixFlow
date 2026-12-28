@@ -54,7 +54,31 @@ The orchestrator permits at most three tool rounds, two calls per round, and
 32 KiB per tool result. It does not expose arbitrary shell commands, Python
 execution, filesystem access, or network tools.
 
-## 4. Test without a model
+## 4. Run the token speed benchmark
+
+With llama.cpp serving the model on localhost:8080, run this from the repository
+root:
+
+```bash
+PYTHONPATH=experiments/agent_network python experiments/agent_network/token_speed_test.py --warmup 1 --iterations 3 --max-tokens 128
+```
+
+On Windows Command Prompt:
+
+```bat
+set PYTHONPATH=experiments\agent_network
+python experiments\agent_network\token_speed_test.py --warmup 1 --iterations 3 --max-tokens 128
+```
+
+The benchmark excludes warm-up, makes three measured requests by default, and
+reports aggregate prompt/completion token counts, HTTP wall time, end-to-end
+completion tokens/second, and llama.cpp's server-side decode tokens/second
+when its timing counters are present. Keep the model, thread count, context
+size, power mode, and machine unchanged when comparing runs. This test measures
+the model server on the machine where the script runs; GitHub CI cannot measure
+your local CPU.
+
+## 5. Test without a model
 
 Run the unit suite from the repository root:
 
@@ -66,7 +90,7 @@ The unit tests use fake clients/executors and do not launch a model or run host
 commands. A passing unit suite is not proof that a particular GGUF model emits
 valid tool calls; validate that separately with the local server.
 
-## 5. Network boundary
+## 6. Network boundary
 
 The default endpoint is loopback only. Keep the inference server bound to
 `127.0.0.1` for this first test. Do not expose the unauthenticated local
