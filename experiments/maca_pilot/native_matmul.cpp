@@ -149,8 +149,10 @@ extern "C" void mf_matmul_i4_lattice4d_i32(
                         __m128i hi16=_mm_sub_epi16(
                             _mm_xor_si128(_mm_unpacklo_epi8(hi8,zero),_mm_set1_epi16(8)),
                             _mm_set1_epi16(8));
+                        const __m128i even_pairs=_mm_unpacklo_epi16(lo16,hi16);
+                        const __m128i odd_pairs=_mm_unpackhi_epi16(lo16,hi16);
                         const __m256i values=_mm256_inserti128_si256(
-                            _mm256_castsi128_si256(lo16),hi16,1);
+                            _mm256_castsi128_si256(even_pairs),odd_pairs,1);
                         const __m256i products=_mm256_mullo_epi16(
                             values,_mm256_set1_epi16(static_cast<short>(av)));
                         acc16=_mm256_add_epi16(acc16,products);
