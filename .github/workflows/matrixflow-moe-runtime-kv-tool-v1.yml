@@ -164,8 +164,9 @@ jobs:
           assert report["selected_weight_payloads"]["full_checkpoint_downloaded"] is False
           assert report["selected_weight_payloads"]["tensor_bytes"] < 100 * 1024**2
           assert report["storage"]["signed_int4_total_bytes"] < report["storage"]["dense_bf16_bytes_three_projections"]
-          assert report["storage"]["shared_expert_lattice_total_bytes"] > 0
-          for method in ("signed_int4", "shared_expert_lattice"):
+          assert report["storage"]["diagnostic_shared_base_lattice_total_bytes"] > 0
+          assert report["storage"]["default_quality_gated_selector_total_bytes"] > 0
+          for method in ("signed_int4", "shared_expert_lattice_base_only_diagnostic", "default_quality_gated_selector"):
               metrics = report["end_to_end_moe_block_errors"][method]
               assert all(math.isfinite(float(value)) for value in metrics.values())
               assert metrics["relative_l2_error"] >= 0
@@ -176,7 +177,9 @@ jobs:
               "selected_experts": report["selected_expert_ids"],
               "payload_mib": report["selected_weight_payloads"]["mib"],
               "signed_int4_ratio_vs_bf16": report["storage"]["signed_int4_ratio_vs_bf16"],
-              "lattice_ratio_vs_bf16": report["storage"]["shared_expert_lattice_ratio_vs_bf16"],
+              "diagnostic_lattice_ratio_vs_bf16": report["storage"]["diagnostic_shared_base_lattice_ratio_vs_bf16"],
+              "default_selector_ratio_vs_bf16": report["storage"]["default_quality_gated_selector_ratio_vs_bf16"],
+              "default_selector_modes": report["storage"]["default_quality_gated_selector_modes"],
               "projection_errors": report["projection_errors"],
               "end_to_end_errors": report["end_to_end_moe_block_errors"],
               "lattice_modes": {key: value["mode"] for key, value in report["storage"]["lattice_projection_details"].items()},
