@@ -29,6 +29,10 @@ The Python object-footprint estimate includes interpreter object overhead and is
 python experiments/three_architecture/benchmark.py --iterations 12000 --repeats 3
 ```
 
+## Native C stage
+
+`native_benchmark.c` implements the same eight-register, 256-byte-memory ISA in portable C11 for all three representations. It verifies arithmetic, both branch paths, identical architectural state and a common state checksum before timing. The GitHub workflow compiles with `-O3 -std=c11 -Wall -Wextra -Werror` and records three-run median throughput as a separate JSON artifact. These are native software-engine measurements, not evidence of a physical asynchronous or clockless circuit. The interpreter dispatch remains common across representations, so the first comparison isolates representation access/storage costs under one shared execution loop.
+
 ## GitHub Actions
 
 The workflow runs on Ubuntu, Windows and macOS GitHub-hosted runners, uploads one JSON result per platform, and runs an integration smoke test after all three benchmark jobs pass.

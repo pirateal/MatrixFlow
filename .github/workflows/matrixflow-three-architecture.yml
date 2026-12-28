@@ -36,6 +36,17 @@ jobs:
           python-version: "3.11"
       - name: Verify equivalent computer behaviour and cross-architecture packets
         run: python experiments/three_architecture/benchmark.py --iterations 10000 --repeats 3 --json-out architecture-results.json
+      - name: Compile and run native C architecture benchmark
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/three_architecture/native_benchmark.c -o native_benchmark
+          ./native_benchmark --iterations 1000000 --repeats 3 > native-results.json
+          cat native-results.json
+      - name: Preserve native benchmark results
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-results-${{ matrix.os }}
+          path: native-results.json
+          if-no-files-found: error
       - name: Preserve machine-readable benchmark results
         uses: actions/upload-artifact@v4
         with:
