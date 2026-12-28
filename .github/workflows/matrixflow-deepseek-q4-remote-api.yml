@@ -118,7 +118,25 @@ jobs:
             sleep 2
           done
           test -s results/api-base-url.txt
-          curl --fail --silent "$(cat results/api-base-url.txt)/health" >/dev/null
+          TUNNEL_URL="$(cat results/api-base-url.txt)"
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 10 "$TUNNEL_URL/health" >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail --silent --max-time 10 "$TUNNEL_URL/health" >/dev/null
+          API_KEY="$(cat results/api-key.txt)"
+          echo "::add-mask::$API_KEY"
+          curl --fail --silent --show-error --max-time 90 \\
+            "$TUNNEL_URL/v1/models" -H "Authorization: Bearer $API_KEY" \\
+            | tee results/public-models.json
+          curl --fail --silent --show-error --max-time 180 \\
+            "$TUNNEL_URL/v1/chat/completions" \\
+            -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \\
+            -d '{"model":"DeepSeek-V2-Lite-Chat.Q4_K_M.gguf","messages":[{"role":"user","content":"Reply with exactly: MatrixFlow API online."}],"max_tokens":24,"stream":false}' \\
+            | tee results/public-chat-smoke-test.json
+          echo "Public OpenAI-compatible chat completion succeeded." | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Publish private connection bundle as run artifact
         uses: actions/upload-artifact@v4
