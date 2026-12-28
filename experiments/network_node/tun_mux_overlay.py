@@ -541,7 +541,10 @@ def worker_main(args):
             except Exception as exc:
                 failures.append(exc)
             finally:
-                stop.set()
+                # In Slurm mode, keep the packet pump alive after this node's
+                # own probes: peers may still be probing this node.
+                if not args.slurm_test:
+                    stop.set()
 
         test_thread = threading.Thread(target=run_tests, daemon=True)
         test_thread.start()
@@ -575,11 +578,8 @@ def worker_main(args):
                           "worker": node_id, "results": results}), flush=True)
 
         if args.slurm_test:
-            # The initial peer-probe thread stops after reporting. Slurm needs
-            # a full-duplex TUN data plane for its entire daemon/job lifetime.
-            stop.clear()
-            tx_thread = threading.Thread(target=tun_to_mux, daemon=True)
-            tx_thread.start()
+            # Keep the original packet pump running continuously from peer
+            # probes through MUNGE distribution, Slurm registration and jobs.
             from slurm_overlay import run_worker
             slurm_done = threading.Event()
             slurm_errors = []
