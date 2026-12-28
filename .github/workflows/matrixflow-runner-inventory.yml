@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   probe:
-    name: "Probe / \${{ matrix.name }}"
+    name: "Probe / ${{ matrix.name }}"
     strategy:
       fail-fast: false
       matrix:
@@ -22,7 +22,7 @@ jobs:
           - { name: windows-arm64-standard, runner: windows-11-arm }
           - { name: macos-arm64, runner: macos-latest }
           - { name: macos-intel-x64, runner: macos-15-intel }
-    runs-on: \${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +36,6 @@ jobs:
       - name: Preserve inventory
         uses: actions/upload-artifact@v4
         with:
-          name: "runner-inventory-\${{ matrix.name }}"
+          name: "runner-inventory-${{ matrix.name }}"
           path: runner-inventory.json
           if-no-files-found: error
