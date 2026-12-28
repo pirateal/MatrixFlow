@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Disposable four-runner Slurm cluster over the MatrixFlow IPv4 TUN overlay."""
+"""Disposable seven-node Slurm cluster over the MatrixFlow IPv4 TUN overlay."""
 import http.server, json, pathlib, re, secrets, statistics, subprocess, threading, time, urllib.parse, urllib.request
-IPS = {"worker-01":"10.239.0.11","worker-02":"10.239.0.12","worker-03":"10.239.0.13","worker-04":"10.239.0.14"}
+IPS = {"worker-01":"10.239.0.11","worker-02":"10.239.0.12","worker-03":"10.239.0.13","worker-04":"10.239.0.14","worker-05":"10.239.0.15","worker-06":"10.239.0.16","worker-07":"10.239.0.17"}
 KEY_URL = "http://10.239.0.11:18080/munge.key"
 STATUS_URL = "http://10.239.0.11:18080/status"
 class State:
@@ -40,7 +40,7 @@ def install():
 def config():
     lines = ["ClusterName=matrixflow","SlurmctldHost=worker-01(10.239.0.11)","AuthType=auth/munge","CryptoType=crypto/munge","SlurmUser=slurm","StateSaveLocation=/var/spool/slurmctld","SlurmdSpoolDir=/var/spool/slurmd","SwitchType=switch/none","MpiDefault=none","ProctrackType=proctrack/linuxproc","TaskPlugin=task/none","SelectType=select/cons_tres","SelectTypeParameters=CR_CPU","ReturnToService=2","SlurmctldPort=6817","SlurmdPort=6818","SrunPortRange=6820-6831"]
     for n,ip in IPS.items(): lines.append("NodeName=%s NodeAddr=%s CPUs=4 State=UNKNOWN" % (n,ip))
-    lines.append("PartitionName=debug Nodes=worker-[01-04] Default=YES MaxTime=00:05:00 State=UP")
+    lines.append("PartitionName=debug Nodes=worker-[01-07] Default=YES MaxTime=00:05:00 State=UP")
     return "\n".join(lines)+"\n"
 def fetch_key():
     end=time.monotonic()+120
@@ -95,7 +95,7 @@ def parse(output):
             if rank in task_times_ns:
                 raise AssertionError("duplicate task timing for rank " + str(rank))
             task_times_ns[rank] = int(metric.group(2))
-    if set(found) != {0,1,2,3}:
+    if set(found) != set(range(len(IPS))):
         raise AssertionError("missing benchmark segments: " + repr(found))
     if not task_times_ns or any(value <= 0 for value in task_times_ns.values()):
         raise AssertionError("missing or invalid in-process task timings: " + repr(task_times_ns))
@@ -112,17 +112,17 @@ def timed(args):
     return wall_seconds, hashes, task_times_ns, critical_path_seconds
 
 def benchmark():
-    iterations_per_segment = 30_000_000
-    total_iterations = 4 * iterations_per_segment
+    iterations_per_segment = 8_000_000
+    total_iterations = len(IPS) * iterations_per_segment
     end=time.monotonic()+150
     while time.monotonic()<end:
         r=run(["sinfo","-N","-h","-o","%N %T"],10,False)
         idle={x.split()[0] for x in r.stdout.splitlines() if len(x.split())>1 and x.split()[1].lower()=="idle"}
         if set(IPS)<=idle: break
         time.sleep(3)
-    else: raise TimeoutError("four Slurm nodes did not reach IDLE: "+r.stdout)
+    else: raise TimeoutError("seven Slurm nodes did not reach IDLE: "+r.stdout)
 
-    placement = run(["srun","-N4","-n4","hostname"],60)
+    placement = run(["srun","-N7","-n7","hostname"],60)
     hosts = sorted(set(placement.stdout.split()))
     if set(hosts) != set(IPS):
         raise AssertionError("four-node Slurm placement mismatch: " + repr(hosts))
@@ -138,13 +138,13 @@ def benchmark():
     if set(visible_cpus) != set(IPS):
         raise AssertionError("could not inventory CPUs on all four nodes: " + repr(visible_cpus))
 
-    src=pathlib.Path(__file__).with_name("slurm_cpu_bench.cpp")
-    run(["g++","-O3","-march=native","-std=c++17","-Wall","-Wextra","-Werror",str(src),"-o","/tmp/mf-slurm-bench"],60)
+    src=pathlib.Path(__file__).with_name("slurm_fp64_bench.cpp")
+    run(["g++","-O3","-march=native","-std=c++17","-Wall","-Wextra","-Werror",str(src),"-o","/tmp/mf-slurm-fp64-bench"],60)
     binary="/tmp/mf-slurm-bench"
     modes = [
-        ("serial_one_task", ["-N1","-n1","-w","worker-01",binary,"4",str(iterations_per_segment)]),
-        ("one_node_four_tasks", ["-N1","-n4","-w","worker-01","--ntasks-per-node=4",binary,"4",str(iterations_per_segment)]),
-        ("four_nodes_four_tasks", ["-N4","-n4","--ntasks-per-node=1",binary,"4",str(iterations_per_segment)]),
+        ("serial_one_task", ["-N1","-n1","-w","worker-01",binary,str(len(IPS)),str(iterations_per_segment)]),
+        ("one_node_four_tasks", ["-N1","-n4","-w","worker-01","--ntasks-per-node=4",binary,str(len(IPS)),str(iterations_per_segment)]),
+        ("seven_nodes_seven_tasks", ["-N7","-n7","--ntasks-per-node=1",binary,str(len(IPS)),str(iterations_per_segment)]),
     ]
 
     expected = None
@@ -191,7 +191,7 @@ def benchmark():
         "visible_logical_cpus_per_node": visible_cpus,
         "iterations_per_segment": iterations_per_segment,
         "total_segment_iterations": total_iterations,
-        "workload_scale_vs_previous": iterations_per_segment // 30_000_000,
+        "workload": "deterministic_fp64_fma",
         "warmups": warmups,
         "srun_wall_medians_seconds": {
             name: round(value,3) for name,value in wall_medians.items()
@@ -203,10 +203,10 @@ def benchmark():
             name: round(max(0.0, wall_medians[name] - compute_medians[name]),3)
             for name,_ in modes
         },
-        "compute_only_four_node_vs_serial_speedup": round(
+        "compute_only_seven_node_vs_serial_speedup": round(
             serial_compute/distributed_compute,3
         ),
-        "compute_only_four_node_vs_one_node_four_tasks_speedup": round(
+        "compute_only_seven_node_vs_one_node_four_tasks_speedup": round(
             local_compute/distributed_compute,3
         ),
         "srun_wall_repeats_seconds": {
