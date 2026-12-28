@@ -78,13 +78,18 @@ class TLSByteStream:
         try:
             self._handshake()
             peer_cert = self._ssl.getpeercert(binary_form=True)
-            if not peer_cert:
-                raise PermissionError("TLS peer did not present a certificate")
-            self.peer_fingerprint = hashlib.sha256(peer_cert).hexdigest()
-            if not self.server_side and not hmac.compare_digest(
-                self.peer_fingerprint, self.expected_fingerprint
-            ):
-                raise PermissionError("TLS controller certificate pin mismatch")
+            if self.server_side:
+                # The worker is authenticated at the application layer by
+                # validating its short-lived GitHub Actions token over TLS.
+                self.peer_fingerprint = None
+            else:
+                if not peer_cert:
+                    raise PermissionError("TLS controller did not present a certificate")
+                self.peer_fingerprint = hashlib.sha256(peer_cert).hexdigest()
+                if not hmac.compare_digest(
+                    self.peer_fingerprint, self.expected_fingerprint
+                ):
+                    raise PermissionError("TLS controller certificate pin mismatch")
         except Exception:
             self.close()
             raise
