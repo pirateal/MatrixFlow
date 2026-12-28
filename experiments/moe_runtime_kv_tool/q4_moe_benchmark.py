@@ -9,7 +9,7 @@ PROMPT = "Explain how CPU cache locality affects transformer inference performan
 MODELS = [
     {
         "key": "qwen3_06b_q4km",
-        "repo_id": "tensorblock/Qwen_Qwen3-0.6B-GGUF",
+        "repo_id": "NANI-Nithin/Qwen3-0.6B-GGUF",
         "filename": "Qwen3-0.6B-Q4_K_M.gguf",
         "architecture": "dense",
         "total_parameters": "0.6B",
