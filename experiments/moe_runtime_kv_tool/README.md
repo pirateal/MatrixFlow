@@ -242,10 +242,30 @@ Artifact: [17-token page-boundary report](https://github.com/pirateal/MatrixFlow
 
 This remains a one-layer prefill reference: the 17 prompt tokens are supplied together, expert MLPs and later layers are not run, and the file-backed mmap is local temporary-file storage—not an NVMe, remote-tier, RDMA, or throughput benchmark.
 
+## HOST-memory and filesystem spill/fetch prototype
+
+The tiered payload backend in kv_payload_store.py adds two physical storage implementations to the page metadata allocator:
+
+- HOST pages use bounded resident bytearrays (host/process RAM in this CPU runner).
+- NVME-tier pages use fixed-slot regular-file I/O with explicit seek/write/read and fsync; this is filesystem-backed storage, not proof that the underlying device is an NVMe SSD.
+- TieredPagedKVPayloadCache.spill_page() copies a full page to the file tier, flushes it, updates allocator placement, then releases the host-memory copy. fetch_page() performs the reverse transfer.
+- If the HOST page budget is exhausted, new pages can be allocated directly in the file tier. Both tiers support token/sequence reads, page reference sharing, prefix fork, copy-on-write and release.
+- Transfer capacity is checked before placement changes; tests cover spill/fetch integrity, allocation fallback, exhausted destination capacity and shared-page reads after a spill.
+
+The 17-token Qwen3 layer-0 prefill now validates the complete transfer path using real checkpoint-produced BF16 K/V payloads. It spills the first full 32 KiB page to a runner filesystem file, reads the complete 17-token sequence while that page is file-backed, fetches the page back to host RAM and reads the sequence again. Both mixed-tier and restored reads are byte-exact.
+
+Workflow run: [52296610611](https://github.com/pirateal/MatrixFlow/actions/runs/52296610611)
+
+Artifact: [17-token KV spill/fetch report](https://github.com/pirateal/MatrixFlow/actions/runs/52296610611/artifacts/18050487884)
+
+The runner recorded one HOST-to-file transfer and one file-to-HOST transfer, 32,768 payload bytes each way, and one fsync for the spill. File read accounting was 65,536 bytes: one 32 KiB page read during mixed-tier sequence retrieval and one 32 KiB read to fetch the page back. The page's initial zero-fill is accounted separately. The file was a temporary runner filesystem file and was deleted after the test.
+
+**Boundary:** this proves real byte movement through process memory and filesystem file I/O, not physical NVMe identification, device-level latency, sustained throughput, durable storage, direct I/O, or remote-tier transfer. Host DRAM is the same CPU memory domain in this runner; LOCAL/REMOTE payload backends and DMA/CXL/RDMA remain unimplemented.
+
 ## Current limitations
 
 - This remains a control/memory architecture reference, not a complete model runtime.
-- The KV runtime has bounded memory and local file-backed mmap payload pages. The real two-token path verifies exact BF16 K/V round-trip in one page; the 17-token Qwen3 path verifies exact round-trip across a 16-token page boundary. Host/NVMe/remote tier transfers, actual DMA/CXL/RDMA, page eviction/replacement, long-context paging and KV compression/quantization are not implemented. Tier labels remain metadata, not measured physical placement.
+- The KV runtime has bounded memory pages and a filesystem file-I/O tier. A real 17-token Qwen3 run spills and fetches a K/V page with byte-exact reads across tiers. This is not a verified physical NVMe benchmark; LOCAL/REMOTE payloads, device-level I/O measurements, DMA/CXL/RDMA, automatic eviction/replacement policies, long-context paging and KV compression/quantization remain unimplemented.
 - Real checkpoint weights have now been executed with synthetic activations and model-produced token activations. The two-token path includes sequential layer-0 attention, non-zero RoPE, actual routing and selected MoE experts. The 17-token prefill path executes layer-0 attention and top-8 routing across a page boundary, but not the expert MLPs. Later transformer layers and autoregressive generation are not executed.
 - Shared-basis and expert-local rank-8/16 lattice bases are rejected for accuracy. The expert-local rank-32 lattice + INT4 residual has passed the quality selector and beaten INT4 on two dynamic synthetic routes, one BOS activation, and both tokens in a real-tokenizer two-token sequential layer-0 pass. Evidence remains limited to layer 0 and this very short input.
 - Tool calls use a generic JSON event; actual model templates and constrained decoding must be added per checkpoint.
@@ -256,7 +276,7 @@ This remains a one-layer prefill reference: the 17 prompt tokens are supplied to
 
 1. Carry model-produced activations through consecutive transformer layers and compare INT4 against the rank-32 hybrid on additional layers and dynamic routes.
 2. Measure expert-union residency, cache hit rates, weight-transfer costs and per-token latency on the CPU runner; keep INT4 as fallback.
-3. Add explicit spill/move operations between local, host, NVMe and remote payload backends, with real I/O accounting, before claiming tiered storage.
+3. Identify the physical block device behind a selected spill path and benchmark it on a known NVMe host; add measured I/O latency, throughput, fsync cost and queue-depth comparisons before claiming NVMe performance.
 4. Connect the MoE router/dispatch and KV page table to a common execution plan and the MHRF worker fabric.
 5. Integrate the allowlisted tool broker with a checkpoint-specific generation adapter and test tool-call/resume against real model output.
 6. Only then design the hardware-facing interface for router, page-table, expert-cache and tool-event controllers.
