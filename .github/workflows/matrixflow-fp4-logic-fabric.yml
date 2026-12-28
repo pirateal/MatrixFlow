@@ -1,0 +1,62 @@
+name: MatrixFlow FP4 Logic Fabric
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/fp4_logic_fabric.c"
+      - "experiments/cache_circuits/FP4_LOGIC_FABRIC.md"
+      - ".github/workflows/matrixflow-fp4-logic-fabric.yml"
+permissions:
+  contents: read
+jobs:
+  fp4-logic-fabric:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ github.sha }}
+      - name: Record runner and cache inventory
+        run: |
+          mkdir -p fp4-logic-results
+          { date -u; uname -a; lscpu; echo '--- cache hierarchy ---'; for d in /sys/devices/system/cpu/cpu0/cache/index*; do echo "[$d]"; cat "$d"/{level,type,size,coherency_line_size,ways_of_associativity,number_of_sets} 2>/dev/null || true; done; echo '--- virtualization ---'; systemd-detect-virt || true; } | tee fp4-logic-results/runner-inventory.txt
+      - name: Compile FP4 gate fabric
+        run: |
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/cache_circuits/fp4_logic_fabric.c -o fp4-logic-results/fp4_logic_fabric
+      - name: Exhaustive gate, ALU and CPU checks; cache-size benchmark
+        run: |
+          ./fp4-logic-results/fp4_logic_fabric --target-ms 20 --repeats 7 | tee fp4-logic-results/results.jsonl
+      - name: Validate result schema and checksum pairing
+        run: |
+          python - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("fp4-logic-results/results.jsonl") if x.strip()]
+          assert rows[0]["schema"] == "matrixflow-fp4-logic-fabric-v1"
+          assert any(r.get("type")=="correctness" and r.get("status")=="PASS" for r in rows)
+          assert any(r.get("type")=="cpu" and r.get("status")=="PASS" for r in rows)
+          benches=[r for r in rows if r.get("type")=="bench"]
+          assert len(benches)==12, len(benches)
+          by_size={}
+          for r in benches: by_size.setdefault(r["logical_input_bytes"],{})[r["backend"]]=r
+          assert len(by_size)==6
+          for size, pair in by_size.items():
+              assert set(pair)=={"scalar_reference","fp4_lut2_bitsliced64"}
+              assert pair["scalar_reference"]["checksum"]==pair["fp4_lut2_bitsliced64"]["checksum"], size
+              assert pair["fp4_lut2_bitsliced64"]["resident_bytes"] < pair["scalar_reference"]["resident_bytes"]
+          print("PASS: six profiles, 12 benchmark rows, matching checksums, compact bit-sliced tiles.")
+          PY
+      - name: Optional PMU counters
+        continue-on-error: true
+        run: |
+          if command -v perf >/dev/null 2>&1; then
+            perf stat -e cycles,instructions,cache-references,cache-misses ./fp4-logic-results/fp4_logic_fabric --target-ms 5 --repeats 3 > /dev/null 2> fp4-logic-results/perf-counters.txt
+          else
+            echo "perf unavailable" > fp4-logic-results/perf-counters.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-fp4-logic-fabric-\${{ github.run_id }}
+          path: fp4-logic-results/
+          retention-days: 14
