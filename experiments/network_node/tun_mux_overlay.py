@@ -639,6 +639,7 @@ def establish_worker_session(url, github_token, repo, run_id, node_id,
                 "proof": token_proof(github_token, nonce, node_id, str(run_id)),
             })
             await_worker_welcome(ws, node_id)
+            ws.settimeout(None)
             print(json.dumps({"event": "worker_authenticated_with_controller",
                               "worker": node_id, "attempt": attempt}), flush=True)
             return ws
