@@ -1,0 +1,87 @@
+name: MatrixFlow Hardware Selector
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_type:
+        description: "Workload class to run"
+        required: true
+        type: choice
+        default: inventory
+        options:
+          - inventory
+          - native-cpu
+          - cache
+          - portability
+          - arm-simd
+      runner_profile:
+        description: "Hardware profile to request"
+        required: true
+        type: choice
+        default: ubuntu-x64-standard
+        options:
+          - ubuntu-x64-standard
+          - ubuntu-arm64-standard
+          - ubuntu-x64-slim
+          - windows-x64-standard
+          - windows-arm64-standard
+          - macos-arm64
+          - macos-intel-x64
+          - all-verified
+
+permissions:
+  contents: read
+
+jobs:
+  selected-runner:
+    name: "${{ matrix.profile }} / ${{ inputs.project_type }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { profile: ubuntu-x64-standard, runner: ubuntu-latest, verified: true }
+          - { profile: ubuntu-arm64-standard, runner: ubuntu-24.04-arm, verified: true }
+          - { profile: ubuntu-x64-slim, runner: ubuntu-slim, verified: true }
+          - { profile: windows-x64-standard, runner: windows-latest, verified: true }
+          - { profile: windows-arm64-standard, runner: windows-11-arm, verified: false }
+          - { profile: macos-arm64, runner: macos-latest, verified: true }
+          - { profile: macos-intel-x64, runner: macos-15-intel, verified: true }
+    if: inputs.runner_profile == 'all-verified' && matrix.verified || inputs.runner_profile == matrix.profile
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout experiment sources
+        if: runner.os != 'Windows'
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            experiments/runner_probe
+            experiments/three_architecture
+      - name: Fetch probe source on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/experiments/runner_probe/probe.py" -OutFile probe.py
+      - name: Inventory selected runner
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python probe.py > runner-inventory.json
+          else
+            python experiments/runner_probe/probe.py > runner-inventory.json
+          fi
+          cat runner-inventory.json
+      - name: Compile and verify portable native C engines
+        if: inputs.project_type == 'native-cpu' || inputs.project_type == 'cache' || inputs.project_type == 'portability' || inputs.project_type == 'arm-simd'
+        shell: bash
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/three_architecture/native_benchmark.c -o native_benchmark
+          ./native_benchmark --iterations 1000000 --repeats 3 | tee native-results.json
+      - name: Upload measured hardware and benchmark reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-${{ inputs.project_type }}-${{ matrix.profile }}
+          path: |
+            runner-inventory.json
+            native-results.json
+          if-no-files-found: warn
