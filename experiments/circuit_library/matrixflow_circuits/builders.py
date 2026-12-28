@@ -1,5 +1,5 @@
 """Composable circuit builders made from the primitive component graph."""
-from .core import Circuit
+from .core import Circuit, Component
 from .digital import Gate2, Adder4, Mux2, InputPort
 
 
@@ -42,7 +42,7 @@ def build_alu4(circuit: Circuit, prefix: str = "alu"):
 
     # The Mux2 select uses bit 0. Convert op[1] into a one-bit select word
     # with a tiny combinational component so all four operation codes work.
-    class OpHighBit(InputPort.__bases__[0]):
+    class OpHighBit(Component):
         def __init__(self, name):
             super().__init__(name, {"op": 0}, {"y": 0})
         def evaluate(self, pins):
