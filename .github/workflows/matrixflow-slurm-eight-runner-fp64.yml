@@ -76,6 +76,27 @@ jobs:
           done
           test -n "$URL"
           WS_URL="${URL/https:/wss:}/mfrpc"
+          HOST="${WS_URL#wss://}"
+          HOST="${HOST%%/*}"
+          echo "Checking public DNS for temporary ingress: $HOST"
+          DNS_READY=0
+          for attempt in $(seq 1 90); do
+            if getent ahostsv4 "$HOST" >/dev/null 2>&1; then
+              echo "INGRESS_DNS_READY attempt=$attempt"
+              getent ahostsv4 "$HOST" | head -n 2
+              DNS_READY=1
+              break
+            fi
+            if (( attempt % 10 == 0 )); then
+              echo "INGRESS_DNS_WAIT attempt=$attempt"
+            fi
+            sleep 1
+          done
+          if [ "$DNS_READY" -ne 1 ]; then
+            echo "::error::Temporary Cloudflare ingress hostname did not resolve within 90 seconds: $HOST"
+            cat "$RUNNER_TEMP/cloudflared.log"
+            exit 1
+          fi
           python experiments/network_node/tun_mux_overlay.py controller \
             --bind 127.0.0.1 --port 8766 \
             --workers worker-01,worker-02,worker-03,worker-04,worker-05,worker-06,worker-07 \
