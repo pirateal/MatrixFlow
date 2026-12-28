@@ -1,0 +1,150 @@
+name: MatrixFlow Dual Apple Silicon FP4 Relay
+
+on:
+  push:
+    branches:
+      - experiments/macos-runner-probe
+    paths:
+      - .github/workflows/matrixflow-dual-m1-relay.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  m1-node-a:
+    name: Acquire Apple Silicon node A and emit FP4 lattice
+    runs-on: macos-26-arm64
+    timeout-minutes: 8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Identify node A and generate packed FP4 lattice
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p node-a
+          python3 - <<'PY'
+          import hashlib, json, os, platform, socket, subprocess, sys
+          from pathlib import Path
+
+          def cmd(*args):
+              try:
+                  return subprocess.check_output(args, text=True).strip()
+              except Exception as exc:
+                  return f"unavailable: {exc}"
+
+          count = 4096
+          values = [((i * 7) ^ (i >> 3) ^ 0xA) & 0xF for i in range(count)]
+          packed = bytes((values[i] << 4) | values[i + 1] for i in range(0, count, 2))
+          Path("node-a/fp4_lattice.bin").write_bytes(packed)
+          manifest = {
+              "node": "A",
+              "hostname": socket.gethostname(),
+              "machine": platform.machine(),
+              "platform": platform.platform(),
+              "macos": cmd("sw_vers", "-productVersion"),
+              "cpu_brand": cmd("sysctl", "-n", "machdep.cpu.brand_string"),
+              "logical_cpus": cmd("sysctl", "-n", "hw.ncpu"),
+              "memory_bytes": cmd("sysctl", "-n", "hw.memsize"),
+              "runner_image": os.environ.get("ImageOS", "see runner log"),
+              "node_count": count,
+              "packed_bytes": len(packed),
+              "sha256": hashlib.sha256(packed).hexdigest(),
+              "python": sys.version,
+          }
+          Path("node-a/manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      - name: Transfer lattice from node A to node B
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-m1-node-a-payload
+          path: node-a/
+          retention-days: 2
+
+  m1-node-b:
+    name: Acquire Apple Silicon node B and compute received FP4 lattice
+    needs: m1-node-a
+    runs-on: macos-26-arm64
+    timeout-minutes: 8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Receive node A lattice
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-m1-node-a-payload
+          path: node-a/
+
+      - name: Verify node A and execute MatrixFlow FP4 transform on node B
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p node-b
+          python3 - <<'PY'
+          import hashlib, json, platform, socket, subprocess, sys, time
+          from pathlib import Path
+
+          def cmd(*args):
+              try:
+                  return subprocess.check_output(args, text=True).strip()
+              except Exception as exc:
+                  return f"unavailable: {exc}"
+
+          start = time.perf_counter()
+          packed = Path("node-a/fp4_lattice.bin").read_bytes()
+          source = json.loads(Path("node-a/manifest.json").read_text())
+          received_hash = hashlib.sha256(packed).hexdigest()
+          assert received_hash == source["sha256"], "Node A payload SHA-256 mismatch"
+          assert len(packed) == 2048, f"Unexpected payload size: {len(packed)}"
+
+          values = []
+          for byte in packed:
+              values.extend((byte >> 4, byte & 0xF))
+          assert len(values) == 4096
+          # Node B applies a deterministic 4-bit lattice transform.
+          result = bytes(
+              (((values[i] * 3) + (i & 0xF)) & 0xF) << 4
+              | (((values[i + 1] * 3) + ((i + 1) & 0xF)) & 0xF)
+              for i in range(0, len(values), 2)
+          )
+          elapsed_ms = (time.perf_counter() - start) * 1000
+          Path("node-b/fp4_result.bin").write_bytes(result)
+          report = {
+              "experiment": "MatrixFlow dual Apple Silicon FP4 store-and-forward",
+              "transport": "GitHub Actions artifact service (cross-runner relay; not direct TCP)",
+              "node_a": source,
+              "node_b": {
+                  "hostname": socket.gethostname(),
+                  "machine": platform.machine(),
+                  "platform": platform.platform(),
+                  "macos": cmd("sw_vers", "-productVersion"),
+                  "cpu_brand": cmd("sysctl", "-n", "machdep.cpu.brand_string"),
+                  "logical_cpus": cmd("sysctl", "-n", "hw.ncpu"),
+                  "memory_bytes": cmd("sysctl", "-n", "hw.memsize"),
+                  "python": sys.version,
+              },
+              "payload_sha256_verified": received_hash,
+              "payload_bytes": len(packed),
+              "fp4_nodes_received": len(values),
+              "fp4_nodes_transformed": len(values),
+              "result_bytes": len(result),
+              "result_sha256": hashlib.sha256(result).hexdigest(),
+              "transform": "out[i] = (in[i] * 3 + (i mod 16)) mod 16",
+              "node_b_elapsed_ms": round(elapsed_ms, 3),
+              "cross_runner_transfer_verified": True,
+          }
+          Path("node-b/report.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report, indent=2))
+          PY
+
+      - name: Publish node B result and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-dual-m1-result
+          path: node-b/
+          retention-days: 7
