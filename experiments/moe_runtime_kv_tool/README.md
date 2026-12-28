@@ -122,11 +122,23 @@ The GitHub CPU runner has now verified:
 - One real expert (layer 0, expert 0): its three BF16 tensors were range-fetched by their Safetensors offsets (9,437,184 bytes total), converted to FP32, and executed as a single-token SwiGLU MLP on CPU. The output was finite with shape [2048].
 - One complete sparse layer (layer 0): the real BF16 router selected top-8 experts [119, 72, 51, 107, 46, 17, 85, 1] from a deterministic seeded synthetic activation. The runner fetched the router plus only those experts' gate/up/down tensors (72.5 MiB total), computed all eight expert outputs, and combined them with the configured routing weights. The resulting 2048-element output was finite (FP32 norm 0.004582760389894247).
 
-Latest complete workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52285167857 (eight jobs passed, including real top-8 sparse-layer execution and the MatrixFlow INT4/lattice comparison).
+Latest complete workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52286772256 (eight jobs passed, including the expert-local rank sweep and rank-32 hybrid selector test).
 
 The expert smoke uses a deterministic synthetic input vector and real checkpoint weights. It is a real single-expert compute test, not a full transformer forward pass or a performance benchmark.
 
 ### MatrixFlow signed-INT4 and shared-lattice accuracy test
+### Expert-local bases and rank sweep
+
+Using independent per-expert bases at rank 8 improved the compact diagnostic storage to 45.18× smaller than BF16, but end-to-end relative L2 error remained 98.44%. A rank sweep found:
+
+- Rank 16: 5.30× smaller, 59.23% relative L2 error.
+- Rank 32: 2.27× smaller, 7.49% relative L2 error, cosine 0.99724.
+
+The rank-32 normal quality selector selected `shared_expert_lattice_plus_int4_residual` for gate, up and down. It retained the 7.49% single-token output error at 33.23 MB total, compared with 9.54% at 19.46 MB for plain signed INT4. This is a promising one-layer candidate, but still needs held-out activation batches and additional layers before it can be selected for inference.
+
+Latest validation: https://github.com/pirateal/MatrixFlow/actions/runs/52286772256
+
+
 
 `checkpoint_matrixflow_fp4_lattice_smoke.py` compares the existing MatrixFlow signed-INT4 and 5D shared-expert lattice implementations with the actual selected Qwen3 weights for this one sparse layer. It measures gate, up and down projections and the complete routed expert block.
 
