@@ -1,0 +1,29 @@
+name: MFNF durable tile bridge
+on:
+  push:
+    branches:
+      - mfnf-durable-tile-bridge-v1
+  pull_request:
+    paths:
+      - "experiments/distributed_tcp_fabric/mfnf_durable_task_bridge.py"
+      - "experiments/distributed_tcp_fabric/mfnf_tile_envelope.py"
+      - "experiments/distributed_tcp_fabric/mfnf_two_worker_tile.py"
+      - "experiments/distributed_tcp_fabric/test_mfnf_durable_task_bridge.py"
+      - "experiments/network_controller/durable_task_queue.py"
+      - ".github/workflows/mfnf-durable-tile-bridge.yml"
+permissions:
+  contents: read
+jobs:
+  focused-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run durable tile bridge tests
+        run: |
+          python -m unittest discover \
+            -s experiments/distributed_tcp_fabric \
+            -p "test_mfnf_durable_tile_bridge.py" -v
