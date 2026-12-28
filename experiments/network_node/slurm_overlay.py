@@ -1,18 +1,28 @@
 #!/usr/bin/env python3
 """Disposable four-runner Slurm cluster over the MatrixFlow IPv4 TUN overlay."""
-import http.server, json, pathlib, re, secrets, statistics, subprocess, time, urllib.request
+import http.server, json, pathlib, re, secrets, statistics, subprocess, threading, time, urllib.parse, urllib.request
 IPS = {"worker-01":"10.239.0.11","worker-02":"10.239.0.12","worker-03":"10.239.0.13","worker-04":"10.239.0.14"}
 KEY_URL = "http://10.239.0.11:18080/munge.key"
 STATUS_URL = "http://10.239.0.11:18080/status"
 class State:
     key = None
     status = "starting"
+    acks = set()
+    report = None
+    lock = threading.Lock()
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/munge.key" and State.key:
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/munge.key" and State.key:
             body, status = State.key, 200
-        elif self.path == "/status":
-            body, status = State.status.encode(), 200
+        elif parsed.path == "/status":
+            node = urllib.parse.parse_qs(parsed.query).get("node", [""])[0]
+            with State.lock:
+                body, status = State.status.encode(), 200
+                if node in IPS and node != "worker-01" and State.status in ("done",) or (
+                    node in IPS and node != "worker-01" and State.status.startswith("failed:")
+                ):
+                    State.acks.add(node)
         else:
             body, status = b"not ready", 503
         self.send_response(status); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
@@ -42,17 +52,32 @@ def fetch_key():
         except Exception: pass
         time.sleep(2)
     raise TimeoutError("worker-01 did not publish MUNGE key")
-def wait_done():
-    end=time.monotonic()+300
+def wait_done(node):
+    status_url = STATUS_URL + "?" + urllib.parse.urlencode({"node": node})
+    end=time.monotonic()+420
     while time.monotonic()<end:
         try:
-            with urllib.request.urlopen(STATUS_URL,timeout=5) as r: s=r.read().decode()
-            if s=="done": return
-            if s.startswith("failed:"): raise RuntimeError(s)
+            with urllib.request.urlopen(status_url,timeout=5) as r: status=r.read().decode()
+            if status=="done": return
+            if status.startswith("failed:"): raise RuntimeError(status)
         except RuntimeError: raise
         except Exception: pass
-        time.sleep(2)
+        time.sleep(1)
     raise TimeoutError("Slurm benchmark controller did not finish")
+
+def wait_worker_acks(timeout=45):
+    expected = set(IPS) - {"worker-01"}
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        with State.lock:
+            acknowledged = set(State.acks)
+        pending = expected - acknowledged
+        if not pending:
+            print("SLURM_STATUS_ACKS_PASS " + ",".join(sorted(acknowledged)), flush=True)
+            return
+        time.sleep(0.5)
+    raise TimeoutError("workers did not acknowledge Slurm completion: " +
+                       ",".join(sorted(expected - acknowledged)))
 def parse(output):
     found={}
     for line in output.splitlines():
@@ -70,30 +95,83 @@ def benchmark():
         if set(IPS)<=idle: break
         time.sleep(3)
     else: raise TimeoutError("four Slurm nodes did not reach IDLE: "+r.stdout)
-    run(["srun","-N4","-n4","hostname"],60)
+
+    placement = run(["srun","-N4","-n4","hostname"],60)
+    hosts = sorted(set(placement.stdout.split()))
+    if set(hosts) != set(IPS):
+        raise AssertionError("four-node Slurm placement mismatch: " + repr(hosts))
+    resources = run([
+        "srun","-N4","-n4","bash","-c",
+        'printf "%s|%s\\n" "$(hostname)" "$(nproc)"'
+    ],60)
+    visible_cpus = {}
+    for line in resources.stdout.splitlines():
+        if "|" in line:
+            host, count = line.split("|",1)
+            visible_cpus[host] = int(count)
+    if set(visible_cpus) != set(IPS):
+        raise AssertionError("could not inventory CPUs on all four nodes: " + repr(visible_cpus))
+
     src=pathlib.Path(__file__).with_name("slurm_cpu_bench.cpp")
     run(["g++","-O3","-march=native","-std=c++17",str(src),"-o","/tmp/mf-slurm-bench"],60)
     binary="/tmp/mf-slurm-bench"
-    serial, h0=timed(["-N1","-n1",binary,"4"])
-    local=[]; distributed=[]; hl=None; hd=None
-    for _ in range(3):
-        t,h=timed(["-N1","-n4","--ntasks-per-node=4",binary,"4"]); local.append(t)
-        if hl is not None and h!=hl: raise AssertionError("single-node checksum changed")
-        hl=h
-        t,h=timed(["-N4","-n4","--ntasks-per-node=1",binary,"4"]); distributed.append(t)
-        if hd is not None and h!=hd: raise AssertionError("four-node checksum changed")
-        hd=h
-    if h0!=hl or hl!=hd: raise AssertionError("serial/local/distributed checksums differ")
-    lm=statistics.median(local); dm=statistics.median(distributed)
-    report={"nodes":list(IPS),"serial_one_task_seconds":round(serial,3),"one_node_four_tasks_median_seconds":round(lm,3),"four_nodes_four_tasks_median_seconds":round(dm,3),"four_node_vs_serial_speedup":round(serial/dm,3),"four_node_vs_one_node_four_tasks_speedup":round(lm/dm,3),"checksums":hd,"local_repeats_seconds":[round(x,3) for x in local],"distributed_repeats_seconds":[round(x,3) for x in distributed]}
+    modes = [
+        ("serial_one_task", ["-N1","-n1","-w","worker-01",binary,"4"]),
+        ("one_node_four_tasks", ["-N1","-n4","-w","worker-01","--ntasks-per-node=4",binary,"4"]),
+        ("four_nodes_four_tasks", ["-N4","-n4","--ntasks-per-node=1",binary,"4"]),
+    ]
+
+    # One unmeasured warm-up per placement reduces first-launch and cold-cache bias.
+    expected = None
+    warmups = {}
+    for name,args in modes:
+        elapsed, hashes = timed(args)
+        if expected is None:
+            expected = hashes
+        if hashes != expected:
+            raise AssertionError("warm-up checksum mismatch in " + name)
+        warmups[name] = round(elapsed,3)
+
+    samples = {name:[] for name,_ in modes}
+    for repeat in range(3):
+        # Rotate order to avoid always giving one placement the same thermal/load phase.
+        for offset in range(len(modes)):
+            name,args = modes[(offset + repeat) % len(modes)]
+            elapsed, hashes = timed(args)
+            if hashes != expected:
+                raise AssertionError("measured checksum mismatch in " + name)
+            samples[name].append(elapsed)
+
+    medians = {name:statistics.median(values) for name,values in samples.items()}
+    serial=medians["serial_one_task"]
+    local=medians["one_node_four_tasks"]
+    distributed=medians["four_nodes_four_tasks"]
+    report={
+        "nodes":list(IPS),
+        "observed_hosts":hosts,
+        "visible_logical_cpus_per_node":visible_cpus,
+        "warmup_seconds":warmups,
+        "serial_one_task_seconds":round(serial,3),
+        "one_node_four_tasks_median_seconds":round(local,3),
+        "four_nodes_four_tasks_median_seconds":round(distributed,3),
+        "four_node_vs_serial_speedup":round(serial/distributed,3),
+        "four_node_vs_one_node_four_tasks_speedup":round(local/distributed,3),
+        "serial_repeats_seconds":[round(x,3) for x in samples["serial_one_task"]],
+        "one_node_four_task_repeats_seconds":[round(x,3) for x in samples["one_node_four_tasks"]],
+        "four_node_repeats_seconds":[round(x,3) for x in samples["four_nodes_four_tasks"]],
+        "checksums":expected,
+    }
     print("MATRIXFLOW_SLURM_BENCHMARK_PASS "+json.dumps(report,sort_keys=True),flush=True)
+    return report
 def run_worker(node):
     server=None
     if node=="worker-01":
         install()
         State.key=secrets.token_bytes(1024)
+        State.status="starting"
+        State.acks=set()
+        State.report=None
         server=http.server.ThreadingHTTPServer(("10.239.0.11",18080),Handler)
-        import threading
         threading.Thread(target=server.serve_forever,daemon=True).start()
         key=State.key
     else:
@@ -117,12 +195,33 @@ def run_worker(node):
         if node=="worker-01":
             run(["sudo","systemctl","restart","slurmctld"])
             try:
-                benchmark(); State.status="done"
+                State.report=benchmark()
+                with State.lock:
+                    State.status="done"
             except Exception as e:
-                State.status="failed:"+str(e)[:250]; raise
-            finally: server.shutdown()
-        else: wait_done()
+                with State.lock:
+                    State.status="failed:"+str(e)[:250]
+                raise
+            finally:
+                try:
+                    wait_worker_acks()
+                except Exception as ack_error:
+                    with State.lock:
+                        if State.status=="done":
+                            State.status="failed: "+str(ack_error)[:220]
+                    print("SLURM_STATUS_ACKS_WARNING "+str(ack_error)[:220],flush=True)
+                server.shutdown()
+            if State.status.startswith("failed:"):
+                raise RuntimeError(State.status)
+        else:
+            wait_done(node)
     except Exception as e:
-        if node=="worker-01": State.status="failed:"+str(e)[:250]
+        if node=="worker-01":
+            with State.lock:
+                if not State.status.startswith("failed:"):
+                    State.status="failed:"+str(e)[:250]
         raise
     print("SLURM_OVERLAY_WORKER_PASS "+node,flush=True)
+    if node=="worker-01":
+        return State.report
+    return {"node":node,"status":"ready"}
