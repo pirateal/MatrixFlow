@@ -173,6 +173,39 @@ Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52290117720/artifa
 
 The reference uses one BOS token at position zero and one decoder layer. Because there is only one causal key, the attention softmax is exactly one; this is a valid single-position attention case but does not validate multi-token attention, RoPE at non-zero positions, KV caching, prompt prefill or autoregressive generation. It is the first test in this branch where the activation is produced by checkpoint embedding and attention weights rather than supplied synthetically.
 
+### Two-token sequential decode with RoPE and a real KV cache
+
+`checkpoint_qwen3_two_token_decode.py` uses the pinned checkpoint's own `tokenizer.json` to form the two-token prompt `[151643, 9707]` (`BOS`, `Hello`). It then runs the first layer sequentially, appending each token's rotated K/V tensors before processing the next token:
+
+- Position 0: append the first K/V pair; the cache length is 1 and each query head attends to one visible key.
+- Position 1: apply non-zero RoPE, append the second K/V pair; the cache length becomes 2 and each query head attends to both visible keys.
+- The reference uses 32 query heads, 4 KV heads, 128 dimensions per head and the checkpoint's `rope_theta=10,000,000`. The attention probability tensors have shapes `[32, 1]` and `[32, 2]` respectively.
+- The final two-token K/V cache is 8,192 bytes in the FP32 CPU reference, equivalent to 4,096 bytes in BF16 for this single layer.
+
+The real router independently selected `[84, 1, 53, 119, 68, 114, 16, 5]` for BOS and `[62, 87, 75, 6, 47, 36, 21, 122]` for `Hello`, giving a 16-expert union. The runner fetched 189,284,864 bytes (180.52 MiB) of checkpoint tensor payload plus the 11.42 MB tokenizer JSON. It did not fetch the complete embedding matrix or the full checkpoint.
+
+| Two-token routed output | Signed INT4 relative L2 | Rank-32 hybrid relative L2 |
+|---|---:|---:|
+| MoE output, aggregate | 8.79% | **6.97%** |
+| Decoder-block output, aggregate | 5.44% | **4.31%** |
+
+The hybrid improved both tokens individually:
+
+| Position | Token | MoE INT4 | MoE hybrid | Block INT4 | Block hybrid |
+|---:|---|---:|---:|---:|---:|
+| 0 | BOS | 9.12% | **7.07%** | 6.63% | **5.14%** |
+| 1 | Hello | 8.18% | **6.80%** | 4.15% | **3.45%** |
+
+The 16-expert projection working set is 150,994,944 bytes in BF16, 38,928,384 bytes in INT4 (3.88× smaller), and 66,453,504 bytes in the rank-32 hybrid (2.27× smaller). The hybrid uses about 1.71× the INT4 storage for lower measured error on both routed tokens.
+
+Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52292025489
+
+Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52292025489/artifacts/18049450453
+
+All 10 workflow jobs passed, including the 40 existing MatrixFlow MoE regressions.
+
+**Scope:** this is a two-token, sequential forward through layer 0 using real checkpoint embeddings, attention and expert weights. Both input tokens are supplied in advance; this is not autoregressive token generation, a long prompt, full 48-layer inference, or a production KV backend. The CPU reference keeps K/V in FP32 and separately reports the BF16 cache budget. This validates cache append and causal attention at positions 0 and 1, not page eviction, long-context paging or cache quantization.
+
 `checkpoint_matrixflow_fp4_lattice_smoke.py` compares the existing MatrixFlow signed-INT4 and 5D shared-expert lattice implementations with the actual selected Qwen3 weights for this one sparse layer. It measures gate, up and down projections and the complete routed expert block.
 
 On this fixed route, signed INT4 stored the three projection banks in 19,464,192 bytes versus 75,497,472 bytes for BF16 (3.88× smaller). The combined output had 9.54% relative L2 error and 0.99549 cosine similarity.
@@ -187,17 +220,17 @@ The result rejects this shared-basis rank-8 geometry for these pretrained weight
 
 - This remains a control/memory architecture reference, not a complete model runtime.
 - The KV manager accounts page placement; it does not yet store KV tensor payloads or implement real DMA, CXL, RDMA, NVMe I/O, compression or eviction.
-- Real checkpoint weights have now been executed with both synthetic activations and one model-produced BOS activation. The BOS path includes the complete layer-0 single-token attention operation, residual, post-attention norm, router and selected MoE experts. Multi-token attention, preceding prompt tokens and later transformer layers are not yet executed.
-- Shared-basis and expert-local rank-8/16 lattice bases are rejected for accuracy. The expert-local rank-32 lattice + INT4 residual has passed the quality selector and beaten INT4 on two distinct synthetic routes and on one model-produced BOS activation. Evidence is still limited to layer 0 and one actual token.
+- Real checkpoint weights have now been executed with synthetic activations and model-produced token activations. The real-input path includes two-token sequential layer-0 attention at positions 0 and 1, non-zero RoPE, per-step K/V cache append, actual routing and selected MoE experts. It remains one layer and two supplied tokens; later transformer layers and autoregressive generation are not executed.
+- Shared-basis and expert-local rank-8/16 lattice bases are rejected for accuracy. The expert-local rank-32 lattice + INT4 residual has passed the quality selector and beaten INT4 on two dynamic synthetic routes, one BOS activation, and both tokens in a real-tokenizer two-token sequential layer-0 pass. Evidence remains limited to layer 0 and this very short input.
 - Tool calls use a generic JSON event; actual model templates and constrained decoding must be added per checkpoint.
 - No model is fully generated end-to-end by this branch yet.
 - No CPU-free hardware execution or speedup is claimed.
 
 ## Next gates
 
-1. Extend the real-input path to a short two- or three-token prompt, validating attention at non-zero positions and RoPE before testing KV cache updates.
-2. Reproduce the selected expert path with more model-produced tokens and distinct router routes; measure expert-union size, working-set residency and transfer costs.
-3. Validate rank-32 hybrid accuracy on additional layers and real prompt hidden states, with INT4 retained as fallback.
+1. Extend the real-input path to a short 4–8 token prompt and cross a KV page boundary, validating cache append, page-table updates and causal masks.
+2. Carry model-produced activations through consecutive transformer layers and compare INT4 against the rank-32 hybrid on additional layers and routes.
+3. Measure expert-union residency, cache hit rates, weight-transfer costs and per-token latency on the CPU runner; keep INT4 as fallback.
 4. Add a real paged KV payload backend with bounded memory and file-backed tests.
 5. Connect the MoE router/dispatch and KV page table to a common execution plan and the MHRF worker fabric.
 6. Integrate the allowlisted tool broker with a checkpoint-specific generation adapter and test tool-call/resume against real model output.
