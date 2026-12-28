@@ -31,12 +31,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="inference request timeout in seconds (default: 120)",
     )
     parser.add_argument(
-        "--scope",
-        choices=("cpu", "runtime"),
-        default=None,
-        help="optional deterministic inspection scope hint; model still chooses tools",
-    )
-    parser.add_argument(
         "prompt",
         nargs="*",
         help="request text; if omitted, read one line from stdin",
