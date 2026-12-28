@@ -50,19 +50,24 @@ Relevant datasheet read/write tables are pages 9 and 12 in the PDF pagination
 
 ## Circuit operation
 
-1. A rising edge of the SRAM active request (CE# low) toggles a local event bit.
-2. The event crosses a two-stage synchronizer into the local reference-clock
-   domain.
-3. WE# is sampled to select the read or write timing budget.
+1. A rising edge of the SRAM active request (CE# low) sets a sticky local
+   request-pending flag.
+2. The flag remains asserted until the local reference-clock domain
+   acknowledges that it has captured the request. Closely spaced events
+   therefore cannot cancel one another as they can with an unacknowledged
+   toggle synchronizer.
+3. WE# passes through a two-stage synchronizer to select the read or write
+   timing budget.
 4. A counter waits the configured number of reference-clock periods.
 5. The guard asserts `cycle_done` while the request remains active.
 6. When CE# rises, `cycle_done` is gated low immediately.
 
-The event-toggle approach is used instead of synchronizing the request level
-alone, so a short four-phase inactive interval does not disappear between
-reference-clock samples. The design assumes successive SRAM active edges are
-separated by at least the guard duration plus handshake time, which the tile's
-request/acknowledge transaction naturally enforces.
+The sticky asynchronous event catcher is used instead of synchronizing the
+request level alone, so a short four-phase inactive interval does not disappear
+between reference-clock samples. Unlike a bare toggle synchronizer, the event
+is retained until the reference-clock state machine acknowledges capture. The
+tile's request/acknowledge transaction prevents a second SRAM request from
+being issued before the previous memory cycle has completed.
 
 ## Verification
 

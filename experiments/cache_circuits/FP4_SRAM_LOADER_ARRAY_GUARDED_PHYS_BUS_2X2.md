@@ -52,3 +52,19 @@ there is a local reference clock in each memory timing adapter. Real hardware
 must include clock tolerance/jitter, PCB delay, DQ load, voltage/temperature
 and SRAM part variation. A custom SRAM macro with replica-bitline or
 completion-detection output remains the preferred integrated clockless path.
+
+
+## Completion event capture correction
+
+The first integrated guard run showed that a plain toggle synchronizer lost
+alternate short CE# active events: the request toggled twice before the local
+100MHz reference clock could sample the intermediate state. The memory models
+therefore observed only seven completed writes before the test detected the
+wrong count. The completion guard now uses a sticky asynchronous event catcher
+that holds each request until the local timing state machine acknowledges
+capture. The separate four-phase transaction handshake prevents a new request
+from overlapping the previous memory cycle.
+
+The standalone completion guard test passed before this integration. The
+integrated guarded four-bank workflow is being rerun with the sticky catcher;
+no integrated guarded-fabric pass is claimed until that rerun succeeds.
