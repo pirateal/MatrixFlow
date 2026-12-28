@@ -315,8 +315,15 @@ def main() -> None:
         status["rpc_endpoints_seen_in_client_log"] = endpoints_seen
         if distributed["return_code"] != 0:
             raise RuntimeError("Four-runner RPC inference process failed")
-        if not status.get("generated_tokens"):
-            raise RuntimeError("RPC inference exited without a parsed generated-token count")
+        generated_tokens = distributed.get("generated_tokens")
+        if not isinstance(generated_tokens, int) or generated_tokens <= 0:
+            raise RuntimeError(
+                "RPC inference exited without a parsed generated-token count"
+            )
+        status["generated_tokens"] = generated_tokens
+        status["decode_tokens_per_second"] = distributed.get(
+            "decode_tokens_per_second"
+        )
         if not status.get("generated_text"):
             status["generated_text_capture_status"] = (
                 "The non-interactive llama-cli response is retained in four-runner-rpc.log; "
