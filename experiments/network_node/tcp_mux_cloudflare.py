@@ -350,8 +350,9 @@ def run_controller(args):
         # cannot authenticate a worker connection.
         controller_token = oidc_token(AUDIENCE_RENDEZVOUS)
         publish_comment(
-            f"<!-- MF-MUX-CF:{run_id} -->",
-            {"run_id": run_id, "url": public_url,
+            f"<!-- MF-MUX-CF:{session_marker()} -->",
+            {"run_id": run_id, "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", "1"),
+             "url": public_url,
              "controller_oidc": controller_token,
              "transport": "Cloudflare Quick Tunnel / WebSocket"},
         )
@@ -363,6 +364,8 @@ def run_controller(args):
                 print("BOTH_REMOTE_WORKERS_CONNECTED", flush=True)
                 both_logged = True
             time.sleep(0.5)
+        if not both_logged:
+            raise TimeoutError("both remote workers never connected")
     finally:
         server.shutdown()
         server.close()
