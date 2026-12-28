@@ -190,6 +190,12 @@ class TLSByteStream:
         sender(bytes(payload[:125]), opcode=9)
         return True
 
+    def settimeout(self, timeout):
+        raw_socket = self._raw_socket()
+        if raw_socket is None:
+            raise OSError("underlying transport does not expose socket timeouts")
+        raw_socket.settimeout(timeout)
+
     def shutdown(self, how=socket.SHUT_RDWR):
         with self._lock:
             if self._closed:
