@@ -62,12 +62,15 @@ Relevant datasheet read/write tables are pages 9 and 12 in the PDF pagination
 5. The guard asserts `cycle_done` while the request remains active.
 6. When CE# rises, `cycle_done` is gated low immediately.
 
-The sticky asynchronous event catcher is used instead of synchronizing the
-request level alone, so a short four-phase inactive interval does not disappear
-between reference-clock samples. Unlike a bare toggle synchronizer, the event
-is retained until the reference-clock state machine acknowledges capture. The
-tile's request/acknowledge transaction prevents a second SRAM request from
-being issued before the previous memory cycle has completed.
+The timing controller uses asynchronous assertion and synchronised
+release. CE# inactive immediately clears the local timer/controller state.
+When CE# becomes active, a two-stage release synchronizer delays controller
+operation until the request has been present across reference-clock edges.
+This also re-arms the controller if the CE# inactive gap is shorter than one
+reference period: the asynchronous assertion is not dependent on the local
+clock sampling the gap. The controller uses an `armed` state so it starts
+exactly once per CE# assertion and cannot re-run while CE# remains active.
+
 
 ## Verification
 
@@ -91,7 +94,10 @@ thresholds, level translators (if any), SRAM timing across voltage and
 temperature, local oscillator tolerance, and receiver setup/hold.
 
 The guard does not measure when DQ actually becomes valid. It assumes the
-datasheet's worst-case access interval has elapsed. It is therefore a
+datasheet's worst-case access interval has elapsed. Its asynchronous reset
+assertion and synchronous release structure is intended to use standard
+resettable sequential cells, but recovery/removal and metastability analysis
+must still be performed for the actual selected library and board. It is therefore a
 bundled-data completion adapter, not delay-insensitive completion detection.
 
 For a custom on-die MatrixFlow SRAM macro, replica-bitline completion or

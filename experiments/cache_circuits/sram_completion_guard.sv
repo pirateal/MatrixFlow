@@ -23,26 +23,28 @@ module matrixflow_sram_completion_guard #(
     localparam integer WRITE_WAIT_CYCLES =
         (WRITE_WAIT_RAW < 1) ? 1 : WRITE_WAIT_RAW;
 
-    // Sticky asynchronous request catcher.
-    //
-    // A plain toggle synchronizer can lose two closely spaced CE# requests
-    // when the event toggles twice before the reference clock samples it.
-    // This set/clear event flag retains a request until the local clock domain
-    // acknowledges capture. The source is allowed to issue another request
-    // only after the prior SRAM transaction has completed and CE# has returned
-    // inactive, which is the MatrixFlow four-phase protocol.
-    reg request_pending;
-    reg clear_pending;
-    always @(posedge request_active_async or posedge clear_pending or negedge reset_n) begin
-        if (!reset_n)
-            request_pending <= 1'b0;
-        else if (clear_pending)
-            request_pending <= 1'b0;
-        else
-            request_pending <= 1'b1;
+    // CE# inactive asynchronously asserts the local timing-controller reset.
+    // When a new SRAM request becomes active, reset release is synchronised
+    // through two reference-clock stages. A short CE# high interval therefore
+    // resets/re-arms the controller even if the local clock never samples it.
+    // The main controller sees only the synchronised release signal, avoiding
+    // multiple asynchronous event controls on a single state element.
+    wire guard_reset_n = reset_n & request_active_async;
+    reg request_release_meta;
+    reg request_release_sync;
+
+    always @(posedge ref_clk or negedge guard_reset_n) begin
+        if (!guard_reset_n) begin
+            request_release_meta <= 1'b0;
+            request_release_sync <= 1'b0;
+        end else begin
+            request_release_meta <= 1'b1;
+            request_release_sync <= request_release_meta;
+        end
     end
 
     reg write_meta, write_sync;
+    reg armed;
     reg busy;
     reg mode_capture;
     reg write_latched;
@@ -53,47 +55,38 @@ module matrixflow_sram_completion_guard #(
         (write_latched ? (elapsed_cycles >= WRITE_WAIT_CYCLES-1)
                        : (elapsed_cycles >= READ_WAIT_CYCLES-1));
 
-    // Completion is an asynchronous four-phase output: it is asserted only
-    // after the timed interval, and cleared immediately when CE# is released.
-    // Clearing done_latched on the inactive edge prevents a stale completion
-    // from acknowledging the next CE# request before its new event is timed.
-    always @(posedge ref_clk or negedge reset_n or negedge request_active_async) begin
-        if (!reset_n || !request_active_async)
-            done_latched <= 1'b0;
-        else if (timing_complete)
-            done_latched <= 1'b1;
-    end
-
-    always @(posedge ref_clk or negedge reset_n) begin
-        if (!reset_n) begin
+    // All controller state is asynchronously cleared while CE# is inactive.
+    // Release is synchronous because request_release_sync is the second stage
+    // of the local reset-release synchronizer.
+    always @(posedge ref_clk or negedge request_release_sync) begin
+        if (!request_release_sync) begin
             write_meta      <= 1'b0;
             write_sync      <= 1'b0;
-            clear_pending   <= 1'b0;
+            armed           <= 1'b1;
             busy            <= 1'b0;
             mode_capture    <= 1'b0;
             write_latched   <= 1'b0;
+            done_latched    <= 1'b0;
             elapsed_cycles  <= 32'd0;
         end else begin
             write_meta <= write_active_async;
             write_sync <= write_meta;
-            clear_pending <= 1'b0;
 
-            if (!busy && request_pending) begin
-                // Consume the retained event only after it has crossed into
-                // the reference-clock domain. The asynchronous clear pulse
-                // acknowledges that capture back to the event catcher.
-                clear_pending  <= 1'b1;
-                busy           <= 1'b1;
-                mode_capture   <= 1'b1;
-                elapsed_cycles <= 32'd0;
+            if (armed) begin
+                // One timing transaction per CE# assertion.
+                armed           <= 1'b0;
+                busy            <= 1'b1;
+                mode_capture    <= 1'b1;
+                elapsed_cycles  <= 32'd0;
             end else if (busy && mode_capture) begin
-                // Allow the write-mode synchronizer two stages to settle
-                // before choosing the appropriate read/write wait budget.
-                write_latched <= write_sync;
-                mode_capture <= 1'b0;
-                elapsed_cycles <= 32'd0;
+                // The two-stage request-release synchronizer has already
+                // allowed the WE# synchronizer to settle before this capture.
+                write_latched   <= write_sync;
+                mode_capture    <= 1'b0;
+                elapsed_cycles  <= 32'd0;
             end else if (busy) begin
                 if (timing_complete) begin
+                    done_latched <= 1'b1;
                     busy <= 1'b0;
                 end else begin
                     elapsed_cycles <= elapsed_cycles + 1'b1;
@@ -102,8 +95,10 @@ module matrixflow_sram_completion_guard #(
         end
     end
 
-    // Suppress completion from the previous cycle as soon as a new
-    // asynchronous request is captured; the local state machine must consume
-    // and time the new event before completion can reassert.
-    assign cycle_done = request_active_async & done_latched & ~request_pending;
+    // done_latched cannot be stale on a new SRAM request: it is asynchronously
+    // cleared by CE# inactive and the output is held low until the two-stage
+    // reset-release synchronizer and the full selected timing interval finish.
+    assign cycle_done = request_active_async &
+                        request_release_sync &
+                        done_latched;
 endmodule

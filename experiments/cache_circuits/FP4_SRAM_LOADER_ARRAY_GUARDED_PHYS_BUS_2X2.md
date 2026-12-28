@@ -77,3 +77,14 @@ also enforces a 10ns CE#-inactive recovery interval between SRAM cycles.
 
 These are RTL simulation results using behavioural SRAM models, not physical
 board measurements or timing closure.
+
+
+## Synthesis portability refinement
+
+The timing adapter's request capture has been refined to use asynchronous reset
+assertion with a two-stage synchronised release, rather than a multi-event
+asynchronous set/clear process. This preserves capture of short CE# inactive
+gaps while presenting a conventional resettable sequential structure to
+generic synthesis tools. The SRAM data path and inter-tile network remain
+asynchronous; the local reference remains restricted to the memory timing
+adapter.
