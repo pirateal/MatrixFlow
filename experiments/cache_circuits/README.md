@@ -14,3 +14,10 @@ The workflow records CPU model, guest-visible cache hierarchy and virtualization
 
 ## Interpretation
 The lookup-table versions are software circuits executed by CPU instructions. The experiment tests whether a MatrixFlow circuit representation can improve locality and throughput, not clockless or CPU-independent execution. Hardware counters are optional and may be unavailable inside hosted VMs. Results must distinguish wall throughput from CPU-time throughput, and report exact runner/cache metadata.
+
+## FP4 logic fabric
+
+- `fp4_logic_fabric.c`: four-bit LUT2 gates, a bit-sliced four-bit ALU and the MF4-0 processor datapath experiment.
+- `FP4_LOGIC_FABRIC.md`: gate encoding, architecture, validation scope and staged follow-on work.
+- `FP4_LOGIC_FABRIC_RESULTS_2026-12-28.md`: GitHub runner measurements and interpretation.
+- Workflow: [MatrixFlow FP4 Logic Fabric](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-fp4-logic-fabric.yml).

@@ -1,7 +1,7 @@
 # FP4 logic fabric: LUT gates, ALU and MF4-0 CPU
 
 Date: 2026-12-28  
-Branch: \`matrixflow-three-architecture-lab\`
+Branch: `matrixflow-three-architecture-lab`
 
 ## Goal
 
@@ -9,7 +9,7 @@ Test whether an FP4-described logic fabric can be composed into conventional dig
 
 ## Gate encoding used in this experiment
 
-A four-bit descriptor stores the truth table of a two-input Boolean gate. The truth-table bit index is \`(A << 1) | B\`. The four output bits therefore describe all four possible input pairs, and the 16 descriptors cover every possible two-input Boolean function.
+A four-bit descriptor stores the truth table of a two-input Boolean gate. The truth-table bit index is `(A << 1) | B`. The four output bits therefore describe all four possible input pairs, and the 16 descriptors cover every possible two-input Boolean function.
 
 | Function | Descriptor |
 |---|---:|
@@ -18,6 +18,8 @@ A four-bit descriptor stores the truth table of a two-input Boolean gate. The tr
 | XOR | 0x6 |
 | AND | 0x8 |
 | OR | 0xE |
+| NAND | 0x7 |
+| NOR | 0x1 |
 | Constant 1 | 0xF |
 
 This is an explicit four-bit logic encoding for the experiment; it is not IEEE floating-point FP4. It is also not a claim that this is the only or final MatrixFlow gate representation.
@@ -53,6 +55,10 @@ The runner performs:
 2. all 1,024 combinations of two four-bit ALU operands and four ALU operations;
 3. MF4-0 instruction execution against the reference processor model;
 4. exact output comparison and checksum matching at every benchmark size.
+
+## First runner result
+
+The first completed run is documented in [FP4_LOGIC_FABRIC_RESULTS_2026-12-28.md](FP4_LOGIC_FABRIC_RESULTS_2026-12-28.md). GitHub Actions run [52275845488](https://github.com/pirateal/MatrixFlow/actions/runs/52275845488) passed the exhaustive checks, CPU comparison, six benchmark profiles and checksum validation.
 
 ## Interpretation and limits
 
