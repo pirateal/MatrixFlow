@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Two-node MatrixFlow live TCP test over temporary Pinggy reverse tunnels.
+"""Five-node MatrixFlow MFC1 binary mesh over temporary Pinggy TCP tunnels.
 
-Only run-scoped diagnostic handshakes are exchanged. Do not send secrets or
-production data through this prototype. Pinggy endpoints are public and dynamic.
+Run-scoped 16 KiB binary frames are sent and SHA-256 checked. Do not send
+secrets or production data; Pinggy endpoints are public and dynamic.
 """
 import argparse, hashlib, json, os, pathlib, re, socket, struct, subprocess, sys, time, urllib.request
 
