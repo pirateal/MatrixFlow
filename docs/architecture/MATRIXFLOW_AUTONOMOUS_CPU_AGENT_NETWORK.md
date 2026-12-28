@@ -142,7 +142,7 @@ Start with a small four-worker cohort and compact tasks. Expand only after corre
 ### Phase 0 — Architecture and protocol baseline
 
 - [x] Record the hybrid architecture and security boundaries.
-- [ ] Add versioned task/result schemas and validation tests.
+- [x] Add versioned task/result schemas and validation tests.
 - [ ] Define node capability and heartbeat schemas.
 - [ ] Define a minimal worker configuration format.
 
@@ -150,11 +150,11 @@ Start with a small four-worker cohort and compact tasks. Expand only after corre
 
 ### Phase 1 — Single-node CPU tool-call proof
 
-- Run one Qwen3 GGUF model through llama.cpp on CPU.
-- Add a MatrixFlow model adapter and deterministic tool-call parser.
-- Implement read-only system inspection and bounded Python execution.
-- Add a fake-tool test harness so tests do not execute host commands.
-- Validate tool name, argument schema, path scope, timeouts, and output limits.
+- [ ] Run one Qwen3 GGUF model through llama.cpp on CPU (local hardware run still required).
+- [x] Add a MatrixFlow model adapter and deterministic tool-call parser.
+- [x] Implement read-only system inspection; bounded Python execution remains disabled.
+- [x] Add a fake-tool test harness so tests do not execute host commands.
+- [x] Validate tool name and argument schema; path scope is reserved for future filesystem tools.
 
 **Exit criteria:** The agent completes a small inspect-and-report task; malformed or unauthorized calls are rejected; all calls appear in the audit log.
 
@@ -194,7 +194,11 @@ Start with a small four-worker cohort and compact tasks. Expand only after corre
 
 **Exit criteria:** Every claimed performance or compression benefit has a reproducible baseline, correctness check, and resource measurement.
 
-## 6. First implementation slice
+## 6. Current single-node proof status
+
+The repository now includes an OpenAI-compatible llama.cpp client, a strict tool-call parser and registry, a capability-checked dispatcher, a read-only CPU/runtime inspection executor, a bounded model/tool orchestration loop, and a local demo CLI. The demo instructions are in `experiments/agent_network/README.md`. Only `system.inspect` is enabled. Shell, Python, filesystem, and network tools remain unavailable. Unit-test and live-model validation must be confirmed from actual test and hardware runs; commits alone are not evidence of a passing run.
+
+## 7. First implementation slice
 
 Implement only the protocol and local proof first:
 
@@ -207,7 +211,7 @@ Implement only the protocol and local proof first:
 
 Do not add unrestricted shell execution, administrator operations, automatic package installation, or automatic Git pushes in this first slice.
 
-## 7. Pilot configuration
+## 8. Pilot configuration
 
 Start with:
 
@@ -220,7 +224,7 @@ Start with:
 
 Record baseline single-node latency, tokens/second, tool-call validity, task completion rate, CPU utilization, peak RSS, and network bytes. Add workers only when task-level throughput improves without correctness loss.
 
-## 8. Non-goals for the first release
+## 9. Non-goals for the first release
 
 - No unrestricted autonomous root access.
 - No automatic execution of arbitrary model-generated shell strings.
@@ -229,7 +233,7 @@ Record baseline single-node latency, tokens/second, tool-call validity, task com
 - No mandatory GPU or FPGA dependency.
 - No broad long-running benchmark sweeps before the short pilot passes.
 
-## 9. References
+## 10. References
 
 - Qwen3 llama.cpp guide: https://github.com/QwenLM/Qwen3/blob/main/docs/source/run_locally/llama.cpp.md
 - Qwen-Agent: https://github.com/QwenLM/Qwen-Agent
