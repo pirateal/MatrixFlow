@@ -49,6 +49,9 @@ jobs:
           if waited>300: raise SystemExit("ACQUISITION_WINDOW_EXCEEDED")
           PY
 
+      - name: Compile MFC1 transport and Pinggy mesh probe
+        run: python3 -m py_compile experiments/network_controller/protocol.py experiments/github_native_fabric/pinggy_two_node_probe.py
+
       - name: Start local service and Pinggy TCP tunnel
         run: python3 experiments/github_native_fabric/pinggy_two_node_probe.py serve --role "${{ matrix.role }}" --out pinggy-endpoint
 
