@@ -188,6 +188,7 @@ module tb_matrixflow_fp4_async_sram_bus_wrapper;
                 $fatal(1, "host still drives DQ during read");
 
             wait (out_req === 1'b1);
+            #0.001; // allow SRAM DQ and the tile's split read-data path to settle
             expected = fp4_nonlinear(left_data, top_data);
             if (out_data !== expected[3:0])
                 $fatal(1, "physical SRAM bus read mismatch %0d,%0d: got=%h expected=%h DQ=%h tile_dout=%h tile_pin=%h pair=%h req=%b mem_oe=%b done=%b CE=%b OE=%b WE=%b host_oe=%b",
