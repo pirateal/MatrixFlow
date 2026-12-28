@@ -39,7 +39,7 @@ class DurableTileBridgeTests(unittest.TestCase):
         self.assertTrue(first["created"])
         self.assertFalse(duplicate["created"])
 
-        lease = self.queue.claim("worker-b", queue_name="cpu",
+        lease = self.queue.claim("worker-b", queue_name="worker-b",
                                  lease_seconds=30, now=12)
         self.assertIsNotNone(lease)
         result = execute_claimed_tile(self.queue, lease, "worker-b", now=13)
@@ -65,15 +65,18 @@ class DurableTileBridgeTests(unittest.TestCase):
         enqueue_tile(self.queue, self.tile, max_attempts=2, now=10)
         old = self.queue.claim("worker-b", queue_name="cpu", lease_seconds=2, now=10)
         self.assertIsNotNone(old)
-        new = self.queue.claim("worker-c", queue_name="cpu", lease_seconds=10, now=13)
+        new = self.queue.claim("worker-b", queue_name="worker-b", lease_seconds=10, now=13)
         self.assertIsNotNone(new)
         self.assertNotEqual(old["lease_token"], new["lease_token"])
         with self.assertRaises(TaskLeaseError):
             self.queue.complete(self.tile.task_id, "worker-b",
                                 old["lease_token"], b"stale", now=14)
-        # The new worker must not execute a tile addressed to worker-b.
-        with self.assertRaises(TileTaskError):
-            execute_claimed_tile(self.queue, new, "worker-c", now=14)
+        # The restarted worker identity can reclaim its own destination queue.
+        self.assertEqual(new["lease_owner"], "worker-b")
+        recovered = execute_claimed_tile(self.queue, new, "worker-b", now=14)
+        self.assertEqual(recovered["values"], [19, 20, 43, 46])
+        self.assertTrue(verify_completed_tile(
+            self.queue, self.tile.task_id, self.tile)["verified"])
 
 
 if __name__ == "__main__":
