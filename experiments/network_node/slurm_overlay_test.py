@@ -9,7 +9,7 @@ RESULT 3 0000000000000004
 TASK_TIME 0 987654321
 """
 hashes, timings = parse(serial)
-assert set(hashes) == {0, 1, 2, 3}
+assert set(hashes) == set(range(7))
 assert timings == {0: 987654321}
 
 parallel = """RESULT 2 0000000000000003
