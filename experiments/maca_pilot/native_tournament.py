@@ -158,8 +158,8 @@ def benchmark_shape(name, m, k, n, index, kernels, capacities, candidate_tiles):
     win_lattice = min(lattice_candidates, key=lambda x: x["median_ms"])
     input_i8 = int(a.nbytes + b.nbytes)
     input_fp4 = int(packed_a.nbytes + packed_b.nbytes)
-    lattice_bytes = int(sum(x.nbytes for x in lattice_inputs.values()) /
-                        max(1, len(lattice_inputs))) if lattice_inputs else 0
+    first_lattice_pair = next(iter(lattice_inputs.values()), None)
+    lattice_bytes = int(sum(x.nbytes for x in first_lattice_pair)) if first_lattice_pair else 0
     output_bytes = int(m * n * np.dtype(np.int32).itemsize)
     work_i8 = input_i8 + output_bytes
     work_fp4 = input_fp4 + output_bytes
