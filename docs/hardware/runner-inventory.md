@@ -98,3 +98,8 @@ The runtime-dispatched FP4 kernel now has both NEON and SVE backends on Linux/AA
 ## ADD4 instruction integrated into all three computer representations
 
 The shared native C and Python reference engines now include ADD4, an instruction that independently adds both packed FP4 lanes and writes separate lane carry flags. All 65,536 source-byte pairs passed for FP4-packed, hexadecimal-matrix and multidimensional register storage on x86-64 and ARM64. The test and measurement boundaries are documented in the three-computer ADD4 verification report for 2026-12-28.
+
+
+## VADD4: SIMD-backed batch instruction in all three computers
+
+VADD4 now gathers two memory ranges from each computer representation, runs independent FP4-lane addition through the runtime-selected SIMD backend, and writes the sum and carry ranges back through that representation's own memory accessors. It passed on Intel Xeon x86-64 with AVX-512 and Arm Neoverse-N2 with SVE. The three representations produced identical VADD4 state checksums on both platforms. Full measurements, hardware fingerprints and artifacts are recorded in the VADD4 integrated three-computer report dated 2026-12-28.
