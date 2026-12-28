@@ -64,6 +64,15 @@ This validates live, bidirectional, application-level TCP communication between 
 
 It does not yet prove a transparent IP overlay, MVTCP/TUN integration over Pinggy, RDMA, persistent worker identities, production authentication, or production-grade end-to-end encryption. The endpoints are temporary public TCP addresses and the test payloads are non-sensitive diagnostic data.
 
-## Next communication milestone
+## Current status and next communication milestone
 
-Reuse the existing MatrixFlow MFC1/MVTCP identity and packet layers above this working TCP transport. The first five-node MFC1-over-Pinggy binary exchange now passes. Next test repeated messages over persistent TCP sessions, reconnect handling and MVT1 IP-packet encapsulation. Do not replace the previously validated MFC1 reverse-controller or MVTCP implementation.
+**Completed:** five-runner full-mesh TCP reachability through Pinggy; native MFC1 framing; per-message integrity-checked acknowledgements; and persistent peer sessions carrying multiple sequential DATA/ACK exchanges. The persistent-session run is the current baseline: 20/20 directed sessions, 80/80 DATA messages acknowledged, and 1.25 MiB verified.
+
+**Next, in order:**
+
+1. Add a bounded disconnect/reconnect test to a persistent MFC1 session. Deliberately close a peer socket, reconnect through the published endpoint, revalidate peer identity, and verify delivery/acknowledgement without silently losing or duplicating a message. Record the recovery outcome and timings.
+2. Run a small, bounded repeated-message stress test on the same five-worker maximum. Keep payload sizes and message counts controlled; do not launch a broad runner sweep.
+3. Encapsulate existing MVTCP/IP packet structures over the proven MFC1 TCP transport. Reuse the repository's existing `ip_packet.py`, `OverlayRouter` and tests after checking their current branch/path and compatibility. Verify packet boundaries, routing, hop-limit/source validation and payload integrity end to end.
+4. Consider Linux TUN integration only after MVTCP-over-MFC1 packet transport passes.
+
+Do not replace the previously validated MFC1 reverse-controller or MVTCP implementation. Keep Pinggy's role explicit: it supplies public TCP forwarding through an outbound reverse SSH tunnel. This is live TCP stream transport, not direct private-IP connectivity, transparent IP networking, or RDMA/RoCE. Measure and report those capabilities separately.
