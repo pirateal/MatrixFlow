@@ -73,3 +73,38 @@ The benchmark is intentionally short and staged. It does not launch a large runn
 6. **Compare transports:** TCP and UDP loopback first; then multi-runner MFC1 TCP with compact batched payloads. Network time and CPU datapath time must remain separate.
 
 The key hardware question is whether MatrixFlow can make packet handling a batch-oriented, cache-local dataflow circuit with less per-packet instruction and memory overhead, then map the same exact logic into FPGA fabric.
+
+
+## 6. Initial software benchmark results
+
+The first benchmark completed successfully in run [52207793490](https://github.com/pirateal/MatrixFlow/actions/runs/52207793490). It used an AMD EPYC 9V74 runner with 32 MiB reported L3. All 3 sizes passed exact scalar/bit-sliced output comparison.
+
+| Packets | Working set (input + output) | Scalar packets/s | Initial 16-minterm bit-sliced packets/s | Ratio |
+|---:|---:|---:|---:|---:|
+| 1,024 | 0.125 MiB | 67.72 M | 18.02 M | 0.266× |
+| 4,096 | 0.5 MiB | 62.90 M | 18.20 M | 0.289× |
+| 32,768 | 4 MiB | 44.94 M | 10.05 M | 0.224× |
+
+The first bit-sliced kernel was slower because it formed 16 minterm masks per symbol and then reconstructed every packet lane.
+
+A second implementation replaced the minterm decoder with a minimized Boolean network for the same nonlinear function. Run [52207878130](https://github.com/pirateal/MatrixFlow/actions/runs/52207878130) passed all exactness checks on an Intel Xeon Platinum 8370C runner with 48 MiB reported L3:
+
+| Packets | Working set | Scalar packets/s | Minimized Boolean bit-sliced packets/s | Ratio |
+|---:|---:|---:|---:|---:|
+| 1,024 | 0.125 MiB | 56.05 M | 16.22 M | 0.289× |
+| 4,096 | 0.5 MiB | 48.70 M | 16.34 M | 0.335× |
+| 32,768 | 4 MiB | 44.03 M | 15.51 M | 0.352× |
+
+The second runner is a different CPU allocation, so the two runs are not a controlled before/after speed comparison. Within the second run, the bit-sliced software implementation still trails the scalar reference by about 2.8–3.5×. This is the main engineering finding: converting array-of-structures packets into bit planes and back costs more than this small scalar transform. The next software design should keep packet payloads in plane form across multiple operations, so transposition is amortized instead of repeated for every operation.
+
+## 7. Clock-free combinational RTL prototype
+
+A separate synthesizable SystemVerilog module now implements the same 4-bit nonlinear FP4 transform over a 64-bit packet payload containing 16 symbols. It also calculates ingress and egress XOR checksums, preserves the destination field, and exposes valid/ready backpressure and an invalid-packet drop indication.
+
+The RTL has **no clock input and no state registers**. It is a combinational logic block. This is a genuine clock-free combinational circuit description, but not a complete asynchronous NIC: when integrated into a conventional FPGA system, surrounding interfaces and timing constraints still matter. The absence of a clock port does not mean zero propagation delay or unlimited throughput. Synthesis and timing analysis are needed to estimate achievable frequency/handshake rate when connected to registered interfaces.
+
+RTL files:
+- `experiments/cache_nic/rtl/matrixflow_cache_nic_core.sv`
+- `experiments/cache_nic/rtl/tb_matrixflow_cache_nic_core.sv`
+
+The testbench checks every FP4 symbol at every payload position, 512 deterministic multi-symbol packets, checksum rejection, and downstream backpressure. The workflow now includes Icarus Verilog simulation and Yosys synthesis/statistics. The RTL verification result is pending its own workflow completion and must not be treated as passed until then.
