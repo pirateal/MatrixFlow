@@ -126,6 +126,8 @@ class OverlayRouter:
         self.links_ready = threading.Event()
         self.reports = {}
         self.reports_ready = threading.Event()
+        self.slurm_done = threading.Event()
+        self.slurm_completion = None
         self.closed = False
 
     def register_link(self, node_id, stream_socket, start_reader=True):
@@ -254,6 +256,36 @@ class OverlayRouter:
             closed_end.close()
             return mux_end
 
+        if kind == "slurm_complete":
+            if source_node != "worker-01" or metadata.get("node_id") != source_node:
+                raise PermissionError("only worker-01 may report Slurm completion")
+            status = metadata.get("status")
+            detail = metadata.get("detail", "")
+            report = metadata.get("report")
+            if status not in ("done", "failed"):
+                raise ValueError("invalid Slurm completion status")
+            if not isinstance(detail, str) or len(detail) > 1200:
+                raise ValueError("invalid Slurm completion detail")
+            if status == "done" and not isinstance(report, dict):
+                raise ValueError("successful Slurm completion requires a benchmark report")
+            if report is not None and (
+                not isinstance(report, dict) or
+                len(json.dumps(report, sort_keys=True)) > 8192
+            ):
+                raise ValueError("Slurm benchmark report is invalid or too large")
+            completion = {"worker": source_node, "status": status,
+                          "detail": detail, "report": report}
+            with self.lock:
+                if self.slurm_completion is not None:
+                    raise PermissionError("Slurm completion was already reported")
+                self.slurm_completion = completion
+                self.slurm_done.set()
+            print("SLURM_COMPLETION_REPORTED " +
+                  json.dumps(completion, sort_keys=True), flush=True)
+            mux_end, closed_end = socket.socketpair()
+            closed_end.close()
+            return mux_end
+
         raise PermissionError("overlay stream type is not allowlisted")
 
     def stats(self):
@@ -363,7 +395,7 @@ class OverlayController:
 
             if not self.ready.wait(240):
                 raise TimeoutError("all four workers did not authenticate")
-            self.done.wait(300)
+            self.done.wait()
 
         except Exception as exc:
             print(json.dumps({"event": "worker_session_error", "worker": node_id,
@@ -597,7 +629,12 @@ def worker_main(args):
             while not mux._closed.wait(0.05):
                 readable, _, _ = select.select([stream], [], [], 0.1)
                 if readable:
-                    packet = recv_ip_packet(stream)
+                    try:
+                        packet = recv_ip_packet(stream)
+                    except ConnectionError:
+                        if slurm_done.is_set():
+                            break
+                        raise
                     if packet is not None:
                         _, destination_ip = validate_ipv4(packet)
                         if destination_ip != virtual_ip:
@@ -610,6 +647,8 @@ def worker_main(args):
                 if slurm_done.is_set() and slurm_errors:
                     raise slurm_errors[0]
             slurm_thread.join(timeout=2)
+            if slurm_done.is_set() and not slurm_errors:
+                print("SLURM_OVERLAY_WORKER_CLOSE_PASS " + node_id, flush=True)
         else:
             # Keep the TUN and multiplexed link alive until the controller has
             # received all four reports and closes the fabric.
@@ -663,7 +702,18 @@ def controller_main(args):
             "reports": controller.router.reports,
             "router_stats": controller.router.stats(),
         }, sort_keys=True), flush=True)
-        if args.hold_after_report:
+        if args.slurm_timeout:
+            print("SLURM_OVERLAY_WAITING_FOR_COMPLETION", flush=True)
+            if not controller.router.slurm_done.wait(args.slurm_timeout):
+                raise TimeoutError("worker-01 did not report Slurm benchmark completion")
+            completion = controller.router.slurm_completion
+            if completion is None:
+                raise AssertionError("completion event was set without a report")
+            print("SLURM_OVERLAY_COMPLETION " +
+                  json.dumps(completion, sort_keys=True), flush=True)
+            if completion["status"] != "done":
+                raise RuntimeError("Slurm benchmark failed: " + completion["detail"])
+        elif args.hold_after_report:
             print("SLURM_OVERLAY_HOLD_SECONDS " + str(args.hold_after_report), flush=True)
             time.sleep(args.hold_after_report)
         return 0
@@ -687,6 +737,7 @@ def main():
     c.add_argument("--issue-number", type=int, default=ISSUE_NUMBER)
     c.add_argument("--timeout", type=int, default=210)
     c.add_argument("--hold-after-report", type=int, default=0)
+    c.add_argument("--slurm-timeout", type=int, default=0)
 
     w = sub.add_parser("worker")
     w.add_argument("--node-id", choices=sorted(NODE_IPS), required=True)
