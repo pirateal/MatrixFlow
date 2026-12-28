@@ -112,7 +112,8 @@ def timed(args):
     return wall_seconds, hashes, task_times_ns, critical_path_seconds
 
 def benchmark():
-    total_iterations = 4 * 30_000_000
+    iterations_per_segment = 3_000_000_000
+    total_iterations = 4 * iterations_per_segment
     end=time.monotonic()+150
     while time.monotonic()<end:
         r=run(["sinfo","-N","-h","-o","%N %T"],10,False)
@@ -141,7 +142,7 @@ def benchmark():
     run(["g++","-O3","-march=native","-std=c++17","-Wall","-Wextra","-Werror",str(src),"-o","/tmp/mf-slurm-bench"],60)
     binary="/tmp/mf-slurm-bench"
     modes = [
-        ("serial_one_task", ["-N1","-n1","-w","worker-01",binary,"4"]),
+        ("serial_one_task", ["-N1","-n1","-w","worker-01",binary,"4",str(iterations_per_segment)]),
         ("one_node_four_tasks", ["-N1","-n4","-w","worker-01","--ntasks-per-node=4",binary,"4"]),
         ("four_nodes_four_tasks", ["-N4","-n4","--ntasks-per-node=1",binary,"4"]),
     ]
@@ -188,8 +189,9 @@ def benchmark():
         "nodes": list(IPS),
         "observed_hosts": hosts,
         "visible_logical_cpus_per_node": visible_cpus,
-        "iterations_per_segment": 30_000_000,
+        "iterations_per_segment": iterations_per_segment,
         "total_segment_iterations": total_iterations,
+        "workload_scale_vs_previous": iterations_per_segment // 30_000_000,
         "warmups": warmups,
         "srun_wall_medians_seconds": {
             name: round(value,3) for name,value in wall_medians.items()
