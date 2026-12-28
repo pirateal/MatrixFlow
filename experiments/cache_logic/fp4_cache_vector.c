@@ -34,10 +34,10 @@ static inline uint32_t fabric(uint32_t k) {
 static double now_s(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (double)t.tv_sec+(double)t.tv_nsec*1e-9;}
 static uint32_t rng(uint32_t*s){*s^=*s<<13;*s^=*s>>17;*s^=*s<<5;return *s;}
 static uint32_t *make_table(void){uint32_t*t=aligned_alloc(64,DOMAIN*sizeof(uint32_t));if(!t)return NULL;for(uint32_t k=0;k<DOMAIN;k++)t[k]=fabric(k);return t;}
-static uint32_t *make_keys(int sequential){uint32_t*k=malloc(KEY_COUNT*sizeof(uint32_t));if(!k)return NULL;uint32_t s=0x6d667032u;for(uint32_t i=0;i<KEY_COUNT;i++)k[i]=sequential?(i*2654435761u)&(DOMAIN-1u):rng(&s)&(DOMAIN-1u);return k;}
+static uint32_t *make_keys(int sequential){uint32_t*k=malloc(KEY_COUNT*sizeof(uint32_t));if(!k)return NULL;uint32_t s=0x6d667032u;for(uint32_t i=0;i<KEY_COUNT;i++)k[i]=sequential?(i&(DOMAIN-1u)):rng(&s)&(DOMAIN-1u);return k;}
 static int verify(const uint32_t*t){for(uint32_t k=0;k<DOMAIN;k++)if(t[k]!=fabric(k)){fprintf(stderr,"VERIFY_FAIL %u\n",k);return 0;}return 1;}
-static uint32_t run_scalar(const uint32_t*t,const uint32_t*k){uint32_t acc=0;for(unsigned p=0;p<PASSES;p++)for(uint32_t i=0;i<KEY_COUNT;i++)acc^=t[k[i]];return acc;}
-static uint32_t run_unrolled(const uint32_t*t,const uint32_t*k){uint32_t a=0,b=0,c=0,d=0,e=0,f=0,g=0,h=0;for(unsigned p=0;p<PASSES;p++)for(uint32_t i=0;i<KEY_COUNT;i+=8){a^=t[k[i]];b^=t[k[i+1]];c^=t[k[i+2]];d^=t[k[i+3]];e^=t[k[i+4]];f^=t[k[i+5]];g^=t[k[i+6]];h^=t[k[i+7]];}return a^b^c^d^e^f^g^h;}
+static uint32_t run_scalar(const uint32_t*t,const uint32_t*k){uint32_t acc=0;for(unsigned p=0;p<PASSES;p++){uint32_t salt=(p*0x9e37u)&(DOMAIN-1u);for(uint32_t i=0;i<KEY_COUNT;i++)acc+=t[k[i]^salt];}return acc;}
+static uint32_t run_unrolled(const uint32_t*t,const uint32_t*k){uint32_t a=0,b=0,c=0,d=0,e=0,f=0,g=0,h=0;for(unsigned p=0;p<PASSES;p++){uint32_t salt=(p*0x9e37u)&(DOMAIN-1u);for(uint32_t i=0;i<KEY_COUNT;i+=8){a+=t[k[i]^salt];b+=t[k[i+1]^salt];c+=t[k[i+2]^salt];d+=t[k[i+3]^salt];e+=t[k[i+4]^salt];f+=t[k[i+5]^salt];g+=t[k[i+6]^salt];h+=t[k[i+7]^salt];}}return a+b+c+d+e+f+g+h;}
 #if defined(__x86_64__) || defined(__i386__)
 __attribute__((target("avx2")))
 static uint32_t run_avx2(const uint32_t*t,const uint32_t*k){
@@ -48,7 +48,7 @@ static uint32_t run_avx2(const uint32_t*t,const uint32_t*k){
   acc=_mm256_xor_si256(acc,v);
  }
  uint32_t lanes[8];_mm256_storeu_si256((__m256i*)lanes,acc);
- return lanes[0]^lanes[1]^lanes[2]^lanes[3]^lanes[4]^lanes[5]^lanes[6]^lanes[7];
+ return lanes[0]+lanes[1]+lanes[2]+lanes[3]+lanes[4]+lanes[5]+lanes[6]+lanes[7];
 }
 #endif
 static void report(const char*pattern,const char*mode,uint32_t value,double sec){sink^=value;printf("VECTOR_CASE pattern=%s mode=%s ops=%llu seconds=%.6f ops_per_second=%.0f ns_per_op=%.3f checksum=%u\n",pattern,mode,(unsigned long long)TOTAL_OPS,sec,(double)TOTAL_OPS/sec,sec*1e9/(double)TOTAL_OPS,value);}
@@ -68,7 +68,7 @@ int main(void){
  printf("MATRIXFLOW_VECTOR_LUT_VERIFY_PASS domain=%u table_bytes=%u key_count=%u key_bytes=%u passes=%u\n",DOMAIN,DOMAIN*4u,KEY_COUNT,KEY_COUNT*4u,PASSES);
  int avx2=0;
 #if defined(__x86_64__) || defined(__i386__)
- avx2=__builtin_cpu_supports("avx2");
+ avx2=!!__builtin_cpu_supports("avx2");
 #endif
  printf("CPU_FEATURE avx2=%d\n",avx2);
  bench_pattern("random",t,random,avx2);
