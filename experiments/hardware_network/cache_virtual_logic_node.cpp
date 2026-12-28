@@ -56,8 +56,9 @@ int main(int argc,char**argv) {
     for(unsigned a=0;a<16;a++) for(unsigned b=0;b<16;b++) {
         const uint8_t nonlinear=uint8_t((a&b)^(a|rot4(uint8_t(b))));
         const uint8_t expected=uint8_t((rot4(nonlinear)^(a^b)^((a+b)&15))&15);
-        const uint8_t actual=logic_byte(uint8_t(a),uint8_t(b))&15;
-        if(actual!=expected) { std::cerr<<"FP4_TRUTH_TABLE_FAIL a="<<a<<" b="<<b<<"\\n"; return 5; }
+        const uint8_t actual=logic_byte(uint8_t(a|(a<<4)),uint8_t(b|(b<<4)));
+        const uint8_t expected_byte=uint8_t(expected|(expected<<4));
+        if(actual!=expected_byte) { std::cerr<<"FP4_TRUTH_TABLE_FAIL a="<<a<<" b="<<b<<"\\n"; return 5; }
     }
     std::cout<<"FP4_TRUTH_TABLE_TESTS=256 PASS\\n";
     const std::array<size_t,3> sizes={4096,32768,262144};
@@ -68,7 +69,7 @@ int main(int argc,char**argv) {
     for(size_t i=0;i<sizes.size();i++) {
         checksums[i]=run_size(sizes[i],node,passes,final_output,elapsed[i]);
         const double ops=double(sizes[i])*2.0*double(passes)*4.0;
-        std::cout<<"CACHE_LOGIC_NODE="<<node<<" working_set_bytes="<<sizes[i]
+        std::cout<<"CACHE_LOGIC_NODE="<<node<<" working_set_total_bytes="<<(sizes[i]*3)<<" bytes_per_plane="<<sizes[i]
                  <<" passes="<<passes<<" logic_ops_s="<<std::fixed<<std::setprecision(0)
                  <<ops/elapsed[i]<<" checksum="<<checksums[i]<<"\n";
     }

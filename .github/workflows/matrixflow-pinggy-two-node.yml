@@ -69,7 +69,7 @@ jobs:
           import json, pathlib
           r=json.loads(pathlib.Path("cache-node-report.json").read_text())
           assert len(r["working_sets"]) == 3
-          assert [x["bytes"] for x in r["working_sets"]] == [4096,32768,262144]
+          assert [x["working_set_bytes"] for x in r["working_sets"]] == [12288,98304,786432]
           assert pathlib.Path("node-payload.bin").stat().st_size == 16384
           print("CACHE_RESIDENT_FP4_ENGINE=PASS")
           print("CACHE_WORKING_SET_SIZES=4KiB,32KiB,256KiB")
