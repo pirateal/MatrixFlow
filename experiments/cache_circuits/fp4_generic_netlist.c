@@ -75,7 +75,8 @@ static int compile_graph(const graph*g,program*p){
             }
             if(ready){done[i]=1;p->order[p->n++]=i;progress=1;}
         }
-        if(!progress){fprintf(stderr,"compile stalled pass=%u nodes=%u\\n",pass,g->n);for(unsigned k=0;k<g->n;k++)if(!done[k])fprintf(stderr," pending node=%u a=%u b=%u\\n",k,g->g[k].a,g->g[k].b);return 0;}
+        if(p->n==g->n)break;
+        if(!progress)return 0;
     }
     for(unsigned i=0;i<OUTPUTS;i++){
         if(g->out[i]>=INPUTS+g->n){fprintf(stderr,"output wire invalid index=%u wire=%u n=%u\\n",i,g->out[i],g->n);return 0;}
