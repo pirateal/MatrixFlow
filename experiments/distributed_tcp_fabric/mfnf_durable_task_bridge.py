@@ -22,11 +22,12 @@ class TileTaskError(ValueError):
     """Invalid tile task or result."""
 
 
-def enqueue_tile(queue: Any, envelope: TileEnvelope, *, queue_name: str = "cpu",
+def enqueue_tile(queue: Any, envelope: TileEnvelope, *, queue_name: str | None = None,
                  max_attempts: int = 3, now: float | None = None) -> dict[str, Any]:
-    """Durably enqueue a tile; identical task IDs are idempotent."""
+    """Durably enqueue to the addressed worker queue; identical IDs are idempotent."""
+    target_queue = envelope.destination_worker if queue_name is None else queue_name
     return queue.enqueue(
-        envelope.task_id, envelope.encode(), queue_name=queue_name,
+        envelope.task_id, envelope.encode(), queue_name=target_queue,
         task_type=TASK_TYPE, max_attempts=max_attempts, now=now,
     )
 
