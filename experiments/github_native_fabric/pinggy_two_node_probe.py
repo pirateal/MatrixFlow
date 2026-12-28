@@ -27,22 +27,29 @@ def listener(role, run_id, duration):
         except socket.timeout: continue
         with conn:
             conn.settimeout(5)
-            try:
-                msg, payload = recv_mfc1(conn)
-                digest = hashlib.sha256(payload).hexdigest()
-                valid = (msg.get("protocol") == "MFC1" and msg.get("run_id") == run_id
-                         and msg.get("target") == role and msg.get("source") in ROLES
-                         and msg.get("kind") == "DATA" and len(payload) == msg.get("payload_bytes"))
-                ack = encode_frame({
-                    "kind": "ACK", "run_id": run_id, "source": role,
-                    "target": msg.get("source"), "message_id": msg.get("message_id"),
-                    "nonce": msg.get("nonce"), "accepted_bytes": len(payload),
-                    "payload_sha256": digest, "accepted": bool(valid)
-                }, b"")
-                conn.sendall(ack)
-                print(f"PINGGY_INBOUND_{'PASS' if valid else 'REJECT'} role={role} bytes={len(payload)} sha256={digest}", flush=True)
-            except Exception as exc:
-                print(f"PINGGY_INBOUND_ERROR role={role} error={type(exc).__name__}:{exc}", flush=True)
+            while True:
+                try:
+                    msg, payload = recv_mfc1(conn)
+                except ConnectionError:
+                    break
+                try:
+                    digest = hashlib.sha256(payload).hexdigest()
+                    valid = (msg.get("protocol") == "MFC1" and msg.get("run_id") == run_id
+                             and msg.get("target") == role and msg.get("source") in ROLES
+                             and msg.get("kind") == "DATA" and len(payload) == msg.get("payload_bytes"))
+                    ack = encode_frame({
+                        "kind": "ACK", "run_id": run_id, "source": role,
+                        "target": msg.get("source"), "message_id": msg.get("message_id"),
+                        "nonce": msg.get("nonce"), "accepted_bytes": len(payload),
+                        "payload_sha256": digest, "accepted": bool(valid)
+                    }, b"")
+                    conn.sendall(ack)
+                    print(f"PINGGY_INBOUND_{'PASS' if valid else 'REJECT'} role={role} bytes={len(payload)} sha256={digest}", flush=True)
+                    if not valid:
+                        break
+                except Exception as exc:
+                    print(f"PINGGY_INBOUND_ERROR role={role} error={type(exc).__name__}:{exc}", flush=True)
+                    break
     srv.close()
 
 def artifact_names():
@@ -162,32 +169,35 @@ def main():
             if peer==role: continue
             ep=json.loads((pathlib.Path(a.peers)/("mf-pinggy-"+peer)/"endpoint.json").read_text())
             if ep.get("protocol")!=PROTO or ep.get("role")!=peer: raise SystemExit("Invalid peer endpoint")
-            nonce=hashlib.sha256(f"{run_id}:{role}:{peer}".encode()).hexdigest()[:24]
-            payload=bytes((i*17 + ROLES.index(role)*31) & 255 for i in range(16384))
-            digest=hashlib.sha256(payload).hexdigest()
-            msg=encode_frame({
-                "kind":"DATA","run_id":run_id,"source":role,"target":peer,
-                "message_id":nonce,"nonce":nonce,"content_type":"application/octet-stream"
-            },payload)
-            start=time.perf_counter(); status="FAIL"; detail=""
+            base_nonce=hashlib.sha256(f"{run_id}:{role}:{peer}".encode()).hexdigest()[:20]
+            start=time.perf_counter(); status="FAIL"; detail=""; digests=[]
             try:
                 addresses=socket.getaddrinfo(ep["host"],ep["port"],family=socket.AF_INET,type=socket.SOCK_STREAM)
                 if not addresses: raise OSError("no IPv4 address for Pinggy endpoint")
                 family,socktype,proto,_,sockaddr=addresses[0]
                 with socket.socket(family,socktype,proto) as sock:
-                    sock.settimeout(12); sock.connect(sockaddr)
-                    sock.settimeout(8); sock.sendall(msg); reply,ack_payload=recv_mfc1(sock)
-                elapsed=(time.perf_counter()-start)*1000
-                if (reply.get("protocol")=="MFC1" and reply.get("kind")=="ACK"
-                    and reply.get("accepted") is True and reply.get("source")==peer
-                    and reply.get("target")==role and reply.get("message_id")==nonce
-                    and reply.get("nonce")==nonce and reply.get("accepted_bytes")==len(payload)
-                    and reply.get("payload_sha256")==digest and ack_payload==b""): status="PASS"
-                else: detail="invalid_mfc1_ack"
+                    sock.settimeout(12); sock.connect(sockaddr); sock.settimeout(8)
+                    for sequence in range(4):
+                        nonce=f"{base_nonce}-{sequence}"
+                        payload=bytes((i*17 + ROLES.index(role)*31 + sequence*13) & 255 for i in range(16384))
+                        digest=hashlib.sha256(payload).hexdigest(); digests.append(digest)
+                        frame=encode_frame({
+                            "kind":"DATA","run_id":run_id,"source":role,"target":peer,
+                            "message_id":nonce,"nonce":nonce,"sequence":sequence,
+                            "content_type":"application/octet-stream"
+                        },payload)
+                        sock.sendall(frame); reply,ack_payload=recv_mfc1(sock)
+                        valid=(reply.get("protocol")=="MFC1" and reply.get("kind")=="ACK"
+                            and reply.get("accepted") is True and reply.get("source")==peer
+                            and reply.get("target")==role and reply.get("message_id")==nonce
+                            and reply.get("nonce")==nonce and reply.get("accepted_bytes")==len(payload)
+                            and reply.get("payload_sha256")==digest and ack_payload==b"")
+                        if not valid: raise ValueError(f"invalid MFC1 ACK for message {sequence}")
+                elapsed=(time.perf_counter()-start)*1000; status="PASS"
             except Exception as exc:
                 elapsed=None; detail=type(exc).__name__+":"+str(exc)
             print(f"PINGGY_EDGE_{status} {role}->{peer} latency_ms={elapsed if elapsed is not None else 'NA'} detail={detail}")
-            records.append({"source":role,"target":peer,"status":status,"latency_ms":elapsed,"payload_bytes":len(payload),"sha256":digest,"detail":detail})
+            records.append({"source":role,"target":peer,"status":status,"latency_ms":elapsed,"messages":4,"payload_bytes":65536,"sha256s":digests,"detail":detail})
             results.append(status)
         result_path=pathlib.Path(a.result); result_path.parent.mkdir(parents=True,exist_ok=True)
         result_path.write_text(json.dumps({"role":role,"records":records},indent=2))
