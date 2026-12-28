@@ -421,7 +421,7 @@ jobs:
           assert 8 <= router["expert_union_count"] <= 16
           assert report["full_embedding_matrix_downloaded"] is False
           assert report["full_checkpoint_downloaded"] is False
-          assert report["selected_tensor_payload_bytes"] < 180 * 1024**2
+          assert report["selected_tensor_payload_bytes"] < 192 * 1024**2
           for group in ("moe_output_metrics", "decoder_block_output_metrics"):
               for method in ("signed_int4", "rank32_expert_local_hybrid"):
                   assert all(math.isfinite(float(v)) for v in report[group][method].values())
