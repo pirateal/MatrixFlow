@@ -6,7 +6,10 @@ import argparse
 import json
 import socket
 import hmac
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "network_controller"))
 
 from durable_task_queue import DurableTaskQueue
 from mfnf_coordinator_session import dispatch_one_queued_tile
