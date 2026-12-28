@@ -25,15 +25,11 @@ jobs:
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
           sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
       - name: Start relay and publish temporary endpoint
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPOSITORY: ${{ github.repository }}
-          GH_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          export MF_EI_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          MF_EI_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
           echo "::add-mask::$MF_EI_TOKEN"
-          echo "$MF_EI_TOKEN" > /tmp/mf-ei-token
+          printf '%s\n' "$MF_EI_TOKEN" > /tmp/mf-ei-token
           nohup env MF_EI_TOKEN="$MF_EI_TOKEN" python experiments/embodied_intelligence/live/relay.py >/tmp/mf-ei-relay.log 2>&1 &
           for i in $(seq 1 30); do grep -q MF_EI_RELAY_READY /tmp/mf-ei-relay.log && break; sleep 1; done
           grep -q MF_EI_RELAY_READY /tmp/mf-ei-relay.log
@@ -60,7 +56,13 @@ jobs:
             echo "Windows setup: see `experiments/embodied_intelligence/live/README.md` on branch `mf-embodied-intelligence-live`."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "MF_EI_TUNNEL_READY=true"
-          sleep 1500
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-ei-bootstrap
+          path: /tmp/mf-ei-bootstrap/
+          retention-days: 1
+      - name: Keep relay alive for workers and Windows observer
+        run: sleep 1500
       - name: Stop relay and tunnel
         if: always()
         run: |
@@ -69,7 +71,6 @@ jobs:
 
   vision:
     name: Runner 1 — vision worker
-    needs: coordinator
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -100,7 +101,6 @@ jobs:
 
   spatial:
     name: Runner 2 — spatial worker
-    needs: coordinator
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
