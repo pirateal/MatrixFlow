@@ -195,9 +195,25 @@ Use explicit failure codes such as `RENDEZVOUS_NOT_FOUND`, `EDGE_UNREACHABLE`, `
 - MHRF / distributed CPU workload integration runs only after Gate C.
 - External Cloudflare hostname/Access configuration is reviewed and tested separately; no internal peer port is made public.
 
-**Current status:** code and workflows for the TLS-wrapped two-worker service relay and TLS-wrapped four-worker TUN path have been added to this branch. The local and hosted validations have not yet been observed passing. Do not call the system production-secure or fully qualified until the test jobs complete and their results are reviewed.
+**Current status:** the local TLS, MuxTunnel, two-peer service-routing, and four-client TUN-router gates have passed in GitHub Actions. The first separate-hosted-runner attempt reached the rendezvous record but both worker jobs failed before the WebSocket/TLS handshake because their resolvers could not resolve the temporary Quick Tunnel hostname. A later controller-side DNS readiness check using system DNS alone also failed. A revised run now tests the same system-DNS plus HTTPS DoH fallback used by workers; that hosted test is pending. Therefore cross-runner connectivity is not yet qualified, and the system is not production-secure or fully qualified.
 
-## 9. Engineering invariants
+## 9. Validation evidence (2026-12-28 UTC)
+
+The GitHub Actions local preflight at commit `92198f39ea856d51ecca02ab67a623d9c4bc91dc` passed:
+
+- TLS byte-stream suite: 5 tests, including TLS 1.3, correct pin, wrong-pin rejection, bidirectional transfer, and shutdown interruption.
+- Multiplexer suite: 4 concurrent streams, each transferring 262,165 bytes, with per-stream SHA-256 verification.
+- Two-peer reverse-bridge integration: worker-01 → worker-02 and worker-02 → worker-01 each transferred 262,180 bytes and returned the expected digest:
+  - worker-01 → worker-02: `1dd469ad64e4502b9abe90c53951b6ad7fd86b69fcdd4b92c843ba3793958c73`
+  - worker-02 → worker-01: `9c36afedd9a44be2cee4a5830121687e470d4cd9e0893337fa0d04f61fd2f3bf`
+- Router/handshake unit suite: 12 tests passed, covering source-IP spoofing, unregistered destinations, unsupported protocols, MTU, both packet directions, and worker admission.
+- Four-client local TUN/Mux integration: 4 authenticated local test clients, 8 directed IPv4 packets, 8,684 bytes, SHA-256 `1fb9d5959e50ff5ee03ee8715b9398896e80851ec492fa14a5d15bd7d467c750`.
+
+These integration tests use local sockets and simulated workers inside one hosted runner. They validate code paths, not network connectivity between distinct GitHub runner VMs.
+
+The hosted two-runner test is a separate gate. The first attempt retrieved the run-scoped rendezvous record from GitHub but repeatedly failed to resolve its `trycloudflare.com` hostname, so neither worker reached the WebSocket or TLS handshake. Extending retries did not fix this. One system-DNS-only controller check also failed. The updated DNS readiness step now calls the same system resolver and HTTPS DoH fallback as the worker connection code before publishing rendezvous. A successful cross-runner TLS and routing result is still required.
+
+## 10. Engineering invariants
 
 1. No raw worker credential is sent before the pinned inner TLS handshake.
 2. No route is accepted based only on a caller-supplied IP address.
