@@ -1,0 +1,999 @@
+name: MatrixFlow MoE runtime KV and tool-control validation
+
+on:
+  push:
+    branches:
+      - mf-moe-runtime-kv-tool-v1
+    paths:
+      - "experiments/moe_runtime_kv_tool/**"
+      - ".github/workflows/matrixflow-moe-runtime-kv-tool-v1.yml"
+  pull_request:
+    paths:
+      - "experiments/moe_runtime_kv_tool/**"
+      - ".github/workflows/matrixflow-moe-runtime-kv-tool-v1.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-moe-runtime-kv-tool-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runtime-reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile and test runtime
+        run: |
+          python -m py_compile experiments/moe_runtime_kv_tool/moe_runtime.py
+          python -m py_compile experiments/moe_runtime_kv_tool/tool_runtime.py
+          python -m py_compile experiments/moe_runtime_kv_tool/benchmark_runtime.py
+          cd experiments/moe_runtime_kv_tool
+          python -m unittest -v test_runtime
+      - name: Generate large-context capacity report
+        run: |
+          python experiments/moe_runtime_kv_tool/benchmark_runtime.py \
+            > moe-runtime-capacity-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("moe-runtime-capacity-report.json").read_text())
+          mixtral = report["profiles"][0]
+          assert mixtral["kv_bytes_per_token_fp16"] == 131072
+          assert mixtral["kv_contexts"]["32768"]["one_sequence_gib"] == 4.0
+          assert mixtral["kv_contexts"]["131072"]["one_sequence_gib"] == 16.0
+          cache = report["mixtral_128k_paged_cache"]
+          assert cache["logical_tokens"] == 131072
+          assert cache["physical_bytes"] >= cache["logical_bytes"]
+          qwen = report["profiles"][2]
+          assert qwen["kv_bytes_per_token_fp16"] == 98304
+          assert qwen["kv_contexts"]["131072"]["one_sequence_gib"] == 12.0
+          assert qwen["kv_contexts"]["262144"]["one_sequence_gib"] == 24.0
+          qwen_cache = report["qwen3_256k_paged_cache"]
+          assert qwen_cache["logical_tokens"] == 262144
+          assert qwen_cache["physical_bytes"] >= qwen_cache["logical_bytes"]
+          dispatch = report["qwen3_distributed_dispatch"]
+          assert dispatch["assignments"] == 16 * 8
+          assert len(dispatch["unique_workers_per_token"]) == 16
+          assert dispatch["estimated_total_bytes_per_layer"] > 0
+          print(json.dumps({
+              "mixtral_kv_bytes_per_token": mixtral["kv_bytes_per_token_fp16"],
+              "mixtral_32k_gib": mixtral["kv_contexts"]["32768"]["one_sequence_gib"],
+              "mixtral_128k_gib": mixtral["kv_contexts"]["131072"]["one_sequence_gib"],
+              "128k_page_count": cache["physical_pages"],
+              "128k_tier_usage": cache["tier_used_bytes"],
+              "qwen3_256k_kv_gib": qwen["kv_contexts"]["262144"]["one_sequence_gib"],
+              "qwen3_256k_pages": qwen_cache["physical_pages"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-moe-runtime-capacity-report
+          path: moe-runtime-capacity-report.json
+          if-no-files-found: error
+          retention-days: 30
+
+
+  checkpoint-bounded-expert-execution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install NumPy CPU reference
+        run: python -m pip install --disable-pip-version-check numpy
+      - name: Test BF16 decoder and Safetensors range handling
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile checkpoint_metadata.py checkpoint_expert_smoke.py
+          python -m unittest -v test_checkpoint_metadata test_checkpoint_expert_smoke
+      - name: Fetch one real expert and execute its CPU MLP path
+        run: |
+          python experiments/moe_runtime_kv_tool/checkpoint_expert_smoke.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --layer 0 --expert 0 \
+            --output qwen3-expert-0-cpu-smoke.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("qwen3-expert-0-cpu-smoke.json").read_text())
+          assert report["layer"] == 0 and report["expert"] == 0
+          assert len(report["tensors"]) == 3
+          assert report["payload_bytes_downloaded"] == 3 * 768 * 2048 * 2
+          assert report["payload_mib_downloaded"] == 9.0
+          assert report["full_checkpoint_bytes_downloaded"] is False
+          assert report["input_shape"] == [2048]
+          assert report["expert_hidden_shape"] == [768]
+          assert report["output_shape"] == [2048]
+          assert report["output_finite"] is True
+          assert report["output_norm_fp32"] > 0
+          assert all(len(item["sha256"]) == 64 for item in report["tensors"])
+          print(json.dumps({
+              "selected_expert": "layer 0 / expert 0",
+              "tensor_payload_bytes": report["payload_bytes_downloaded"],
+              "tensor_payload_mib": report["payload_mib_downloaded"],
+              "output_shape": report["output_shape"],
+              "output_norm_fp32": report["output_norm_fp32"],
+              "output_finite": report["output_finite"],
+              "full_checkpoint_downloaded": report["full_checkpoint_bytes_downloaded"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-expert-cpu-smoke
+          path: qwen3-expert-0-cpu-smoke.json
+          if-no-files-found: error
+          retention-days: 30
+
+  checkpoint-matrixflow-int4-lattice-comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install MatrixFlow CPU reference dependencies
+        run: |
+          python -m pip install --disable-pip-version-check numpy
+          python -m pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Compile and test MatrixFlow error metrics
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile checkpoint_matrixflow_fp4_lattice_smoke.py checkpoint_dynamic_route_smoke.py test_matrixflow_fp4_lattice_smoke.py
+          python -m unittest -v test_matrixflow_fp4_lattice_smoke
+      - name: Compare real Qwen3 top-8 layer against MatrixFlow INT4 and lattice
+        run: |
+          python experiments/moe_runtime_kv_tool/checkpoint_matrixflow_fp4_lattice_smoke.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --layer 0 --seed 20261228 --rank 8 \
+            --output qwen3-matrixflow-int4-lattice-report.json
+          python - <<'PY'
+          import json, math
+          from pathlib import Path
+          report = json.loads(Path("qwen3-matrixflow-int4-lattice-report.json").read_text())
+          assert len(report["selected_expert_ids"]) == 8
+          assert report["selected_weight_payloads"]["full_checkpoint_downloaded"] is False
+          assert report["selected_weight_payloads"]["tensor_bytes"] < 100 * 1024**2
+          assert report["storage"]["signed_int4_total_bytes"] < report["storage"]["dense_bf16_bytes_three_projections"]
+          assert report["storage"]["diagnostic_shared_base_lattice_total_bytes"] > 0
+          assert report["storage"]["default_quality_gated_selector_total_bytes"] > 0
+          assert report["storage"]["expert_local_diagnostic_base_total_bytes"] > 0
+          assert report["storage"]["expert_local_default_selector_total_bytes"] > 0
+          assert "16" in report["storage"]["expert_local_rank_sweep"]
+          assert "32" in report["storage"]["expert_local_rank_sweep"]
+          assert report["storage"]["expert_local_rank32_default_selector"]["storage_bytes"] > 0
+          assert all(
+              math.isfinite(float(value))
+              for value in report["storage"]["expert_local_rank32_default_selector"]["end_to_end_metrics"].values()
+          )
+          heldout = report["storage"]["expert_local_rank32_heldout_batch"]
+          assert heldout["token_count_including_original"] == 9
+          assert heldout["heldout_token_count_excluding_original"] == 8
+          assert heldout["routing_policy"].startswith("fixed original selected expert IDs")
+          assert heldout["expert_local_rank32_hybrid_storage_bytes"] > 0
+          for method in ("signed_int4_metrics", "expert_local_rank32_hybrid_metrics"):
+              assert all(math.isfinite(float(value)) for value in heldout[method].values())
+          assert len(heldout["per_token_metrics"]) == 9
+          router_variation = heldout["router_variation"]
+          assert router_variation["router_recomputed_for_all_tokens"] is True
+          assert len(router_variation["per_token_routes"]) == 9
+          assert len(router_variation["expert_union"]) >= 8
+          assert 0 <= router_variation["mean_overlap_with_original_route"] <= 8
+          for rank, sweep in report["storage"]["expert_local_rank_sweep"].items():
+              assert sweep["storage_bytes"] > 0
+              assert sweep["storage_ratio_vs_bf16"] > 0
+              assert sweep["end_to_end_metrics"]["relative_l2_error"] >= 0
+              assert all(math.isfinite(float(value)) for value in sweep["end_to_end_metrics"].values())
+          for method in (
+              "signed_int4",
+              "shared_expert_lattice_base_only_diagnostic",
+              "default_quality_gated_selector",
+              "expert_local_lattice_base_only_diagnostic",
+              "expert_local_default_quality_gated_selector",
+          ):
+              metrics = report["end_to_end_moe_block_errors"][method]
+              assert all(math.isfinite(float(value)) for value in metrics.values())
+              assert metrics["relative_l2_error"] >= 0
+          for projection, metrics in report["projection_errors"].items():
+              for method, values in metrics.items():
+                  assert all(math.isfinite(float(value)) for value in values.values()), (projection, method, values)
+          print(json.dumps({
+              "selected_experts": report["selected_expert_ids"],
+              "payload_mib": report["selected_weight_payloads"]["mib"],
+              "signed_int4_ratio_vs_bf16": report["storage"]["signed_int4_ratio_vs_bf16"],
+              "diagnostic_lattice_ratio_vs_bf16": report["storage"]["diagnostic_shared_base_lattice_ratio_vs_bf16"],
+              "default_selector_ratio_vs_bf16": report["storage"]["default_quality_gated_selector_ratio_vs_bf16"],
+              "default_selector_modes": report["storage"]["default_quality_gated_selector_modes"],
+              "expert_local_diagnostic_ratio_vs_bf16": report["storage"]["expert_local_diagnostic_base_ratio_vs_bf16"],
+              "expert_local_default_ratio_vs_bf16": report["storage"]["expert_local_default_selector_ratio_vs_bf16"],
+              "expert_local_default_modes": report["storage"]["expert_local_default_selector_modes"],
+              "expert_local_rank_sweep": {
+                  rank: {
+                      "storage_ratio_vs_bf16": values["storage_ratio_vs_bf16"],
+                      "end_to_end_metrics": values["end_to_end_metrics"],
+                  }
+                  for rank, values in report["storage"]["expert_local_rank_sweep"].items()
+              },
+              "expert_local_rank32_default_selector": report["storage"]["expert_local_rank32_default_selector"],
+              "expert_local_rank32_heldout_batch": {
+                  "token_count": report["storage"]["expert_local_rank32_heldout_batch"]["token_count_including_original"],
+                  "signed_int4_metrics": report["storage"]["expert_local_rank32_heldout_batch"]["signed_int4_metrics"],
+                  "rank32_hybrid_metrics": report["storage"]["expert_local_rank32_heldout_batch"]["expert_local_rank32_hybrid_metrics"],
+                  "rank32_hybrid_storage_ratio_vs_bf16": report["storage"]["expert_local_rank32_heldout_batch"]["expert_local_rank32_hybrid_storage_ratio_vs_bf16"],
+                  "per_token": report["storage"]["expert_local_rank32_heldout_batch"]["per_token_metrics"],
+                  "router_variation": {
+                      "tokens_with_exact_same_expert_set": report["storage"]["expert_local_rank32_heldout_batch"]["router_variation"]["tokens_with_exact_same_expert_set"],
+                      "mean_overlap_with_original_route": report["storage"]["expert_local_rank32_heldout_batch"]["router_variation"]["mean_overlap_with_original_route"],
+                      "unique_expert_count_across_batch": report["storage"]["expert_local_rank32_heldout_batch"]["router_variation"]["unique_expert_count_across_batch"],
+                      "expert_union": report["storage"]["expert_local_rank32_heldout_batch"]["router_variation"]["expert_union"],
+                      "per_token_routes": report["storage"]["expert_local_rank32_heldout_batch"]["router_variation"]["per_token_routes"],
+                  },
+              },
+              "projection_errors": report["projection_errors"],
+              "end_to_end_errors": report["end_to_end_moe_block_errors"],
+              "lattice_modes": {key: value["mode"] for key, value in report["storage"]["lattice_projection_details"].items()},
+          }, indent=2))
+          PY
+      - name: Execute two tokens with their actual independent top-8 routes
+        run: |
+          python experiments/moe_runtime_kv_tool/checkpoint_dynamic_route_smoke.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --layer 0 --seed 20261228 --max-union-experts 24 \
+            --output qwen3-dynamic-route-two-token-report.json
+          python - <<'PY'
+          import json, math
+          from pathlib import Path
+          report = json.loads(Path("qwen3-dynamic-route-two-token-report.json").read_text())
+          assert report["status"] == "completed", report
+          assert report["token_count"] == 2
+          assert report["expert_union_count"] == 16
+          assert len(report["selected_expert_ids_per_token"]) == 2
+          assert report["selected_expert_ids_per_token"][0] == [119, 72, 51, 107, 46, 17, 85, 1]
+          assert report["selected_expert_ids_per_token"][1] == [120, 39, 13, 20, 29, 80, 62, 47]
+          assert report["full_checkpoint_downloaded"] is False
+          assert report["expert_weight_payload_mib"] < 160
+          assert len(report["per_token_metrics"]) == 2
+          for method in ("signed_int4_metrics", "rank32_expert_local_hybrid_metrics"):
+              assert all(math.isfinite(float(v)) for v in report[method].values())
+          for row in report["per_token_metrics"]:
+              assert all(math.isfinite(float(v)) for key in ("signed_int4", "rank32_expert_local_hybrid") for v in row[key].values())
+          print(json.dumps({
+              "token_routes": report["selected_expert_ids_per_token"],
+              "expert_union_count": report["expert_union_count"],
+              "expert_weight_payload_mib": report["expert_weight_payload_mib"],
+              "signed_int4_metrics": report["signed_int4_metrics"],
+              "rank32_expert_local_hybrid_metrics": report["rank32_expert_local_hybrid_metrics"],
+              "rank32_hybrid_storage_ratio_vs_bf16": report["rank32_hybrid_storage_ratio_vs_bf16"],
+              "rank32_hybrid_modes": report["rank32_hybrid_modes"],
+              "per_token_metrics": report["per_token_metrics"],
+          }, indent=2))
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-real-int4-lattice-comparison
+          path: qwen3-matrixflow-int4-lattice-report.json
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-dynamic-route-two-token
+          path: qwen3-dynamic-route-two-token-report.json
+          if-no-files-found: error
+          retention-days: 30
+
+  checkpoint-qwen3-layer0-real-activation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU reference dependencies
+        run: |
+          python -m pip install --disable-pip-version-check numpy
+          python -m pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Compile and test Qwen3 layer-0 reference math
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile checkpoint_metadata.py checkpoint_expert_smoke.py checkpoint_sparse_layer_smoke.py checkpoint_matrixflow_fp4_lattice_smoke.py checkpoint_qwen3_layer0_forward.py test_checkpoint_metadata.py test_checkpoint_qwen3_layer0_forward.py
+          python -m unittest -v test_checkpoint_metadata test_checkpoint_qwen3_layer0_forward
+      - name: Execute real BOS embedding through layer-0 attention and MoE
+        run: |
+          python experiments/moe_runtime_kv_tool/checkpoint_qwen3_layer0_forward.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --rank 32 --output qwen3-layer0-real-activation-report.json
+          python - <<'PY'
+          import json, math
+          from pathlib import Path
+          report = json.loads(Path("qwen3-layer0-real-activation-report.json").read_text())
+          attention = report["attention"]
+          router = report["router"]
+          assert report["layer"] == 0
+          timings = report["timings_seconds"]
+          assert timings["rank32_hybrid_decomposition_and_forward"] > 0
+          assert "CPU reference diagnostic timing" in timings["note"]
+          assert "timing" not in report
+          assert report["token_id"] >= 0
+          assert attention["query_heads"] == 32
+          assert attention["kv_heads"] == 4
+          assert attention["head_dim"] == 128
+          assert attention["num_kv_groups"] == 8
+          assert attention["position_id"] == 0
+          assert attention["rotary_position_zero_identity"] is True
+          assert attention["causal_keys_per_query"] == 1
+          assert abs(attention["attention_probability_min"] - 1.0) < 1e-7
+          assert abs(attention["attention_probability_max"] - 1.0) < 1e-7
+          assert len(router["selected_expert_ids"]) == 8
+          assert len(set(router["selected_expert_ids"])) == 8
+          assert len(router["selected_weights"]) == 8
+          assert router["router_logits_finite"] is True
+          assert report["full_embedding_matrix_downloaded"] is False
+          assert report["full_checkpoint_downloaded"] is False
+          assert report["selected_tensor_payload_bytes"] < 160 * 1024**2
+          assert len(report["unique_safetensors_shards"]) <= 16
+          for group in ("moe_output_metrics", "decoder_block_output_metrics"):
+              for method in ("signed_int4", "rank32_expert_local_hybrid"):
+                  metrics = report[group][method]
+                  assert all(math.isfinite(float(value)) for value in metrics.values())
+                  assert metrics["relative_l2_error"] >= 0
+          assert report["storage"]["selected_expert_dense_bf16_bytes"] > 0
+          assert report["storage"]["signed_int4_bytes"] > 0
+          assert report["storage"]["rank32_hybrid_bytes"] > 0
+          assert len(report["attention"]["moe_input_sha256_fp32"]) == 64
+          print(json.dumps({
+              "token_id": report["token_id"],
+              "moe_input_norm": attention["moe_input_norm"],
+              "moe_input_sha256_fp32": attention["moe_input_sha256_fp32"],
+              "selected_expert_ids": router["selected_expert_ids"],
+              "selected_tensor_payload_mib": report["selected_tensor_payload_mib"],
+              "embedding_matrix_downloaded": report["full_embedding_matrix_downloaded"],
+              "moe_output_metrics": report["moe_output_metrics"],
+              "decoder_block_output_metrics": report["decoder_block_output_metrics"],
+              "storage": report["storage"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-layer0-real-activation
+          path: qwen3-layer0-real-activation-report.json
+          if-no-files-found: error
+          retention-days: 30
+
+  checkpoint-qwen3-two-token-kv-decode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU reference and tokenizer dependencies
+        run: |
+          python -m pip install --disable-pip-version-check numpy tokenizers
+          python -m pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Compile and test sequential RoPE and KV cache logic
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile checkpoint_metadata.py checkpoint_expert_smoke.py checkpoint_sparse_layer_smoke.py checkpoint_matrixflow_fp4_lattice_smoke.py checkpoint_qwen3_layer0_forward.py checkpoint_qwen3_two_token_decode.py kv_payload_store.py test_checkpoint_qwen3_two_token_decode.py test_kv_payload_store.py
+          python -m unittest -v test_checkpoint_qwen3_two_token_decode test_kv_payload_store
+      - name: Execute two real tokenizer IDs through sequential layer-0 decode
+        run: |
+          python experiments/moe_runtime_kv_tool/checkpoint_qwen3_two_token_decode.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --rank 32 --output qwen3-two-token-kv-decode-report.json
+          python - <<'PY'
+          import json, math
+          from pathlib import Path
+          report = json.loads(Path("qwen3-two-token-kv-decode-report.json").read_text())
+          assert report["layer"] == 0
+          assert len(report["input_ids"]) == 2
+          assert report["input_ids"][0] == report["tokenizer"]["bos_token_id"]
+          assert report["input_ids"][1] == report["tokenizer"]["text_token_id"]
+          assert report["tokenizer"]["tokenizer_json_bytes"] > 0
+          assert len(report["tokenizer"]["tokenizer_json_sha256"]) == 64
+          rope = report["rope"]
+          assert rope["rope_theta"] == 10000000.0
+          assert rope["position_ids"] == [0, 1]
+          assert rope["per_position_changes"][0]["query_delta_norm"] == 0.0
+          assert rope["per_position_changes"][1]["query_delta_norm"] > 0.0
+          assert rope["per_position_changes"][1]["key_delta_norm"] > 0.0
+          cache = report["kv_cache"]
+          assert [item["cache_sequence_length"] for item in cache["updates"]] == [1, 2]
+          assert [item["position"] for item in cache["updates"]] == [0, 1]
+          assert cache["final_sequence_length"] == 2
+          assert cache["equivalent_bf16_storage_bytes"] == 4096
+          payload_store = report["kv_payload_store"]
+          assert payload_store["payload_store"]["backing"] == "file"
+          assert payload_store["tokens_written"] == 2
+          assert payload_store["kv_bytes_per_token_bf16"] == 2048
+          assert payload_store["payload_bytes_written"] == 4096
+          assert payload_store["payload_bytes_read_back"] == 4096
+          assert payload_store["roundtrip_byte_exact"] is True
+          assert payload_store["payload_store"]["allocated_pages"] == 1
+          assert payload_store["payload_store"]["physical_allocated_bytes"] == 32768
+          assert payload_store["logical_payload_bytes"] == 4096
+          assert payload_store["payload_internal_fragmentation_bytes"] == 28672
+          assert len(payload_store["token_payload_sha256"]) == 2
+          attention = report["attention"]
+          assert attention["query_heads"] == 32
+          assert attention["kv_heads"] == 4
+          assert attention["num_kv_groups"] == 8
+          assert attention["probability_shapes"] == [[32, 1], [32, 2]]
+          assert attention["causal_mask_verified_by_cache_lengths"] == [1, 2]
+          router = report["router"]
+          assert len(router["selected_expert_ids_per_token"]) == 2
+          assert all(len(ids) == 8 for ids in router["selected_expert_ids_per_token"])
+          assert 8 <= router["expert_union_count"] <= 16
+          assert report["full_embedding_matrix_downloaded"] is False
+          assert report["full_checkpoint_downloaded"] is False
+          assert report["selected_tensor_payload_bytes"] < 192 * 1024**2
+          for group in ("moe_output_metrics", "decoder_block_output_metrics"):
+              for method in ("signed_int4", "rank32_expert_local_hybrid"):
+                  assert all(math.isfinite(float(v)) for v in report[group][method].values())
+          assert len(report["per_token_metrics"]) == 2
+          print(json.dumps({
+              "input_text": report["input_text"],
+              "input_ids": report["input_ids"],
+              "rope": rope,
+              "kv_cache": cache,
+              "kv_payload_store": payload_store,
+              "router": router,
+              "selected_tensor_payload_mib": report["selected_tensor_payload_mib"],
+              "moe_output_metrics": report["moe_output_metrics"],
+              "decoder_block_output_metrics": report["decoder_block_output_metrics"],
+              "per_token_metrics": report["per_token_metrics"],
+              "storage": report["storage"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-two-token-kv-decode
+          path: qwen3-two-token-kv-decode-report.json
+          if-no-files-found: error
+          retention-days: 30
+
+  checkpoint-qwen3-17-token-kv-page-boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU reference and tokenizer dependencies
+        run: |
+          python -m pip install --disable-pip-version-check numpy tokenizers
+          python -m pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Compile and test 17-token KV page-boundary prefill
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile checkpoint_metadata.py checkpoint_sparse_layer_smoke.py checkpoint_qwen3_layer0_forward.py checkpoint_qwen3_two_token_decode.py checkpoint_qwen3_kv_page_boundary.py kv_payload_store.py test_checkpoint_qwen3_kv_page_boundary.py test_kv_payload_store.py test_kv_tiered_storage.py kv_storage_device_probe.py
+          python -m unittest -v test_checkpoint_qwen3_kv_page_boundary test_kv_payload_store test_kv_tiered_storage
+      - name: Run 17 real tokenizer tokens with HOST-to-filesystem spill and fetch
+        run: |
+          python experiments/moe_runtime_kv_tool/checkpoint_qwen3_kv_page_boundary.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --output qwen3-17-token-kv-page-boundary-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("qwen3-17-token-kv-page-boundary-report.json").read_text())
+          timing = report["timing"]
+          prompt = report["prompt"]
+          assert prompt["input_token_count_including_bos"] == 17
+          assert len(prompt["input_ids"]) == 17
+          assert prompt["input_ids"][0] == prompt["bos_token_id"]
+          assert prompt["text_token_count"] == 16
+          assert prompt["tokenizer_json_bytes"] > 0
+          assert len(prompt["tokenizer_json_sha256"]) == 64
+          assert report["layer"] == 0
+          assert report["full_embedding_matrix_downloaded"] is False
+          assert report["full_checkpoint_downloaded"] is False
+          assert report["selected_tensor_payload_bytes"] < 64 * 1024**2
+          assert timing["layer0_compute_tokens_per_second"] > 0
+          assert timing["per_token_compute_ms_mean"] > 0
+          assert timing["kv_payload_append_ms_mean"] >= 0
+          assert timing["filesystem_spill_seconds"] >= 0
+          assert timing["filesystem_fetch_seconds"] >= 0
+          assert timing["warmup_passes"] == 0
+          assert timing["repetitions"] == 1
+          execution = report["execution"]
+          assert execution["attention_query_heads"] == 32
+          assert execution["attention_kv_heads"] == 4
+          assert execution["head_dim"] == 128
+          assert execution["final_attention_probability_shape"] == [32, 17]
+          assert execution["all_attention_probabilities_normalized"] is True
+          assert len(execution["router_selected_expert_ids_per_token"]) == 17
+          assert all(len(ids) == 8 for ids in execution["router_selected_expert_ids_per_token"])
+          cache = report["kv_cache"]
+          assert cache["final_sequence_length"] == 17
+          assert len(cache["updates"]) == 17
+          assert [item["cache_sequence_length"] for item in cache["updates"]] == list(range(1, 18))
+          assert cache["updates"][15]["logical_page_count"] == 1
+          assert cache["updates"][16]["logical_page_count"] == 2
+          assert cache["updates"][16]["attention_probability_shape"] == [32, 17]
+          payload = report["kv_payload_store"]
+          assert payload["tokens_written"] == 17
+          assert payload["kv_bytes_per_token_bf16"] == 2048
+          assert payload["payload_bytes_written"] == 17 * 2048
+          assert payload["payload_bytes_read_back"] == 17 * 2048
+          assert payload["sequence_bytes_read_back"] == 17 * 2048
+          assert payload["roundtrip_byte_exact"] is True
+          assert payload["sequence_roundtrip_byte_exact"] is True
+          assert payload["page_count_after_token_16"] == 1
+          assert payload["page_count_after_token_17"] == 2
+          assert payload["host_payload_store"]["allocated_pages"] == 2
+          assert payload["nvme_payload_store"]["allocated_pages"] == 0
+          assert payload["allocator"]["page_bytes"] == 16 * 2048
+          assert payload["allocator"]["physical_bytes"] == 2 * 16 * 2048
+          assert payload["logical_payload_bytes"] == 17 * 2048
+          assert payload["physical_allocated_bytes"] == 2 * 16 * 2048
+          assert payload["payload_internal_fragmentation_bytes"] == 15 * 2048
+          assert [item["token_count"] for item in payload["page_table"]] == [16, 1]
+          assert all(item["tier"] == "host" for item in payload["page_table"])
+          assert len(payload["token_payload_sha256"]) == 17
+          assert all(len(value) == 64 for value in payload["token_payload_sha256"])
+          transfer = payload["host_nvme_transfer_test"]
+          assert transfer["spill_sequence_byte_exact"] is True
+          assert transfer["fetch_sequence_byte_exact"] is True
+          assert transfer["page_tier_while_spilled"] == "nvme"
+          assert transfer["page_tier_after_fetch"] == "host"
+          assert transfer["spill_snapshot"]["host_pages"] == 1
+          assert transfer["spill_snapshot"]["nvme_pages"] == 1
+          assert transfer["transfer_accounting"]["counts"]["host_to_nvme"] == 1
+          assert transfer["transfer_accounting"]["counts"]["nvme_to_host"] == 1
+          assert transfer["transfer_accounting"]["bytes"]["host_to_nvme"] == 16 * 2048
+          assert transfer["transfer_accounting"]["bytes"]["nvme_to_host"] == 16 * 2048
+          assert transfer["filesystem_io_after_both_transfers"]["bytes_written"] == 16 * 2048
+          assert transfer["filesystem_io_after_both_transfers"]["bytes_read"] == 2 * 16 * 2048
+          assert transfer["filesystem_io_after_both_transfers"]["fsync_count"] >= 1
+          print(json.dumps({
+              "prompt": prompt,
+              "execution": execution,
+              "timing": timing,
+              "kv_cache_final_sequence_length": cache["final_sequence_length"],
+              "kv_page_table": payload["page_table"],
+              "kv_payload_store": payload,
+              "selected_tensor_payload_mib": round(report["selected_tensor_payload_bytes"] / 1024**2, 3),
+              "limitations": report["limitations"],
+          }, indent=2))
+          PY
+      - name: Identify runner filesystem backing and verify file I/O
+        run: |
+          python experiments/moe_runtime_kv_tool/kv_storage_device_probe.py \
+            --directory "$RUNNER_TEMP" --size-mib 16 \
+            --output kv-storage-device-probe-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("kv-storage-device-probe-report.json").read_text())
+          assert report["filesystem_probe"]["byte_exact"] is True
+          assert report["filesystem_probe"]["bytes_written"] == 16 * 1024**2
+          assert report["filesystem_probe"]["bytes_read"] == 16 * 1024**2
+          assert "physical_nvme_verified" in report["mount"]
+          print(json.dumps({
+              "directory": report["directory"],
+              "mount": report["mount"],
+              "filesystem_probe": report["filesystem_probe"],
+              "limitations": report["limitations"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-17-token-kv-page-boundary
+          path: |
+            qwen3-17-token-kv-page-boundary-report.json
+            kv-storage-device-probe-report.json
+          if-no-files-found: error
+          retention-days: 30
+
+  checkpoint-real-sparse-layer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install NumPy CPU reference
+        run: python -m pip install --disable-pip-version-check numpy
+      - name: Compile and test real top-k router logic
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile checkpoint_sparse_layer_smoke.py test_sparse_layer_smoke.py
+          python -m unittest -v test_sparse_layer_smoke
+      - name: Run actual layer router and selected top-8 expert weights
+        run: |
+          python experiments/moe_runtime_kv_tool/checkpoint_sparse_layer_smoke.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --layer 0 --seed 20261228 \
+            --output qwen3-layer-0-sparse-cpu-smoke.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("qwen3-layer-0-sparse-cpu-smoke.json").read_text())
+          router = report["router"]
+          assert len(router["selected_expert_ids"]) == 8
+          assert len(set(router["selected_expert_ids"])) == 8
+          assert len(report["experts"]) == 8
+          assert report["input_shape"] == [2048]
+          assert report["output_shape"] == [2048]
+          assert report["output_finite"] is True
+          assert report["output_norm_fp32"] > 0
+          assert report["tensor_payload_mib_downloaded"] < 80
+          assert report["full_checkpoint_bytes_downloaded"] is False
+          assert len(router["tensor"]["sha256"]) == 64
+          for expert in report["experts"]:
+              assert len(expert["tensor_records"]) == 3
+              assert all(len(t["sha256"]) == 64 for t in expert["tensor_records"])
+          print(json.dumps({
+              "selected_expert_ids": router["selected_expert_ids"],
+              "selected_weights": router["selected_weights"],
+              "payload_mib_downloaded": report["tensor_payload_mib_downloaded"],
+              "output_shape": report["output_shape"],
+              "output_norm_fp32": report["output_norm_fp32"],
+              "output_finite": report["output_finite"],
+              "full_checkpoint_downloaded": report["full_checkpoint_bytes_downloaded"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-top8-sparse-layer-cpu-smoke
+          path: qwen3-layer-0-sparse-cpu-smoke.json
+          if-no-files-found: error
+          retention-days: 30
+
+  existing-moe-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU reference dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy safetensors
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Run existing MatrixFlow MoE tests
+        working-directory: experiments/moe_expert_v1
+        run: |
+          python -m unittest -v \
+            test_matrixflow_int4 \
+            test_matrixflow_moe_lattice \
+            test_matrixflow_neural_moe \
+            test_matrixflow_tensor_lattice \
+            test_matrixflow_neural_lattice \
+            test_adaptive_w2_selector
+
+
+
+  checkpoint-metadata-unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile and test checkpoint metadata inspector
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile checkpoint_metadata.py test_checkpoint_metadata.py
+          python -m unittest -v test_checkpoint_metadata
+
+  checkpoint-live-shard-metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Inspect pinned Qwen3 config, index and Safetensors headers only
+        run: |
+          python experiments/moe_runtime_kv_tool/checkpoint_metadata.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --output qwen3-checkpoint-metadata-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("qwen3-checkpoint-metadata-report.json").read_text())
+          assert report["repo_id"] == "Qwen/Qwen3-30B-A3B-Instruct-2507"
+          assert report["revision"] == "0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe"
+          assert report["dimensions"]["layers"] == 48
+          assert report["dimensions"]["experts"] == 128
+          assert report["dimensions"]["top_k"] == 8
+          assert report["dimensions"]["head_dim"] == 128
+          assert report["kv_bytes_per_token_fp16"] == 98304
+          assert report["shard_count"] == 16
+          assert report["expert_layer_groups_verified"] == 48 * 128
+          assert report["expert_tensors_verified"] == 48 * 128 * 3
+          assert report["index_header_consistency"] == "passed"
+          assert report["weight_payloads_downloaded"] is False
+          print(json.dumps({
+              "revision": report["revision"],
+              "tensor_count": report["tensor_count"],
+              "safetensors_shards": report["shard_count"],
+              "expert_layer_groups_verified": report["expert_layer_groups_verified"],
+              "expert_projection_tensors_verified": report["expert_tensors_verified"],
+              "kv_bytes_per_token_fp16": report["kv_bytes_per_token_fp16"],
+              "weight_payloads_downloaded": report["weight_payloads_downloaded"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-checkpoint-metadata
+          path: qwen3-checkpoint-metadata-report.json
+          if-no-files-found: error
+          retention-days: 30
+
+  checkpoint-config-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Validate profile against official Qwen3 Instruct checkpoint config
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.request
+          url = "https://huggingface.co/Qwen/Qwen3-30B-A3B-Instruct-2507/resolve/main/config.json"
+          with urllib.request.urlopen(url, timeout=30) as response:
+              config = json.load(response)
+          expected = {
+              "model_type": "qwen3_moe",
+              "hidden_size": 2048,
+              "num_hidden_layers": 48,
+              "num_attention_heads": 32,
+              "num_key_value_heads": 4,
+              "head_dim": 128,
+              "num_experts": 128,
+              "num_experts_per_tok": 8,
+              "moe_intermediate_size": 768,
+              "max_position_embeddings": 262144,
+          }
+          for key, value in expected.items():
+              assert config.get(key) == value, (key, config.get(key), value)
+          kv_bytes_per_token = (
+              config["num_hidden_layers"] * 2 * config["num_key_value_heads"]
+              * config["head_dim"] * 2
+          )
+          assert kv_bytes_per_token == 98304
+          print(json.dumps({
+              "checkpoint": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+              "verified_config": expected,
+              "fp16_kv_bytes_per_token": kv_bytes_per_token,
+              "fp16_kv_gib_at_256k": kv_bytes_per_token * 262144 / 1024**3,
+          }, indent=2))
+          PY
+
+  checkpoint-qwen3-small-cpu-token-speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU inference dependencies
+        run: |
+          python -m pip install --disable-pip-version-check numpy
+          python -m pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --disable-pip-version-check "transformers>=4.51,<5" huggingface_hub safetensors accelerate
+      - name: Test token-speed metrics and compile benchmark
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile token_speed_benchmark.py test_token_speed_benchmark.py
+          python -m unittest -v test_token_speed_benchmark
+      - name: Run full-model Qwen3-0.6B CPU autoregressive benchmark
+        run: |
+          python experiments/moe_runtime_kv_tool/token_speed_benchmark.py \
+            --generated-tokens 24 --repeats 2 --threads 4 \
+            --output qwen3-small-cpu-token-speed-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("qwen3-small-cpu-token-speed-report.json").read_text())
+          assert report["status"] == "completed"
+          assert report["benchmark"] == "full_model_cpu_autoregressive_decode"
+          assert report["model_id"] == "Qwen/Qwen3-0.6B"
+          assert report["model_revision"].startswith("c1899de")
+          assert report["runtime"]["device"] == "cpu"
+          assert report["runtime"]["torch_threads"] >= 1
+          assert report["runtime"]["model_snapshot_bytes"] > 1_000_000_000
+          assert report["model_config"]["num_hidden_layers"] == 28
+          assert report["prompt"]["token_count"] >= 8
+          measurement = report["measurement"]
+          assert measurement["repeats"] == 2
+          assert len(measurement["runs"]) == 2
+          assert measurement["median_prefill_tokens_per_second"] > 0
+          assert measurement["median_decode_tokens_per_second"] > 0
+          assert measurement["median_decode_ms_per_token"] > 0
+          assert measurement["median_end_to_end_generated_tokens_per_second"] > 0
+          assert measurement["median_time_to_first_token_ms"] > 0
+          for run in measurement["runs"]:
+              assert run["generated_tokens"] >= 8
+              assert run["decode_forward_steps"] == run["generated_tokens"] - 1
+              assert run["decode_tokens_per_second"] > 0
+          assert report["scope"]["full_model_forward"] is True
+          assert report["scope"]["autoregressive_token_feedback"] is True
+          assert report["scope"]["past_key_values_reused"] is True
+          assert report["scope"]["matrixflow_custom_kernels_used"] is False
+          print(json.dumps({
+              "model": report["model_id"],
+              "revision": report["model_revision"],
+              "cpu": report["runtime"],
+              "prompt_tokens": report["prompt"]["token_count"],
+              "median_prefill_tokens_per_second": measurement["median_prefill_tokens_per_second"],
+              "median_decode_tokens_per_second": measurement["median_decode_tokens_per_second"],
+              "median_decode_ms_per_token": measurement["median_decode_ms_per_token"],
+              "median_end_to_end_generated_tokens_per_second": measurement["median_end_to_end_generated_tokens_per_second"],
+              "median_time_to_first_token_ms": measurement["median_time_to_first_token_ms"],
+              "runs": measurement["runs"],
+              "scope": report["scope"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-small-cpu-token-speed
+          path: qwen3-small-cpu-token-speed-report.json
+          if-no-files-found: error
+          retention-days: 30
+
+  checkpoint-q4-dense-vs-moe-cpu-token-speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Inspect runner capacity
+        run: |
+          lscpu
+          free -h
+          df -h /
+          python -m pip install --disable-pip-version-check huggingface_hub hf_xet
+      - name: Compile llama.cpp CPU server
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git
+          cmake -S llama.cpp -B llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF \
+            -DGGML_OPENMP=ON \
+            -DLLAMA_CURL=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=ON
+          cmake --build llama.cpp/build --config Release --target llama-server -j 4
+          test -x llama.cpp/build/bin/llama-server
+          llama.cpp/build/bin/llama-server --version
+      - name: Test benchmark configuration
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile q4_moe_benchmark.py test_q4_moe_benchmark.py
+          python -m unittest -v test_q4_moe_benchmark
+      - name: Run six Q4 dense and Q4 MoE autoregressive CPU benchmarks
+        run: |
+          python experiments/moe_runtime_kv_tool/q4_moe_benchmark.py \
+            --server ./llama.cpp/build/bin/llama-server \
+            --threads 4 --generated-tokens 24 --repeats 2 \
+            --output q4-dense-moe-cpu-token-speed-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("q4-dense-moe-cpu-token-speed-report.json").read_text())
+          assert report["status"] == "completed"
+          assert report["benchmark"] == "llama_cpp_q4_multimodel_cpu_autoregressive"
+          assert report["runtime"]["threads"] == 4
+          assert len(report["models"]) == 6
+          assert len({item["model"]["key"] for item in report["models"]}) == 6
+          moe = next(item for item in report["models"] if item["model"]["architecture"] == "mixture_of_experts")
+          assert moe["model"]["total_parameters"] == "14.3B"
+          assert moe["model"]["active_parameters"] == "2.7B"
+          expected_keys = {
+              "qwen3_06b_q4km", "qwen3_17b_q4km", "llama32_1b_q4km",
+              "gemma3_1b_q4km", "phi4_mini_q4km", "qwen15_moe_a27b_q4km",
+          }
+          assert {item["model"]["key"] for item in report["models"]} == expected_keys
+          for result in report["models"]:
+              assert result["model"]["filename"].lower().endswith("q4_k_m.gguf")
+              assert result["model_file_bytes"] > 100_000_000
+              assert result["model"]["resolved_revision"]
+              assert len(result["runs"]) == 2
+              assert result["median_decode_tokens_per_second"] > 0
+              assert result["median_prefill_tokens_per_second"] > 0
+              assert result["median_decode_ms_per_token"] > 0
+              for run in result["runs"]:
+                  assert run["generated_tokens"] >= 8
+                  assert run["prompt_tokens"] >= 8
+          print(json.dumps({
+              "runtime": report["runtime"],
+              "models": [{
+                  "key": m["model"]["key"],
+                  "architecture": m["model"]["architecture"],
+                  "total_parameters": m["model"]["total_parameters"],
+                  "active_parameters": m["model"]["active_parameters"],
+                  "model_file_bytes": m["model_file_bytes"],
+                  "median_prefill_tokens_per_second": m["median_prefill_tokens_per_second"],
+                  "median_decode_tokens_per_second": m["median_decode_tokens_per_second"],
+                  "median_decode_ms_per_token": m["median_decode_ms_per_token"],
+                  "runs": m["runs"],
+              } for m in report["models"]],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-q4-dense-moe-cpu-token-speed
+          path: q4-dense-moe-cpu-token-speed-report.json
+          if-no-files-found: error
+          retention-days: 30
+
+  checkpoint-expert-residency-simulation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install bounded CPU router dependencies
+        run: python -m pip install --disable-pip-version-check numpy
+      - name: Compile and test LRU residency model
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile expert_residency_sim.py test_expert_residency_sim.py
+          python -m unittest -v test_expert_residency_sim
+      - name: Collect real Qwen3 router trace and simulate expert residency
+        run: |
+          python experiments/moe_runtime_kv_tool/expert_residency_sim.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --layer 0 --seed 20261229 --tokens 32 \
+            --output qwen3-expert-residency-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("qwen3-expert-residency-report.json").read_text())
+          assert report["status"] == "completed"
+          model = report["model"]
+          assert model["experts"] == 128 and model["top_k"] == 8
+          assert model["expert_payload_bytes"] == 9 * 1024 * 1024
+          trace = report["trace"]
+          assert trace["token_count"] == 32
+          assert trace["total_expert_accesses"] == 256
+          assert all(len(route) == 8 and len(set(route)) == 8
+                     for route in trace["selected_expert_ids_per_token"])
+          results = report["simulator"]["results"]
+          assert [x["capacity_experts"] for x in results] == [1, 2, 4, 8, 16]
+          assert all(x["hits"] + x["misses"] == 256 for x in results)
+          assert all(x["modelled_backing_payload_bytes"] == x["misses"] * model["expert_payload_bytes"] for x in results)
+          assert all(0 <= x["hit_rate"] <= 1 for x in results)
+          assert report["simulator"]["policy"] == "LRU"
+          print(json.dumps({
+              "model": model,
+              "trace_summary": {k: v for k, v in trace.items() if k != "selected_expert_ids_per_token"},
+              "residency_results": results,
+              "scope": report["scope"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-expert-residency-report
+          path: qwen3-expert-residency-report.json
+          if-no-files-found: error
+          retention-days: 30
