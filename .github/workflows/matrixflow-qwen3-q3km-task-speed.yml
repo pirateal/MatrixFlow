@@ -2,6 +2,11 @@ name: MatrixFlow Qwen3-30B-A3B Q3_K_M Task and Token-Speed Test
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - '.github/workflows/matrixflow-qwen3-q3km-task-speed.yml'
 
 permissions:
   contents: read
