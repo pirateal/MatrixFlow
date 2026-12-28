@@ -628,6 +628,7 @@ def establish_worker_session(url, github_token, repo, run_id, node_id,
             ws = TLSByteStream(
                 raw_ws, expected_fingerprint=tls_fingerprint
             )
+            ws.settimeout(25)
             challenge = recv_frame(ws)
             nonce = challenge.get("nonce")
             if challenge.get("type") != "challenge" or not isinstance(nonce, str) or len(nonce) != 48:
