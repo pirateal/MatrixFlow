@@ -1,0 +1,36 @@
+# MatrixFlow packed-FP4 SIMD kernels
+
+This module implements packed FP4 addition with runtime-selected CPU kernels.
+
+## Data contract
+
+Each byte stores two 4-bit values: low nibble and high nibble. Addition is performed independently in each nibble, with carry from the low nibble into the high nibble. The high result is truncated modulo 16. The scalar routine defines the reference semantics.
+
+## Backends
+
+- Scalar C reference on every platform.
+- x86 AVX2, compiled with a function-specific target attribute.
+- x86 AVX-512F plus AVX-512BW, compiled with a function-specific target attribute.
+- AArch64 NEON.
+
+The runtime selector uses the MatrixFlow CPU feature detector and its usable-feature checks, not just a CPU name or compile-time target. AVX paths require OS-managed XSTATE. AMX is not used.
+
+## Correctness
+
+The test enumerates all 256 x 256 pairs of packed input bytes (65,536 combinations) for every backend exposed by the current runner. It then checks vector-boundary/tail lengths and deterministic random inputs. Every backend must match the scalar result byte-for-byte.
+
+## Build and run
+
+Compile with:
+
+    cc -O3 -std=c11 -Wall -Wextra -Werror experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/simd/test_fp4_kernels.c -o test_fp4_kernels
+
+Then run:
+
+    ./test_fp4_kernels
+
+Do not globally pass AVX2 or AVX-512 target flags. The ISA-specific functions have their own target attributes and are selected only after runtime checks, keeping the binary safe on older x86 CPUs.
+
+## Scope
+
+This is a packed-FP4 addition primitive, not yet a full MatrixFlow ALU or end-to-end accelerator. The next stage measures each backend over cache-resident and larger buffers, then integrates this primitive with the common three-architecture execution layer.
