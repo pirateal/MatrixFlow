@@ -134,4 +134,4 @@ jobs:
             "$PYTHON" -m py_compile experiments/network_node/tun_mux_overlay.py experiments/network_node/slurm_overlay.py
           sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
             "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
-            --node-id "${{ matrix.node_id }}" --virtual-ip "${{ matrix.virtual_ip }}" --slurm-test
+            --node-id "${{ matrix.node_id }}" --virtual-ip "${{ matrix.virtual_ip }}" --slurm-test --dual-ic-test
