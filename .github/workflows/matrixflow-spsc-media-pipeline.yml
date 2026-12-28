@@ -1,0 +1,40 @@
+name: MatrixFlow SPSC Media Pipeline
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/spsc_media_pipeline.c"
+      - ".github/workflows/matrixflow-spsc-media-pipeline.yml"
+permissions:
+  contents: read
+jobs:
+  spsc-media:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile
+        run: |
+          mkdir -p spsc-results
+          cc -O3 -std=c11 -Wall -Wextra -Werror -pthread experiments/cache_circuits/spsc_media_pipeline.c -o spsc-results/spsc_media_pipeline
+      - name: Run bounded producer-consumer pipeline
+        run: |
+          ./spsc-results/spsc_media_pipeline | tee spsc-results/pipeline.jsonl
+          python - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("spsc-results/pipeline.jsonl") if x.startswith("{")]
+          assert rows[0]["schema"] == "matrixflow-spsc-media-v1"
+          assert rows[0]["correctness"] == "PASS"
+          assert len(rows) == 3
+          for x in rows[1:]:
+              assert x["processed_frames"] + x["dropped_frames"] == x["offered_frames"]
+              assert x["checksum"]
+          print("SPSC pipeline validation passed.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-spsc-media
+          path: spsc-results/
+          retention-days: 14
