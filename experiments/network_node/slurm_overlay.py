@@ -82,14 +82,14 @@ def parse(output):
     found = {}
     task_times_ns = {}
     for line in output.splitlines():
-        match = re.search(r"RESULT\\s+(\\d+)\\s+([0-9a-f]{16})", line)
+        match = re.search(r"RESULT\s+(\d+)\s+([0-9a-f]{16})", line)
         if match:
             index = int(match.group(1))
             if index in found:
                 raise AssertionError("duplicate benchmark result segment " + str(index))
             found[index] = match.group(2)
             continue
-        metric = re.search(r"TASK_TIME\\s+(\\d+)\\s+(\\d+)", line)
+        metric = re.search(r"TASK_TIME\s+(\d+)\s+(\d+)", line)
         if metric:
             rank = int(metric.group(1))
             if rank in task_times_ns:
@@ -245,7 +245,7 @@ def run_worker(node):
             run(["sudo","mkdir","-p",d])
         run(["sudo","chown","-R","slurm:slurm","/var/log/slurm","/var/spool/slurmctld","/var/spool/slurmd"])
         bench=pathlib.Path(__file__).with_name("slurm_cpu_bench.cpp")
-        run(["g++","-O3","-march=native","-std=c++17",str(bench),"-o","/tmp/mf-slurm-bench"],60)
+        run(["g++","-O3","-march=native","-std=c++17","-Wall","-Wextra","-Werror",str(bench),"-o","/tmp/mf-slurm-bench"],60)
         run(["sudo","systemctl","restart","munge"])
         run(["munge","-n"],10)
         run(["sudo","systemctl","restart","slurmd"])

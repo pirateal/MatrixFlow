@@ -8,6 +8,7 @@ on:
     paths:
       - 'experiments/network_node/tun_mux_overlay.py'
       - 'experiments/network_node/slurm_overlay.py'
+      - 'experiments/network_node/slurm_overlay_test.py'
       - 'experiments/network_node/slurm_cpu_bench.cpp'
       - 'experiments/network_node/tun_mux_overlay_integration_test.py'
       - 'experiments/network_node/tun_mux_overlay_test.py'
@@ -33,8 +34,9 @@ jobs:
           python-version: "3.12"
       - name: Compile and run packet, policy and benchmark tests
         run: |
-          python -m py_compile experiments/network_node/tun_mux_overlay.py experiments/network_node/slurm_overlay.py
+          python -m py_compile experiments/network_node/tun_mux_overlay.py experiments/network_node/slurm_overlay.py experiments/network_node/slurm_overlay_test.py
           python experiments/network_node/tun_mux_overlay_test.py
+          python experiments/network_node/slurm_overlay_test.py
           python experiments/network_node/tun_mux_overlay_integration_test.py
           python experiments/network_node/slurm_port_policy_test.py
           g++ -O3 -std=c++17 -Wall -Wextra -Werror experiments/network_node/slurm_cpu_bench.cpp -o /tmp/mf-bench

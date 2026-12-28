@@ -47,12 +47,12 @@ int main(int argc, char **argv) {
 
     if (tasks == 1) {
         for (int i = 0; i < segments; ++i) {
-            std::printf("RESULT %d %016" PRIx64 "\\n", i, hashes[i]);
+            std::printf("RESULT %d %016" PRIx64 "\n", i, hashes[i]);
         }
     } else {
-        std::printf("RESULT %d %016" PRIx64 "\\n", rank, hashes[rank]);
+        std::printf("RESULT %d %016" PRIx64 "\n", rank, hashes[rank]);
     }
-    std::printf("TASK_TIME %d %" PRId64 "\\n", rank,
+    std::printf("TASK_TIME %d %" PRId64 "\n", rank,
                 static_cast<int64_t>(elapsed_ns));
     return 0;
 }
