@@ -33,14 +33,16 @@ class FakeModel:
     def __init__(self, tool_rounds=None, final=None):
         self.tool_rounds = list(tool_rounds or [])
         self.final = final or assistant("Finished.")
+        self.after_tools = assistant("No more tools.")
         self.tool_messages_seen = []
         self.chat_calls = []
 
     def chat_with_validated_tools(self, messages, tools, registry, **kwargs):
         self.chat_calls.append((messages, kwargs))
+        self.tool_messages_seen = [m for m in messages if m.get("role") == "tool"]
         if self.tool_rounds:
             return self.tool_rounds.pop(0)
-        return assistant("No more tools."), []
+        return self.after_tools, []
 
     def chat(self, messages, **kwargs):
         self.tool_messages_seen = [m for m in messages if m.get("role") == "tool"]
@@ -68,6 +70,7 @@ class OrchestratorTests(unittest.TestCase):
             "function": {"name": "system.inspect", "arguments": "{\"scope\":\"cpu\"}"}
         }]), [call()])])
         dispatcher = FakeDispatcher()
+        model.after_tools = assistant("Finished.")
         result = AgentOrchestrator(model, dispatcher).run(
             [{"role": "user", "content": "Inspect CPU."}]
         )
@@ -82,6 +85,7 @@ class OrchestratorTests(unittest.TestCase):
             "id": "call-1", "type": "function",
             "function": {"name": "system.inspect", "arguments": "{\"scope\":\"cpu\"}"}
         }]), [call()])])
+        model.after_tools = assistant("Denied safely.")
         result = AgentOrchestrator(model, FakeDispatcher(fail=True)).run(
             [{"role": "user", "content": "Inspect CPU."}]
         )
