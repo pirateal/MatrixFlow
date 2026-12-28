@@ -69,6 +69,19 @@ class OverlayPacketRouterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.router.route_packet("worker-01", packet)
 
+    def test_ipv6_frame_is_ignored_without_closing_stream(self):
+        ipv6 = bytes([0x60]) + bytes(39)
+        sender, receiver = socket.socketpair()
+        try:
+            sender.sendall(struct.pack("!H", len(ipv6)) + ipv6)
+            self.assertIsNone(recv_ip_packet(receiver))
+            packet = make_ipv4("10.239.0.11", "10.239.0.12", b"still-alive")
+            sender.sendall(struct.pack("!H", len(packet)) + packet)
+            self.assertEqual(recv_ip_packet(receiver), packet)
+        finally:
+            sender.close()
+            receiver.close()
+
     def test_malformed_ipv4_length_is_rejected(self):
         packet = bytearray(make_ipv4("10.239.0.11", "10.239.0.12"))
         packet[3] += 1
