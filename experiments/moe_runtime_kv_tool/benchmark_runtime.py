@@ -3,7 +3,7 @@
 from __future__ import annotations
 import argparse
 import json
-from moe_runtime import CacheTier, MIXTRAL_8X7B, OLMOE_1B_7B, PagedKVCache
+from moe_runtime import (CacheTier, MIXTRAL_8X7B, OLMOE_1B_7B, PagedKVCache, QWEN3_30B_A3B_INSTRUCT_2507)
 
 
 def gib(value: int) -> float:
@@ -48,6 +48,22 @@ def simulate_mixtral_128k() -> dict:
     return cache.stats()
 
 
+def simulate_qwen_256k() -> dict:
+    profile = QWEN3_30B_A3B_INSTRUCT_2507
+    cache = PagedKVCache(
+        profile.kv_bytes_per_token, page_tokens=16,
+        tier_capacities={
+            CacheTier.LOCAL: 64 * 1024**2,
+            CacheTier.HOST: 8 * 1024**3,
+            CacheTier.NVME: 64 * 1024**3,
+            CacheTier.REMOTE: 0,
+        },
+    )
+    cache.create_sequence("qwen3-256k")
+    cache.append("qwen3-256k", 262144)
+    return cache.stats()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--contexts", nargs="+", type=int, default=[8192, 32768, 131072])
@@ -58,8 +74,10 @@ def main():
         "profiles": [
             profile_report(MIXTRAL_8X7B, contexts),
             profile_report(OLMOE_1B_7B, contexts),
+            profile_report(QWEN3_30B_A3B_INSTRUCT_2507, contexts),
         ],
         "mixtral_128k_paged_cache": simulate_mixtral_128k(),
+        "qwen3_256k_paged_cache": simulate_qwen_256k(),
         "notes": [
             "KV payload is capacity-accounted, not allocated or read/written.",
             "FP16 KV is the baseline; INT8/FP4 KV needs separate accuracy validation.",
