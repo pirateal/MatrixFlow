@@ -1,0 +1,58 @@
+name: MatrixFlow Four-Bank SRAM Bidirectional Bus Fabric
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/fp4_async_tile.sv"
+      - "experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv"
+      - "experiments/cache_circuits/fp4_sram_loader_array_2x2.sv"
+      - "experiments/cache_circuits/fp4_async_sram_bus_wrapper.sv"
+      - "experiments/cache_circuits/fp4_sram_loader_array_phys_bus_2x2.sv"
+      - "experiments/cache_circuits/tb_fp4_sram_loader_array_phys_bus_2x2.sv"
+      - "experiments/cache_circuits/fp4_lut_image.py"
+      - "experiments/cache_circuits/FP4_SRAM_LOADER_ARRAY_PHYS_BUS_2X2.md"
+      - ".github/workflows/matrixflow-fp4-sram-loader-phys-bus.yml"
+permissions:
+  contents: read
+jobs:
+  four-bank-physical-style-bus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Install Icarus Verilog
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+      - name: Generate and verify four-table logic image
+        run: |
+          mkdir -p fp4-phys-bus-image
+          python experiments/cache_circuits/fp4_lut_image.py --rows 2 --cols 2 --ops nonlinear xor_product add mul --alignment 64 --output fp4-phys-bus-image/fp4_logic_image.bin --manifest fp4-phys-bus-image/fp4_logic_image.json --memhex fp4-phys-bus-image/fp4_logic_image.mem
+          python - <<'PY'
+          import hashlib, json, pathlib
+          p=pathlib.Path("fp4-phys-bus-image")
+          binary=(p/"fp4_logic_image.bin").read_bytes()
+          meta=json.loads((p/"fp4_logic_image.json").read_text())
+          memhex=(p/"fp4_logic_image.mem").read_text().splitlines()
+          assert len(binary)==512
+          assert bytes.fromhex("".join(memhex))==binary
+          assert [x["operation"] for x in meta["tiles"]]==["nonlinear","xor_product","add","mul"]
+          assert meta["image_sha256"]==hashlib.sha256(binary).hexdigest()
+          print(f"PASS: four-table image verified, {len(binary)} bytes, SHA-256 {meta['image_sha256']}")
+          PY
+      - name: Program four SRAM banks and exhaustively execute through DQ buses
+        run: |
+          iverilog -g2012 -Wall -s tb_matrixflow_fp4_sram_loader_array_phys_bus_2x2 -o fp4_phys_bus_tb experiments/cache_circuits/fp4_async_tile.sv experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv experiments/cache_circuits/fp4_sram_loader_array_2x2.sv experiments/cache_circuits/fp4_async_sram_bus_wrapper.sv experiments/cache_circuits/fp4_sram_loader_array_phys_bus_2x2.sv experiments/cache_circuits/tb_fp4_sram_loader_array_phys_bus_2x2.sv
+          vvp fp4_phys_bus_tb +IMAGE=fp4-phys-bus-image/fp4_logic_image.mem | tee fp4-phys-bus-results.txt
+          grep -q "PASS: 4 bidirectional SRAM buses; 512 parallel writes" fp4-phys-bus-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-fp4-sram-four-bank-physical-style-bus
+          path: |
+            fp4-phys-bus-results.txt
+            fp4-phys-bus-image/
+          retention-days: 14
