@@ -120,8 +120,8 @@ jobs:
             --target llama-server llama-bench -j 2
       - name: Resolve and download DeepSeek-V2-Lite-Chat Q4_K_M
         run: |
-          MODEL_REPO="tensorblock/DeepSeek-V2-Lite-Chat-GGUF"
-          MODEL_FILE="DeepSeek-V2-Lite-Chat-Q4_K_M.gguf"
+          MODEL_REPO="mradermacher/DeepSeek-V2-Lite-Chat-GGUF"
+          MODEL_FILE="DeepSeek-V2-Lite-Chat.Q4_K_M.gguf"
           MODEL_REV="$(curl --fail --silent --show-error \
             "https://huggingface.co/api/models/$MODEL_REPO" | jq -r .sha)"
           test -n "$MODEL_REV" && test "$MODEL_REV" != "null"
@@ -135,7 +135,7 @@ jobs:
         run: |
           set -o pipefail
           llama.cpp/build/bin/llama-bench \
-            -m DeepSeek-V2-Lite-Chat-Q4_K_M.gguf \
+            -m DeepSeek-V2-Lite-Chat.Q4_K_M.gguf \
             -p 256 -n 64 -r 2 -t 2 -o json \
             | tee results/deepseek-v2-lite-llama-bench.json
       - name: Start local CPU inference server
