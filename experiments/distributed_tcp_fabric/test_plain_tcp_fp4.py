@@ -55,3 +55,5 @@ class PlainTcpBaselineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+# Re-run the plain TCP FP4 transport baseline against the current runner fleet.
