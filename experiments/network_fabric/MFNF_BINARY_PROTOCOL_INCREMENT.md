@@ -20,7 +20,7 @@ The ticket secret must be at least 256 bits and must be delivered out-of-band (f
 
 The HMAC layer provides message integrity and possession authentication only. It is not encryption and does not replace TLS. The relay must use a TLS server context and workers must use a client context that validates the relay certificate and hostname. The existing loopback relay remains bound to `127.0.0.1`; this increment does not expose it.
 
-The ticket is intentionally a small primitive, not a complete credential issuer. Production issuance needs a trusted coordinator/secret source, replay/session tracking, one-time worker registration, and secret rotation. The relay must also enforce duplicate-session rejection and per-run session quotas.
+The ticket is intentionally a small primitive, not a complete credential issuer. Verification now rejects malformed base64 and malformed claim types as protocol errors rather than leaking parser/type exceptions. Production issuance still needs a trusted coordinator/secret source, replay/session tracking, one-time worker registration, and secret rotation. The relay must also enforce duplicate-session rejection and per-run session quotas.
 
 ## Validation
 
