@@ -1,4 +1,4 @@
-timescale 1ns/1ps
+`timescale 1ns/1ps
 
 module mf_async_sram_programmable_128x8_model #(
     parameter integer FUNCTION_ID = 0
