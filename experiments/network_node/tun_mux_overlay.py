@@ -575,20 +575,53 @@ def worker_main(args):
                           "worker": node_id, "results": results}), flush=True)
 
         if args.slurm_test:
+            # The initial peer-probe thread stops after reporting. Slurm needs
+            # a full-duplex TUN data plane for its entire daemon/job lifetime.
+            stop.clear()
+            tx_thread = threading.Thread(target=tun_to_mux, daemon=True)
+            tx_thread.start()
             from slurm_overlay import run_worker
-            run_worker(node_id)
+            slurm_done = threading.Event()
+            slurm_errors = []
 
-        # Keep the TUN and multiplexed link alive until the controller has
-        # received all four reports and closes the fabric.
-        while not mux._closed.wait(0.25):
-            if stop.is_set():
+            def run_slurm():
+                try:
+                    run_worker(node_id)
+                except Exception as exc:
+                    slurm_errors.append(exc)
+                finally:
+                    slurm_done.set()
+
+            slurm_thread = threading.Thread(target=run_slurm, daemon=True)
+            slurm_thread.start()
+            while not mux._closed.wait(0.05):
                 readable, _, _ = select.select([stream], [], [], 0.1)
                 if readable:
                     packet = recv_ip_packet(stream)
                     if packet is not None:
                         _, destination_ip = validate_ipv4(packet)
-                        if destination_ip == virtual_ip:
-                            os.write(tun_fd, packet)
+                        if destination_ip != virtual_ip:
+                            raise PermissionError(
+                                f"packet for {destination_ip} arrived at {virtual_ip}"
+                            )
+                        os.write(tun_fd, packet)
+                if outbound_errors:
+                    raise outbound_errors[0]
+                if slurm_done.is_set() and slurm_errors:
+                    raise slurm_errors[0]
+            slurm_thread.join(timeout=2)
+        else:
+            # Keep the TUN and multiplexed link alive until the controller has
+            # received all four reports and closes the fabric.
+            while not mux._closed.wait(0.25):
+                if stop.is_set():
+                    readable, _, _ = select.select([stream], [], [], 0.1)
+                    if readable:
+                        packet = recv_ip_packet(stream)
+                        if packet is not None:
+                            _, destination_ip = validate_ipv4(packet)
+                            if destination_ip == virtual_ip:
+                                os.write(tun_fd, packet)
         tx_thread.join(timeout=1)
     finally:
         stop.set()
