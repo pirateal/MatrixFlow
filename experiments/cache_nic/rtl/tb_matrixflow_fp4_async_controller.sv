@@ -4,7 +4,7 @@ module tb_matrixflow_fp4_async_controller;
     logic [3:0] opcode, traffic_class, qos, congestion, flags;
     logic grant, drop, hold_req;
     logic [1:0] route;
-    logic [3:0] priority, lattice_signature;
+    logic [3:0] priority_out, lattice_signature;
     integer op, cls, q, cong, idx, errors;
     logic [3:0] ro, rc, rq, rg, ca, cb, cc, cd, inter;
     logic [3:0] exp_priority, exp_signature;
@@ -36,7 +36,7 @@ module tb_matrixflow_fp4_async_controller;
                       ((qos>=4) || (traffic_class==15)) && flags[0];
             exp_hold=req_valid && !exp_grant && !exp_drop;
             #1;
-            if ({grant,drop,hold_req,route,priority,lattice_signature} !==
+            if ({grant,drop,hold_req,route,priority_out,lattice_signature} !==
                 {exp_grant,exp_drop,exp_hold,exp_route,exp_priority,exp_signature}) begin
                 $display("MISMATCH op=%0d class=%0d qos=%0d congestion=%0d flags=%h",
                          op,cls,q,cong,flags);
