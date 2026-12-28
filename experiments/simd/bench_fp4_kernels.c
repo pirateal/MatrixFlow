@@ -74,7 +74,7 @@ int main(int argc, char **argv) {
     printf("{\"schema\":\"matrixflow-fp4-simd-benchmark-v1\",\"repeats\":3,\"target_output_bytes_per_repeat\":%zu,\"rate_basis\":\"logical_output_bytes_per_second; not DRAM bandwidth\",\"selected_backend\":\"%s\",\"backends\":[\n",
            target_bytes, mf_fp4_choose_backend().name);
     for (k = 0; k < backend_count; ++k) {
-        printf("%s{\"backend\":\"%s\",\"profiles\":[\n", k ? "," : "", backends[k].name);
+        printf("{\"backend\":\"%s\",\"profiles\":[\n", backends[k].name);
         for (p = 0; p < PROFILE_COUNT; ++p) {
             size_t n = profiles[p];
             uint64_t passes = (target_bytes + n - 1u) / n;
