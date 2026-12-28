@@ -116,6 +116,7 @@ jobs:
           python experiments/distributed_tcp_fabric/mfnf_multirunner_artifact_test.py commit --input "$RUNNER_TEMP/mfnf-state" --result "$RUNNER_TEMP/mfnf-result/mfnf-result.json"
 
   live-wss-coordinator:
+    needs: [focused-tests, multirunner-commit]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -183,6 +184,7 @@ jobs:
           grep -q '"verified": true' "$RUNNER_TEMP/mfnf-coordinator.log"
 
   live-wss-worker:
+    needs: [focused-tests, multirunner-commit]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
