@@ -35,6 +35,7 @@ large-model target because its model card describes improved tool usage and
 - Deterministic top-k routing and normalized selected-expert weights.
 - Batch dispatch grouped by expert.
 - LRU model of resident expert weight banks.
+- Round-robin expert-to-worker placement and per-layer dispatch traffic estimates.
 - INT4 expert-bank byte estimates, with scales and metadata called out separately.
 
 ### Tool-call control plane
