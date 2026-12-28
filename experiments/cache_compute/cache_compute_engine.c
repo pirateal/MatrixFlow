@@ -89,44 +89,62 @@ static int read_text(const char *path, char *out, size_t capacity) {
     return n > 0;
 }
 
+static int is_cpu_directory(const char *name) {
+    if (strncmp(name, "cpu", 3) != 0 || !isdigit((unsigned char)name[3])) return 0;
+    for (size_t i = 3; name[i] != '\0'; ++i)
+        if (!isdigit((unsigned char)name[i])) return 0;
+    return 1;
+}
+
 static void detect_cache(CacheInfo *info) {
-    DIR *dir;
-    struct dirent *entry;
+    DIR *cpus;
+    struct dirent *cpu_entry;
     memset(info, 0, sizeof(*info));
-    dir = opendir("/sys/devices/system/cpu/cpu0/cache");
-    if (dir != NULL) {
-        while ((entry = readdir(dir)) != NULL) {
-            char base[256], path[320], value[128];
-            int level = 0;
-            size_t bytes = 0, line = 0;
-            if (strncmp(entry->d_name, "index", 5) != 0) continue;
-            snprintf(base, sizeof(base), "/sys/devices/system/cpu/cpu0/cache/%s", entry->d_name);
-            snprintf(path, sizeof(path), "%s/level", base);
-            if (read_text(path, value, sizeof(value))) level = atoi(value);
-            snprintf(path, sizeof(path), "%s/type", base);
-            if (!read_text(path, value, sizeof(value))) continue;
-            if (strcmp(value, "Data") != 0 && strcmp(value, "Unified") != 0) continue;
-            snprintf(path, sizeof(path), "%s/size", base);
-            if (read_text(path, value, sizeof(value))) bytes = parse_cache_size(value);
-            snprintf(path, sizeof(path), "%s/coherency_line_size", base);
-            if (read_text(path, value, sizeof(value))) line = (size_t)strtoull(value, NULL, 10);
-            snprintf(path, sizeof(path), "%s/shared_cpu_list", base);
-            if (level == 1 && bytes > info->l1) {
-                info->l1 = bytes;
-                if (read_text(path, info->l1_shared, sizeof(info->l1_shared)) == 0)
-                    info->l1_shared[0] = '\0';
-            } else if (level == 2 && bytes > info->l2) {
-                info->l2 = bytes;
-                if (read_text(path, info->l2_shared, sizeof(info->l2_shared)) == 0)
-                    info->l2_shared[0] = '\0';
-            } else if (level == 3 && bytes > info->l3) {
-                info->l3 = bytes;
-                if (read_text(path, info->l3_shared, sizeof(info->l3_shared)) == 0)
-                    info->l3_shared[0] = '\0';
+    cpus = opendir("/sys/devices/system/cpu");
+    if (cpus != NULL) {
+        while ((cpu_entry = readdir(cpus)) != NULL) {
+            DIR *indexes;
+            struct dirent *entry;
+            char cpu_path[320];
+            if (!is_cpu_directory(cpu_entry->d_name)) continue;
+            snprintf(cpu_path, sizeof(cpu_path), "/sys/devices/system/cpu/%s/cache",
+                     cpu_entry->d_name);
+            indexes = opendir(cpu_path);
+            if (indexes == NULL) continue;
+            while ((entry = readdir(indexes)) != NULL) {
+                char base[512], path[640], value[128];
+                int level = 0;
+                size_t bytes = 0, line = 0;
+                if (strncmp(entry->d_name, "index", 5) != 0) continue;
+                snprintf(base, sizeof(base), "%s/%s", cpu_path, entry->d_name);
+                snprintf(path, sizeof(path), "%s/level", base);
+                if (read_text(path, value, sizeof(value))) level = atoi(value);
+                snprintf(path, sizeof(path), "%s/type", base);
+                if (!read_text(path, value, sizeof(value))) continue;
+                if (strcmp(value, "Data") != 0 && strcmp(value, "Unified") != 0) continue;
+                snprintf(path, sizeof(path), "%s/size", base);
+                if (read_text(path, value, sizeof(value))) bytes = parse_cache_size(value);
+                snprintf(path, sizeof(path), "%s/coherency_line_size", base);
+                if (read_text(path, value, sizeof(value))) line = (size_t)strtoull(value, NULL, 10);
+                snprintf(path, sizeof(path), "%s/shared_cpu_list", base);
+                if (level == 1 && bytes > info->l1) {
+                    info->l1 = bytes;
+                    if (read_text(path, info->l1_shared, sizeof(info->l1_shared)) == 0)
+                        info->l1_shared[0] = '\0';
+                } else if (level == 2 && bytes > info->l2) {
+                    info->l2 = bytes;
+                    if (read_text(path, info->l2_shared, sizeof(info->l2_shared)) == 0)
+                        info->l2_shared[0] = '\0';
+                } else if (level == 3 && bytes > info->l3) {
+                    info->l3 = bytes;
+                    if (read_text(path, info->l3_shared, sizeof(info->l3_shared)) == 0)
+                        info->l3_shared[0] = '\0';
+                }
+                if (line > info->line) info->line = line;
             }
-            if (line > info->line) info->line = line;
+            closedir(indexes);
         }
-        closedir(dir);
+        closedir(cpus);
     }
     info->sysfs_ok = info->l1 > 0 || info->l2 > 0 || info->l3 > 0;
     /* Conservative planning fallbacks only; the report flags their use. */
@@ -135,7 +153,6 @@ static void detect_cache(CacheInfo *info) {
     if (info->l3 == 0) info->l3 = 4u << 20;
     if (info->line == 0) info->line = 64;
 }
-
 static size_t cache_tile(size_t capacity) {
     size_t value = (capacity / 2u) / ARRAY_COUNT;
     value &= ~(size_t)63u;
