@@ -34,7 +34,7 @@ jobs:
           gcc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/cache_logic/fp4_fabric4_cache.c -o /tmp/mf-cache-fabric4
           /tmp/mf-cache-fabric4 | tee /tmp/mf-cache-fabric4.log
           grep -q MATRIXFLOW_CACHE_FABRIC4_VERIFY_PASS /tmp/mf-cache-fabric4.log
-          test "$(grep -c '^FABRIC_CASE ' /tmp/mf-cache-fabric4.log)" -eq 3
+          test "$(grep -c '^FABRIC_CASE ' /tmp/mf-cache-fabric4.log)" -eq 4
       - name: Verify truth table and measure cache working sets
         run: |
           set -euo pipefail
