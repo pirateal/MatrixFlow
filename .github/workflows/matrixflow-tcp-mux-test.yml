@@ -35,3 +35,74 @@ jobs:
         run: |
           python -m py_compile experiments/network_node/node.py experiments/network_node/integration_test.py
           python experiments/network_node/integration_test.py
+
+  remote-controller:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install WebSocket and OIDC dependencies
+        run: python -m pip install "websockets>=14,<16" "PyJWT[crypto]>=2.10,<3"
+      - name: Install Cloudflare Quick Tunnel client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          cloudflared --version
+      - name: Publish authenticated rendezvous and host controller
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python experiments/network_node/tcp_mux_cloudflare.py controller --duration 180
+
+  remote-worker-a:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install WebSocket and OIDC dependencies
+        run: python -m pip install "websockets>=14,<16" "websocket-client>=1.8,<2" "PyJWT[crypto]>=2.10,<3"
+      - name: Connect as remote worker A and test peer streams
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python experiments/network_node/tcp_mux_cloudflare.py worker --node-id mf-worker-a --target-node mf-worker-b
+
+  remote-worker-b:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install WebSocket and OIDC dependencies
+        run: python -m pip install "websockets>=14,<16" "websocket-client>=1.8,<2" "PyJWT[crypto]>=2.10,<3"
+      - name: Connect as remote worker B and test peer streams
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python experiments/network_node/tcp_mux_cloudflare.py worker --node-id mf-worker-b --target-node mf-worker-a
