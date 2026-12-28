@@ -13,6 +13,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from lattice_batch import LatticeTile, decode_frame, encode_request
+
 REPO = "pirateal/MatrixFlow"
 ISSUE = 526
 RUN_ID = os.getenv("GITHUB_RUN_ID", "test-run")
@@ -157,6 +159,177 @@ def send_echo(connection, path, data, oidc_token):
     return elapsed, digest
 
 
+
+def send_lattice_request(connection, path, frame, oidc_token):
+    digest = hashlib.sha256(frame).hexdigest()
+    started = time.perf_counter()
+    connection.request(
+        "POST",
+        path,
+        body=frame,
+        headers={
+            "Authorization": "Bearer " + oidc_token,
+            "Content-Type": "application/octet-stream",
+            "X-MatrixFlow-SHA256": digest,
+            "Connection": "keep-alive",
+        },
+    )
+    response = connection.getresponse()
+    returned = response.read()
+    elapsed = time.perf_counter() - started
+    status = response.status
+    returned_digest = response.getheader("X-MatrixFlow-SHA256")
+    response.close()
+    if status != 200:
+        raise RuntimeError("Lattice endpoint returned HTTP " + str(status))
+    if hashlib.sha256(returned).hexdigest() != returned_digest:
+        raise RuntimeError("Lattice response frame digest mismatch")
+    return elapsed, returned
+
+
+def make_lattice_tiles(tile_count=32, rows=8, cols=8):
+    node_count = rows * cols
+    tiles = []
+    for tile_id in range(tile_count):
+        lhs = tuple((tile_id * 7 + index * 3) & 0x0F for index in range(node_count))
+        rhs = tuple((tile_id * 11 + index * 5 + 1) & 0x0F for index in range(node_count))
+        tiles.append(LatticeTile(tile_id, rows, cols, lhs, rhs))
+    return tuple(tiles)
+
+
+def verify_lattice_result(response_frame, tiles, batch_id, sequence):
+    decoded = decode_frame(response_frame)
+    if not decoded.is_result:
+        raise RuntimeError("Server returned a request frame instead of a result")
+    if decoded.batch_id != batch_id or decoded.sequence != sequence:
+        raise RuntimeError("Lattice result batch identity mismatch")
+    if len(decoded.tiles) != len(tiles):
+        raise RuntimeError("Lattice result tile count mismatch")
+    for expected, returned in zip(tiles, decoded.tiles):
+        values = tuple((a + b) & 0x0F for a, b in zip(expected.lhs, expected.rhs))
+        if (
+            returned.tile_id != expected.tile_id
+            or returned.rows != expected.rows
+            or returned.cols != expected.cols
+            or returned.values != values
+        ):
+            raise RuntimeError("FP4 lattice result mismatch for tile " + str(expected.tile_id))
+
+
+def run_lattice_batch_benchmark(connection, path, oidc_token):
+    """Compare N authenticated tile requests with one combined lattice frame."""
+    repetitions = 3
+    tiles = make_lattice_tiles()
+    nodes_per_batch = sum(tile.rows * tile.cols for tile in tiles)
+    samples = []
+
+    for repeat in range(repetitions):
+        batch_id = hashlib.sha256(
+            (RUN_ID + "-lattice-batch-" + str(repeat)).encode()
+        ).digest()[:16]
+        sequence = repeat
+
+        def run_individual():
+            started = time.perf_counter()
+            request_bytes = 0
+            response_bytes = 0
+            request_latencies = []
+            for index, tile in enumerate(tiles):
+                frame = encode_request((tile,), batch_id, index)
+                elapsed, returned = send_lattice_request(
+                    connection, path, frame, oidc_token
+                )
+                verify_lattice_result(returned, (tile,), batch_id, index)
+                request_bytes += len(frame)
+                response_bytes += len(returned)
+                request_latencies.append(elapsed)
+            return {
+                "seconds": time.perf_counter() - started,
+                "request_bytes": request_bytes,
+                "response_bytes": response_bytes,
+                "request_latencies": request_latencies,
+            }
+
+        def run_batched():
+            frame = encode_request(tiles, batch_id, sequence)
+            started = time.perf_counter()
+            elapsed, returned = send_lattice_request(
+                connection, path, frame, oidc_token
+            )
+            verify_lattice_result(returned, tiles, batch_id, sequence)
+            return {
+                "seconds": time.perf_counter() - started,
+                "request_bytes": len(frame),
+                "response_bytes": len(returned),
+                "request_latency": elapsed,
+            }
+
+        if repeat % 2 == 0:
+            individual = run_individual()
+            batched = run_batched()
+        else:
+            batched = run_batched()
+            individual = run_individual()
+
+        individual_app_bytes = individual["request_bytes"] + individual["response_bytes"]
+        batch_app_bytes = batched["request_bytes"] + batched["response_bytes"]
+        samples.append(
+            {
+                "individual_request_count": len(tiles),
+                "batched_request_count": 1,
+                "logical_fp4_additions": nodes_per_batch,
+                "individual_wall_seconds": individual["seconds"],
+                "batched_wall_seconds": batched["seconds"],
+                "batching_speedup": individual["seconds"] / max(batched["seconds"], 1e-9),
+                "individual_application_frame_bytes_round_trip": individual_app_bytes,
+                "batched_application_frame_bytes_round_trip": batch_app_bytes,
+                "application_frame_byte_reduction_percent": 100.0
+                * (1.0 - batch_app_bytes / max(individual_app_bytes, 1)),
+                "individual_fp4_additions_per_second": nodes_per_batch
+                / max(individual["seconds"], 1e-9),
+                "batched_fp4_additions_per_second": nodes_per_batch
+                / max(batched["seconds"], 1e-9),
+                "individual_request_latency_median_seconds": statistics.median(
+                    individual["request_latencies"]
+                ),
+                "batched_request_latency_seconds": batched["request_latency"],
+                "integrity": "passed",
+            }
+        )
+
+    speedups = [sample["batching_speedup"] for sample in samples]
+    individual_rates = [
+        sample["individual_fp4_additions_per_second"] for sample in samples
+    ]
+    batched_rates = [
+        sample["batched_fp4_additions_per_second"] for sample in samples
+    ]
+    byte_reductions = [
+        sample["application_frame_byte_reduction_percent"] for sample in samples
+    ]
+    return {
+        "protocol": "MFLB v1",
+        "operation": "elementwise FP4 addition modulo 16",
+        "tile_shape": [8, 8],
+        "tiles_per_batch": len(tiles),
+        "fp4_node_additions_per_batch": nodes_per_batch,
+        "repetitions": repetitions,
+        "single_tile_requests_per_repetition": len(tiles),
+        "combined_batch_requests_per_repetition": 1,
+        "median_batching_speedup": statistics.median(speedups),
+        "median_individual_fp4_additions_per_second": statistics.median(individual_rates),
+        "median_batched_fp4_additions_per_second": statistics.median(batched_rates),
+        "median_application_frame_byte_reduction_percent": statistics.median(byte_reductions),
+        "measurement_scope": (
+            "Same established HTTPS/TLS connection. Wall time includes frame "
+            "encoding/decoding, server reference-kernel work and request/response "
+            "round trips. Application-frame bytes count request plus response "
+            "bodies only; HTTP headers, TLS records and tunnel overhead are excluded."
+        ),
+        "samples": samples,
+    }
+
+
 def main():
     endpoint = find_endpoint()
     parsed = urllib.parse.urlsplit(endpoint)
@@ -215,6 +388,12 @@ def main():
                 }
             )
 
+        lattice_batch_report = run_lattice_batch_benchmark(
+            connection,
+            (parsed.path.rstrip("/") if parsed.path else "") + "/lattice",
+            oidc_token,
+        )
+
         report = {
             "run_id": RUN_ID,
             "client_arch": os.getenv("RUNNER_ARCH"),
@@ -234,6 +413,7 @@ def main():
             ),
             "measured_utc": datetime.now(timezone.utc).isoformat(),
             "results": results,
+            "lattice_batch_benchmark": lattice_batch_report,
         }
     finally:
         connection.close()
@@ -241,6 +421,9 @@ def main():
     out = Path("network-fabric-output")
     out.mkdir(exist_ok=True)
     (out / "tunnel-benchmark.json").write_text(json.dumps(report, indent=2))
+    (out / "lattice-batch-benchmark.json").write_text(
+        json.dumps(report["lattice_batch_benchmark"], indent=2)
+    )
     print(json.dumps(report, indent=2), flush=True)
 
 

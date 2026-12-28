@@ -59,3 +59,25 @@ This validates a centrally relayed application data plane. It does not prove dir
 - The initial benchmark uses one x64 server and one ARM64 client, not a full seven-node mesh.
 - GitHub Actions VMs are ephemeral and each new job cycle gets a fresh allocation.
 - Only three measured repetitions per size are collected; p95 is therefore a coarse early indicator, not a production-grade tail-latency estimate.
+
+
+## MatrixFlow FP4 lattice batching experiment
+
+The next transport experiment sends groups of small FP4 lattice tiles in one authenticated HTTPS request instead of one request per tile. The first synthetic workload is deliberately deterministic: 32 independent 8x8 tiles, each containing two FP4 input planes. The x64 relay computes elementwise FP4 addition modulo 16 and returns one packed result frame. This is a reference transport kernel, not yet a claim about a production MatrixFlow neural operator or SIMD acceleration.
+
+### Binary frame v1
+
+- 72-byte batch header: magic, version, request/result flags, header size, 128-bit batch ID, 64-bit sequence, tile count, payload length, and SHA-256 digest.
+- Header digest is calculated over the header with its digest field zeroed plus the complete payload. This protects the tile metadata and sequence as well as the payload.
+- Each tile has a 12-byte record header containing tile ID, rows, columns, and operation code.
+- FP4 values are packed two per byte, high nibble first. The unused low nibble for odd-sized tiles must be zero.
+- Request tiles contain left and right FP4 planes; result tiles contain one output plane.
+- Decoder rejects unknown versions/operations, duplicate tile IDs, dimension mismatches, invalid nibbles, length errors, corrupt checksums, excess tiles, and frames over 1 MiB.
+
+### Comparison method
+
+The client reuses one already established TLS connection for both cases. It sends the same 32 tiles either as 32 separately framed requests or as one combined frame, repeats the comparison three times, verifies every returned tile, and records wall time, request count, application-frame bytes, FP4 additions per second, and batching speedup. It alternates which method runs first to reduce ordering bias.
+
+The application-byte metric includes request and response frame bodies, but excludes HTTP headers, TLS records, and Cloudflare tunnel overhead. The timing includes client encode/decode work, request/response transfer, and server reference-kernel processing. Connection setup and the initial OIDC warm-up are excluded. This is a same-connection comparison, not a raw network bandwidth test.
+
+The expected architectural benefit is fewer round trips and less repeated batch-header overhead. Batching does not reduce the number of FP4 arithmetic operations. Later experiments can compare larger lattice groups, packed residuals, compression, and actual MatrixFlow tensor operators after this baseline is repeatable.

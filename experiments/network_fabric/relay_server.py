@@ -8,6 +8,7 @@ import platform
 import queue
 import re
 import subprocess
+import struct
 import tempfile
 import threading
 import time
@@ -15,6 +16,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from lattice_batch import compute_batch
 
 REPO = "pirateal/MatrixFlow"
 ISSUE = 526
@@ -125,7 +128,7 @@ class EchoHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_POST(self):
-        if self.path != "/echo":
+        if self.path not in ("/echo", "/lattice"):
             self.send_error(404)
             return
         auth = self.headers.get("Authorization", "")
@@ -143,16 +146,24 @@ class EchoHandler(BaseHTTPRequestHandler):
             self.send_error(413)
             return
         payload = self.rfile.read(length)
-        digest = hashlib.sha256(payload).hexdigest()
         if not verify_payload(payload, self.headers.get("X-MatrixFlow-SHA256", "")):
             self.send_error(422, "payload digest mismatch")
             return
+        if self.path == "/echo":
+            response_payload = payload
+        else:
+            try:
+                response_payload = compute_batch(payload)
+            except (ValueError, struct.error) as exc:
+                self.send_error(422, str(exc)[:180])
+                return
+        response_digest = hashlib.sha256(response_payload).hexdigest()
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(len(payload)))
-        self.send_header("X-MatrixFlow-SHA256", digest)
+        self.send_header("Content-Length", str(len(response_payload)))
+        self.send_header("X-MatrixFlow-SHA256", response_digest)
         self.end_headers()
-        self.wfile.write(payload)
+        self.wfile.write(response_payload)
 
     def log_message(self, fmt, *args):
         print("http " + (fmt % args), flush=True)
