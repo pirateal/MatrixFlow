@@ -170,6 +170,11 @@ jobs:
           assert report["storage"]["expert_local_default_selector_total_bytes"] > 0
           assert "16" in report["storage"]["expert_local_rank_sweep"]
           assert "32" in report["storage"]["expert_local_rank_sweep"]
+          assert report["storage"]["expert_local_rank32_default_selector"]["storage_bytes"] > 0
+          assert all(
+              math.isfinite(float(value))
+              for value in report["storage"]["expert_local_rank32_default_selector"]["end_to_end_metrics"].values()
+          )
           for rank, sweep in report["storage"]["expert_local_rank_sweep"].items():
               assert sweep["storage_bytes"] > 0
               assert sweep["storage_ratio_vs_bf16"] > 0
@@ -205,6 +210,7 @@ jobs:
                   }
                   for rank, values in report["storage"]["expert_local_rank_sweep"].items()
               },
+              "expert_local_rank32_default_selector": report["storage"]["expert_local_rank32_default_selector"],
               "projection_errors": report["projection_errors"],
               "end_to_end_errors": report["end_to_end_moe_block_errors"],
               "lattice_modes": {key: value["mode"] for key, value in report["storage"]["lattice_projection_details"].items()},
