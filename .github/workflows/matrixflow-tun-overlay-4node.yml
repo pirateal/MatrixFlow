@@ -18,8 +18,6 @@ jobs:
   preflight:
     runs-on: ubuntu-24.04
     timeout-minutes: 4
-    outputs:
-      auth_key: ${{ steps.auth.outputs.key }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,12 +33,6 @@ jobs:
             experiments/network_node/tun_mux_overlay.py \
             experiments/network_node/tun_mux_overlay_test.py
           python experiments/network_node/tun_mux_overlay_test.py
-      - name: Generate one-run HMAC authentication key
-        id: auth
-        shell: bash
-        run: |
-          KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
-          echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
   controller:
     needs: preflight
@@ -49,9 +41,9 @@ jobs:
     permissions:
       contents: read
       issues: write
+      actions: read
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      MF_OVERLAY_KEY: ${{ needs.preflight.outputs.auth_key }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -95,7 +87,6 @@ jobs:
             --workers worker-01,worker-02,worker-03,worker-04 \
             --public-url "$WS_URL" \
             --github-token "$GITHUB_TOKEN" \
-            --auth-key "$MF_OVERLAY_KEY" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" \
             --branch "$GITHUB_REF_NAME" \
@@ -110,6 +101,7 @@ jobs:
     permissions:
       contents: read
       issues: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -124,7 +116,6 @@ jobs:
             virtual_ip: 10.239.0.14/24
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      MF_OVERLAY_KEY: ${{ needs.preflight.outputs.auth_key }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -149,9 +140,9 @@ jobs:
             --device "$DEVICE" \
             --expected-address "${{ matrix.virtual_ip }}" \
             --expected-mtu 1400
-          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MF_OVERLAY_KEY \
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
             "$PYTHON" -m py_compile experiments/network_node/tun_mux_overlay.py
-          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MF_OVERLAY_KEY \
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
             "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
             --node-id "${{ matrix.node_id }}" \
             --virtual-ip "${{ matrix.virtual_ip }}"
