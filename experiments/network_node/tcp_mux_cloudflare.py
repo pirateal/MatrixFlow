@@ -368,7 +368,7 @@ def run_controller(args):
             raise TimeoutError("both remote workers never connected")
     finally:
         server.shutdown()
-        server.close()
+        server.server_close()
         cloudflared.terminate()
         try:
             cloudflared.wait(timeout=5)
