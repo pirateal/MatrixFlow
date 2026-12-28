@@ -8,6 +8,7 @@ on:
       - "experiments/three_architecture/**"
       - "experiments/runner_probe/**"
       - "experiments/cache/**"
+      - "experiments/simd/**"
       - ".github/workflows/matrixflow-three-architecture.yml"
   workflow_dispatch:
 
@@ -35,6 +36,7 @@ jobs:
             experiments/three_architecture
             experiments/runner_probe
             experiments/cache
+            experiments/simd
             .github/workflows
       - uses: actions/setup-python@v5
         with:
@@ -60,6 +62,16 @@ jobs:
           ./cpu_feature_probe > cpu-features.json
           cat cpu-features.json
           python experiments/runner_probe/validate_cpu_features.py cpu-features.json
+      - name: Exhaustively verify runtime-dispatched packed FP4 kernels
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/simd/test_fp4_kernels.c -o test_fp4_kernels
+          ./test_fp4_kernels | tee simd-results.json
+      - name: Preserve packed-FP4 SIMD test results
+        uses: actions/upload-artifact@v4
+        with:
+          name: simd-results-${{ matrix.os }}
+          path: simd-results.json
+          if-no-files-found: error
       - name: Run compact CPU cache working-set profile
         run: |
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/cache/cache_workset_bench.c -o cache_workset_bench
