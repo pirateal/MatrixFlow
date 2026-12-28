@@ -441,6 +441,72 @@ def run_matrixflow_comparison(
     weighted_policy = (down_policy * route.unsqueeze(1)).sum(dim=0)
     lattice_seconds = time.perf_counter() - lattice_started
 
+    # Expert-local diagnostic: each selected expert receives its own row and
+    # column bases instead of sharing a single basis across the selected bank.
+    local_started = time.perf_counter()
+    gate_local_base, gate_local_base_records = _expert_local_lattice_projection(
+        banks["gate_proj"], activation, rank=rank,
+        retain_base_for_diagnostics=True,
+    )
+    up_local_base, up_local_base_records = _expert_local_lattice_projection(
+        banks["up_proj"], activation, rank=rank,
+        retain_base_for_diagnostics=True,
+    )
+    hidden_local_base = F.silu(gate_local_base) * up_local_base
+    down_local_base, down_local_base_records = _expert_local_lattice_projection(
+        banks["down_proj"], hidden_local_base, rank=rank,
+        retain_base_for_diagnostics=True,
+    )
+    weighted_local_base = (down_local_base * route.unsqueeze(1)).sum(dim=0)
+
+    # Run the normal quality/storage selector independently per expert too.
+    gate_local_policy, gate_local_policy_records = _expert_local_lattice_projection(
+        banks["gate_proj"], activation, rank=rank,
+        retain_base_for_diagnostics=False,
+    )
+    up_local_policy, up_local_policy_records = _expert_local_lattice_projection(
+        banks["up_proj"], activation, rank=rank,
+        retain_base_for_diagnostics=False,
+    )
+    hidden_local_policy = F.silu(gate_local_policy) * up_local_policy
+    down_local_policy, down_local_policy_records = _expert_local_lattice_projection(
+        banks["down_proj"], hidden_local_policy, rank=rank,
+        retain_base_for_diagnostics=False,
+    )
+    weighted_local_policy = (down_local_policy * route.unsqueeze(1)).sum(dim=0)
+    local_lattice_seconds = time.perf_counter() - local_started
+
+    local_records = {
+        "gate_proj": {
+            "diagnostic_base": gate_local_base_records,
+            "default_selector": gate_local_policy_records,
+        },
+        "up_proj": {
+            "diagnostic_base": up_local_base_records,
+            "default_selector": up_local_policy_records,
+        },
+        "down_proj": {
+            "diagnostic_base": down_local_base_records,
+            "default_selector": down_local_policy_records,
+        },
+    }
+    local_base_storage_bytes = sum(
+        item["storage_bytes"]
+        for values in local_records.values()
+        for item in values["diagnostic_base"]
+    )
+    local_policy_storage_bytes = sum(
+        item["storage_bytes"]
+        for values in local_records.values()
+        for item in values["default_selector"]
+    )
+    local_policy_modes = {
+        projection: sorted(set(
+            item["mode"] for item in values["default_selector"]
+        ))
+        for projection, values in local_records.items()
+    }
+
     projection_errors = {}
     for projection in ("gate_proj", "up_proj"):
         reference = banks[projection] @ activation
@@ -456,6 +522,18 @@ def run_matrixflow_comparison(
     down_reference_projection = torch.stack([
         banks["down_proj"][i] @ hidden_ref[i] for i in range(top_k)
     ])
+    projection_errors["gate_proj"]["expert_local_lattice_base_only"] = output_metrics(
+        gate_ref, gate_local_base
+    )
+    projection_errors["gate_proj"]["expert_local_default_selector"] = output_metrics(
+        gate_ref, gate_local_policy
+    )
+    projection_errors["up_proj"]["expert_local_lattice_base_only"] = output_metrics(
+        up_ref, up_local_base
+    )
+    projection_errors["up_proj"]["expert_local_default_selector"] = output_metrics(
+        up_ref, up_local_policy
+    )
     projection_errors["down_proj"] = {
         "signed_int4_teacher_input": output_metrics(
             down_reference_projection, int4_outputs["down_proj"]
@@ -508,6 +586,8 @@ def run_matrixflow_comparison(
         "projection_errors": projection_errors,
         "end_to_end_moe_block_errors": {
             "signed_int4": output_metrics(weighted_reference, weighted_int4),
+            "expert_local_lattice_base_only_diagnostic": output_metrics(weighted_reference, weighted_local_base),
+            "expert_local_default_quality_gated_selector": output_metrics(weighted_reference, weighted_local_policy),
             "shared_expert_lattice_base_only_diagnostic": output_metrics(weighted_reference, weighted_lattice),
             "default_quality_gated_selector": output_metrics(weighted_reference, weighted_policy),
         },
@@ -520,6 +600,12 @@ def run_matrixflow_comparison(
             "default_quality_gated_selector_total_bytes": selected_policy_bytes,
             "default_quality_gated_selector_ratio_vs_bf16": dense_bf16_bytes / max(1, selected_policy_bytes),
             "default_quality_gated_selector_modes": selected_policy_modes,
+            "expert_local_diagnostic_base_total_bytes": local_base_storage_bytes,
+            "expert_local_diagnostic_base_ratio_vs_bf16": dense_bf16_bytes / max(1, local_base_storage_bytes),
+            "expert_local_default_selector_total_bytes": local_policy_storage_bytes,
+            "expert_local_default_selector_ratio_vs_bf16": dense_bf16_bytes / max(1, local_policy_storage_bytes),
+            "expert_local_default_selector_modes": local_policy_modes,
+            "expert_local_projection_records": local_records,
             "signed_int4_projection_details": int4_reports,
             "lattice_projection_details": lattice_reports,
         },
@@ -527,6 +613,7 @@ def run_matrixflow_comparison(
             "dense_reference_forward": reference_seconds,
             "signed_int4_forward_and_pack": int4_seconds,
             "lattice_decomposition_and_forward": lattice_seconds,
+            "expert_local_lattice_decomposition_and_forward": local_lattice_seconds,
             "note": "not a controlled performance benchmark; includes Python reference overhead",
         },
         "output_norms": {
@@ -534,12 +621,15 @@ def run_matrixflow_comparison(
             "signed_int4": float(torch.linalg.vector_norm(weighted_int4).item()),
             "shared_expert_lattice_base_only_diagnostic": float(torch.linalg.vector_norm(weighted_lattice).item()),
             "default_quality_gated_selector": float(torch.linalg.vector_norm(weighted_policy).item()),
+            "expert_local_lattice_base_only_diagnostic": float(torch.linalg.vector_norm(weighted_local_base).item()),
+            "expert_local_default_quality_gated_selector": float(torch.linalg.vector_norm(weighted_local_policy).item()),
         },
         "scope": "one real Qwen3 sparse MoE layer; not a full transformer forward or generation",
         "matrixflow_formats": {
             "signed_int4": "existing grouped symmetric signed INT4 packer, range -7..7",
             "lattice": "existing 5D cross-expert shared-basis lattice with FP16 bases/cores",
             "lattice_residual_policy": "diagnostic base is measured separately; default quality/storage selector is also executed and reported",
+            "expert_local_lattice": "independent per-expert row and column bases; same tile geometry and rank as shared-basis control",
         },
     }
     return report
