@@ -121,13 +121,15 @@ def test_interconnected_system():
         previous_clock = clock_bus.read()
         count_bus.write(counter.clock(edge))
         display_word = decoder.decode(count_bus.read())
-        display_low_bus.write(display_word & MASK)\n        display_high_bus.write((display_word >> 4) & 0x7)
+        display_low_bus.write(display_word & MASK)
+        display_high_bus.write((display_word >> 4) & 0x7)
         analog_bus.write(capacitor)
         trace.append((clock_bus.read(), count_bus.read(),
                       display_low_bus.read(), display_high_bus.read(), analog_bus.read()))
     assert rising_edges >= 5
     assert count_bus.read() == (rising_edges & MASK)
-    assert all(0 <= v <= 15 for row in trace for v in (row[0],row[1],row[2],row[4]))\n    assert all(0 <= row[3] <= 7 for row in trace)
+    assert all(0 <= v <= 15 for row in trace for v in (row[0],row[1],row[2],row[4]))
+    assert all(0 <= row[3] <= 7 for row in trace)
     assert len({row[1] for row in trace}) > 1
     return trace, rising_edges
 
