@@ -1,0 +1,228 @@
+name: MatrixFlow GhostMesh — Bounded Resource Orchestration
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - ".github/workflows/matrixflow-ghostmesh.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-ghostmesh-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    name: "Discover / ${{ matrix.worker_id }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - worker_id: worker-x86-01
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - worker_id: worker-x86-02
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - worker_id: worker-arm-01
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+          - worker_id: worker-arm-02
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/runner_probe
+      - name: Read-only worker inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          python experiments/runner_probe/probe.py > inventory.json
+          python -m json.tool inventory.json > /dev/null
+          echo "GHOSTMESH_DISCOVERED=${{ matrix.worker_id }} / $(uname -m)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ghostmesh-discovery-${{ matrix.worker_id }}
+          path: inventory.json
+          if-no-files-found: error
+          retention-days: 7
+
+  plan:
+    name: Coordinator / capability-based task plan
+    needs: discover
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.make_plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/ghostmesh
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ghostmesh-discovery-*
+          path: discoveries
+          merge-multiple: false
+      - name: Validate controller and create worker assignment matrix
+        id: make_plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/ghostmesh/controller.py self-test
+          mkdir -p plan
+          python experiments/ghostmesh/controller.py plan \
+            --inventory-dir discoveries \
+            --output plan/ghostmesh-plan.json \
+            --github-output "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ghostmesh-plan
+          path: plan/ghostmesh-plan.json
+          if-no-files-found: error
+          retention-days: 7
+
+  workers:
+    name: "Execute / ${{ matrix.worker_id }} / ${{ matrix.layout }}"
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/ghostmesh
+            experiments/runner_probe
+            experiments/simd
+      - uses: actions/download-artifact@v4
+        with:
+          name: ghostmesh-plan
+          path: plan
+      - name: Confirm this worker's exact task assignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/ghostmesh/controller.py check \
+            --plan plan/ghostmesh-plan.json \
+            --worker-id "${{ matrix.worker_id }}" \
+            --task-id "${{ matrix.task_id }}" \
+            --start "${{ matrix.start }}" \
+            --count "${{ matrix.count }}" \
+            --layout "${{ matrix.layout }}" \
+            --cell-side "${{ matrix.cell_side }}" \
+            --expected-arch "${{ matrix.expected_arch }}"
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          python experiments/runner_probe/probe.py > inventory.json
+      - name: Build the MatrixFlow FP4 worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          SVE_OBJECT=()
+          if [ "$(uname -m)" = "aarch64" ]; then
+            cc -O3 -std=c11 -Wall -Wextra -Werror -march=armv8.2-a+sve \
+              -Iexperiments/runner_probe -Iexperiments/simd \
+              -c experiments/simd/matrixflow_fp4_sve.c -o "$RUNNER_TEMP/matrixflow_fp4_sve.o"
+            SVE_OBJECT+=("$RUNNER_TEMP/matrixflow_fp4_sve.o")
+          fi
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            -Iexperiments/runner_probe -Iexperiments/simd \
+            experiments/runner_probe/matrixflow_cpu_features.c \
+            experiments/simd/matrixflow_fp4_kernels.c \
+            experiments/ghostmesh/ghostmesh_worker.c \
+            "$SVE_OBJECT[@]" -o ghostmesh_worker
+      - name: Run the bounded FP4 slice and scalar verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./ghostmesh_worker \
+            --worker-id "${{ matrix.worker_id }}" \
+            --task-id "${{ matrix.task_id }}" \
+            --start "${{ matrix.start }}" \
+            --count "${{ matrix.count }}" \
+            --cell-side "${{ matrix.cell_side }}" \
+            --repeats 3 > result.json
+          python -m json.tool result.json > /dev/null
+          cat result.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ghostmesh-result-${{ matrix.worker_id }}
+          path: |
+            result.json
+            inventory.json
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    name: Coordinator / global receipt verification
+    needs: [plan, workers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/ghostmesh
+            experiments/runner_probe
+            experiments/simd
+      - uses: actions/download-artifact@v4
+        with:
+          name: ghostmesh-plan
+          path: plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ghostmesh-result-*
+          path: results
+          merge-multiple: false
+      - name: Build independent flat reference executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            -Iexperiments/runner_probe -Iexperiments/simd \
+            experiments/runner_probe/matrixflow_cpu_features.c \
+            experiments/simd/matrixflow_fp4_kernels.c \
+            experiments/ghostmesh/ghostmesh_worker.c -o ghostmesh_reference
+      - name: Verify all worker receipts and complete task coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ghostmesh-report
+          python experiments/ghostmesh/controller.py verify \
+            --plan plan/ghostmesh-plan.json \
+            --results-dir results \
+            --worker-bin "$PWD/ghostmesh_reference" \
+            --report ghostmesh-report/GHOSTMESH.md
+          python - <<'PY'
+          import json, pathlib
+          p=json.loads(pathlib.Path("plan/ghostmesh-plan.json").read_text())
+          ledger=pathlib.Path("ghostmesh-report/ghost-ledger.jsonl")
+          events=[json.loads(x) for x in ledger.read_text().splitlines()]
+          assert p["worker_count"] == 4
+          assert sum(x.get("event") == "RECEIPT_VERIFIED" for x in events) == 4
+          assert events[-1]["event"] == "GLOBAL_VERIFY_PASS"
+          print("GHOSTMESH_GLOBAL_VERIFY_PASS")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-ghostmesh-report
+          path: ghostmesh-report/
+          if-no-files-found: error
+          retention-days: 30
