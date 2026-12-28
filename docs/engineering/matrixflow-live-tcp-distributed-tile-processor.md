@@ -56,3 +56,28 @@ GitHub Actions run: https://github.com/pirateal/MatrixFlow/actions/runs/52206874
 - Final result SHA-256: \`afc9eae2333ba1b7bb135a9c6eb18f8cc4014af1d7abe70610196c0595ea5132\`.
 
 The run confirms that the remote workers, rather than the controller, performed their assigned tile calculations. The controller's local tile plus the four TCP-returned worker tiles formed the complete result. This is a functional distributed-compute proof, not yet a scaling or speedup benchmark.
+
+
+## First timing benchmark — 2026-12-28
+
+Benchmark workflow run: https://github.com/pirateal/MatrixFlow/actions/runs/52207128210
+
+The same deterministic 20×20 Z16 multiplication was repeated 100 times per assigned tile. The controller measured a complete single-runner baseline and then ran the five-node distributed version. All 400 final elements again matched the reference.
+
+| Measurement | Result |
+|---|---:|
+| Single-runner full-matrix baseline | 0.04743 s |
+| Five-node distributed wall time | 3.71690 s |
+| Controller local tile compute | 0.00951 s |
+| Worker B compute | 0.00578 s |
+| Worker C compute | 0.00831 s |
+| Worker D compute | 0.00811 s |
+| Worker E compute | 0.00656 s |
+| Worker TCP round trips | 0.220–0.521 s each |
+| Observed distributed/baseline ratio | 0.0128× |
+
+### Interpretation
+
+The first distributed implementation is much slower for this small workload: approximately 78.3 times the single-runner baseline. This is not evidence that distributed processing is inherently slower. It demonstrates that the current control path is dominated by network round-trip and sequential scheduling overhead. Each remote tile needs only about 6–8 ms of CPU time, while each network round trip costs roughly 220–521 ms.
+
+The controller currently sends tasks to workers one at a time. The next benchmark improvement should be concurrent fan-out/fan-in, so all workers calculate while requests are in flight, followed by larger tile sizes that amortize connection and transport costs. Keep the current result as the honest baseline; do not describe this version as a speedup.
