@@ -106,7 +106,7 @@ jobs:
           set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install "setuptools<81" wheel grpcio-tools
-          if [ "$(uname -m)" = "aarch64" ]; then TORCH_VERSION=2.2.0; else TORCH_VERSION=2.1.2; fi
+          TORCH_VERSION=2.2.0
           echo "MFC_SELECTED_TORCH_VERSION=$TORCH_VERSION"
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==$TORCH_VERSION"
           printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
