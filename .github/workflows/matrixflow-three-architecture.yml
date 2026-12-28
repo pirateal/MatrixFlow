@@ -32,6 +32,7 @@ jobs:
         with:
           sparse-checkout: |
             experiments/three_architecture
+            experiments/runner_probe
             .github/workflows
       - uses: actions/setup-python@v5
         with:
@@ -43,11 +44,23 @@ jobs:
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/three_architecture/native_benchmark.c -o native_benchmark
           ./native_benchmark --iterations 1000000 --repeats 3 > native-results.json
           cat native-results.json
+      - name: Detect hardware and OS-usable CPU instruction features
+        run: |
+          cc -O2 -std=c11 -Wall -Wextra -Werror experiments/runner_probe/matrixflow_cpu_features.c experiments/runner_probe/cpu_feature_probe.c -o cpu_feature_probe
+          ./cpu_feature_probe > cpu-features.json
+          cat cpu-features.json
+          python experiments/runner_probe/validate_cpu_features.py cpu-features.json
       - name: Preserve native benchmark results
         uses: actions/upload-artifact@v4
         with:
           name: native-results-${{ matrix.os }}
           path: native-results.json
+          if-no-files-found: error
+      - name: Preserve runtime CPU feature report
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpu-features-${{ matrix.os }}
+          path: cpu-features.json
           if-no-files-found: error
       - name: Preserve machine-readable benchmark results
         uses: actions/upload-artifact@v4
