@@ -45,6 +45,7 @@ jobs:
           python -m py_compile experiments/agent_network/run_local_demo.py
           python -m py_compile experiments/agent_network/token_speed_test.py
           python -m py_compile experiments/agent_network/bench_agent_cycle.py
+          python -m py_compile experiments/agent_network/bench_moe_tool_call.py
       - name: Run agent-network unit tests
         env:
           PYTHONPATH: experiments/agent_network
