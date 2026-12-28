@@ -20,6 +20,10 @@ def main():
     cpuinfo = read("/proc/cpuinfo")
     model = next((line.split(":",1)[1].strip() for line in cpuinfo.splitlines()
                   if line.lower().startswith(("model name", "hardware"))), "unknown")
+    lscpu_output = command(["lscpu"])
+    if model == "unknown":
+        model = next((line.split(":", 1)[1].strip() for line in lscpu_output.splitlines()
+                      if line.lower().startswith(("model name:", "hardware:"))), "unknown")
     caches = []
     for d in sorted(Path("/sys/devices/system/cpu/cpu0/cache").glob("index*")):
         caches.append({"level":read(d/"level"),"type":read(d/"type"),
@@ -52,7 +56,7 @@ def main():
       "platform":platform.platform(),"kernel":platform.release(),
       "python":platform.python_version(),
       "cpu":{"model":model,"architecture":platform.machine(),
-             "logical_cpus":os.cpu_count(),"cache":caches,"lscpu":command(["lscpu"])},
+             "logical_cpus":os.cpu_count(),"cache":caches,"lscpu":lscpu_output},
       "memory":mem,"storage":disk_info,"network_interfaces":nets,
       "temperature_sensors":temps,
       "tools":{"nvidia_smi":command(["nvidia-smi","--query-gpu=name,memory.total,driver_version","--format=csv,noheader"])},

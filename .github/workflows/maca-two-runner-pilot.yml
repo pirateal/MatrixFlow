@@ -2,7 +2,7 @@ name: MACA Hardware Discovery and Kernel Tournament
 
 on:
   push:
-    branches: [main, maca-two-runner-pilot, maca-hardware-tournament]
+    branches: [main, maca-two-runner-pilot, maca-hardware-tournament, maca-native-cpu-tournament]
     paths:
       - ".github/workflows/maca-two-runner-pilot.yml"
       - "experiments/maca_pilot/**"
@@ -37,7 +37,7 @@ jobs:
         continue-on-error: true
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
-          (ollama serve >/tmp/ollama.log 2>&1 &) 
+          (ollama serve >/tmp/ollama.log 2>&1 &)
           for i in $(seq 1 30); do
             curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
             sleep 2
@@ -102,12 +102,67 @@ jobs:
               f.write("# MACA hardware discovery and kernel tournament\n\n")
               f.write(f"- Runner B CPU: {h.get('cpu',{}).get('model','unknown')}\n")
               f.write(f"- Logical CPUs: {h.get('cpu',{}).get('logical_cpus','unknown')}\n")
-              f.write(f"- Memory: {h.get('memory',{}).get('total_bytes','unknown')} bytes\n")
+              f.write(f"- Memory: {h.get('memory',{}).get('memtotal_bytes','unknown')} bytes\n")
               f.write(f"- AI proposal: {r['candidate']} ({r['proposal_source']})\n")
               f.write(f"- Exact correctness: {'PASS' if r['correct'] else 'FAIL'}\n")
               f.write(f"- Tournament winner: block {r['tournament']['winner_block_rows']}\n")
               f.write(f"- Dense baseline: {r['tournament']['dense_median_ms']:.4f} ms\n")
               f.write(f"- Winner median: {r['tournament']['winner_median_ms']:.4f} ms\n")
               f.write(f"- Winner relative change: {r['tournament']['winner_vs_dense_percent']:+.2f}% (negative is faster)\n")
-              f.write("\nA single-runner microbenchmark is exploratory; repeat on multiple hosts before claiming general acceleration.\n")
+              f.write("\nSingle-runner microbenchmarks are exploratory; repeat across hosts before claiming general acceleration.\n")
+          PY
+
+  native-tournament:
+    name: Native CPU kernel - ${{ matrix.arch }}
+    needs: verifier
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install compiler and numerical dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++
+          python -m pip install --upgrade pip numpy
+      - name: Discover native runner hardware
+        run: python experiments/maca_pilot/hardware.py --output hardware-native.json
+      - name: Compile, verify and benchmark native kernel candidates
+        run: |
+          python experiments/maca_pilot/native_tournament.py \
+            --hardware hardware-native.json \
+            --output native-tournament-${{ matrix.arch }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: maca-native-${{ matrix.arch }}
+          path: |
+            native-tournament-${{ matrix.arch }}.json
+            hardware-native.json
+          retention-days: 14
+      - name: Publish native benchmark summary
+        env:
+          REPORT: native-tournament-${{ matrix.arch }}.json
+          GITHUB_STEP_SUMMARY: ${{ github.step_summary }}
+        run: |
+          python - <<'PY'
+          import json, os
+          r=json.load(open(os.environ["REPORT"]))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write(f"# Native CPU tournament: {r['hardware_profile']['cpu']['architecture']}\n\n")
+              f.write(f"- CPU: {r['hardware_profile']['cpu']['model']}\n")
+              f.write(f"- Exact int32 correctness: {'PASS' if r['correct'] else 'FAIL'}\n")
+              f.write(f"- Winner tile: {r['winner_tile']}\n")
+              f.write(f"- Dense NumPy median: {r['dense_numpy']['median_ms']:.4f} ms\n")
+              f.write(f"- Native median: {r['winner_median_ms']:.4f} ms\n")
+              f.write(f"- Native relative change: {r['winner_vs_dense_percent']:+.2f}% (negative is faster)\n")
           PY
