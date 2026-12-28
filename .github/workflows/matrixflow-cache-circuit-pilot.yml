@@ -4,7 +4,12 @@ on:
   push:
     branches: [matrixflow-three-architecture-lab]
     paths:
-      - "experiments/cache_circuits/**"
+      - "experiments/cache_circuits/cache_circuit_pilot.c"
+      - "experiments/cache_circuits/fused_fp4_pipeline.c"
+      - "experiments/cache_circuits/matrixflow_fp4_kernels.h"
+      - "experiments/cache/README.md"
+      - "experiments/cache/cache_workset_bench.c"
+      - "experiments/cache/validate_cache_results.py"
       - ".github/workflows/matrixflow-cache-circuit-pilot.yml"
 permissions:
   contents: read
@@ -14,6 +19,8 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - name: Record CPU and cache hierarchy
         run: |
           mkdir -p cache-circuit-results
