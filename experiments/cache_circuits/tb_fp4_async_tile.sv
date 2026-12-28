@@ -1,4 +1,4 @@
-timescale 1ns/1ps
+`timescale 1ns/1ps
 module tb_matrixflow_fp4_async_tile;
     reg reset_n = 1'b0;
     reg [3:0] left_data = 0, top_data = 0;
