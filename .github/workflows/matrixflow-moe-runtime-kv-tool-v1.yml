@@ -175,6 +175,14 @@ jobs:
               math.isfinite(float(value))
               for value in report["storage"]["expert_local_rank32_default_selector"]["end_to_end_metrics"].values()
           )
+          heldout = report["storage"]["expert_local_rank32_heldout_batch"]
+          assert heldout["token_count_including_original"] == 9
+          assert heldout["heldout_token_count_excluding_original"] == 8
+          assert heldout["routing_policy"].startswith("fixed original selected expert IDs")
+          assert heldout["expert_local_rank32_hybrid_storage_bytes"] > 0
+          for method in ("signed_int4_metrics", "expert_local_rank32_hybrid_metrics"):
+              assert all(math.isfinite(float(value)) for value in heldout[method].values())
+          assert len(heldout["per_token_metrics"]) == 9
           for rank, sweep in report["storage"]["expert_local_rank_sweep"].items():
               assert sweep["storage_bytes"] > 0
               assert sweep["storage_ratio_vs_bf16"] > 0
@@ -211,6 +219,13 @@ jobs:
                   for rank, values in report["storage"]["expert_local_rank_sweep"].items()
               },
               "expert_local_rank32_default_selector": report["storage"]["expert_local_rank32_default_selector"],
+              "expert_local_rank32_heldout_batch": {
+                  "token_count": report["storage"]["expert_local_rank32_heldout_batch"]["token_count_including_original"],
+                  "signed_int4_metrics": report["storage"]["expert_local_rank32_heldout_batch"]["signed_int4_metrics"],
+                  "rank32_hybrid_metrics": report["storage"]["expert_local_rank32_heldout_batch"]["expert_local_rank32_hybrid_metrics"],
+                  "rank32_hybrid_storage_ratio_vs_bf16": report["storage"]["expert_local_rank32_heldout_batch"]["expert_local_rank32_hybrid_storage_ratio_vs_bf16"],
+                  "per_token": report["storage"]["expert_local_rank32_heldout_batch"]["per_token_metrics"],
+              },
               "projection_errors": report["projection_errors"],
               "end_to_end_errors": report["end_to_end_moe_block_errors"],
               "lattice_modes": {key: value["mode"] for key, value in report["storage"]["lattice_projection_details"].items()},
