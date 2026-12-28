@@ -30,10 +30,10 @@ __attribute__((target("avx512f,avx512bw"))) static void fused_avx512(const uint8
 #endif
 static void unfused(const uint8_t*a,const uint8_t*b,const uint8_t*c,const uint8_t*d,uint8_t*o,uint8_t*t1,uint8_t*t2,uint8_t*f,size_t n,mf_fp4_backend be){be.add_independent_lanes(a,b,t1,f,n);be.add_independent_lanes(t1,c,t2,f,n);be.add_independent_lanes(t2,d,o,f,n);}
 static void run_case(const char*name,fused_fn fn,const uint8_t*a,const uint8_t*b,const uint8_t*c,const uint8_t*d,uint8_t*out,size_t n){
- double s[SAMPLES],cpu_total=0;uint64_t bytes=0;volatile uint64_t sink=0;fn(a,b,c,d,out,n);
- for(int k=0;k<SAMPLES;k++){double w0=now(CLOCK_MONOTONIC),c0=now(CLOCK_PROCESS_CPUTIME_ID);uint64_t passes=0;do{fn(a,b,c,d,out,n);passes++;}while(now(CLOCK_MONOTONIC)-w0<TARGET_SECONDS);double wall=now(CLOCK_MONOTONIC)-w0,cpu=now(CLOCK_PROCESS_CPUTIME_ID)-c0;s[k]=wall;cpu_total+=cpu;bytes+=(uint64_t)n*passes;sink^=hash_bytes(out,n)+(uint64_t)k;printf("{\"case\":\"%s\",\"sample\":%d,\"passes\":%llu,\"wall_s\":%.6f,\"cpu_s\":%.6f}\n",name,k+1,(unsigned long long)passes,wall,cpu);}
+ double s[SAMPLES],cpu_total=0,wall_total=0;uint64_t bytes=0;volatile uint64_t sink=0;fn(a,b,c,d,out,n);
+ for(int k=0;k<SAMPLES;k++){double w0=now(CLOCK_MONOTONIC),c0=now(CLOCK_PROCESS_CPUTIME_ID);uint64_t passes=0;do{fn(a,b,c,d,out,n);passes++;}while(now(CLOCK_MONOTONIC)-w0<TARGET_SECONDS);double wall=now(CLOCK_MONOTONIC)-w0,cpu=now(CLOCK_PROCESS_CPUTIME_ID)-c0;s[k]=wall;wall_total+=wall;cpu_total+=cpu;bytes+=(uint64_t)n*passes;sink^=hash_bytes(out,n)+(uint64_t)k;printf("{\"case\":\"%s\",\"sample\":%d,\"passes\":%llu,\"wall_s\":%.6f,\"cpu_s\":%.6f}\n",name,k+1,(unsigned long long)passes,wall,cpu);}
  for(int i=0;i<SAMPLES;i++)for(int j=i+1;j<SAMPLES;j++)if(s[j]<s[i]){double t=s[i];s[i]=s[j];s[j]=t;}
- printf("{\"summary\":\"%s\",\"median_s\":%.6f,\"min_s\":%.6f,\"max_s\":%.6f,\"logical_output_GB_s\":%.4f,\"cpu_wall_ratio\":%.4f,\"checksum\":\"%016llx\"}\n",name,s[4],s[0],s[8],(double)bytes/cpu_total/1e9,cpu_total/(TARGET_SECONDS*SAMPLES),(unsigned long long)sink);}
+ printf("{\"summary\":\"%s\",\"median_s\":%.6f,\"min_s\":%.6f,\"max_s\":%.6f,\"logical_output_GB_s\":%.4f,\"cpu_wall_ratio\":%.4f,\"checksum\":\"%016llx\"}\n",name,s[4],s[0],s[8],(double)bytes/wall_total/1e9,cpu_total/wall_total,(unsigned long long)sink);}
 int main(void){
  uint8_t*a=aligned_alloc(64,N),*b=aligned_alloc(64,N),*c=aligned_alloc(64,N),*d=aligned_alloc(64,N),*ref=aligned_alloc(64,N),*out=aligned_alloc(64,N),*t1=aligned_alloc(64,N),*t2=aligned_alloc(64,N),*f=aligned_alloc(64,N);
  if(!a||!b||!c||!d||!ref||!out||!t1||!t2||!f){return 2;}
