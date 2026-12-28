@@ -293,8 +293,8 @@ jobs:
 
           os.makedirs("repeatability-summary", exist_ok=True)
           with open("repeatability-summary/REPEATABILITY.md", "w", encoding="utf-8") as out:
-              out.write("\\n".join(lines) + "\\n")
-          print("\\n".join(lines))
+              out.write("\n".join(lines) + "\n")
+          print("\n".join(lines))
           PY
 
       - name: Upload repeatability report
