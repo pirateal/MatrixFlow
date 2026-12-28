@@ -122,7 +122,7 @@ The GitHub CPU runner has now verified:
 - One real expert (layer 0, expert 0): its three BF16 tensors were range-fetched by their Safetensors offsets (9,437,184 bytes total), converted to FP32, and executed as a single-token SwiGLU MLP on CPU. The output was finite with shape [2048].
 - One complete sparse layer (layer 0): the real BF16 router selected top-8 experts [119, 72, 51, 107, 46, 17, 85, 1] from a deterministic seeded synthetic activation. The runner fetched the router plus only those experts' gate/up/down tensors (72.5 MiB total), computed all eight expert outputs, and combined them with the configured routing weights. The resulting 2048-element output was finite (FP32 norm 0.004582760389894247).
 
-Latest complete workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52286772256 (eight jobs passed, including the expert-local rank sweep and rank-32 hybrid selector test).
+Latest complete workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52288489981 (eight jobs passed, including actual two-token routing with distinct top-8 expert sets).
 
 The expert smoke uses a deterministic synthetic input vector and real checkpoint weights. It is a real single-expert compute test, not a full transformer forward pass or a performance benchmark.
 
@@ -140,6 +140,18 @@ Latest validation: https://github.com/pirateal/MatrixFlow/actions/runs/522867722
 
 
 
+### Actual per-token routing: two-token sparse execution
+
+`checkpoint_dynamic_route_smoke.py` reruns the real Qwen3 layer-0 router independently for two deterministic synthetic activation vectors. The first selects experts `[119, 72, 51, 107, 46, 17, 85, 1]`; the second selects `[120, 39, 13, 20, 29, 80, 62, 47]`. It range-fetches only the union of those 16 experts (48 projection tensors, 144 MiB); it does not download the full checkpoint.
+
+The test then performs each token's own routed top-8 computation against the BF16 reference. Across the two tokens, the rank-32 expert-local lattice + INT4 residual hybrid achieved 8.80% relative L2 error and 0.99622 cosine similarity, compared with 11.03% and 0.99395 for plain INT4. It improved the relative L2 error on both individual tokens.
+
+Working-set storage for the 16-expert union was 66,453,504 bytes for the hybrid (2.27× smaller than BF16) versus 38,928,384 bytes for INT4 (3.88× smaller). The hybrid therefore uses about 1.71× the INT4 storage while reducing this two-token routed-batch error.
+
+Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52288489981
+
+This is now a real per-token router/dispatch comparison, but inputs are still synthetic and only one MoE layer and two tokens are executed. It does not establish end-to-end model accuracy or full transformer inference.
+
 `checkpoint_matrixflow_fp4_lattice_smoke.py` compares the existing MatrixFlow signed-INT4 and 5D shared-expert lattice implementations with the actual selected Qwen3 weights for this one sparse layer. It measures gate, up and down projections and the complete routed expert block.
 
 On this fixed route, signed INT4 stored the three projection banks in 19,464,192 bytes versus 75,497,472 bytes for BF16 (3.88× smaller). The combined output had 9.54% relative L2 error and 0.99549 cosine similarity.
@@ -154,16 +166,16 @@ The result rejects this shared-basis rank-8 geometry for these pretrained weight
 
 - This remains a control/memory architecture reference, not a complete model runtime.
 - The KV manager accounts page placement; it does not yet store KV tensor payloads or implement real DMA, CXL, RDMA, NVMe I/O, compression or eviction.
-- Real checkpoint weights have been executed for one expert and one top-8 sparse layer, but the activation is synthetic. The preceding attention and transformer layers are not yet executed.
-- The shared-basis rank-8 lattice is currently rejected by the quality gate on this Qwen3 sample; signed INT4 is selected as the accurate fallback.
+- Real checkpoint weights have been executed for one expert and one layer. The real router has been tested on two different synthetic activations with independently selected top-8 routes; preceding attention and transformer layers still do not produce those activations.
+- Shared-basis and expert-local rank-8/16 lattice bases are rejected for accuracy. The expert-local rank-32 lattice + INT4 residual has passed the quality selector and beaten INT4 on two actual per-token routes, but the evidence is still limited to one layer and two synthetic tokens.
 - Tool calls use a generic JSON event; actual model templates and constrained decoding must be added per checkpoint.
 - No model is fully generated end-to-end by this branch yet.
 - No CPU-free hardware execution or speedup is claimed.
 
 ## Next gates
 
-1. Develop a different multidimensional expert representation: begin with expert-local bases or small clusters of structurally similar experts, then add local nonlinear cell interactions and residuals only where measured error requires them.
-2. Validate candidate lattices over multiple deterministic activation vectors and held-out routed tokens. Require both a defined error budget and a real storage reduction before selection; keep signed INT4 as fallback.
+1. Scale the dynamic-route experiment to a short multi-token batch with more distinct expert unions and measured weight-fetch/working-set costs; keep INT4 as the fallback.
+2. Validate rank-32 hybrid accuracy on more layers and model-produced hidden states, not only synthetic activations.
 3. Connect the model-produced activation path through attention and normalization to the real Qwen3 router, then test several consecutive layers.
 4. Add a real paged KV payload backend with bounded memory and file-backed tests.
 5. Connect the MoE router/dispatch and KV page table to a common execution plan and the MHRF worker fabric.
