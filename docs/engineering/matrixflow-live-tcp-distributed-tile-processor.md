@@ -41,3 +41,18 @@ The controller sends actual matrix operands and receives computed worker results
 - Add a small 1-node versus 2-node versus 5-node benchmark with identical deterministic inputs.
 - Replace unauthenticated public test tunnels with authenticated private transport before any non-synthetic data is used.
 - Later evaluate direct TCP/QUIC and RDMA/RoCE where the hosts actually expose compatible hardware and networking.
+
+
+## Verified run — 2026-12-28
+
+GitHub Actions run: https://github.com/pirateal/MatrixFlow/actions/runs/52206874648
+
+- Five of five runner jobs completed successfully.
+- Four remote worker tasks were sent and returned over live MFC1/Pinggy TCP.
+- Request payloads were 1,997–1,999 bytes per worker; returned result payloads were 369–371 bytes per worker.
+- Application payload total across the four remote exchanges: 9,474 bytes.
+- Controller reconstructed all 400 output elements and compared them against the single-process Z16 reference.
+- Reference mismatches: zero.
+- Final result SHA-256: \`afc9eae2333ba1b7bb135a9c6eb18f8cc4014af1d7abe70610196c0595ea5132\`.
+
+The run confirms that the remote workers, rather than the controller, performed their assigned tile calculations. The controller's local tile plus the four TCP-returned worker tiles formed the complete result. This is a functional distributed-compute proof, not yet a scaling or speedup benchmark.
