@@ -61,7 +61,7 @@ jobs:
         with:
           pattern: lora-rank-*
           path: experiments/unsloth_matrixflow_cpu/results
-          merge-multiple: true
+          merge-multiple: false
       - name: Aggregate eight workers
         working-directory: experiments/unsloth_matrixflow_cpu
         run: python aggregate_lora_sweep.py
