@@ -25,6 +25,8 @@ jobs:
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
           sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
       - name: Start relay and publish temporary endpoint
+        env:
+          MF_EI_TOKEN: ${{ secrets.MF_EI_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
           MF_EI_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
@@ -48,8 +50,6 @@ jobs:
             echo "## MatrixFlow live browser observer"
             echo
             echo "**WebSocket endpoint:** `$WSS_URL`"
-            echo
-            echo "**One-run token:** `$MF_EI_TOKEN`"
             echo
             echo "Keep this summary private. The endpoint and token expire when this workflow ends."
             echo
@@ -83,8 +83,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
           GH_RUN_ID: ${{ github.run_id }}
+          MF_EI_TOKEN: ${{ secrets.MF_EI_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
+          test -n "$MF_EI_TOKEN"
           mkdir -p /tmp/mf-ei-bootstrap
           for i in $(seq 1 120); do
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-ei-bootstrap --dir /tmp/mf-ei-bootstrap >/dev/null 2>&1; then break; fi
