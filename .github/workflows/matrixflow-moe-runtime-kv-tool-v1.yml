@@ -943,3 +943,57 @@ jobs:
           path: q4-dense-moe-cpu-token-speed-report.json
           if-no-files-found: error
           retention-days: 30
+
+  checkpoint-expert-residency-simulation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install bounded CPU router dependencies
+        run: python -m pip install --disable-pip-version-check numpy
+      - name: Compile and test LRU residency model
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile expert_residency_sim.py test_expert_residency_sim.py
+          python -m unittest -v test_expert_residency_sim
+      - name: Collect real Qwen3 router trace and simulate expert residency
+        run: |
+          python experiments/moe_runtime_kv_tool/expert_residency_sim.py \
+            --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
+            --layer 0 --seed 20261229 --tokens 32 \
+            --output qwen3-expert-residency-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("qwen3-expert-residency-report.json").read_text())
+          assert report["status"] == "completed"
+          model = report["model"]
+          assert model["experts"] == 128 and model["top_k"] == 8
+          assert model["expert_payload_bytes"] == 9 * 1024 * 1024
+          trace = report["trace"]
+          assert trace["token_count"] == 32
+          assert trace["total_expert_accesses"] == 256
+          assert all(len(route) == 8 and len(set(route)) == 8
+                     for route in trace["selected_expert_ids_per_token"])
+          results = report["simulator"]["results"]
+          assert [x["capacity_experts"] for x in results] == [1, 2, 4, 8, 16]
+          assert all(x["hits"] + x["misses"] == 256 for x in results)
+          assert all(x["modelled_backing_payload_bytes"] == x["misses"] * model["expert_payload_bytes"] for x in results)
+          assert all(0 <= x["hit_rate"] <= 1 for x in results)
+          assert report["simulator"]["policy"] == "LRU"
+          print(json.dumps({
+              "model": model,
+              "trace_summary": {k: v for k, v in trace.items() if k != "selected_expert_ids_per_token"},
+              "residency_results": results,
+              "scope": report["scope"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-expert-residency-report
+          path: qwen3-expert-residency-report.json
+          if-no-files-found: error
+          retention-days: 30
