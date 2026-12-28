@@ -48,11 +48,21 @@ def main():
         for repeat in range(3):
             data=make_payload(size,(RUN_ID+str(size)+str(repeat)).encode())
             digest=hashlib.sha256(data).hexdigest()
-            request=urllib.request.Request(endpoint.rstrip("/")+"/echo",data=data,method="POST",headers={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/octet-stream","X-MatrixFlow-SHA256":digest})
             started=time.perf_counter()
-            with opener.open(request,timeout=60) as response:
-                echoed=response.read()
-                returned_digest=response.headers.get("X-MatrixFlow-SHA256")
+            last_error=None
+            for attempt in range(8):
+                request=urllib.request.Request(endpoint.rstrip("/")+"/echo",data=data,method="POST",headers={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/octet-stream","X-MatrixFlow-SHA256":digest})
+                try:
+                    with opener.open(request,timeout=60) as response:
+                        echoed=response.read()
+                        returned_digest=response.headers.get("X-MatrixFlow-SHA256")
+                    last_error=None
+                    break
+                except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                    last_error=exc
+                    time.sleep(min(2+attempt*2,12))
+            if last_error is not None:
+                raise RuntimeError("Tunnel connection failed after DNS/route retries: "+str(last_error))
             elapsed=time.perf_counter()-started
             actual=hashlib.sha256(echoed).hexdigest()
             if echoed!=data or actual!=digest or returned_digest!=digest:
