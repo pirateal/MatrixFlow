@@ -1,0 +1,23 @@
+name: MF-01 FP4 Circuit Fabric
+
+on:
+  push:
+    branches:
+      - matrixflow-mf01-fp4-circuit-fabric-v1
+    paths:
+      - "experiments/mf01_fp4_circuit_fabric/**"
+      - ".github/workflows/mf01-fp4-circuit-fabric.yml"
+  workflow_dispatch:
+
+jobs:
+  cpu-smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python correctness and short benchmark
+        run: python3 experiments/mf01_fp4_circuit_fabric/mf01_fp4_fabric.py --seconds 0.05
+      - name: Compile C++17 benchmark
+        run: g++ -O3 -std=c++17 experiments/mf01_fp4_circuit_fabric/mf01_fp4_fabric.cpp -o /tmp/mf01_fp4_fabric
+      - name: C++ correctness and short benchmark
+        run: /tmp/mf01_fp4_fabric 0.05
