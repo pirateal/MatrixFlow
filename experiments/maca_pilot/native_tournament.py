@@ -71,7 +71,6 @@ def main():
         b = rng.integers(-8, 8, size=(K, N), dtype=np.int8)
         reference = a.astype(np.int32) @ b.astype(np.int32)
         results = []
-        outputs = {}
         for tile in TILES:
             out = np.empty((M, N), dtype=np.int32)
             fn = lambda tile=tile, out=out: kernel(a, b, out, M, N, K, tile)
@@ -79,10 +78,15 @@ def main():
             exact = bool(np.array_equal(reference, out))
             if not exact:
                 raise SystemExit(f"Tile {tile} failed exact int32 equality")
-            outputs[tile] = out
             results.append({"tile": tile, "correct": exact, **measure(fn)})
 
-        dense_fn = lambda: a.astype(np.int32) @ b.astype(np.int32)
+        # Convert once outside the timed region and reuse an output buffer.
+        # This compares native int8 accumulation against NumPy int32 GEMM
+        # without charging NumPy for input casts on every measured iteration.
+        a32 = a.astype(np.int32)
+        b32 = b.astype(np.int32)
+        dense_out = np.empty((M, N), dtype=np.int32)
+        dense_fn = lambda: np.matmul(a32, b32, out=dense_out)
         dense = measure(dense_fn)
         winner = min(results, key=lambda x: x["median_ms"])
         ratio = (winner["median_ms"] / dense["median_ms"] - 1.0) * 100.0
@@ -100,6 +104,7 @@ def main():
                          "python_version": platform.python_version()},
             "hardware_profile": hardware,
             "correct": True,
+            "baseline_method": "NumPy int32 matmul; int8-to-int32 conversion excluded from timing; reusable output buffer",
             "dense_numpy": dense,
             "candidates": results,
             "winner_tile": winner["tile"],
