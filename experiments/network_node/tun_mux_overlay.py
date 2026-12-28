@@ -733,52 +733,104 @@ def worker_main(args):
                           "worker": node_id, "results": results}), flush=True)
 
         if args.dual_ic_test:
-            if node_id == "worker-01":
-                values = bytes((i * 7 + 3) & 15 for i in range(4096))
-                expected = dual_ic_transform(values, "nonlinear")
-                deadline = time.monotonic() + 45
-                last_error = None
+            benchmark_done = threading.Event()
+            benchmark_errors = []
+            benchmark_thread = None
+
+            def run_dual_ic_benchmark():
                 client = None
-                while time.monotonic() < deadline:
-                    try:
-                        client = DualICClient("10.239.0.12", 19091, timeout=5)
-                        break
-                    except OSError as exc:
-                        last_error = exc
-                        time.sleep(0.5)
-                if client is None:
-                    raise TimeoutError("Dual-IC worker-02 unavailable: " + str(last_error))
                 try:
+                    if node_id != "worker-01":
+                        return
+                    values = bytes((i * 7 + 3) & 15 for i in range(4096))
+                    iterations = 16
+
+                    # Same-machine CPU baseline: same input, operation and
+                    # iteration count, measured separately from network I/O.
+                    local_started = time.perf_counter()
+                    expected = b""
+                    for _ in range(iterations):
+                        expected = dual_ic_transform(values, "nonlinear")
+                    local_elapsed = time.perf_counter() - local_started
+
+                    deadline = time.monotonic() + 45
+                    last_error = None
+                    while time.monotonic() < deadline:
+                        try:
+                            client = DualICClient("10.239.0.12", 19091, timeout=5)
+                            break
+                        except OSError as exc:
+                            last_error = exc
+                            time.sleep(0.5)
+                    if client is None:
+                        raise TimeoutError("Dual-IC worker-02 unavailable: " + str(last_error))
+
                     hello, _ = client.call("HELLO")
                     caps, _ = client.call("CAPS")
                     tile_id = "overlay-" + str(time.time_ns())
                     tile_ack, _ = client.call("TILE", values, tile_id=tile_id)
-                    started = time.perf_counter()
+                    remote_started = time.perf_counter()
                     result = b""
-                    iterations = 16
                     for _ in range(iterations):
-                        meta, result = client.call("EXEC", tile_id=tile_id, operation="nonlinear")
-                    elapsed = time.perf_counter() - started
+                        meta, result = client.call(
+                            "EXEC", tile_id=tile_id, operation="nonlinear"
+                        )
+                    remote_elapsed = time.perf_counter() - remote_started
                     if result != expected:
-                        raise AssertionError("Dual-IC remote result differs from local reference")
+                        raise AssertionError(
+                            "Dual-IC remote result differs from local reference"
+                        )
+
                     report = {
-                        "protocol": "MF-ICP/1", "path": "10.239.0.11 -> 10.239.0.12 via mftun0",
-                        "payload_bytes": len(values), "iterations": iterations,
-                        "operation": "nonlinear", "checksum_match": True,
+                        "protocol": "MF-ICP/1",
+                        "path": "10.239.0.11 -> 10.239.0.12 via mftun0",
+                        "payload_bytes": len(values),
+                        "iterations": iterations,
+                        "operation": "nonlinear",
+                        "checksum_match": hashlib.sha256(result).hexdigest()
+                            == hashlib.sha256(expected).hexdigest(),
                         "result_sha256": hashlib.sha256(result).hexdigest(),
-                        "round_trips_per_second": iterations / elapsed,
-                        "elements_per_second": iterations * len(result) / elapsed,
-                        "elapsed_seconds": elapsed, "tile_ack": tile_ack,
-                        "remote_caps": caps, "hello": hello,
+                        "remote_round_trips_per_second": iterations / remote_elapsed,
+                        "remote_elements_per_second": iterations * len(result) / remote_elapsed,
+                        "remote_elapsed_seconds": remote_elapsed,
+                        "local_cpu_elapsed_seconds": local_elapsed,
+                        "remote_vs_local_speedup": local_elapsed / remote_elapsed,
+                        "tile_ack": tile_ack,
+                        "remote_caps": caps,
+                        "hello": hello,
                     }
                     os.makedirs("reports", exist_ok=True)
                     with open("reports/dual-ic-overlay.json", "w", encoding="utf-8") as output:
                         json.dump(report, output, indent=2, sort_keys=True)
-                    print("DUAL_IC_OVERLAY_PASS " + json.dumps(report, sort_keys=True), flush=True)
+                    print("DUAL_IC_OVERLAY_PASS " + json.dumps(report, sort_keys=True),
+                          flush=True)
+                except Exception as exc:
+                    benchmark_errors.append(exc)
+                    print(json.dumps({
+                        "event": "dual_ic_overlay_error",
+                        "worker": node_id,
+                        "error": type(exc).__name__,
+                        "detail": str(exc)[:240],
+                    }), flush=True)
                 finally:
-                    client.close()
-            # Keep the packet pump alive on every worker until the controller
-            # closes the fabric; worker-01 performs the distributed benchmark.
+                    if client is not None:
+                        client.close()
+                    benchmark_done.set()
+
+            if node_id == "worker-01":
+                benchmark_thread = threading.Thread(
+                    target=run_dual_ic_benchmark,
+                    name="dual-ic-overlay-benchmark",
+                    daemon=True,
+                )
+                benchmark_thread.start()
+            else:
+                benchmark_done.set()
+
+            # Keep receiving packets while the benchmark thread performs
+            # blocking TCP calls. Without this independent RX pump, the
+            # client cannot receive its own TCP responses and other peers
+            # cannot continue probing this worker.
             while not mux._closed.wait(0.1):
                 readable, _, _ = select.select([stream], [], [], 0.1)
                 if readable:
@@ -786,8 +838,19 @@ def worker_main(args):
                     if packet is not None:
                         _, destination_ip = validate_ipv4(packet)
                         if destination_ip != virtual_ip:
-                            raise PermissionError(f"packet for {destination_ip} arrived at {virtual_ip}")
+                            raise PermissionError(
+                                f"packet for {destination_ip} arrived at {virtual_ip}"
+                            )
                         os.write(tun_fd, packet)
+                if benchmark_errors:
+                    raise benchmark_errors[0]
+
+            if benchmark_thread is not None:
+                benchmark_thread.join(timeout=2)
+                if benchmark_thread.is_alive():
+                    raise TimeoutError("Dual-IC benchmark thread did not finish")
+            if benchmark_errors:
+                raise benchmark_errors[0]
 
         if args.slurm_test:
             # Keep the original packet pump running continuously from peer
