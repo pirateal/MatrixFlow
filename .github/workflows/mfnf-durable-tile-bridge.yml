@@ -151,6 +151,8 @@ jobs:
             sleep 2
           done
           [ -n "$tunnel_url" ] || { cat "$RUNNER_TEMP/cloudflared.log"; echo "Quick tunnel URL was not published"; exit 1; }
+          # Quick Tunnel DNS can lag its control-plane announcement slightly.
+          sleep 10
           mkdir -p "$RUNNER_TEMP/mfnf-connection"
           python - "$tunnel_url" "$secret" "$RUNNER_TEMP/mfnf-connection/connection.json" <<'PY'
           import json, sys
