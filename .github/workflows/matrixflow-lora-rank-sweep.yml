@@ -1,0 +1,74 @@
+name: MatrixFlow Eight-Runner CPU LoRA Rank Sweep
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-architecture-lab
+    paths:
+      - "experiments/unsloth_matrixflow_cpu/lora_rank_sweep.py"
+      - "experiments/unsloth_matrixflow_cpu/aggregate_lora_sweep.py"
+      - ".github/workflows/matrixflow-lora-rank-sweep.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  workers:
+    name: rank-${{ matrix.rank }}-seed-${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        rank: [1, 2, 4, 8]
+        seed: [101, 202]
+    env:
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      NUMEXPR_NUM_THREADS: "1"
+      CUDA_VISIBLE_DEVICES: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU PyTorch
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+      - name: Run rank experiment
+        working-directory: experiments/unsloth_matrixflow_cpu
+        run: python lora_rank_sweep.py --rank ${{ matrix.rank }} --seed ${{ matrix.seed }} --steps 300 --output result.json
+      - name: Upload result
+        uses: actions/upload-artifact@v4
+        with:
+          name: lora-rank-${{ matrix.rank }}-seed-${{ matrix.seed }}
+          path: experiments/unsloth_matrixflow_cpu/result.json
+          if-no-files-found: error
+          retention-days: 7
+
+  aggregate:
+    needs: workers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lora-rank-*
+          path: experiments/unsloth_matrixflow_cpu/results
+          merge-multiple: true
+      - name: Aggregate eight workers
+        working-directory: experiments/unsloth_matrixflow_cpu
+        run: python aggregate_lora_sweep.py
+      - name: Upload sweep report
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-lora-rank-sweep-summary
+          path: experiments/unsloth_matrixflow_cpu/lora_sweep_summary.json
+          if-no-files-found: error
+          retention-days: 14
