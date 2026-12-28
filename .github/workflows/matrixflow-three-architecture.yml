@@ -72,6 +72,18 @@ jobs:
           name: simd-results-${{ matrix.os }}
           path: simd-results.json
           if-no-files-found: error
+      - name: Benchmark every available packed-FP4 backend
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/simd/bench_fp4_kernels.c -o bench_fp4_kernels
+          ./bench_fp4_kernels --target-bytes 4194304 --repeats 3 > simd-bench-results.json
+          python experiments/simd/validate_fp4_simd_bench.py simd-bench-results.json
+          cat simd-bench-results.json
+      - name: Preserve packed-FP4 SIMD performance report
+        uses: actions/upload-artifact@v4
+        with:
+          name: simd-bench-results-${{ matrix.os }}
+          path: simd-bench-results.json
+          if-no-files-found: error
       - name: Run compact CPU cache working-set profile
         run: |
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/cache/cache_workset_bench.c -o cache_workset_bench
