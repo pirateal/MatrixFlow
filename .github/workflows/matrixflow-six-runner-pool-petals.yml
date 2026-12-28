@@ -106,7 +106,9 @@ jobs:
           set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install "setuptools<81" wheel grpcio-tools
-          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          if [ "$(uname -m)" = "aarch64" ]; then TORCH_VERSION=2.2.0; else TORCH_VERSION=2.1.2; fi
+          echo "MFC_SELECTED_TORCH_VERSION=$TORCH_VERSION"
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==$TORCH_VERSION"
           printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt \
             "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
@@ -118,7 +120,7 @@ jobs:
         env:
           WORKER_ROLE: ${{steps.selection.outputs.role}}
           BLOCK_RANGE: ${{steps.selection.outputs.blocks}}
-        timeout-minutes: 15
+        timeout-minutes: 18
         run: |
           set -euo pipefail
           echo "MFC_SELECTED_ROLE=$WORKER_ROLE blocks=$BLOCK_RANGE"
