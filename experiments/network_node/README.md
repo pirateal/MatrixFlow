@@ -266,4 +266,5 @@ The remote workflow passes each worker's virtual peer address and uses the
 same authenticated WSS reverse links. The next stage is to test additional
 named port policies and a four-worker address plan, then add bounded Slurm
 control/daemon and job-step ports. The Slurm ports are not enabled by this
-pilot.
+pilot. The remote virtual-address validation is launched by the commit tagged
+`[remote-fabric]` and remains a short two-worker test.
