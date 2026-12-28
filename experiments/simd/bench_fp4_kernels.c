@@ -31,7 +31,7 @@ static uint64_t checksum_bytes(const uint8_t *p, size_t n) {
     return h;
 }
 int main(int argc, char **argv) {
-    size_t target_bytes = 8u << 20;
+    size_t target_bytes = 32u << 20;
     unsigned repeats = 3;
     int arg;
     mf_fp4_backend backends[4];

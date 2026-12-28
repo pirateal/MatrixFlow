@@ -38,7 +38,7 @@ This is a packed-FP4 addition primitive, not yet a full MatrixFlow ALU or end-to
 
 ## Performance benchmark
 
-After exhaustive correctness passes, the Linux architecture workflow measures every runtime-available backend over 4 KiB, 16 KiB, 64 KiB, 256 KiB, 1 MiB, 4 MiB and 16 MiB output buffers. Each profile performs at least 4 MiB of output work per repeat and uses three timed repeats.
+After exhaustive correctness passes, the Linux architecture workflow measures every runtime-available backend over 4 KiB, 16 KiB, 64 KiB, 256 KiB, 1 MiB, 4 MiB and 16 MiB output buffers. In CI, each profile performs at least 32 MiB of output work per repeat and uses three timed repeats.
 
 The scalar reference is compiled with loop vectorization disabled (GCC/Clang-specific function attributes) so the baseline is not silently transformed into a vector kernel by the compiler. The report includes logical output GB/s and ns per output byte. These are arithmetic-kernel throughput figures, not DRAM bandwidth. The benchmark checksums all output buffers after timing and stores machine-readable JSON in a separate per-runner artifact.
 
