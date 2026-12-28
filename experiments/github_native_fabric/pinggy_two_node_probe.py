@@ -128,7 +128,11 @@ def main():
             msg={"protocol":PROTO,"run_id":run_id,"source":role,"target":peer,"nonce":nonce}
             start=time.perf_counter(); status="FAIL"; detail=""
             try:
-                with socket.create_connection((ep["host"],ep["port"]),timeout=12,family=socket.AF_INET) as sock:
+                addresses=socket.getaddrinfo(ep["host"],ep["port"],family=socket.AF_INET,type=socket.SOCK_STREAM)
+                if not addresses: raise OSError("no IPv4 address for Pinggy endpoint")
+                family,socktype,proto,_,sockaddr=addresses[0]
+                with socket.socket(family,socktype,proto) as sock:
+                    sock.settimeout(12); sock.connect(sockaddr)
                     sock.settimeout(8); sock.sendall((json.dumps(msg)+"\n").encode()); reply=read_line(sock)
                 elapsed=(time.perf_counter()-start)*1000
                 if reply.get("ok") and reply.get("role")==peer and reply.get("nonce")==nonce: status="PASS"
