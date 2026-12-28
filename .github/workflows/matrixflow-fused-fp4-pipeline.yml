@@ -1,0 +1,31 @@
+name: MatrixFlow Fused FP4 Circuit Prototype
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/fused_fp4_pipeline.c"
+      - ".github/workflows/matrixflow-fused-fp4-pipeline.yml"
+permissions:
+  contents: read
+jobs:
+  fused-fp4:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inventory
+        run: |
+          mkdir -p fused-results
+          { date -u; lscpu; echo '--- caches ---'; for d in /sys/devices/system/cpu/cpu0/cache/index*; do echo "[$d]"; cat "$d"/{level,type,size,coherency_line_size} 2>/dev/null || true; done; } > fused-results/runner.txt
+      - name: Compile fused circuit
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/cache_circuits/fused_fp4_pipeline.c -o fused-results/fused_fp4
+      - name: Run correctness and calibrated benchmark
+        run: ./fused-results/fused_fp4 | tee fused-results/fused-benchmark.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-fused-fp4-\${{ github.run_id }}
+          path: fused-results/
+          retention-days: 14
