@@ -91,7 +91,7 @@ def main():
     if comment_id is not None:
         try:
             final_state={"run_id":run,"session_id":session,"worker_id":node,"sequence":seq+1,"status":"finished","updated_utc":utc(),"uptime_seconds":summary["uptime_seconds"],"packet":packet(node,seq+1,run),"received":received,"summary":summary}
-            body="<!-- MHRF_NODE run="+str(run)+" worker="+node+" -->\\n"+json.dumps(final_state,sort_keys=True)
+            body="<!-- MHRF_NODE run="+str(run)+" worker="+node+" -->\n"+json.dumps(final_state,sort_keys=True)
             api("PATCH","https://api.github.com/repos/"+repo+"/issues/comments/"+str(comment_id),token,{"body":body})
         except Exception as e: emit({"event":"shutdown_publish_error","error":str(e)[:400]})
     emit({"event":"finished",**summary})
