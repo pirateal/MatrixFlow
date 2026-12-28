@@ -226,6 +226,7 @@ def verify(results_dir: Path, report_dir: Path) -> dict:
     receipts = []
     for index, worker_id in enumerate(ids):
         path = results_dir / f"agent-{worker_id}" / "agent.json"
+        if not path.exists(): path = results_dir / f"neural-agent-{worker_id}" / "agent.json"
         if not path.exists(): path = results_dir / f"agent-{worker_id}.json"
         if not path.exists(): raise RuntimeError(f"Missing agent receipt: {worker_id}")
         receipt = json.loads(path.read_text(encoding="utf-8"))
