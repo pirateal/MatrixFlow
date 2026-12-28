@@ -24,7 +24,7 @@ jobs:
       - name: Install Yosys
         run: |
           sudo apt-get update
-          sudo apt-get install -y yosys
+          sudo apt-get install -y yosys iverilog
           yosys -V
       - name: Test split SRAM bus core
         run: |
@@ -33,6 +33,7 @@ jobs:
           grep -q "PASS: split SRAM bus core" bus-core-simulation.txt
       - name: Synthesize split SRAM bus core without tri-state cells
         run: |
+          mkdir -p guarded-synth-results
           yosys -p 'read_verilog -sv experiments/cache_circuits/fp4_async_sram_bus_wrapper.sv; hierarchy -check -top matrixflow_fp4_async_sram_bus_core; proc; opt; check; stat; write_json guarded-synth-results/sram_bus_core.json' | tee guarded-synth-results/sram_bus_core_yosys.log
           python - <<'PY'
           import json
