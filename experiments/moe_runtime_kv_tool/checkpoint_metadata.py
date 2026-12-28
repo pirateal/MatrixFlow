@@ -251,7 +251,7 @@ def validate_checkpoint_metadata(
 
     expert_pattern = re.compile(
         r"^model\.layers\.(\d+)\.mlp\.experts\.(\d+)\."
-        r"(gate_proj|up_proj|down_proj)\\.weight$"
+        r"(gate_proj|up_proj|down_proj)\.weight$"
     )
     expert_tensors: dict[tuple[int, int], set[str]] = {}
     for name in actual:
