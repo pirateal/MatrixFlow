@@ -86,5 +86,32 @@ class DurableSessionBridgeTests(unittest.TestCase):
             commit_result_record(self.queue, lease, "worker-b", result, now=102.0)
 
 
+    def test_existing_worker_session_result_record_commits(self):
+        from types import SimpleNamespace
+        from mfnf_worker_session import send_record, recv_record
+        from mfnf_durable_session import execute_worker_session_message, commit_worker_session_result
+        lease = self.queue.claim("worker-b", queue_name="worker-b", now=101.0)
+        task = task_record_from_lease(lease, "worker-b")
+        left, right = socket.socketpair()
+
+        class FakeWorkerSession:
+            config = SimpleNamespace(worker_id="worker-b")
+            def return_result(self, task_id, result):
+                send_record(right, {"kind": "result", "worker_id": "worker-b",
+                                    "task_id": task_id, "result": result})
+
+        try:
+            execute_worker_session_message(FakeWorkerSession(), task)
+            returned = recv_record(left)
+        finally:
+            left.close()
+            right.close()
+        committed = commit_worker_session_result(
+            self.queue, lease, "worker-b", returned, now=102.0
+        )
+        self.assertTrue(committed["completed"])
+        self.assertEqual(committed["values"], [19, 20, 43, 46])
+
+
 if __name__ == "__main__":
     unittest.main()
