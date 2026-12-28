@@ -2,6 +2,7 @@ name: MatrixFlow Five-Node Pinggy TCP Fabric Test
 run-name: MatrixFlow Pinggy live TCP (five runners)
 
 on:
+  workflow_dispatch:
   push:
     branches: [matrixflow-cache-hunter-v1]
     paths:
