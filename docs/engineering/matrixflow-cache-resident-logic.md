@@ -191,3 +191,25 @@ This models multiple independent controller workers reading one shared, immutabl
 A first short pilot on an AMD EPYC 7763 GitHub runner (4 logical CPUs, 2 cores with SMT) showed that throughput did not scale linearly to four workers. Random scalar lookup increased from 1.57 G ops/s at one worker to 3.12 G ops/s at two, then fell to 2.63 G ops/s at four. Sequential scalar lookup rose from 2.35 G to 4.80 G and 4.98 G ops/s respectively. AVX2 gather was not consistently beneficial under concurrency. Because this pilot used only 2.1 million requests per worker and three repetitions, it is preliminary; the next run increases the workload to 33.6 million requests per worker and uses median-of-five timing.
 
 The early result suggests a useful MatrixFlow fabric constraint: multiple cache-resident controllers can share a table, but useful throughput is limited by physical core count, SMT, memory-level parallelism, and cache bandwidth. More workers do not guarantee more throughput. Treat each worker as a separate logical controller only after measuring contention and fairness.
+
+
+## Shared-cache multi-controller results — controlled run
+
+Workflow [52211505209](https://github.com/pirateal/MatrixFlow/actions/runs/52211505209) passed all checks, including exhaustive table verification, all worker checksums, and exactly 12 concurrency cases. The revised test runs 33.6 million requests per worker per repetition and reports median-of-five wall-clock throughput.
+
+Runner: AMD EPYC 7763, 4 logical CPUs, 2 physical cores with 2 threads/core; reported cache topology: 64 KiB L1d (2 instances), 1 MiB L2 (2 instances), 32 MiB L3. One shared 256 KiB fused table and one shared 4 MiB key array are read by all workers. Every worker uses a distinct key transform and independently verifies its accumulated output.
+
+| Pattern | Implementation | 1 worker | 2 workers | 4 workers |
+|---|---|---:|---:|---:|
+| Random | Scalar | 1.56 G ops/s | 3.15 G ops/s | 2.99 G ops/s |
+| Random | AVX2 gather | 1.62 G ops/s | 3.18 G ops/s | 3.03 G ops/s |
+| Sequential | Scalar | 2.39 G ops/s | 4.79 G ops/s | 5.01 G ops/s |
+| Sequential | AVX2 gather | 1.92 G ops/s | 3.83 G ops/s | 4.33 G ops/s |
+
+Interpretation:
+- Two workers deliver approximately 2× single-worker throughput, consistent with the runner exposing two physical cores.
+- Four workers do not double two-worker throughput. Random scalar throughput actually drops slightly, while sequential scalar throughput improves only about 4.7%. The two SMT siblings per core do not behave like two additional full cores.
+- AVX2 gather gives only a small improvement for random accesses (roughly 1–4%) and is slower for sequential accesses. Sequential scalar loads are easier for the compiler and memory subsystem to optimize than explicit gather instructions.
+- This is evidence for a cache-resident multi-controller fabric with bounded scaling, not unlimited parallelism. Scheduling should use physical-core topology and request locality, not simply create more logical workers.
+
+The result also reinforces the need for different execution backends: use gather for selected irregular multi-request patterns only after benchmarking; use ordinary scalar/vectorizable loads for contiguous or predictable addresses. No physical cache circuit or clockless CPU execution is demonstrated.
