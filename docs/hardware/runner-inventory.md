@@ -9,7 +9,7 @@ This is a measured inventory of runner environments assigned to this repository.
 | Profile | Runner label | OS / ISA | Observed CPU | Exposed resources | Status |
 |---|---|---|---|---:|---|
 | ubuntu-x64-standard | `ubuntu-latest` | Linux / x86-64 | Intel Xeon 6975P-C or Xeon Platinum 8573C (varied between assignments) | 4 logical CPUs, 16 GB | Verified |
-| ubuntu-arm64-standard | `ubuntu-24.04-arm` | Linux / AArch64 | ARM Neoverse-N2 | 4 CPUs, 16 GB | Verified |
+| ubuntu-arm64-standard | `ubuntu-24.04-arm` | Linux / AArch64 | ARM Neoverse-N2 or Neoverse-V3 (both observed on different assignments) | 4 CPUs, 16 GB | Verified |
 | ubuntu-x64-slim | `ubuntu-slim` | Linux container / x86-64 | AMD EPYC 7763 | 1 CPU, 5 GB | Verified |
 | windows-x64-standard | `windows-latest` | Windows Server / x86-64 | AMD EPYC 9V74 | 4 logical CPUs, 16 GB | Verified |
 | windows-arm64-standard | `windows-11-arm` | Windows 11 / AArch64 | Not reliably captured | Not reliably captured | Partial |
@@ -23,7 +23,7 @@ The machine-readable source of truth is [runner_catalog.json](../../experiments/
 The probe collected OS-visible cache and CPU-feature information. Examples reported by the probe included:
 
 - Intel Xeon guest: L1 data and L2/L3 cache sizes varied with the exposed CPU model; L3 reports ranged broadly (roughly 260–480 MB aggregate in the probe output).
-- Neoverse-N2: 64 KB L1 data and 1 MB L2 per core were reported; a 128 MB L3 figure was also exposed.
+- Neoverse-N2 (earlier probe): 64 KB L1 data and 1 MB L2 per core were reported; a 128 MB L3 figure was also exposed.\n- Neoverse-V3 (run 52215873429): 256 KiB L1 data and instruction per core, 12 MiB L2 per core, and 96 MiB shared L3 were reported. The same run exposed SVE, SVE2, I8MM and BF16.\n- Intel Xeon 6975P-C (run 52215873429): 48 KiB L1 data, 64 KiB L1 instruction, 2 MiB L2 and 480 MiB shared L3 were reported; the guest had 2 cores / 4 threads. CPUID exposed AMX-TILE, AMX-INT8 and AMX-BF16 hardware support, but the current dispatcher deliberately does not mark AMX usable until per-thread OS permission is implemented.
 - Intel Core i7-8700B: 32 KB L1 instruction and data, 256 KB L2 and 12 MB L3.
 - Apple M1 guest: OS reported 192 KB L1 instruction, 128 KB L1 data and 12 MB L2; no L3 was reported.
 - Neoverse feature flags included SVE/SVE2, I8MM and BF16 in the guest-visible CPU feature list.
@@ -32,7 +32,7 @@ The probe collected OS-visible cache and CPU-feature information. Examples repor
 
 ## OS and architecture coverage
 
-The probe verified Linux x86-64 and AArch64, Windows x86-64, macOS x86-64 and Apple Silicon AArch64. Windows ARM64 was assigned but its detailed CPU query timed out. Other Ubuntu and macOS image versions may be available as GitHub-hosted labels, but are not considered verified by this report until this repository probes them.
+The probe verified Linux x86-64 and AArch64, Windows x86-64, macOS x86-64 and Apple Silicon AArch64. Recent per-run inventory showed that the ubuntu-24.04-arm label can deliver Neoverse-N2 or Neoverse-V3, and ubuntu-latest can vary between Intel Xeon models. Windows ARM64 was assigned but its detailed CPU query timed out. Other Ubuntu and macOS image versions may be available as GitHub-hosted labels, but are not considered verified by this report until this repository probes them.
 
 ## Larger runners and GPUs: not part of verified pool
 
