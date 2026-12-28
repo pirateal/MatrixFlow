@@ -17,10 +17,8 @@
 #define TOTAL_PER_WORKER ((uint64_t)KEY_COUNT*PASSES)
 static pthread_barrier_t start_barrier,finish_barrier;
 static const uint32_t *shared_table,*shared_keys;
-static unsigned active_workers;
 static int use_avx2;
 static uint32_t results[MAX_WORKERS][REPEATS];
-static unsigned current_rep;
 static volatile uint32_t sink;
 
 static inline uint16_t node(uint8_t a,uint8_t b,uint8_t c,uint8_t d){
@@ -74,7 +72,7 @@ static void *worker(void *arg){
 static uint32_t expected(unsigned id,const uint32_t*keys){return calculate_scalar(id,keys);}
 static int verify_table(const uint32_t*t){for(uint32_t k=0;k<DOMAIN;k++)if(t[k]!=fabric(k))return 0;return 1;}
 static void run_case(const char*pattern,unsigned workers,int avx2,const uint32_t*t,const uint32_t*keys){
- shared_table=t;shared_keys=keys;active_workers=workers;use_avx2=avx2;
+ shared_table=t;shared_keys=keys;use_avx2=avx2;
  pthread_t th[MAX_WORKERS];pthread_barrier_init(&start_barrier,NULL,workers+1);pthread_barrier_init(&finish_barrier,NULL,workers+1);
  for(unsigned i=0;i<workers;i++)if(pthread_create(&th[i],NULL,worker,(void*)(uintptr_t)i)!=0){fprintf(stderr,"THREAD_CREATE_FAIL\n");exit(6);}
  double times[REPEATS];
