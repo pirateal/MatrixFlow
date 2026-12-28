@@ -135,19 +135,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SVE_OBJECT=()
           if [ "$(uname -m)" = "aarch64" ]; then
             cc -O3 -std=c11 -Wall -Wextra -Werror -march=armv8.2-a+sve \
               -Iexperiments/runner_probe -Iexperiments/simd \
               -c experiments/simd/matrixflow_fp4_sve.c -o "$RUNNER_TEMP/matrixflow_fp4_sve.o"
-            SVE_OBJECT+=("$RUNNER_TEMP/matrixflow_fp4_sve.o")
+            cc -O3 -std=c11 -Wall -Wextra -Werror \
+              -Iexperiments/runner_probe -Iexperiments/simd \
+              experiments/runner_probe/matrixflow_cpu_features.c \
+              experiments/simd/matrixflow_fp4_kernels.c \
+              experiments/ghostmesh/ghostmesh_worker.c \
+              "$RUNNER_TEMP/matrixflow_fp4_sve.o" -o ghostmesh_worker
+          else
+            cc -O3 -std=c11 -Wall -Wextra -Werror \
+              -Iexperiments/runner_probe -Iexperiments/simd \
+              experiments/runner_probe/matrixflow_cpu_features.c \
+              experiments/simd/matrixflow_fp4_kernels.c \
+              experiments/ghostmesh/ghostmesh_worker.c -o ghostmesh_worker
           fi
-          cc -O3 -std=c11 -Wall -Wextra -Werror \
-            -Iexperiments/runner_probe -Iexperiments/simd \
-            experiments/runner_probe/matrixflow_cpu_features.c \
-            experiments/simd/matrixflow_fp4_kernels.c \
-            experiments/ghostmesh/ghostmesh_worker.c \
-            "$SVE_OBJECT[@]" -o ghostmesh_worker
       - name: Run the bounded FP4 slice and scalar verification
         shell: bash
         run: |
