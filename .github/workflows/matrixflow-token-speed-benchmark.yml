@@ -82,3 +82,99 @@ jobs:
           path: results/
           if-no-files-found: warn
           retention-days: 30
+
+  deepseek-v2-lite-moe-tool-speed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout llama.cpp
+        uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          path: llama.cpp
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: MatrixFlow
+      - name: Record runner hardware and free disk
+        run: |
+          mkdir -p results
+          {
+            echo "UTC: $(date -u +%FT%TZ)"
+            echo "Runner: $RUNNER_NAME"
+            lscpu
+            free -h
+            df -h
+          } | tee results/runner-hardware.txt
+      - name: Build llama.cpp CPU server and benchmark
+        run: |
+          cmake -S llama.cpp -B llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF \
+            -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_SERVER=ON \
+            -DLLAMA_BUILD_TESTS=OFF
+          cmake --build llama.cpp/build --config Release \
+            --target llama-server llama-bench -j 2
+      - name: Resolve and download DeepSeek-V2-Lite-Chat Q4_K_M
+        run: |
+          MODEL_REPO="tensorblock/DeepSeek-V2-Lite-Chat-GGUF"
+          MODEL_FILE="DeepSeek-V2-Lite-Chat-Q4_K_M.gguf"
+          MODEL_REV="$(curl --fail --silent --show-error \
+            "https://huggingface.co/api/models/$MODEL_REPO" | jq -r .sha)"
+          test -n "$MODEL_REV" && test "$MODEL_REV" != "null"
+          echo "$MODEL_REPO@$MODEL_REV" | tee results/model-revision.txt
+          curl --fail --location --retry 3 \
+            "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REV/$MODEL_FILE" \
+            --output "$MODEL_FILE"
+          sha256sum "$MODEL_FILE" | tee results/model-sha256.txt
+          ls -lh "$MODEL_FILE" | tee results/model-size.txt
+      - name: Run raw Q4 MoE prompt and generation benchmark
+        run: |
+          set -o pipefail
+          llama.cpp/build/bin/llama-bench \
+            -m DeepSeek-V2-Lite-Chat-Q4_K_M.gguf \
+            -p 256 -n 64 -r 2 -t 2 -o json \
+            | tee results/deepseek-v2-lite-llama-bench.json
+      - name: Start local CPU inference server
+        run: |
+          llama.cpp/build/bin/llama-server \
+            --model DeepSeek-V2-Lite-Chat-Q4_K_M.gguf \
+            --host 127.0.0.1 --port 8080 \
+            --ctx-size 2048 --threads 2 --jinja --no-webui \
+            > results/llama-server.log 2>&1 &
+          echo $! > results/llama-server.pid
+          for attempt in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:8080/health >/dev/null; then
+              echo "llama-server is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          cat results/llama-server.log
+          exit 1
+      - name: Run MatrixFlow native tool-call test
+        env:
+          PYTHONPATH: MatrixFlow/experiments/agent_network
+        run: |
+          python MatrixFlow/experiments/agent_network/bench_moe_tool_call.py \
+            --endpoint http://127.0.0.1:8080 --timeout 300 --max-tokens 128 \
+            | tee results/matrixflow-tool-call.json
+      - name: Stop inference server and capture diagnostics
+        if: always()
+        run: |
+          if [ -f results/llama-server.pid ]; then
+            kill "$(cat results/llama-server.pid)" 2>/dev/null || true
+          fi
+          tail -n 250 results/llama-server.log 2>/dev/null || true
+          free -h
+      - name: Upload Q4 MoE benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-deepseek-v2-lite-q4-moe-tool-speed-${{ github.run_id }}
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
