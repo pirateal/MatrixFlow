@@ -1,0 +1,41 @@
+name: MatrixFlow TCG FP4 Adapter Prototype
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/emulator_overlay/**"
+      - ".github/workflows/matrixflow-tcg-fp4-adapter.yml"
+permissions:
+  contents: read
+jobs:
+  adapter-differential:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record CPU and cache
+        run: |
+          mkdir -p tcg-adapter-results
+          { date -u; uname -a; lscpu; echo '--- cache ---'; for d in /sys/devices/system/cpu/cpu0/cache/index*; do echo "[$d]"; cat "$d"/{level,type,size,coherency_line_size,ways_of_associativity,number_of_sets} 2>/dev/null || true; done; } | tee tcg-adapter-results/runner.txt
+      - name: Compile adapter prototype
+        run: |
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_tcg_fp4_adapter.c -o tcg-adapter-results/adapter
+      - name: Differential correctness test
+        run: |
+          ./tcg-adapter-results/adapter --iterations 1000 | tee tcg-adapter-results/results.jsonl
+          python - <<'PY'
+          import json
+          rows=[json.loads(line) for line in open("tcg-adapter-results/results.jsonl") if line.strip()]
+          assert rows[0]["schema"] == "matrixflow-tcg-fp4-adapter-prototype-v1"
+          checks=[r for r in rows if r.get("type")=="correctness" and r.get("status")=="PASS"]
+          assert len(checks)==2, checks
+          assert checks[1]["lane_cases"] == 1000*14*64
+          print("PASS: all LUT2 truth tables and 896,000 differential lane cases.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-tcg-fp4-adapter-results
+          path: tcg-adapter-results/
+          retention-days: 14
