@@ -201,3 +201,40 @@ Next steps:
    for Slurm control and job-step traffic.
 3. Verify bidirectional reachability for every required Slurm port before
    deploying one shared four-node Slurm cluster.
+
+## Remote transport results — verified 2026-12-28
+
+Two separate GitHub Actions experiments now exercise the outbound reverse-link fabric through a temporary Cloudflare WebSocket ingress.
+
+**Two remote peers, bidirectional:**
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52229654862
+- One controller runner and two independent worker runners.
+- Both workers authenticate, expose a local TCP service, and originate streams to the other worker.
+- Two simultaneous streams per direction; four streams total.
+- Each stream returned 262,180 bytes with byte-for-byte and SHA-256 verification.
+- All three jobs (controller and both workers) completed successfully.
+
+**Four remote workers, two routed pairs:**
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52229291980
+- One controller runner and four independent worker runners.
+- Routes: worker-01 to worker-03 and worker-02 to worker-04.
+- Two simultaneous streams per source; four streams total.
+- The controller authenticated all four workers and accepted all four matching reports.
+- All five jobs (controller and four workers) completed successfully.
+
+The multiplexer now dispatches inbound OPEN setup to bounded background handlers (maximum 64 concurrent OPEN setups). This is necessary because a routing callback can wait for an OK arriving on that same worker's transport; handling OPEN synchronously on the reader thread deadlocked when two peers opened in opposite directions at once.
+
+**Transport scope:** all remote workers make outbound WSS connections to a controller endpoint. Cloudflare Quick Tunnel is the central relay for this pilot. The tests prove cross-runner TCP stream delivery through the relay, not direct runner-to-runner connectivity, a routed IP subnet, stable virtual IP addresses, RDMA, or Slurm.
+
+## Next milestone — virtual worker addresses and bounded TCP ports
+
+The remote reverse-link fabric is now ready for a port-mapping layer. The next prototype should give each worker a stable MatrixFlow virtual address in the controller's namespace and map only explicit port policies. The first test range should cover Slurm control and daemon traffic (6817/6818) plus a small bounded SrunPortRange; do not expose arbitrary TCP ports.
+
+Proposed control-plane mapping:
+- Virtual worker address -> authenticated worker ID.
+- (virtual worker address, destination port) -> explicit permitted worker-local service.
+- Worker-to-controller port map for the controller endpoint and the bounded srun listening range.
+- Controller-to-worker port map for the worker's slurmd listener.
+- Per-worker and global stream quotas, connection timeouts, and audit records.
+
+Only after each configured port has passed bidirectional reachability and byte-integrity tests should we install MUNGE/Slurm and attempt one shared cluster. This port-map layer is an application-level TCP fabric; it should not be described as a general-purpose IP VPN.
