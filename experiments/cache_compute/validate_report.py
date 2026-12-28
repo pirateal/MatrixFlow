@@ -24,6 +24,7 @@ def main(path: str) -> None:
     assert report.get("backend") in VALID_BACKENDS, report.get("backend")
     assert report.get("operations_per_input_byte") == 4
     assert report.get("repeats") == 3
+    assert isinstance(report.get("order_seed"), int)
     assert report.get("profiles_run") == len(report.get("profiles", []))
 
     cache = report.get("cache", {})
@@ -48,6 +49,9 @@ def main(path: str) -> None:
         assert profile.get("aggregate_nine_array_footprint_bytes") == (
             profile["bytes_per_input_array"] * 9
         )
+        order = profile.get("execution_order")
+        assert isinstance(order, list) and len(order) == 4
+        assert sorted(order) == EXPECTED_IDS and order[-1] == "D"
         strategies = profile.get("strategies")
         assert isinstance(strategies, list) and len(strategies) == 4
         assert [item.get("id") for item in strategies] == EXPECTED_IDS
