@@ -88,6 +88,27 @@ class OverlayPacketRouterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_ipv4(bytes(packet))
 
+    def test_worker01_completion_report_releases_controller_wait(self):
+        stream = self.router.handle_open("worker-01", {
+            "kind": "slurm_complete", "node_id": "worker-01",
+            "status": "done", "detail": "",
+            "report": {"four_nodes_four_tasks_median_seconds": 1.25},
+        })
+        stream.close()
+        self.assertTrue(self.router.slurm_done.is_set())
+        self.assertEqual(self.router.slurm_completion["status"], "done")
+        self.assertEqual(
+            self.router.slurm_completion["report"]["four_nodes_four_tasks_median_seconds"],
+            1.25,
+        )
+
+    def test_non_controller_worker_cannot_report_slurm_completion(self):
+        with self.assertRaises(PermissionError):
+            self.router.handle_open("worker-02", {
+                "kind": "slurm_complete", "node_id": "worker-02",
+                "status": "done", "detail": "", "report": {},
+            })
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
