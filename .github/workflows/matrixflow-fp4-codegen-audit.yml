@@ -1,0 +1,55 @@
+name: MatrixFlow FP4 Compiler Codegen Audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_tcgblock.c"
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_adapter.c"
+      - ".github/workflows/matrixflow-fp4-codegen-audit.yml"
+permissions:
+  contents: read
+jobs:
+  codegen:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture compiler and target
+        run: |
+          mkdir -p codegen-audit
+          { date -u; uname -a; lscpu; cc --version; echo '--- compiler target ---'; cc -dumpmachine; } | tee codegen-audit/host.txt
+      - name: Emit optimized assembly and vectorization report
+        run: |
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror -S -fverbose-asm -fopt-info-vec-all=codegen-audit/vectorization.txt experiments/emulator_overlay/matrixflow_tcg_fp4_tcgblock.c -o codegen-audit/tcgblock.s
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_tcg_fp4_tcgblock.c -o codegen-audit/tcgblock
+          objdump -d codegen-audit/tcgblock > codegen-audit/disassembly.txt
+          wc -l codegen-audit/tcgblock.s codegen-audit/disassembly.txt codegen-audit/vectorization.txt | tee codegen-audit/line-counts.txt
+      - name: Summarize vector instruction families
+        run: |
+          python3 - <<'PY'
+          import platform, re
+          s=open("codegen-audit/disassembly.txt",errors="replace").read().lower()
+          host=platform.machine()
+          if host in ("x86_64","amd64"):
+              patterns={"avx_or_avx512":r"\b(v[a-z][a-z0-9]+)\b","ymm_registers":r"\bymm[0-9]+\b","zmm_registers":r"\bzmm[0-9]+\b","xmm_registers":r"\bxmm[0-9]+\b"}
+          else:
+              patterns={"sve_or_sve2_mnemonics":r"\b(?:whilelo|whilelt|ptrue|cntb|cntw|ld1[bwhd]|st1[bwhd]|sv[a-z0-9]+)\b","asimd_registers":r"\bv[0-9]+\.[0-9]+[bhsd]\b","predicate_registers":r"\bp[0-9]+\b"}
+          with open("codegen-audit/instruction-summary.txt","w") as f:
+              f.write("architecture="+host+"\n")
+              for name,pat in patterns.items():
+                  matches=re.findall(pat,s)
+                  f.write(f"{name}={len(matches)}\n")
+                  f.write("samples="+", ".join(sorted(set(matches))[:24])+"\n")
+          print(open("codegen-audit/instruction-summary.txt").read())
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-fp4-codegen-${{ matrix.runner }}
+          path: codegen-audit/
+          retention-days: 14
