@@ -50,7 +50,7 @@ class WebSocketTransportTests(unittest.TestCase):
 
         thread = threading.Thread(target=serve, daemon=True)
         thread.start()
-        client = connect_websocket(f"wss://localhost:{port}")
+        client = connect_websocket(f"wss://localhost:{port}", ca_file=os.environ["MFNF_TLS_CA"])
         payload = "MatrixFlow-" + ("0123456789abcdef" * 2048)
         try:
             send_record(client, {"kind": "probe", "payload": payload})
