@@ -272,9 +272,11 @@ class OverlayController:
         self.branch, self.head_sha = branch, head_sha
         self.auth_key = auth_key
         self.router = OverlayRouter()
-        self.sessions = {}
+        self.pending = {}
+        self.muxes = {}
         self.lock = threading.RLock()
         self.ready = threading.Event()
+        self.done = threading.Event()
         self.closed = False
         owner = self
 
@@ -299,7 +301,6 @@ class OverlayController:
 
     def handle_worker(self, connection):
         ws = None
-        mux = None
         node_id = None
         try:
             ws = accept_websocket(connection)
@@ -314,47 +315,62 @@ class OverlayController:
             expected = token_proof(self.auth_key, nonce, node_id, self.run_id)
             if not hmac.compare_digest(hello.get("proof") or "", expected):
                 raise PermissionError("worker proof-of-possession failed")
+
             with self.lock:
-                if node_id in self.sessions:
+                if node_id in self.pending:
                     raise PermissionError("duplicate worker identity")
-                entry = {"mux": None}
-                self.sessions[node_id] = entry
-            mux = MuxTunnel(
-                ws,
-                on_open=lambda metadata, source=node_id: self.router.handle_open(source, metadata),
-                stream_id_start=1,
-            )
-            entry["mux"] = mux
-            with self.lock:
-                if len(self.sessions) == len(self.router.node_ips):
+                self.pending[node_id] = ws
+                print(json.dumps({"event": "worker_authenticated",
+                                  "worker": node_id,
+                                  "authenticated": len(self.pending),
+                                  "expected": len(self.router.node_ips)}), flush=True)
+
+                # Hold raw WebSocket sessions until every worker is ready,
+                # matching the proven BridgeController session lifecycle.
+                if len(self.pending) == len(self.router.node_ips) and not self.ready.is_set():
+                    for worker in sorted(self.router.node_ips):
+                        self.muxes[worker] = MuxTunnel(
+                            self.pending[worker],
+                            on_open=lambda metadata, source=worker:
+                                self.router.handle_open(source, metadata),
+                            stream_id_start=1,
+                        )
+                    for worker in sorted(self.router.node_ips):
+                        send_frame(self.pending[worker],
+                                   {"type": "welcome", "worker": worker})
                     self.ready.set()
-            send_frame(ws, {"type": "welcome", "worker": node_id})
-            print(json.dumps({"event": "worker_authenticated", "worker": node_id}), flush=True)
-            mux._closed.wait(300)
+                    print("ALL_WORKERS_READY", flush=True)
+
+            if not self.ready.wait(240):
+                raise TimeoutError("all four workers did not authenticate")
+            self.done.wait(300)
+
         except Exception as exc:
-            print(json.dumps({"event": "worker_rejected", "worker": node_id,
+            print(json.dumps({"event": "worker_session_error", "worker": node_id,
                               "error": type(exc).__name__,
                               "detail": str(exc)[:200]}), flush=True)
-        finally:
-            if mux is not None:
-                mux.close()
-            elif ws is not None:
+            if ws is not None and not self.ready.is_set():
                 ws.close()
-            if node_id is not None:
+            elif ws is None:
+                try:
+                    connection.close()
+                except OSError:
+                    pass
+        finally:
+            if node_id is not None and not self.ready.is_set() and ws is not None:
                 with self.lock:
-                    self.sessions.pop(node_id, None)
+                    self.pending.pop(node_id, None)
 
     def close(self):
         if self.closed:
             return
         self.closed = True
+        self.done.set()
         self.router.close()
         with self.lock:
-            sessions = list(self.sessions.values())
-        for entry in sessions:
-            mux = entry.get("mux")
-            if mux is not None:
-                mux.close()
+            muxes = list(self.muxes.values())
+        for mux in muxes:
+            mux.close()
         self.server.shutdown()
         self.server.server_close()
 
