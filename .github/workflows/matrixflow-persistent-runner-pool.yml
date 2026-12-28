@@ -11,11 +11,11 @@ permissions:
 
 jobs:
   persistent-worker:
-    name: "MHRF \${{ matrix.id }}"
-    runs-on: \${{ matrix.runs_on }}
+    name: "MHRF ${{ matrix.id }}"
+    runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 355
     concurrency:
-      group: mhrf-hosted-pool-\${{ matrix.id }}
+      group: mhrf-hosted-pool-${{ matrix.id }}
       cancel-in-progress: false
     strategy:
       fail-fast: false
@@ -42,16 +42,16 @@ jobs:
         uses: actions/checkout@v4
       - name: Inventory and run long-lived worker
         env:
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: \${{ github.repository }}
-          GITHUB_RUN_ID: \${{ github.run_id }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
         shell: bash
-        run: python experiments/runner_pool/worker.py --worker-id "\${{ matrix.id }}" --duration-minutes 345 --poll-seconds 60
+        run: python experiments/runner_pool/worker.py --worker-id "${{ matrix.id }}" --duration-minutes 345 --poll-seconds 60
       - name: Upload worker inventory and logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mhrf-\${{ matrix.id }}-\${{ github.run_id }}
+          name: mhrf-${{ matrix.id }}-${{ github.run_id }}
           path: runner-pool-output/
           if-no-files-found: warn
           retention-days: 14
