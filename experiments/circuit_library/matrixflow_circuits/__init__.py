@@ -1,5 +1,5 @@
-from .builders import build_alu4
 """MatrixFlow reusable FP4 circuit component library."""
+from .builders import build_alu4
 from .core import Circuit, Component, fp4
 from .digital import (Adder4, Counter4, Gate2, HexDecoder, InputPort,
                       Inverter, Mux2, Register4)
