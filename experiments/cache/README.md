@@ -6,10 +6,10 @@ This is a compact baseline for the CPU memory hierarchy. It is deliberately sepa
 
 For each working-set size from 4 KiB through 16 MiB, the benchmark runs:
 
-- A dependent random-index pointer chase, reporting median nanoseconds per load. Each load address depends on the previous load, limiting memory-level parallelism and making this a useful latency probe.
+- A dependent pointer chase through a nonlinear, full-cycle permutation of the array, reporting median nanoseconds per load. Each load address depends on the previous load, limiting memory-level parallelism. The permutation is built from reversible xor-left-shift operations and odd multipliers; the benchmark verifies that exactly one traversal visits a full cycle and returns to its starting node.
 - A sequential scan over the same array, reporting median decimal GB/s. The scan reads a fixed 16 MiB per repetition for every profile.
 
-There are three repetitions per profile. The program uses CLOCK_MONOTONIC, an aligned allocation and a deterministic full-cycle index permutation. Profiles are powers of two and use one 32-bit index per node.
+There are three repetitions per profile. The program uses CLOCK_MONOTONIC, an aligned allocation and a deterministic nonlinear full-cycle index permutation with an explicit cycle-integrity check. Profiles are powers of two and use one 32-bit index per node.
 
 ## Run
 
