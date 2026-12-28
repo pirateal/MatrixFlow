@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: \${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +40,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: matrixflow-fp4-cache-fused-\${{ matrix.runner }}
+          name: matrixflow-fp4-cache-fused-${{ matrix.runner }}
           path: cache-fused-results/
           retention-days: 14
