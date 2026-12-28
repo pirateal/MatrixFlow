@@ -706,6 +706,28 @@ async def dashboard():
     return FileResponse(Path(__file__).with_name("petals_dashboard.html"))
 
 
+def _host_memory_total_bytes() -> int:
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("MemTotal:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def _process_rss_bytes() -> int:
+    try:
+        with open("/proc/self/status", "r", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
 @app.get("/health")
 async def health():
     return {
@@ -722,6 +744,9 @@ async def health():
         "max_session_length": MAX_SESSION_LENGTH,
         "torch_threads": TORCH_THREADS,
         "cpu_count": os.cpu_count(),
+        "torch_threads": TORCH_THREADS,
+        "host_memory_total_gb": round(_host_memory_total_bytes() / (1024 ** 3), 2),
+        "process_rss_mb": round(_process_rss_bytes() / (1024 ** 2), 1),
         "warmup_seconds": runtime["warmup_seconds"],
     }
 
@@ -788,7 +813,7 @@ async def generate_stream(websocket: WebSocket):
             await websocket.close(code=1008)
             return
         supplied = str(auth.get("token", "")) if isinstance(auth, dict) else ""
-        if auth.get("type") != "auth" or not hmac.compare_digest(supplied, API_TOKEN):
+        if not isinstance(auth, dict) or auth.get("type") != "auth" or not hmac.compare_digest(supplied, API_TOKEN):
             await websocket.close(code=1008)
             return
     if not runtime["ready"]:
