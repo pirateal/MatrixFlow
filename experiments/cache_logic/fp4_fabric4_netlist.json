@@ -1,0 +1,21 @@
+{
+  "format": "matrixflow-fp4-lut-netlist-v1",
+  "input_widths": [4, 4, 4, 4],
+  "node_permutations": [
+    [0, 1, 2, 3],
+    [1, 2, 3, 0],
+    [2, 3, 0, 1],
+    [3, 0, 1, 2]
+  ],
+  "transform_polynomial": [1, 3, 5],
+  "axis_rotate_left": [0, 1, 2, 3],
+  "priority_weights": [1, 3, 5, 7],
+  "output_width": 12,
+  "reduction": {
+    "grant": "all",
+    "drop": "any",
+    "route": "xor",
+    "priority": "sum_mod16",
+    "signature": "xor_low_nibble"
+  }
+}
