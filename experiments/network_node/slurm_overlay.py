@@ -112,7 +112,7 @@ def timed(args):
     return wall_seconds, hashes, task_times_ns, critical_path_seconds
 
 def benchmark():
-    iterations_per_segment = 3_000_000_000
+    iterations_per_segment = 30_000_000
     total_iterations = 4 * iterations_per_segment
     end=time.monotonic()+150
     while time.monotonic()<end:
