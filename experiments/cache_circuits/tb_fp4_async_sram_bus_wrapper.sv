@@ -190,8 +190,11 @@ module tb_matrixflow_fp4_async_sram_bus_wrapper;
             wait (out_req === 1'b1);
             expected = fp4_nonlinear(left_data, top_data);
             if (out_data !== expected[3:0])
-                $fatal(1, "physical SRAM bus read mismatch %0d,%0d: got %0d expected %0d",
-                       av,bv,out_data,expected);
+                $fatal(1, "physical SRAM bus read mismatch %0d,%0d: got %h expected %h DQ=%h mem_oe=%b mem_data=%h done=%b CE=%b OE=%b WE=%b host_oe=%b read_count=%0d",
+                       av,bv,out_data,expected,sram_dq,mem_drive_enable,
+                       physical_sram_model.mem_drive_data,sram_cycle_done,
+                       sram_ce_n,sram_oe_n,sram_we_n,
+                       bus_wrapper.host_drive_enable,read_count);
             if (sram_dq !== physical_sram_model.mem_drive_data)
                 $fatal(1, "DQ bus does not carry SRAM output");
             if (mem_drive_enable !== 1'b1)
