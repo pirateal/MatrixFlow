@@ -7,10 +7,10 @@ def build_alu4(circuit: Circuit, prefix: str = "alu"):
     """Add a 4-bit ALU graph to *circuit*.
 
     Inputs: a, b (FP4 words), op (0=AND, 1=OR, 2=XOR, 3=ADD).
-    Outputs: result (FP4 word), carry (1 for ADD overflow, otherwise 0).
+    Outputs: result (FP4 word); adder carry_out is meaningful when op=3 (ADD).
 
     The ALU is not a monolithic arithmetic instruction: its result path is
-    wired from five primitive blocks and a two-level mux tree.
+    wired from gate/adder primitives and a two-level mux tree.
     Returns a dict of externally useful component handles.
     """
     a = circuit.add(InputPort(f"{prefix}_a"))
