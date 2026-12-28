@@ -83,11 +83,11 @@ int main(int argc, char **argv) {
             uint64_t checksum = 0;
             unsigned r;
             /* Warm buffers and instruction path before timing. */
-            backends[k].add(a, b, out, n);
+            backends[k].add_base16(a, b, out, n);
             for (r = 0; r < 3; ++r) {
                 uint64_t q;
                 double start = monotonic_seconds();
-                for (q = 0; q < passes; ++q) backends[k].add(a, b, out, n);
+                for (q = 0; q < passes; ++q) backends[k].add_base16(a, b, out, n);
                 elapsed[r] = monotonic_seconds() - start;
                 if (elapsed[r] <= 0.0) elapsed[r] = 1e-9;
                 checksum ^= checksum_bytes(out, n);
