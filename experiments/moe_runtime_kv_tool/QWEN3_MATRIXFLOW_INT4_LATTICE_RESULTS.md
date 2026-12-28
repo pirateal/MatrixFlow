@@ -238,3 +238,36 @@ All 10 workflow jobs passed. The sequential decode job ran 11 tests (5 RoPE/KV a
 
 **Storage boundary:** this was local file-backed mmap, not an NVMe benchmark. The `CacheTier` field still describes simulated placement/capacity. No host-DRAM/NVMe/remote-tier transfer, DMA, RDMA, eviction, cache quantization or long-context paging is claimed. The Qwen integration currently stores two tokens in one 16-token page; page crossing is covered separately by bounded synthetic-payload unit tests.
 
+## Real 17-token Qwen3 K/V page-boundary prefill
+
+A new bounded prefill test uses the pinned Qwen3-30B-A3B-Instruct-2507 tokenizer and checkpoint revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe. The tokenizer produced 16 text tokens from the repeated "Hello " prompt; BOS token 151643 was prepended for 17 input positions. The test fetched the required embedding rows and nine layer-0 tensors, totalling 38,298,112 bytes (36.524 MiB) across 13 tensor records in one Safetensors shard. Neither the full embedding matrix nor the complete checkpoint was downloaded.
+
+For every input position, the CPU reference executed the real layer-0 input RMSNorm, Q/K/V projections, Q/K head RMSNorm, Qwen3 RoPE, causal grouped-query attention, attention output projection, residual and post-attention RMSNorm. The actual layer-0 router selected top-8 experts at every position. The 17 routes covered 24 unique expert IDs; this page-boundary experiment intentionally did not fetch or execute expert MLP projection banks.
+
+The final attention probability tensor had shape [32, 17]. Maximum per-head probability-sum error over the prompt was 2.384185791015625e-7. The sequential cache length grew from one through 17; the first page remained the only page through token 16, then token 17 allocated the second page.
+
+| K/V payload and page check | Measured result |
+|---|---:|
+| Prompt positions, including BOS | 17 |
+| K/V bytes per token, one layer, BF16 K+V | 2,048 B |
+| Logical payload bytes written | 34,816 B |
+| Payload bytes read token-by-token | 34,816 B |
+| Contiguous sequence bytes read | 34,816 B |
+| Token and sequence byte-exact checks | Passed |
+| Page 0 token count | 16 |
+| Page 1 token count | 1 |
+| Physical page size | 32,768 B |
+| Physical allocated bytes | 65,536 B |
+| Internal fragmentation | 30,720 B |
+| SHA-256 token payload hashes recorded | 17 |
+
+The runner verified token-level and contiguous readback independently. The payload page table recorded page IDs 0 and 1 with token counts [16, 1]. The storage remained bounded at two physical pages.
+
+Workflow run: https://github.com/pirateal/MatrixFlow/actions/runs/52294835233
+
+Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52294835233/artifacts/18049992125
+
+The new page-boundary job passed its compile checks, two prompt-construction unit tests, six payload-store unit tests, and real checkpoint assertions.
+
+**Scope and storage boundary:** This is a 17-token supplied prompt through one transformer layer, not autoregressive generation or a multi-layer forward. Router selection is performed, but expert MLPs are not. The payload backend is local temporary-file mmap, not an NVMe, host-DRAM or remote-tier benchmark. No RDMA, DMA, CXL, eviction, KV compression, latency or speedup claim is made.
+
