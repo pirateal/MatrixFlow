@@ -3,7 +3,7 @@
 from __future__ import annotations
 import argparse
 import json
-from moe_runtime import (CacheTier, MIXTRAL_8X7B, OLMOE_1B_7B, PagedKVCache, QWEN3_30B_A3B_INSTRUCT_2507)
+from moe_runtime import (CacheTier, ExpertShardMap, MIXTRAL_8X7B, OLMOE_1B_7B, PagedKVCache, QWEN3_30B_A3B_INSTRUCT_2507)
 
 
 def gib(value: int) -> float:
@@ -69,6 +69,16 @@ def simulate_qwen_256k() -> dict:
     return cache.stats()
 
 
+def simulate_qwen_distributed_dispatch() -> dict:
+    logits = [
+        [float((expert * 13 + token * 7) % 97) for expert in range(128)]
+        for token in range(16)
+    ]
+    return ExpertShardMap(num_experts=128, workers=4).plan(
+        logits, top_k=8, hidden_size=2048, activation_bytes=2
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--contexts", nargs="+", type=int, default=[8192, 32768, 131072, 262144])
@@ -83,6 +93,7 @@ def main():
         ],
         "mixtral_128k_paged_cache": simulate_mixtral_128k(),
         "qwen3_256k_paged_cache": simulate_qwen_256k(),
+        "qwen3_distributed_dispatch": simulate_qwen_distributed_dispatch(),
         "notes": [
             "KV payload is capacity-accounted, not allocated or read/written.",
             "FP16 KV is the baseline; INT8/FP4 KV needs separate accuracy validation.",
