@@ -1,0 +1,45 @@
+name: MatrixFlow TCG FP4 Adapter Benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/emulator_overlay/**"
+      - ".github/workflows/matrixflow-tcg-fp4-benchmark.yml"
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record CPU and cache
+        run: |
+          mkdir -p tcg-benchmark-results
+          { date -u; uname -a; lscpu; echo '--- cache ---'; for d in /sys/devices/system/cpu/cpu0/cache/index*; do echo "[$d]"; cat "$d"/{level,type,size,coherency_line_size,ways_of_associativity,number_of_sets} 2>/dev/null || true; done; } | tee tcg-benchmark-results/runner.txt
+      - name: Compile correctness and benchmark binaries
+        run: |
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_tcg_fp4_adapter.c -o tcg-benchmark-results/adapter
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_tcg_fp4_benchmark.c -o tcg-benchmark-results/benchmark
+      - name: Re-run differential correctness
+        run: ./tcg-benchmark-results/adapter --iterations 1000 | tee tcg-benchmark-results/correctness.jsonl
+      - name: Run compact benchmark profiles
+        run: |
+          ./tcg-benchmark-results/benchmark | tee tcg-benchmark-results/benchmark.jsonl
+          python - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("tcg-benchmark-results/benchmark.jsonl") if x.strip()]
+          profiles=[x for x in rows if x.get("type")=="benchmark"]
+          assert len(profiles)==3, profiles
+          assert all(x["fp4_checksum"]==x["scalar_checksum"] for x in profiles), profiles
+          assert all(x["pack_seconds"]>0 and x["execute_seconds"]>0 and x["scalar_seconds"]>0 for x in profiles)
+          assert rows[-1]["status"]=="PASS"
+          print("PASS: three profiles, matching scalar/FP4 checksums.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-tcg-fp4-benchmark-results
+          path: tcg-benchmark-results/
+          retention-days: 14
