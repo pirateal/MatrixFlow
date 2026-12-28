@@ -115,12 +115,12 @@ Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52288489981/artifa
 
 The result rejects this specific shared-basis rank-8 configuration for real pretrained Qwen3 expert weights. It does not reject MatrixFlow lattices generally. Sharing the same row and column bases across eight unrelated routed experts is too restrictive for these gate/up/down matrices.
 
-The two-token dynamic-route result advances beyond the fixed-route nine-vector diagnostic, but it is still a very small sample. The next experiments should:
+The earlier two-token dynamic synthetic-route result is superseded as the strongest evidence by the model-produced two-token sequential decode documented below. The sample is still very small. The next experiments should:
 
-1. Increase the dynamic-route batch in stages and report the expert-union size, bytes fetched, working-set residency, and per-token quality; avoid large unconstrained sweeps.
-2. Validate rank-32 hybrid against INT4 on additional layers and model-produced hidden states from preceding attention/transformer computation.
+1. Extend the real-input path to 4–8 tokens and cross a KV page boundary; report router routes, cache updates, expert-union sizes, bytes fetched and per-token quality.
+2. Carry model-produced hidden states through consecutive transformer layers and compare rank-32 hybrid with INT4 on additional layers.
 3. Test controlled sharing between experts only where measured basis similarity supports it, rather than forcing a common basis across all selected experts.
-4. Keep signed INT4 as the deterministic fallback; select the hybrid only when both accuracy and storage budgets pass on held-out routed tokens.
+4. Keep signed INT4 as the deterministic fallback; select the hybrid only when both accuracy and storage budgets pass across held-out model-produced routed tokens.
 
 All future tests should compare against the same BF16 checkpoint path and report projection-level and complete sparse-block errors. The current result uses one synthetic activation and one routed layer; it is not evidence about all model layers or prompt distributions.
 
@@ -163,4 +163,51 @@ Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52290117720
 Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52290117720/artifacts/18048680450
 
 All nine workflow jobs passed, including the 40 existing MatrixFlow MoE regression tests and the Qwen3 real-activation test.
+
+
+## Two-token model-produced sequential decode: RoPE, KV cache and dynamic expert routes
+
+This test advances beyond the BOS-only path. It uses the pinned checkpoint tokenizer to select the one-token text fragment `Hello` (ID `9707`) and prepends the configured BOS token (ID `151643`). Both embedding rows are fetched by Safetensors byte-range slices; the full embedding matrix is not fetched.
+
+Input sequence: `[151643, 9707]` (`BOS`, `Hello`).
+
+The layer-0 attention path runs sequentially, like token-at-a-time decode:
+
+1. At position 0, calculate Q/K/V from the BOS embedding, apply input RMSNorm and per-head Q/K RMSNorm, apply the position-zero RoPE identity, append K/V to the cache, and attend to the single visible key.
+2. At position 1, calculate Q/K/V for `Hello`, apply non-zero RoPE using the checkpoint's `rope_theta=10,000,000`, append the new K/V pair, and attend to both cached positions.
+3. Apply the output projection and attention residual, then post-attention RMSNorm to create each token's real layer-0 MoE input.
+4. Rerun the real router for each token, fetch only the union of selected top-8 experts, and compare BF16 checkpoint reference outputs with signed INT4 and the MatrixFlow rank-32 lattice + INT4 residual.
+
+The cache lengths after each append were 1 and 2. The attention probability shapes were `[32, 1]` and `[32, 2]`, respectively. The second token's Q and K were changed by non-zero-position RoPE. The final cache for this one layer contains 2,048 bytes of K/V per token in BF16, or 4,096 bytes for both tokens; the FP32 CPU reference used 8,192 bytes.
+
+Actual independent router choices:
+
+| Position | Input token | Selected top-8 experts |
+|---:|---|---|
+| 0 | BOS (`151643`) | `84, 1, 53, 119, 68, 114, 16, 5` |
+| 1 | Hello (`9707`) | `62, 87, 75, 6, 47, 36, 21, 122` |
+
+The union contained 16 experts. The runner read 189,284,864 bytes (180.52 MiB) of checkpoint tensors, including the two embedding rows, layer-0 attention/norm/router tensors, and the selected expert weights. It also read the 11,422,654-byte tokenizer JSON. It did not download the full embedding matrix or model checkpoint.
+
+| Two-token output compared with selected-expert BF16 reference | Signed INT4 relative L2 | Rank-32 hybrid relative L2 |
+|---|---:|---:|
+| MoE output, aggregate | 0.08793 | 0.06973 |
+| Decoder-block output, aggregate | 0.05439 | 0.04313 |
+
+Per-token results:
+
+| Position | Token | MoE INT4 | MoE hybrid | Block INT4 | Block hybrid |
+|---:|---|---:|---:|---:|---:|
+| 0 | BOS | 0.09124 | 0.07071 | 0.06628 | 0.05136 |
+| 1 | Hello | 0.08178 | 0.06797 | 0.04152 | 0.03451 |
+
+The rank-32 hybrid improved the measured output error for both tokens. All three expert-projection banks used `shared_expert_lattice_plus_int4_residual`. For the 16-expert projection working set, dense BF16 storage was 150,994,944 bytes, signed INT4 was 38,928,384 bytes (3.88× smaller), and the rank-32 hybrid was 66,453,504 bytes (2.27× smaller). The hybrid uses about 1.71× the INT4 bytes for lower measured error on both tokens.
+
+Workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52292025489
+
+Artifact: https://github.com/pirateal/MatrixFlow/actions/runs/52292025489/artifacts/18049450453
+
+All 10 workflow jobs passed, including the 40 existing MatrixFlow MoE regression tests.
+
+**Limitations:** This is a sequential two-token pass through one decoder layer; the two input token IDs are supplied in advance, so it is not autoregressive token generation. The reference keeps K/V in FP32 and reports BF16 cache size separately. It does not yet validate page eviction, multi-page long-context KV, KV quantization, multiple transformer layers or model-generated continuation tokens.
 
