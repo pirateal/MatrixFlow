@@ -3,7 +3,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
-TARGET="\${1:-test}"
+TARGET="${1:-test}"
 SVE_OBJECT=""
 if [[ "$(uname -m)" == "aarch64" && ! -f matrixflow_fp4_sve.o ]]; then
   cc -O3 -std=c11 -Wall -Wextra -Werror -march=armv8.2-a+sve \
@@ -23,15 +23,15 @@ if [[ -n "$SVE_OBJECT" ]]; then EXTRA+=("$SVE_OBJECT"); fi
 
 case "$TARGET" in
   test)
-    cc "\${COMMON[@]}" "\${EXTRA[@]}" experiments/simd/test_fp4_kernels.c -o test_fp4_kernels
+    cc "${COMMON[@]}" "${EXTRA[@]}" experiments/simd/test_fp4_kernels.c -o test_fp4_kernels
     exec ./test_fp4_kernels
     ;;
   base16-bench)
-    cc "\${COMMON[@]}" "\${EXTRA[@]}" experiments/simd/bench_fp4_kernels.c -o bench_fp4_kernels
+    cc "${COMMON[@]}" "${EXTRA[@]}" experiments/simd/bench_fp4_kernels.c -o bench_fp4_kernels
     exec ./bench_fp4_kernels --target-bytes 33554432 --repeats 3
     ;;
   lane-bench)
-    cc "\${COMMON[@]}" "\${EXTRA[@]}" experiments/simd/bench_fp4_lanes.c -o bench_fp4_lanes
+    cc "${COMMON[@]}" "${EXTRA[@]}" experiments/simd/bench_fp4_lanes.c -o bench_fp4_lanes
     exec ./bench_fp4_lanes --target-bytes 33554432 --repeats 3
     ;;
   *)

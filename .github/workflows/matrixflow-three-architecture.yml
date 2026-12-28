@@ -64,6 +64,7 @@ jobs:
           python experiments/runner_probe/validate_cpu_features.py cpu-features.json
       - name: Exhaustively verify runtime-dispatched packed FP4 kernels
         run: |
+          set -o pipefail
           bash experiments/simd/build_fp4_binary.sh test | tee simd-results.json
       - name: Preserve packed-FP4 SIMD test results
         uses: actions/upload-artifact@v4
