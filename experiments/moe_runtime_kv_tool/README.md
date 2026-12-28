@@ -85,6 +85,30 @@ metadata-only check against the pinned upstream checkpoint. It deliberately does
 not download or instantiate the 61 GB model. This gate validates checkpoint
 layout and tensor inventory; it does not yet perform expert tensor execution.
 
+
+### Bounded real expert execution
+
+`checkpoint_expert_smoke.py` fetches only layer 0 / expert 0's gate,
+up and down matrices from the pinned checkpoint, using Safetensors byte offsets
+and strict HTTP range requests. It converts the source BF16 tensors to FP32 and
+runs a deterministic single-token SwiGLU expert path on the CPU:
+
+    gate = SiLU(gate_proj @ x)
+    hidden = gate * (up_proj @ x)
+    output = down_proj @ hidden
+
+For the Qwen3 profile this test reads exactly 9 MiB of weight payload, rather
+than downloading any of the 61 GB checkpoint. It checks each tensor's name,
+shape, dtype, byte count and SHA-256, then verifies that the output is finite
+and has the expected 2048-element shape. This is a bounded one-expert kernel
+smoke test, not full-model inference or a performance benchmark.
+
+Run it on a CPU machine with NumPy installed:
+
+    python experiments/moe_runtime_kv_tool/checkpoint_expert_smoke.py \
+      --layer 0 --expert 0
+
+
 ## Current limitations
 
 - This is a control/memory architecture reference, not a complete model runtime.
