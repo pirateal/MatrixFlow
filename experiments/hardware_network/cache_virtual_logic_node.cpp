@@ -19,8 +19,8 @@ static inline uint8_t logic_byte(uint8_t a, uint8_t b) {
     const uint8_t xorl=al^bl, xorh=ah^bh;
     const uint8_t nl=(al&bl)^(al|rot4(bl));
     const uint8_t nh=(ah&bh)^(ah|rot4(bh));
-    const uint8_t outl=rot4(nl)^xorl;
-    const uint8_t outh=rot4(nh)^xorh;
+    const uint8_t outl=rot4(nl)^xorl^addl;
+    const uint8_t outh=rot4(nh)^xorh^addh;
     return uint8_t(outl | (outh<<4));
 }
 static uint64_t run_size(size_t bytes, unsigned node, unsigned passes,
@@ -52,6 +52,14 @@ int main(int argc,char**argv) {
         else return 2;
     }
     if(node>15) return 2;
+    // Exhaustively verify all 16x16 nibble input pairs against an independent expression.
+    for(unsigned a=0;a<16;a++) for(unsigned b=0;b<16;b++) {
+        const uint8_t nonlinear=uint8_t((a&b)^(a|rot4(uint8_t(b))));
+        const uint8_t expected=uint8_t((rot4(nonlinear)^(a^b)^((a+b)&15))&15);
+        const uint8_t actual=logic_byte(uint8_t(a),uint8_t(b))&15;
+        if(actual!=expected) { std::cerr<<"FP4_TRUTH_TABLE_FAIL a="<<a<<" b="<<b<<"\\n"; return 5; }
+    }
+    std::cout<<"FP4_TRUTH_TABLE_TESTS=256 PASS\\n";
     const std::array<size_t,3> sizes={4096,32768,262144};
     const unsigned passes=128;
     std::array<double,3> elapsed{};
