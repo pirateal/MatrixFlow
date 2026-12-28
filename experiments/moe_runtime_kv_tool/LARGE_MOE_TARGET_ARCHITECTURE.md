@@ -175,6 +175,23 @@ Verification: workflow run [52294835233](https://github.com/pirateal/MatrixFlow/
 
 Boundary: this is one transformer layer with supplied prompt tokens, not autoregressive generation or a multi-layer forward. File-backed mmap is local temporary-file storage and does not establish NVMe, host/remote tier transfer, DMA, CXL, RDMA or performance.
 
+## 7B. HOST-memory / filesystem spill and fetch
+
+A two-tier payload backend now connects page placement metadata to actual payload bytes:
+
+- HOST pages reside in bounded bytearray storage in process memory.
+- NVME-tier pages reside in fixed-slot regular files with explicit writes, reads and fsync.
+- HOST-to-NVME spill writes and flushes the destination page before allocator placement is changed and the host page is released.
+- NVME-to-HOST fetch copies the page into a host slot before changing placement and releasing the file slot.
+- If HOST capacity is exhausted, the allocator may assign a newly created page directly to the file tier.
+- Shared page references continue to resolve through one physical page when that page moves; bounded capacity failures leave the original page location and contents intact.
+
+The Qwen3 17-token layer-0 integration spills its first full 32 KiB page while retaining a second 1-token page in host memory. It reads all 17 real K/V payloads while the first page is file-backed, then fetches the page back and verifies the complete sequence again. Both reads are byte-exact. The workflow records 32,768 bytes transferred in each direction, one filesystem fsync, 32,768 payload bytes written to the file, and 65,536 file bytes read (one sequence read plus the fetch read). Initial page zero-fill is accounted separately.
+
+Verification: workflow run [52296610611](https://github.com/pirateal/MatrixFlow/actions/runs/52296610611); artifact [report](https://github.com/pirateal/MatrixFlow/actions/runs/52296610611/artifacts/18050487884).
+
+**Important distinction:** HOST means process/host RAM in this CPU reference. The NVME tier is ordinary file I/O on the GitHub runner filesystem. GitHub's hosted environment does not prove which physical block device backs that path, so this is not an NVMe device benchmark. LOCAL/REMOTE payload transports, direct I/O, physical-device identification, performance measurements, DMA/CXL/RDMA, and production eviction/replacement remain future work.
+
 ## 8. GitHub Runner verification plan
 
 GitHub-hosted Ubuntu CPU runners are the first reproducible test environment.
@@ -190,7 +207,7 @@ Stages:
 5. Load a bounded real checkpoint shard and validate expert tensor shapes.
 6. Capture real model router IDs, weights and hidden-state traces.
 7. Compare INT4/FP4/MatrixFlow representations against dense BF16/FP16 outputs.
-8. Implement and validate real paged KV payload storage. Bounded memory/file-backed storage and a 17-token Qwen3 page-boundary crossing are now verified; next add spill/move operations and test them with real I/O backends.
+8. Implement and validate real paged KV payload storage. Bounded memory pages, 17-token page crossing, HOST-to-filesystem spill and filesystem-to-HOST fetch are now verified. Next identify a known NVMe block device and benchmark it explicitly.
 9. Define RTL/logic-cell interfaces only after reference semantics stabilize.
 
 ## 9. Acceptance criteria
@@ -198,7 +215,7 @@ Stages:
 - Exact model config and tensor-shape validation.
 - Correct top-k expert selection and weighted aggregation.
 - No KV page leaks after sequence release.
-- Bounded memory and file-backed payload pages preserve exact token bytes across append, readback, prefix sharing and release.
+- Bounded host-memory and filesystem payload pages preserve exact token bytes across append, readback, prefix sharing, spill, fetch and release.
 - Real 17-token Qwen3 prefill crosses a 16-token page boundary; page-table entries, exact K/V payload readback and internal fragmentation are reported and checked.
 - Prefix sharing reduces physical pages and copy-on-write preserves isolation.
 - Tier budgets never over-allocate.
