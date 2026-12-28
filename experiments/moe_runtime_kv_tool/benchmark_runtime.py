@@ -29,6 +29,11 @@ def profile_report(profile, contexts: list[int]) -> dict:
         "expert_bytes_per_layer_int4": profile.expert_bytes_per_layer,
         "active_experts_bytes_per_layer_int4": profile.active_expert_bytes_per_layer,
         "all_experts_all_layers_int4_gib": gib(profile.all_expert_bytes),
+        "kv_precision_at_256k": {
+            "fp16_gib": gib(profile.kv_bytes_for_tokens(262144)),
+            "int8_estimate_gib": gib(profile.kv_bytes_for_tokens(262144) // 2),
+            "fp4_estimate_gib": gib(profile.kv_bytes_for_tokens(262144) // 4),
+        } if profile is QWEN3_30B_A3B_INSTRUCT_2507 else None,
     }
 
 
