@@ -51,7 +51,7 @@ def run(rank: int, seed: int, steps: int = 300):
     with torch.no_grad():
         pred = xv @ (base + (alpha / rank) * (b @ a)).T
         fp32 = torch.mean((pred-yv)**2).item()
-        qpred = xv @ (base + (alpha / rank) * (lattice16(b) @ lattice16(a)).T)
+        qpred = xv @ (base + (alpha / rank) * (lattice16(b) @ lattice16(a)))
         qerr = torch.mean((qpred-yv)**2).item()
     params = a.numel()+b.numel()
     return {
