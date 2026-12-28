@@ -519,6 +519,59 @@ def run_matrixflow_comparison(
         }
     local_rank_sweep_seconds = time.perf_counter() - rank_sweep_started
 
+    # Test the built-in quality/storage selector on the rank-32 expert-local
+    # candidate, including its optional INT4 residual and deterministic fallback.
+    local_rank32_policy_started = time.perf_counter()
+    gate_local32_policy, gate_local32_policy_records = _expert_local_lattice_projection(
+        banks["gate_proj"], activation, rank=32,
+        retain_base_for_diagnostics=False,
+    )
+    up_local32_policy, up_local32_policy_records = _expert_local_lattice_projection(
+        banks["up_proj"], activation, rank=32,
+        retain_base_for_diagnostics=False,
+    )
+    hidden_local32_policy = F.silu(gate_local32_policy) * up_local32_policy
+    down_local32_policy, down_local32_policy_records = _expert_local_lattice_projection(
+        banks["down_proj"], hidden_local32_policy, rank=32,
+        retain_base_for_diagnostics=False,
+    )
+    weighted_local32_policy = (
+        down_local32_policy * route.unsqueeze(1)
+    ).sum(dim=0)
+    local_rank32_policy_seconds = time.perf_counter() - local_rank32_policy_started
+    local_rank32_policy_records = {
+        "gate_proj": gate_local32_policy_records,
+        "up_proj": up_local32_policy_records,
+        "down_proj": down_local32_policy_records,
+    }
+    local_rank32_policy_storage = sum(
+        item["storage_bytes"]
+        for records in local_rank32_policy_records.values()
+        for item in records
+    )
+    local_rank32_policy_modes = {
+        projection: sorted(set(item["mode"] for item in records))
+        for projection, records in local_rank32_policy_records.items()
+    }
+    local_rank32_policy_report = {
+        "modes": local_rank32_policy_modes,
+        "storage_bytes": local_rank32_policy_storage,
+        "storage_ratio_vs_bf16": (
+            sum(bank.numel() * 2 for bank in banks.values())
+            / max(1, local_rank32_policy_storage)
+        ),
+        "end_to_end_metrics": output_metrics(
+            weighted_reference, weighted_local32_policy
+        ),
+        "gate_projection_metrics": output_metrics(
+            gate_ref, gate_local32_policy
+        ),
+        "up_projection_metrics": output_metrics(
+            up_ref, up_local32_policy
+        ),
+        "seconds": local_rank32_policy_seconds,
+    }
+
     local_records = {
         "gate_proj": {
             "diagnostic_base": gate_local_base_records,
@@ -650,6 +703,7 @@ def run_matrixflow_comparison(
             "expert_local_default_selector_modes": local_policy_modes,
             "expert_local_projection_records": local_records,
             "expert_local_rank_sweep": local_rank_sweep,
+            "expert_local_rank32_default_selector": local_rank32_policy_report,
             "signed_int4_projection_details": int4_reports,
             "lattice_projection_details": lattice_reports,
         },
