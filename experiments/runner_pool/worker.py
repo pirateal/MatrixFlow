@@ -31,7 +31,7 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--worker-id",required=True)
     p.add_argument("--duration-minutes",type=int,default=345)
-    p.add_argument("--poll-seconds",type=int,default=60)
+    p.add_argument("--poll-seconds",type=int,default=10)
     a=p.parse_args()
     token=os.environ["GITHUB_TOKEN"]; repo=os.environ["GITHUB_REPOSITORY"]; run=os.environ["GITHUB_RUN_ID"]; session=os.getenv("MHRF_SESSION_ID",run); node=a.worker_id
     root="https://api.github.com/repos/"+repo
@@ -45,14 +45,14 @@ def main():
     except Exception as e: inv["probe_error"]=str(e)
     (out/"inventory.json").write_text(json.dumps(inv,indent=2))
     started=time.monotonic(); deadline=started+a.duration_minutes*60
-    comment_id=None; seq=0; last_publish=0; received={}; log=out/"worker-events.jsonl"
+    comment_id=None; seq=0; last_publish=0; received={}; log=out/"worker-events.jsonl"; poll_count=0; api_seconds=0.0; last_metrics=time.monotonic()
     def emit(x):
         x["utc"]=utc()
         with log.open("a",encoding="utf-8") as f: f.write(json.dumps(x)+"\n")
         print(json.dumps(x),flush=True)
     while time.monotonic()<deadline:
         t=time.monotonic()
-        if comment_id is None or t-last_publish>=180:
+        if comment_id is None or t-last_publish>=60:
             seq+=1
             state={"run_id":run,"session_id":session,"worker_id":node,"sequence":seq,"status":"online","updated_utc":utc(),"uptime_seconds":int(t-started),"packet":packet(node,seq,run),"received":received}
             body="<!-- MHRF_NODE run="+str(run)+" worker="+node+" -->\n"+json.dumps(state,sort_keys=True)
@@ -62,7 +62,11 @@ def main():
             else: api("PATCH","https://api.github.com/repos/"+repo+"/issues/comments/"+str(comment_id),token,{"body":body})
             last_publish=t
         try:
-            for c in api("GET",comments,token):
+            poll_started=time.monotonic()
+            peer_comments=api("GET",comments,token)
+            api_seconds+=time.monotonic()-poll_started
+            poll_count+=1
+            for c in peer_comments:
                 peer=parse(c.get("body",""))
                 if not peer or str(peer.get("session_id",peer.get("run_id")))!=str(session): continue
                 try:
@@ -70,14 +74,25 @@ def main():
                     if age>240: continue
                 except Exception: continue
                 pid=peer.get("worker_id")
-                if not pid or pid==node or pid not in PEERS or not valid(peer.get("packet",{})): continue
+                if peer.get("status")!="online" or not pid or pid==node or pid not in PEERS or not valid(peer.get("packet",{})): continue
                 old=received.get(pid,{})
                 if int(peer.get("sequence",0))>int(old.get("sequence",0)):
-                    received[pid]={"sequence":peer["sequence"],"sha256":peer["packet"]["sha256"],"verified":True}
-                    emit({"event":"peer_packet_verified","peer":pid,"sequence":peer["sequence"],"bytes":peer["packet"]["bytes"]})
+                    try: observed_age_ms=max(0,int((datetime.now(timezone.utc)-datetime.fromisoformat(peer["updated_utc"].replace("Z","+00:00"))).total_seconds()*1000))
+                    except Exception: observed_age_ms=None
+                    received[pid]={"sequence":peer["sequence"],"sha256":peer["packet"]["sha256"],"verified":True,"observed_age_ms":observed_age_ms,"observed_utc":utc()}
+                    emit({"event":"peer_packet_verified","peer":pid,"sequence":peer["sequence"],"bytes":peer["packet"]["bytes"],"observed_age_ms":observed_age_ms})
         except Exception as e: emit({"event":"relay_poll_error","error":str(e)[:400]})
-        time.sleep(max(5,a.poll_seconds+random.randint(0,5)))
+        if time.monotonic()-last_metrics>=60:
+            emit({"event":"relay_metrics","polls_last_interval":poll_count,"mean_api_get_seconds":round(api_seconds/max(1,poll_count),4),"verified_peers":len(received)})
+            poll_count=0; api_seconds=0.0; last_metrics=time.monotonic()
+        time.sleep(max(5,a.poll_seconds+random.randint(0,2)))
     summary={"worker":node,"run_id":run,"session_id":session,"uptime_seconds":int(time.monotonic()-started),"peer_packets_verified":received,"expected_peers":sorted(PEERS-{node}),"all_peers_seen":PEERS-{node}<=set(received),"transport":"GitHub issue-comment relay; not direct TCP"}
     (out/"summary.json").write_text(json.dumps(summary,indent=2))
+    if comment_id is not None:
+        try:
+            final_state={"run_id":run,"session_id":session,"worker_id":node,"sequence":seq+1,"status":"finished","updated_utc":utc(),"uptime_seconds":summary["uptime_seconds"],"packet":packet(node,seq+1,run),"received":received,"summary":summary}
+            body="<!-- MHRF_NODE run="+str(run)+" worker="+node+" -->\n"+json.dumps(final_state,sort_keys=True)
+            api("PATCH","https://api.github.com/repos/"+repo+"/issues/comments/"+str(comment_id),token,{"body":body})
+        except Exception as e: emit({"event":"shutdown_publish_error","error":str(e)[:400]})
     emit({"event":"finished",**summary})
 if __name__=="__main__": main()
