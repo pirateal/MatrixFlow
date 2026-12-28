@@ -1,0 +1,64 @@
+name: MatrixFlow Asynchronous FP4 Synthesis Inspection
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/fp4_async_tile.sv"
+      - "experiments/cache_circuits/fp4_async_array_2x2.sv"
+      - "experiments/cache_circuits/ASYNC_FP4_SYNTHESIS.md"
+      - ".github/workflows/matrixflow-async-fp4-synth.yml"
+permissions:
+  contents: read
+jobs:
+  generic-synthesis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Install Yosys
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y yosys
+          yosys -V
+      - name: Infer and inspect asynchronous state
+        run: |
+          cat > async_fp4_synth.ys <<'YS'
+          read_verilog -sv experiments/cache_circuits/fp4_async_tile.sv experiments/cache_circuits/fp4_async_array_2x2.sv
+          hierarchy -check -top matrixflow_fp4_async_array_2x2
+          proc
+          flatten
+          opt
+          check
+          stat
+          write_json async_fp4_array_netlist.json
+          YS
+          yosys -s async_fp4_synth.ys | tee async_fp4_synth.log
+      - name: Assert inferred storage and clockless interface
+        run: |
+          python - <<'PY'
+          import json
+          design = json.load(open("async_fp4_array_netlist.json"))
+          module = design["modules"]["matrixflow_fp4_async_array_2x2"]
+          cells = module.get("cells", {})
+          types = [cell["type"].lower() for cell in cells.values()]
+          latch_count = sum("dlatch" in kind for kind in types)
+          edge_storage = [kind for kind in types if "dff" in kind or "adff" in kind]
+          ports = module.get("ports", {})
+          clock_ports = [name for name in ports if "clk" in name.lower() or "clock" in name.lower()]
+          assert latch_count == 4, f"expected four C-element latches, found {latch_count}; types={types}"
+          assert not edge_storage, f"unexpected edge-triggered storage: {edge_storage}"
+          assert not clock_ports, f"unexpected clock ports: {clock_ports}"
+          print(f"PASS: {latch_count} inferred C-element latches; no edge-triggered storage; no clock port")
+          print(f"Generic netlist cells: {len(cells)}")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-async-fp4-synthesis
+          path: |
+            async_fp4_synth.log
+            async_fp4_array_netlist.json
+          retention-days: 14
