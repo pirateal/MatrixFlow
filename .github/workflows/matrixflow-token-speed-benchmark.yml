@@ -141,7 +141,7 @@ jobs:
       - name: Start local CPU inference server
         run: |
           llama.cpp/build/bin/llama-server \
-            --model DeepSeek-V2-Lite-Chat-Q4_K_M.gguf \
+            --model DeepSeek-V2-Lite-Chat.Q4_K_M.gguf \
             --host 127.0.0.1 --port 8080 \
             --ctx-size 2048 --threads 2 --jinja --no-webui \
             > results/llama-server.log 2>&1 &
