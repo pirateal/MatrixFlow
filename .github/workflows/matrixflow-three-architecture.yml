@@ -88,12 +88,22 @@ jobs:
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
+        if: runner.os != 'Windows'
         with:
           sparse-checkout: experiments/runner_probe
+      - name: Fetch probe source on Windows (checkout cannot materialize repository colon paths)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/pirateal/MatrixFlow/${{ github.sha }}/experiments/runner_probe/probe.py" -OutFile probe.py
       - name: Collect actual runner hardware and OS inventory
         shell: bash
         run: |
-          python experiments/runner_probe/probe.py > runner-inventory.json
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python probe.py > runner-inventory.json
+          else
+            python experiments/runner_probe/probe.py > runner-inventory.json
+          fi
           cat runner-inventory.json
       - name: Preserve inventory
         uses: actions/upload-artifact@v4
