@@ -25,11 +25,11 @@ def listener(role, run_id, duration):
         with conn:
             conn.settimeout(5)
             try:
-                header = b""
+                header = bytearray()
                 while not header.endswith(b"\n") and len(header) < 4096:
-                    part = conn.recv(1024)
+                    part = conn.recv(1)
                     if not part: break
-                    header += part
+                    header.extend(part)
                 msg = json.loads(header.decode())
                 size = int(msg.get("payload_bytes", -1))
                 if size < 0 or size > 65536:
@@ -48,7 +48,7 @@ def listener(role, run_id, duration):
                 conn.sendall((json.dumps(reply) + "\n").encode())
                 print(f"PINGGY_INBOUND_{'PASS' if valid else 'REJECT'} role={role} bytes={len(payload)} sha256={digest}", flush=True)
             except Exception as exc:
-                print(f"PINGGY_INBOUND_ERROR role={role} error={type(exc).__name__}", flush=True)
+                print(f"PINGGY_INBOUND_ERROR role={role} error={type(exc).__name__}:{exc}", flush=True)
     srv.close()
 
 def artifact_names():
