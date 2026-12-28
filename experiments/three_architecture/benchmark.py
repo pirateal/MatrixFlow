@@ -214,7 +214,7 @@ def verify():
         cpu = cls()
         count = execute(cpu, PROGRAM)
         regs, memory = cpu.snapshot()
-        assert count == 9, (cls.name, count)
+        assert count == 10, (cls.name, count)
         assert regs[2] == 0x40 and regs[3] == 0x6D
         assert memory[42] == 0x6D and regs[4] == 0x6D and regs[5] == 0x80
         assert regs[6] == 1 and regs[7] == 0
@@ -235,7 +235,7 @@ def verify():
         target.load_snapshot(packet_regs, packet_memory)
         assert target.snapshot() == (packet_regs, packet_memory)
     return {"status":"passed", "architectures":["fp4","hex","multidimensional"],
-            "program_instructions":9, "branch_paths":["taken","not_taken"],
+            "program_instructions":10, "branch_paths":["taken","not_taken"],
             "cross_architecture_hops":3, "packet_bytes":len(packet_encode(nodes[0],0))}
 
 def benchmark(cls, iterations, repeats):
@@ -252,7 +252,7 @@ def benchmark(cls, iterations, repeats):
     working_set = deep_size(cpu)
     return {"architecture":cls.name, "instructions":instruction_counts[-1],
             "median_instructions_per_second":round(statistics.median(rates),2),
-            "median_programs_per_second":round(statistics.median(rates)/9,2),
+            "median_programs_per_second":round(statistics.median(rates)/10,2),
             "representation_bytes_python_estimate":working_set,
             "median_seconds_per_run":round(statistics.median([c/r for c,r in zip(instruction_counts,rates)]),6)}
 
