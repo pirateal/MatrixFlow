@@ -233,6 +233,8 @@ def verify():
         assert regs[6] == 1 and regs[7] == 0
         # Explicitly exercise the not-taken branch path too.
         execute(cpu, NOT_TAKEN_PROGRAM)
+        regs, _ = cpu.snapshot()
+        assert regs[1] == 0x5A, (cls.name, regs)
         # Exhaustively validate the new independent-FP4-lane instruction.
         for a in range(256):
             for b in range(256):
@@ -243,7 +245,6 @@ def verify():
                 assert cpu.getreg(2) == expected_sum
                 assert cpu.getreg(3) == expected_flags and (expected_flags & 0xFC) == 0
         regs, _ = cpu.snapshot()
-        assert regs[1] == 0x5A, (cls.name, regs)
         snapshots.append((regs, memory))
     assert snapshots[0] == snapshots[1] == snapshots[2], "architecture state mismatch"
     # Cross-representation communication: FP4 -> hex -> multidimensional -> FP4.
