@@ -291,3 +291,50 @@ The four-worker address plan is not yet a Slurm network. Ports 6817/6818 and
 the job-step range remain disabled until we implement and test their distinct
 controller/daemon directions and bounded listener policies. No arbitrary
 forwarding is enabled.
+
+
+## Slurm network port policy — design and unit-tested
+
+The four-worker pilot now has a separate direction-aware policy model in
+`slurm_port_policy.py`. This is an authorization/routing plan only; it does
+not yet forward Slurm traffic or start a Slurm daemon.
+
+For the first shared-cluster topology, the controller runner hosts
+`slurmctld` and the `srun` client; four workers host `slurmd` and job steps.
+The initial fixed ports follow SchedMD's network guide:
+- TCP 6817: compute workers initiate connections to the controller's
+  `slurmctld` listener.
+- TCP 6818: the controller initiates connections to each worker's `slurmd`
+  listener; worker-to-worker `slurmd` fanout is included in the policy.
+- TCP 6820–6831: a deliberately small pilot `SrunPortRange` for job-step and
+  I/O connectivity. The range contains 12 ports; it is for a small staged test,
+  not a production cluster capacity recommendation.
+
+The SchedMD network guide states that Slurm requires bidirectional IP
+connectivity between cluster hosts and hosts where `srun` may run, and
+describes the controller, daemon and job-step communication paths:
+https://slurm.schedmd.com/network.html
+
+The `SrunPortRange` documentation notes that one `srun` uses four listening
+ports for a small job (and more for larger jobs or `--pty`):
+https://slurm.schedmd.com/slurm.conf.html
+
+The policy unit test verifies permitted directions, rejects reversed fixed
+daemon-port directions, rejects unlisted ports and unknown hosts, and checks
+the generated configuration fragment:
+
+```bash
+python experiments/network_node/slurm_port_policy_test.py
+```
+
+Next required work before a shared Slurm run:
+1. Implement controller-originated streams to worker `slurmd` listeners.
+2. Implement worker-originated streams to the controller's `slurmctld` listener.
+3. Implement bounded job-step listener allocation and bidirectional I/O routing
+   over the configured range.
+4. Verify each route with live TCP echo/integrity tests before installing
+   MUNGE and Slurm.
+
+MUNGE credentials, Slurm UID/GID consistency, persistent daemon state and
+stable `NodeAddr` values must also be configured consistently. The four
+virtual worker addresses alone are not yet a transparent IP subnet.
