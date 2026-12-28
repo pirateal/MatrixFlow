@@ -1,0 +1,45 @@
+name: MatrixFlow FP4 TCG-Like Block Benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_tcgblock.c"
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_adapter.c"
+      - ".github/workflows/matrixflow-fp4-tcgblock.yml"
+permissions:
+  contents: read
+jobs:
+  tcg-block:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record CPU and cache
+        run: |
+          mkdir -p tcgblock-results
+          { date -u; uname -a; lscpu; echo '--- cache ---'; for d in /sys/devices/system/cpu/cpu0/cache/index*; do echo "[$d]"; cat "$d"/{level,type,size,coherency_line_size,ways_of_associativity,number_of_sets} 2>/dev/null || true; done; } | tee tcgblock-results/runner.txt
+      - name: Compile
+        run: cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_tcg_fp4_tcgblock.c -o tcgblock-results/bench
+      - name: Run and validate
+        run: |
+          ./tcgblock-results/bench | tee tcgblock-results/results.jsonl
+          python3 - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("tcgblock-results/results.jsonl") if x.strip()]
+          profiles=[x for x in rows if x.get("type")=="tcg_block"]
+          assert len(profiles)==3, profiles
+          assert all(x["fp4_checksum"]==x["scalar_checksum"] for x in profiles), profiles
+          assert rows[-1]["status"]=="PASS"
+          print("PASS: all TCG-like block profiles match scalar reference.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-fp4-tcgblock-${{ matrix.runner }}
+          path: tcgblock-results/
+          retention-days: 14
