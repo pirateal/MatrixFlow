@@ -1,31 +1,45 @@
+#include <cstddef>
 #include <cstdint>
 #include <algorithm>
 
 // Portable C++17 int8 x int8 -> int32 tiled matrix multiplication.
-// The source is fixed and reviewed; only the bounded tile size is varied.
 extern "C" void mf_matmul_i8_i32(
-    const int8_t* __restrict__ a,
-    const int8_t* __restrict__ b,
-    int32_t* __restrict__ c,
-    int m, int n, int k, int tile
+    const int8_t* __restrict__ a, const int8_t* __restrict__ b,
+    int32_t* __restrict__ c, int m, int n, int k, int tile
 ) {
-    std::fill(c, c + static_cast<size_t>(m) * n, 0);
-    for (int ii = 0; ii < m; ii += tile) {
-        const int i_end = std::min(ii + tile, m);
-        for (int kk = 0; kk < k; kk += tile) {
-            const int k_end = std::min(kk + tile, k);
-            for (int jj = 0; jj < n; jj += tile) {
-                const int j_end = std::min(jj + tile, n);
-                for (int i = ii; i < i_end; ++i) {
-                    for (int p = kk; p < k_end; ++p) {
-                        const int32_t av = static_cast<int32_t>(a[i * k + p]);
-                        const int8_t* bp = b + p * n;
-                        int32_t* cp = c + i * n;
-                        for (int j = jj; j < j_end; ++j) {
-                            cp[j] += av * static_cast<int32_t>(bp[j]);
-                        }
-                    }
-                }
+    std::fill(c, c + static_cast<std::size_t>(m) * n, 0);
+    for (int ii=0; ii<m; ii+=tile) for (int kk=0; kk<k; kk+=tile)
+    for (int jj=0; jj<n; jj+=tile) {
+        const int ie=std::min(ii+tile,m), ke=std::min(kk+tile,k), je=std::min(jj+tile,n);
+        for (int i=ii; i<ie; ++i) for (int p=kk; p<ke; ++p) {
+            const int32_t av=a[i*k+p]; const int8_t* bp=b+p*n; int32_t* cp=c+i*n;
+            for (int j=jj; j<je; ++j) cp[j]+=av*static_cast<int32_t>(bp[j]);
+        }
+    }
+}
+
+// Signed two's-complement FP4 decoder: low nibble first, range -8..7.
+static inline int32_t unpack_s4(const uint8_t* packed, int index) {
+    const uint8_t byte=packed[index>>1];
+    const int32_t nibble=(index&1)?(byte>>4):(byte&0x0f);
+    return (nibble&0x08)?nibble-16:nibble;
+}
+
+// Packed row-major FP4 x FP4 -> int32; two values per byte.
+extern "C" void mf_matmul_i4_packed_i32(
+    const uint8_t* __restrict__ a, const uint8_t* __restrict__ b,
+    int32_t* __restrict__ c, int m, int n, int k, int tile
+) {
+    const int as=(k+1)/2, bs=(n+1)/2;
+    std::fill(c,c+static_cast<std::size_t>(m)*n,0);
+    for(int ii=0;ii<m;ii+=tile) for(int kk=0;kk<k;kk+=tile)
+    for(int jj=0;jj<n;jj+=tile) {
+        const int ie=std::min(ii+tile,m),ke=std::min(kk+tile,k),je=std::min(jj+tile,n);
+        for(int i=ii;i<ie;++i) {
+            const uint8_t* ap=a+i*as; int32_t* cp=c+i*n;
+            for(int p=kk;p<ke;++p) {
+                const int32_t av=unpack_s4(ap,p); const uint8_t* bp=b+p*bs;
+                for(int j=jj;j<je;++j) cp[j]+=av*unpack_s4(bp,j);
             }
         }
     }
