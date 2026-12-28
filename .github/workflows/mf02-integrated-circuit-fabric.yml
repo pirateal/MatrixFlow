@@ -3,7 +3,7 @@ name: MF-02 Integrated Circuit Fabric
 on:
   push:
     branches:
-      - matrixflow-mf02-integrated-circuit-fabric-v1
+      - matrixflow-mf02-*
     paths:
       - "experiments/mf02_integrated_circuit_fabric/**"
       - ".github/workflows/mf02-integrated-circuit-fabric.yml"
