@@ -786,3 +786,76 @@ jobs:
               "fp16_kv_gib_at_256k": kv_bytes_per_token * 262144 / 1024**3,
           }, indent=2))
           PY
+
+  checkpoint-qwen3-small-cpu-token-speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU inference dependencies
+        run: |
+          python -m pip install --disable-pip-version-check numpy
+          python -m pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --disable-pip-version-check "transformers>=4.51,<5" huggingface_hub safetensors accelerate
+      - name: Test token-speed metrics and compile benchmark
+        working-directory: experiments/moe_runtime_kv_tool
+        run: |
+          python -m py_compile token_speed_benchmark.py test_token_speed_benchmark.py
+          python -m unittest -v test_token_speed_benchmark
+      - name: Run full-model Qwen3-0.6B CPU autoregressive benchmark
+        run: |
+          python experiments/moe_runtime_kv_tool/token_speed_benchmark.py \
+            --generated-tokens 24 --repeats 2 --threads 4 \
+            --output qwen3-small-cpu-token-speed-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("qwen3-small-cpu-token-speed-report.json").read_text())
+          assert report["status"] == "completed"
+          assert report["benchmark"] == "full_model_cpu_autoregressive_decode"
+          assert report["model_id"] == "Qwen/Qwen3-0.6B"
+          assert report["model_revision"].startswith("c1899de")
+          assert report["runtime"]["device"] == "cpu"
+          assert report["runtime"]["torch_threads"] >= 1
+          assert report["runtime"]["model_snapshot_bytes"] > 1_000_000_000
+          assert report["model_config"]["num_hidden_layers"] == 28
+          assert report["prompt"]["token_count"] >= 8
+          measurement = report["measurement"]
+          assert measurement["repeats"] == 2
+          assert len(measurement["runs"]) == 2
+          assert measurement["median_prefill_tokens_per_second"] > 0
+          assert measurement["median_decode_tokens_per_second"] > 0
+          assert measurement["median_decode_ms_per_token"] > 0
+          assert measurement["median_end_to_end_generated_tokens_per_second"] > 0
+          assert measurement["median_time_to_first_token_ms"] > 0
+          for run in measurement["runs"]:
+              assert run["generated_tokens"] >= 8
+              assert run["decode_forward_steps"] == run["generated_tokens"] - 1
+              assert run["decode_tokens_per_second"] > 0
+          assert report["scope"]["full_model_forward"] is True
+          assert report["scope"]["autoregressive_token_feedback"] is True
+          assert report["scope"]["past_key_values_reused"] is True
+          assert report["scope"]["matrixflow_custom_kernels_used"] is False
+          print(json.dumps({
+              "model": report["model_id"],
+              "revision": report["model_revision"],
+              "cpu": report["runtime"],
+              "prompt_tokens": report["prompt"]["token_count"],
+              "median_prefill_tokens_per_second": measurement["median_prefill_tokens_per_second"],
+              "median_decode_tokens_per_second": measurement["median_decode_tokens_per_second"],
+              "median_decode_ms_per_token": measurement["median_decode_ms_per_token"],
+              "median_end_to_end_generated_tokens_per_second": measurement["median_end_to_end_generated_tokens_per_second"],
+              "median_time_to_first_token_ms": measurement["median_time_to_first_token_ms"],
+              "runs": measurement["runs"],
+              "scope": report["scope"],
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-qwen3-small-cpu-token-speed
+          path: qwen3-small-cpu-token-speed-report.json
+          if-no-files-found: error
+          retention-days: 30
