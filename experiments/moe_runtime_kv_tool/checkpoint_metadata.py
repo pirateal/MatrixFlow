@@ -212,6 +212,86 @@ def fetch_safetensors_tensor_payload(
     return payload
 
 
+def safetensors_tensor_slice_range(
+    header_length: int,
+    tensor_metadata: dict[str, Any],
+    relative_offset: int,
+    byte_count: int,
+) -> tuple[int, int]:
+    """Return inclusive file-byte range for a bounded slice inside one tensor."""
+    offsets = tensor_metadata.get("data_offsets")
+    if not isinstance(offsets, list) or len(offsets) != 2:
+        raise CheckpointMetadataError("tensor metadata has no valid data_offsets")
+    start, end = offsets
+    if (
+        not isinstance(header_length, int) or header_length <= 0
+        or not all(isinstance(value, int) for value in offsets)
+        or start < 0 or end <= start
+    ):
+        raise CheckpointMetadataError("invalid Safetensors header length or data offsets")
+    if not isinstance(relative_offset, int) or relative_offset < 0:
+        raise CheckpointMetadataError("tensor slice relative_offset must be non-negative")
+    if not isinstance(byte_count, int) or byte_count <= 0:
+        raise CheckpointMetadataError("tensor slice byte_count must be positive")
+    tensor_bytes = end - start
+    if relative_offset + byte_count > tensor_bytes:
+        raise CheckpointMetadataError(
+            f"tensor slice [{relative_offset}, {relative_offset + byte_count}) "
+            f"exceeds tensor payload size {tensor_bytes}"
+        )
+    file_start = 8 + header_length + start + relative_offset
+    file_end = file_start + byte_count - 1
+    return file_start, file_end
+
+
+def fetch_safetensors_tensor_slice_payload(
+    url: str,
+    header_length: int,
+    tensor_metadata: dict[str, Any],
+    relative_offset: int,
+    byte_count: int,
+    *,
+    max_bytes: int = 8 * 1024 * 1024,
+) -> bytes:
+    """Fetch a bounded region of a tensor payload, e.g. one embedding row."""
+    if byte_count > max_bytes:
+        raise CheckpointMetadataError(
+            f"tensor slice ({byte_count} bytes) exceeds bounded read limit ({max_bytes})"
+        )
+    range_start, range_end = safetensors_tensor_slice_range(
+        header_length, tensor_metadata, relative_offset, byte_count
+    )
+    request = urllib.request.Request(
+        url, headers={
+            "User-Agent": USER_AGENT,
+            "Range": f"bytes={range_start}-{range_end}",
+        }
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            if response.status != 206:
+                raise CheckpointMetadataError(
+                    f"server did not honor tensor slice range for {url} "
+                    f"(HTTP {response.status}); refusing full shard download"
+                )
+            content_range = response.headers.get("Content-Range", "")
+            expected = f"bytes {range_start}-{range_end}/"
+            if not content_range.startswith(expected):
+                raise CheckpointMetadataError(
+                    f"unexpected tensor slice Content-Range: {content_range!r}"
+                )
+            payload = _read_limited(response, max_bytes)
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise CheckpointMetadataError(
+            f"failed to fetch tensor slice from {url}: {exc}"
+        ) from exc
+    if len(payload) != byte_count:
+        raise CheckpointMetadataError(
+            f"short tensor slice: expected {byte_count}, got {len(payload)}"
+        )
+    return payload
+
+
 def _config_dimensions(config: dict[str, Any]) -> dict[str, int]:
     required = (
         "hidden_size", "num_hidden_layers", "num_attention_heads",
