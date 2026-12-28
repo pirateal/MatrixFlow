@@ -1,0 +1,133 @@
+name: MatrixFlow Five-Node FP4 Cache and Communication Test
+run-name: MatrixFlow five-node FP4 fabric and cache test
+
+on:
+  push:
+    branches: [matrixflow-cache-hunter-v1]
+    paths:
+      - "experiments/github_native_fabric/five_node_fp4_fabric.py"
+      - ".github/workflows/matrixflow-five-node-fp4-fabric.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-five-node-fp4-fabric
+  cancel-in-progress: true
+
+jobs:
+  worker:
+    name: MatrixFlow node ${{ matrix.role }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        role: [a, b, c, d, e]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enforce five-minute acquisition window
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_API_URL: ${{ github.api_url }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime, json, os, urllib.request
+          url=f"{os.environ['GH_API_URL'].rstrip('/')}/repos/{os.environ['GH_REPOSITORY']}/actions/runs/{os.environ['GH_RUN_ID']}"
+          req=urllib.request.Request(url, headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"})
+          with urllib.request.urlopen(req, timeout=15) as r: run=json.load(r)
+          created=datetime.datetime.fromisoformat(run["created_at"].replace("Z","+00:00"))
+          waited=(datetime.datetime.now(datetime.timezone.utc)-created).total_seconds()
+          print(f"RUNNER_ACQUISITION_WAIT_SECONDS={waited:.1f}")
+          if waited > 300: raise SystemExit("ACQUISITION_WINDOW_EXCEEDED: aborting instead of waiting longer")
+          PY
+
+      - name: Discover CPU, cache topology and memory
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 experiments/cache_hunter/cache_hunter_probe.py \
+            --worker-id "${{ matrix.role }}" --min-l3-mib 0 \
+            --hold-seconds 0 --output "hardware-${{ matrix.role }}.json"
+          cat "hardware-${{ matrix.role }}.json"
+
+      - name: Compile native MatrixFlow cache benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O3 -march=native -pthread \
+            experiments/xeon6975pc_bench/cache_fp4_bench.cpp -o cache_fp4_bench
+
+      - name: Run bounded CPU cache and FP4 benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./cache_fp4_bench --quick --output "cache-${{ matrix.role }}.json"
+          python3 - <<'PY'
+          import json
+          r=json.load(open("cache-${{ matrix.role }}.json"))
+          assert r["fp4_packing_z16_gf2"]["roundtrip_mismatches"] == 0
+          assert all(x["exact"] for x in r["tiled_int4_like_gemm"])
+          print("LOCAL_CACHE_FP4_CORRECTNESS=PASS")
+          PY
+
+      - name: Pack four outbound MatrixFlow FP4 lattice streams
+        run: |
+          python3 experiments/github_native_fabric/five_node_fp4_fabric.py prepare \
+            --role "${{ matrix.role }}" --size-mib 1 --out out
+
+      - name: Publish node packets
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-5w-${{ matrix.role }}
+          path: out/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Maintain heartbeat and discover all four peers
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 experiments/github_native_fabric/five_node_fp4_fabric.py wait \
+            --role "${{ matrix.role }}" --timeout 300
+
+      - name: Receive peer packets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mf-5w-*
+          path: inbound/
+          merge-multiple: false
+
+      - name: Verify every directed FP4 communication edge
+        run: |
+          python3 experiments/github_native_fabric/five_node_fp4_fabric.py verify \
+            --role "${{ matrix.role }}" --size-mib 1 --inbound inbound
+
+      - name: Upload hardware and benchmark evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-5w-results-${{ matrix.role }}
+          path: |
+            hardware-${{ matrix.role }}.json
+            cache-${{ matrix.role }}.json
+          retention-days: 7
+          if-no-files-found: error
+
+  summary:
+    name: Verify five-node cohort
+    needs: worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Report complete five-node test
+        run: |
+          echo "FIVE_NODE_MATRIXFLOW_FP4_FABRIC=PASS"
+          echo "Expected nodes: 5; directed edges: 20; payload: 1 MiB per edge"
+          echo "Cache and FP4 tests executed independently on each runner."
