@@ -48,26 +48,32 @@ def main():
         for repeat in range(3):
             data=make_payload(size,(RUN_ID+str(size)+str(repeat)).encode())
             digest=hashlib.sha256(data).hexdigest()
-            started=time.perf_counter()
             last_error=None
+            retry_wait=0.0
+            retry_count=0
+            elapsed=None
             for attempt in range(8):
                 request=urllib.request.Request(endpoint.rstrip("/")+"/echo",data=data,method="POST",headers={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/octet-stream","X-MatrixFlow-SHA256":digest})
+                attempt_started=time.perf_counter()
                 try:
                     with opener.open(request,timeout=60) as response:
                         echoed=response.read()
                         returned_digest=response.headers.get("X-MatrixFlow-SHA256")
+                    elapsed=time.perf_counter()-attempt_started
                     last_error=None
                     break
                 except (urllib.error.URLError, TimeoutError, OSError) as exc:
                     last_error=exc
-                    time.sleep(min(2+attempt*2,12))
+                    retry_count+=1
+                    delay=min(2+attempt*2,12)
+                    retry_wait+=delay
+                    time.sleep(delay)
             if last_error is not None:
                 raise RuntimeError("Tunnel connection failed after DNS/route retries: "+str(last_error))
-            elapsed=time.perf_counter()-started
             actual=hashlib.sha256(echoed).hexdigest()
             if echoed!=data or actual!=digest or returned_digest!=digest:
                 raise RuntimeError("Echo integrity failure for payload size "+str(size))
-            samples.append({"seconds":elapsed,"mib_per_second":(size/(1024*1024))/max(elapsed,1e-9),"sha256":digest})
+            samples.append({"seconds":elapsed,"mib_per_second":(size/(1024*1024))/max(elapsed,1e-9),"startup_retries":retry_count,"retry_wait_seconds":retry_wait,"sha256":digest})
         latencies=[x["seconds"] for x in samples]
         rates=[x["mib_per_second"] for x in samples]
         results.append({"payload_bytes":size,"repetitions":len(samples),"integrity":"passed","latency_seconds_median":statistics.median(latencies),"latency_seconds_p95":percentile(latencies,.95),"throughput_mib_s_median":statistics.median(rates),"samples":samples})
