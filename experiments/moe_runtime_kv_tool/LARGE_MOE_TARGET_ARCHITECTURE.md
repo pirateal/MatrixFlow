@@ -117,7 +117,15 @@ This permits autonomous inference while keeping network, filesystem and other
 side effects outside the neural compute fabric. The current Python demo
 implements a strict allowlist and a deterministic calculator only.
 
-## 6. Memory hierarchy and distributed execution
+## 6. Expert-parallel placement and distributed execution
+
+A first placement planner maps the 128 Qwen experts across four workers and
+estimates one hidden-state broadcast per token/worker plus one locally
+aggregated partial output per token/worker. This is a traffic model, not a
+network benchmark. The next test should compare round-robin placement with
+router-frequency-aware placement using captured real expert routes.
+
+## 7. Memory hierarchy and distributed execution
 
 Target a tiered memory model:
 
@@ -140,7 +148,7 @@ A scheduler should account separately for:
 - queueing and synchronization;
 - local compute time.
 
-## 7. GitHub Runner verification plan
+## 8. GitHub Runner verification plan
 
 GitHub-hosted Ubuntu CPU runners are the first reproducible test environment.
 They validate software semantics and capacity models; they do not prove
@@ -158,7 +166,7 @@ Stages:
 8. Add real paged KV payload storage and prefill/decode correctness tests.
 9. Define RTL/logic-cell interfaces only after reference semantics stabilize.
 
-## 8. Acceptance criteria
+## 9. Acceptance criteria
 
 - Exact model config and tensor-shape validation.
 - Correct top-k expert selection and weighted aggregation.
