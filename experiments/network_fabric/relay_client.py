@@ -13,7 +13,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from lattice_batch import LatticeTile, decode_frame, encode_request
+from lattice_batch import MAX_FRAME_BYTES, LatticeTile, decode_frame, encode_request
+from lattice_coalescer import AdaptiveLatticeCoalescer
 
 REPO = "pirateal/MatrixFlow"
 ISSUE = 526
@@ -263,16 +264,28 @@ def run_lattice_batch_benchmark(connection, path, oidc_token):
 
             def run_batched():
                 started = time.perf_counter()
-                frame = encode_request(tiles, batch_id, sequence)
+                coalescer = AdaptiveLatticeCoalescer(
+                    max_tiles=tile_count,
+                    max_frame_bytes=MAX_FRAME_BYTES,
+                    max_queue_delay_ms=5.0,
+                )
+                batches = coalescer.coalesce(tiles)
+                if len(batches) != 1 or batches[0].tiles != tiles:
+                    raise RuntimeError(
+                        "coalescer did not preserve the intended complete batch"
+                    )
+                frame = encode_request(batches[0].tiles, batch_id, sequence)
                 elapsed, returned = send_lattice_request(
                     connection, path, frame, oidc_token
                 )
-                verify_lattice_result(returned, tiles, batch_id, sequence)
+                verify_lattice_result(returned, batches[0].tiles, batch_id, sequence)
                 return {
                     "seconds": time.perf_counter() - started,
                     "request_bytes": len(frame),
                     "response_bytes": len(returned),
                     "request_latency": elapsed,
+                    "coalescer_flush_reason": batches[0].flush_reason,
+                    "coalescer_queued_for_ms": batches[0].queued_for_ms,
                 }
 
             # Alternate order across both batch sizes and repetitions.
