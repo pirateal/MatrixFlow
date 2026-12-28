@@ -85,24 +85,36 @@ jobs:
           # Do not publish a Quick Tunnel hostname until public DNS and its
           # HTTPS ingress are reachable. Workers otherwise burn most of their
           # join window retrying a hostname that has not propagated yet.
-          python - "$URL" <<'PY'
+          python - "$URL" "$RUNNER_TEMP/cloudflared.log" <<'PY'
           import socket, sys, time, urllib.parse
           sys.path.insert(0, "experiments/network_node")
           from reverse_tcp_bridge import resolve_doh
           host = urllib.parse.urlsplit(sys.argv[1]).hostname
-          deadline = time.monotonic() + 75
+          deadline = time.monotonic() + 110
           last = []
+          last_error = None
           while time.monotonic() < deadline:
+              try:
+                  with socket.create_connection((host, 443), timeout=4):
+                      print("MATRIXFLOW_INGRESS_SYSTEM_DNS_TCP_READY", host, flush=True)
+                      raise SystemExit(0)
+              except OSError as exc:
+                  last_error = repr(exc)
               last = resolve_doh(host, timeout=5)
               for address in last:
                   try:
                       with socket.create_connection((address, 443), timeout=4):
-                          print("MATRIXFLOW_INGRESS_DNS_TCP_READY", host, address, flush=True)
+                          print("MATRIXFLOW_INGRESS_DOH_TCP_READY", host, address, flush=True)
                           raise SystemExit(0)
-                  except OSError:
-                      pass
+                  except OSError as exc:
+                      last_error = repr(exc)
               time.sleep(2)
-          raise SystemExit("temporary ingress DNS/TCP did not become ready: " + repr(last))
+          print("CLOUDFLARED_LOG_TAIL", flush=True)
+          try:
+              print(open(sys.argv[2], encoding="utf-8", errors="replace").read()[-6000:], flush=True)
+          except OSError as exc:
+              print("cloudflared log unavailable:", repr(exc), flush=True)
+          raise SystemExit("temporary ingress DNS/TCP did not become ready: addresses=" + repr(last) + " last_error=" + repr(last_error))
           PY
           WS_URL="${URL/https:/wss:}/mfrpc"
           python experiments/network_node/tun_mux_overlay.py controller \
