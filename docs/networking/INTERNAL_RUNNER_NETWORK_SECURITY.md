@@ -195,7 +195,7 @@ Use explicit failure codes such as `RENDEZVOUS_NOT_FOUND`, `EDGE_UNREACHABLE`, `
 - MHRF / distributed CPU workload integration runs only after Gate C.
 - External Cloudflare hostname/Access configuration is reviewed and tested separately; no internal peer port is made public.
 
-**Current status:** the local TLS, MuxTunnel, two-peer service-routing, and four-client TUN-router gates have passed in GitHub Actions. The first separate-hosted-runner attempt reached the rendezvous record but both worker jobs failed before the WebSocket/TLS handshake because their resolvers could not resolve the temporary Quick Tunnel hostname. A later controller-side DNS readiness check using system DNS alone also failed. A revised run now tests the same system-DNS plus HTTPS DoH fallback used by workers; that hosted test is pending. Therefore cross-runner connectivity is not yet qualified, and the system is not production-secure or fully qualified.
+**Current status:** local TLS, MuxTunnel, reciprocal two-peer service routing, router-policy tests, and four-client TUN routing have passed in GitHub Actions. A separate hosted two-runner test has now also passed: both hosted workers authenticated to the same run-scoped controller, opened independent reciprocal service routes, transferred 262,180 response bytes each, and reported matching SHA-256 digests. This qualifies the two-runner named-service relay over a temporary Cloudflare Quick Tunnel with inner pinned TLS 1.3. The hosted four-runner TUN/Slurm path, reconnect/failure qualification, and a permanent named Cloudflare Tunnel/Access deployment remain outstanding. Do not call the system production-secure or fully qualified yet.
 
 ## 9. Validation evidence (2026-12-28 UTC)
 
@@ -211,7 +211,15 @@ The GitHub Actions local preflight at commit `92198f39ea856d51ecca02ab67a623d9c4
 
 These integration tests use local sockets and simulated workers inside one hosted runner. They validate code paths, not network connectivity between distinct GitHub runner VMs.
 
-The hosted two-runner test is a separate gate. The first attempt retrieved the run-scoped rendezvous record from GitHub but repeatedly failed to resolve its `trycloudflare.com` hostname, so neither worker reached the WebSocket or TLS handshake. Extending retries did not fix this. One system-DNS-only controller check also failed. The updated DNS readiness step now calls the same system resolver and HTTPS DoH fallback as the worker connection code before publishing rendezvous. A successful cross-runner TLS and routing result is still required.
+The hosted two-runner test passed in Actions run [#20](https://github.com/pirateal/MatrixFlow/actions/runs/52351069881):
+
+- Controller published a run-scoped rendezvous record with an ephemeral TLS certificate fingerprint.
+- Both independent worker jobs found that record and completed the pinned TLS 1.3 handshake and GitHub Actions worker admission.
+- worker-01 → worker-02 transferred 262,180 response bytes; SHA-256 `1dd469ad64e4502b9abe90c53951b6ad7fd86b69fcdd4b92c843ba3793958c73`.
+- worker-02 → worker-01 transferred 262,180 response bytes; SHA-256 `9c36afedd9a44be2cee4a5830121687e470d4cd9e0893337fa0d04f61fd2f3bf`.
+- The controller recorded both route reports and emitted `REMOTE_TCP_ROUTE_PASS`; both worker jobs emitted `route_pass: true` and `service_pass: true`.
+
+The first attempts exposed a temporary Quick Tunnel DNS failure. A system-DNS-only readiness gate reproduced it; the later system-DNS plus HTTPS DoH readiness gate passed, after which both hosted workers connected. The successful workflow used a temporary Quick Tunnel only as the relay edge. This does not yet qualify the four-host TUN/Slurm overlay, reconnect/failure handling, or a permanent named Cloudflare Tunnel/Access deployment.
 
 ## 10. Engineering invariants
 
