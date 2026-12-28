@@ -37,11 +37,12 @@ def main(path: str) -> None:
     ))
 
     profiles = report.get("profiles")
-    assert isinstance(profiles, list) and len(profiles) >= 4
+    assert isinstance(profiles, list) and len(profiles) == 5
     sizes = [item.get("bytes_per_input_array") for item in profiles]
-    assert sizes == sorted(set(sizes)), "working-set profiles must increase strictly"
-    assert sizes[0] == 256 * 1024
-    assert sizes[-1] <= 64 * 1024 * 1024
+    assert sizes == [
+        256 * 1024, 1 * 1024 * 1024, 4 * 1024 * 1024,
+        16 * 1024 * 1024, 64 * 1024 * 1024,
+    ], "expected all five staged working-set profiles"
 
     for profile in profiles:
         assert profile.get("aggregate_nine_array_footprint_bytes") == (
