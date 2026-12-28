@@ -1,12 +1,17 @@
 """TLS loopback integration for the existing outbound MFNF WorkerSession."""
+import base64
+import hashlib
 import os
 import socket
+import ssl
 import threading
 import unittest
-from pathlib import Path
 
 from mfnf_coordinator_session import accept_worker
 from mfnf_durable_session import execute_worker_session_message
+from mfnf_durable_task_bridge import TASK_TYPE
+from mfnf_tile_envelope import TileEnvelope
+from mfnf_two_worker_tile import pack_i4
 from mfnf_worker_session import WorkerConfig, WorkerSession, recv_record, send_record
 
 
@@ -17,9 +22,17 @@ class CoordinatorTLSIntegrationTests(unittest.TestCase):
             self.skipTest("CI TLS certificate environment is not configured")
 
         secret = b"test-worker-secret-for-ci"
-        server_context = __import__("ssl").SSLContext(__import__("ssl").PROTOCOL_TLS_SERVER)
-        server_context.minimum_version = __import__("ssl").TLSVersion.TLSv1_2
+        server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_context.minimum_version = ssl.TLSVersion.TLSv1_2
         server_context.load_cert_chain(os.environ["MFNF_TLS_CERT"], os.environ["MFNF_TLS_KEY"])
+        envelope = TileEnvelope(
+            session_id="tls-session", task_id="tls-tile-1",
+            source_worker="coordinator", destination_worker="worker-tls-test",
+            sequence=1, tensor_id="tls-tensor", tile_index=(0, 0, 0),
+            dtype="int4", shape=(2, 2, 2),
+            payload=pack_i4((1, 2, 3, 4, 5, 6, 7, 7)),
+        )
+        payload = envelope.encode()
 
         listener = socket.socket()
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -38,11 +51,11 @@ class CoordinatorTLSIntegrationTests(unittest.TestCase):
                 server_result["worker_id"] = worker_id
                 send_record(conn, {
                     "kind": "task",
-                    "task_id": "tls-tile-1",
+                    "task_id": envelope.task_id,
                     "tile": {
-                        "task_type": "matrixflow.int4_matmul.v1",
-                        "payload_b64": "EjQ1Nnc=",
-                        "payload_sha256": __import__("hashlib").sha256(bytes.fromhex("12 34 56 77")).hexdigest(),
+                        "task_type": TASK_TYPE,
+                        "payload_b64": base64.b64encode(payload).decode("ascii"),
+                        "payload_sha256": hashlib.sha256(payload).hexdigest(),
                     },
                 })
                 server_result["result"] = recv_record(conn)
@@ -67,8 +80,6 @@ class CoordinatorTLSIntegrationTests(unittest.TestCase):
             registration = worker.connect()
             self.assertEqual(registration["kind"], "registered")
             task = worker.receive()
-            # Use the production session adapter; task payload and result digest
-            # are validated by the same code used by durable task execution.
             execute_worker_session_message(worker, task)
         finally:
             worker.close()
@@ -76,15 +87,14 @@ class CoordinatorTLSIntegrationTests(unittest.TestCase):
         self.assertFalse(thread.is_alive(), "coordinator TLS thread did not finish")
         if server_errors:
             raise server_errors[0]
+        returned = server_result["result"]
+        body = returned["result"]
+        result_bytes = base64.b64decode(body["result_b64"], validate=True)
         self.assertEqual(server_result["worker_id"], "worker-tls-test")
-        self.assertEqual(server_result["result"]["kind"], "result")
-        self.assertEqual(server_result["result"]["task_id"], "tls-tile-1")
-        self.assertEqual(server_result["result"]["result"]["result_sha256"],
-                         __import__("hashlib").sha256(
-                             __import__("base64").b64decode(
-                                 server_result["result"]["result"]["result_b64"]
-                             )
-                         ).hexdigest())
+        self.assertEqual(returned["kind"], "result")
+        self.assertEqual(returned["task_id"], envelope.task_id)
+        self.assertEqual(body["worker_id"], "worker-tls-test")
+        self.assertEqual(body["result_sha256"], hashlib.sha256(result_bytes).hexdigest())
 
 
 if __name__ == "__main__":
