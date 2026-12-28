@@ -88,6 +88,30 @@ class TLSByteStreamTests(unittest.TestCase):
         for item in errors:
             self.assertNotIsInstance(item, AssertionError)
 
+    def test_shutdown_interrupts_blocked_reader(self):
+        pair, errors, client_error = self.make_pair()
+        self.assertIsNone(client_error)
+        self.assertFalse(errors)
+        client, server = pair["client"], pair["server"]
+        finished = threading.Event()
+        received_errors = []
+
+        def blocked_read():
+            try:
+                server.recv(1)
+            except (ConnectionError, OSError) as exc:
+                received_errors.append(exc)
+            finally:
+                finished.set()
+
+        reader = threading.Thread(target=blocked_read, daemon=True)
+        reader.start()
+        server.shutdown(socket.SHUT_RDWR)
+        self.assertTrue(finished.wait(2), "TLS shutdown did not interrupt blocked recv")
+        reader.join(1)
+        client.close()
+        server.close()
+
     def test_invalid_pin_format_is_rejected(self):
         left, right = socket.socketpair()
         right.close()
