@@ -180,3 +180,14 @@ Runner: Intel Xeon 6975P-C; the runner reported 96 KiB L1 data cache (2 instance
 For random addresses, AVX2 gather was only about **3.9%** faster than scalar. For sequential addresses, it was about **36.0%** faster. Eight-way scalar unrolling was slower in both cases. This points to a more useful architectural lesson than “SIMD is always faster”: independent gathers help most when the access pattern has locality and the CPU can overlap memory operations. Random lookups in this working set already run near the scalar execution limit, so AVX2 adds little.
 
 These figures are software throughput on a hosted CPU. The AVX2 gather instructions still execute on a clocked processor; the results do not demonstrate asynchronous execution. The benchmark is also single-threaded. Next, test multiple independent controller workers sharing the same fused table, with per-worker request streams and throughput scaling, before attempting cache-line-level arbitration or a distributed controller fabric.
+
+
+## Shared-table multi-controller concurrency test
+
+New source: `experiments/cache_logic/fp4_cache_parallel.c`.
+
+This models multiple independent controller workers reading one shared, immutable 256 KiB fused table. Each worker has a distinct address transform and its own checksum; the test verifies every worker's output against a scalar reference. It compares scalar and AVX2-gather workers at 1, 2, and 4 concurrent workers, with random and sequential request patterns.
+
+A first short pilot on an AMD EPYC 7763 GitHub runner (4 logical CPUs, 2 cores with SMT) showed that throughput did not scale linearly to four workers. Random scalar lookup increased from 1.57 G ops/s at one worker to 3.12 G ops/s at two, then fell to 2.63 G ops/s at four. Sequential scalar lookup rose from 2.35 G to 4.80 G and 4.98 G ops/s respectively. AVX2 gather was not consistently beneficial under concurrency. Because this pilot used only 2.1 million requests per worker and three repetitions, it is preliminary; the next run increases the workload to 33.6 million requests per worker and uses median-of-five timing.
+
+The early result suggests a useful MatrixFlow fabric constraint: multiple cache-resident controllers can share a table, but useful throughput is limited by physical core count, SMT, memory-level parallelism, and cache bandwidth. More workers do not guarantee more throughput. Treat each worker as a separate logical controller only after measuring contention and fairness.
