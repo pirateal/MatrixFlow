@@ -79,8 +79,29 @@ jobs:
             sleep 1
           done
           test -n "$URL"
+          # Do not publish a Quick Tunnel hostname until public DNS and its
+          # HTTPS ingress are reachable. Workers otherwise burn most of their
+          # join window retrying a hostname that has not propagated yet.
+          python - "$URL" <<'PY'
+          import socket, sys, time, urllib.parse
+          from experiments.network_node.reverse_tcp_bridge import resolve_doh
+          host = urllib.parse.urlsplit(sys.argv[1]).hostname
+          deadline = time.monotonic() + 75
+          last = []
+          while time.monotonic() < deadline:
+              last = resolve_doh(host, timeout=5)
+              for address in last:
+                  try:
+                      with socket.create_connection((address, 443), timeout=4):
+                          print("MATRIXFLOW_INGRESS_DNS_TCP_READY", host, address, flush=True)
+                          raise SystemExit(0)
+                  except OSError:
+                      pass
+              time.sleep(2)
+          raise SystemExit("temporary ingress DNS/TCP did not become ready: " + repr(last))
+          PY
           WS_URL="${URL/https:/wss:}/mfrpc"
-          python experiments/network_node/tun_mux_overlay.py controller \
+          python experiments/network_node.tun_mux_overlay.py controller \
             --bind 127.0.0.1 --port 8766 --workers worker-01,worker-02,worker-03,worker-04 \
             --public-url "$WS_URL" --github-token "$GITHUB_TOKEN" --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
