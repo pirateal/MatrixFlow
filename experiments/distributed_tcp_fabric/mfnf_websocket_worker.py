@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import socket
+import ssl
+import time
 from pathlib import Path
 
 from mfnf_durable_session import compute_task_record
@@ -22,7 +25,19 @@ def main() -> None:
     connection = json.loads(args.connection.read_text(encoding="utf-8"))
     url = connection["url"]
     secret = bytes.fromhex(connection["secret_hex"])
-    stream = connect_websocket(url)
+    stream = None
+    last_error = None
+    for attempt in range(20):
+        try:
+            stream = connect_websocket(url, timeout=12.0)
+            break
+        except (OSError, ssl.SSLError, socket.gaierror) as exc:
+            last_error = exc
+            if attempt == 19:
+                raise
+            time.sleep(2.0)
+    if stream is None:
+        raise ConnectionError(f"could not connect to WSS coordinator: {last_error}")
     try:
         send_record(stream, {
             "kind": "register",
