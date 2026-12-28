@@ -63,7 +63,7 @@ class DurableTileBridgeTests(unittest.TestCase):
 
     def test_worker_crash_reclaim_fences_stale_worker(self):
         enqueue_tile(self.queue, self.tile, max_attempts=2, now=10)
-        old = self.queue.claim("worker-b", queue_name="cpu", lease_seconds=2, now=10)
+        old = self.queue.claim("worker-b", queue_name="worker-b", lease_seconds=2, now=10)
         self.assertIsNotNone(old)
         new = self.queue.claim("worker-b", queue_name="worker-b", lease_seconds=10, now=13)
         self.assertIsNotNone(new)
