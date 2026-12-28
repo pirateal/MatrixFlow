@@ -29,3 +29,12 @@
 1. CPU v1: [PR #17](https://github.com/pirateal/MatrixFlow/pull/17) remains draft. Independent review [#22](https://github.com/pirateal/MatrixFlow/pull/22), PPA audit [#23](https://github.com/pirateal/MatrixFlow/pull/23), and external-memory backend [#24](https://github.com/pirateal/MatrixFlow/pull/24) require human review and explicit acceptance of documented limitations.
 2. Computational fabric: [multidimensional RTL tile PR #25](https://github.com/pirateal/MatrixFlow/pull/25) remains draft. Require separate symbolic-control and numerical-datapath evidence, then integrated comparison with scalar/reference baselines.
 3. Research: continue break-even/reuse and held-out validation. Do not confuse green worker completion with end-to-end NPU speedup.
+
+
+## Verification refresh — 2026-12-29
+
+- Current factory branch head: `b73b0bbe60d9645a16b7817880fede27bcea907e`. Latest branch validation is [Research Factory run #68](https://github.com/pirateal/MatrixFlow/actions/runs/52020895348), exact-head, with all six jobs successful: logic, lattice, DNA, holographic, controller and aggregate results.
+- Run #68 produced six non-expired artifacts: five worker reports and `matrixflow-research-factory-summary`. The aggregate job completed successfully; these worker smoke/validation results do not establish end-to-end speedup or candidate promotion.
+- [MatrixLTO CPU validation run #9](https://github.com/pirateal/MatrixFlow/actions/runs/52020895330) passed. Earlier failed/cancelled runs remain historical evidence; do not erase them. Run #50's core gate subsequently passed in #51, but the original discrepancy remains unexplained.
+- CPU branch [run #585](https://github.com/pirateal/MatrixFlow/actions/runs/52183124475) subsequently passed both reference and RTL simulation; see the CPU checklist for exact-head evidence.
+- [PR #2](https://github.com/pirateal/MatrixFlow/pull/2) remains draft. Continue requiring deterministic baselines, output correctness, held-out quality, setup-inclusive runtime, memory traffic, peak/persistent storage and independent-runner repeatability before promoting any candidate.
