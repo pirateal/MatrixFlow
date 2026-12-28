@@ -24,13 +24,16 @@ jobs:
           python - <<'PY'
           import json
           rows=[json.loads(x) for x in open("spsc-results/pipeline.jsonl") if x.startswith("{")]
-          assert rows[0]["schema"] == "matrixflow-spsc-media-v1"
+          assert rows[0]["schema"] == "matrixflow-spsc-media-v2"
           assert rows[0]["correctness"] == "PASS"
-          assert len(rows) == 3
+          assert len(rows) == 5
           for x in rows[1:]:
               assert x["processed_frames"] + x["dropped_frames"] == x["offered_frames"]
               assert x["checksum"]
-          print("SPSC pipeline validation passed.")
+          assert {x["consumer_delay_us"] for x in rows[1:]} == {0, 2000}
+          assert all(1 <= x["max_queue_depth"] <= 4 for x in rows[1:])
+          assert all(0.0 <= x["cpu_wall_ratio"] <= 2.0 for x in rows[1:])
+          print("SPSC stress validation passed: all offered frames processed or explicitly dropped.")
           PY
       - uses: actions/upload-artifact@v4
         if: always()
