@@ -71,8 +71,15 @@ jobs:
         run: |
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/three_architecture/native_benchmark.c -o native_benchmark
           ./native_benchmark --iterations 1000000 --repeats 3 | tee native-results.json
-      - name: Run cache working-set experiment on Linux
-        if: inputs.project_type == 'cache' && runner.os == 'Linux'
+      - name: Detect runtime CPU features on compiler-equipped non-Windows runners
+        if: runner.os != 'Windows' && inputs.runner_profile != 'ubuntu-x64-slim'
+        shell: bash
+        run: |
+          cc -O2 -std=c11 -Wall -Wextra -Werror experiments/runner_probe/matrixflow_cpu_features.c experiments/runner_probe/cpu_feature_probe.c -o cpu_feature_probe
+          ./cpu_feature_probe > cpu-features.json
+          python experiments/runner_probe/validate_cpu_features.py cpu-features.json
+      - name: Run cache working-set experiment on POSIX runners
+        if: inputs.project_type == 'cache' && runner.os != 'Windows'
         shell: bash
         run: |
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/cache/cache_workset_bench.c -o cache_workset_bench
@@ -86,4 +93,5 @@ jobs:
             runner-inventory.json
             native-results.json
             cache-results.json
+            cpu-features.json
           if-no-files-found: warn
