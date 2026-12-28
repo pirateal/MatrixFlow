@@ -7,8 +7,9 @@ shared configuration-mode control to compute mode.
 
 ## Programming
 
-The testbench writes 128 bytes to each bank using four independent request /
-acknowledge pairs. All four banks are programmed in parallel, but each gets
+The testbench reads the four-table image emitted by `fp4_lut_image.py`
+(`2×2`, operations nonlinear, XOR/product, add and multiply). It writes those
+exact bytes to each bank using four independent request / acknowledge pairs. All four banks are programmed in parallel, but each gets
 a different table:
 
 | Tile | Function |
@@ -32,8 +33,9 @@ acknowledgements. T11's sink backpressure propagates through both branches.
 
 ## Exhaustive test
 
-The testbench starts from empty SRAM models, programs all four complete
-truth tables through the write bus, then tests every one of the 16⁴ = 65,536
+The testbench starts from empty SRAM models, loads the generated 512-byte
+configuration image with `$readmemh`, programs all four complete truth tables
+through the write bus, then tests every one of the 16⁴ = 65,536
 possible external FP4 input combinations. Four input arrival permutations
 and variable sink stalls are exercised. It verifies stable output, no early
 upstream acknowledgement, all four return-to-zero handshakes, exactly 128

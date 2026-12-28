@@ -1,8 +1,6 @@
 `timescale 1ns/1ps
 
-module mf_async_sram_programmable_128x8_model #(
-    parameter integer FUNCTION_ID = 0
-) (
+module mf_async_sram_programmable_128x8_model (
     input wire [6:0] address,
     input wire [7:0] data_in,
     input wire ce_n,
@@ -15,21 +13,6 @@ module mf_async_sram_programmable_128x8_model #(
 );
     reg [7:0] mem [0:127];
     integer i;
-
-    function [3:0] table_fn(input integer index);
-        integer x, y;
-        begin
-            x = (index >> 4) & 15;
-            y = index & 15;
-            case (FUNCTION_ID)
-                0: table_fn = (x + y + ((x ^ y) >> 1) + 1) & 15;
-                1: table_fn = ((x ^ y) ^ ((x * y) >> 2)) & 15;
-                2: table_fn = (x + y) & 15;
-                3: table_fn = (x * y) & 15;
-                default: table_fn = 4'h0;
-            endcase
-        end
-    endfunction
 
     initial begin
         data_out = 8'h00;
@@ -75,6 +58,8 @@ module tb_matrixflow_fp4_sram_loader_array_2x2;
     wire [3:0] cfg_ack;
     reg [27:0] cfg_addr = 0;
     reg [31:0] cfg_data = 0;
+    reg [7:0] logic_image [0:511];
+    string image_filename;
 
     reg [3:0] left0_data=0, top0_data=0, left1_data=0, top1_data=0;
     reg left0_req=0, top0_req=0, left1_req=0, top1_req=0;
@@ -128,19 +113,19 @@ module tb_matrixflow_fp4_sram_loader_array_2x2;
         .sram_ce_n11(ce11), .sram_oe_n11(oe11), .sram_we_n11(we11), .sram_done11(done11)
     );
 
-    mf_async_sram_programmable_128x8_model #(.FUNCTION_ID(0)) mem00(
+    mf_async_sram_programmable_128x8_model mem00(
         .address(a00),.data_in(di00),.ce_n(ce00),.oe_n(oe00),.we_n(we00),
         .data_out(do00),.cycle_done(done00),.write_count(wr00),.read_count(rd00)
     );
-    mf_async_sram_programmable_128x8_model #(.FUNCTION_ID(1)) mem01(
+    mf_async_sram_programmable_128x8_model mem01(
         .address(a01),.data_in(di01),.ce_n(ce01),.oe_n(oe01),.we_n(we01),
         .data_out(do01),.cycle_done(done01),.write_count(wr01),.read_count(rd01)
     );
-    mf_async_sram_programmable_128x8_model #(.FUNCTION_ID(2)) mem10(
+    mf_async_sram_programmable_128x8_model mem10(
         .address(a10),.data_in(di10),.ce_n(ce10),.oe_n(oe10),.we_n(we10),
         .data_out(do10),.cycle_done(done10),.write_count(wr10),.read_count(rd10)
     );
-    mf_async_sram_programmable_128x8_model #(.FUNCTION_ID(3)) mem11(
+    mf_async_sram_programmable_128x8_model mem11(
         .address(a11),.data_in(di11),.ce_n(ce11),.oe_n(oe11),.we_n(we11),
         .data_out(do11),.cycle_done(done11),.write_count(wr11),.read_count(rd11)
     );
@@ -157,19 +142,6 @@ module tb_matrixflow_fp4_sram_loader_array_2x2;
     function [3:0] f3(input [3:0] x,input [3:0] y);
         begin f3=(x*y)&15; end
     endfunction
-    function [3:0] f0_entry(input integer index);
-        begin f0_entry=f0((index>>4)&15,index&15); end
-    endfunction
-    function [3:0] f1_entry(input integer index);
-        begin f1_entry=f1((index>>4)&15,index&15); end
-    endfunction
-    function [3:0] f2_entry(input integer index);
-        begin f2_entry=f2((index>>4)&15,index&15); end
-    endfunction
-    function [3:0] f3_entry(input integer index);
-        begin f3_entry=f3((index>>4)&15,index&15); end
-    endfunction
-
     // Load one byte into all four banks, but each bank gets its own function.
     task automatic program_byte(input integer address);
         begin
@@ -178,10 +150,10 @@ module tb_matrixflow_fp4_sram_loader_array_2x2;
             cfg_addr[20:14] = address[6:0];
             cfg_addr[27:21] = address[6:0];
 
-            cfg_data[7:0]   = {f0_entry(2*address+1), f0_entry(2*address)};
-            cfg_data[15:8]  = {f1_entry(2*address+1), f1_entry(2*address)};
-            cfg_data[23:16] = {f2_entry(2*address+1), f2_entry(2*address)};
-            cfg_data[31:24] = {f3_entry(2*address+1), f3_entry(2*address)};
+            cfg_data[7:0]   = logic_image[address];
+            cfg_data[15:8]  = logic_image[128+address];
+            cfg_data[23:16] = logic_image[256+address];
+            cfg_data[31:24] = logic_image[384+address];
 
             #1;
             cfg_req = 4'b1111;
@@ -237,10 +209,17 @@ module tb_matrixflow_fp4_sram_loader_array_2x2;
     endtask
 
     initial begin
+        if (!$value$plusargs("IMAGE=%s", image_filename))
+            image_filename = "fp4_sram_loader_array.mem";
+        $readmemh(image_filename, logic_image);
+        for (i=0; i<512; i=i+1)
+            if ((^logic_image[i]) === 1'bx)
+                $fatal(1, "undefined or missing byte %0d in %0s", i, image_filename);
+
         transactions=0;
         #2 reset_n=1;
 
-        // Every bank receives 128 acknowledged writes before compute mode.
+        // Every bank receives 128 bytes from the generated MatrixFlow image.
         for(i=0;i<128;i=i+1)
             program_byte(i);
 

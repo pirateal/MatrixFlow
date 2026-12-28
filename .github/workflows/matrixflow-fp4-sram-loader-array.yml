@@ -4,6 +4,7 @@ on:
   push:
     branches: [matrixflow-three-architecture-lab]
     paths:
+      - "experiments/cache_circuits/fp4_lut_image.py"
       - "experiments/cache_circuits/fp4_async_tile.sv"
       - "experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv"
       - "experiments/cache_circuits/fp4_sram_loader_array_2x2.sv"
@@ -24,6 +25,23 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y iverilog
+      - name: Generate four-tile FP4 configuration image
+        run: |
+          mkdir -p fp4-array-image
+          python experiments/cache_circuits/fp4_lut_image.py --rows 2 --cols 2 --ops nonlinear xor_product add mul --alignment 64 --output fp4-array-image/fp4_sram_loader_array.bin --manifest fp4-array-image/fp4_sram_loader_array.json --memhex fp4-array-image/fp4_sram_loader_array.mem
+          python - <<'PY'
+          import hashlib, json, pathlib
+          root=pathlib.Path("fp4-array-image")
+          binary=(root/"fp4_sram_loader_array.bin").read_bytes()
+          memhex=(root/"fp4_sram_loader_array.mem").read_text().splitlines()
+          meta=json.loads((root/"fp4_sram_loader_array.json").read_text())
+          assert len(binary)==512
+          assert bytes.fromhex("".join(memhex))==binary
+          assert meta["grid"]["tiles"]==4
+          assert [tile["operation"] for tile in meta["tiles"]]==["nonlinear","xor_product","add","mul"]
+          assert meta["image_sha256"]==hashlib.sha256(binary).hexdigest()
+          print(f"PASS: four tile images, {len(binary)} bytes, SHA-256 {meta['image_sha256']}")
+          PY
       - name: Program four SRAM banks and exhaustively test the array
         run: |
           iverilog -g2012 -Wall -s tb_matrixflow_fp4_sram_loader_array_2x2 \
@@ -32,11 +50,13 @@ jobs:
             experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv \
             experiments/cache_circuits/fp4_sram_loader_array_2x2.sv \
             experiments/cache_circuits/tb_fp4_sram_loader_array_2x2.sv
-          vvp fp4_sram_loader_array_tb | tee fp4-sram-loader-array-results.txt
+          vvp fp4_sram_loader_array_tb +IMAGE=fp4-array-image/fp4_sram_loader_array.mem | tee fp4-sram-loader-array-results.txt
           grep -q "PASS: 512 SRAM writes loaded four different FP4 functions" fp4-sram-loader-array-results.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: matrixflow-fp4-sram-loaded-array-2x2
-          path: fp4-sram-loader-array-results.txt
+          path: |
+            fp4-sram-loader-array-results.txt
+            fp4-array-image/
           retention-days: 14
