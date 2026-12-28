@@ -25,7 +25,7 @@ jobs:
             --ops nonlinear xor_product add mul xor sub \
             --alignment 64 \
             --output fp4-image/fp4_logic_image.bin \
-            --manifest fp4-image/fp4_logic_image.json \\
+            --manifest fp4-image/fp4_logic_image.json \
             --memhex fp4-image/fp4_logic_image.mem
           python - <<'PY'
           import hashlib, json, pathlib
