@@ -3,16 +3,125 @@
   "verified_probe_run": "52214339499",
   "verified_at_utc": "2026-12-28",
   "profiles": [
-    {"id":"ubuntu-x64-standard","label":"ubuntu-latest","os":"Linux","architecture":"x86_64","cpu":"Intel Xeon 6975P-C / Xeon Platinum 8573C (probe assignments varied)","logical_cpus":4,"memory_gb":16,"status":"verified","best_for":["primary native C","cache experiments","AVX2/AVX-512 feature discovery"]},
-    {"id":"ubuntu-arm64-standard","label":"ubuntu-24.04-arm","os":"Linux","architecture":"aarch64","cpu":"ARM Neoverse-N2","logical_cpus":4,"memory_gb":16,"status":"verified","best_for":["portable native C","ARM SIMD/SVE feature discovery","cross-ISA validation"]},
-    {"id":"ubuntu-x64-slim","label":"ubuntu-slim","os":"Linux container","architecture":"x86_64","cpu":"AMD EPYC 7763","logical_cpus":1,"memory_gb":5,"status":"verified","best_for":["fast smoke tests","small deterministic probes"]},
-    {"id":"windows-x64-standard","label":"windows-latest","os":"Windows Server","architecture":"x86_64","cpu":"AMD EPYC 9V74","logical_cpus":4,"memory_gb":16,"status":"verified","best_for":["Windows portability","MSVC/clang-cl validation (toolchain setup required)"]},
-    {"id":"windows-arm64-standard","label":"windows-11-arm","os":"Windows 11","architecture":"aarch64","cpu":null,"logical_cpus":null,"memory_gb":null,"status":"partial","notes":"Runner job was assigned and started, but detailed CPU inventory timed out. Re-probe before relying on it.","best_for":["future Windows ARM portability"]},
-    {"id":"macos-arm64","label":"macos-latest","os":"macOS","architecture":"aarch64","cpu":"Apple M1 virtualized guest","logical_cpus":3,"memory_gb":7,"status":"verified","best_for":["Apple Silicon portability","ARM ABI validation"]},
-    {"id":"macos-intel-x64","label":"macos-15-intel","os":"macOS","architecture":"x86_64","cpu":"Intel Core i7-8700B","logical_cpus":4,"memory_gb":14,"status":"verified","best_for":["Intel macOS portability","x86 comparison"] }
+    {
+      "id": "ubuntu-x64-standard",
+      "label": "ubuntu-latest",
+      "os": "Linux",
+      "architecture": "x86_64",
+      "cpu": "Intel Xeon 6975P-C or Xeon Platinum 8573C (varied between assignments; exact model must be captured per run)",
+      "logical_cpus": 4,
+      "memory_gb": 16,
+      "status": "verified",
+      "best_for": [
+        "primary native C",
+        "cache experiments",
+        "AVX2/AVX-512 and AMX hardware feature discovery"
+      ]
+    },
+    {
+      "id": "ubuntu-arm64-standard",
+      "label": "ubuntu-24.04-arm",
+      "os": "Linux",
+      "architecture": "aarch64",
+      "cpu": "Arm Neoverse-N2 or Neoverse-V3 (both observed on separate assignments; exact model must be captured per run)",
+      "logical_cpus": 4,
+      "memory_gb": 16,
+      "status": "verified",
+      "best_for": [
+        "portable native C",
+        "Neoverse N2/V3 comparison",
+        "NEON/SVE/SVE2/I8MM/BF16 feature discovery",
+        "cross-ISA validation"
+      ]
+    },
+    {
+      "id": "ubuntu-x64-slim",
+      "label": "ubuntu-slim",
+      "os": "Linux container",
+      "architecture": "x86_64",
+      "cpu": "AMD EPYC 7763",
+      "logical_cpus": 1,
+      "memory_gb": 5,
+      "status": "verified",
+      "best_for": [
+        "fast smoke tests",
+        "small deterministic probes"
+      ]
+    },
+    {
+      "id": "windows-x64-standard",
+      "label": "windows-latest",
+      "os": "Windows Server",
+      "architecture": "x86_64",
+      "cpu": "AMD EPYC 9V74",
+      "logical_cpus": 4,
+      "memory_gb": 16,
+      "status": "verified",
+      "best_for": [
+        "Windows portability",
+        "MSVC/clang-cl validation (toolchain setup required)"
+      ]
+    },
+    {
+      "id": "windows-arm64-standard",
+      "label": "windows-11-arm",
+      "os": "Windows 11",
+      "architecture": "aarch64",
+      "cpu": null,
+      "logical_cpus": null,
+      "memory_gb": null,
+      "status": "partial",
+      "notes": "Runner job was assigned and started, but detailed CPU inventory timed out. Re-probe before relying on it.",
+      "best_for": [
+        "future Windows ARM portability"
+      ]
+    },
+    {
+      "id": "macos-arm64",
+      "label": "macos-latest",
+      "os": "macOS",
+      "architecture": "aarch64",
+      "cpu": "Apple M1 virtualized guest",
+      "logical_cpus": 3,
+      "memory_gb": 7,
+      "status": "verified",
+      "best_for": [
+        "Apple Silicon portability",
+        "ARM ABI validation"
+      ]
+    },
+    {
+      "id": "macos-intel-x64",
+      "label": "macos-15-intel",
+      "os": "macOS",
+      "architecture": "x86_64",
+      "cpu": "Intel Core i7-8700B",
+      "logical_cpus": 4,
+      "memory_gb": 14,
+      "status": "verified",
+      "best_for": [
+        "Intel macOS portability",
+        "x86 comparison"
+      ]
+    }
   ],
   "not_yet_verified": [
-    {"family":"GitHub larger runners","examples":["8/16/32/64/96 CPU configurations","large ARM64 configurations"],"status":"catalogue-only","notes":"Requires eligible GitHub plan/organisation configuration; not part of the standard runner probe."},
-    {"family":"GPU runners","examples":["NVIDIA T4 16 GB VRAM larger runner"],"status":"catalogue-only","notes":"Not verified or provisioned for this repository. Do not schedule CUDA work here yet."}
+    {
+      "family": "GitHub larger runners",
+      "examples": [
+        "8/16/32/64/96 CPU configurations",
+        "large ARM64 configurations"
+      ],
+      "status": "catalogue-only",
+      "notes": "Requires eligible GitHub plan/organisation configuration; not part of the standard runner probe."
+    },
+    {
+      "family": "GPU runners",
+      "examples": [
+        "NVIDIA T4 16 GB VRAM larger runner"
+      ],
+      "status": "catalogue-only",
+      "notes": "Not verified or provisioned for this repository. Do not schedule CUDA work here yet."
+    }
   ]
 }
