@@ -13,6 +13,18 @@ from pathlib import Path
 from secure_tls_stream import TLSByteStream, certificate_sha256
 
 
+def recv_exact(stream, size):
+    parts = []
+    remaining = size
+    while remaining:
+        part = stream.recv(remaining)
+        if not part:
+            raise AssertionError("TLS stream closed before all expected bytes arrived")
+        parts.append(part)
+        remaining -= len(part)
+    return b"".join(parts)
+
+
 class TLSByteStreamTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -73,12 +85,14 @@ class TLSByteStreamTests(unittest.TestCase):
 
         left_payload = os.urandom(65536)
         right_payload = os.urandom(32768)
-        client.sendall(left_payload)
-        server.sendall(right_payload)
-        self.assertEqual(server.recv(len(left_payload)), left_payload)
-        self.assertEqual(client.recv(len(right_payload)), right_payload)
-        client.close()
-        server.close()
+        try:
+            client.sendall(left_payload)
+            server.sendall(right_payload)
+            self.assertEqual(recv_exact(server, len(left_payload)), left_payload)
+            self.assertEqual(recv_exact(client, len(right_payload)), right_payload)
+        finally:
+            client.close()
+            server.close()
 
     def test_wrong_certificate_pin_is_rejected_before_application_data(self):
         pair, errors, client_error = self.make_pair("0" * 64)
