@@ -70,3 +70,17 @@ A second program, `experiments/cache_logic/fp4_fabric4_cache.c`, builds four 65,
 The combined table footprint is 512 KiB. This gives us a concrete next experiment: compare direct four-node evaluation against four cache-resident node tables and measure whether the lookup advantage survives the additional table footprint and aggregation work. The workflow records CPU/cache topology in the next validation pass.
 
 The four-node benchmark masks generated keys to the defined 16^4 input domain before indexing each node table; this bounds the lookup address to 0–65,535. The CI run is used to verify this memory-safety condition as well as the arithmetic equivalence.
+
+
+## Four-node cache-resident fabric — first measured result
+
+Workflow [52210493651](https://github.com/pirateal/MatrixFlow/actions/runs/52210493651) passed exhaustive verification across all 65,536 four-axis inputs for the four independent node tables and their reduction logic. It then measured 8 million requests per mode:
+
+| Mode | Table working set | Throughput | Time per request |
+|---|---:|---:|---:|
+| Direct four-node computation | — | 44.9 M ops/s | 22.28 ns |
+| Four separate node LUTs | 512 KiB | 136.0 M ops/s | 7.35 ns |
+
+The four-table implementation was about 3.0× faster in this initial run. The hosted runner identified as Intel Xeon 6975P-C, with 48 KiB L1 data cache, 2 MiB L2 per core, and 480 MiB reported L3. The 512 KiB table set is larger than L1 but smaller than the reported L2 capacity; cache residency was not confirmed with performance counters.
+
+This initial four-node benchmark used best-of-three timings and the direct and LUT loops did not yet replay identical PRNG streams. Treat the result as a promising preliminary signal, not a controlled final comparison. The next version adds a single fused 128 KiB truth table for the complete four-node output, paired deterministic input streams, and median-of-five timing. This will compare three implementation choices: direct computation, four separate node tables, and one fused table.
