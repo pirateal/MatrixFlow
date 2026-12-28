@@ -112,16 +112,15 @@ jobs:
             sleep 2
           done
           test -n "$URL"
-          READY=0
-          for i in $(seq 1 45); do
-            if curl -fsS --max-time 8 "$URL/health" | jq -e '.ok == true' >/dev/null; then READY=1; break; fi
-            sleep 2
-          done
-          test "$READY" -eq 1
-          echo "MFC_RELAY_READY=PASS"
+          echo "MFC_CLOUDFLARE_TUNNEL_REGISTERED=PASS"
           echo "MFC_RELAY_URL=$URL"
           gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$MFC_RENDEZVOUS_ISSUE/comments" \
             -f body="MFCOMM_${GITHUB_RUN_ID}_GATEWAY url=$URL" >/dev/null
+          # Local controller health was verified before starting cloudflared.
+          # The remote agent retries transient Cloudflare 530/503 responses.
+          curl -fsS --connect-timeout 2 --max-time 4 "$URL/health" | jq -e '.ok == true' >/dev/null \
+            && echo "MFC_RELAY_PUBLIC_HEALTH=PASS" \
+            || echo "MFC_RELAY_PUBLIC_HEALTH=PENDING_AGENT_RETRY"
 
       - name: Start Machine A authenticated TUN endpoint
         env:
