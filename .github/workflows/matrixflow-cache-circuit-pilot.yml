@@ -1,0 +1,52 @@
+name: MatrixFlow Cache Circuit Fabric Pilot
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/**"
+      - ".github/workflows/matrixflow-cache-circuit-pilot.yml"
+permissions:
+  contents: read
+jobs:
+  cache-circuit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record CPU and cache hierarchy
+        run: |
+          mkdir -p cache-circuit-results
+          { date -u; uname -a; lscpu; echo '--- cache sysfs ---'; for d in /sys/devices/system/cpu/cpu0/cache/index*; do echo "[$d]"; cat "$d"/{level,type,size,coherency_line_size,ways_of_associativity,number_of_sets} 2>/dev/null || true; done; echo '--- virtualization ---'; systemd-detect-virt || true; } | tee cache-circuit-results/runner-inventory.txt
+      - name: Compile circuit workloads
+        run: |
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/cache_circuits/cache_circuit_pilot.c -o cache-circuit-results/cache_circuit_pilot
+      - name: Run MatrixFlow circuits
+        run: |
+          ./cache-circuit-results/cache_circuit_pilot 2>&1 | tee cache-circuit-results/circuit-results.jsonl
+      - name: Run cache working-set sweep
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/cache/cache_workset_bench.c -o cache-circuit-results/cache_workset_bench
+          ./cache-circuit-results/cache_workset_bench --accesses 250000 --repeats 3 > cache-circuit-results/cache-working-set.json
+          python experiments/cache/validate_cache_results.py cache-circuit-results/cache-working-set.json
+      - name: Validate circuit checksums
+        run: |
+          python - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open('cache-circuit-results/circuit-results.jsonl') if x.startswith('{')]
+          assert len(rows)==7, len(rows)
+          assert rows[0]['schema']=='matrixflow-cache-circuit-pilot-v1'
+          grouped={}
+          for r in rows[1:]:
+              grouped.setdefault(r['circuit'],{})[r['mode']]=r
+          assert len(grouped)==3
+          for name,modes in grouped.items():
+              assert modes['matrixflow_lut' if name=='fp4_alu' else ('matrixflow_contribution_lut' if name.startswith('video') else 'matrixflow_product_lut')]['checksum']==modes['scalar_reference']['checksum'], name
+          print('All three circuit checksums match scalar references.')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-cache-circuit-pilot-${{ github.run_id }}
+          path: cache-circuit-results/
+          retention-days: 14
