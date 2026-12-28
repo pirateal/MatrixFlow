@@ -36,7 +36,7 @@ class FP4Computer:
     def __init__(self):
         # Two 4-bit FP4 nodes per byte; registers and RAM are packed nibble planes.
         self.reg_nibbles = bytearray(8)
-        self.ram_nibbles = bytearray(128)
+        self.ram_nibbles = bytearray(256)
     @staticmethod
     def _get(buf, index):
         value = buf[index >> 1]
