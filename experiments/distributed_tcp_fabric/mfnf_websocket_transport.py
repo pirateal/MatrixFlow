@@ -167,7 +167,7 @@ def accept_websocket(sock: socket.socket) -> WebSocketStream:
     return stream
 
 
-def connect_websocket(url: str, *, timeout: float = 10.0) -> WebSocketStream:
+def connect_websocket(url: str, *, timeout: float = 10.0, ca_file: str | None = None) -> WebSocketStream:
     """Connect to a wss:// endpoint using the system CA store and hostname checks."""
     parsed = urlsplit(url)
     if parsed.scheme != "wss" or not parsed.hostname:
@@ -177,7 +177,7 @@ def connect_websocket(url: str, *, timeout: float = 10.0) -> WebSocketStream:
     host = parsed.hostname
     port = parsed.port or 443
     raw = socket.create_connection((host, port), timeout=timeout)
-    context = ssl.create_default_context()
+    context = ssl.create_default_context(cafile=ca_file)
     try:
         conn = context.wrap_socket(raw, server_hostname=host)
         key = base64.b64encode(os.urandom(16)).decode("ascii")
