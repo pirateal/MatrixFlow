@@ -23,11 +23,18 @@ jobs:
             runs_on: ubuntu-24.04
           - id: ubuntu-arm64
             runs_on: ubuntu-24.04-arm
+          - id: windows-x64
+            runs_on: windows-2025
+          - id: macos-intel
+            runs_on: macos-13
+          - id: macos-arm64
+            runs_on: macos-14
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
       - name: Record runner and sensor inventory
-        run: python3 experiments/runner_probe/deep_probe.py --repeats 3 --interval 5
+        shell: bash
+        run: python experiments/runner_probe/deep_probe.py --repeats 3 --interval 5
       - name: Upload hardware probe
         if: always()
         uses: actions/upload-artifact@v4
