@@ -397,8 +397,20 @@ def publish_rendezvous(public_url, github_token, repo, run_id, issue,
 
 
 def find_rendezvous(github_token, repo, run_id, issue, timeout):
-    url = (f"{API}/repos/{repo}/issues/{issue}/comments"
-           "?per_page=10&sort=created&direction=desc")
+    # The issue has accumulated many unrelated MatrixFlow runner reports.
+    # Do not rely on comment sort order: query only comments updated since
+    # this Actions run began, otherwise page one can contain only old records.
+    run_url = f"{API}/repos/{repo}/actions/runs/{run_id}"
+    run = github_api("GET", run_url, github_token)
+    created = run.get("created_at")
+    if not created:
+        raise RuntimeError("GitHub Actions run response omitted created_at")
+    run_started = __import__("datetime").datetime.fromisoformat(
+        created.replace("Z", "+00:00")
+    ) - __import__("datetime").timedelta(minutes=2)
+    since = run_started.isoformat(timespec="seconds").replace("+00:00", "Z")
+    query = urllib.parse.urlencode({"per_page": 100, "since": since})
+    url = f"{API}/repos/{repo}/issues/{issue}/comments?{query}"
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         for comment in github_api("GET", url, github_token):
@@ -414,7 +426,9 @@ def find_rendezvous(github_token, repo, run_id, issue, timeout):
                     continue
                 if int(record.get("expires", 0)) < time.time():
                     continue
-                if record.get("branch") != "matrixflow-three-architecture-lab":
+                if record.get("branch") != run.get("head_branch"):
+                    continue
+                if record.get("head_sha") != run.get("head_sha"):
                     continue
                 if not str(record.get("url", "")).startswith("wss://"):
                     continue
