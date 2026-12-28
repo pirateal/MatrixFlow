@@ -63,6 +63,28 @@ allocated cache or measured runtime. At 256K, hypothetical INT8 and packed
 format is implemented or quality-validated here. The Qwen model card reports 30.5B total,
 3.3B activated parameters, 128 experts with 8 active, and 256K context support.
 
+
+### Real checkpoint metadata inspection
+
+`checkpoint_metadata.py` now inspects the pinned public Qwen3-30B-A3B-Instruct-2507 revision
+`0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe` without downloading model
+weights. It fetches `config.json`, `model.safetensors.index.json`, then uses HTTP byte-range requests to
+read only each shard's Safetensors header. The check cross-validates every indexed
+tensor name against its actual shard header, checks Q/K/V/O projection dimensions,
+checks the router dimensions, and verifies all 48 × 128 expert groups and their
+gate/up/down projection shapes. Requests that do not honor byte ranges are
+rejected before any model payload is read.
+
+Run local unit tests with:
+
+    cd experiments/moe_runtime_kv_tool
+    python -m unittest -v test_checkpoint_metadata
+
+The GitHub Actions gate includes both deterministic parser tests and a live
+metadata-only check against the pinned upstream checkpoint. It deliberately does
+not download or instantiate the 61 GB model. This gate validates checkpoint
+layout and tensor inventory; it does not yet perform expert tensor execution.
+
 ## Current limitations
 
 - This is a control/memory architecture reference, not a complete model runtime.
