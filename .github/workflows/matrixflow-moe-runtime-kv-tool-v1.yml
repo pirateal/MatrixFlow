@@ -474,9 +474,9 @@ jobs:
       - name: Compile and test 17-token KV page-boundary prefill
         working-directory: experiments/moe_runtime_kv_tool
         run: |
-          python -m py_compile checkpoint_metadata.py checkpoint_sparse_layer_smoke.py checkpoint_qwen3_layer0_forward.py checkpoint_qwen3_two_token_decode.py checkpoint_qwen3_kv_page_boundary.py kv_payload_store.py test_checkpoint_qwen3_kv_page_boundary.py test_kv_payload_store.py
-          python -m unittest -v test_checkpoint_qwen3_kv_page_boundary test_kv_payload_store
-      - name: Run 17 real tokenizer tokens across two K/V payload pages
+          python -m py_compile checkpoint_metadata.py checkpoint_sparse_layer_smoke.py checkpoint_qwen3_layer0_forward.py checkpoint_qwen3_two_token_decode.py checkpoint_qwen3_kv_page_boundary.py kv_payload_store.py test_checkpoint_qwen3_kv_page_boundary.py test_kv_payload_store.py test_kv_tiered_storage.py
+          python -m unittest -v test_checkpoint_qwen3_kv_page_boundary test_kv_payload_store test_kv_tiered_storage
+      - name: Run 17 real tokenizer tokens with HOST-to-filesystem spill and fetch
         run: |
           python experiments/moe_runtime_kv_tool/checkpoint_qwen3_kv_page_boundary.py \
             --revision 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe \
@@ -512,7 +512,6 @@ jobs:
           assert cache["updates"][16]["logical_page_count"] == 2
           assert cache["updates"][16]["attention_probability_shape"] == [32, 17]
           payload = report["kv_payload_store"]
-          assert payload["payload_store"]["backing"] == "file"
           assert payload["tokens_written"] == 17
           assert payload["kv_bytes_per_token_bf16"] == 2048
           assert payload["payload_bytes_written"] == 17 * 2048
@@ -522,14 +521,31 @@ jobs:
           assert payload["sequence_roundtrip_byte_exact"] is True
           assert payload["page_count_after_token_16"] == 1
           assert payload["page_count_after_token_17"] == 2
-          assert payload["payload_store"]["allocated_pages"] == 2
-          assert payload["payload_store"]["page_bytes"] == 16 * 2048
-          assert payload["payload_store"]["physical_allocated_bytes"] == 2 * 16 * 2048
+          assert payload["host_payload_store"]["allocated_pages"] == 2
+          assert payload["nvme_payload_store"]["allocated_pages"] == 0
+          assert payload["allocator"]["page_bytes"] == 16 * 2048
+          assert payload["allocator"]["physical_bytes"] == 2 * 16 * 2048
           assert payload["logical_payload_bytes"] == 17 * 2048
+          assert payload["physical_allocated_bytes"] == 2 * 16 * 2048
           assert payload["payload_internal_fragmentation_bytes"] == 15 * 2048
           assert [item["token_count"] for item in payload["page_table"]] == [16, 1]
+          assert all(item["tier"] == "host" for item in payload["page_table"])
           assert len(payload["token_payload_sha256"]) == 17
           assert all(len(value) == 64 for value in payload["token_payload_sha256"])
+          transfer = payload["host_nvme_transfer_test"]
+          assert transfer["spill_sequence_byte_exact"] is True
+          assert transfer["fetch_sequence_byte_exact"] is True
+          assert transfer["page_tier_while_spilled"] == "nvme"
+          assert transfer["page_tier_after_fetch"] == "host"
+          assert transfer["spill_snapshot"]["host_pages"] == 1
+          assert transfer["spill_snapshot"]["nvme_pages"] == 1
+          assert transfer["transfer_accounting"]["counts"]["host_to_nvme"] == 1
+          assert transfer["transfer_accounting"]["counts"]["nvme_to_host"] == 1
+          assert transfer["transfer_accounting"]["bytes"]["host_to_nvme"] == 16 * 2048
+          assert transfer["transfer_accounting"]["bytes"]["nvme_to_host"] == 16 * 2048
+          assert transfer["filesystem_io_after_both_transfers"]["bytes_written"] == 16 * 2048
+          assert transfer["filesystem_io_after_both_transfers"]["bytes_read"] == 16 * 2048
+          assert transfer["filesystem_io_after_both_transfers"]["fsync_count"] >= 1
           print(json.dumps({
               "prompt": prompt,
               "execution": execution,
