@@ -5,6 +5,7 @@ import unittest
 from checkpoint_metadata import (
     CheckpointMetadataError,
     safetensors_header_from_bytes,
+    safetensors_tensor_slice_range,
     validate_checkpoint_metadata,
 )
 
@@ -22,6 +23,35 @@ class SafetensorsHeaderTests(unittest.TestCase):
     def test_reject_truncated_header(self):
         with self.assertRaises(CheckpointMetadataError):
             safetensors_header_from_bytes(b"\x08\x00\x00")
+
+
+class SafetensorsSliceRangeTests(unittest.TestCase):
+    def test_embedding_row_slice_range(self):
+        metadata = {"shape": [151936, 2048], "dtype": "BF16", "data_offsets": [1000, 1000 + 151936 * 4096]}
+        row_index = 123
+        row_bytes = 2048 * 2
+        start, end = safetensors_tensor_slice_range(
+            512, metadata, row_index * row_bytes, row_bytes
+        )
+        expected_start = 8 + 512 + 1000 + row_index * row_bytes
+        self.assertEqual(start, expected_start)
+        self.assertEqual(end, expected_start + row_bytes - 1)
+
+    def test_reject_slice_outside_tensor(self):
+        metadata = {"data_offsets": [100, 200]}
+        with self.assertRaisesRegex(CheckpointMetadataError, "exceeds tensor payload size"):
+            safetensors_tensor_slice_range(64, metadata, 99, 2)
+
+    def test_reject_negative_slice_offset(self):
+        metadata = {"data_offsets": [100, 200]}
+        with self.assertRaisesRegex(CheckpointMetadataError, "non-negative"):
+            safetensors_tensor_slice_range(64, metadata, -1, 1)
+
+    def test_reject_zero_slice_length(self):
+        metadata = {"data_offsets": [100, 200]}
+        with self.assertRaisesRegex(CheckpointMetadataError, "must be positive"):
+            safetensors_tensor_slice_range(64, metadata, 0, 0)
+
 
 
 class CheckpointCrossCheckTests(unittest.TestCase):
