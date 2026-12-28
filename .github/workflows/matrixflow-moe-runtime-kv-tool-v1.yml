@@ -381,8 +381,8 @@ jobs:
       - name: Compile and test sequential RoPE and KV cache logic
         working-directory: experiments/moe_runtime_kv_tool
         run: |
-          python -m py_compile checkpoint_metadata.py checkpoint_expert_smoke.py checkpoint_sparse_layer_smoke.py checkpoint_matrixflow_fp4_lattice_smoke.py checkpoint_qwen3_layer0_forward.py checkpoint_qwen3_two_token_decode.py test_checkpoint_qwen3_two_token_decode.py
-          python -m unittest -v test_checkpoint_qwen3_two_token_decode
+          python -m py_compile checkpoint_metadata.py checkpoint_expert_smoke.py checkpoint_sparse_layer_smoke.py checkpoint_matrixflow_fp4_lattice_smoke.py checkpoint_qwen3_layer0_forward.py checkpoint_qwen3_two_token_decode.py kv_payload_store.py test_checkpoint_qwen3_two_token_decode.py test_kv_payload_store.py
+          python -m unittest -v test_checkpoint_qwen3_two_token_decode test_kv_payload_store
       - name: Execute two real tokenizer IDs through sequential layer-0 decode
         run: |
           python experiments/moe_runtime_kv_tool/checkpoint_qwen3_two_token_decode.py \
@@ -409,6 +409,18 @@ jobs:
           assert [item["position"] for item in cache["updates"]] == [0, 1]
           assert cache["final_sequence_length"] == 2
           assert cache["equivalent_bf16_storage_bytes"] == 4096
+          payload_store = report["kv_payload_store"]
+          assert payload_store["payload_store"]["backing"] == "file"
+          assert payload_store["tokens_written"] == 2
+          assert payload_store["kv_bytes_per_token_bf16"] == 2048
+          assert payload_store["payload_bytes_written"] == 4096
+          assert payload_store["payload_bytes_read_back"] == 4096
+          assert payload_store["roundtrip_byte_exact"] is True
+          assert payload_store["payload_store"]["allocated_pages"] == 1
+          assert payload_store["payload_store"]["physical_allocated_bytes"] == 32768
+          assert payload_store["logical_payload_bytes"] == 4096
+          assert payload_store["payload_internal_fragmentation_bytes"] == 28672
+          assert len(payload_store["token_payload_sha256"]) == 2
           attention = report["attention"]
           assert attention["query_heads"] == 32
           assert attention["kv_heads"] == 4
@@ -431,6 +443,7 @@ jobs:
               "input_ids": report["input_ids"],
               "rope": rope,
               "kv_cache": cache,
+              "kv_payload_store": payload_store,
               "router": router,
               "selected_tensor_payload_mib": report["selected_tensor_payload_mib"],
               "moe_output_metrics": report["moe_output_metrics"],
