@@ -1,0 +1,74 @@
+name: MatrixFlow Guarded SRAM Fabric Synthesis Inspection
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-three-architecture-lab]
+    paths:
+      - "experiments/cache_circuits/sram_completion_guard.sv"
+      - "experiments/cache_circuits/fp4_async_tile.sv"
+      - "experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv"
+      - "experiments/cache_circuits/fp4_sram_loader_array_2x2.sv"
+      - "experiments/cache_circuits/fp4_async_sram_bus_wrapper.sv"
+      - "experiments/cache_circuits/fp4_sram_loader_array_guarded_phys_bus_2x2.sv"
+      - ".github/workflows/matrixflow-guarded-sram-synth.yml"
+permissions:
+  contents: read
+jobs:
+  guarded-sram-synthesis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Install Yosys
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y yosys
+          yosys -V
+      - name: Inspect guarded four-bank asynchronous fabric
+        run: |
+          mkdir -p guarded-synth-results
+          cat > guarded-synth-results/guarded_fabric.ys <<'YS'
+          read_verilog -sv experiments/cache_circuits/sram_completion_guard.sv experiments/cache_circuits/fp4_async_tile.sv experiments/cache_circuits/fp4_async_sram_tile_with_loader.sv experiments/cache_circuits/fp4_sram_loader_array_2x2.sv experiments/cache_circuits/fp4_async_sram_bus_wrapper.sv experiments/cache_circuits/fp4_sram_loader_array_guarded_phys_bus_2x2.sv
+          hierarchy -check -top matrixflow_fp4_sram_loader_guarded_phys_bus_2x2
+          proc
+          flatten
+          opt
+          check
+          stat
+          write_json guarded-synth-results/guarded_fabric.json
+          YS
+          yosys -s guarded-synth-results/guarded_fabric.ys | tee guarded-synth-results/yosys.log
+      - name: Report state, clocks, and physical bus cells
+        run: |
+          python - <<'PY'
+          import json
+          d=json.load(open("guarded-synth-results/guarded_fabric.json"))
+          m=d["modules"]["matrixflow_fp4_sram_loader_guarded_phys_bus_2x2"]
+          cells=m.get("cells",{})
+          counts={}
+          for cell in cells.values():
+              kind=cell["type"]
+              counts[kind]=counts.get(kind,0)+1
+          ports=m.get("ports",{})
+          clocks=[name for name in ports if "clk" in name.lower() or "clock" in name.lower()]
+          dq=[name for name in ports if name.startswith("sram_dq")]
+          assert clocks==["ref_clk"] or set(clocks)=={"ref_clk"}, f"unexpected clock ports: {clocks}"
+          assert len(dq)==4, f"expected four bidirectional DQ buses, got {dq}"
+          assert cells, "empty generic netlist"
+          print("PASS: generic synthesis frontend completed and top-level interface is intact")
+          print(f"top clock/reference ports: {clocks}")
+          print(f"bidirectional DQ ports: {dq}")
+          print(f"generic cell count: {len(cells)}")
+          print("cell types:")
+          for kind,count in sorted(counts.items()):
+              print(f"  {kind}: {count}")
+          print("Memory mapping note: external SRAM remains represented by top-level DQ/address/control pins, not inferred internal RAM.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-guarded-sram-synthesis
+          path: guarded-synth-results/
+          retention-days: 14
