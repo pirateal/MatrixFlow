@@ -112,7 +112,7 @@ static void detect_cache(CacheInfo *info) {
             indexes = opendir(cpu_path);
             if (indexes == NULL) continue;
             while ((entry = readdir(indexes)) != NULL) {
-                char base[512], path[640], value[128];
+                char base[640], path[768], value[128];
                 int level = 0;
                 size_t bytes = 0, line = 0;
                 if (strncmp(entry->d_name, "index", 5) != 0) continue;
@@ -307,7 +307,6 @@ static void run_multidimensional(Data *data, const mf_fp4_backend *backend) {
             apply_stage(data, backend, 0u, cell, LATTICE_TILE_BYTES);
             apply_stage(data, backend, 1u, cell, LATTICE_TILE_BYTES);
             apply_stage(data, backend, 2u, cell, LATTICE_TILE_BYTES);
-            (void)0;
         }
     }
 }
