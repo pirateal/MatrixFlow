@@ -41,7 +41,7 @@ static uint16_t combine(const uint16_t*t0,const uint16_t*t1,const uint16_t*t2,co
 }
 int main(void){
  uint16_t*t[4];for(unsigned n=0;n<4;n++)if(!(t[n]=build(n)))return 2;
- for(uint32_t k=0;k<DOMAIN;k++)if(fabric_direct(k)!=combine(t[0],t[1],t[2],t[3],k)){fprintf(stderr,"FABRIC_VERIFY_FAIL %u\n",k);return 3;}
+ for(uint32_t k=0;k<DOMAIN;k++)if(fabric_direct(k)!=combine(t[0],t[1],t[2],t[3],k & (DOMAIN - 1u))){fprintf(stderr,"FABRIC_VERIFY_FAIL %u\n",k);return 3;}
  printf("MATRIXFLOW_CACHE_FABRIC4_VERIFY_PASS domain=%u nodes=4 table_bytes=%u total_bytes=%u\n",DOMAIN,DOMAIN*2u,DOMAIN*8u);
  for(unsigned mode=0;mode<2;mode++){double best=1e9;uint32_t state=0x4d463034u;
   for(unsigned rep=0;rep<REPEATS;rep++){uint32_t acc=0;double start=now_s();
