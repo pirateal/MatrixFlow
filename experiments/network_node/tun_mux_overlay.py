@@ -846,7 +846,15 @@ def worker_main(args):
             while not mux._closed.wait(0.1):
                 readable, _, _ = select.select([stream], [], [], 0.1)
                 if readable:
-                    packet = recv_ip_packet(stream)
+                    try:
+                        packet = recv_ip_packet(stream)
+                    except ConnectionError:
+                        # The controller closes the overlay after collecting
+                        # the reports. Treat that orderly teardown as success,
+                        # not as a failed worker after the benchmark completed.
+                        if mux._closed.wait(0.5):
+                            break
+                        raise
                     if packet is not None:
                         _, destination_ip = validate_ipv4(packet)
                         if destination_ip != virtual_ip:
