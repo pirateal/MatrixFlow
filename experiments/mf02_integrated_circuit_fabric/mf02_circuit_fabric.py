@@ -120,7 +120,8 @@ def test_interconnected_system():
         if edge: rising_edges += 1
         previous_clock = clock_bus.read()
         count_bus.write(counter.clock(edge))
-        display_word = decoder.decode(count_bus.read())\n        display_low_bus.write(display_word & MASK)\n        display_high_bus.write((display_word >> 4) & 0x7)
+        display_word = decoder.decode(count_bus.read())
+        display_low_bus.write(display_word & MASK)\n        display_high_bus.write((display_word >> 4) & 0x7)
         analog_bus.write(capacitor)
         trace.append((clock_bus.read(), count_bus.read(),
                       display_low_bus.read(), display_high_bus.read(), analog_bus.read()))
