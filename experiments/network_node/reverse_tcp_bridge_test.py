@@ -4,6 +4,7 @@ import threading
 import time
 
 from reverse_tcp_bridge import BridgeController, run_worker_session
+from virtual_port_map import VirtualPortRegistry
 
 
 def main():
@@ -14,7 +15,8 @@ def main():
     controller = BridgeController(
         workers, repo, run_id, "local", "local-sha",
         source_workers=workers, routes=routes, expected_reports=4,
-        auth_validator=lambda *args: None, port=0
+        auth_validator=lambda *args: None, port=0,
+        virtual_ports=VirtualPortRegistry(workers)
     )
     port = controller.start()
     url = "ws://127.0.0.1:%d/mfrpc" % port
@@ -26,7 +28,9 @@ def main():
             github_token = "local-worker-token-" + name + "-" + ("x" * 40)
             results[name] = run_worker_session(
                 url, github_token, repo, run_id, name, "peer",
-                target_worker=target, streams=2, timeout=45
+                target_worker=target,
+                target_address=("10.254.0.2" if name == "worker-01" else "10.254.0.1"),
+                streams=2, timeout=45
             )
         except Exception as exc:
             errors.append((name, repr(exc)))
