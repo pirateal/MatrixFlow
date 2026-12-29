@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 PORT = 24001
 MAX_TILE_PIXELS = 262_144
-MAX_IMAGE_DIMENSION = 4096
+MAX_IMAGE_DIMENSION = 8192
 MAX_ITERATIONS = 254
 MAX_HEADER_BYTES = 8192
 
