@@ -1,9 +1,34 @@
 # MatrixFlow Networking Achievement Ledger
 
 **Branch:** `matrixflow-internal-network-secure-v1`  
-**Last verified:** 2026-12-29 07:08 UTC
+**Last verified:** 2026-12-29 07:25 UTC
 
 **Purpose:** Durable engineering record. Read this before repeating networking work. Keep this file updated whenever a milestone is implemented, tested, regresses, or is superseded.
+
+## Direct QUIC transport PASSED — 2026-12-29
+
+Hosted qualification: [run 52472462077](https://github.com/pirateal/MatrixFlow/actions/runs/52472462077) completed successfully on separate `ubuntu-x64` and `ubuntu-arm64` runners. Both jobs passed the local QUIC preflight, coordinated direct UDP connectivity, and the direct QUIC data exchange.
+
+Transport and identity:
+- Pinned `aioquic==1.10.0`, using QUIC over UDP with TLS 1.3 and ALPN `matrixflow-quic/1`.
+- Reused the same bound UDP socket that completed STUN and simultaneous UDP punching, preserving the tested NAT mapping.
+- The ARM64 worker created an ephemeral CA and server certificate with a DNS SAN for `ubuntu-arm64`. The CA trust anchor was carried in the X25519/HKDF-derived, AES-GCM-sealed run-specific rendezvous record; the x64 client validated the server certificate and name.
+- Each QUIC bidirectional stream was also authenticated with an HMAC-SHA256 first frame using the pairwise run key, bound to the run session and QUIC stream ID. Unit tests reject the wrong key, session, stream ID, and truncated authentication frame.
+- The server waited for per-stream application acknowledgements before closing, avoiding loss of final echoed data during connection teardown.
+
+Hosted result:
+- Four bidirectional streams completed: **1,048,576 bytes** (4 × 256 KiB).
+- All four SHA-256 values matched between client and server. The complete digest set was:
+  - `d30acb94f212de477887740d9a82bc08e6a637feb9585ba6b08569cb1ad65974`
+  - `985d59aafee8cfa93ec6ee641fe86e54e640069256be4b8292f14f42f1cfa2d4`
+  - `a816a705a9b0a718579ffc44a0151efe61588e3488b0b66ec62962c8107de015`
+  - `90be72c6e2cb8efb7c9ab24ace82dcdc1f96b70a95aadf7ee0c719c02e7c3293`
+- TLS/QUIC handshake: **135.395 ms** (listener coordination delay excluded).
+- QUIC PING RTT: **65.678 ms p50**, **65.855 ms p95**.
+- Client measured **0.8959 s** for the 1 MiB stream exchange, approximately **9.36 Mbit/s** in this one-run smoke test.
+- The accompanying direct UDP probes sent 100 packets per side. One side received 99/100 peer probes and 99/100 ACKs (1% observed probe loss); the other received 100/100 peer probes and ACKs. No invalid or tampered packets were accepted. QUIC stream delivery and hashes still completed fully.
+
+The code path is experimental and remains a **two-host pair qualification**, not a four-worker direct QUIC mesh or a general ICE implementation. It does not yet implement relay-to-direct migration, automatic QUIC-to-MuxTunnel fallback, TURN, or recovery of QUIC sessions after NAT rebinding. Keep the established TLS 1.3 WebSocket/MuxTunnel controller relay as the default and required fallback until those behaviours are separately implemented and tested. This run proves one direct QUIC session can be formed over the tested direct UDP path and can carry authenticated, multiplexed, integrity-checked application streams.
 
 ## Direct UDP peer connectivity PASSED — 2026-12-29
 
@@ -246,7 +271,7 @@ New hosted qualification launched from this fix and final results are recorded i
 
 ## Current project state
 
-The internal runner network has hosted evidence for a four-runner IPv4 TUN overlay, reciprocal two-runner encrypted service routing, automatic worker-session recovery across Cloudflare and Pinggy ingress, a four-runner Slurm compute workload, and now a two-host direct-UDP connectivity probe (see the qualification entries above). The direct UDP result is still a probe only; the authenticated TLS 1.3 controller relay remains the default data plane and fallback. Generation/epoch identity is bound into overlay rendezvous and worker authentication. The hosted recovery proof covers worker disconnect and a Cloudflare ingress-process restart under the tested controller-relay topology; it does not prove controller-process failover or durable in-flight task replay.
+The internal runner network has hosted evidence for a four-runner IPv4 TUN overlay, reciprocal two-runner encrypted service routing, automatic worker-session recovery across Cloudflare and Pinggy ingress, a four-runner Slurm compute workload, two-host direct UDP connectivity, and now two-host authenticated QUIC application streams over that direct path (see the qualification entries above). Direct QUIC is experimental and is not yet the production/default data plane; the authenticated TLS 1.3 WebSocket/MuxTunnel controller relay remains the default and required fallback. Generation/epoch identity is bound into overlay rendezvous and worker authentication. The hosted recovery proof covers worker disconnect and a Cloudflare ingress-process restart under the tested controller-relay topology; it does not prove controller-process failover or durable in-flight task replay.
 
 Recent application regressions must be kept distinct from networking:
 - The four-runner TUN all-to-all gate passed in Mandelbrot run [52468155776](https://github.com/pirateal/MatrixFlow/actions/runs/52468155776): all four workers authenticated, all 12 directed routes passed, 650 packets / 429,696 bytes were forwarded, and the router recorded zero drops. The Mandelbrot workload then failed because a tile exceeded the configured 262,144-pixel quota. A later test-only commit adds explicit quota-boundary and chunked-reference checks; the full render still requires a corrected tile plan and a new hosted run.
