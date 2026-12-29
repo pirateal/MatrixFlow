@@ -96,6 +96,37 @@ def _validate_task(task):
     return task_id, values
 
 
+def _compute_reference_image(width, height, max_iter):
+    """Compute a full serial reference in quota-bounded horizontal chunks."""
+    if (type(width) is not int or type(height) is not int or
+            not 1 <= width <= MAX_IMAGE_DIMENSION or
+            not 1 <= height <= MAX_IMAGE_DIMENSION):
+        raise ValueError("invalid reference image dimensions")
+    rows_per_chunk = max(1, MAX_TILE_PIXELS // width)
+    pixels = bytearray()
+    compute_seconds = 0.0
+    for y0 in range(0, height, rows_per_chunk):
+        chunk_height = min(rows_per_chunk, height - y0)
+        result = compute_tile({
+            "task_id": "mandelbrot-reference-%d" % y0,
+            "x0": 0,
+            "y0": y0,
+            "width": width,
+            "height": chunk_height,
+            "image_width": width,
+            "image_height": height,
+            "max_iter": max_iter,
+        })
+        pixels.extend(result["payload"])
+        compute_seconds += result["compute_seconds"]
+    payload = bytes(pixels)
+    return {
+        "payload": payload,
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "compute_seconds": compute_seconds,
+    }
+
+
 def compute_tile(task):
     """Return one row-major byte-per-pixel Mandelbrot tile and its digest."""
     task_id, p = _validate_task(task)
@@ -316,14 +347,9 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
             raise ValueError("tile result exceeds output image bounds")
         image[start:end] = result["payload"]
 
-    reference_task = {
-        "task_id": "mandelbrot-reference",
-        "x0": 0, "y0": 0,
-        "width": image_width, "height": image_height,
-        "image_width": image_width, "image_height": image_height,
-        "max_iter": max_iter,
-    }
-    reference = compute_tile(reference_task)
+    # The reference image may exceed the per-tile transport quota. Compute
+    # it serially in bounded chunks so the same tile validator remains strict.
+    reference = _compute_reference_image(image_width, image_height, max_iter)
     image_digest = hashlib.sha256(image).hexdigest()
     if bytes(image) != reference["payload"]:
         raise AssertionError("distributed Mandelbrot image differs from serial reference")
