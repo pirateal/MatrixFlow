@@ -87,6 +87,22 @@ def test_worker_http_api_uses_authenticated_persistent_mux(client, tmp_path):
                 response += part
         assert b"200 OK" in response, response
         assert response.endswith(b"OK"), response
+
+        # Drop the established Mux session and verify the same worker identity
+        # reconnects and can carry another controller API request.
+        assert mux_client.mux is not None
+        mux_client.mux.close()
+        with socket.create_connection(proxy.address, timeout=25) as connection:
+            connection.settimeout(25)
+            connection.sendall(b"GET /healthz HTTP/1.0\\r\\nHost: controller\\r\\n\\r\\n")
+            recovered = b""
+            while True:
+                part = connection.recv(4096)
+                if not part:
+                    break
+                recovered += part
+        assert b"200 OK" in recovered, recovered
+        assert recovered.endswith(b"OK"), recovered
     finally:
         proxy.close()
         mux_client.close()
