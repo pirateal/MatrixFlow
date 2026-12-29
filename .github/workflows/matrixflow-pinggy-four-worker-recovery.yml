@@ -180,6 +180,6 @@ jobs:
             "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
             --node-id "${{ matrix.node_id }}" \
             --virtual-ip "${{ matrix.virtual_ip }}" \
-            --issue-number 526 --timeout 240 --test-timeout 50 \
+            --issue-number 526 --timeout 480 --test-timeout 50 \
             --probe-delay "${{ matrix.probe_delay }}" \
             --max-generations 2 --recovery-timeout 540 --allow-plain-ws "${RECOVERY_ARGS[@]}"
