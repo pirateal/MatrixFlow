@@ -1,0 +1,53 @@
+name: MatrixFlow Rolling Runner Handoff
+on:
+  push:
+    branches:
+      - matrixflow-runner-rolling-handoff-v1
+    paths:
+      - "experiments/rolling_handoff/**"
+      - ".github/workflows/matrixflow-runner-rolling-handoff.yml"
+  workflow_dispatch:
+    inputs:
+      generation:
+        description: Rolling generation number
+        required: true
+        default: "0"
+        type: string
+      max_generations:
+        description: "Number of generations (0 = continuous)"
+        required: true
+        default: "3"
+        type: string
+permissions:
+  contents: read
+  issues: write
+  actions: write
+jobs:
+  worker:
+    name: "Rolling ${{ matrix.worker_id }} / generation ${{ github.event.inputs.generation || '0' }}"
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 32
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - worker_id: ubuntu-x64
+            runs_on: ubuntu-latest
+          - worker_id: ubuntu-arm64
+            runs_on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+      - name: Run protocol unit tests
+        run: python -m unittest discover -s experiments/rolling_handoff -p 'test_*.py' -v
+      - name: Acquire, hand off and retire safely
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          python experiments/rolling_handoff/rolling_worker.py \
+            --worker-id "${{ matrix.worker_id }}" \
+            --generation "${{ github.event.inputs.generation || '0' }}" \
+            --max-generations "${{ github.event.inputs.max_generations || '3' }}"
