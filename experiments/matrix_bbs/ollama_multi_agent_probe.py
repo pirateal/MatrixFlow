@@ -141,40 +141,70 @@ def execute_tool(agent: BBSAgent, name: str, arguments: dict) -> dict:
 def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
                instruction: str, metrics: list[dict],
                expected_parent_id: int | None = None) -> dict:
-    """Ask for exactly one tool, execute it, and return its verified host result."""
+    """Ask for exactly one tool; retry one plain-text response without executing it."""
     messages.append({"role": "user", "content": instruction})
     tool_schema = json.loads(json.dumps(TOOL_SCHEMAS[tool_name]))
     if expected_parent_id is not None:
         parameters = tool_schema["function"]["parameters"]
         parameters["properties"]["parent_id"]["enum"] = [expected_parent_id]
         parameters["required"] = ["body", "parent_id"]
-    started = time.perf_counter()
-    response = http_json(
-        OLLAMA_URL.rstrip("/") + "/api/chat",
-        "POST",
-        {
-            "model": MODEL,
-            "messages": messages,
-            "tools": [tool_schema],
-            "stream": False,
-            "think": True,
-            "options": {
-                "temperature": 0.2,
-                "top_k": 80,
-                "repeat_penalty": 1.05,
-                "num_thread": NUM_THREAD,
-                "num_ctx": NUM_CTX,
+
+    total_elapsed = 0.0
+    response: dict = {}
+    message: dict = {}
+    calls: list[dict] = []
+    retry_count = 0
+    max_attempts = 2
+
+    for attempt in range(max_attempts):
+        started = time.perf_counter()
+        response = http_json(
+            OLLAMA_URL.rstrip("/") + "/api/chat",
+            "POST",
+            {
+                "model": MODEL,
+                "messages": messages,
+                "tools": [tool_schema],
+                "stream": False,
+                "think": True,
+                "options": {
+                    "temperature": 0.2,
+                    "top_k": 80,
+                    "repeat_penalty": 1.05,
+                    "num_thread": NUM_THREAD,
+                    "num_ctx": NUM_CTX,
+                },
             },
-        },
-        timeout=300,
-    )
-    elapsed = time.perf_counter() - started
-    message = response.get("message") or {}
-    calls = extract_tool_calls(message, {tool_name})
+            timeout=300,
+        )
+        total_elapsed += time.perf_counter() - started
+        message = response.get("message") or {}
+        calls = extract_tool_calls(message, {tool_name})
+        if len(calls) == 1 and calls[0]["name"] == tool_name:
+            break
+
+        if attempt + 1 < max_attempts:
+            # Preserve the model's previous answer as context, but never execute
+            # body text as a tool request. Explicitly ask for a real function call.
+            messages.append(message)
+            corrective = (
+                f"Your previous response was ordinary text, not a {tool_name} function call. "
+                "No action was executed. You must now invoke the one supplied function tool "
+                f"{tool_name} using the tool interface. Do not answer with plain text, a "
+                "markdown block, or a description of the call. Emit one valid function call."
+            )
+            if expected_parent_id is not None:
+                corrective += (
+                    f" The parent_id must be exactly {expected_parent_id}; it is the only "
+                    "allowed parent_id in the function schema."
+                )
+            messages.append({"role": "user", "content": corrective})
+            retry_count += 1
+
     if len(calls) != 1 or calls[0]["name"] != tool_name:
         diagnostic = (message.get("content") or "")[:2500]
         raise RuntimeError(
-            f"MODEL_TOOL_CALL_MISMATCH expected={tool_name} "
+            f"MODEL_TOOL_CALL_MISMATCH expected={tool_name} attempts={retry_count + 1} "
             f"parsed={calls!r} content={diagnostic!r}"
         )
 
@@ -195,11 +225,13 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
             representation = "json_named"
         else:
             representation = "json_arguments_only"
+
     if expected_parent_id is not None and call["arguments"].get("parent_id") != expected_parent_id:
         raise RuntimeError(
             f"MODEL_SELECTED_WRONG_THREAD_PARENT expected={expected_parent_id} "
             f"actual={call['arguments'].get('parent_id')!r}"
         )
+
     result = execute_tool(agent, call["name"], call["arguments"])
     messages.append(message)
     messages.append({
@@ -210,7 +242,8 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
     metrics.append({
         "agent": agent.me["name"],
         "tool": call["name"],
-        "request_seconds": round(elapsed, 3),
+        "request_seconds": round(total_elapsed, 3),
+        "retry_count": retry_count,
         "eval_count": response.get("eval_count"),
         "eval_duration_ns": response.get("eval_duration"),
         "tool_call_representation": representation,
@@ -224,7 +257,9 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
         "tool": call["name"],
         "arguments": call["arguments"],
         "result": result,
-        "request_seconds": round(elapsed, 3),
+        "request_seconds": round(total_elapsed, 3),
+        "retry_count": retry_count,
+        "representation": representation,
     }, sort_keys=True), flush=True)
     return result
 
