@@ -41,12 +41,24 @@ jobs:
           free -h
           df -h /
           test "$(nproc)" -ge 4
+          avail_gib=$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')
+          test "$avail_gib" -ge 55
           grep -E 'MemTotal|MemAvailable' /proc/meminfo
       - name: Install and start Ollama
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
-          nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/ollama.pid"
+          sudo mkdir -p /etc/systemd/system/ollama.service.d
+          sudo tee /etc/systemd/system/ollama.service.d/matrixflow.conf >/dev/null <<'EOF'
+          [Service]
+          Environment="OLLAMA_HOST=127.0.0.1:11434"
+          Environment="OLLAMA_MAX_LOADED_MODELS=1"
+          Environment="OLLAMA_NUM_PARALLEL=1"
+          Environment="OLLAMA_NUM_THREADS=4"
+          EOF
+          sudo systemctl daemon-reload
+          sudo systemctl enable ollama
+          sudo systemctl restart ollama
+          sudo journalctl -u ollama -f > "$RUNNER_TEMP/ollama.log" 2>&1 &
           for i in $(seq 1 60); do
             curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
             sleep 2
