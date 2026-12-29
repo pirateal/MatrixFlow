@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """MatrixFlow Ollama gateway: validated model catalogue, serialized single-model switching."""
-import asyncio, json, os, time, uuid
+import asyncio, json, os, re, time, uuid
 from collections import defaultdict, deque
 from pathlib import Path
 from aiohttp import web, ClientSession, WSMsgType
@@ -190,10 +190,16 @@ async def openai_chat(req):
         try:
             if stream:
                 response=web.StreamResponse(headers={'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive','X-Accel-Buffering':'no'})
-                await response.prepare(req); sent_role=False; finish='stop'
+                await response.prepare(req); stream_response=response; sent_role=False; finish='stop'
                 async with ClientSession() as session:
                     async with session.post(OLLAMA+'/api/chat',json=payload,timeout=None) as upstream:
-                        if upstream.status>=400: raise RuntimeError('Ollama returned HTTP '+str(upstream.status)+': '+await upstream.text())
+                        if upstream.status>=400:
+                            detail=await upstream.text()
+                            event={'error':{'message':'Ollama returned HTTP '+str(upstream.status)+': '+detail,'type':'upstream_error'}}
+                            await response.write(('data: '+json.dumps(event)+'\\n\\n').encode())
+                            await response.write(b'data: [DONE]\\n\\n')
+                            await response.write_eof()
+                            return response
                         async for raw in upstream.content:
                             if not raw.strip(): continue
                             item=json.loads(raw); msg=item.get('message') or {}; delta={}
@@ -221,6 +227,14 @@ async def openai_chat(req):
             return out({'id':completion_id,'object':'chat.completion','created':created,'model':ACTIVE,'choices':[{'index':0,'message':message,'finish_reason':'tool_calls' if msg.get('tool_calls') else 'stop'}],'usage':{'prompt_tokens':pn,'completion_tokens':cn,'total_tokens':pn+cn}})
         except Exception as e:
             print('OpenAI proxy error',repr(e),flush=True)
+            if stream_response is not None and stream_response.prepared:
+                try:
+                    event={'error':{'message':str(e),'type':'server_error'}}
+                    await stream_response.write(('data: '+json.dumps(event)+'\\n\\n').encode())
+                    await stream_response.write(b'data: [DONE]\\n\\n')
+                    await stream_response.write_eof()
+                    return stream_response
+                except Exception: pass
             return out({'error':{'message':str(e),'type':'server_error'}},502)
 
 async def browser_chat(req):
