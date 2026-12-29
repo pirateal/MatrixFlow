@@ -2,7 +2,9 @@
 
 **Status:** Internal TLS/Mux relay, four-worker IPv4 overlay, and worker/ingress recovery are hosted-qualified; direct QUIC is pair-only experimental; browser HTTP-to-MatrixFlow service routing and production public ingress remain unqualified.  
 **Branch:** `matrixflow-internal-network-secure-v1`  
-**Updated:** 2026-12-29
+**Updated:** 2026-12-30
+
+**Scenario audit:** [NETWORK_SCENARIO_MATRIX.md](NETWORK_SCENARIO_MATRIX.md)
 
 ## 1. Objective
 
