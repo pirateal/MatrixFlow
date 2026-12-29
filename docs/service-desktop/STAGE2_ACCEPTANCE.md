@@ -49,7 +49,7 @@ The worker installer and systemd packaging passed CI in [run #52589186202](https
 
 The Ollama discovery and Service Manager API/UI passed the full regression suite in [Stage 2 run #52589615594](https://github.com/pirateal/MatrixFlow/actions/runs/52589615594): **10 tests passed**, PostgreSQL migrations/schema passed, and worker-local model inventory was tested. The matching frontend build and full Compose browser/API smoke passed in [Stage 1 run #52589615511](https://github.com/pirateal/MatrixFlow/actions/runs/52589615511).
 
-The final storage-mount and Cloudflare-template snapshot passed both workflows: [Stage 2 run #52589766527](https://github.com/pirateal/MatrixFlow/actions/runs/52589766527) and [Stage 1 run #52589766564](https://github.com/pirateal/MatrixFlow/actions/runs/52589766564). The latter requalified the Compose stack with the controller data-directory mount. The Cloudflare files are configuration templates only; no domain route or Access policy was activated.
+The final storage-mount and Cloudflare-template snapshot passed both workflows: [Stage 2 run #52589766527](https://github.com/pirateal/MatrixFlow/actions/runs/52589766527) and [Stage 1 run #52589766564](https://github.com/pirateal/MatrixFlow/actions/runs/52589766564). The latter requalified the Compose stack with the controller data-directory mount. The Cloudflare files are configuration templates only; no domain route or Access policy was activated. Persistent controller systemd startup, PostgreSQL backup service/timer and install scripts were added; deployment asset validation passed in [run #52590395503](https://github.com/pirateal/MatrixFlow/actions/runs/52590395503).
 
 A later run on the documentation-updated snapshot also passed:
 
@@ -72,7 +72,7 @@ The controller can persist worker identities, issue per-worker credentials, acce
 ## What is not yet proven
 
 - No real three-machine or four-machine daemon deployment has been qualified by these CI runs; job queue correctness is currently API/worker-function qualified, not yet a live cross-host execution result.
-- The systemd unit has not yet been installed and exercised on a persistent user-owned host.
+- The controller and worker systemd units have not yet been installed and exercised on a persistent user-owned host; the installer scripts are syntax-qualified only.
 - The Cloudflare Tunnel templates are not activated; the existing domain, tunnel credentials and Access policy must be configured on the controller host.
 - The temporary HTTPS heartbeat path is not yet integrated with MatrixFlow Mux/TUN.
 - The daemon must use a private HTTPS controller origin for this qualification; do not publish enrollment or heartbeat endpoints through the Cloudflare-protected browser hostname.
