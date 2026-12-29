@@ -70,6 +70,45 @@ class FP4DistributedOverlayTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(batched).digest(),
                              hashlib.sha256(one).digest())
 
+    def test_rpc_reconnects_once_after_transport_loss(self):
+        server = FP4ShardServer(("127.0.0.1", 0), "worker-03", self.library_path)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        opener_calls = []
+
+        def flaky_opener(timeout):
+            opener_calls.append(len(opener_calls) + 1)
+            if len(opener_calls) == 1:
+                dead, peer = socket.socketpair()
+                peer.close()
+                return dead
+            return socket.create_connection(server.server_address, timeout)
+
+        try:
+            task = {
+                "task_id": "rpc-reconnect-once",
+                "mode": "alu4",
+                "start": 17,
+                "count": 91,
+                "seed": 0x4D465034,
+                "repetitions": 9,
+            }
+            result = request_fp4_shard(
+                "worker-03", task, flaky_opener, timeout=10
+            )
+            expected, _ = self.kernel.compute(
+                task["start"], task["count"], task["seed"],
+                task["repetitions"], task["mode"]
+            )
+            self.assertEqual(result["payload"], expected)
+            self.assertEqual(result["reconnect_attempts"], 1)
+            self.assertEqual(len(opener_calls), 2)
+            self.assertEqual(result["sha256"], hashlib.sha256(expected).hexdigest())
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
     def test_persistent_worker_rpc_returns_verified_payload(self):
         server = FP4ShardServer(("127.0.0.1", 0), "worker-02", self.library_path)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
