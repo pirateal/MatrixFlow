@@ -6,11 +6,11 @@ services:
     security_opt:
       - no-new-privileges:true
     environment:
-      PUID: \${PUID:-1000}
-      PGID: \${PGID:-1000}
-      TZ: \${TZ:-Australia/Sydney}
-      CUSTOM_USER: \${WEBTOP_USER:-operator}
-      PASSWORD: \${WEBTOP_PASSWORD:?Run setup_local.py to create a private desktop password}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Australia/Sydney}
+      CUSTOM_USER: ${WEBTOP_USER:-operator}
+      PASSWORD: ${WEBTOP_PASSWORD:?Run setup_local.py to create a private desktop password}
       TITLE: MatrixFlow Linux Desktop
     volumes:
       - ./state/webtop:/config
@@ -31,11 +31,11 @@ services:
     container_name: matrixflow-unified-code
     restart: unless-stopped
     environment:
-      PUID: \${PUID:-1000}
-      PGID: \${PGID:-1000}
-      TZ: \${TZ:-Australia/Sydney}
-      PASSWORD: \${CODE_SERVER_PASSWORD:?Run setup_local.py to create a private editor password}
-      SUDO_PASSWORD: \${CODE_SERVER_PASSWORD}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Australia/Sydney}
+      PASSWORD: ${CODE_SERVER_PASSWORD:?Run setup_local.py to create a private editor password}
+      SUDO_PASSWORD: ${CODE_SERVER_PASSWORD}
       DEFAULT_WORKSPACE: /config/workspace
       TITLE: MatrixFlow Agent Workspaces
     volumes:
