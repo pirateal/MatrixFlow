@@ -102,3 +102,78 @@ def test_invalid_worker_identity_is_rejected(client):
         json={"worker_id": "../root", "display_name": "bad", "architecture": "aarch64"},
     )
     assert response.status_code == 422
+
+
+def test_durable_job_claim_and_lease_completion(client):
+    login = client.post("/api/v1/auth/login", json={"password": "test-operator-password"})
+    csrf = login.json()["csrf_token"]
+    created = client.post(
+        "/api/v1/jobs",
+        headers={"X-CSRF-Token": csrf},
+        json={"job_type": "matrixflow.sha256", "payload": {"data": "hello matrixflow"}, "max_attempts": 2},
+    )
+    assert created.status_code == 200
+    job_id = created.json()["job"]["job_id"]
+    assert created.json()["job"]["status"] == "PENDING"
+
+    enrolled = client.post(
+        "/api/v1/workers/enroll",
+        headers={"Authorization": "Bearer test-worker-enrollment-token-123456"},
+        json={"worker_id": "worker-job-01", "display_name": "Job worker", "architecture": "x86_64"},
+    )
+    worker_token = enrolled.json()["worker_credential"]
+    assert client.post("/api/v1/jobs/claim").status_code == 401
+    claim = client.post("/api/v1/jobs/claim", headers={"Authorization": "Bearer " + worker_token})
+    job = claim.json()["job"]
+    assert job["job_id"] == job_id
+    assert job["status"] == "RUNNING"
+    assert job["attempts"] == 1
+
+    wrong = client.post(
+        f"/api/v1/jobs/{job_id}/complete",
+        headers={"Authorization": "Bearer " + worker_token, "X-Job-Lease": "wrong-lease"},
+        json={"success": True, "result": {"sha256": "not-trusted"}},
+    )
+    assert wrong.status_code == 409
+
+    completed = client.post(
+        f"/api/v1/jobs/{job_id}/complete",
+        headers={"Authorization": "Bearer " + worker_token, "X-Job-Lease": job["lease_token"]},
+        json={"success": True, "result": {"sha256": "abc123", "bytes": 16}},
+    )
+    assert completed.status_code == 200
+    assert completed.json()["status"] == "SUCCEEDED"
+    listed = client.get("/api/v1/jobs").json()["jobs"]
+    assert listed[0]["result"]["sha256"] == "abc123"
+
+
+def test_failed_job_is_requeued_until_attempt_limit(client):
+    login = client.post("/api/v1/auth/login", json={"password": "test-operator-password"})
+    csrf = login.json()["csrf_token"]
+    created = client.post(
+        "/api/v1/jobs",
+        headers={"X-CSRF-Token": csrf},
+        json={"job_type": "matrixflow.cpu_primes", "payload": {"limit": 1000}, "max_attempts": 2},
+    )
+    job_id = created.json()["job"]["job_id"]
+    enrolled = client.post(
+        "/api/v1/workers/enroll",
+        headers={"Authorization": "Bearer test-worker-enrollment-token-123456"},
+        json={"worker_id": "worker-retry-01", "display_name": "Retry worker", "architecture": "aarch64"},
+    )
+    token = enrolled.json()["worker_credential"]
+    first = client.post("/api/v1/jobs/claim", headers={"Authorization": "Bearer " + token}).json()["job"]
+    failed = client.post(
+        f"/api/v1/jobs/{job_id}/complete",
+        headers={"Authorization": "Bearer " + token, "X-Job-Lease": first["lease_token"]},
+        json={"success": False, "error": "simulated transient failure"},
+    )
+    assert failed.json()["status"] == "PENDING"
+    second = client.post("/api/v1/jobs/claim", headers={"Authorization": "Bearer " + token}).json()["job"]
+    assert second["attempts"] == 2
+    failed_again = client.post(
+        f"/api/v1/jobs/{job_id}/complete",
+        headers={"Authorization": "Bearer " + token, "X-Job-Lease": second["lease_token"]},
+        json={"success": False, "error": "second failure"},
+    )
+    assert failed_again.json()["status"] == "FAILED"
