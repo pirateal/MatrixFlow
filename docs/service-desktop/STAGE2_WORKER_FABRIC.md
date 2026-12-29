@@ -89,6 +89,21 @@ Initial allowlisted job types implemented in the worker daemon:
 
 This is a safe built-in task runner, not arbitrary command execution. It is an initial distributed-processing foundation; it is not yet integrated with the MatrixFlow Mux/TUN transport.
 
+
+### Persistent Ubuntu service installation
+
+For a persistent Ubuntu worker, clone the MatrixFlow repository on the worker and run:
+
+```bash
+cd MatrixFlow/experiments/service_desktop
+sudo bash worker/install_worker.sh
+sudo nano /etc/matrixflow/worker.env
+sudo systemctl enable --now matrixflow-worker
+sudo systemctl status matrixflow-worker
+```
+
+Set a unique `MATRIXFLOW_WORKER_ID` and a private HTTPS controller origin in the environment file. The installer creates a dedicated unprivileged `matrixflow-worker` account and a hardened systemd unit. After the first successful enrollment, remove the bootstrap enrollment token from `/etc/matrixflow/worker.env`; the per-worker credential remains in the protected state directory. The worker service has no shell-execution permission or sudo rule.
+
 ## Security and limitations
 
 - Production worker connections require HTTPS. The daemon does not disable TLS certificate validation. The temporary heartbeat transport is for private-network qualification only; it is not the final network architecture.
