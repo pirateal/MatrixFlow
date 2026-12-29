@@ -1,0 +1,108 @@
+name: Matrix BBS Ollama agent lab
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrix-bbs-ollama-agent-lab-v1
+    paths:
+      - "experiments/matrix_bbs/ollama_agent_probe.py"
+      - ".github/workflows/matrix-bbs-ollama-agent-lab.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrix-bbs-ollama-lab-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  model-agent:
+    name: Ollama agent — ${{ matrix.model }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - model: qwen3:1.7b
+            artifact: ollama-qwen3-1-7b
+          - model: qwen2.5:3b
+            artifact: ollama-qwen2-5-3b
+          - model: llama3.2:3b
+            artifact: ollama-llama3-2-3b
+
+    steps:
+      - name: Check out MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          (ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/ollama.log"
+          exit 1
+
+      - name: Download selected model
+        env:
+          OLLAMA_MODEL: ${{ matrix.model }}
+        run: |
+          ollama pull "$OLLAMA_MODEL"
+          ollama list
+
+      - name: Initialise isolated Matrix BBS
+        working-directory: experiments/matrix_bbs
+        run: |
+          DB="$RUNNER_TEMP/matrix-bbs.sqlite3"
+          python bbs.py init --db "$DB" > "$RUNNER_TEMP/bbs-init.txt"
+          AGENT_TOKEN="$(awk -F= '/^AGENT-01_TOKEN=/{print $2}' "$RUNNER_TEMP/bbs-init.txt")"
+          test -n "$AGENT_TOKEN"
+          echo "MATRIX_BBS_TOKEN=$AGENT_TOKEN" >> "$GITHUB_ENV"
+          echo "MATRIX_BBS_DB=$DB" >> "$GITHUB_ENV"
+          (python bbs.py serve --db "$DB" --host 127.0.0.1 --port 8787 > "$RUNNER_TEMP/bbs.log" 2>&1 &)
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8787/health >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/bbs.log"
+          exit 1
+
+      - name: Run real model tool-calling and BBS posting test
+        working-directory: experiments/matrix_bbs
+        env:
+          OLLAMA_MODEL: ${{ matrix.model }}
+          OLLAMA_URL: http://127.0.0.1:11434
+          MATRIX_BBS_URL: http://127.0.0.1:8787
+        run: |
+          python ollama_agent_probe.py 2>&1 | tee "$RUNNER_TEMP/agent-probe.log"
+
+      - name: Capture runner hardware
+        if: always()
+        working-directory: experiments/matrix_bbs
+        run: |
+          python compute_probe.py --output "$RUNNER_TEMP/hardware.json" || true
+
+      - name: Upload model test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}-${{ runner.arch }}
+          path: |
+            ${{ runner.temp }}/agent-probe.log
+            ${{ runner.temp }}/ollama.log
+            ${{ runner.temp }}/bbs.log
+            ${{ runner.temp }}/hardware.json
+          if-no-files-found: warn
