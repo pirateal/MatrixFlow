@@ -53,9 +53,13 @@ jobs:
           ollama show lfm2.5:8b
           ollama show --modelfile lfm2.5:8b > "$RUNNER_TEMP/ollama-modelfile.txt"
 
-      - name: Install OpenCode CLI
+      - name: Install OpenCode CLI into runner-local prefix
         run: |
-          npm install --global opencode-ai
+          mkdir -p "$RUNNER_TEMP/opencode-npm"
+          npm install --global --prefix "$RUNNER_TEMP/opencode-npm" opencode-ai
+          echo "$RUNNER_TEMP/opencode-npm/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/opencode-npm/bin:$PATH"
+          command -v opencode
           opencode --version
           opencode run --help | tee "$RUNNER_TEMP/opencode-help.txt"
 
