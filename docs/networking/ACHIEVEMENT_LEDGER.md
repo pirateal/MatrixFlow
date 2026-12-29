@@ -1,7 +1,7 @@
 # MatrixFlow Networking Achievement Ledger
 
 **Branch:** `matrixflow-internal-network-secure-v1`  
-**Last verified:** 2026-12-29 07:26 UTC
+**Last verified:** 2026-12-29 11:53 UTC
 
 **Purpose:** Durable engineering record. Read this before repeating networking work. Keep this file updated whenever a milestone is implemented, tested, regresses, or is superseded.
 
@@ -558,4 +558,26 @@ Persistent connection measurements:
 - Per-request `response_header_seconds` includes remote tile computation plus response/transport/queueing time; it is not a pure network-latency metric. Keep remote compute time, connection setup, payload receive and response wait distinct in analysis.
 
 Next experiment: portable native C11 Mandelbrot kernel invoked through ctypes (which releases the Python GIL during the C call), with the existing Python scalar implementation retained as the byte-exact serial reference. Compare one, two and four compute slots per runner while keeping transport and SHA-256 checks enabled.
+
+
+## Native C11 8K Mandelbrot run PASSED with verified pixels — 2026-12-29
+
+Hosted workflow [run 52511553446, attempt 2](https://github.com/pirateal/MatrixFlow/actions/runs/52511553446) completed successfully. The first attempt failed before compute because the temporary Cloudflare ingress returned HTTP 530; the failed jobs were retried, and the second attempt passed all six jobs (preflight, controller, and four workers).
+
+Native backend and network qualification:
+- All four Ubuntu 24.04 x86-64 workers compiled and loaded the C11 native kernel (MATRIXFLOW_NATIVE_KERNEL_READY). Reported compile times: worker-01 2.240697 s, worker-02 0.258749 s, worker-03 0.189724 s, worker-04 0.620019 s.
+- The authenticated four-node IPv4 overlay completed all 12 directed peer probes. Each route transferred 16,431 bytes with matching SHA-256; router counters reported 652 packets and zero drops.
+- The production workload ran with native backend, dynamic scheduling, and four configured slots on each worker. Image: 7680 × 4320, 33,177,600 pixels, 8-bit grayscale, max_iter 254, 128 tiles.
+- Distributed wall time: **7.406100 s**. Serial Python reference time: **154.347479 s**. Reported end-to-end ratio versus that Python reference: **20.841×**. Aggregate worker compute time: **4.792220 s**; throughput over wall time: **4,479,766.9 pixels/s**.
+- Image pixel SHA-256: 3fc7dc44b5320fd7befbfa5d2b87902b3c361eec86efbaa67a29e9becf358dd0; reference SHA-256 is exactly the same. The artifact was independently extracted and checked: 7680 × 4320, mode L, PNG, 1,293,722 bytes; file SHA-256 cb9f468b2ec0f59ac61500b4832a514f403b11800c5738e4445ee03e622fcd6a. Artifact ID: 18141448626; name: matrixflow-mandelbrot-52511553446.
+
+Important scheduling qualification:
+- This result proves the native C11 path, output integrity, and four-worker overlay connectivity. It does **not** prove four-node compute scaling. The scheduler assigned worker-01 116/128 tiles (30,044,160 pixels, about 90.6%); workers 02, 03, and 04 each received only four tiles (1,044,480 pixels each).
+- The three remote workers opened four RPC connections each and reused none (new_connections=4, reused_connections=0). Worker-01 accounted for 4.769537 s of the 4.792220 s aggregate worker compute time.
+- Code inspection explains the skew: the dynamic scheduler initially fills each node's slots, then replenishes the slot belonging to whichever node finishes. The local C calls completed before the remote RPCs returned, so worker-01 repeatedly took work from the shared iterator and exhausted it before remote slots could be replenished. This is a scheduling/fairness and per-tile RPC latency issue; the TUN route tests passed.
+- The 20.841× metric is against the Python serial reference and must not be described as a four-node speedup or a native-vs-native A/B result. The native 8K output is verified, but a controlled native single-node versus multi-node benchmark and a fair-share scheduler remain outstanding.
+
+Next performance work:
+- Add a scheduling policy that prevents the local worker from draining the global queue while remote slots are still completing their first assignments, and record per-node work shares and per-slot connection reuse.
+- Benchmark native one-node and multi-node execution on the same runner cohort. Keep the Python scalar byte-exact reference, SHA verification, and secure overlay tests enabled. Do not claim linear or four-node scaling until the work share and timing demonstrate it.
 
