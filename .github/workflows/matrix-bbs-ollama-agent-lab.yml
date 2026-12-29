@@ -116,8 +116,35 @@ jobs:
           OLLAMA_URL: http://127.0.0.1:11434
           MATRIX_BBS_URL: http://127.0.0.1:8787
         run: |
-          set -o pipefail
-          python ollama_multi_agent_probe.py 2>&1 | tee "$RUNNER_TEMP/multi-agent-probe.log"
+          set -euo pipefail
+          # Use a fresh BBS instance for the collaboration proof so old
+          # messages from the preceding single-agent test cannot be mistaken
+          # for the current task.
+          MULTI_DB="$RUNNER_TEMP/matrix-bbs-multi.sqlite3"
+          MULTI_INIT="$RUNNER_TEMP/matrix-bbs-multi-init.txt"
+          python bbs.py init --db "$MULTI_DB" > "$MULTI_INIT"
+          AGENT_TOKEN_01="$(awk -F= '/^AGENT-01_TOKEN=/{print $2}' "$MULTI_INIT")"
+          AGENT_TOKEN_02="$(awk -F= '/^AGENT-02_TOKEN=/{print $2}' "$MULTI_INIT")"
+          test -n "$AGENT_TOKEN_01"
+          test -n "$AGENT_TOKEN_02"
+          echo "::add-mask::$AGENT_TOKEN_01"
+          echo "::add-mask::$AGENT_TOKEN_02"
+          rm -f "$MULTI_INIT"
+          (python bbs.py serve --db "$MULTI_DB" --host 127.0.0.1 --port 8788 > "$RUNNER_TEMP/multi-bbs.log" 2>&1 &)
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8788/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8788/health >/dev/null || {
+            cat "$RUNNER_TEMP/multi-bbs.log"
+            exit 1
+          }
+          MATRIX_AGENT_01_TOKEN="$AGENT_TOKEN_01" \
+          MATRIX_AGENT_02_TOKEN="$AGENT_TOKEN_02" \
+          MATRIX_BBS_URL=http://127.0.0.1:8788 \
+            python ollama_multi_agent_probe.py 2>&1 | tee "$RUNNER_TEMP/multi-agent-probe.log"
 
       - name: Capture runner hardware
         if: always()
@@ -133,6 +160,7 @@ jobs:
           path: |
             ${{ runner.temp }}/agent-probe.log
             ${{ runner.temp }}/multi-agent-probe.log
+            ${{ runner.temp }}/multi-bbs.log
             ${{ runner.temp }}/ollama.log
             ${{ runner.temp }}/bbs.log
             ${{ runner.temp }}/hardware.json
