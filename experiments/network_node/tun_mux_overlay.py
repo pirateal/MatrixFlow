@@ -752,10 +752,6 @@ def worker_main(args):
                     )))
             except Exception as exc:
                 failures.append(exc)
-            finally:
-                # Keep both packet directions alive after this node's own
-                # probes: peers may still be probing it and need TCP replies.
-                pass
 
         test_thread = threading.Thread(target=run_tests, daemon=True)
         test_thread.start()
