@@ -27,4 +27,4 @@ GitHub Actions validates Ubuntu x86-64 and ARM64 and compares deterministic outp
 
 ## Limits
 
-No physical holographic plate, laser, microscope, interferometer or nonlinear material is modelled. The phase lens is an ideal scalar diffractive element. The fragment experiment does not yet model changing observation angle or a full 3D object. The numerical model must pass its own tests before being used to infer physical device performance.
+No physical holographic plate, laser, microscope, interferometer or nonlinear material is modelled. The phase lens is an ideal scalar diffractive element. The fragment experiment uses a 2D scalar object field and a cropped recording aperture; it does not yet model a full 3D object, depth parallax or angular viewing zones. The numerical model must pass its own tests before being used to infer physical device performance.
