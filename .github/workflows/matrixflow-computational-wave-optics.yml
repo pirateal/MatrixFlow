@@ -75,7 +75,10 @@ jobs:
                  ("multiplane-x86_64.json","multiplane-aarch64.json")]
           def same(a,b,path="root"):
               if isinstance(a,dict) and isinstance(b,dict):
-                  assert a.keys()==b.keys(),path
+                  if path=="root":
+                  a={k:v for k,v in a.items() if k not in ("environment","elapsed_seconds")}
+                  b={k:v for k,v in b.items() if k not in ("environment","elapsed_seconds")}
+              assert a.keys()==b.keys(),path
                   for k in a:same(a[k],b[k],path+"."+k)
               elif isinstance(a,list) and isinstance(b,list):
                   assert len(a)==len(b),path
@@ -85,5 +88,5 @@ jobs:
               else: assert a==b,(path,a,b)
           for x,y in pairs:
               same(data[x],data[y])
-          print("x86-64 and ARM64 wave-optics and multi-plane outputs match.")
+          print("x86-64 and ARM64 deterministic physics outputs match; runtime and host metadata excluded.")
           PY
