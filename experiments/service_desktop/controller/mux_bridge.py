@@ -57,10 +57,12 @@ def worker_proof(credential, nonce, worker_id):
 def validate_worker_credential(session_factory, worker_id, credential, enrollment_token=None):
     if not isinstance(worker_id, str) or not worker_id or len(worker_id) > 96:
         return False
-    if not isinstance(credential, str) or len(credential) < 32 or len(credential) > 256:
+    if not isinstance(credential, str) or len(credential) > 256:
         return False
-    if enrollment_token and hmac.compare_digest(credential, enrollment_token):
+    if enrollment_token and len(credential) >= 24 and hmac.compare_digest(credential, enrollment_token):
         return True
+    if len(credential) < 32:
+        return False
     with session_factory() as db:
         row = db.get(Worker, worker_id)
         if row is None or not row.worker_token_hash:
