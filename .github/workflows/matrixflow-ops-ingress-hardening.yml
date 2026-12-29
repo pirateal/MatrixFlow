@@ -1,0 +1,50 @@
+name: MatrixFlow Operations Console — ingress hardening tests
+
+on:
+  push:
+    branches: [matrixflow-ops-ingress-hardening-v1]
+    paths:
+      - "experiments/ops_console/qualify_public_ingress.py"
+      - "experiments/network_node/ingress_watchdog.py"
+      - "experiments/network_node/ingress_watchdog_test.py"
+      - ".github/workflows/matrixflow-ops-ingress-hardening.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-ops-ingress-hardening-v1
+  cancel-in-progress: true
+
+jobs:
+  ingress-hardening:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile ingress modules and run regression tests
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            experiments/ops_console/qualify_public_ingress.py \
+            experiments/network_node/ingress_watchdog.py \
+            experiments/network_node/ingress_watchdog_test.py
+          python experiments/network_node/ingress_watchdog_test.py
+          python experiments/ops_console/qualify_public_ingress.py --self-test
+      - name: Check local dashboard origin
+        run: |
+          set -euo pipefail
+          test -s experiments/ops_console/index.html
+          python3 -m http.server --directory experiments/ops_console 8080 --bind 127.0.0.1 >/tmp/mf-hardening-http.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:8080/ -o /tmp/mf-hardening-page.html; then break; fi
+            sleep 1
+          done
+          grep -q 'MatrixFlow Operations Console' /tmp/mf-hardening-page.html
+          echo "LOCAL_DASHBOARD_HTTP_PASS"
