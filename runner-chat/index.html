@@ -14,11 +14,7 @@ small{color:#91a0b8}.status{font-weight:600}
 </style></head><body>
 <h1>MatrixFlow · Multi-Model CPU API</h1>
 <p class="muted">Four CPU threads · 16-GiB runner · one model loaded in RAM at a time</p>
-<div class="panel">
-<h2>Connect</h2>
-<p class="muted">Paste the MATRIXFLOW_ADMIN_TOKEN configured in GitHub repository secrets. It stays in this page's memory and is not saved.</p>
-<div class="row"><input id="token" type="password" placeholder="Bearer token"><button onclick="connect()">Connect</button><span id="status" class="status">Disconnected</span></div>
-</div>
+<div class="panel"><h2>Public API</h2><p class="muted">OpenAI-compatible access · no API key required · temporary public tunnel · six inference requests per minute per IP.</p><span id="status" class="status">Connecting…</span></div>
 <div class="panel">
 <h2>Model selector</h2>
 <div class="row"><select id="model"></select><button onclick="selectModel()">Load selected model</button></div>
@@ -35,19 +31,14 @@ small{color:#91a0b8}.status{font-weight:600}
 <h2>API endpoints</h2>
 <div><code>GET /v1/models</code> — list all selectable models and benchmark metadata</div>
 <div><code>GET /health</code> — active model and runtime state</div>
-<div><code>POST /admin/model</code> — load a model (Bearer token required)</div>
-<div><code>POST /v1/chat/completions</code> — OpenAI-compatible chat (Bearer token required)</div>
+<div><code>POST /admin/model</code> — load a model (no API key required)</div>
+<div><code>POST /v1/chat/completions</code> — OpenAI-compatible chat (no API key required)</div>
 </div>
 <script>
-let token="",catalogue=[];
+let catalogue=[];
 const $=id=>document.getElementById(id);
-const headers=()=>({"Authorization":"Bearer "+token,"Content-Type":"application/json"});
+const headers=()=>({"Content-Type":"application/json"});
 async function getJSON(path,opts={}){const r=await fetch(path,opts);const d=await r.json();if(!r.ok)throw Error(d.error?.message||d.error||r.statusText);return d}
-async function connect(){
- token=$("token").value.trim();if(!token){$("status").textContent="Token required";return}
- try{await loadCatalogue();await getJSON("/admin/model",{headers:headers()});await refreshHealth();$("status").textContent="Connected"}
- catch(e){$("status").textContent=e.message;token=""}
-}
 async function loadCatalogue(){
  const d=await getJSON("/v1/models");catalogue=d.data||[];
  $("model").innerHTML="";
@@ -60,13 +51,11 @@ async function refreshHealth(){
  if(d.active_model)$("model").value=d.active_model;
 }
 async function selectModel(){
- if(!token)return alert("Connect first");
  const tag=$("model").value;$("status").textContent="Loading "+tag+"…";
  try{const d=await getJSON("/admin/model",{method:"POST",headers:headers(),body:JSON.stringify({model:tag})});await refreshHealth();$("status").textContent=d.changed?"Loaded "+tag:"Already active: "+tag}
  catch(e){$("status").textContent=e.message}
 }
 async function chat(){
- if(!token)return alert("Connect first");
  $("chatstatus").textContent="Generating…";$("output").textContent="";
  try{
   const d=await getJSON("/v1/chat/completions",{method:"POST",headers:headers(),body:JSON.stringify({
@@ -76,4 +65,5 @@ async function chat(){
   await refreshHealth();
  }catch(e){$("output").textContent=e.message;$("chatstatus").textContent="Request failed"}
 }
+window.addEventListener("DOMContentLoaded",async()=>{try{await loadCatalogue();await refreshHealth();$("status").textContent="Connected · public API";}catch(e){$("status").textContent=e.message;}});
 </script></body></html>
