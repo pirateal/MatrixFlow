@@ -79,6 +79,11 @@ jobs:
             -addext "extendedKeyUsage=serverAuth"
           chmod 600 "$RUNNER_TEMP/matrixflow-controller.key"
           chmod 644 "$RUNNER_TEMP/matrixflow-controller.crt"
+      - name: Install Cloudflare fallback client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
       - name: Supervise Pinggy ingress and run three-generation recovery qualification
         shell: bash
         run: |
@@ -92,8 +97,12 @@ jobs:
             --startup-timeout 90 \
             --health-timeout 60 \
             --health-interval 1 \
+            --health-check-interval 15 \
+            --health-check-timeout 12 \
             --restart-delay 2 \
             --max-restarts 5 \
+            --fallback-provider cloudflare \
+            --fallback-on-injected-drop \
             --drop-after-seconds 420 \
             > "$WATCHDOG_LOG" 2>&1 &
           WATCHDOG_PID=$!
