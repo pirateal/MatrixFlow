@@ -119,9 +119,9 @@ def blur_image(image: np.ndarray, passes: int) -> np.ndarray:
     out = image.astype(np.complex64, copy=True)
     for _ in range(passes):
         padded = np.pad(out, ((0, 0), (1, 1)), mode="reflect")
-        out = (0.25 * padded[:, :-2] + 0.50 * padded[:, 1:-1] + 0.25 * padded[:, 2:]).astype(np.complex64)
+        out = (0.10 * padded[:, :-2] + 0.80 * padded[:, 1:-1] + 0.10 * padded[:, 2:]).astype(np.complex64)
         padded = np.pad(out, ((1, 1), (0, 0)), mode="reflect")
-        out = (0.25 * padded[:-2, :] + 0.50 * padded[1:-1, :] + 0.25 * padded[2:, :]).astype(np.complex64)
+        out = (0.10 * padded[:-2, :] + 0.80 * padded[1:-1, :] + 0.10 * padded[2:, :]).astype(np.complex64)
     return out
 
 def impairment_for_page(page_id: int, severity: str) -> dict:
