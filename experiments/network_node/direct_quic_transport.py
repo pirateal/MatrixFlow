@@ -240,6 +240,9 @@ async def _run_client(sock, *, peer_endpoint, server_name, ca_pem, session):
 
     handshake_started = time.perf_counter()
     try:
+        # Let the remote peer finish switching the already-punched socket
+        # from diagnostic probe handling to its QUIC listener.
+        await asyncio.sleep(2.0)
         protocol.connect(peer_endpoint)
         await asyncio.wait_for(protocol.wait_connected(), timeout=CONNECTION_TIMEOUT)
         handshake_ms = round((time.perf_counter() - handshake_started) * 1000.0, 3)
