@@ -110,7 +110,8 @@ class MuxBridgeServer:
         try:
             tls = self.context.wrap_socket(raw, server_side=True)
             tls.settimeout(10)
-            _send_json(tls, {"type": "challenge", "nonce": secrets.token_hex(32)})
+            nonce = secrets.token_hex(32)
+            _send_json(tls, {"type": "challenge", "nonce": nonce})
             hello = _recv_json(tls)
             worker_id = hello.get("worker_id")
             nonce = hello.get("nonce")
@@ -120,7 +121,7 @@ class MuxBridgeServer:
             # one-time proof derived from the enrolled credential via DB hash is
             # not reversible, so use the challenge response endpoint below.
             credential = hello.get("credential")
-            if (hello.get("type") != "hello" or not isinstance(nonce, str)
+            if (hello.get("type") != "hello" or hello.get("nonce") != nonce
                     or not isinstance(proof, str)
                     or not validate_worker_credential(self.session_factory, worker_id, credential)
                     or not hmac.compare_digest(proof, worker_proof(credential, nonce, worker_id))):
