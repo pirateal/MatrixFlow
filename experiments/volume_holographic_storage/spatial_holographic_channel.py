@@ -55,7 +55,11 @@ def page_layout(page_id: int, payload: bytes) -> tuple[np.ndarray, dict]:
     if len(payload) != PAYLOAD_BYTES:
         raise ValueError(f"payload must be exactly {PAYLOAD_BYTES} bytes")
     marker_mask, marker_values = marker_layout(page_id)
-    available = np.flatnonzero(~marker_mask.reshape(-1))
+    # Keep all calibration and payload symbols inside a 10-pixel guard band.
+    # This leaves the corner fiducials visible under the supported small shifts/rotations.
+    interior = np.zeros((PAGE_SIZE, PAGE_SIZE), dtype=bool)
+    interior[10:PAGE_SIZE - 10, 10:PAGE_SIZE - 10] = True
+    available = np.flatnonzero((interior & ~marker_mask).reshape(-1))
     rng = np.random.default_rng((0x4D46504C ^ (page_id * 0x9E3779B1)) & 0xFFFFFFFF)
     order = rng.permutation(available)
     pilot_indices = order[:PILOT_BITS]
