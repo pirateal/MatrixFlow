@@ -34,6 +34,54 @@ Next acceptance evidence for run 52461849617: endpoint allocation, four authenti
 
 **Purpose:** Durable engineering record. Read this before repeating networking work. Keep this file updated whenever a milestone is implemented, tested, regresses, or is superseded.
 
+## Secure four-runner distributed Slurm benchmark PASSED — 2026-12-29
+
+Hosted qualification: [run 52462432084](https://github.com/pirateal/MatrixFlow/actions/runs/52462432084) completed successfully with all six jobs (preflight, controller, and four workers).
+
+The workload ran through the secure Cloudflare WebSocket ingress and MatrixFlow authenticated IPv4 TUN overlay. Slurm/MUNGE configured four independent Ubuntu 24.04 runner VMs, registered as worker-01 through worker-04. Each reported four visible logical CPUs. The benchmark ran 3,000,000,000 iterations per segment, 12,000,000,000 total. One warm-up and three measured repetitions were run in serial, one-node/four-task, and four-node/four-task modes. All four checksums matched across every mode:
+- Segment 0: `aeb181a2bd0e9c15`
+- Segment 1: `77dffd6591e2edab`
+- Segment 2: `44c1945b184d7706`
+- Segment 3: `5614a2ea377f43d1`
+
+Median compute critical paths:
+- Serial one task: 29.478 s.
+- One runner, four tasks: 7.996 s.
+- Four runners, four tasks: 7.370 s.
+
+Derived compute-only ratios:
+- Four nodes vs serial: 4.00×.
+- Four nodes vs one-node/four-task: 1.085× (about 8.5% faster).
+
+Median full `srun` wall times:
+- Serial: 40.883 s.
+- One node/four tasks: 8.089 s.
+- Four nodes/four tasks: 11.102 s.
+
+The four-node run therefore beat serial compute substantially and beat the one-node parallel critical path modestly, but its end-to-end wall time was about 1.37× slower than one-node/four-task because it incurred 3.732 s estimated launch/scheduling overhead versus 0.092 s locally. Do not claim distributed execution always speeds up jobs. Larger compute-per-task or more communication-efficient workloads are required to amortize orchestration cost.
+
+The workers all emitted `SLURM_OVERLAY_WORKER_PASS`; worker-01 reported `MATRIXFLOW_SLURM_BENCHMARK_PASS`, the controller received the result, and all three peer workers acknowledged completion.
+
+## Cloudflare and Pinggy worker-disconnect recovery — confirmed
+
+In addition to the earlier recovery run 52460396535:
+- [Pinggy raw TCP recovery run 52461849617](https://github.com/pirateal/MatrixFlow/actions/runs/52461849617) passed all six jobs and completed two full generations across four hosted runners.
+- [Cloudflare recovery run 52461849622](https://github.com/pirateal/MatrixFlow/actions/runs/52461849622) passed all six jobs and completed two full generations across four hosted runners.
+- Both transports carried all 12 directed transfers in each generation, 16,431 bytes each with SHA-256 verification, all four workers reauthenticated to the new generation, and all workers completed successfully.
+- These runs establish equivalence for the tested four-node worker-disconnect recovery path. Pinggy remains an experimental temporary ingress; Cloudflare Quick Tunnel remains the established baseline. Neither is a production named tunnel configuration.
+
+## Ingress-process restart qualification — active, not yet passed
+
+The new implementation adds `experiments/network_node/ingress_watchdog.py`, which supervises Cloudflare or Pinggy tunnel processes, parses a changing endpoint, and atomically publishes the latest endpoint plus a tunnel generation in a state file. The controller now optionally consumes that state file and can distinguish a single worker session loss from a relay-wide outage by collecting per-worker MuxTunnel failure callbacks.
+
+Commits:
+- `3fae037bc813fe6b42f985621a5e1f61e4ee7b0e` — ingress watchdog.
+- `17e60e758347132c25bb5a575797c601680aa168` — watchdog parser/state tests.
+- `1b74a1307ceabb2a510833d9a5bf46ee22dec129` — controller consumes replacement ingress state and tracks relay-wide worker failure quorum.
+- `7c87e43709dc858e5ad564b963e2ad8759f9e212` — three-generation Cloudflare relay-failure workflow.
+
+[Cloudflare ingress-restart qualification run 52463287073](https://github.com/pirateal/MatrixFlow/actions/runs/52463287073) has passed its initial preflight and is queued/running. It deliberately terminates the first Cloudflare Quick Tunnel after 420 seconds, expects a new endpoint to be obtained, and requires the controller to reform generation 3 after the first worker-disconnect recovery in generation 2. Do not mark relay restart recovery achieved until logs show the watchdog's injected drop, a new ingress endpoint generation, relay-wide failure quorum, generation-3 rendezvous and four-worker authentication, 12 generation-3 directed transfers, clean worker completion, and all six jobs successful.
+
 ## Recovery qualification PASSED — 2026-12-29 06:02 UTC
 
 The corrected hosted recovery qualification [run 52460396535](https://github.com/pirateal/MatrixFlow/actions/runs/52460396535) completed successfully. All six jobs passed: preflight, controller, and four independent workers.
