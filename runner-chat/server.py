@@ -128,37 +128,100 @@ def enforce_rate_limit(req):
     bucket.append(now)
     return None
 
+def normalize_openai_messages(messages):
+    normalized=[]
+    for original in messages:
+        if not isinstance(original,dict): raise ValueError('each messages entry must be an object')
+        msg=dict(original)
+        if msg.get('role')=='assistant' and msg.get('content') is None: msg['content']=''
+        for tc in msg.get('tool_calls') or []:
+            fn=tc.get('function') or {}; args=fn.get('arguments')
+            if isinstance(args,str):
+                raw=args.strip()
+                if not raw: fn['arguments']={}
+                else:
+                    try: parsed=json.loads(raw)
+                    except json.JSONDecodeError as exc: raise ValueError(f'Invalid JSON in tool_calls function.arguments: {args}') from exc
+                    if not isinstance(parsed,dict): raise ValueError('tool_calls function.arguments must decode to a JSON object')
+                    fn['arguments']=parsed
+                tc['function']=fn
+        normalized.append(msg)
+    return normalized
+
+def split_reasoning(content):
+    if not isinstance(content,str): return content,None
+    blocks=re.findall(r'<think>(.*?)</think>',content,flags=re.I|re.S)
+    if not blocks: return content,None
+    visible=re.sub(r'<think>.*?</think>','',content,flags=re.I|re.S).strip()
+    return visible,'\n'.join(x.strip() for x in blocks if x.strip()) or None
+
+def openai_tool_calls(calls):
+    result=[]
+    for t in calls or []:
+        fn=t.get('function') or {}; args=fn.get('arguments',{})
+        if not isinstance(args,str): args=json.dumps(args if isinstance(args,dict) else {},separators=(',',':'))
+        result.append({'id':'call_'+uuid.uuid4().hex[:12],'type':'function','function':{'name':fn.get('name') or 'unknown','arguments':args}})
+    return result
+
 async def openai_chat(req):
-    limited=enforce_rate_limit(req)
-    if limited: return limited
-    body=await req.json(); messages=body.get("messages",[])
-    if not isinstance(messages,list) or not messages: return out({"error":{"message":"messages must be a non-empty array"}},400)
-    tag=body.get("model") or ACTIVE
-    if tag not in SELECTABLE: return out({"error":{"message":"unknown/non-selectable model","selectable_models":list(SELECTABLE)}},400)
+    try: body=await req.json()
+    except Exception: return out({'error':{'message':'Request body must be valid JSON','type':'invalid_request_error'}},400)
+    messages=body.get('messages',[])
+    if not isinstance(messages,list) or not messages: return out({'error':{'message':'messages must be a non-empty array','type':'invalid_request_error'}},400)
+    try: messages=normalize_openai_messages(messages)
+    except ValueError as e: return out({'error':{'message':str(e),'type':'invalid_request_error'}},400)
+    tag=body.get('model') or ACTIVE
+    if tag not in SELECTABLE: return out({'error':{'message':'unknown/non-selectable model','selectable_models':list(SELECTABLE)}},400)
+    max_tokens=body.get('max_completion_tokens',body.get('max_tokens'))
+    if max_tokens is not None and (isinstance(max_tokens,bool) or not isinstance(max_tokens,int) or max_tokens<1): return out({'error':{'message':'max_tokens/max_completion_tokens must be a positive integer','type':'invalid_request_error'}},400)
+    stream=body.get('stream',False)
+    if not isinstance(stream,bool): return out({'error':{'message':'stream must be a boolean','type':'invalid_request_error'}},400)
     async with LOCK:
         if tag!=ACTIVE:
             try: await switch_locked(tag)
-            except Exception as e: return out({"error":{"message":"model switch failed","detail":str(e)}},502)
-        if LOADED!=ACTIVE: return out({"error":"no model loaded"},503)
-        payload={"model":ACTIVE,"messages":messages,"stream":False,"keep_alive":-1,"options":opts()}
-        tools=convert_tools(body.get("tools"))
-        if tools: payload["tools"]=tools
-        started=time.perf_counter()
+            except Exception as e: return out({'error':{'message':'model switch failed','detail':str(e),'type':'server_error'}},502)
+        if LOADED!=ACTIVE: return out({'error':{'message':'no model loaded','type':'server_error'}},503)
+        options=opts()
+        if max_tokens is not None: options['num_predict']=max_tokens
+        payload={'model':ACTIVE,'messages':messages,'stream':stream,'keep_alive':-1,'options':options}
+        tools=convert_tools(body.get('tools'))
+        if tools: payload['tools']=tools
+        completion_id='chatcmpl-'+uuid.uuid4().hex; created=int(time.time())
         try:
-            data=await ollama("/api/chat",payload,None); msg=data.get("message",{})
-            message={"role":"assistant","content":msg.get("content") or None}
-            if msg.get("tool_calls"):
-                message["tool_calls"]=[{"id":"call_"+uuid.uuid4().hex[:12],"type":"function",
-                  "function":{"name":t.get("function",{}).get("name"),
-                  "arguments":(t.get("function",{}).get("arguments") if isinstance(t.get("function",{}).get("arguments"),str) else json.dumps(t.get("function",{}).get("arguments",{})))}} for t in msg["tool_calls"]]
-            pn=data.get("prompt_eval_count",0); cn=data.get("eval_count",0)
-            return out({"id":"chatcmpl-"+uuid.uuid4().hex,"object":"chat.completion","created":int(time.time()),
-              "model":ACTIVE,"choices":[{"index":0,"message":message,
-              "finish_reason":"tool_calls" if msg.get("tool_calls") else "stop"}],
-              "usage":{"prompt_tokens":pn,"completion_tokens":cn,"total_tokens":pn+cn},
-              "matrixflow":{"total_seconds":round(time.perf_counter()-started,3),
-              "tokens_per_second":round(cn/(data.get("eval_duration",1)/1e9),2) if data.get("eval_duration") else None}})
-        except Exception as e: return out({"error":{"message":str(e),"type":"server_error"}},502)
+            if stream:
+                response=web.StreamResponse(headers={'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive','X-Accel-Buffering':'no'})
+                await response.prepare(req); sent_role=False; finish='stop'
+                async with ClientSession() as session:
+                    async with session.post(OLLAMA+'/api/chat',json=payload,timeout=None) as upstream:
+                        if upstream.status>=400: raise RuntimeError('Ollama returned HTTP '+str(upstream.status)+': '+await upstream.text())
+                        async for raw in upstream.content:
+                            if not raw.strip(): continue
+                            item=json.loads(raw); msg=item.get('message') or {}; delta={}
+                            if not sent_role: delta['role']='assistant'; sent_role=True
+                            content,reasoning=split_reasoning(msg.get('content') or '')
+                            if content: delta['content']=content
+                            if reasoning: delta['reasoning_content']=reasoning
+                            calls=msg.get('tool_calls') or []
+                            if calls:
+                                finish='tool_calls'
+                                delta['tool_calls']=[{'index':i,'id':'call_'+uuid.uuid4().hex[:12],'type':'function','function':{'name':(c.get('function') or {}).get('name') or 'unknown','arguments':json.dumps((c.get('function') or {}).get('arguments') or {},separators=(',',':'))}} for i,c in enumerate(calls)]
+                            if delta:
+                                chunk={'id':completion_id,'object':'chat.completion.chunk','created':created,'model':ACTIVE,'choices':[{'index':0,'delta':delta,'finish_reason':None}]}
+                                await response.write(('data: '+json.dumps(chunk,ensure_ascii=False)+'\n\n').encode())
+                            if item.get('done'):
+                                usage={'prompt_tokens':item.get('prompt_eval_count',0),'completion_tokens':item.get('eval_count',0)}
+                                tail={'id':completion_id,'object':'chat.completion.chunk','created':created,'model':ACTIVE,'choices':[{'index':0,'delta':{},'finish_reason':finish}],'usage':{**usage,'total_tokens':usage['prompt_tokens']+usage['completion_tokens']}}
+                                await response.write(('data: '+json.dumps(tail)+'\n\n').encode()); break
+                await response.write(b'data: [DONE]\n\n'); await response.write_eof(); return response
+            data=await ollama('/api/chat',payload,None); msg=data.get('message',{})
+            content,reasoning=split_reasoning(msg.get('content')); message={'role':'assistant','content':content or None}
+            if reasoning: message['reasoning_content']=reasoning
+            if msg.get('tool_calls'): message['tool_calls']=openai_tool_calls(msg['tool_calls'])
+            pn=data.get('prompt_eval_count',0); cn=data.get('eval_count',0)
+            return out({'id':completion_id,'object':'chat.completion','created':created,'model':ACTIVE,'choices':[{'index':0,'message':message,'finish_reason':'tool_calls' if msg.get('tool_calls') else 'stop'}],'usage':{'prompt_tokens':pn,'completion_tokens':cn,'total_tokens':pn+cn}})
+        except Exception as e:
+            print('OpenAI proxy error',repr(e),flush=True)
+            return out({'error':{'message':str(e),'type':'server_error'}},502)
 
 async def browser_chat(req):
     if not authorized(req): return auth_error()
