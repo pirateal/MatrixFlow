@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import http.client
 import json
 import uuid
 import os
@@ -48,6 +49,14 @@ class FP4BatchCreate(BaseModel):
     repetitions: int = Field(default=1, ge=1, le=64)
     mode: Literal["alu4", "lut2"] = "alu4"
     max_attempts: int = Field(default=3, ge=1, le=10)
+
+
+class AIChatRequest(BaseModel):
+    model: str = Field(min_length=1, max_length=160)
+    messages: list[dict] = Field(min_length=1, max_length=32)
+    worker_id: str | None = Field(default=None, max_length=96)
+    temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    max_tokens: int = Field(default=512, ge=1, le=4096)
 
 class JobComplete(BaseModel):
     success: bool
@@ -274,6 +283,113 @@ def create_app(
                 cpu_total += int((row.telemetry or {}).get("cpu_count", 0) or 0)
                 ram_total += int((row.telemetry or {}).get("ram_total_mb", 0) or 0)
         return {"registered_workers": len(rows), "online_workers": online, "reported_cpu_count": cpu_total, "reported_ram_total_mb": ram_total, "sampled_at": now.isoformat()}
+
+
+    @app.get("/api/v1/models")
+    def list_models(_operator=Depends(require_operator), db: Session = Depends(db_session)):
+        now = datetime.now(timezone.utc)
+        bridge = app.state.mux_bridge
+        inventory = []
+        rows = db.scalars(select(Worker).order_by(Worker.worker_id)).all()
+        for row in rows:
+            seen = row.last_seen_at
+            if seen.tzinfo is None:
+                seen = seen.replace(tzinfo=timezone.utc)
+            age = max(0.0, (now - seen).total_seconds())
+            online = row.state == "ONLINE" and age <= 90
+            ollama = ((row.telemetry or {}).get("services") or {}).get("ollama", {})
+            if not isinstance(ollama, dict):
+                continue
+            mux_connected = bool(bridge and bridge.has_worker(row.worker_id))
+            for model in ollama.get("models", [])[:100]:
+                if not isinstance(model, dict) or not model.get("name"):
+                    continue
+                inventory.append({
+                    "model": str(model["name"])[:160],
+                    "worker_id": row.worker_id,
+                    "size_bytes": int(model.get("size_bytes", 0) or 0),
+                    "worker_state": "ONLINE" if online else "STALE" if row.state == "ONLINE" else row.state,
+                    "ollama_state": ollama.get("state", "UNKNOWN") if online else "UNKNOWN",
+                    "available": bool(online and mux_connected and ollama.get("state") == "RUNNING"),
+                    "mux_connected": mux_connected,
+                    "heartbeat_age_seconds": round(age, 1),
+                })
+        return {"models": inventory}
+
+    @app.post("/api/v1/ai/chat/completions")
+    def ai_chat_completion(payload: AIChatRequest, _operator=Depends(operator_session), db: Session = Depends(db_session)):
+        bridge = app.state.mux_bridge
+        if bridge is None:
+            raise HTTPException(status_code=503, detail="Authenticated MatrixFlow Mux is not enabled")
+        if len(json.dumps(payload.model_dump(), separators=(",", ":"))) > 131072:
+            raise HTTPException(status_code=413, detail="AI request exceeds 128 KiB")
+        for message in payload.messages:
+            if message.get("role") not in ("system", "user", "assistant") or not isinstance(message.get("content"), str):
+                raise HTTPException(status_code=422, detail="messages must contain role and text content")
+            if len(message["content"]) > 32768:
+                raise HTTPException(status_code=422, detail="individual message exceeds 32 KiB")
+        now = datetime.now(timezone.utc)
+        rows = db.scalars(select(Worker).where(Worker.state == "ONLINE").order_by(Worker.worker_id)).all()
+        candidates = []
+        for row in rows:
+            seen = row.last_seen_at
+            if seen.tzinfo is None:
+                seen = seen.replace(tzinfo=timezone.utc)
+            if (now - seen).total_seconds() > 90:
+                continue
+            if payload.worker_id and row.worker_id != payload.worker_id:
+                continue
+            ollama = ((row.telemetry or {}).get("services") or {}).get("ollama", {})
+            names = [str(item.get("name", "")) for item in ollama.get("models", []) if isinstance(item, dict)]
+            if ollama.get("state") == "RUNNING" and payload.model in names and bridge.has_worker(row.worker_id):
+                candidates.append(row)
+        if not candidates:
+            raise HTTPException(status_code=503, detail="No online worker has this model available over MatrixFlow Mux")
+        candidates.sort(key=lambda row: (
+            float((row.telemetry or {}).get("cpu_percent", 0) or 0),
+            row.worker_id,
+        ))
+        worker = candidates[0]
+        stream = None
+        connection = None
+        try:
+            stream = bridge.open_worker_service(worker.worker_id, {"kind": "ollama_api", "version": 1}, timeout=10)
+            stream.settimeout(120)
+
+            class MuxHTTPConnection(http.client.HTTPConnection):
+                def connect(self):
+                    self.sock = stream
+
+            connection = MuxHTTPConnection("ollama-worker", timeout=120)
+            body = json.dumps({
+                "model": payload.model,
+                "messages": payload.messages,
+                "temperature": payload.temperature,
+                "max_tokens": payload.max_tokens,
+                "stream": False,
+            }, separators=(",", ":"))
+            connection.request(
+                "POST", "/v1/chat/completions", body=body,
+                headers={"Content-Type": "application/json", "Connection": "close"},
+            )
+            response = connection.getresponse()
+            raw = response.read(8 * 1024 * 1024 + 1)
+            if len(raw) > 8 * 1024 * 1024:
+                raise HTTPException(status_code=502, detail="Model response exceeds 8 MiB")
+            if response.status < 200 or response.status >= 300:
+                raise HTTPException(status_code=502, detail="Worker Ollama returned HTTP " + str(response.status))
+            result = json.loads(raw.decode("utf-8"))
+            result["matrixflow_worker_id"] = worker.worker_id
+            return result
+        except HTTPException:
+            raise
+        except (OSError, http.client.HTTPException, ValueError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=502, detail="Worker model request failed: " + type(exc).__name__) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+            elif stream is not None:
+                stream.close()
 
     @app.get("/api/v1/services")
     def list_services(_operator=Depends(require_operator), db: Session = Depends(db_session)):
