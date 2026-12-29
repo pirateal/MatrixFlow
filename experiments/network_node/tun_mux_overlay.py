@@ -897,7 +897,31 @@ def _worker_main_once(args):
                 "event": "RECOVERY_TEST_INJECT_DISCONNECT",
                 "worker": node_id, "generation": rendezvous["generation"],
             }), flush=True)
-            time.sleep(max(2.0, float(args.inject_disconnect_delay)))
+            # Keep the worker fully live during the fault-injection delay.
+            # Other workers still need to route TCP probes through this node;
+            # sleeping here would silently black-hole its TUN receive path.
+            disconnect_deadline = (
+                time.monotonic() + max(2.0, float(args.inject_disconnect_delay))
+            )
+            while (time.monotonic() < disconnect_deadline and
+                   not mux._closed.is_set()):
+                readable, _, _ = select.select([stream], [], [], 0.1)
+                if not readable:
+                    if outbound_errors:
+                        raise outbound_errors[0]
+                    continue
+                packet, link_closed = recv_ip_packet_or_shutdown(stream, mux)
+                if link_closed:
+                    break
+                if packet is not None:
+                    _, destination_ip = validate_ipv4(packet)
+                    if destination_ip != virtual_ip:
+                        raise PermissionError(
+                            f"packet for {destination_ip} arrived at {virtual_ip}"
+                        )
+                    os.write(tun_fd, packet)
+                if outbound_errors:
+                    raise outbound_errors[0]
             mux.close(graceful=False)
             return int(rendezvous["generation"])
 
@@ -1108,9 +1132,12 @@ def _worker_main_once(args):
             stream.close()
         os.close(tun_fd)
         echo.shutdown()
+        echo_thread.join(timeout=2)
         echo.server_close()
         if dual_ic_server is not None:
             dual_ic_server.shutdown()
+            if dual_ic_thread is not None:
+                dual_ic_thread.join(timeout=2)
             dual_ic_server.server_close()
     return int(rendezvous["generation"])
 
