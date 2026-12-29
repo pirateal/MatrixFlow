@@ -191,7 +191,26 @@ class Handler(BaseHTTPRequestHandler):
         data=json.dumps(obj,ensure_ascii=False).encode()
         self.send_response(status); self.send_header("Content-Type","application/json; charset=utf-8")
         self.send_header("Content-Length",str(len(data))); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(data)
-    def do_GET(self): self.route("GET")
+    def do_GET(self):
+        # The browser mainframe is served by the same origin as the authenticated API.
+        # Only this fixed file is exposed; no user-controlled filesystem path is accepted.
+        if self.path in ("/", "/mainframe"):
+            page = Path(__file__).with_name("mainframe") / "index.html"
+            try:
+                body = page.read_bytes()
+            except OSError:
+                return self.respond(404, {"error": "MAINFRAME_UI_NOT_INSTALLED"})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.route("GET")
     def do_POST(self): self.route("POST")
     def route(self,method):
         try:
