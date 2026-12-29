@@ -8,6 +8,7 @@ on:
     paths:
       - "experiments/fractal_storage/**"
       - "experiments/reversible_storage/**"
+      - "docs/storage/**"
       - ".github/workflows/matrixflow-reversible-storage-lab.yml"
 
 permissions:
