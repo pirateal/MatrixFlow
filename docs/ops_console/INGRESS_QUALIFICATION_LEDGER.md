@@ -86,7 +86,39 @@ The workflow was probing immediately after the hostname appeared in cloudflared'
 ## Registration-gated rerun — run #52552177053
 
 - [GitHub Actions run #52552177053](https://github.com/pirateal/MatrixFlow/actions/runs/52552177053)
-- Preflight: **PASS**.
+- Preflight: **PASS** — existing MatrixFlow ingress-watchdog tests and local dashboard HTTP checks passed.
 - Cloudflare client installation: **PASS**.
-- Public ingress qualification: **IN PROGRESS** at last observation.
-- This version waits for cloudflared's `Registered tunnel connection` marker before starting DNS/HTTPS probes. The final outcome and provider diagnostics must be appended after the run completes.
+- Quick Tunnel allocation: **PASS** — Cloudflare emitted `https://discounts-prot-democrat-nominations.trycloudflare.com`.
+- Edge registration: **PASS** — cloudflared printed `Registered tunnel connection` before public DNS checks began.
+- External DNS: **FAIL** — all 30 checks over approximately 60 seconds returned no accepted A/AAAA answer from Cloudflare DoH or Google DoH.
+- External HTTPS: **FAIL** — every request failed with `curl: (6) Could not resolve host`.
+- Replacement generation: **NOT TESTED** — first generation did not pass its public HTTPS gate.
+- Interpretation: the earlier hypothesis that checks began before edge registration is disproven for this run. Edge registration and DNS publication are separate states. The run proves the hostname was allocated and the tunnel connected to Cloudflare, but public name resolution did not become available during the bounded test.
+- No URL was published. This was a genuine public-ingress failure, not a cancelled run.
+
+## Confirmed Pinggy private-transport result — run #52541205539
+
+- [GitHub Actions run #52541205539](https://github.com/pirateal/MatrixFlow/actions/runs/52541205539)
+- Four-worker MatrixFlow overlay jobs completed successfully.
+- Controller logs repeatedly reported `INGRESS_PERIODIC_HEALTH_PASS` with provider `pinggy`, generation 1, and status `websocket_and_pinned_tls_pass`.
+- This proves Pinggy's TCP/SSH reverse-link path can carry the MatrixFlow authenticated WebSocket transport and inner pinned TLS in the tested overlay.
+- It does **not** prove that Pinggy serves the Operations Console as a browser-facing public HTTPS website. The existing MatrixFlow command uses `tcp@free.pinggy.io`, which is the raw TCP mode.
+
+## Provider-mode distinction and current qualification — run #52553744039
+
+- [GitHub Actions run #52553744039](https://github.com/pirateal/MatrixFlow/actions/runs/52553744039)
+- Preflight: **PASS** — Python compilation, existing MatrixFlow ingress-watchdog tests, new public-provider command/parser self-tests, and the local dashboard HTTP check passed.
+- The new qualification harness tests providers against the same end-to-end acceptance condition: a public HTTPS GET must return HTTP 200 containing the Operations Console page marker.
+- Cloudflare qualification includes waiting for edge registration, DNS diagnostics for A/AAAA/CNAME through two DoH resolvers, external HTTPS checks, and a second tunnel generation with a different hostname if generation one passes.
+- Pinggy is tested in HTTP mode with `ssh -T -p 443 -R0:localhost:8080 free.pinggy.io`; this is deliberately different from MatrixFlow's raw TCP mode (`tcp@free.pinggy.io`).
+- localhost.run is a further free SSH HTTP/HTTPS reverse-tunnel candidate: `ssh -T -R 80:localhost:8080 nokey@localhost.run`.
+- Public-ingress qualification was **IN PROGRESS** at the time this ledger entry was written. Do not treat the run as passed until the external HTTPS page marker is verified and the preview pointer branch is updated.
+- A provider's announced URL, SSH connection, tunnel registration, or successful MatrixFlow `/mfrpc` WebSocket is not enough to pass the website test.
+- The new test harness and workflow are on this branch only; no changes were made to `main`.
+
+### Provider documentation references
+
+- Cloudflare Quick Tunnels: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/
+- Pinggy HTTP tunnels: https://pinggy.io/docs/http_tunnels/
+- Pinggy TCP tunnels: https://pinggy.io/docs/tcp_tunnels/
+- localhost.run: https://localhost.run/docs/
