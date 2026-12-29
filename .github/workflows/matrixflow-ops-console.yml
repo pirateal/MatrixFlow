@@ -1,0 +1,28 @@
+name: MatrixFlow Operations Console
+on:
+  push:
+    branches: [matrixflow-ops-console-v1]
+    paths:
+      - "experiments/ops_console/**"
+      - ".github/workflows/matrixflow-ops-console.yml"
+  pull_request:
+    paths:
+      - "experiments/ops_console/**"
+      - ".github/workflows/matrixflow-ops-console.yml"
+  workflow_dispatch:
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate telemetry bridge
+        run: python -m unittest discover -s experiments/ops_console -p 'test_*.py' -v
+      - name: Validate dashboard assets
+        run: |
+          test -s experiments/ops_console/index.html
+          grep -q 'DEMO TELEMETRY' experiments/ops_console/index.html
+          grep -q '/api/v1/status' experiments/ops_console/index.html
+          grep -q 'READ ONLY' experiments/ops_console/index.html
