@@ -50,6 +50,7 @@ jobs:
         run: |
           python -m compileall -q experiments/service_desktop/controller
           python -m py_compile experiments/service_desktop/worker/matrixflow_worker.py
+          bash -n experiments/service_desktop/worker/install_worker.sh
       - name: Run API and heartbeat tests
         working-directory: experiments/service_desktop/controller
         run: pytest -q
