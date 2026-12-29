@@ -154,6 +154,8 @@ class MuxTunnel:
                     # Acknowledge before closing so the sender knows the
                     # orderly shutdown marker was consumed by the peer.
                     self._send({"t": "SHUTDOWN_ACK", "id": 0})
+                    print("MUX_SHUTDOWN_ACK_SENT", flush=True)
+                    print("MUX_SHUTDOWN_RECEIVED", flush=True)
                     self._closed.set()
                     with self._lock:
                         states = list(self._streams.values())
@@ -168,6 +170,7 @@ class MuxTunnel:
                     if sid != 0:
                         raise ValueError("invalid transport shutdown acknowledgement")
                     self._shutdown_ack.set()
+                    print("MUX_SHUTDOWN_ACK_RECEIVED", flush=True)
                     self._closed.set()
                     return
                 elif typ == "CLOSE":
@@ -291,12 +294,15 @@ class MuxTunnel:
                     try:
                         self.transport.sendall(struct.pack("!I", len(raw)) + raw)
                         sent_shutdown = True
-                    except OSError:
+                        print("MUX_SHUTDOWN_SENT", flush=True)
+                    except OSError as exc:
+                        print("MUX_SHUTDOWN_SEND_ERROR " + type(exc).__name__ + " " + str(exc)[:160], flush=True)
                         pass
                 else:
                     self._closed.set()
         if sent_shutdown:
-            self._shutdown_ack.wait(max(0.0, float(shutdown_timeout)))
+            acknowledged = self._shutdown_ack.wait(max(0.0, float(shutdown_timeout)))
+            print("MUX_SHUTDOWN_ACK_WAIT " + ("received" if acknowledged else "timeout"), flush=True)
         self._closed.set()
         try:
             self.transport.shutdown(socket.SHUT_RDWR)
