@@ -410,6 +410,7 @@ class OverlayController:
             ws.settimeout(15)
             nonce = os.urandom(24).hex()
             generation = self.generation_fence.snapshot()
+            generation_failed_event = self.generation_failed
             send_frame(ws, {"type": "challenge", "nonce": nonce,
                             "generation": generation.generation,
                             "epoch": generation.epoch})
@@ -502,7 +503,7 @@ class OverlayController:
             # A post-READY failure wakes every handler in this generation so
             # the controller supervisor can drain the complete generation.
             while not self.done.is_set():
-                if self.generation_failed.wait(0.25):
+                if generation_failed_event.wait(0.25):
                     break
 
         except Exception as exc:
@@ -606,7 +607,10 @@ class OverlayController:
         # router rather than trying to reuse queues or sockets from old links.
         self.router = OverlayRouter()
         self.ready.clear()
-        self.generation_failed.clear()
+        # Replace, do not clear, the event. Old handler threads retain the
+        # generation-specific event they are waiting on and cannot miss the
+        # transition if they are descheduled during the drain.
+        self.generation_failed = threading.Event()
         self.generation_failure = None
         next_generation = self.generation_fence.reform()
         print(json.dumps({
