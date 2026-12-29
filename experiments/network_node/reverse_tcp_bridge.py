@@ -574,15 +574,23 @@ class BridgeController:
                 # A failed pre-formation session must not reserve the worker ID.
                 # Only remove the slot if it still belongs to this exact stream;
                 # never let a late handler tear down a replacement connection.
-                with self.lock:
-                    if node_id is not None and self.pending.get(node_id) is ws:
-                        self.pending.pop(node_id, None)
+                self.release_pending_worker(node_id, ws)
                 ws.close()
             else:
                 try:
                     conn.close()
                 except OSError:
                     pass
+
+    def release_pending_worker(self, node_id, stream):
+        """Free a failed pre-ready identity only when it still owns that slot."""
+        if node_id is None:
+            return False
+        with self.lock:
+            if self.ready.is_set() or self.pending.get(node_id) is not stream:
+                return False
+            self.pending.pop(node_id, None)
+            return True
 
     def route_open(self, source, metadata):
         kind = metadata.get("kind")
