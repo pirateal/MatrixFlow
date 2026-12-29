@@ -87,7 +87,7 @@ jobs:
                 cat "$logfile"
                 return 1
               fi
-              url="$(grep -Eo 'https://[a-z0-9-]+\\.trycloudflare\\.com' "$logfile" | head -n1 || true)"
+              url="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$logfile" | head -n1 || true)"
               if [ -n "$url" ]; then
                 printf '%s' "$url"
                 return 0
