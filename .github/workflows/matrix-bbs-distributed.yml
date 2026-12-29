@@ -188,9 +188,9 @@ jobs:
             --issue-number 544 --timeout 300 --test-timeout 70 --probe-delay "${{ matrix.probe_delay }}" \
             > "$OVERLAY_LOG" 2>&1 &
           OVERLAY_PID=$!
-          # Keep application HTTP traffic out of the overlay's own all-to-all
-          # TCP qualification window. Every VM must publish its local pass
-          # marker before the BBS worker/dispatcher starts exchanging payloads.
+          # The network worker emits this marker only after the controller has
+          # registered all four TUN links and sent this node its generation/epoch-
+          # scoped fabric_ready MuxTunnel OPEN. Keep BBS traffic behind that barrier.
           for attempt in $(seq 1 120); do
             if grep -q "OVERLAY_TCP_REACHABILITY_PASS" "$OVERLAY_LOG"; then break; fi
             if ! ps -p "$OVERLAY_PID" >/dev/null 2>&1; then
