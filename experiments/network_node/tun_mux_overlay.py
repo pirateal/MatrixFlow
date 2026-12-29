@@ -23,6 +23,7 @@ from overlay_generation import OverlayGenerationFence
 from secure_tls_stream import TLSByteStream, certificate_sha256
 from dual_ic import Server as DualICServer, Client as DualICClient, transform as dual_ic_transform
 from ingress_watchdog import read_ready_state
+from mandelbrot_overlay import MandelbrotTileServer, run_distributed_mandelbrot
 from reverse_tcp_bridge import (
     accept_websocket,
     connect_websocket_retry,
@@ -153,6 +154,8 @@ class OverlayRouter:
         self.reports_ready = threading.Event()
         self.slurm_done = threading.Event()
         self.slurm_completion = None
+        self.mandelbrot_done = threading.Event()
+        self.mandelbrot_completion = None
         self.closed = False
 
     def register_link(self, node_id, stream_socket, start_reader=True):
@@ -279,6 +282,64 @@ class OverlayRouter:
                               "peer_tests": len(results)}), flush=True)
             mux_end, closed_end = socket.socketpair()
             closed_end.close()
+            return mux_end
+
+        if kind == "mandelbrot_complete":
+            if source_node != "worker-01" or metadata.get("node_id") != source_node:
+                raise PermissionError("only worker-01 may report Mandelbrot completion")
+            status = metadata.get("status")
+            detail = metadata.get("detail", "")
+            report = metadata.get("report")
+            if status not in ("done", "failed"):
+                raise ValueError("invalid Mandelbrot completion status")
+            if not isinstance(detail, str) or len(detail) > 1200:
+                raise ValueError("invalid Mandelbrot completion detail")
+            if status == "done":
+                if not isinstance(report, dict):
+                    raise ValueError("successful Mandelbrot completion requires a report")
+                digest = report.get("image_sha256")
+                reference = report.get("reference_sha256")
+                workers = report.get("workers")
+                tiles = report.get("tiles")
+                pixels = report.get("total_pixels")
+                if (not isinstance(digest, str) or len(digest) != 64 or digest != reference or
+                        type(pixels) is not int or pixels <= 0 or pixels > 1_048_576 or
+                        not isinstance(workers, list) or set(workers) != set(self.node_ips) or
+                        not isinstance(tiles, dict) or set(tiles) != set(self.node_ips)):
+                    raise ValueError("Mandelbrot result failed coordinator validation")
+                if any(not isinstance(tile, dict) or
+                       not isinstance(tile.get("sha256"), str) or len(tile["sha256"]) != 64
+                       for tile in tiles.values()):
+                    raise ValueError("Mandelbrot tile digest metadata is invalid")
+            if report is not None and (
+                not isinstance(report, dict) or
+                len(json.dumps(report, sort_keys=True)) > 8192
+            ):
+                raise ValueError("Mandelbrot report is invalid or too large")
+            completion = {"worker": source_node, "status": status,
+                          "detail": detail, "report": report}
+            with self.lock:
+                if self.mandelbrot_completion is not None:
+                    raise PermissionError("Mandelbrot completion was already reported")
+                self.mandelbrot_completion = completion
+            print("MANDELBROT_COMPLETION_RECEIVED " +
+                  json.dumps(completion, sort_keys=True), flush=True)
+            mux_end, ack_end = socket.socketpair()
+
+            def confirm_mandelbrot_completion():
+                try:
+                    ack_end.settimeout(10)
+                    if ack_end.recv(16) != b"ACK":
+                        raise PermissionError("Mandelbrot completion acknowledgement is invalid")
+                    self.mandelbrot_done.set()
+                    print("MANDELBROT_COMPLETION_ACKED " + source_node, flush=True)
+                except (OSError, ConnectionError, PermissionError) as exc:
+                    print("MANDELBROT_COMPLETION_ACK_ERROR " +
+                          type(exc).__name__ + " " + str(exc)[:160], flush=True)
+                finally:
+                    ack_end.close()
+
+            threading.Thread(target=confirm_mandelbrot_completion, daemon=True).start()
             return mux_end
 
         if kind == "slurm_complete":
@@ -817,6 +878,17 @@ def _worker_main_once(args):
     echo = OverlayEchoServer((virtual_ip, SERVICE_PORT), EchoHandler)
     echo_thread = threading.Thread(target=echo.serve_forever, daemon=True)
     echo_thread.start()
+    tile_server = MandelbrotTileServer((virtual_ip, 24001), node_id) if args.mandelbrot_test else None
+    tile_thread = None
+    if tile_server is not None:
+        tile_thread = threading.Thread(
+            target=tile_server.serve_forever,
+            kwargs={"poll_interval": 0.1},
+            daemon=True,
+            name=f"mandelbrot-tile-{node_id}",
+        )
+        tile_thread.start()
+        print("MANDELBROT_TILE_SERVER_READY " + node_id + " " + virtual_ip + ":24001", flush=True)
     dual_ic_server = None
     dual_ic_thread = None
     if args.dual_ic_test and node_id == "worker-02":
@@ -1084,7 +1156,61 @@ def _worker_main_once(args):
             if benchmark_errors:
                 raise benchmark_errors[0]
 
-        if args.slurm_test:
+        if args.mandelbrot_test and node_id == "worker-01":
+            compute_done = threading.Event()
+            compute_errors = []
+
+            def run_mandelbrot():
+                report = None
+                status = "done"
+                detail = ""
+                try:
+                    report = run_distributed_mandelbrot(NODE_IPS)
+                    print("MATRIXFLOW_MANDELBROT_DISTRIBUTED_PASS " +
+                          json.dumps(report, sort_keys=True), flush=True)
+                except Exception as exc:
+                    status = "failed"
+                    detail = str(exc)[:1200]
+                    compute_errors.append(exc)
+                finally:
+                    try:
+                        completion = mux.open_stream({
+                            "kind": "mandelbrot_complete", "node_id": node_id,
+                            "status": status, "detail": detail, "report": report,
+                        }, timeout=25)
+                        completion.sendall(b"ACK")
+                        completion.close()
+                        print("MANDELBROT_COMPLETION_SENT worker-01 " + status, flush=True)
+                    except Exception as exc:
+                        compute_errors.append(exc)
+                    compute_done.set()
+
+            compute_thread = threading.Thread(
+                target=run_mandelbrot, daemon=True, name="matrixflow-mandelbrot-coordinator"
+            )
+            compute_thread.start()
+            while not compute_done.is_set() and not mux._closed.is_set():
+                readable, _, _ = select.select([stream], [], [], 0.1)
+                if readable:
+                    packet, link_closed = recv_ip_packet_or_shutdown(stream, mux)
+                    if link_closed:
+                        break
+                    if packet is not None:
+                        _, destination_ip = validate_ipv4(packet)
+                        if destination_ip != virtual_ip:
+                            raise PermissionError(
+                                f"packet for {destination_ip} arrived at {virtual_ip}"
+                            )
+                        os.write(tun_fd, packet)
+                if outbound_errors:
+                    raise outbound_errors[0]
+            compute_thread.join(timeout=5)
+            if compute_thread.is_alive():
+                raise TimeoutError("Mandelbrot coordinator did not finish")
+            if compute_errors:
+                raise compute_errors[0]
+            print("MANDELBROT_OVERLAY_WORKER_CLOSE_PASS worker-01", flush=True)
+        elif args.slurm_test:
             # Keep the original packet pump running continuously from peer
             # probes through MUNGE distribution, Slurm registration and jobs.
             from slurm_overlay import run_worker
@@ -1168,6 +1294,11 @@ def _worker_main_once(args):
         echo.shutdown()
         echo_thread.join(timeout=2)
         echo.server_close()
+        if tile_server is not None:
+            tile_server.shutdown()
+            if tile_thread is not None:
+                tile_thread.join(timeout=2)
+            tile_server.server_close()
         if dual_ic_server is not None:
             dual_ic_server.shutdown()
             if dual_ic_thread is not None:
@@ -1322,6 +1453,18 @@ def controller_main(args):
                     generation_index + 1 >= generations):
                 raise RuntimeError(f"generation {generation} degraded during qualification")
 
+            if args.mandelbrot_timeout:
+                print("MANDELBROT_OVERLAY_WAITING_FOR_COMPLETION", flush=True)
+                if not controller.router.mandelbrot_done.wait(args.mandelbrot_timeout):
+                    raise TimeoutError("worker-01 did not report Mandelbrot completion")
+                completion = controller.router.mandelbrot_completion
+                if completion is None:
+                    raise AssertionError("Mandelbrot completion event was set without a report")
+                print("MANDELBROT_OVERLAY_COMPLETION " +
+                      json.dumps(completion, sort_keys=True), flush=True)
+                if completion["status"] != "done":
+                    raise RuntimeError("Mandelbrot computation failed: " + completion["detail"])
+
             if args.slurm_timeout:
                 print("SLURM_OVERLAY_WAITING_FOR_COMPLETION", flush=True)
                 if not controller.router.slurm_done.wait(args.slurm_timeout):
@@ -1422,6 +1565,7 @@ def main():
     c.add_argument("--timeout", type=int, default=210)
     c.add_argument("--hold-after-report", type=int, default=0)
     c.add_argument("--slurm-timeout", type=int, default=0)
+    c.add_argument("--mandelbrot-timeout", type=int, default=0)
     c.add_argument("--max-generations", type=int, default=1)
     c.add_argument("--recovery-timeout", type=int, default=120)
 
@@ -1445,6 +1589,7 @@ def main():
         help="Permit ws:// only for raw TCP relays; pinned MatrixFlow TLS remains mandatory",
     )
     w.add_argument("--slurm-test", action="store_true")
+    w.add_argument("--mandelbrot-test", action="store_true")
     w.add_argument("--dual-ic-test", action="store_true")
 
     args = parser.parse_args()
