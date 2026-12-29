@@ -39,3 +39,8 @@ A successful three-generation test must show, for both x64 and ARM64:
 - replacement active only after predecessor retirement;
 - generation 2 completes its terminal hold;
 - no invalid checkpoint, missing handoff, or unexpected job cancellation.
+
+
+## API-rate-limit correction
+
+The first hosted qualification passed all four local protocol unit tests but both live workers stopped when GitHub returned HTTP 403 for the installation API rate limit. The original 8-second polling and 20-second heartbeat generated excessive issue-comment reads and writes. The next pilot revision reduces state polling to 30 seconds, heartbeats to 120 seconds, and synthetic checkpoint refreshes to 120 seconds. This lowers API pressure but does not turn issue comments into a suitable production control plane. Qualification must still verify that the lower polling interval completes a full three-generation handoff on both architectures. If rate limiting persists, stop using issue comments for live state and move coordination to the authenticated overlay transport.
