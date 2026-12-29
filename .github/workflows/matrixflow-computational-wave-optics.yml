@@ -1,0 +1,69 @@
+name: MatrixFlow computational wave optics
+on:
+  push:
+    branches: [matrixflow-computational-wave-optics-v1]
+    paths:
+      - experiments/computational_wave_optics/**
+      - .github/workflows/matrixflow-computational-wave-optics.yml
+  pull_request:
+    branches: [matrixflow-computational-wave-optics-v1]
+    paths:
+      - experiments/computational_wave_optics/**
+      - .github/workflows/matrixflow-computational-wave-optics.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wave-optics:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - name: Verify architecture and run numerical tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          python experiments/computational_wave_optics/test_computational_wave_optics.py
+      - name: Run reconstruction, fragment and diffractive element benchmark
+        run: python experiments/computational_wave_optics/computational_wave_optics.py --output-dir wave-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wave-optics-${{ matrix.arch }}
+          path: wave-results/wave-optics-report.json
+          if-no-files-found: error
+  compare:
+    needs: wave-optics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wave-optics-*
+          path: artifacts
+          merge-multiple: true
+      - name: Compare deterministic physics outputs
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          a=json.loads(Path("artifacts/wave-optics-report.json").read_text())
+          # One file per artifact; download-artifact may suffix no names because same path.
+          reports=list(Path("artifacts").glob("*.json"))
+          assert len(reports) == 2, reports
+          x,y=(json.loads(p.read_text()) for p in sorted(reports))
+          for key in ("sampling","phase_shifting","fragment_reconstruction",
+                      "diffractive_optical_element","correlation"):
+              assert x[key] == y[key], (key,x[key],y[key])
+          print("x86-64 and ARM64 wave-optics outputs match.")
+          PY
