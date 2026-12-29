@@ -132,7 +132,11 @@ jobs:
           }
           NGINX
           sudo nginx -t
-          sudo systemctl restart nginx
+          sudo nginx
+          for attempt in $(seq 1 20); do
+            if curl -fsS -u "operator:$PASS" http://127.0.0.1:8080/healthz >/dev/null; then break; fi
+            sleep 1
+          done
           curl -fsS -u "operator:$PASS" http://127.0.0.1:8080/healthz
 
       - name: Publish temporary HTTPS browser address
@@ -206,6 +210,6 @@ jobs:
           if [ -f "$RUNNER_TEMP/matrixflow-demo/cloudflared.pid" ]; then
             kill "$(cat "$RUNNER_TEMP/matrixflow-demo/cloudflared.pid")" 2>/dev/null || true
           fi
-          sudo systemctl stop nginx || true
+          sudo nginx -s quit || true
           sudo rm -f /etc/nginx/.matrixflow-demo
           rm -rf "$RUNNER_TEMP/matrixflow-demo"
