@@ -10,6 +10,7 @@ The controller now supports:
 - ENROLLED, ONLINE and STALE worker states.
 - Operator-only worker inventory and aggregate CPU/RAM metrics.
 - A Linux x86-64/ARM64 worker daemon with cache inventory and secure credential-file handling.
+- A hardened systemd service unit and Ubuntu installation helper for persistent workers.
 - A durable PostgreSQL job queue with worker claims, expiring leases, bounded retries and stored results.
 - Four allowlisted worker tasks: SHA-256, CPU prime sieve, FP4 truth-table generation and system inventory.
 - A browser Compute Laboratory view for submitting jobs and monitoring queue results.
@@ -41,6 +42,8 @@ The browser Compute Laboratory frontend build also passed in [Stage 1 regression
 - PostgreSQL 16 migration successfully applied through `0002_worker_heartbeat`.
 - Schema verification found worker credential hash, telemetry, daemon version, identity and heartbeat columns.
 
+The current worker installer and systemd packaging also passed CI in [run #52589186202](https://github.com/pirateal/MatrixFlow/actions/runs/52589186202), including Python compilation and shell syntax validation.
+
 A later run on the documentation-updated snapshot also passed:
 
 - Run [#52587812997](https://github.com/pirateal/MatrixFlow/actions/runs/52587812997)
@@ -62,6 +65,7 @@ The controller can persist worker identities, issue per-worker credentials, acce
 ## What is not yet proven
 
 - No real three-machine or four-machine daemon deployment has been qualified by these CI runs; job queue correctness is currently API/worker-function qualified, not yet a live cross-host execution result.
+- The systemd unit has not yet been installed and exercised on a persistent user-owned host.
 - The temporary HTTPS heartbeat path is not yet integrated with MatrixFlow Mux/TUN.
 - The daemon must use a private HTTPS controller origin for this qualification; do not publish enrollment or heartbeat endpoints through the Cloudflare-protected browser hostname.
 - Cloudflare Access, existing-domain routing and public deployment are not configured.
