@@ -102,6 +102,7 @@ def _recv_exact(sock, length):
 class _TileHandler(socketserver.BaseRequestHandler):
     def handle(self):
         self.request.settimeout(120)
+        self.request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         try:
             request = json.loads(_recv_line(self.request).decode("utf-8"))
             if request.get("op") != "mandelbrot_tile":
@@ -116,10 +117,13 @@ class _TileHandler(socketserver.BaseRequestHandler):
                 "sha256": result["sha256"],
                 "compute_seconds": round(result["compute_seconds"], 6),
             }
-            self.request.sendall(
-                json.dumps(response, sort_keys=True, separators=(",", ":")).encode() + b"\n"
-            )
-            self.request.sendall(payload)
+            # Send the small response header and tile bytes together. Separate
+            # writes can incur a delayed-ACK/Nagle stall over an encapsulated
+            # long-haul TCP overlay, dominating tiny compute tasks.
+            header = json.dumps(
+                response, sort_keys=True, separators=(",", ":")
+            ).encode() + b"\n"
+            self.request.sendall(header + payload)
             print("MANDELBROT_TILE_SERVED " + json.dumps({
                 "worker": self.server.worker_id,
                 "task_id": result["task_id"],
@@ -155,6 +159,7 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
     started = time.perf_counter()
     with socket.create_connection((address, port), timeout=timeout) as sock:
         sock.settimeout(timeout)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         request = {"op": "mandelbrot_tile", **task}
         sock.sendall(
             json.dumps(request, sort_keys=True, separators=(",", ":")).encode() + b"\n"
@@ -278,8 +283,11 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
         "total_pixels": len(image),
         "distributed_wall_seconds": round(distributed_seconds, 6),
         "serial_reference_seconds": round(reference["compute_seconds"], 6),
-        "compute_only_speedup_vs_serial": round(
+        "end_to_end_speedup_vs_serial": round(
             reference["compute_seconds"] / max(distributed_seconds, 1e-9), 3
+        ),
+        "aggregate_worker_compute_seconds": round(
+            sum(result["compute_seconds"] for result in results.values()), 6
         ),
         "image_sha256": image_digest,
         "reference_sha256": reference["sha256"],
