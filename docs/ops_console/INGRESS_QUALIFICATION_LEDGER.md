@@ -47,3 +47,13 @@ The workflow intentionally does not call the GitHub Deployments API; an earlier 
 
 The workflow on this branch is `.github/workflows/matrixflow-ops-console-ingress-qualification.yml`.
 Append the run URL, run ID, first and replacement hostnames, DNS results, HTTPS results, and any failure log diagnosis here after execution. Do not write PASS before the workflow actually passes.
+
+
+## Execution record — run #52551372741
+
+- Branch: `matrixflow-ops-ingress-reliability-v1`
+- Workflow: [MatrixFlow Operations Console — Ingress Qualification](https://github.com/pirateal/MatrixFlow/actions/runs/52551372741)
+- Preflight: **PASS** — Python compilation and the existing MatrixFlow ingress-watchdog tests passed; dashboard assets and local HTTP smoke test passed.
+- Public ingress stage: **IN PROGRESS** at the time this record was written. Cloudflare client installation passed. External DNS, public HTTPS, and replacement-generation checks are not yet classified.
+- Earlier runs #52551276124 and #52551345214 were cancelled by workflow corrections; they are not DNS failures.
+- Do not reuse or publish a hostname until the public-ingress stage passes and the pointer branch has been updated by the workflow.
