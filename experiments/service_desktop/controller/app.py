@@ -5,6 +5,7 @@ import json
 import uuid
 import os
 import secrets
+import threading
 from datetime import datetime, timezone, timedelta
 from typing import Literal
 
@@ -113,6 +114,8 @@ def create_app(
     app.state.engine = engine
 
     app.state.mux_bridge = None
+    app.state.model_route_cursor = 0
+    app.state.model_route_lock = threading.Lock()
 
     @app.on_event("startup")
     def start_mux_bridge():
@@ -345,11 +348,11 @@ def create_app(
                 candidates.append(row)
         if not candidates:
             raise HTTPException(status_code=503, detail="No online worker has this model available over MatrixFlow Mux")
-        candidates.sort(key=lambda row: (
-            float((row.telemetry or {}).get("cpu_percent", 0) or 0),
-            row.worker_id,
-        ))
-        worker = candidates[0]
+        candidates.sort(key=lambda row: row.worker_id)
+        with app.state.model_route_lock:
+            selected_index = app.state.model_route_cursor % len(candidates)
+            app.state.model_route_cursor += 1
+        worker = candidates[selected_index]
         stream = None
         connection = None
         try:
