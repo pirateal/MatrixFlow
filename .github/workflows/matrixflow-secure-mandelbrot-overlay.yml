@@ -143,7 +143,7 @@ jobs:
             --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
-            --issue-number 526 --timeout 300 --mandelbrot-timeout 420
+            --issue-number 526 --timeout 300 --mandelbrot-timeout 720
 
   workers:
     needs: preflight
@@ -171,8 +171,8 @@ jobs:
             probe_delay: 45
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      MATRIXFLOW_MANDELBROT_WIDTH: "3840"
-      MATRIXFLOW_MANDELBROT_HEIGHT: "2160"
+      MATRIXFLOW_MANDELBROT_WIDTH: "7680"
+      MATRIXFLOW_MANDELBROT_HEIGHT: "4320"
       MATRIXFLOW_MANDELBROT_MAX_ITER: "254"
     steps:
       - uses: actions/checkout@v4
