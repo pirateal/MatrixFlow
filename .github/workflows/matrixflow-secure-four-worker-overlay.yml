@@ -93,36 +93,43 @@ jobs:
           done
           test -n "$URL"
           HOST="${URL#https://}"
+          # DNS propagation is not a controller prerequisite. Publish the
+          # run-scoped rendezvous as soon as the tunnel URL exists; workers
+          # perform bounded system-DNS/DoH retries before TLS pin verification.
           python - "$HOST" <<'PY'
           import json
           import socket
           import sys
-          import time
           sys.path.insert(0, "experiments/network_node")
           from reverse_tcp_bridge import resolve_doh
 
           host = sys.argv[1]
-          for attempt in range(1, 61):
-              try:
-                  addresses = sorted({
-                      item[4][0]
-                      for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-                  })
-                  resolver = "system_dns"
-              except OSError:
-                  addresses = sorted(set(resolve_doh(host, timeout=5)))
-                  resolver = "https_doh"
+          addresses = []
+          resolver = "pending"
+          try:
+              addresses = sorted({
+                  item[4][0]
+                  for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+              })
               if addresses:
-                  print(json.dumps({
-                      "event": "quick_tunnel_dns_ready",
-                      "attempt": attempt,
-                      "address_count": len(addresses),
-                      "resolver": resolver,
-                  }), flush=True)
-                  break
-              time.sleep(2)
-          else:
-              raise SystemExit("Quick Tunnel hostname did not resolve using system DNS or HTTPS DoH")
+                  resolver = "system_dns"
+          except OSError:
+              pass
+          if not addresses:
+              try:
+                  addresses = sorted(set(resolve_doh(host, timeout=5)))
+                  if addresses:
+                      resolver = "https_doh"
+              except Exception:
+                  # Diagnostic only: workers own bounded DNS retry/fallback.
+                  pass
+          print(json.dumps({
+              "event": "quick_tunnel_dns_probe",
+              "resolved": bool(addresses),
+              "address_count": len(addresses),
+              "resolver": resolver,
+              "controller_startup_blocked": False,
+          }), flush=True)
           PY
           WS_URL="${URL/https:/wss:}/mfrpc"
           python experiments/network_node/tun_mux_overlay.py controller \
