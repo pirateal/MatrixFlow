@@ -1,6 +1,11 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import json
+import tempfile
+import threading
+from http.server import ThreadingHTTPServer
+from urllib.request import urlopen
 
 SPEC = importlib.util.spec_from_file_location("telemetry_agent", Path(__file__).with_name("telemetry_agent.py"))
 MODULE = importlib.util.module_from_spec(SPEC)
@@ -68,6 +73,35 @@ class TelemetrySanitizationTests(unittest.TestCase):
         self.assertEqual(result["models"][0]["context_tokens"], 10000000)
         self.assertEqual(result["audio_services"][0]["state"], "OFFLINE")
         self.assertEqual(result["audio_services"][0]["sample_rate_hz"], 384000)
+
+    def test_capabilities_http_endpoint_returns_only_service_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            snapshot = Path(temp) / "status.json"
+            snapshot.write_text(json.dumps({
+                "workers": [],
+                "models": [{"id":"local-llm","worker_id":"cpu-a","model":"Qwen3",
+                            "tool_calling":True,"state":"ONLINE",
+                            "api_key":"do-not-return","endpoint":"http://127.0.0.1:8080"}],
+                "audio_services": [{"id":"tts-1","kind":"tts","model":"Piper",
+                                    "worker_id":"cpu-b","state":"ONLINE"}]
+            }), encoding="utf-8")
+            old_snapshot = MODULE.Handler.snapshot
+            MODULE.Handler.snapshot = snapshot
+            server = ThreadingHTTPServer(("127.0.0.1", 0), MODULE.Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with urlopen(f"http://127.0.0.1:{server.server_port}/api/v1/capabilities") as response:
+                    payload = json.loads(response.read())
+                self.assertEqual(payload["models"][0]["id"], "local-llm")
+                self.assertEqual(payload["audio_services"][0]["kind"], "tts")
+                self.assertNotIn("api_key", payload["models"][0])
+                self.assertNotIn("endpoint", payload["models"][0])
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+                MODULE.Handler.snapshot = old_snapshot
 
 if __name__ == "__main__":
     unittest.main()
