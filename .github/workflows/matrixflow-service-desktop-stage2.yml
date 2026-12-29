@@ -1,0 +1,70 @@
+name: MatrixFlow Service Desktop — Stage 2 Worker Fabric
+
+on:
+  push:
+    branches: [matrixflow-service-desktop-v1]
+    paths:
+      - "experiments/service_desktop/**"
+      - "docs/service-desktop/**"
+      - ".github/workflows/matrixflow-service-desktop-stage2.yml"
+  pull_request:
+    paths:
+      - "experiments/service_desktop/**"
+      - "docs/service-desktop/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  worker-fabric:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: matrixflow_test
+          POSTGRES_USER: matrixflow
+          POSTGRES_PASSWORD: stage2-ci-only-password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U matrixflow -d matrixflow_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://matrixflow:stage2-ci-only-password@127.0.0.1:5432/matrixflow_test
+      MATRIXFLOW_ADMIN_PASSWORD: stage2-ci-operator-password
+      MATRIXFLOW_SESSION_SECRET: stage2-ci-session-secret-with-at-least-32-characters
+      MATRIXFLOW_WORKER_ENROLLMENT_TOKEN: stage2-ci-worker-enrollment-token-123456
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: experiments/service_desktop/controller/requirements.txt
+      - name: Install controller dependencies
+        run: pip install -r experiments/service_desktop/controller/requirements.txt
+      - name: Compile controller and worker daemon
+        run: |
+          python -m compileall -q experiments/service_desktop/controller
+          python -m py_compile experiments/service_desktop/worker/matrixflow_worker.py
+      - name: Run API and heartbeat tests
+        working-directory: experiments/service_desktop/controller
+        run: pytest -q
+      - name: Apply PostgreSQL migrations
+        working-directory: experiments/service_desktop/controller
+        run: alembic upgrade head
+      - name: Verify worker fabric schema
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, inspect
+          engine = create_engine(os.environ["DATABASE_URL"])
+          inspector = inspect(engine)
+          columns = {c["name"] for c in inspector.get_columns("workers")}
+          required = {"worker_id", "worker_token_hash", "telemetry", "daemon_version", "last_seen_at"}
+          assert required <= columns, (required - columns)
+          print("STAGE2_WORKER_SCHEMA_PASS", sorted(columns))
+          PY
