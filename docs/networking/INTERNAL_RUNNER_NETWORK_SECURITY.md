@@ -233,3 +233,14 @@ The first four-distinct-runner qualification attempt had a successful local pref
 6. Every connection and report is scoped to one workflow run and expires with it.
 7. A result is reported per direction, not inferred from reverse traffic on an existing stream.
 8. Start with two workers and short transfers; scale to four only after the first gates pass.
+
+## 11. Current achievement record and recovery boundary (2026-12-29)
+
+The durable, run-linked networking achievement ledger is [ACHIEVEMENT_LEDGER.md](ACHIEVEMENT_LEDGER.md). Read it before repeating work. It records the verified two-worker reciprocal relay, four-independent-runner 12-direction overlay, packet totals, zero-drop result, graceful shutdown acknowledgements, generation-fence tests, relevant commits, implementation map, and exact next acceptance test.
+
+Latest verified hosted evidence:
+- Four-runner overlay: [Actions run 52453152055](https://github.com/pirateal/MatrixFlow/actions/runs/52453152055), six jobs passed; 12 directed transfers, 16,431 bytes each, 650 packets / 429,696 bytes, zero drops.
+- Two-worker reciprocal relay: [Actions run 52453152051](https://github.com/pirateal/MatrixFlow/actions/runs/52453152051), four jobs passed; independent 262,180-byte routes in both directions.
+- Secure preflight: [Actions run 52453167309](https://github.com/pirateal/MatrixFlow/actions/runs/52453167309), passed including generation fence, mux failure callback, Slurm policy/parser tests.
+
+The current implementation also detects an unexpected controller-side MuxTunnel failure and fences the matching READY generation as DEGRADED. This is not coordinated automatic recovery. No hosted established-session fault injection, generation-2 rendezvous publication, all-worker reconnect, or second 12-transfer pass has been completed. Keep Cloudflare named-tunnel production exposure disabled until that recovery acceptance test passes.
