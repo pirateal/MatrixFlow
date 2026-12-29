@@ -43,7 +43,21 @@ The normalized matched-filter score was:
 
 This is a computational correlation primitive. A physical optical correlator would encode the transform and matched filter into optical elements and detect the output plane.
 
-## 5. Cross-architecture result
+## 5. Interferometer and beam-path routing
+
+An ideal balanced Mach-Zehnder model was added with two 50/50 beam splitters and a controllable phase shift in one arm. Output power moved between the two ports while total power remained 1.0:
+
+| Relative arm phase | Output port A | Output port B | Total |
+|---:|---:|---:|---:|
+| 0° | 1.0 | 0.0 | 1.0 |
+| 90° | 0.5 | 0.5 | 1.0 |
+| 180° | 0.0 | 1.0 | 1.0 |
+
+This is the computational equivalent of controlling an interferometer by changing one optical path length. It demonstrates phase-controlled routing, not a physical interferometer.
+
+A separate phase-ramp holographic optical element steered a Gaussian beam by 0.20°. After 20 mm of propagation, the measured centroid was 69.8135 µm, versus a paraxial prediction of 69.81345 µm. The centroid error was only 0.000075 µm in this ideal sampled model. This is a simple demonstration of an encoded flat optical element changing a new beam's path.
+
+## 6. Cross-architecture result
 
 x86-64 and ARM64 reports agreed within a strict floating-point tolerance for all physical-model parameters and deterministic metrics. Their four-phase reconstruction errors differed only in the final floating-point digits.
 
@@ -63,4 +77,7 @@ A useful next experiment is a multi-plane diffractive network: train or solve fo
 
 - [x86-64 report](https://github.com/pirateal/MatrixFlow/actions/runs/52570920338/artifacts/18165881505)
 - [ARM64 report](https://github.com/pirateal/MatrixFlow/actions/runs/52570920338/artifacts/18166755746)
-- [Workflow run #52570920338](https://github.com/pirateal/MatrixFlow/actions/runs/52570920338)
+- [Initial wave-optics validation #52570920338](https://github.com/pirateal/MatrixFlow/actions/runs/52570920338)
+- [Interferometer and beam-steering validation #52571472465](https://github.com/pirateal/MatrixFlow/actions/runs/52571472465)
+- [Final x86-64 report](https://github.com/pirateal/MatrixFlow/actions/runs/52571472465/artifacts/18165504052)
+- [Final ARM64 report](https://github.com/pirateal/MatrixFlow/actions/runs/52571472465/artifacts/18164849966)
