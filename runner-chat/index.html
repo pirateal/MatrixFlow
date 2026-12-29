@@ -1,22 +1,69 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MatrixFlow MoE Monitor</title><style>
-:root{color-scheme:dark;font:15px system-ui;background:#0b1020;color:#e7edf7}*{box-sizing:border-box}body{margin:auto;padding:22px;max-width:1100px}.muted,.label{color:#91a0b8}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:18px 0}.card,.panel{background:#141d31;border:1px solid #283550;border-radius:13px;padding:16px;margin:12px 0}.metric{font-size:28px;font-weight:700;margin:7px 0}.bar{height:7px;background:#283550;border-radius:8px;overflow:hidden}.bar i{display:block;height:100%;background:#55c7a5;width:0}input,textarea,button{font:inherit;border-radius:8px;border:1px solid #344461;background:#0c1426;color:#e7edf7;padding:10px}input{width:min(100%,460px)}textarea{width:100%;min-height:90px;margin:10px 0}button{cursor:pointer;background:#245d56;border:0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0a1120;padding:12px;border-radius:8px;max-height:300px;overflow:auto}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}code{color:#9dd7ff}</style></head><body>
-<h1>MatrixFlow · Qwen1.5-MoE CPU runner</h1><div class="muted">Q4_K_M · live inference, RAM and CPU metrics · HTTP + WebSocket API</div>
-<div class="panel"><div class="label">API bearer token (from GitHub Actions run summary)</div><div class="row"><input id="token" type="password" placeholder="Paste token"><button onclick="connect()">Connect</button><span id="status">Disconnected</span></div><small class="muted">Dashboard page is public; model, metrics and WebSocket endpoints require the token.</small></div>
-<div class="grid">
-<div class="card"><div class="label">Generation speed</div><div class="metric" id="gen">—</div><div class="label">tokens/sec</div></div>
-<div class="card"><div class="label">Prompt processing</div><div class="metric" id="prompt">—</div><div class="label">tokens/sec</div></div>
-<div class="card"><div class="label">RAM used</div><div class="metric" id="ram">—</div><div class="bar"><i id="bar"></i></div><div class="label" id="ramdetail"></div></div>
-<div class="card"><div class="label">LLM process RSS</div><div class="metric" id="rss">—</div><div class="label">GiB</div></div>
-<div class="card"><div class="label">CPU utilisation</div><div class="metric" id="cpu">—</div><div class="label" id="cpudetail"></div></div>
-<div class="card"><div class="label">Uptime</div><div class="metric" id="uptime">—</div><div class="label">seconds</div></div></div>
-<div class="panel"><h2>Chat and tool-call test</h2><textarea id="q">Call get_runner_metrics and report RAM used and CPU utilisation.</textarea><div class="row"><button onclick="chat()">Send prompt</button><button onclick="tooltest()">Test function calling</button></div><pre id="out">Ready.</pre></div>
-<div class="panel"><h2>API endpoints</h2><div><code>POST /v1/chat/completions</code> OpenAI-compatible HTTP API</div><div><code>GET /v1/models</code> model list · <code>GET /metrics/system</code> RAM/CPU JSON</div><div><code>GET /metrics/llama</code> token speed metrics</div><div><code>WS /ws?token=YOUR_TOKEN</code> streaming WebSocket; send {messages:[…]}</div></div>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MatrixFlow Multi-Model CPU API</title>
+<style>
+:root{color-scheme:dark;font:15px system-ui;background:#0b1020;color:#e7edf7}
+*{box-sizing:border-box}body{margin:auto;padding:24px;max-width:980px}
+.panel{background:#141d31;border:1px solid #283550;border-radius:12px;padding:18px;margin:14px 0}
+.muted{color:#91a0b8}input,select,textarea,button{font:inherit;border-radius:8px;border:1px solid #344461;background:#0c1426;color:#e7edf7;padding:10px}
+input,select{width:100%;max-width:620px}textarea{width:100%;min-height:100px;margin:12px 0}
+button{cursor:pointer;background:#245d56;border:0}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0a1120;padding:12px;border-radius:8px;max-height:420px;overflow:auto}
+table{width:100%;border-collapse:collapse;margin-top:12px}td,th{text-align:left;padding:8px;border-bottom:1px solid #283550}
+small{color:#91a0b8}.status{font-weight:600}
+</style></head><body>
+<h1>MatrixFlow · Multi-Model CPU API</h1>
+<p class="muted">Four CPU threads · 16-GiB runner · one model loaded in RAM at a time</p>
+<div class="panel"><h2>Public API</h2><p class="muted">OpenAI-compatible access · no API key required · temporary public tunnel · six inference requests per minute per IP.</p><span id="status" class="status">Connecting…</span></div>
+<div class="panel">
+<h2>Model selector</h2>
+<div class="row"><select id="model"></select><button onclick="selectModel()">Load selected model</button></div>
+<p id="active" class="muted">Active model: checking…</p>
+<div id="catalogue"></div>
+</div>
+<div class="panel">
+<h2>Chat</h2>
+<textarea id="prompt">Explain how MatrixFlow's cache-resident programmable logic model works.</textarea>
+<div class="row"><button onclick="chat()">Send to selected model</button><span id="chatstatus" class="muted"></span></div>
+<pre id="output">Ready.</pre>
+</div>
+<div class="panel">
+<h2>API endpoints</h2>
+<div><code>GET /v1/models</code> — list all selectable models and benchmark metadata</div>
+<div><code>GET /health</code> — active model and runtime state</div>
+<div><code>POST /admin/model</code> — load a model (no API key required)</div>
+<div><code>POST /v1/chat/completions</code> — OpenAI-compatible chat (no API key required)</div>
+</div>
 <script>
-let tok="";const $=x=>document.getElementById(x),hdr=()=>({Authorization:"Bearer "+tok,"Content-Type":"application/json"});
-async function connect(){tok=$("token").value.trim();await refresh();$("status").textContent="Connected"}
-async function refresh(){if(!tok)return;try{let [a,b]=await Promise.all([fetch("/metrics/system",{headers:hdr()}),fetch("/metrics/llama",{headers:hdr()})]);if(!a.ok)throw Error("Token rejected");let d=await a.json(),m=await b.text();$("ram").textContent=d.ram_used_gib+" / "+d.ram_total_gib+" GiB";$("bar").style.width=d.ram_percent+"%";$("ramdetail").textContent=d.ram_percent+"% used · "+d.ram_available_gib+" GiB free";$("rss").textContent=d.process_rss_gib;$("cpu").textContent=d.cpu_percent+"%";$("cpudetail").textContent=d.cpu_count+" logical CPUs";$("uptime").textContent=Math.round(d.uptime_seconds);let g=m.match(/llamacpp:predicted_tokens_seconds\\s+([\\d.eE+-]+)/),p=m.match(/llamacpp:prompt_tokens_seconds\\s+([\\d.eE+-]+)/);$("gen").textContent=g?Number(g[1]).toFixed(2):"—";$("prompt").textContent=p?Number(p[1]).toFixed(2):"—"}catch(e){$("status").textContent=e.message}}
-async function req(tools){let r=await fetch("/v1/chat/completions",{method:"POST",headers:hdr(),body:JSON.stringify({model:"qwen1.5-moe-a2.7b-q4km",messages:[{role:"user",content:$("q").value}],tools,tool_choice:tools?"required":"auto",temperature:0,max_tokens:200})});$("out").textContent=JSON.stringify(await r.json(),null,2)}
-async function chat(){if(!tok)return alert("Connect first");$("out").textContent="Generating…";try{await req(null)}catch(e){$("out").textContent=String(e)}}
-async function tooltest(){if(!tok)return alert("Connect first");const t=[{type:"function",function:{name:"get_runner_metrics",description:"Read CPU and RAM telemetry from the runner.",parameters:{type:"object",properties:{},additionalProperties:false}}}];$("out").textContent="Testing function call…";try{await req(t)}catch(e){$("out").textContent=String(e)}}
-setInterval(refresh,2000);
+let catalogue=[];
+const $=id=>document.getElementById(id);
+const headers=()=>({"Content-Type":"application/json"});
+async function getJSON(path,opts={}){const r=await fetch(path,opts);const d=await r.json();if(!r.ok)throw Error(d.error?.message||d.error||r.statusText);return d}
+async function loadCatalogue(){
+ const d=await getJSON("/v1/models");catalogue=d.data||[];
+ $("model").innerHTML="";
+ for(const m of catalogue){const o=document.createElement("option");o.value=m.id;o.textContent=m.matrixflow.label+" — "+m.matrixflow.generation_tok_s+" tok/s";$("model").appendChild(o)}
+ $("catalogue").innerHTML="<table><thead><tr><th>Model</th><th>Tool calls</th><th>Round trips</th><th>tok/s</th><th>Status</th></tr></thead><tbody>"+
+ catalogue.map(m=>"<tr><td>"+m.matrixflow.label+"</td><td>"+m.matrixflow.tool_calls.passed+"/"+m.matrixflow.tool_calls.total+"</td><td>"+m.matrixflow.tool_roundtrips.passed+"/"+m.matrixflow.tool_roundtrips.total+"</td><td>"+m.matrixflow.generation_tok_s+"</td><td>"+m.matrixflow.validation+"</td></tr>").join("")+"</tbody></table>";
+}
+async function refreshHealth(){
+ const d=await getJSON("/health");$("active").textContent="Active: "+d.active_model+" · Loaded: "+d.loaded+" · "+d.threads+" threads · "+d.context+" context";
+ if(d.active_model)$("model").value=d.active_model;
+}
+async function selectModel(){
+ const tag=$("model").value;$("status").textContent="Loading "+tag+"…";
+ try{const d=await getJSON("/admin/model",{method:"POST",headers:headers(),body:JSON.stringify({model:tag})});await refreshHealth();$("status").textContent=d.changed?"Loaded "+tag:"Already active: "+tag}
+ catch(e){$("status").textContent=e.message}
+}
+async function chat(){
+ $("chatstatus").textContent="Generating…";$("output").textContent="";
+ try{
+  const d=await getJSON("/v1/chat/completions",{method:"POST",headers:headers(),body:JSON.stringify({
+   model:$("model").value,messages:[{role:"user",content:$("prompt").value}],temperature:0
+  })});
+  $("output").textContent=JSON.stringify(d,null,2);$("chatstatus").textContent="Completed · "+d.model+" · "+(d.matrixflow?.tokens_per_second??"—")+" tok/s";
+  await refreshHealth();
+ }catch(e){$("output").textContent=e.message;$("chatstatus").textContent="Request failed"}
+}
+window.addEventListener("DOMContentLoaded",async()=>{try{await loadCatalogue();await refreshHealth();$("status").textContent="Connected · public API";}catch(e){$("status").textContent=e.message;}});
 </script></body></html>

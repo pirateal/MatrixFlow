@@ -1,0 +1,215 @@
+name: MatrixFlow Multi-Model CPU API
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-multi-model-api-v1
+    paths:
+      - '.github/workflows/matrixflow-multi-model-api.yml'
+      - 'runner-chat/server.py'
+      - 'runner-chat/api_ingress_watchdog.py'
+      - 'runner-chat/tests/**'
+      - 'runner-chat/index.html'
+      - 'runner-chat/model_registry.json'
+      - 'runner-chat/provision_models.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-multi-model-api
+  cancel-in-progress: false
+
+jobs:
+  multi-model-api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_NUM_THREADS: "4"
+      OLLAMA_NUM_CTX: "4096"
+      OLLAMA_MODEL: LiquidAI/lfm2.5-1.2b-instruct
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Validate gateway source and model registry
+        run: |
+          python3 -m pip install --user aiohttp
+          python3 -m py_compile runner-chat/server.py runner-chat/provision_models.py runner-chat/api_ingress_watchdog.py
+          python3 -m json.tool runner-chat/model_registry.json >/dev/null
+          python3 -m unittest discover -s runner-chat/tests -v
+      - name: Inventory runner and report outbound address
+        run: |
+          lscpu
+          free -h
+          df -h /
+          test "$(nproc)" -ge 4
+          avail_gib=$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')
+          test "$avail_gib" -ge 55
+          echo "Runner outbound IPv4 (egress only; not an inbound service address):"
+          curl -4fsS --max-time 15 https://api.ipify.org | tee "$RUNNER_TEMP/runner-egress-ip.txt"
+          echo ""
+          echo "Runner outbound IPv6 (if available):"
+          curl -6fsS --max-time 10 https://api64.ipify.org || true
+          echo ""
+          grep -E 'MemTotal|MemAvailable' /proc/meminfo
+      - name: Install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo mkdir -p /etc/systemd/system/ollama.service.d
+          sudo tee /etc/systemd/system/ollama.service.d/matrixflow.conf >/dev/null <<'EOF'
+          [Service]
+          Environment="OLLAMA_HOST=127.0.0.1:11434"
+          Environment="OLLAMA_MAX_LOADED_MODELS=1"
+          Environment="OLLAMA_NUM_PARALLEL=1"
+          Environment="OLLAMA_NUM_THREADS=4"
+          EOF
+          sudo systemctl daemon-reload
+          sudo systemctl enable ollama
+          sudo systemctl restart ollama
+          sudo journalctl -u ollama -f > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
+      - name: Provision all selectable models to disk
+        run: python3 runner-chat/provision_models.py
+      - name: Start multi-model gateway
+        run: |
+          nohup python3 runner-chat/server.py > "$RUNNER_TEMP/matrixflow-gateway.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/matrixflow-gateway.pid"
+          for i in $(seq 1 90); do
+            curl -fsS http://127.0.0.1:8080/health > "$RUNNER_TEMP/health.json" && break
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/health.json"
+          python3 - <<'PY'
+          import json, os
+          d=json.load(open(os.environ["RUNNER_TEMP"]+"/health.json"))
+          assert d["ok"] and d["loaded"] and d["active_model"]=="LiquidAI/lfm2.5-1.2b-instruct", d
+          assert d["selectable_models"]==9, d
+          PY
+      - name: Verify catalogue, model switching, and OpenAI API
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request
+          base="http://127.0.0.1:8080"
+          def call(path, body=None):
+              data=None if body is None else json.dumps(body).encode()
+              req=urllib.request.Request(base+path,data=data,headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(req,timeout=240) as r: return json.load(r)
+          catalogue=call("/v1/models")["data"]
+          assert len(catalogue)==9, len(catalogue)
+          result=call("/v1/chat/completions",{"model":"lfm2.5:8b","messages":[{"role":"user","content":"Reply only API_OK"}]})
+          assert result["choices"] and result["model"]=="lfm2.5:8b", result
+          health=call("/health")
+          assert health["active_model"]=="lfm2.5:8b" and health["loaded"], health
+          restored=call("/v1/chat/completions",{"model":"LiquidAI/lfm2.5-1.2b-instruct","messages":[{"role":"user","content":"Reply only RESTORED"}]})
+          assert restored["model"]=="LiquidAI/lfm2.5-1.2b-instruct", restored
+          print("Nine-model catalogue, unauthenticated OpenAI model selection, MoE inference, and restore passed.")
+          PY
+      - name: Start supervised Cloudflare API ingress
+        run: |
+          curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          nohup python3 runner-chat/api_ingress_watchdog.py \
+            --local-url http://127.0.0.1:8080 \
+            --state-file "$RUNNER_TEMP/matrixflow-api-ingress-state.json" \
+            --startup-timeout 180 \
+            --request-timeout 10 \
+            --check-interval 20 \
+            --restart-delay 3 \
+            --max-restarts 20 \
+            > "$RUNNER_TEMP/api-ingress-watchdog.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/api-ingress-watchdog.pid"
+          # Do not publish an endpoint until the public HTTPS health and model
+          # catalogue checks have both passed through Cloudflare.
+          for i in $(seq 1 240); do
+            if [ -f "$RUNNER_TEMP/matrixflow-api-ingress-state.json" ]; then
+              STATUS=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$RUNNER_TEMP/matrixflow-api-ingress-state.json")
+              if [ "$STATUS" = "ready" ]; then break; fi
+              if [ "$STATUS" = "failed" ]; then
+                cat "$RUNNER_TEMP/api-ingress-watchdog.log"
+                echo "::error::MatrixFlow API ingress watchdog exhausted its restart limit"
+                exit 1
+              fi
+            fi
+            kill -0 "$(cat "$RUNNER_TEMP/api-ingress-watchdog.pid")" 2>/dev/null || {
+              cat "$RUNNER_TEMP/api-ingress-watchdog.log"
+              echo "::error::MatrixFlow API ingress watchdog exited"
+              exit 1
+            }
+            sleep 2
+          done
+          test "${STATUS:-}" = "ready" || {
+            cat "$RUNNER_TEMP/api-ingress-watchdog.log"
+            echo "::error::Public API ingress did not become healthy within eight minutes"
+            exit 1
+          }
+          API_URL=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$RUNNER_TEMP/matrixflow-api-ingress-state.json")
+          API_HOST="${API_URL#https://}"
+          printf "%s\n" "$API_URL" > "$RUNNER_TEMP/matrixflow-api-url.txt"
+          echo "MatrixFlow API hostname: $API_HOST"
+          echo "Runner outbound IPv4 (not an inbound address): $(cat "$RUNNER_TEMP/runner-egress-ip.txt")"
+          echo "Public HTTPS /health: PASSED"
+          echo "Public HTTPS /v1/models: PASSED (9 models)"
+          {
+            echo "## MatrixFlow multi-model CPU API"
+            echo ""
+            echo "- Base URL: $API_URL/v1"
+            echo "- Models: $API_URL/v1/models"
+            echo "- Health: $API_URL/health"
+            echo "- Hostname: $API_HOST"
+            echo "- Runner outbound IPv4 (egress only, not directly connectable): $(cat "$RUNNER_TEMP/runner-egress-ip.txt")"
+            echo "- Public HTTPS health and nine-model catalogue: verified through Cloudflare."
+            echo "- Ingress watchdog automatically restarts failed Quick Tunnels and publishes replacement hostnames."
+            echo "- Nine selectable models; one model loaded in RAM at a time."
+            echo "- No API key required for OpenAI-compatible inference."
+            echo "- Public endpoint; use test data only."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=MatrixFlow API endpoint::$API_URL/v1"
+      - name: Keep API online and follow ingress generations
+        run: |
+          LAST_GENERATION=0
+          while true; do
+            curl -fsS http://127.0.0.1:8080/health >/dev/null
+            kill -0 "$(cat "$RUNNER_TEMP/api-ingress-watchdog.pid")"
+            STATE="$RUNNER_TEMP/matrixflow-api-ingress-state.json"
+            STATUS=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$STATE")
+            if [ "$STATUS" = "failed" ]; then
+              cat "$RUNNER_TEMP/api-ingress-watchdog.log"
+              echo "::error::MatrixFlow API ingress recovery exhausted"
+              exit 1
+            fi
+            if [ "$STATUS" = "ready" ]; then
+              GENERATION=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["generation"])' "$STATE")
+              if [ "$GENERATION" != "$LAST_GENERATION" ]; then
+                API_URL=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$STATE")
+                API_HOST="${API_URL#https://}"
+                printf "%s\n" "$API_URL" > "$RUNNER_TEMP/matrixflow-api-url.txt"
+                echo "MatrixFlow API ingress generation $GENERATION: $API_URL/v1"
+                echo "- Active API generation $GENERATION: $API_URL/v1" >> "$GITHUB_STEP_SUMMARY"
+                EDGE_IPS=$(getent ahostsv4 "$API_HOST" 2>/dev/null | awk '{print $1}' | sort -u | paste -sd, - || true)
+                [ -z "$EDGE_IPS" ] || echo "Cloudflare shared edge IPv4: $EDGE_IPS"
+                LAST_GENERATION="$GENERATION"
+              fi
+            fi
+            sleep 20
+          done
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-multi-model-api-diagnostics
+          path: |
+            ${{ runner.temp }}/ollama.log
+            ${{ runner.temp }}/matrixflow-gateway.log
+            ${{ runner.temp }}/api-ingress-watchdog.log
+            ${{ runner.temp }}/matrixflow-api-ingress-state.json
+            ${{ runner.temp }}/matrixflow-api-url.txt
+            ${{ runner.temp }}/runner-egress-ip.txt
+          retention-days: 7
