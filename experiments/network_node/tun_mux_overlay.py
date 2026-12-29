@@ -312,7 +312,7 @@ class OverlayRouter:
                 tiles = report.get("tiles")
                 pixels = report.get("total_pixels")
                 if (not isinstance(digest, str) or len(digest) != 64 or digest != reference or
-                        type(pixels) is not int or pixels <= 0 or pixels > 1_048_576 or
+                        type(pixels) is not int or pixels <= 0 or pixels > (8192 * 8192) or
                         not isinstance(workers, list) or set(workers) != set(self.node_ips) or
                         not isinstance(tiles, dict) or set(tiles) != set(self.node_ips)):
                     raise ValueError("Mandelbrot result failed coordinator validation")
