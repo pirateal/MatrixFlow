@@ -14,6 +14,9 @@ on:
       - "experiments/matrix_bbs/test_ollama_multi_agent_probe.py"
       - "experiments/matrix_bbs/verify_remote_bbs_thread.py"
       - "experiments/matrix_bbs/ollama_multi_agent_probe.py"
+      - "experiments/matrix_bbs/ollama_task_tools.py"
+      - "experiments/matrix_bbs/ollama_task_agent_probe.py"
+      - "experiments/matrix_bbs/ollama_task_controller.py"
       - ".github/workflows/matrix-bbs-ollama-cross-runner.yml"
 
 permissions:
@@ -198,6 +201,7 @@ jobs:
           set -euo pipefail
           python -m py_compile bbs.py ollama_tool_adapter.py \
             ollama_multi_agent_probe.py ollama_remote_agent_probe.py \
+            ollama_task_tools.py ollama_task_agent_probe.py ollama_task_controller.py \
             runner_rendezvous.py encrypted_token_relay.py verify_remote_bbs_thread.py
           python -m unittest -v test_ollama_tool_adapter.py test_runner_rendezvous.py \
             test_encrypted_token_relay.py test_ollama_multi_agent_probe.py
