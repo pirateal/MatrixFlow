@@ -49,6 +49,8 @@ The worker installer and systemd packaging passed CI in [run #52589186202](https
 
 The Ollama discovery and Service Manager API/UI passed the full regression suite in [Stage 2 run #52589615594](https://github.com/pirateal/MatrixFlow/actions/runs/52589615594): **10 tests passed**, PostgreSQL migrations/schema passed, and worker-local model inventory was tested. The matching frontend build and full Compose browser/API smoke passed in [Stage 1 run #52589615511](https://github.com/pirateal/MatrixFlow/actions/runs/52589615511).
 
+The final storage-mount and Cloudflare-template snapshot passed both workflows: [Stage 2 run #52589766527](https://github.com/pirateal/MatrixFlow/actions/runs/52589766527) and [Stage 1 run #52589766564](https://github.com/pirateal/MatrixFlow/actions/runs/52589766564). The latter requalified the Compose stack with the controller data-directory mount. The Cloudflare files are configuration templates only; no domain route or Access policy was activated.
+
 A later run on the documentation-updated snapshot also passed:
 
 - Run [#52587812997](https://github.com/pirateal/MatrixFlow/actions/runs/52587812997)
