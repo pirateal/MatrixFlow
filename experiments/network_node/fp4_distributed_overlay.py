@@ -261,7 +261,7 @@ def request_fp4_shard(worker_id, task, stream_opener, timeout=180):
 
 
 def run_distributed_fp4(local_worker, remote_workers, remote_stream_openers,
-                        library_path, *, slots_per_worker=2, timeout=180,
+                        library_path, *, slots_per_worker=4, timeout=180,
                         working_sets=WORKING_SETS, worker_counts=(1, 2, 4),
                         modes=MODES, report_path="reports/fp4-distributed-overlay.json"):
     """Compare 1/2/4 authenticated workers against the same serial C reference."""

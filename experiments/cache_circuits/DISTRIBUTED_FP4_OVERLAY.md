@@ -22,7 +22,7 @@ claims about the physical L1/L2/L3 sizes of each hosted runner.
 
 For every mode and working-set size, worker 01 first computes a single-runner C
 reference. It then schedules the same deterministic global-index input across
-1, 2 and 4 workers, with two compute slots per worker. Every returned shard is
+1, 2 and 4 workers, with four compute slots per worker. Every returned shard is
 length-checked and SHA-256 verified; the assembled output must byte-match the
 single-runner reference before a case is marked PASS.
 

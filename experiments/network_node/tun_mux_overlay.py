@@ -1495,7 +1495,7 @@ def _worker_main_once(args, tun_fd=None):
                         ["worker-02", "worker-03", "worker-04"],
                         remote_stream_openers,
                         args.fp4_library,
-                        slots_per_worker=2,
+                        slots_per_worker=4,
                         timeout=180,
                     )
                     print("MATRIXFLOW_DISTRIBUTED_FP4_REPORT " +
