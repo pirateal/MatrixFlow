@@ -23,6 +23,23 @@ The combined DDNS and tunnel-package lab completed successfully in [workflow run
 
 **Qualification boundary:** frp, Chisel, GOST and local Bore tests were same-runner loopback tests on their respective architectures. They establish installability/configuration and payload correctness, not cross-runner NAT traversal, public DNS, long-term availability, failover, or equivalent behavior to MatrixFlow's four-worker overlay. No tunnel package replaces MatrixFlow's authentication and route policy.
 
+## NAT path diagnostic — hosted read-only result (2026-12-30)
+
+Implementation:
+- `experiments/network_node/nat_path_diagnostics.py`
+- `experiments/network_node/nat_path_diagnostics_test.py`
+
+The latest diagnostic workflow [run 52572571257](https://github.com/pirateal/MatrixFlow/actions/runs/52572571257) completed both x86-64 and ARM64 read-only jobs successfully:
+- Both observed a 2-of-3 HTTPS public IPv4 consensus.
+- Both received a valid IPv4 STUN Binding Success response from `stun.l.google.com:19302`.
+- HTTPS and STUN address comparison returned `same_address` on both.
+- The local UDP source interface was classified `private_lan` on both.
+- The report emitted only short SHA-256 fingerprints, not the raw public address or mapped port.
+
+Interpretation: both protocols see the same public NAT egress address, while the runner's local interface is private. This is consistent with outbound NAT. It does **not** prove inbound reachability, port forwarding, NAT type, endpoint-independent mapping across destinations, or suitability for a DDNS record. The program labels a match `candidate_only`; it makes no DNS change and sends no inbound probe.
+
+This makes the hosted-runner decision clear: do not publish the runner egress IP as a stable service address. Use a reverse tunnel or the MatrixFlow controller relay. Use DDNS only on a persistent controller endpoint whose inbound path has been separately qualified.
+
 ## 1. Do not confuse DNS with reachability
 
 Dynamic DNS changes the IP address associated with a DNS name. It does not:
