@@ -71,6 +71,17 @@ class OverlayGenerationFence:
             self.admitted.add(worker_id)
             return True
 
+    def release(self, worker_id, generation, epoch):
+        """Release a failed pre-READY admission so that worker may retry."""
+        with self._lock:
+            if (self.state != "FORMING" or generation != self.generation or
+                    not secrets.compare_digest(str(epoch), self.epoch)):
+                return False
+            if worker_id not in self.admitted:
+                return False
+            self.admitted.remove(worker_id)
+            return True
+
     def mark_ready(self, generation, epoch):
         with self._lock:
             if generation != self.generation or not secrets.compare_digest(
