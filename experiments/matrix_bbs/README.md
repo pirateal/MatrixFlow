@@ -82,7 +82,7 @@ cd experiments/matrix_bbs
 python -m unittest -v test_ollama_tool_adapter.py
 ```
 
-`ollama_tool_adapter.py` accepts three narrowly defined representations: native Ollama `message.tool_calls`, LFM2/LFM2.5's documented `<|tool_call_start|>[function(named_args)]<|tool_call_end|>` format, and an exact JSON `{name, parameters}` fallback. It uses Python's AST only to parse a list of direct function calls with literal keyword arguments; it never calls `eval()` or executes model-generated Python. Tool names and argument keys are checked against a fixed allowlist before invocation.
+`ollama_tool_adapter.py` accepts native Ollama `message.tool_calls`, LFM2/LFM2.5's documented `<|tool_call_start|>[function(named_args)]<|tool_call_end|>` format, named JSON tool calls, and a JSON array containing one or more named tool calls. It also repairs only the outer closing bracket when a JSON array contains a complete final call object but omits that final delimiter. Unnamed argument objects are accepted only when exactly one exposed tool schema matches. It uses Python's AST only to parse direct function calls with literal keyword arguments; it never calls `eval()` or executes model-generated Python. Tool names and argument keys are checked against a fixed allowlist before invocation.
 
 The Actions job records `ollama show --modelfile` output so we can verify whether the installed model advertises the LFM2 renderer/parser. It runs parser unit tests before downloading the 5.2 GB model. The live test still requires the model itself to select the calculator and BBS-post tools and verifies the resulting post in SQLite-backed BBS.
 
