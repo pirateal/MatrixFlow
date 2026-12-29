@@ -488,7 +488,8 @@ class OverlayController:
             if not self.ready.is_set():
                 threading.Thread(
                     target=self._keep_pending_session_alive,
-                    args=(node_id, ws, keepalive_stop),
+                    args=(node_id, ws, keepalive_stop,
+                          generation.generation, generation.epoch),
                     name=f"overlay-wait-{node_id}", daemon=True
                 ).start()
             if not self.ready.wait(240):
@@ -525,7 +526,8 @@ class OverlayController:
             raise PermissionError("stale-generation stream OPEN rejected")
         return self.router.handle_open(worker, metadata)
 
-    def _keep_pending_session_alive(self, node_id, ws, stop_event):
+    def _keep_pending_session_alive(self, node_id, ws, stop_event,
+                                    generation, epoch):
         while not stop_event.wait(8):
             with self.lock:
                 if self.ready.is_set() or self.pending.get(node_id) is not ws:
@@ -538,6 +540,7 @@ class OverlayController:
                     if self.pending.get(node_id) is ws:
                         self.pending.pop(node_id, None)
                         self.pending_keepalive_stop.pop(node_id, None)
+                        self.generation_fence.release(node_id, generation, epoch)
                     stop_event.set()
                     try:
                         ws.close()
