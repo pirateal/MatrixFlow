@@ -1,0 +1,221 @@
+{
+  "profile": {
+    "threads": 4,
+    "context": 4096,
+    "ram_gib": 16,
+    "policy": "one model loaded in RAM at a time; all selectable weights remain on disk"
+  },
+  "source_run": "52509294338",
+  "models": [
+    {
+      "id": "LiquidAI/lfm2.5-1.2b-instruct",
+      "label": "LFM2.5 1.2B Instruct",
+      "family": "LiquidAI LFM2.5",
+      "architecture": "dense",
+      "selectable": true,
+      "validation": "fully_validated",
+      "tool_calls": {
+        "passed": 15,
+        "total": 15
+      },
+      "tool_roundtrips": {
+        "passed": 15,
+        "total": 15
+      },
+      "generation_tok_s": 27.83,
+      "prompt_tok_s": 241.33,
+      "mean_request_seconds": 1.977,
+      "available_ram_after_load_gib": 13.708,
+      "recommended": true
+    },
+    {
+      "id": "lfm2.5:8b",
+      "label": "LFM2.5 8B-A1B",
+      "family": "LiquidAI LFM2.5",
+      "architecture": "mixture_of_experts",
+      "selectable": true,
+      "validation": "fully_validated",
+      "tool_calls": {
+        "passed": 15,
+        "total": 15
+      },
+      "tool_roundtrips": {
+        "passed": 15,
+        "total": 15
+      },
+      "generation_tok_s": 18.4,
+      "prompt_tok_s": 58.6,
+      "mean_request_seconds": 8.171,
+      "available_ram_after_load_gib": 9.489,
+      "recommended": true
+    },
+    {
+      "id": "granite4:tiny-h",
+      "label": "Granite4 Tiny-H",
+      "family": "IBM Granite 4",
+      "architecture": "hybrid_mamba",
+      "selectable": true,
+      "validation": "partial_roundtrip",
+      "tool_calls": {
+        "passed": 15,
+        "total": 15
+      },
+      "tool_roundtrips": {
+        "passed": 10,
+        "total": 15
+      },
+      "generation_tok_s": 19.61,
+      "prompt_tok_s": 66.89,
+      "mean_request_seconds": 5.977,
+      "available_ram_after_load_gib": 10.015,
+      "recommended": false
+    },
+    {
+      "id": "qwen3.5:0.8b",
+      "label": "Qwen3.5 0.8B",
+      "family": "Qwen3.5",
+      "architecture": "hybrid",
+      "selectable": true,
+      "validation": "experimental",
+      "tool_calls": {
+        "passed": 11,
+        "total": 15
+      },
+      "tool_roundtrips": {
+        "passed": 2,
+        "total": 15
+      },
+      "generation_tok_s": 10.28,
+      "prompt_tok_s": 241.97,
+      "mean_request_seconds": 7.209,
+      "available_ram_after_load_gib": 12.305,
+      "recommended": false
+    },
+    {
+      "id": "qwen3.5:2b",
+      "label": "Qwen3.5 2B",
+      "family": "Qwen3.5",
+      "architecture": "hybrid",
+      "selectable": true,
+      "validation": "partial_roundtrip",
+      "tool_calls": {
+        "passed": 15,
+        "total": 15
+      },
+      "tool_roundtrips": {
+        "passed": 4,
+        "total": 15
+      },
+      "generation_tok_s": 13.26,
+      "prompt_tok_s": 159.09,
+      "mean_request_seconds": 7.662,
+      "available_ram_after_load_gib": 10.937,
+      "recommended": false
+    },
+    {
+      "id": "qwen3.5:4b",
+      "label": "Qwen3.5 4B",
+      "family": "Qwen3.5",
+      "architecture": "hybrid",
+      "selectable": true,
+      "validation": "tool_call_only",
+      "tool_calls": {
+        "passed": 15,
+        "total": 15
+      },
+      "tool_roundtrips": {
+        "passed": 0,
+        "total": 15
+      },
+      "generation_tok_s": 6.93,
+      "prompt_tok_s": 63.39,
+      "mean_request_seconds": 16.096,
+      "available_ram_after_load_gib": 10.408,
+      "recommended": false
+    },
+    {
+      "id": "qwen3.5:9b",
+      "label": "Qwen3.5 9B",
+      "family": "Qwen3.5",
+      "architecture": "hybrid_moe",
+      "selectable": true,
+      "validation": "partial_roundtrip",
+      "tool_calls": {
+        "passed": 15,
+        "total": 15
+      },
+      "tool_roundtrips": {
+        "passed": 3,
+        "total": 15
+      },
+      "generation_tok_s": 3.71,
+      "prompt_tok_s": 35.13,
+      "mean_request_seconds": 29.653,
+      "available_ram_after_load_gib": 8.028,
+      "recommended": false
+    },
+    {
+      "id": "gemma4:e4b-it-q4_K_M",
+      "label": "Gemma4 E4B Q4_K_M",
+      "family": "Google Gemma 4",
+      "architecture": "mixture_of_experts",
+      "selectable": true,
+      "validation": "tool_call_only",
+      "tool_calls": {
+        "passed": 15,
+        "total": 15
+      },
+      "tool_roundtrips": {
+        "passed": 0,
+        "total": 15
+      },
+      "generation_tok_s": 7.23,
+      "prompt_tok_s": 83.38,
+      "mean_request_seconds": 7.701,
+      "available_ram_after_load_gib": 7.477,
+      "recommended": false
+    },
+    {
+      "id": "gemma4:12b-it-q4_K_M",
+      "label": "Gemma4 12B Q4_K_M",
+      "family": "Google Gemma 4",
+      "architecture": "dense",
+      "selectable": true,
+      "validation": "partial_roundtrip",
+      "tool_calls": {
+        "passed": 15,
+        "total": 15
+      },
+      "tool_roundtrips": {
+        "passed": 6,
+        "total": 15
+      },
+      "generation_tok_s": 4.2,
+      "prompt_tok_s": 21.12,
+      "mean_request_seconds": 17.986,
+      "available_ram_after_load_gib": 5.02,
+      "recommended": false
+    },
+    {
+      "id": "qwen3:4b",
+      "label": "Qwen3 4B",
+      "family": "Qwen3",
+      "architecture": "dense",
+      "selectable": false,
+      "validation": "failed_tool_call_validation",
+      "tool_calls": {
+        "passed": 0,
+        "total": 15
+      },
+      "tool_roundtrips": {
+        "passed": 0,
+        "total": 15
+      },
+      "generation_tok_s": 7.36,
+      "prompt_tok_s": 255.77,
+      "mean_request_seconds": 18.371,
+      "available_ram_after_load_gib": 11.074,
+      "recommended": false
+    }
+  ]
+}
