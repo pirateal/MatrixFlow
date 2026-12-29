@@ -1,8 +1,32 @@
 # MatrixFlow Networking Achievement Ledger
 
 **Branch:** matrixflow-internal-network-secure-v1  
-**Last verified:** 2026-12-29  
+**Last verified:** 2026-12-29 06:02 UTC  
+
 **Purpose:** Durable engineering record. Read this before repeating networking work. Keep this file updated whenever a milestone is implemented, tested, regresses, or is superseded.
+
+## Recovery qualification PASSED — 2026-12-29 06:02 UTC
+
+The corrected hosted recovery qualification [run 52460396535](https://github.com/pirateal/MatrixFlow/actions/runs/52460396535) completed successfully. All six jobs passed: preflight, controller, and four independent workers.
+
+Verified controller log evidence:
+- All four workers authenticated to generation 1.
+- `OVERLAY_IPV4_ALL_TO_ALL_PASS` for generation 1: all 12 directed transfers passed, each 16,431 bytes with SHA-256.
+- Router totals for generation 1: 648 packets, 428,232 bytes; zero drops at every worker.
+- Worker-01 emitted `RECOVERY_TEST_INJECT_DISCONNECT` for generation 1.
+- Controller emitted `OVERLAY_GENERATION_DEGRADED` for worker-01 and `OVERLAY_RECOVERY_DRAIN_START`.
+- Controller published generation 2 with a fresh epoch, then all four workers authenticated again and `ALL_FOUR_TUN_LINKS_READY generation=2` was logged.
+- `OVERLAY_IPV4_ALL_TO_ALL_PASS` for generation 2: all 12 directed transfers passed again, each 16,431 bytes with the same expected SHA-256 values as generation 1.
+- Router totals for generation 2: 648 packets, 428,232 bytes; zero drops at every worker.
+- Each worker emitted `WORKER_ALL_GENERATIONS_COMPLETE` at generation 2 and its hosted job completed successfully.
+
+The fault-injection fix is therefore hosted-validated: worker-01 continues pumping inbound TUN packets during the delay, and echo-server teardown permits generation rejoin without address-in-use failure.
+
+Companion hosted validations from the same fix commit:
+- [Standard four-worker overlay run 52460396511](https://github.com/pirateal/MatrixFlow/actions/runs/52460396511) passed all six jobs. Generation 1 completed 12 directed transfers of 16,431 bytes each; router totals 650 packets / 429,696 bytes, zero drops.
+- [Two-worker bidirectional run 52460396551](https://github.com/pirateal/MatrixFlow/actions/runs/52460396551) passed all four jobs. Both independently initiated directions transferred 262,180 bytes and passed SHA-256 verification.
+
+**Status correction:** automatic four-worker generation recovery is now implemented, locally tested, and hosted-tested. It is not yet production-deployed or exposed through a named Cloudflare Tunnel. This milestone proves recovery from the injected worker-session disconnect under the tested controller-relay topology; it does not yet prove controller-process failover, durable task/message replay, relay outage recovery, or production external ingress.
 
 ## Recovery qualification update — 2026-12-29 05:57 UTC
 
@@ -16,10 +40,7 @@ Fix commit `05153475f1dcbf338e7dee4c94a5566aa121cf91` ("Keep recovery worker for
 - Replaced the fault-injection sleep with a bounded receive/forward loop that keeps TUN RX active until the deliberate disconnect.
 - Explicitly joins the echo server thread during teardown, and joins the optional Dual-IC server thread as well, before the worker attempts another generation.
 
-New hosted qualification launched from this fix:
-- [Recovery qualification run 52460396535](https://github.com/pirateal/MatrixFlow/actions/runs/52460396535): preflight passed; controller and four workers started. Final result pending.
-- [Standard four-worker overlay run 52460396511](https://github.com/pirateal/MatrixFlow/actions/runs/52460396511): preflight passed; hosted overlay jobs running. Final result pending.
-- [Two-worker bidirectional run 52460396551](https://github.com/pirateal/MatrixFlow/actions/runs/52460396551): preflight passed; hosted jobs running. Final result pending.
+New hosted qualification launched from this fix and final results are recorded in the PASSED section above: recovery run 52460396535, standard overlay run 52460396511, and two-worker bidirectional run 52460396551.
 
 ## Current project state
 
