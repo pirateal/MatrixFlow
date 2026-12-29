@@ -49,11 +49,20 @@ The workflow on this branch is `.github/workflows/matrixflow-ops-console-ingress
 Append the run URL, run ID, first and replacement hostnames, DNS results, HTTPS results, and any failure log diagnosis here after execution. Do not write PASS before the workflow actually passes.
 
 
-## Execution record — run #52551372741
+## Superseded execution record — run #52551372741
 
 - Branch: `matrixflow-ops-ingress-reliability-v1`
 - Workflow: [MatrixFlow Operations Console — Ingress Qualification](https://github.com/pirateal/MatrixFlow/actions/runs/52551372741)
 - Preflight: **PASS** — Python compilation and the existing MatrixFlow ingress-watchdog tests passed; dashboard assets and local HTTP smoke test passed.
-- Public ingress stage: **IN PROGRESS** at the time this record was written. Cloudflare client installation passed. External DNS, public HTTPS, and replacement-generation checks are not yet classified.
+- Public ingress stage: **CANCELLED** when the next commit was pushed to tighten network probe timeouts. This run is not evidence of a DNS failure.
 - Earlier runs #52551276124 and #52551345214 were cancelled by workflow corrections; they are not DNS failures.
 - Do not reuse or publish a hostname until the public-ingress stage passes and the pointer branch has been updated by the workflow.
+
+
+## Current bounded-timeout execution — run #52551707543
+
+- [GitHub Actions run #52551707543](https://github.com/pirateal/MatrixFlow/actions/runs/52551707543)
+- Corrected Cloudflare hostname parser and reduced each DNS/HTTPS request timeout to keep failures diagnosable.
+- Preflight: **PASS** — ingress-watchdog tests and local dashboard HTTP test passed.
+- Public ingress: **IN PROGRESS** at last check. Cloudflare client installation passed; the external qualification step is still running.
+- No URL is published until both DNS providers and the external page-content test pass for the first and replacement tunnel generations.
