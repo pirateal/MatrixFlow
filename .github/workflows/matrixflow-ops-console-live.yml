@@ -84,16 +84,6 @@ jobs:
           echo "::notice title=MatrixFlow live preview::$URL"
           echo "This is a temporary public read-only preview. Do not use it for secrets, desktop access, or worker control."
 
-          DEPLOYMENT_ID="$(gh api --method POST "repos/$GITHUB_REPOSITORY/deployments" \
-            -f ref="$GITHUB_SHA" \
-            -f environment="matrixflow-ops-console-preview" \
-            -F auto_merge=false \
-            -F production_environment=false --jq '.id')"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/deployments/$DEPLOYMENT_ID/statuses" \
-            -f state=success \
-            -f environment_url="$URL" \
-            -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            -f description="Temporary read-only preview hosted on GitHub Actions runner" >/dev/null
           PREVIEW_NOTE="$(printf '# MatrixFlow live preview\n\n- URL: %s\n- Started: %s\n- GitHub Actions run: %s\n- Mode: public, read-only dashboard preview\n\nThis address is temporary and expires when its GitHub-hosted runner stops. Do not use it for secrets, Linux desktop access, or worker control.\n' "$URL" "$GITHUB_RUN_ID" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | base64 -w0)"
           POINTER_BRANCH="matrixflow-ops-console-preview-pointer"
           POINTER_PATH="OPS_CONSOLE_PREVIEW.md"
@@ -108,7 +98,6 @@ jobs:
               -f content="$PREVIEW_NOTE" -f branch="$POINTER_BRANCH" >/dev/null
           fi
           echo "Published the current temporary address to the preview pointer branch."
-          echo "Published temporary URL in deployment and commit status: $DEPLOYMENT_ID"
 
           for i in $(seq 1 20000); do
             if ! kill -0 "$(cat /tmp/matrixflow-cloudflared.pid)" 2>/dev/null; then
