@@ -203,15 +203,37 @@ jobs:
           grep -q 'MatrixFlow Unified Workstation' /tmp/mf-local-8080.html
           echo "All three authenticated browser proxies returned HTTP 200."
 
-      - name: Publish three authenticated HTTPS endpoints and keep services alive
+      - name: Allocate and verify authenticated HTTPS endpoints
         shell: bash
-        timeout-minutes: 44
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/matrixflow-session
+          python3 experiments/unified_workstation/session_ingress.py \
+            --start-only \
+            --password "$SESSION_PASSWORD" \
+            --public-key experiments/unified_workstation/session-public-key.pem \
+            --state-file /tmp/matrixflow-session/runner-state.json \
+            --bundle-file /tmp/matrixflow-session/access-bundle.json
+
+      - name: Upload encrypted session handoff before keepalive
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-unified-workstation-access-${{ github.run_id }}
+          path: /tmp/matrixflow-session/access-bundle.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Keep authenticated runner session alive
+        shell: bash
+        timeout-minutes: 39
         run: |
           set -euo pipefail
           python3 experiments/unified_workstation/session_ingress.py \
+            --keepalive \
             --password "$SESSION_PASSWORD" \
-            --public-key experiments/unified_workstation/session-public-key.pem \
-            --duration 2400
+            --state-file /tmp/matrixflow-session/runner-state.json \
+            --duration 2100
 
       - name: Stop runner session and remove temporary services
         if: always()
