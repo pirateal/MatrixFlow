@@ -80,7 +80,6 @@ def inventory():
         "root_disk_free_mb": disk.free // (1024 * 1024),
         "hostname": socket.gethostname()[:128],
         "services": {"ollama": probe_ollama()},
-        "native_fp4_fabric": Path(os.getenv("MATRIXFLOW_FP4_LIBRARY", str(Path(__file__).with_name("libmatrixflow_fp4.so")))).is_file(),
     }
     capabilities = {
         "architecture": architecture,
@@ -89,6 +88,7 @@ def inventory():
         "cpu_count": cpu_count,
         "cache": read_cache_inventory(),
         "python_version": platform.python_version(),
+        "native_fp4_fabric": Path(os.getenv("MATRIXFLOW_FP4_LIBRARY", str(Path(__file__).with_name("libmatrixflow_fp4.so")))).is_file(),
     }
     return architecture, capabilities, telemetry
 
