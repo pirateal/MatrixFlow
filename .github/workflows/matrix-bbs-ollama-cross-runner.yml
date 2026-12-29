@@ -458,6 +458,8 @@ jobs:
             python verify_remote_bbs_thread.py \
               --url "$MATRIXFLOW_BBS_URL" \
               --token-file "$RUNNER_TEMP/agent-01-token.txt"
+            python ollama_task_controller.py verify --token-file "$RUNNER_TEMP/admin-token.txt"
+            rm -f "$RUNNER_TEMP/admin-token.txt"
             rm -f "$RUNNER_TEMP/agent-01-token.txt"
           fi
       - name: Upload per-runner evidence
@@ -470,6 +472,7 @@ jobs:
             ${{ runner.temp }}/matrix-bbs-server.log
             ${{ runner.temp }}/encrypted-token-relay.log
             ${{ runner.temp }}/remote-agent-probe.log
+            ${{ runner.temp }}/ollama-task-agent-probe.log
             ${{ runner.temp }}/worker-lscpu.txt
             ${{ runner.temp }}/worker-memory.txt
             ${{ runner.temp }}/worker-hardware.json
