@@ -32,6 +32,18 @@ CREATE TABLE IF NOT EXISTS workers (
 );
 CREATE INDEX IF NOT EXISTS workers_ready_idx
 ON workers(state, architecture, active_jobs, max_jobs);
+CREATE TABLE IF NOT EXISTS worker_leases (
+    lease_id TEXT PRIMARY KEY,
+    worker_name TEXT NOT NULL REFERENCES workers(name),
+    job_id TEXT NOT NULL,
+    lease_token_hash TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('active','released','expired')),
+    expires_at REAL NOT NULL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS worker_leases_active_idx
+ON worker_leases(worker_name, status, expires_at);
 """
 
 
@@ -129,6 +141,128 @@ class WorkerPool:
             db.execute("UPDATE workers SET active_jobs=?,state=?,last_heartbeat=?,updated_at=? WHERE name=?",
                        (active,state,now,now,name))
             return self.get(name)
+
+    @staticmethod
+    def _token_hash(token: str) -> str:
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    def _expire_leases(self, db, now: float) -> None:
+        expired = db.execute(
+            "SELECT worker_name,COUNT(*) AS n FROM worker_leases "
+            "WHERE status='active' AND expires_at<? GROUP BY worker_name", (now,)
+        ).fetchall()
+        db.execute("UPDATE worker_leases SET status='expired',updated_at=? "
+                   "WHERE status='active' AND expires_at<?", (now, now))
+        for item in expired:
+            db.execute(
+                "UPDATE workers SET active_jobs=MAX(0,active_jobs-?),"
+                "state=CASE WHEN active_jobs-?<=0 THEN 'standby' ELSE 'busy' END,"
+                "updated_at=? WHERE name=?",
+                (item["n"], item["n"], now, item["worker_name"])
+            )
+
+    def reserve(self, actor: dict, worker_name: str, job_id: str,
+                lease_seconds: int = 120) -> dict:
+        if actor.get("role") != "admin":
+            raise PermissionError("WORKER_RESERVE_FORBIDDEN")
+        worker_name, job_id = str(worker_name).strip(), str(job_id).strip()
+        if not worker_name or len(worker_name) > 80 or not job_id or len(job_id) > 120:
+            raise ValueError("INVALID_WORKER_OR_JOB_ID")
+        lease_seconds = min(max(int(lease_seconds), 15), 3600)
+        now, token, lease_id = time.time(), secrets.token_urlsafe(32), uuid.uuid4().hex
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._expire_leases(db, now)
+            worker = db.execute("SELECT * FROM workers WHERE name=?", (worker_name,)).fetchone()
+            if worker is None:
+                db.rollback()
+                raise KeyError("WORKER_NOT_FOUND")
+            if now - worker["last_heartbeat"] > self.heartbeat_timeout:
+                db.rollback()
+                raise RuntimeError("WORKER_OFFLINE")
+            if worker["state"] == "draining" or worker["active_jobs"] >= worker["max_jobs"]:
+                db.rollback()
+                raise RuntimeError("WORKER_CAPACITY_UNAVAILABLE")
+            db.execute(
+                "INSERT INTO worker_leases(lease_id,worker_name,job_id,lease_token_hash,status,"
+                "expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                (lease_id,worker_name,job_id,self._token_hash(token),"active",
+                 now+lease_seconds,now,now)
+            )
+            db.execute("UPDATE workers SET active_jobs=active_jobs+1,state='busy',updated_at=? WHERE name=?",
+                       (now,worker_name))
+            db.commit()
+        return {"lease_id":lease_id,"worker_name":worker_name,"job_id":job_id,
+                "lease_token":token,"expires_at":now+lease_seconds}
+
+    def renew(self, actor: dict, lease_id: str, token: str,
+              lease_seconds: int = 120) -> dict:
+        if actor.get("kind") != "agent" or not actor.get("name"):
+            raise PermissionError("WORKER_IDENTITY_REQUIRED")
+        lease_seconds = min(max(int(lease_seconds), 15), 3600)
+        now = time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._expire_leases(db, now)
+            row = db.execute("SELECT * FROM worker_leases WHERE lease_id=?", (lease_id,)).fetchone()
+            if row is None or row["status"] != "active" or row["expires_at"] < now:
+                db.rollback()
+                raise PermissionError("WORKER_LEASE_NOT_ACTIVE")
+            if row["worker_name"] != actor["name"]:
+                db.rollback()
+                raise PermissionError("WORKER_LEASE_OWNED_BY_ANOTHER")
+            if not secrets.compare_digest(row["lease_token_hash"], self._token_hash(token)):
+                db.rollback()
+                raise PermissionError("INVALID_WORKER_LEASE_TOKEN")
+            expiry = now + lease_seconds
+            db.execute("UPDATE worker_leases SET expires_at=?,updated_at=? WHERE lease_id=?",
+                       (expiry,now,lease_id))
+            db.commit()
+        return {"lease_id":lease_id,"worker_name":actor["name"],"expires_at":expiry}
+
+    def release(self, actor: dict, lease_id: str, token: str) -> dict:
+        if actor.get("kind") != "agent" or not actor.get("name"):
+            raise PermissionError("WORKER_IDENTITY_REQUIRED")
+        now = time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM worker_leases WHERE lease_id=?", (lease_id,)).fetchone()
+            if row is None:
+                db.rollback()
+                raise KeyError("WORKER_LEASE_NOT_FOUND")
+            if row["worker_name"] != actor["name"]:
+                db.rollback()
+                raise PermissionError("WORKER_LEASE_OWNED_BY_ANOTHER")
+            if row["status"] != "active":
+                db.rollback()
+                raise PermissionError("WORKER_LEASE_NOT_ACTIVE")
+            if not secrets.compare_digest(row["lease_token_hash"], self._token_hash(token)):
+                db.rollback()
+                raise PermissionError("INVALID_WORKER_LEASE_TOKEN")
+            db.execute("UPDATE worker_leases SET status='released',updated_at=? WHERE lease_id=?",
+                       (now,lease_id))
+            db.execute("UPDATE workers SET active_jobs=MAX(0,active_jobs-1),"
+                       "state=CASE WHEN active_jobs-1<=0 THEN 'standby' ELSE 'busy' END,"
+                       "updated_at=? WHERE name=?", (now,row["worker_name"]))
+            db.commit()
+        return {"lease_id":lease_id,"worker_name":row["worker_name"],"status":"released"}
+
+    def leases(self, actor: dict, worker_name: str | None = None) -> list[dict]:
+        if actor.get("role") != "admin":
+            raise PermissionError("WORKER_LEASE_LIST_FORBIDDEN")
+        now = time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._expire_leases(db, now)
+            if worker_name:
+                rows = db.execute("SELECT lease_id,worker_name,job_id,status,expires_at,created_at "
+                                  "FROM worker_leases WHERE worker_name=? ORDER BY created_at DESC",
+                                  (worker_name,)).fetchall()
+            else:
+                rows = db.execute("SELECT lease_id,worker_name,job_id,status,expires_at,created_at "
+                                  "FROM worker_leases ORDER BY created_at DESC").fetchall()
+            db.commit()
+        return [dict(row) for row in rows]
 
     def get(self, name: str) -> dict:
         with self._connect() as db:
