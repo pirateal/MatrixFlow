@@ -4,14 +4,36 @@ import base64
 import json
 import unittest
 
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
 from direct_udp_probe import (
-    RENDEZVOUS_AAD, make_packet, seal, unseal, verify_packet,
+    derive_peer_key, make_packet, public_key_b64, seal, unseal, verify_packet,
 )
 
 
 class RendezvousAeadTests(unittest.TestCase):
     def setUp(self):
         self.key = bytes(range(32))
+
+    def test_x25519_peers_derive_the_same_pairwise_key(self):
+        left = X25519PrivateKey.generate()
+        right = X25519PrivateKey.generate()
+        left_key = derive_peer_key(
+            left, public_key_b64(right), "run-abc-1"
+        )
+        right_key = derive_peer_key(
+            right, public_key_b64(left), "run-abc-1"
+        )
+        self.assertEqual(left_key, right_key)
+        self.assertEqual(len(left_key), 32)
+
+    def test_x25519_pairwise_key_is_run_scoped(self):
+        left = X25519PrivateKey.generate()
+        right = X25519PrivateKey.generate()
+        peer_public = public_key_b64(right)
+        first = derive_peer_key(left, peer_public, "run-abc-1")
+        second = derive_peer_key(left, peer_public, "run-abc-2")
+        self.assertNotEqual(first, second)
         self.record = {
             "session": "test-run-17-1",
             "worker": "ubuntu-x64",
