@@ -1,3 +1,21 @@
+## 2026-12-30 Dynamic DNS and tunnel-package lab — passed with scope boundaries
+
+Combined hosted qualification [run 52571166013](https://github.com/pirateal/MatrixFlow/actions/runs/52571166013), workflow `.github/workflows/matrixflow-dynamic-dns-and-tunnel-lab.yml`, completed successfully.
+
+- DDNS unit/preflight: **23 tests passed**. Covers Cloudflare, DuckDNS, deSEC and No-IP provider request contracts; 2-of-3 IP-source consensus; debounce, rate limit, change-only updates, state-file identity, safe error records and dry-run. `systemd-analyze verify` passed for the new service unit.
+- A hosted-runner public-IP detection command got an independent 2-of-3 consensus and ran in dry-run mode. **No DNS provider was called and no DNS record was changed.** The resulting runner egress address must not be published as a permanent host because the runner remains behind the hosted platform's networking boundary.
+- Dynamic DNS implementation:
+  - `experiments/network_node/dynamic_dns.py`: Cloudflare, DuckDNS, deSEC and No-IP adapters; private-address guard; 2-of-3 public-IP consensus; change-only Cloudflare updates and response verification.
+  - `experiments/network_node/dynamic_dns_agent.py`: persistent monitor with two-observation debounce, rate limiting, atomic state and dry-run.
+  - `experiments/network_node/systemd/matrixflow-ddns.service` and `matrixflow-ddns.env.example`: persistent-host service template. Requires an owned reachable hostname and operator-managed secret before live deployment.
+- frp 0.73.0 and Chisel 1.13.1 passed pinned binary checksum and package tests on x86-64 and ARM64. Both carried 1 MiB HTTPS payloads with SHA-256 `3a814d27145f9540c495715da2f85208f3805c323d7da3e9867df2992be4432d`.
+- GOST 3.3.3 passed on x86-64 and ARM64: 1 MiB TCP HTTPS payload with the same hash; 128 UDP echo datagrams × 1,200 bytes (153,600 bytes) with SHA-256 `05814e4d0d81219a4529492be626e3bd687a667f066b9f1b2bda7850697458bf`.
+- Bore 0.6.0 passed a local authenticated-server 1 MiB HTTPS tunnel with SHA-256 `3a814d27145f9540c495715da2f85208f3805c323d7da3e9867df2992be4432d`. Its optional public relay could not connect to `bore.pub:7835` from the hosted runner; no public relay session was established.
+
+Qualification boundary: frp, Chisel, GOST and Bore were tested as local server/client processes on one runner at a time. These tests prove package configuration and byte correctness on both architectures, not cross-runner WAN/NAT routing or persistent failover. Keep the MatrixFlow Mux/TUN router as authoritative route and identity policy.
+
+Next package gates: cross-runner Chisel/frp/GOST paths through an independently-qualified TCP ingress; GOST reverse mode; frp UDP and Chisel SOCKS5 UDP; injected disconnect/reconnect and provider fallback; then compare latency/throughput against MatrixFlow MuxTunnel using the same payload and host pair.
+
 ## 2026-12-30 dashboard ingress diagnostic follow-up
 
 - Updated the standalone Swarm dashboard runner verifier on branch `matrixflow-swarm-web-clean-v1`, commit [6f01270](https://github.com/pirateal/MatrixFlow/commit/6f01270eb345318176efeb9e1ba81bc6c72ad1af).
