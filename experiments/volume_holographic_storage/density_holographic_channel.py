@@ -109,6 +109,22 @@ def bits_to_values(bits: np.ndarray, bits_per_symbol: int) -> np.ndarray:
     return np.exp(1j * phases).astype(np.complex64)
 
 
+def interleave_secdec_bits(coded_bits: np.ndarray) -> np.ndarray:
+    """Spread neighbouring modulation bits across distinct SECDED words."""
+    flat = np.asarray(coded_bits, dtype=np.uint8).reshape(-1)
+    if flat.size % 13:
+        raise ValueError("SECDED coded stream must contain complete 13-bit words")
+    return flat.reshape(-1, 13).T.reshape(-1)
+
+
+def deinterleave_secdec_bits(interleaved_bits: np.ndarray) -> np.ndarray:
+    """Restore the original 13-bit SECDED word order after modulation detection."""
+    flat = np.asarray(interleaved_bits, dtype=np.uint8).reshape(-1)
+    if flat.size % 13:
+        raise ValueError("interleaved stream must contain complete 13-bit words")
+    return flat.reshape(13, -1).T.reshape(-1)
+
+
 def values_to_bits(samples: np.ndarray, bits_per_symbol: int) -> np.ndarray:
     """Nearest-phase M-PSK detector followed by Gray-to-binary conversion."""
     if bits_per_symbol not in (1, 2, 3):
@@ -137,7 +153,8 @@ def density_page_layout(page_id: int, payload: bytes, bits_per_symbol: int):
             f"{bits_per_symbol}-bit mode requires {expected_payload_bytes} payload bytes"
         )
     coded = encode_secded_13_8(payload)
-    data_symbols = bits_to_values(coded, bits_per_symbol)
+    interleaved = interleave_secdec_bits(coded)
+    data_symbols = bits_to_values(interleaved, bits_per_symbol)
     rng = np.random.default_rng(
         (0xD31517A5 ^ (page_id * 0x9E3779B1) ^ (bits_per_symbol << 24)) & 0xFFFFFFFF
     )
@@ -267,7 +284,8 @@ class DensityVirtualVolume(SpatialVirtualHolographicVolume):
         aligned, registration = self.register_page(page_id, observed)
         equalized, equalizer = self.equalize_page(page_id, aligned)
         samples = equalized.reshape(-1)[meta["data_indices"]].mean(axis=1)
-        detected = values_to_bits(samples, meta["bits_per_symbol"])
+        detected_interleaved = values_to_bits(samples, meta["bits_per_symbol"])
+        detected = deinterleave_secdec_bits(detected_interleaved)
         raw_errors = int(np.count_nonzero(detected != meta["coded_bits"]))
         payload, ecc = decode_secded_13_8(detected)
         checksum_ok = sha256(payload) == meta["payload_sha256"]
@@ -391,6 +409,7 @@ def run_experiment(output_dir: Path, label: str, severity: str,
             "spatial_profile": severity,
             "registration_search": "integer coarse grid plus 0.5-degree / half-pixel local refinement",
             "blur_compensation": "inverse of exact writer 0.1/0.8/0.1 separable kernel; passes from page metadata",
+            "ecc_interleaver": "13-bit SECDED codeword matrix transposed before PSK mapping and restored before decode",
             "detector_noise_sigma": noise_sigma,
             "quantization_bits_per_complex_component": 12,
             "constellations": ["BPSK", "Gray-coded QPSK", "Gray-coded 8-PSK"],
