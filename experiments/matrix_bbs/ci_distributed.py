@@ -135,18 +135,19 @@ def create_tasks(url: str, run_id: str, sha: str, lease_file: str, timeout: int)
             lease = dispatch.get("lease")
             if not lease:
                 raise RuntimeError(f"no cache-qualified worker available for {job_id}")
-            task = request(
-                url, token, "POST", "/api/v1/tasks",
-                {"project": TASK_PROJECT, "title": f"cache-dispatched operation {index}",
-                 "payload": TASK_PAYLOADS[agent], "assigned_to": lease["worker_name"]},
-            )
             record = {
-                "task_id": task["id"], "job_id": job_id, "worker_name": lease["worker_name"],
+                "task_id": None, "job_id": job_id, "worker_name": lease["worker_name"],
                 "lease_id": lease["lease_id"], "lease_token": lease["lease_token"],
                 "llc_bytes": lease["llc_bytes"], "architecture": lease["architecture"],
                 "benchmark_score": lease["benchmark_score"],
             }
             leases.append(record)
+            task = request(
+                url, token, "POST", "/api/v1/tasks",
+                {"project": TASK_PROJECT, "title": f"cache-dispatched operation {index}",
+                 "payload": TASK_PAYLOADS[agent], "assigned_to": lease["worker_name"]},
+            )
+            record["task_id"] = task["id"]
             created.append({"id": task["id"], "assigned_to": task["assigned_to"],
                             "llc_bytes": lease["llc_bytes"], "architecture": lease["architecture"]})
         if {item["worker_name"] for item in leases} != set(AGENTS):
@@ -254,6 +255,9 @@ def agent(args) -> None:
         raise AssertionError("not all six messages are visible")
     print(json.dumps({"event": "BBS_AGENT_EXCHANGE_PASS", "agent": args.agent,
                       "visible_messages": len(final_posts)}), flush=True)
+    refreshed = request(args.url, token, "POST", "/api/v1/workers/heartbeat", {})
+    print(json.dumps({"event": "BBS_CACHE_PROFILE_HEARTBEAT", "worker": args.agent,
+                      "active_jobs": refreshed["active_jobs"]}), flush=True)
 
     # Each agent now claims and executes its own task against the controller's
     # shared task queue over the real inter-runner TUN/HTTP path.
