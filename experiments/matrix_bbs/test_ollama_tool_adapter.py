@@ -36,6 +36,18 @@ class OllamaToolAdapterTests(unittest.TestCase):
             {"name": "bbs_post_message", "arguments": {"body": "OLLAMA_AGENT_REPORT\n42"}}
         ])
 
+    def test_bbs_post_reply_can_include_optional_parent_id(self):
+        message = {"content": '{"body":"MATRIXFLOW_AGENT_PEER_CHECK 42","parent_id":7}'}
+        self.assertEqual(extract_tool_calls(message, {"bbs_post_message"}), [
+            {"name": "bbs_post_message", "arguments": {
+                "body": "MATRIXFLOW_AGENT_PEER_CHECK 42", "parent_id": 7
+            }}
+        ])
+
+    def test_rejects_invalid_optional_parent_id(self):
+        with self.assertRaisesRegex(ValueError, "BBS_PARENT_ID_MUST_BE_POSITIVE_INTEGER"):
+            extract_tool_calls({"content": '{"body":"reply","parent_id":-1}'}, {"bbs_post_message"})
+
     def test_rejects_unmatched_unnamed_json_arguments(self):
         with self.assertRaisesRegex(ValueError, "JSON_TOOL_NAME_REQUIRED_OR_AMBIGUOUS"):
             extract_tool_calls({"content": '{"shell":"id"}'}, {"calculator"})
