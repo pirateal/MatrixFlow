@@ -96,6 +96,22 @@ jobs:
             sleep 1
           done
           test -n "$URL"
+          HOST="${URL#https://}"
+          echo "Waiting for Cloudflare hostname DNS propagation: $HOST"
+          RESOLVED=0
+          for attempt in $(seq 1 90); do
+            if getent ahosts "$HOST" >/dev/null 2>&1; then
+              echo "INGRESS_DNS_READY host=$HOST"
+              RESOLVED=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$RESOLVED" -ne 1 ]; then
+            echo "Cloudflare Quick Tunnel hostname did not resolve from controller runner."
+            cat "$RUNNER_TEMP/cloudflared.log"
+            exit 1
+          fi
           WS_URL="${URL/https:/wss:}/mfrpc"
           python network-source/experiments/network_node/tun_mux_overlay.py controller \
             --bind 127.0.0.1 --port 8766 \
@@ -187,6 +203,25 @@ jobs:
           sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
             "$(command -v python)" network-source/experiments/network_node/tun_capability_probe.py \
             --device "$DEVICE" --expected-address "${{ matrix.virtual_ip }}" --expected-mtu 1400
+          # Quick Tunnel hostnames can be published before their DNS records
+          # are visible to all runner resolvers. Do not start Mux handshakes until
+          # this worker can resolve the exact rendezvous host.
+          RENDEZVOUS_HOST="$(python -c 'import json,urllib.request,os; u="https://api.github.com/repos/"+os.environ["GITHUB_REPOSITORY"]+"/issues/557/comments?per_page=100"; req=urllib.request.Request(u,headers={"Authorization":"Bearer "+os.environ["GITHUB_TOKEN"],"Accept":"application/vnd.github+json"}); d=json.load(urllib.request.urlopen(req)); run=os.environ["GITHUB_RUN_ID"]; import re; found=[json.loads(m.group(1)) for x in d if (m:=re.search(r"<!-- MF-REVERSE-TCP-BRIDGE-1 -->\\s*(\\{.*?\\})",x["body"],re.S)) and json.loads(m.group(1)).get("record",{}).get("run_id")==run]; print(found[-1]["record"]["url"].split("/")[2] if found else "")')"
+          test -n "$RENDEZVOUS_HOST"
+          echo "Waiting for rendezvous DNS: $RENDEZVOUS_HOST"
+          DNS_READY=0
+          for attempt in $(seq 1 90); do
+            if getent ahosts "$RENDEZVOUS_HOST" >/dev/null 2>&1; then
+              echo "RENDEZVOUS_DNS_READY host=$RENDEZVOUS_HOST"
+              DNS_READY=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$DNS_READY" -ne 1 ]; then
+            echo "Rendezvous hostname failed DNS resolution after 180 seconds."
+            exit 1
+          fi
           sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
             "$(command -v python)" network-source/experiments/network_node/tun_mux_overlay.py worker \
             --node-id "${{ matrix.node_id }}" --virtual-ip "${{ matrix.virtual_ip }}" \
