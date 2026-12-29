@@ -11,6 +11,8 @@ from mandelbrot_overlay import (
     compute_tile,
     request_tile,
     run_distributed_mandelbrot,
+    _compute_reference_image,
+    _validate_task,
 )
 
 TASK = {
@@ -37,6 +39,30 @@ def start_server(worker_id):
 
 
 def main():
+    # A transport tile may use the entire configured quota, but never exceed it.
+    boundary_task = {
+        "task_id": "quota-boundary",
+        "x0": 0, "y0": 0,
+        "width": 1024, "height": 256,
+        "image_width": 1024, "image_height": 1024,
+        "max_iter": 1,
+    }
+    _validate_task(boundary_task)
+    oversized_task = dict(boundary_task, height=257)
+    try:
+        _validate_task(oversized_task)
+    except ValueError as exc:
+        assert "pixel quota" in str(exc)
+    else:
+        raise AssertionError("tile above pixel quota was accepted")
+
+    # A full 1024x1024 serial reference must be chunked below the tile quota.
+    full_reference = _compute_reference_image(1024, 1024, 4)
+    assert len(full_reference["payload"]) == 1024 * 1024
+    assert full_reference["sha256"] == hashlib.sha256(
+        full_reference["payload"]
+    ).hexdigest()
+
     first = compute_tile(TASK)
     second = compute_tile(TASK)
     assert first["payload"] == second["payload"]
