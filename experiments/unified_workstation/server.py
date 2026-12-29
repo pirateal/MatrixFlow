@@ -120,7 +120,10 @@ def workspace_path(role: str, relative: str, *, write: bool = False) -> Path:
     # Read and write both remain inside the named role's own directory.
     # Cross-agent reads are performed by workspace_read after validating the
     # role prefix; writes never accept another role's prefix.
-    base = (WORKSPACE_ROOT / role).resolve()
+    role_root = WORKSPACE_ROOT / role
+    if not _within(role_root, WORKSPACE_ROOT):
+        raise ValueError("Agent workspace root must not be a symlink outside storage.")
+    base = role_root.resolve()
     target = (base / rel).resolve()
     if not _within(target, base):
         raise ValueError("Workspace path escaped its allowed root.")
@@ -298,7 +301,7 @@ def _tool_project_read(arguments: dict) -> dict:
 
 def _tool_benchmark(arguments: dict) -> dict:
     size = arguments.get("size", 32)
-    if isinstance(size, bool) or size not in (16, 32, 48, 64):
+    if isinstance(size, bool) or not isinstance(size, int) or size not in (16, 32, 48, 64):
         raise ValueError("Benchmark size must be 16, 32, 48 or 64.")
     a = [[((r * 7 + c * 3) % 16) - 8 for c in range(size)] for r in range(size)]
     b = [[((r * 5 - c * 2) % 16) - 8 for c in range(size)] for r in range(size)]
@@ -350,8 +353,8 @@ def _model_chat(model: str, messages: list[dict], *, tools: bool = True) -> dict
 def run_expert(role: str, model: str, prompt: str) -> dict:
     if role not in ALLOWED_ROLES:
         raise ValueError("Unknown agent role.")
-    if model not in MODEL_CATALOG:
-        raise ValueError("Choose a model from the MatrixFlow model catalogue.")
+    if not isinstance(model, str) or not model or len(model) > 120:
+        raise ValueError("Choose an installed model from the local Ollama inventory.")
     status = model_status()
     installed = {item["name"] for item in status["models"] if item["installed"]}
     if model not in installed:
@@ -415,7 +418,8 @@ def _control_command(action: str) -> list[str]:
     if action == "start":
         return base + ["up", "-d"] + services
     if action == "restart":
-        return base + ["restart"] + services
+        # "up --force-recreate" also brings stopped services back online.
+        return base + ["up", "-d", "--force-recreate"] + services
     if action == "shutdown":
         return base + ["stop"] + services
     raise ValueError("Action must be start, restart or shutdown.")
