@@ -81,3 +81,12 @@ Append the run URL, run ID, first and replacement hostnames, DNS results, HTTPS 
 ### Corrective hypothesis and next test
 
 The workflow was probing immediately after the hostname appeared in cloudflared's output. The older Ollama hosting workflow explicitly waited for the `Registered tunnel connection` log marker before treating the tunnel as established. The qualification workflow now adopts that proven registration gate and prints cloudflared diagnostics if registration times out. This will distinguish "hostname allocated but edge connection not registered" from "registered tunnel but DNS not resolving".
+
+
+## Registration-gated rerun — run #52552177053
+
+- [GitHub Actions run #52552177053](https://github.com/pirateal/MatrixFlow/actions/runs/52552177053)
+- Preflight: **PASS**.
+- Cloudflare client installation: **PASS**.
+- Public ingress qualification: **IN PROGRESS** at last observation.
+- This version waits for cloudflared's `Registered tunnel connection` marker before starting DNS/HTTPS probes. The final outcome and provider diagnostics must be appended after the run completes.
