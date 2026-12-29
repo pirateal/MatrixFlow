@@ -2,12 +2,6 @@ name: Matrix BBS distributed four-runner integration
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - matrix-bbs-foundation-v1
-    paths:
-      - "experiments/matrix_bbs/**"
-      - ".github/workflows/matrix-bbs-distributed.yml"
 
 permissions:
   contents: read
