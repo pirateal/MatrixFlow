@@ -2,16 +2,14 @@
 
 **NO VERIFIED LIVE URL**
 
-The previously verified Pinggy preview has been withdrawn because GitHub Actions cancelled its runner and the temporary tunnel stopped. Do not reuse its hostname.
+The previous Pinggy preview passed its public HTTPS qualification but its GitHub Actions runner was cancelled, stopping the temporary tunnel. Do not reuse its hostname.
 
-Latest static-site qualification:
-- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52559052851
+Current qualification:
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52560471921
 - Branch: `matrixflow-ops-ingress-reliability-v1`
-- Local dashboard and MatrixFlow ingress preflight: **PASS**.
-- Cloudflare Quick Tunnel: **FAIL** — registered with the edge, but the generated hostname returned NXDOMAIN from Cloudflare and Google DoH.
-- Pinggy HTTP: **PASS** — DNS through both public DoH resolvers; external HTTPS returned HTTP 200 and the Operations Console page marker. Multiple keepalive HTTPS checks passed before runner cancellation.
-- localhost.run: **PASS** — actual `*.app.lhr.life` address parsed, DNS through both public DoH resolvers, and external HTTPS returned the Operations Console page marker.
-- Selected provider: Pinggy, by configured preference order.
-- Final status: **CANCELLED AFTER PASS** — the runner/tunnels stopped, so no address from this run remains live.
+- Tests include Cloudflare Quick Tunnel, Pinggy HTTP aliases and localhost.run.
+- The provider harness now catches one provider's startup/probe exception and continues to the next provider.
+- SSH forwarding uses explicit `127.0.0.1` targets, matching the local dashboard server bind.
+- The last completed static-site run #52559052851 proved that Pinggy and localhost.run can both serve the actual dashboard over HTTPS, but its tunnel was withdrawn after the runner was cancelled.
 
-The Pinggy free tunnel announced a 60-minute expiry; in this run it ended earlier when the runner was cancelled. A new URL will be published only after a new runner passes DNS and page-content checks and remains active.
+A new URL will be published only after both public DNS-over-HTTPS resolvers return an A/AAAA answer and external HTTPS returns HTTP 200 with the real Operations Console page marker, then the runner keeps the tunnel alive.
