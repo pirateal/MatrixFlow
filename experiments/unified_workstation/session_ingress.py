@@ -37,24 +37,37 @@ def read_stream(pipe, output, name):
         output.put(None)
 
 
-def launch_tunnel(name, port):
-    command = [
-        "ssh", "-T", "-p", "443",
-        "-o", "BatchMode=yes",
+def launch_tunnel(name, port, provider):
+    options = [
+        "ssh", "-T", "-o", "BatchMode=yes",
         "-o", "StrictHostKeyChecking=accept-new",
         "-o", "ExitOnForwardFailure=yes",
         "-o", "ServerAliveInterval=10",
         "-o", "ServerAliveCountMax=3",
-        "-R0:127.0.0.1:" + str(port),
-        "free.pinggy.io",
     ]
+    if provider == "pinggy":
+        command = options + ["-p", "443", "-R0:127.0.0.1:" + str(port), "free.pinggy.io"]
+    elif provider == "localhost.run":
+        command = options + ["-R", "80:127.0.0.1:" + str(port), "nokey@localhost.run"]
+    else:
+        raise ValueError("Unknown ingress provider.")
     proc = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, bufsize=1)
     urls = queue.Queue()
-    threading.Thread(target=read_stream, args=(proc.stdout, urls, name),
-                     daemon=True, name="pinggy-" + name).start()
+    threading.Thread(target=read_stream, args=(proc.stdout, urls, name + "/" + provider),
+                     daemon=True, name="ingress-" + name).start()
     return proc, urls
+
+
+def stop_process(proc):
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
 
 
 def collect_urls(proc, output, timeout=120):
@@ -171,19 +184,28 @@ def main():
 
     processes = {}
     try:
-        # Start the three independent ingress sessions before DNS qualification.
-        queues = {}
-        for name, meta in SERVICES.items():
-            process, output = launch_tunnel(name, meta["port"])
-            processes[name] = process
-            queues[name] = output
-
+        # Qualify each endpoint with Pinggy first, then localhost.run fallback.
         urls = {}
-        for name in SERVICES:
-            candidates = collect_urls(processes[name], queues[name])
-            print("SESSION_CANDIDATES service=" + name + " count=" + str(len(candidates)),
-                  flush=True)
-            urls[name] = qualify(candidates, name, args.password)
+        providers = {}
+        for name, meta in SERVICES.items():
+            last_error = None
+            for provider in ("pinggy", "localhost.run"):
+                process, output = launch_tunnel(name, meta["port"], provider)
+                processes[name] = process
+                try:
+                    candidates = collect_urls(process, output)
+                    print("SESSION_CANDIDATES service=" + name + " provider=" + provider +
+                          " count=" + str(len(candidates)), flush=True)
+                    urls[name] = qualify(candidates, name, args.password)
+                    providers[name] = provider
+                    break
+                except Exception as exc:
+                    last_error = exc
+                    stop_process(process)
+                    print("SESSION_PROVIDER_FALLBACK service=" + name +
+                          " provider=" + provider + " error=" + str(exc)[:220], flush=True)
+            else:
+                raise RuntimeError("No public HTTPS ingress for " + name + ": " + str(last_error))
 
         ciphertext = encrypted_password(args.password, args.public_key)
         print("ACCESS_PASSWORD_CIPHERTEXT=" + ciphertext, flush=True)
@@ -220,13 +242,7 @@ def main():
         print("SESSION_DURATION_COMPLETE", flush=True)
     finally:
         for process in processes.values():
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=8)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=5)
+            stop_process(process)
 
 
 if __name__ == "__main__":
