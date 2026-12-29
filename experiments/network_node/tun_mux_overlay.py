@@ -514,6 +514,9 @@ class OverlayController:
                         stop_event = self.pending_keepalive_stop.pop(node_id, None)
                         if stop_event is not None:
                             stop_event.set()
+                        self.generation_fence.release(
+                            node_id, generation.generation, generation.epoch
+                        )
 
     def _handle_generation_open(self, worker, metadata, generation, epoch):
         current = self.generation_fence.snapshot()
