@@ -44,7 +44,9 @@ jobs:
             experiments/network_node/virtual_port_map.py \
             experiments/network_node/tun_mux_overlay.py \
             experiments/network_node/slurm_port_policy.py \
-            experiments/network_node/slurm_overlay.py
+            experiments/network_node/slurm_overlay.py \
+            experiments/network_node/overlay_generation.py \
+            experiments/network_node/overlay_generation_test.py
       - name: Test TLS 1.3, certificate pinning and full-duplex transport
         run: python experiments/network_node/secure_tls_stream_test.py
       - name: Test multiplexed streams and heartbeat handling
@@ -59,7 +61,7 @@ jobs:
         run: python experiments/network_node/tun_mux_overlay_test.py
       - name: Test four-client packet flow in both directions
         run: python experiments/network_node/tun_mux_overlay_integration_test.py
-      - name: Test Slurm port-direction policy and benchmark parser
+      - name: Test overlay generation fencing and stale-session rejection\n        run: python experiments/network_node/overlay_generation_test.py\n      - name: Test Slurm port-direction policy and benchmark parser
         run: |
           python experiments/network_node/slurm_port_policy_test.py
           python experiments/network_node/slurm_overlay_test.py
