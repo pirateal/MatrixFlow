@@ -52,6 +52,35 @@ def fetch_key():
         except Exception: pass
         time.sleep(2)
     raise TimeoutError("worker-01 did not publish MUNGE key")
+def is_controller_ready(status):
+    """Only allow compute daemons to start after worker-01's slurmctld is online."""
+    return isinstance(status, str) and status in ("controller_ready", "done")
+
+
+def wait_controller_ready(node, timeout=180):
+    status_url = STATUS_URL + "?" + urllib.parse.urlencode({"node": node})
+    end = time.monotonic() + timeout
+    last_status = "not-read"
+    while time.monotonic() < end:
+        try:
+            with urllib.request.urlopen(status_url, timeout=5) as response:
+                last_status = response.read().decode()
+            if is_controller_ready(last_status):
+                print("SLURM_CONTROLLER_READY_BARRIER_PASS " + node, flush=True)
+                return
+            if last_status.startswith("failed:"):
+                raise RuntimeError(last_status)
+        except RuntimeError:
+            raise
+        except Exception:
+            pass
+        time.sleep(0.5)
+    raise TimeoutError(
+        "worker did not observe the Slurm controller ready barrier: " +
+        str(last_status)[:240]
+    )
+
+
 def wait_done(node):
     status_url = STATUS_URL + "?" + urllib.parse.urlencode({"node": node})
     end=time.monotonic()+420
@@ -325,14 +354,19 @@ def run_worker(node):
         run(["g++","-O3","-march=native","-std=c++17","-Wall","-Wextra","-Werror",str(bench),"-o","/tmp/mf-slurm-bench"],60)
         run(["sudo","systemctl","restart","munge"])
         run(["munge","-n"],10)
-        run(["sudo","systemctl","restart","slurmd"])
-        diagnose_worker_node(node)
         if node=="worker-01":
+            # Bring up the controller before releasing worker slurmd daemons.
+            # This removes the previous startup race where peers could start
+            # while Slurm was still unavailable and then fail to register.
+            run(["sudo","systemctl","restart","slurmd"])
             run(["sudo","systemctl","restart","slurmctld"])
+            with State.lock:
+                State.status="controller_ready"
             _diagnostic_command(
                 "worker-01:controller_service_after_restart",
                 ["sudo","systemctl","status","slurmctld","--no-pager","-l"],
             )
+            diagnose_worker_node(node)
             try:
                 State.report=benchmark()
                 with State.lock:
@@ -353,6 +387,11 @@ def run_worker(node):
             if State.status.startswith("failed:"):
                 raise RuntimeError(State.status)
         else:
+            # Wait for the controller port/service readiness barrier before
+            # launching slurmd; then it can register on the first attempt.
+            wait_controller_ready(node)
+            run(["sudo","systemctl","restart","slurmd"])
+            diagnose_worker_node(node)
             wait_done(node)
     except Exception as e:
         if node=="worker-01":
