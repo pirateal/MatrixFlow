@@ -111,7 +111,7 @@ The package lab is in `.github/workflows/matrixflow-dynamic-dns-and-tunnel-lab.y
 | frp 0.73.0 | General reverse proxy / tunnel | TCP/UDP, WebSocket carrier, transport choices, proxy/server roles | Local same-runner 1 MiB TLS payload hash passed on x86-64 and ARM64 |
 | Chisel 1.13.1 | SSH-encrypted reverse forwarding | Simple reverse TCP, HTTP/WebSocket carrier, authenticated reconnecting sessions; recent stable releases add SOCKS5 UDP | Local same-runner 1 MiB TLS payload hash passed on x86-64 and ARM64 |
 | Bore 0.6.0 | Minimal public TCP relay | Outbound TCP forwarding to `bore.pub`, random high port | Public relay round trip still pending; two preflight attempts exposed hostname-validation errors in our test harness, not a confirmed Bore transport failure |
-| GOST 3.3.3 | Broad routing/tunnelling toolkit | TCP/UDP, reverse tunnels, WS/WSS, HTTP/2, QUIC, TUN/TAP, routing and admission controls | Candidate for the next package lab; not yet MatrixFlow-qualified |
+| GOST 3.3.3 | Broad routing/tunnelling toolkit | TCP/UDP, reverse tunnels, WS/WSS, HTTP/2, QUIC, TUN/TAP, routing and admission controls | Local package tests passed; public Wisper HTTP endpoint returned 503, diagnostics expanded; UDP/relay tests still running |\n| wstunnel 11.1.0 | WebSocket reverse tunnel | TCP/UDP forwarding, WSS, path-prefix restriction, optional HTTP/2/WebTransport modes | Same-runner authenticated reverse TCP over WSS passed on x86-64 and ARM64; 1 MiB SHA-256 exact; cross-runner WAN not yet tested |
 | ddclient / inadyn | Existing DDNS clients | Run a standard DNS updater instead of owning a custom daemon | Research / compatibility comparison only; not yet tested |
 
 ### How to interpret the frp and Chisel results
@@ -222,3 +222,12 @@ A provider or package is not "working" merely because it prints a URL or opens a
 ### Diagnostic correction (2026-12-30)
 
 The first implementation read the UDP socket address immediately after binding to `0.0.0.0`. That captured the wildcard bind, not the selected egress interface. The resulting `private_lan` classification in run 52572571257 was a measurement bug and must not be used. Commit [ecbb01c](https://github.com/pirateal/MatrixFlow/commit/ecbb01ca27068d578823a4824f5f3b45d991b47d) now connects the UDP socket to the STUN peer before reading `getsockname()`, and explicitly classifies `0.0.0.0` as `unspecified`. The dual-architecture diagnostic is being rerun. The HTTPS/STUN address fingerprint comparison in the earlier run is still valid; only the local-interface classification is withdrawn.
+
+### wstunnel and corrected NAT results (run 52573892998)
+
+- [GitHub Actions run 52573892998](https://github.com/pirateal/MatrixFlow/actions/runs/52573892998) passed the wstunnel v11.1.0 package job on Ubuntu x86-64 and ARM64.
+- Both architectures used WSS with a fresh random HTTP upgrade-path prefix, reverse TCP forwarding to a pinned HTTPS origin, and a 1,048,576-byte payload. Both payloads matched SHA-256 `3a814d27145f9540c495715da2f85208f3805c323d7da3e9867df2992be4432d`.
+- Observed loopback transfer times were 6.517 ms (x86-64) and 7.629 ms (ARM64). These are local package/configuration checks, not WAN throughput measurements.
+- The corrected NAT probe passed on both architectures. It now selects the UDP route before reading the socket's local address. Both runners reported `private_lan` local source classification, two-of-three HTTPS public IPv4 consensus, and matching HTTPS/STUN public-address fingerprints. This supports outbound NAT; inbound reachability was not tested. Do not publish a DDNS A record for an ephemeral hosted runner.
+- Bore's local authenticated reverse tunnel passed a 1 MiB pinned-HTTPS hash check, but its public control endpoint `bore.pub:7835` refused the connection. That is public relay unavailability in this run, not a failure of Bore's local tunnel implementation.
+- GOST's two architecture jobs were still running when this note was prepared. The Wisper public endpoint test needs the captured HTTP headers/body and connector log before classifying the 503; do not count it as a pass.
