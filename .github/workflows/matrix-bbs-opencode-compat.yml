@@ -170,7 +170,6 @@ jobs:
 
       - name: Run one allowlisted MatrixFlow test through the OpenCode MCP tool
         shell: bash
-        working-directory: \${{ runner.temp }}
         run: |
           set -euo pipefail
           WORKSPACE="$RUNNER_TEMP/opencode-terminal-workspace"
@@ -225,7 +224,7 @@ jobs:
 
           set +e
           opencode run --standalone --agent matrixflow-terminal --model ollama/lfm2.5:8b --format json "Use matrixflow.run_allowed_matrixflow_tests with suite test_task_queue. Run it exactly once. Wait for the result and report the suite's actual status." 2>&1 | tee "$RUNNER_TEMP/opencode-terminal-output.jsonl"
-          RESULT=\${PIPESTATUS[0]}
+          RESULT=${PIPESTATUS[0]}
           set -e
           if [ "$RESULT" -ne 0 ]; then
             echo "OPENCODE_TERMINAL_RUN_EXIT=$RESULT"
