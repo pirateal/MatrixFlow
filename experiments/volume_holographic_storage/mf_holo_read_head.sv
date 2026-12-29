@@ -14,7 +14,7 @@ module mf_holo_read_head (
     generate
         for (i = 0; i < 16; i = i + 1) begin : g_lut2_compare
             // MatrixFlow LUT2 descriptor 0x6 is XOR: y = a ^ b.
-            assign mismatch[i] = 4'h6[{address[i], target_address[i]}];
+            assign mismatch[i] = (4'h6 >> {address[i], target_address[i]}) & 1'b1;
         end
     endgenerate
     always_comb begin
