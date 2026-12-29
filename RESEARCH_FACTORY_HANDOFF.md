@@ -38,3 +38,15 @@
 - [MatrixLTO CPU validation run #9](https://github.com/pirateal/MatrixFlow/actions/runs/52020895330) passed. Earlier failed/cancelled runs remain historical evidence; do not erase them. Run #50's core gate subsequently passed in #51, but the original discrepancy remains unexplained.
 - CPU branch [run #585](https://github.com/pirateal/MatrixFlow/actions/runs/52183124475) subsequently passed both reference and RTL simulation; see the CPU checklist for exact-head evidence.
 - [PR #2](https://github.com/pirateal/MatrixFlow/pull/2) remains draft. Continue requiring deterministic baselines, output correctness, held-out quality, setup-inclusive runtime, memory traffic, peak/persistent storage and independent-runner repeatability before promoting any candidate.
+
+
+## Verification refresh — 2026-12-30
+
+- [x] Exact current factory branch head `de7027df96f8` passed [Research Factory run #70](https://github.com/pirateal/MatrixFlow/actions/runs/52398246150): logic, controller, holographic, DNA, lattice and aggregate-results jobs all succeeded.
+- [x] Run #70 produced six non-expired artifacts: five worker reports plus `matrixflow-research-factory-summary`. Treat these as worker smoke/validation evidence, not proof of a promoted speedup.
+- [x] [MatrixLTO CPU validation run #11](https://github.com/pirateal/MatrixFlow/actions/runs/52398246156) passed its Ubuntu CPU correctness job.
+- [x] Latest CPU exact-head verification is [run #586](https://github.com/pirateal/MatrixFlow/actions/runs/52398226973), with reference and RTL simulation both passing and two mapping artifacts uploaded.
+- [ ] CPU integration remains blocked on a deliberate branch topology decision: [PR #17](https://github.com/pirateal/MatrixFlow/pull/17) targets `mf-npu/olmoe-expert-v1`, while review #22 and memory backend #24 target `mf-von-neumann-architecture`. Confirm intended merge sequence; do not retarget or merge speculatively.
+- [ ] Computational branch head `32bd3415` has no new implementation validation since code SHA `e21737ea` passed run #381. The latest commits there are documentation-only.
+- [ ] Retain old failed/cancelled runs in the audit trail. Run #50's core gate failure was followed by a pass in #51, but the original discrepancy remains unexplained; no active failed or queued job was found in the latest runs inspected for the three target branches.
+- [ ] Candidate promotion still requires deterministic paired baselines, correctness, held-out quality, setup-inclusive runtime, memory traffic, peak/persistent storage and independent-runner repeatability.
