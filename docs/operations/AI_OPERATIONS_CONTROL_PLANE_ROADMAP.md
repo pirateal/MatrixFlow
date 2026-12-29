@@ -1,0 +1,134 @@
+# MatrixFlow AI Operations Control Plane Roadmap
+
+**Status:** implementation plan opened 2026-12-30  
+**Branch:** `matrixflow-ops-ai-control-plane-v1`  
+**Base:** ingress qualification commit `802323e0b19ca17f5be1d02467e5301ed231a2bd`
+
+## Design objective
+
+Evolve the Operations Console from a static/read-only observer into a secure multi-machine control room for MatrixFlow workers and AI services. The dashboard is an operator surface; it is not the worker transport itself. Browser requests must terminate at a controller API, which authorizes and audits each operation before forwarding a bounded message over the existing authenticated MatrixFlow transport.
+
+The public dashboard ingress is only a browser bootstrap/edge path. It must never expose worker RPC, model endpoints, shell access, secrets, raw private addresses, or administrative APIs without operator authentication. Internal worker communication remains on the authenticated MatrixFlow overlay.
+
+## First issue: dashboard controls
+
+The current `index.html` is a static prototype. Its navigation buttons only switch visible pages. The page advertises read-only mode, and `telemetry_agent.py` deliberately implements only `GET /healthz` and `GET /api/v1/status`; it rejects no commands because it has no command routes at all. The Linux workspace page is also an explanatory placeholder. A visible navigation item is not an implemented operation.
+
+Before adding controls, define a browser/API contract and make each interactive element report one of: pending, succeeded with a result, rejected by policy, or failed with a useful error. Never show success merely because a click was received.
+
+## Architecture
+
+```
+Operator browser
+  | HTTPS + operator identity / CSRF protection
+  v
+Operations Console (static UI)
+  | same-origin /api/v1/*
+  v
+Controller API + policy engine + append-only audit journal
+  | authenticated MatrixFlow Mux; bounded typed messages
+  +-------------------+-------------------+
+  v                   v                   v
+Worker agents       Model agents        Media agents
+CPU / cache         OpenAI-compatible   STT / TTS
+FP4 / tasks         model adapters      audio pipelines
+```
+
+The controller is the only component allowed to translate operator intent into worker requests. Workers never trust a browser-supplied worker ID, command, model path, or arbitrary argument. Each action is checked against an explicit capability grant, worker state, request schema, expiry, and idempotency key.
+
+## Delivery stages
+
+### Stage 0 — baseline and dashboard milestone
+
+- [x] Static Operations Console and temporary public ingress qualification harness exist.
+- [x] Local dashboard/component preflight passes in the latest recorded qualification attempt.
+- [x] User confirmed that they successfully opened and used the dashboard through the external route (operator-observed milestone, 2026-12-30).
+- [ ] Identify and fix the specific non-working dashboard control; add a browser-level regression test.
+- [ ] Replace demo topology labels with an unmistakable LIVE / DEMO / STALE state for every data panel.
+- [ ] Record the external route as a user-confirmed use milestone, not as a permanent-hosting claim. Temporary runner URLs expire.
+
+### Stage 1 — truthful live multi-machine telemetry
+
+- [ ] Worker registration, heartbeat, lease expiry, architecture, capabilities and link state flow from the authenticated overlay into a controller-owned registry.
+- [ ] Dashboard shows actual discovered workers only; demo workers are never mixed into live inventory.
+- [ ] Display last-seen time and stale/offline transitions; show x86_64 and aarch64 distinctly.
+- [ ] Feed measured transport byte counters into flow visualisation; label units and sampling windows.
+- [ ] Expose safe read-only APIs: `GET /api/v1/status`, `GET /api/v1/workers`, `GET /api/v1/services`, `GET /api/v1/events`, `GET /api/v1/capabilities`.
+- [ ] Add deterministic fixture tests and a multi-worker integration test over the existing authenticated Mux.
+
+### Stage 2 — operator action API (small, safe vertical slice)
+
+- [ ] Introduce controller API separately from the current read-only telemetry file bridge.
+- [ ] Require authenticated operator identity; use short-lived sessions, CSRF protection for cookie auth, request size limits and rate limits.
+- [ ] Use typed, allowlisted actions only. Initial actions: refresh inventory, request worker health probe, and submit a bounded diagnostic task. No arbitrary shell, Python, filesystem, SSH, or raw model endpoint proxy.
+- [ ] Every request includes an idempotency key, target capability, deadline and schema-versioned payload.
+- [ ] Audit accepted, rejected, dispatched, completed, timed-out and cancelled states, with secret and private-address redaction.
+- [ ] Dashboard controls display pending/result/error states and cannot optimistically claim success.
+- [ ] Add role/capability checks and negative tests for unauthenticated, malformed, replayed and unauthorized requests.
+
+### Stage 3 — AI model fleet and tool calling
+
+- [ ] Register each model-serving process as a service attached to a worker: endpoint protocol, model ID, quantization, context size, modalities, tool-call support, memory use and measured tokens/s.
+- [ ] Keep model servers bound to loopback or private interfaces; route requests through an authenticated model adapter, never a public unauthenticated inference port.
+- [ ] Add a model router with explicit selection policies: local CPU, GPU-capable host if present, remote worker, latency/capability and resource budget.
+- [ ] Normalize OpenAI-compatible chat/tool-call requests and responses; validate tool names and JSON schemas centrally.
+- [ ] Tool execution is performed by MatrixFlow's permissioned tool broker, not by the model process. Default tools are read-only; mutating tools require explicit grants and operator approval.
+- [ ] Test at least two independent model endpoints on separate machines, including reconnect, timeout, partial response and malformed tool-call handling.
+
+### Stage 4 — mixture-of-experts experiments
+
+- [ ] Treat MoE as an experiment, not an assumption that distributing a model across machines will be faster.
+- [ ] Compare (A) one local quantized model, (B) independent model replicas behind a router, (C) expert-per-worker routing, and (D) any supported tensor/pipeline parallel implementation.
+- [ ] Record exact model/revision, quantization, tokenizer/template, context, CPU architecture, RAM, cache topology, thread count, network RTT/bandwidth, prompt tokens, output tokens, TTFT, decode tokens/s, total latency and peak memory.
+- [ ] Measure routing overhead and network transfer separately from compute. Keep a local single-host baseline.
+- [ ] Do not call independent replicas "distributed MoE"; true MoE requires router/gating and expert dispatch consistent with the model architecture.
+
+### Stage 5 — speech services
+
+- [ ] Register speech-to-text (STT) and text-to-speech (TTS) as separate typed services with model/version, language, sample rate, audio format, latency and resource metadata.
+- [ ] Start with file-based short audio jobs and explicit size/duration limits; add streaming only after cancellation/backpressure tests.
+- [ ] Keep audio bytes on authenticated internal channels or local storage; do not put audio in public telemetry or audit logs.
+- [ ] Add a speech pipeline: audio input -> STT -> text/agent -> approved tool broker -> response text -> TTS -> audio output.
+- [ ] Test partial transcripts, noisy input, timeout, cancellation, output playback format and CPU/RAM load on x86_64 and aarch64 where supported.
+
+### Stage 6 — OpenCode integration
+
+- [ ] Run OpenCode as an operator-launched coding client or isolated agent service on a designated runner; connect it to a MatrixFlow model endpoint through the supported provider/API interface.
+- [ ] Start with repository read/search and patch proposal. Do not give an agent unrestricted runner shell or credentials.
+- [ ] Route tasks through a job broker with repository/branch allowlists, timeouts, CPU/RAM limits, artifact capture and auditable approval.
+- [ ] Require human approval before pushes, workflow dispatches that affect external services, secrets use, destructive operations or any merge.
+- [ ] Preserve branch isolation; never merge to `main` without explicit user approval.
+- [ ] Compare OpenCode with the existing MatrixFlow agent-network tool broker; avoid duplicating policy and audit layers.
+
+### Stage 7 — operations console experience
+
+- [ ] Add pages for workers, models, agent jobs, audio services, queues, audit events and resource telemetry.
+- [ ] Add safe action buttons with clear confirmation for disruptive actions.
+- [ ] Add job progress, logs with redaction, cancellation, retry and artifact links.
+- [ ] Add operator authentication before enabling any control API behind external ingress.
+- [ ] Keep public status view and authenticated control plane separable; use Cloudflare Access or equivalent identity-aware protection for operator actions.
+
+## Acceptance criteria
+
+A feature is complete only when its code, tests, documentation and measured run agree. For every control:
+1. A browser action reaches the intended same-origin API.
+2. Authentication and capability policy are checked server-side.
+3. The controller dispatches a typed request over authenticated internal transport.
+4. The target worker returns a correlated result.
+5. The dashboard displays the real terminal state.
+6. Audit evidence records the operation without leaking credentials.
+
+For every model/media service:
+1. The service registers with truthful capability metadata.
+2. A health request and one real inference/transcription/synthesis request succeed.
+3. Timeouts and disconnects fail safely.
+4. The benchmark includes a local baseline and reports resource/network overhead.
+
+## Engineering constraints
+
+- CPU-first and x86_64 + aarch64 compatibility remain priorities.
+- MatrixFlow is not a package; describe its components as a fabric/runtime/architecture.
+- Keep public ingress separate from authenticated internal routing.
+- Do not use Tailscale.
+- Do not expose raw shell, model endpoints, tokens, private IPs or unredacted logs.
+- Keep changes on feature branches. Never merge to `main` without explicit approval.
