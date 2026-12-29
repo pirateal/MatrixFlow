@@ -132,3 +132,15 @@ For every model/media service:
 - Do not use Tailscale.
 - Do not expose raw shell, model endpoints, tokens, private IPs or unredacted logs.
 - Keep changes on feature branches. Never merge to `main` without explicit approval.
+
+
+## Initial implementation candidates
+
+These are candidate adapters to benchmark on the actual x86_64 and aarch64 workers, not preselected winners:
+
+- **LLM serving:** retain the existing Ollama and llama.cpp experiments. Normalize both behind an OpenAI-compatible MatrixFlow model gateway. OpenCode supports custom OpenAI-compatible providers and has built-in discovery paths for Ollama, LM Studio and vLLM; configure it to reach the gateway rather than exposing every worker endpoint directly. Reference: https://opencode.ai/docs/providers/ and https://opencode.ai/docs/models/
+- **STT:** start with `whisper.cpp` as the CPU-first cross-architecture baseline. It provides x86 AVX and ARM NEON paths, CPU inference and quantized models. Compare against `faster-whisper` only where its CTranslate2 runtime is suitable. References: https://github.com/ggml-org/whisper.cpp and https://github.com/SYSTRAN/faster-whisper
+- **TTS:** start with Piper for a small CPU-oriented baseline; compare Kokoro-82M as a higher-quality/larger alternative. Keep model/voice assets local to the worker and measure realtime factor, startup time and memory. References: https://tderflinger.github.io/piper-docs/guides/usage/ and https://github.com/NVIDIA/kokoro
+- **Tool calling:** a model's advertised tool capability is only metadata. Run a real schema-constrained tool-call round trip through MatrixFlow's broker and record the exact model/template/runtime. OpenCode's own tools and MatrixFlow's tools must remain separate permission domains.
+
+The first MoE comparison should distinguish four architectures: one model on one host; replicated full models with request routing; model-native expert routing across workers; and any tensor/pipeline-parallel implementation supported by the runtime. Only the third is a true expert-sharded MoE. Include network overhead and a single-host baseline in every result.
