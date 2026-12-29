@@ -1,4 +1,4 @@
-name: MatrixFlow Four-Runner Distributed Mandelbrot over Secure Overlay
+name: MatrixFlow Secure Four-Runner Overlay - Distributed FP4 and Mandelbrot
 
 on:
   push:
@@ -9,6 +9,10 @@ on:
       - 'experiments/network_node/mandelbrot_overlay_test.py'
       - 'experiments/network_node/native_fractal.py'
       - 'experiments/network_node/native_fractal.c'
+      - 'experiments/cache_circuits/fp4_logic_fabric.c'
+      - 'experiments/cache_circuits/DISTRIBUTED_FP4_OVERLAY.md'
+      - 'experiments/network_node/fp4_distributed_overlay.py'
+      - 'experiments/network_node/fp4_distributed_overlay_test.py'
       - 'experiments/network_node/tun_mux_overlay.py'
       - 'experiments/network_node/tun_mux_overlay_test.py'
       - 'experiments/network_node/tun_mux_overlay_integration_test.py'
@@ -28,7 +32,7 @@ concurrency:
 jobs:
   preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,7 +42,22 @@ jobs:
           python-version: "3.12"
       - name: Compile secure overlay and tile worker
         run: |
-          python -m py_compile experiments/network_node/secure_tls_stream.py experiments/network_node/tcp_mux.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/ingress_watchdog.py experiments/network_node/native_fractal.py experiments/network_node/mandelbrot_overlay.py experiments/network_node/tun_mux_overlay.py
+          python -m py_compile experiments/network_node/secure_tls_stream.py experiments/network_node/tcp_mux.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/ingress_watchdog.py experiments/network_node/native_fractal.py experiments/network_node/mandelbrot_overlay.py experiments/network_node/fp4_distributed_overlay.py experiments/network_node/tun_mux_overlay.py
+      - name: Verify native FP4 LUT, ALU and local shard service
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fp4-preflight"
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror \
+            experiments/cache_circuits/fp4_logic_fabric.c \
+            -o "$RUNNER_TEMP/fp4-preflight/fp4_logic_fabric"
+          "$RUNNER_TEMP/fp4-preflight/fp4_logic_fabric" --target-ms 5 --repeats 3 \
+            | tee "$RUNNER_TEMP/fp4-preflight/fp4-logic.jsonl"
+          grep -q '"test":"16_LUT2_functions_and_exhaustive_4bit_ALU".*"status":"PASS"' \
+            "$RUNNER_TEMP/fp4-preflight/fp4-logic.jsonl"
+          grep -q '"core":"MF4-0".*"status":"PASS"' \
+            "$RUNNER_TEMP/fp4-preflight/fp4-logic.jsonl"
+          python experiments/network_node/fp4_distributed_overlay_test.py
       - name: Run TLS, mux, rendezvous, routing and Mandelbrot tests
         run: |
           python experiments/network_node/secure_tls_stream_test.py
@@ -52,7 +71,7 @@ jobs:
   controller:
     needs: preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 40
     permissions:
       contents: read
       issues: write
@@ -150,12 +169,12 @@ jobs:
             --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
-            --issue-number 526 --timeout 300 --mandelbrot-timeout 720
+            --issue-number 557 --timeout 300 --fp4-timeout 900 --mandelbrot-timeout 720
 
   workers:
     needs: preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 40
     permissions:
       contents: read
       issues: read
@@ -194,6 +213,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Build native FP4 fabric and shard service
+        shell: bash
+        run: |
+          set -euo pipefail
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror \
+            experiments/cache_circuits/fp4_logic_fabric.c \
+            -o "$RUNNER_TEMP/fp4_logic_fabric"
+          "$RUNNER_TEMP/fp4_logic_fabric" --target-ms 5 --repeats 3 \
+            > "$RUNNER_TEMP/fp4-logic.jsonl"
+          cc -O3 -std=c11 -fPIC -shared -DMATRIXFLOW_FP4_LIBRARY \
+            -Wno-unused-function experiments/cache_circuits/fp4_logic_fabric.c \
+            -o "$GITHUB_WORKSPACE/experiments/cache_circuits/libmatrixflow_fp4.so"
+          python -m py_compile experiments/network_node/fp4_distributed_overlay.py
       - name: Create TUN and run worker-side tile service
         shell: bash
         run: |
@@ -215,9 +247,18 @@ jobs:
             "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
             --node-id "${{ matrix.node_id }}" \
             --virtual-ip "${{ matrix.virtual_ip }}" \
-            --issue-number 526 --timeout 300 --test-timeout 60 \
+            --issue-number 557 --timeout 300 --test-timeout 60 \
             --probe-delay "${{ matrix.probe_delay }}" \
+            --fp4-test --fp4-library "$GITHUB_WORKSPACE/experiments/cache_circuits/libmatrixflow_fp4.so" \
             --mandelbrot-test
+      - name: Upload distributed FP4 report from coordinator
+        if: always() && matrix.node_id == 'worker-01'
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-distributed-fp4-${{ github.run_id }}
+          path: reports/fp4-distributed-overlay.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload verified Mandelbrot image
         if: always() && matrix.node_id == 'worker-01'
         uses: actions/upload-artifact@v4

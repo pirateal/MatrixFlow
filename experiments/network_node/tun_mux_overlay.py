@@ -392,10 +392,12 @@ class OverlayRouter:
                     working_set = item.get("working_set_bytes")
                     worker_count = item.get("worker_count")
                     digest = item.get("sha256")
+                    reference = item.get("reference_sha256")
                     if (mode not in ("lut2", "alu4") or
                             working_set not in (4096, 16384, 65536, 262144, 1048576, 4194304) or
                             worker_count not in (1, 2, 4) or
-                            not isinstance(digest, str) or len(digest) != 64):
+                            not isinstance(digest, str) or len(digest) != 64 or
+                            not isinstance(reference, str) or len(reference) != 64 or digest != reference):
                         raise ValueError("FP4 case metadata or output digest is invalid")
                     key = (mode, working_set, worker_count)
                     if key in seen:
@@ -405,7 +407,7 @@ class OverlayRouter:
                     raise ValueError("FP4 benchmark matrix does not cover every mode/size/worker count")
             if report is not None and (
                 not isinstance(report, dict) or
-                len(json.dumps(report, sort_keys=True)) > 8192
+                len(json.dumps(report, sort_keys=True)) > 16384
             ):
                 raise ValueError("FP4 report summary is invalid or too large")
             completion = {"worker": source_node, "status": status,
@@ -1518,6 +1520,7 @@ def _worker_main_once(args, tun_fd=None):
                                     "working_set_bytes": item["working_set_bytes"],
                                     "worker_count": item["worker_count"],
                                     "sha256": item["sha256"],
+                                    "reference_sha256": item["reference_sha256"],
                                 } for item in report["cases"]],
                             }
                         completion = mux.open_stream({
@@ -1924,6 +1927,27 @@ def controller_main(args):
                     generation_index + 1 >= generations):
                 raise RuntimeError(f"generation {generation} degraded during qualification")
 
+
+            if args.fp4_timeout:
+                worker_mux = controller.muxes.get("worker-01")
+                if worker_mux is None:
+                    raise RuntimeError("worker-01 MuxTunnel is unavailable for FP4 start")
+                start_stream = worker_mux.open_stream({
+                    "kind": "fp4_start", "node_id": "worker-01",
+                }, timeout=20)
+                start_stream.close()
+                print("FP4_START_BARRIER_SENT worker-01", flush=True)
+                print("FP4_OVERLAY_WAITING_FOR_COMPLETION", flush=True)
+                if not controller.router.fp4_done.wait(args.fp4_timeout):
+                    raise TimeoutError("worker-01 did not report FP4 completion")
+                completion = controller.router.fp4_completion
+                if completion is None:
+                    raise AssertionError("FP4 completion event was set without a report")
+                print("FP4_OVERLAY_COMPLETION " +
+                      json.dumps(completion, sort_keys=True), flush=True)
+                if completion["status"] != "done":
+                    raise RuntimeError("FP4 distributed computation failed: " + completion["detail"])
+
             if args.mandelbrot_timeout:
                 # Do not start compute until every worker has completed its
                 # own peer probes and the controller has validated all reports.
@@ -1945,27 +1969,6 @@ def controller_main(args):
                       json.dumps(completion, sort_keys=True), flush=True)
                 if completion["status"] != "done":
                     raise RuntimeError("Mandelbrot computation failed: " + completion["detail"])
-
-
-            if args.fp4_timeout:
-                worker_mux = controller.muxes.get("worker-01")
-                if worker_mux is None:
-                    raise RuntimeError("worker-01 MuxTunnel is unavailable for FP4 start")
-                start_stream = worker_mux.open_stream({
-                    "kind": "fp4_start", "node_id": "worker-01",
-                }, timeout=20)
-                start_stream.close()
-                print("FP4_START_BARRIER_SENT worker-01", flush=True)
-                print("FP4_OVERLAY_WAITING_FOR_COMPLETION", flush=True)
-                if not controller.router.fp4_done.wait(args.fp4_timeout):
-                    raise TimeoutError("worker-01 did not report FP4 completion")
-                completion = controller.router.fp4_completion
-                if completion is None:
-                    raise AssertionError("FP4 completion event was set without a report")
-                print("FP4_OVERLAY_COMPLETION " +
-                      json.dumps(completion, sort_keys=True), flush=True)
-                if completion["status"] != "done":
-                    raise RuntimeError("FP4 distributed computation failed: " + completion["detail"])
 
             if args.slurm_timeout:
                 print("SLURM_OVERLAY_WAITING_FOR_COMPLETION", flush=True)
