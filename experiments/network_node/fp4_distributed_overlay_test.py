@@ -144,20 +144,20 @@ class FP4DistributedOverlayTests(unittest.TestCase):
                 {worker: opener_for(worker)
                  for worker in ("worker-02", "worker-03", "worker-04")},
                 self.library_path,
-                working_sets=(4096,), worker_counts=(2, 4),
+                working_sets=(4096,), worker_counts=(1, 2, 4),
                 modes=("alu4",), work_scales=(1,),
                 report_path=str(report),
             )
-            self.assertEqual(len(cases), 2)
+            self.assertEqual(len(cases), 3)
             saved = json.loads(report.read_text(encoding="utf-8"))
             self.assertTrue(saved["all_hashes_match"])
             remote = [
-                worker for worker in saved["cases"][0]["workers"]
+                worker for worker in saved["cases"][1]["workers"]
                 if worker["worker"] == "worker-02"
             ][0]
             self.assertGreaterEqual(remote["reconnect_attempts"], 1)
             self.assertEqual(
-                sum(w["reconnect_attempts"] for w in saved["cases"][0]["workers"]),
+                sum(w["reconnect_attempts"] for w in saved["cases"][1]["workers"]),
                 1,
             )
         finally:
