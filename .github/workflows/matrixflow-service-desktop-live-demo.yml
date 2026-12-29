@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: matrixflow-service-desktop-live-demo
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   live-demo:
@@ -28,15 +28,15 @@ jobs:
         env:
           DEMO_PUBLIC_KEY: |
             -----BEGIN PUBLIC KEY-----
-            MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAsA1FCRniQsDQuyjQPx88
-            9hc+bk9rFgd3uhmX6p0VawReR6qGUkDbPeCgaOLMHzdYdQBOIXMPmvRwyjPdAt0+
-            ukNYb9tjOdoGU6zO5Wv97DEfq1UE1RRRJT72FEOUz9bxTVpM75BIfzIoDverdmd+
-            AjdQWgnhLNmMxCge//D/GI6aA2O11NXl7p3JKMMZbbqW/gCdwaV+MkEC/cZ1voxF
-            fju9MVVLF96iA6IEZ61CieRBuwb8/6ei0DBGjZpZDyeR8ieutO8TVF6FSUQfYL6E
-            7v/zNGWemv/kl8ZJ2ZwDt3y8vzDb6BoG8CymRk7nav8F7qWuoXRXr+vy49RhZCyo
-            u+nqrUfmPYxcsclPuUSV1UuC/Owh2Dw3byl73OYwYvWxorSOp6GuvuA3NMtssjnb
-            R7AuojNw+w+iYPiXillK6Z6ZkVKt8Kz5/wjuqIkxnQTQ/0nu0iqtRrTDIBtgvzro
-            mYtmWdly1whRk14RxOvzIlLqmM5vQwBPShx8RYpwcLlzAgMBAAE=
+            MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAx4YjhQ8vDh225q7Ih0Dn
+            sn5GdCqRfnGJ32jUufF5JTWrl9RDYFa8va0cs7ss2CIo9dwJnLCNCnggjgTbf9eG
+            7FPRbrTIm1h0Womuw6x4shDF4XwWHSfYyfwJf9TZtZjCqGtYkmCzWhJsuP7yo0VR
+            pFRTP4nCZcpwVXUGLSprBBejpjMhnJEq9PPxeM8zX7tPtRGnR9mm/3ok+//cz58B
+            JNZYqCBpOGW0cyUILKdzqMR2ieZxvOYBk1MbiZIZ2AOu3n3MwInHjSKHUot2n17Q
+            +etd+siln9dxWb/0QqqFRwDSkWMHu+LUNH6eZbKnomGEZ8cQ7hspL3L2VUtuuoto
+            PY8hKr+L+dLFl9QX/Lfifm7SH79uW4KyX0NTKd/55KO/JmlCmw5/QD+HgIVrUUDz
+            rJBJ9gIC3PoYmhyYzlK/myYAEgZ/043Gv72kxTKywopawvjTumGSLAU7yz4qCCxD
+            yan6t2lIxpQ/YgVgClokSPwEnj+GsSHRrTmwjuEcQZOLAgMBAAE=
             -----END PUBLIC KEY-----
         run: |
           set -euo pipefail
@@ -158,7 +158,7 @@ jobs:
             echo "::error::Cloudflare did not issue a temporary HTTPS address."
             exit 1
           fi
-          printf '%s\\n' "$URL" > "$RUNNER_TEMP/matrixflow-demo/connection.txt"
+          printf '%s\n' "$URL" > "$RUNNER_TEMP/matrixflow-demo/connection.txt"
           echo "Cloudflare issued a candidate Quick Tunnel hostname; waiting for its DNS record and HTTPS health check before publishing it."
 
       - name: Wait for Quick Tunnel DNS and verify HTTPS
