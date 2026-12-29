@@ -202,7 +202,7 @@ jobs:
             "$PYTHON" -m py_compile experiments/network_node/tun_mux_overlay.py
           RECOVERY_ARGS=()
           if [ "${{ matrix.inject_disconnect }}" = "true" ]; then
-            RECOVERY_ARGS+=(--inject-disconnect-after-report --inject-disconnect-delay 70)
+            RECOVERY_ARGS+=(--inject-disconnect-after-report --inject-disconnect-delay 180)
           fi
           sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
             "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
