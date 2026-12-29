@@ -101,6 +101,12 @@ The explicit shutdown exchange is now implemented and its focused test passed in
 
 A new four-worker qualification is configured to hold the overlay for 25 seconds after the peer tests, long enough to cross the 20-second MuxTunnel heartbeat interval, before exercising the explicit shutdown exchange. Run [52446713635](https://github.com/pirateal/MatrixFlow/actions/runs/52446713635) is pending; do not treat the idle-heartbeat qualification as passed until all six jobs complete successfully.
 
+### Worker packet-forwarding lifetime correction
+
+An older four-worker run exposed an intermittent ordering failure: workers 03 and 04 reported success, while workers 01 and 02 timed out reaching worker 03. Inspection found that a worker stopped its TUN transmit pump as soon as its own peer probes finished. Other workers could still be testing it, so it no longer returned their TCP responses. The worker now keeps both TUN transmit and receive forwarding active until the controller closes the generation.
+
+The next qualification deliberately staggers probe starts (worker-03 starts first; workers 01, 02 and 04 start later) to verify that early-finishing workers remain reachable. It also holds the overlay across a heartbeat interval and then exercises acknowledged shutdown. The latest run is [52447004443](https://github.com/pirateal/MatrixFlow/actions/runs/52447004443); its preflight passed and its controller/four-worker jobs are running. The staggered cross-runner result is not yet qualified.
+
 
 ### Independent hosted-runner overlay
 
