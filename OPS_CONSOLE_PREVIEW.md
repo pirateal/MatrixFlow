@@ -1,8 +1,14 @@
-# MatrixFlow live preview
+# MatrixFlow live preview status
 
-- URL: https://oriental-customized-jurisdiction-col.trycloudflare.com
-- Started: 52549200880
-- GitHub Actions run: https://github.com/pirateal/MatrixFlow/actions/runs/52549200880
-- Mode: public, read-only dashboard preview
+<status>NO VERIFIED LIVE URL</status>
 
-This address is temporary and expires when its GitHub-hosted runner stops. Do not use it for secrets, Linux desktop access, or worker control.
+The previous temporary Cloudflare Quick Tunnel preview is withdrawn because its GitHub-hosted runner stopped and its hostname no longer resolves.
+
+A replacement URL will be published here only after the live-preview workflow verifies:
+- DNS through Cloudflare DNS-over-HTTPS;
+- DNS independently through Google Public DNS-over-HTTPS;
+- an external HTTPS request returning the MatrixFlow Operations Console page.
+
+Current verification run: https://github.com/pirateal/MatrixFlow/actions/runs/52549973661
+
+Do not use or reuse the previous hostname.
