@@ -80,7 +80,7 @@ def runner_profile(url: str, token: str, agent: str, runner: str) -> dict:
     rtts = []
     for _ in range(3):
         started = time.perf_counter()
-        request(url, token, "GET", "/api/v1/me")
+        request_with_retry(url, token, "GET", "/api/v1/me", attempts=4)
         rtts.append((time.perf_counter() - started) * 1000.0)
 
     architecture = platform.machine().lower()
@@ -165,7 +165,28 @@ def create_tasks(url: str, run_id: str, sha: str, lease_file: str, timeout: int)
             except Exception:
                 pass
         raise
-    print(json.dumps({"event": "BBS_CACHE_AWARE_TASKS_DISPATCHED", "tasks": created}), flush=True)
+    # Publish a run-scoped barrier only after all hardware-qualified worker
+    # reservations and assigned tasks exist. Agents wait here so BBS traffic
+    # does not overlap the overlay's all-to-all TCP qualification phase.
+    marker = f"MATRIX_BBS_DISPATCH_READY:{run_id}"
+    try:
+        request(url, token, "POST", "/api/v1/posts",
+                {"board": "lobby", "body": marker})
+    except RuntimeError:
+        visible = False
+        for _ in range(15):
+            try:
+                posts = request(url, token, "GET", "/api/v1/boards/lobby/posts")["posts"]
+                if any(p["author"] == "HUMAN-ADMIN" and p["body"] == marker for p in posts):
+                    visible = True
+                    break
+            except Exception:
+                pass
+            time.sleep(1)
+        if not visible:
+            raise
+    print(json.dumps({"event": "BBS_CACHE_AWARE_TASKS_DISPATCHED", "tasks": created,
+                      "dispatch_barrier": marker}), flush=True)
 
 
 def request(url: str, token: str, method: str, path: str, payload=None):
@@ -177,7 +198,7 @@ def request(url: str, token: str, method: str, path: str, payload=None):
         headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
     )
     try:
-        with urlopen(req, timeout=8) as response:
+        with urlopen(req, timeout=20) as response:
             return json.loads(response.read())
     except HTTPError as exc:
         detail = exc.read().decode(errors="replace")[:300]
@@ -186,18 +207,52 @@ def request(url: str, token: str, method: str, path: str, payload=None):
         raise RuntimeError(f"BBS connection failed: {exc.reason}") from exc
 
 
+def request_with_retry(url: str, token: str, method: str, path: str, payload=None,
+                       attempts: int = 6):
+    """Retry idempotent BBS operations only after transient transport failures."""
+    for attempt in range(attempts):
+        try:
+            return request(url, token, method, path, payload)
+        except RuntimeError as exc:
+            if not str(exc).startswith("BBS connection failed:") or attempt + 1 >= attempts:
+                raise
+            delay = min(2 ** attempt, 8)
+            print(json.dumps({"event": "BBS_TRANSPORT_RETRY", "method": method,
+                              "path": path, "attempt": attempt + 1,
+                              "delay_seconds": delay}), flush=True)
+            time.sleep(delay)
+
+
+def wait_for_dispatch_ready(url: str, token: str, run_id: str, timeout: int) -> None:
+    expected = f"MATRIX_BBS_DISPATCH_READY:{run_id}"
+    deadline = time.monotonic() + timeout
+    last_error = "marker not visible yet"
+    while time.monotonic() < deadline:
+        try:
+            posts = request_with_retry(
+                url, token, "GET", "/api/v1/boards/lobby/posts", attempts=2
+            )["posts"]
+            if any(p["author"] == "HUMAN-ADMIN" and p["body"] == expected for p in posts):
+                return
+            last_error = "controller has not completed cache-aware reservations yet"
+        except Exception as exc:
+            last_error = str(exc)
+        time.sleep(1)
+    raise TimeoutError(f"timed out waiting for cache-aware dispatch barrier: {last_error}")
+
+
 def wait_for(url: str, token: str, expected_posts: int, expected_replies: int, timeout: int):
     deadline = time.monotonic() + timeout
     last_error = "not attempted"
     while time.monotonic() < deadline:
         try:
-            state = request(url, token, "GET", "/api/v1/boards/lobby/posts")
+            state = request_with_retry(url, token, "GET", "/api/v1/boards/lobby/posts", attempts=2)
             posts = state["posts"]
-            roots = [p for p in posts if p["parent_id"] is None]
-            replies = [p for p in posts if p["parent_id"] is not None]
+            roots = [p for p in posts if p["author"] in AGENTS and p["parent_id"] is None]
+            replies = [p for p in posts if p["author"] in AGENTS and p["parent_id"] is not None]
             if len(roots) >= expected_posts and len(replies) >= expected_replies:
                 return posts
-            last_error = f"observed roots={len(roots)} replies={len(replies)}"
+            last_error = f"observed agent roots={len(roots)} replies={len(replies)}"
         except Exception as exc:
             last_error = str(exc)
         time.sleep(1)
@@ -227,11 +282,14 @@ def agent(args) -> None:
     if me["name"] != args.agent or me["kind"] != "agent":
         raise AssertionError(f"identity mismatch: {me}")
     profile = runner_profile(args.url, token, args.agent, args.runner)
-    registered = request(args.url, token, "POST", "/api/v1/workers/register", profile)
+    registered = request_with_retry(
+        args.url, token, "POST", "/api/v1/workers/register", profile
+    )
     print(json.dumps({"event": "BBS_CACHE_PROFILE_REGISTERED", "worker": args.agent,
                       "architecture": registered["architecture"],
                       "llc_bytes": registered["llc_bytes"],
                       "benchmark_score": registered["benchmark_score"]}), flush=True)
+    wait_for_dispatch_ready(args.url, token, args.run_id, args.timeout)
     created = request(
         args.url, token, "POST", "/api/v1/posts",
         {"board": "lobby", "body": f"{args.agent} online from {args.runner}; authenticated over MatrixFlow TUN."},
@@ -255,7 +313,9 @@ def agent(args) -> None:
         raise AssertionError("not all six messages are visible")
     print(json.dumps({"event": "BBS_AGENT_EXCHANGE_PASS", "agent": args.agent,
                       "visible_messages": len(final_posts)}), flush=True)
-    refreshed = request(args.url, token, "POST", "/api/v1/workers/heartbeat", {})
+    refreshed = request_with_retry(
+        args.url, token, "POST", "/api/v1/workers/heartbeat", {}, attempts=6
+    )
     print(json.dumps({"event": "BBS_CACHE_PROFILE_HEARTBEAT", "worker": args.agent,
                       "active_jobs": refreshed["active_jobs"]}), flush=True)
 
@@ -293,10 +353,21 @@ def verify(db: str, report: str, run_id: str, sha: str, url: str, lease_file: st
     roots = [p for p in posts if p["parent_id"] is None]
     replies = [p for p in posts if p["parent_id"] is not None]
     root_authors = {p["author"] for p in roots}
-    if root_authors != set(AGENTS) or len(replies) != 3 or len(posts) != 6 or audit_count != 6:
+    agent_posts = [p for p in posts if p["author"] in AGENTS]
+    roots = [p for p in agent_posts if p["parent_id"] is None]
+    replies = [p for p in agent_posts if p["parent_id"] is not None]
+    barrier_posts = [
+        p for p in posts
+        if p["author"] == "HUMAN-ADMIN"
+        and p["body"] == f"MATRIX_BBS_DISPATCH_READY:{run_id}"
+    ]
+    root_authors = {p["author"] for p in roots}
+    if (root_authors != set(AGENTS) or len(replies) != 3 or len(agent_posts) != 6
+            or len(barrier_posts) != 1 or len(posts) != 7 or audit_count != 7):
         raise AssertionError(
             f"unexpected durable state: roots={root_authors}, replies={len(replies)}, "
-            f"posts={len(posts)}, audit={audit_count}"
+            f"agent_posts={len(agent_posts)}, barrier_posts={len(barrier_posts)}, "
+            f"total_posts={len(posts)}, audit={audit_count}"
         )
     admin_token = ci_token(run_id, sha, "HUMAN-ADMIN")
     task_list = request(url, admin_token, "GET", "/api/v1/tasks")["tasks"]
@@ -350,7 +421,9 @@ def verify(db: str, report: str, run_id: str, sha: str, url: str, lease_file: st
         "worker_runners": {name: runner_by_worker.get(name, "unknown") for name in AGENTS},
         "root_posts": len(roots),
         "threaded_replies": len(replies),
-        "durable_posts": len(posts),
+        "durable_posts": len(agent_posts),
+        "dispatch_barrier_posts": len(barrier_posts),
+        "total_board_posts": len(posts),
         "audit_events": audit_count,
         "remote_tasks_created": len(distributed_tasks),
         "remote_tasks_verified": len(task_verifications),
@@ -362,6 +435,9 @@ def verify(db: str, report: str, run_id: str, sha: str, url: str, lease_file: st
     Path(report).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"event": "BBS_DISTRIBUTED_VERIFICATION_PASS",
                       "root_posts": len(roots), "threaded_replies": len(replies),
+                      "dispatch_barrier_posts": len(barrier_posts),
+                      "verified_tasks": len(task_verifications),
+                      "released_worker_leases": len(task_verifications),
                       "audit_events": audit_count}), flush=True)
 
 
