@@ -97,16 +97,18 @@ def decode_secded_13_8(bits: np.ndarray) -> tuple[bytes, dict]:
         "codewords": len(values),
     }
 
-def pilot_pattern() -> np.ndarray:
-    rng = np.random.default_rng(0x4D46504C)
+def pilot_pattern(page_id: int) -> np.ndarray:
+    # Distinct pilot codes stop other multiplexed pages from biasing lock acquisition.
+    seed = (0x4D46504C ^ (page_id * 0x9E3779B1)) & 0xFFFFFFFF
+    rng = np.random.default_rng(seed)
     return rng.integers(0, 2, size=PILOT_BITS, dtype=np.uint8)
 
-def make_page_bits(payload: bytes) -> tuple[np.ndarray, np.ndarray]:
+def make_page_bits(payload: bytes, page_id: int) -> tuple[np.ndarray, np.ndarray]:
     coded = encode_secded_13_8(payload)
     if PILOT_BITS + coded.size > PAGE_BITS:
         raise ValueError("page is too small for pilot and ECC-coded payload")
     frame = np.zeros(PAGE_BITS, dtype=np.uint8)
-    frame[:PILOT_BITS] = pilot_pattern()
+    frame[:PILOT_BITS] = pilot_pattern(page_id)
     frame[PILOT_BITS:PILOT_BITS + coded.size] = coded
     return frame, coded
 
@@ -130,7 +132,7 @@ class VirtualHolographicVolume:
             raise ValueError(f"page {page_id} already written")
         if len(payload) != PAYLOAD_BYTES:
             raise ValueError(f"payload must be exactly {PAYLOAD_BYTES} bytes")
-        bits, coded = make_page_bits(payload)
+        bits, coded = make_page_bits(payload, page_id)
         symbols = (1.0 - 2.0 * bits.astype(np.float32)).reshape(PAGE_HEIGHT, PAGE_WIDTH)
         code = page_id % self.depth
         z = np.arange(self.depth, dtype=np.float32)
@@ -172,7 +174,7 @@ class VirtualHolographicVolume:
         reference = np.exp(-2j * np.pi * (meta["code"] + detune_bins) * z / self.depth).astype(np.complex64)
         estimate = np.einsum("z,zhw->hw", reference, self.field, optimize=True) / np.float32(self.depth)
         flat = estimate.reshape(-1)
-        pilot_symbols = 1.0 - 2.0 * pilot_pattern().astype(np.float32)
+        pilot_symbols = 1.0 - 2.0 * pilot_pattern(page_id).astype(np.float32)
         pilot_correlation = np.mean(flat[:PILOT_BITS] * pilot_symbols)
         amplitude = float(np.abs(pilot_correlation))
         phase = np.angle(pilot_correlation) if amplitude > 1e-12 else 0.0
