@@ -58,6 +58,7 @@ jobs:
           python experiments/fractal_storage/test_fractal_model_storage.py
           python experiments/reversible_storage/test_tape_volume.py
           python experiments/reversible_storage/test_reversible_wavelet.py
+          python experiments/reversible_storage/test_fp4_state_lattice_codec.py
       - name: Regenerate and verify exact 8K Mandelbrot baseline
         shell: bash
         run: |
@@ -94,6 +95,18 @@ jobs:
             --label "${{ matrix.profile }}"
           python -m json.tool \
             "reversible-results/${{ matrix.profile }}/wavelet/wavelet-report-${{ matrix.profile }}.json" \
+            > /dev/null
+      - name: Sweep reversible FP4-state lattice image coding
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/reversible_storage/fp4_lattice_image_sweep.py \
+            --input-image Architecture.png \
+            --kernel-library "$RUNNER_TEMP/libmatrixflow_mandelbrot.so" \
+            --output-dir "reversible-results/${{ matrix.profile }}/fp4-lattice" \
+            --label "${{ matrix.profile }}"
+          python -m json.tool \
+            "reversible-results/${{ matrix.profile }}/fp4-lattice/fp4-lattice-report-${{ matrix.profile }}.json" \
             > /dev/null
       - name: Upload reproducible benchmark and volume
         uses: actions/upload-artifact@v4
@@ -132,3 +145,6 @@ jobs:
           python experiments/reversible_storage/compare_wavelet_cross_arch.py \
             artifacts/matrixflow-reversible-storage-ubuntu-x64/wavelet/wavelet-report-ubuntu-x64.json \
             artifacts/matrixflow-reversible-storage-ubuntu-arm64/wavelet/wavelet-report-ubuntu-arm64.json
+          python experiments/reversible_storage/compare_fp4_lattice_cross_arch.py \
+            artifacts/matrixflow-reversible-storage-ubuntu-x64/fp4-lattice/fp4-lattice-report-ubuntu-x64.json \
+            artifacts/matrixflow-reversible-storage-ubuntu-arm64/fp4-lattice/fp4-lattice-report-ubuntu-arm64.json
