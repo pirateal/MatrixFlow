@@ -82,7 +82,7 @@ The controller also exposes an initial persistent task queue:
 
 Initial allowlisted job types implemented in the worker daemon:
 
-- `matrixflow.sha256`: hash a UTF-8 string up to 1 MiB.
+- `matrixflow.sha256`: hash a UTF-8 string up to 64 KiB.
 - `matrixflow.cpu_primes`: count primes up to 2,000,000 using a sieve.
 - `matrixflow.fp4_truth_table`: generate all 16 two-input Boolean truth tables.
 - `system.inventory`: return the worker's current hardware inventory.
