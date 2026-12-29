@@ -66,3 +66,18 @@ Append the run URL, run ID, first and replacement hostnames, DNS results, HTTPS 
 - Preflight: **PASS** — ingress-watchdog tests and local dashboard HTTP test passed.
 - Public ingress: **IN PROGRESS** at last check. Cloudflare client installation passed; the external qualification step is still running.
 - No URL is published until both DNS providers and the external page-content test pass for the first and replacement tunnel generations.
+
+
+## Failure diagnosis — run #52551707543
+
+- Preflight: **PASS**.
+- Cloudflare client installation: **PASS**.
+- Quick Tunnel hostname allocation: **PASS** — Cloudflare emitted `https://brighton-melissa-controlling-validity.trycloudflare.com`.
+- External DNS: **FAIL** during the qualification window. Both Cloudflare DoH and Google Public DNS returned no accepted A/AAAA answer on all 30 attempts.
+- External HTTPS: **FAIL** — runner-side curl reported `Could not resolve host`.
+- Replacement generation: not attempted because the first generation did not pass.
+- No URL was published. This is a genuine DNS/readiness failure, unlike the earlier cancelled runs.
+
+### Corrective hypothesis and next test
+
+The workflow was probing immediately after the hostname appeared in cloudflared's output. The older Ollama hosting workflow explicitly waited for the `Registered tunnel connection` log marker before treating the tunnel as established. The qualification workflow now adopts that proven registration gate and prints cloudflared diagnostics if registration times out. This will distinguish "hostname allocated but edge connection not registered" from "registered tunnel but DNS not resolving".
