@@ -6,7 +6,7 @@
 
 ## Current project state
 
-The internal runner network has a validated four-runner IPv4 overlay and a validated two-runner reciprocal service relay. Generation/epoch identity is bound into the secure overlay's initial rendezvous and worker authentication. Established MuxTunnel failures now have a one-shot callback, and the controller fences the matching READY generation to DEGRADED. **Automatic recovery after a live established-session loss is not complete.** There is no controller supervisor that drains and rebuilds the whole overlay, increments/re-publishes the generation, or worker loop that rejoins the new generation. Cloudflare production exposure remains deferred.
+The internal runner network has a validated four-runner IPv4 overlay and a validated two-runner reciprocal service relay. Generation/epoch identity is bound into the secure overlay's initial rendezvous and worker authentication. Established MuxTunnel failures now have a one-shot callback, and the controller fences the matching READY generation to DEGRADED. **Automatic recovery is implemented in the current branch but not yet hosted-validated.** The controller now has a single supervisor path to detect a degraded generation, drain old mux/router state, reform with a fresh generation/epoch, and republish rendezvous. Workers have a bounded generation rejoin loop and the hosted recovery workflow injects a worker disconnect. The required end-to-end hosted result is still pending. Cloudflare production exposure remains deferred.
 
 ## Verified achievements
 
@@ -52,6 +52,26 @@ The internal runner network has a validated four-runner IPv4 overlay and a valid
 - MuxTunnel accepts an optional one-shot on_failure callback. Unexpected read/protocol EOF and heartbeat send failure notify it. Graceful shutdown does not notify it.
 - The controller-side secure overlay binds each MuxTunnel callback to the worker ID and captured generation/epoch. The generation fence only degrades the currently matching READY generation, so an old callback cannot degrade a later generation.
 - The tests prove local mux callback semantics. They do not yet prove hosted fault injection or end-to-end automatic recovery.
+
+## Current recovery implementation and live qualification (2026-12-29)
+
+The recovery implementation landed after the initial ledger snapshot. Do not reimplement it:
+- `3a66bb0dda341959f7b961fcf6474d054bf7961d` — controller drain and fresh-generation rebuild primitive.
+- `cf457028a1b4cd18b73e3d12e9d75819b5743d6fc` — bounded worker generation rejoin loop and fault injection.
+- `57a4f44e23ecf9c68a22106b43afc8cbdfe93c88` — controller supervisor drain, rendezvous republish and reformation.
+- `238dedb17ed1b27d0d3ec44f51f302474ce4fd08` — expected fault injection enters recovery path.
+- `96f892d4e677a5c32e064a17568d158c0e7da698` — workers select newest generation rendezvous.
+- `5e1b4900c13225f4b0c085a94bbd1380ea1fefd4` — generation-scoped failure wakeups.
+- `6130f56c5404bb5c1d9df389594856aa910655eb` — delay fault injection until peer reports settle.
+- `dcda34b5067c094b740cb1e06c844645ff1e51f7` — hosted four-worker recovery fault-injection workflow.
+- `20e736c26116fc3d627a64f27c9941c1d97597e2` — push qualification enabled for recovery workflow.
+
+Hosted tests currently in progress:
+- [Automatic recovery qualification run 52457003341](https://github.com/pirateal/MatrixFlow/actions/runs/52457003341): preflight passed; controller plus four worker jobs running. Worker-01 is configured to inject the established-session disconnect.
+- [Four-worker overlay run 52456967454](https://github.com/pirateal/MatrixFlow/actions/runs/52456967454): preflight passed; controller plus four worker jobs running.
+- [Two-worker bidirectional run 52456967436](https://github.com/pirateal/MatrixFlow/actions/runs/52456967436): passed all four jobs. Both independent directions transferred 262,180 bytes with SHA-256 verification. Controller DNS became ready on attempt 3, with two addresses returned using system DNS or HTTPS DoH.
+
+Do not mark failover achieved until run 52457003341 shows generation 1 traffic, injected disconnect, DEGRADED/DRAIN/REFORM and generation 2 rendezvous, all four workers rejoining, and all 12 generation-2 transfers passing. The recovery implementation is now present; this is a test/qualification task, not a greenfield implementation task.
 
 ## Important implementation map
 
