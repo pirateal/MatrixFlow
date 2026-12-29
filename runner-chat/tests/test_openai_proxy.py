@@ -2,7 +2,11 @@
 """Regression tests for OpenAI-compatible request normalization."""
 import json
 import unittest
-from runner_chat_server_import import normalize_openai_messages, split_reasoning
+import importlib.util, sys
+spec=importlib.util.spec_from_file_location("matrixflow_gateway","runner-chat/server.py")
+gateway=importlib.util.module_from_spec(spec); sys.modules[spec.name]=gateway; spec.loader.exec_module(gateway)
+normalize_openai_messages=gateway.normalize_openai_messages
+split_reasoning=gateway.split_reasoning
 
 
 class OpenAIProxyTests(unittest.TestCase):
