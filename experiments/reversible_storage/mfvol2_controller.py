@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """MFVOL2 append-only logical-block tape controller.
 
-Supports raw blocks and bounded seed/formula/residual blocks. Computational
-records use a closed formula registry and remain behind the same logical API.
+Supports raw blocks, bounded seed/formula/residual blocks, and Stage 3C
+serialized adaptive-tile blocks. Computational records use closed decoders.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from pathlib import Path
 from mfvol2_computational_codec import (
     FORMULA_LATTICE_V1, choose_representation, decode_candidate,
 )
+from mfvol2_tiled_record import encode_tiled_record, decode_tiled_record
 
 MAGIC = b"MFVOL2\0\0"
 VERSION = 2
@@ -25,6 +26,7 @@ RECORD_MAGIC = b"MFR2"
 COMMIT_MAGIC = b"CMIT"
 RAW_BLOCK = 1
 COMPUTED_BLOCK = 2
+TILED_BLOCK = 3
 MAX_BLOCK_BYTES = 256 * 1024
 MAX_RECORD_BYTES = MAX_BLOCK_BYTES * 2 + 4096
 
@@ -84,7 +86,7 @@ class MFVOL2Controller:
                 if seq != len(records):
                     errors.append(f"non-monotonic sequence at offset {offset}")
                     break
-                if kind not in (RAW_BLOCK, COMPUTED_BLOCK):
+                if kind not in (RAW_BLOCK, COMPUTED_BLOCK, TILED_BLOCK):
                     errors.append(f"unknown record kind {kind} at sequence {seq}")
                     break
                 if payload_len > MAX_RECORD_BYTES or logical_len > MAX_BLOCK_BYTES:
@@ -112,6 +114,9 @@ class MFVOL2Controller:
                     break
                 if kind == COMPUTED_BLOCK and payload_len < 11:
                     errors.append(f"computed block envelope truncated at sequence {seq}")
+                    break
+                if kind == TILED_BLOCK and payload_len < 39:
+                    errors.append(f"tiled block envelope truncated at sequence {seq}")
                     break
                 records.append({
                     "seq": seq, "kind": kind, "coords": coords,
@@ -161,11 +166,14 @@ class MFVOL2Controller:
         logical = bytes(data)
         if len(logical) > MAX_BLOCK_BYTES:
             raise ValueError("logical block exceeds 256 KiB")
-        if representation not in ("raw", "auto", "computed"):
-            raise ValueError("representation must be raw, auto, or computed")
+        if representation not in ("raw", "auto", "computed", "tiled"):
+            raise ValueError("representation must be raw, auto, computed, or tiled")
         kind = RAW_BLOCK
         payload = logical
-        if representation != "raw":
+        if representation == "tiled":
+            payload = encode_tiled_record(logical)
+            kind = TILED_BLOCK
+        elif representation in ("auto", "computed"):
             if seed is None:
                 if representation == "computed":
                     raise ValueError("computed representation requires an explicit 256-byte seed")
@@ -219,6 +227,8 @@ class MFVOL2Controller:
             logical = payload
         elif record["kind"] == COMPUTED_BLOCK:
             logical = decode_candidate(payload, record["logical_len"])
+        elif record["kind"] == TILED_BLOCK:
+            logical = decode_tiled_record(payload)
         else:
             raise IOError("unsupported record kind")
         if len(logical) != record["logical_len"]:
