@@ -14,6 +14,8 @@ The controller now supports:
 - A durable PostgreSQL job queue with worker claims, expiring leases, bounded retries and stored results.
 - Four allowlisted worker tasks: SHA-256, CPU prime sieve, FP4 truth-table generation and system inventory.
 - A browser Compute Laboratory view for submitting jobs and monitoring queue results.
+- Worker-local Ollama health/model discovery and a browser Service Manager view.
+- Controller-side persistent shared-storage mount and existing-domain Cloudflare Tunnel configuration templates.
 - Worker-local Ollama health/model discovery with an operator Service Manager view.
 
 The worker daemon is deliberately telemetry-only. It has no remote shell, arbitrary command, service-control or job-execution endpoint.
@@ -43,7 +45,9 @@ The browser Compute Laboratory frontend build also passed in [Stage 1 regression
 - PostgreSQL 16 migration successfully applied through `0002_worker_heartbeat`.
 - Schema verification found worker credential hash, telemetry, daemon version, identity and heartbeat columns.
 
-The current worker installer and systemd packaging also passed CI in [run #52589186202](https://github.com/pirateal/MatrixFlow/actions/runs/52589186202), including Python compilation and shell syntax validation.
+The worker installer and systemd packaging passed CI in [run #52589186202](https://github.com/pirateal/MatrixFlow/actions/runs/52589186202), including Python compilation and shell syntax validation.
+
+The Ollama discovery and Service Manager API/UI passed the full regression suite in [Stage 2 run #52589615594](https://github.com/pirateal/MatrixFlow/actions/runs/52589615594): **10 tests passed**, PostgreSQL migrations/schema passed, and worker-local model inventory was tested. The matching frontend build and full Compose browser/API smoke passed in [Stage 1 run #52589615511](https://github.com/pirateal/MatrixFlow/actions/runs/52589615511).
 
 A later run on the documentation-updated snapshot also passed:
 
@@ -61,12 +65,13 @@ On the Stage 2 frontend/controller snapshot:
 
 ## What is proven
 
-The controller can persist worker identities, issue per-worker credentials, accept authenticated heartbeats, expose fresh telemetry, aggregate live CPU/RAM inventory, discover worker-local Ollama/model inventory, and persist/lease/retry/complete allowlisted distributed jobs. The daemon compiles and its four built-in tasks are covered by deterministic tests. The frontend builds and provides live worker metrics and a job submission/queue view.
+The controller can persist worker identities, issue per-worker credentials, accept authenticated heartbeats, expose fresh telemetry, aggregate live CPU/RAM inventory, discover worker-local Ollama/model inventory, and persist/lease/retry/complete allowlisted distributed jobs. The daemon compiles, its built-in tasks and Ollama probe are covered by deterministic tests, and a hardened systemd installation path is provided. The frontend builds and provides live worker metrics, a job submission/queue view and service discovery.
 
 ## What is not yet proven
 
 - No real three-machine or four-machine daemon deployment has been qualified by these CI runs; job queue correctness is currently API/worker-function qualified, not yet a live cross-host execution result.
 - The systemd unit has not yet been installed and exercised on a persistent user-owned host.
+- The Cloudflare Tunnel templates are not activated; the existing domain, tunnel credentials and Access policy must be configured on the controller host.
 - The temporary HTTPS heartbeat path is not yet integrated with MatrixFlow Mux/TUN.
 - The daemon must use a private HTTPS controller origin for this qualification; do not publish enrollment or heartbeat endpoints through the Cloudflare-protected browser hostname.
 - Cloudflare Access, existing-domain routing and public deployment are not configured.
