@@ -214,6 +214,7 @@ def main():
     import threading
 
     stop = threading.Event()
+    fatal = threading.Event()
 
     def heartbeat_loop():
         delay = args.interval
@@ -230,6 +231,7 @@ def main():
             except urllib.error.HTTPError as exc:
                 if exc.code in (401, 403):
                     print("HEARTBEAT_AUTH_REJECTED; re-enrollment required", file=sys.stderr, flush=True)
+                    fatal.set()
                     stop.set()
                     return
                 print("HEARTBEAT_HTTP_ERROR", exc.code, flush=True)
@@ -247,6 +249,7 @@ def main():
             except urllib.error.HTTPError as exc:
                 if exc.code in (401, 403):
                     print("JOB_AUTH_REJECTED; worker credential may have been revoked", file=sys.stderr, flush=True)
+                    fatal.set()
                     stop.set()
                     return
                 print("JOB_HTTP_ERROR", exc.code, flush=True)
@@ -265,7 +268,7 @@ def main():
             pass
     except KeyboardInterrupt:
         stop.set()
-    return 0
+    return 2 if fatal.is_set() else 0
 
 
 if __name__ == "__main__":
