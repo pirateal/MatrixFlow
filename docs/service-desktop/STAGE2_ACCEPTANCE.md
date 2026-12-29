@@ -1,0 +1,64 @@
+# Stage 2 Acceptance — Worker Presence Foundation
+
+## Implementation snapshot
+
+Stage 2 worker-presence implementation is on branch `matrixflow-service-desktop-v1`.
+
+The controller now supports:
+- Per-worker random bearer credentials.
+- SHA-256 credential hashes at rest.
+- Credential rotation on re-enrollment.
+- Authenticated heartbeat ingestion.
+- Live worker capability and telemetry updates.
+- ENROLLED, ONLINE and STALE worker states.
+- Operator-only worker inventory and aggregate CPU/RAM metrics.
+- A Linux x86-64/ARM64 inventory heartbeat daemon.
+
+The worker daemon is deliberately telemetry-only. It has no remote shell, arbitrary command, service-control or job-execution endpoint.
+
+## CI evidence
+
+### Stage 2 worker fabric
+
+- Run [#52587757228](https://github.com/pirateal/MatrixFlow/actions/runs/52587757228)
+- Commit `d4d95945f569359fed9775197f1eba2bb5e37a49`
+- Result: **success**
+- Python controller and worker daemon compile.
+- API suite: **6 passed**.
+- PostgreSQL 16 migration successfully applied through `0002_worker_heartbeat`.
+- Schema verification found worker credential hash, telemetry, daemon version, identity and heartbeat columns.
+
+A later run on the documentation-updated snapshot also passed:
+
+- Run [#52587812997](https://github.com/pirateal/MatrixFlow/actions/runs/52587812997)
+- Commit `97c5ca2831f6ca6dd29a9f7fa7ed2ceded7cf3bc`
+- Result: **success**.
+
+### Stage 1 regression qualification
+
+On the Stage 2 frontend/controller snapshot:
+
+- Frontend build passed in [run #52587830521](https://github.com/pirateal/MatrixFlow/actions/runs/52587830521).
+- Controller compile, tests and PostgreSQL migration passed in the same run.
+- Full Compose browser/API smoke passed: PostgreSQL, FastAPI and Nginx/React started; browser gateway, login, worker enrollment, inventory and CSRF logout were verified.
+
+## What is proven
+
+The controller can persist worker identities, issue per-worker credentials, accept authenticated heartbeats, expose fresh telemetry to the operator API, and aggregate live CPU/RAM inventory. The daemon compiles, and the frontend builds against the new API.
+
+## What is not yet proven
+
+- No real three-machine or four-machine daemon deployment has been qualified by this CI run.
+- The temporary HTTPS heartbeat path is not yet integrated with MatrixFlow Mux/TUN.
+- The daemon must use a private HTTPS controller origin for this qualification; do not publish enrollment or heartbeat endpoints through the Cloudflare-protected browser hostname.
+- Cloudflare Access, existing-domain routing and public deployment are not configured.
+- Service start/stop, remote desktop, distributed jobs, model gateway and agent swarm are not implemented by this stage.
+- Hybrid primary/standby replication, fencing and automatic promotion are not implemented.
+
+## Next stage
+
+1. Integrate worker control and heartbeat messages with the existing authenticated MatrixFlow Mux/TUN fabric.
+2. Qualify at least three independent workers with distinct hardware inventories and reconnect behaviour.
+3. Add a service registry and allowlisted health operations.
+4. Add durable distributed job records, leases, retries, worker selection and verified result submission.
+5. Only then add controlled service lifecycle operations and AI/agent orchestration.
