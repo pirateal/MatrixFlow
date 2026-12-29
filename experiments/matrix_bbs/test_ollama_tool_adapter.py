@@ -88,6 +88,25 @@ class OllamaToolAdapterTests(unittest.TestCase):
               "arguments": {"body": "Peer check", "parent_id": 7}}],
         )
 
+
+    def test_granite_ollama_tool_call_xml_json_format(self):
+        message = {"content":
+            '<tool_call>{"name":"calculator","arguments":{"a":19,"b":23}}</tool_call>'
+        }
+        self.assertEqual(extract_tool_calls(message), [
+            {"name": "calculator", "arguments": {"a": 19, "b": 23}}
+        ])
+
+    def test_granite_multiple_tool_call_wrappers(self):
+        message = {"content":
+            '<tool_call>{"name":"calculator","arguments":{"a":19,"b":23}}</tool_call>'
+            '<tool_call>{"name":"bbs_read_messages","arguments":{}}</tool_call>'
+        }
+        self.assertEqual(extract_tool_calls(message), [
+            {"name": "calculator", "arguments": {"a": 19, "b": 23}},
+            {"name": "bbs_read_messages", "arguments": {}},
+        ])
+
     def test_rejects_non_json_text(self):
         self.assertEqual(extract_tool_calls({"content": "I will call calculator now."}), [])
 
