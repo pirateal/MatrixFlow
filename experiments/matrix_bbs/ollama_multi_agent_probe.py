@@ -151,14 +151,13 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
             "messages": messages,
             "tools": [TOOL_SCHEMAS[tool_name]],
             "stream": False,
-            "think": False,
+            "think": True,
             "options": {
                 "temperature": 0.2,
                 "top_k": 80,
                 "repeat_penalty": 1.05,
                 "num_thread": NUM_THREAD,
                 "num_ctx": NUM_CTX,
-                "num_predict": int(os.getenv("OLLAMA_NUM_PREDICT", "256")),
             },
         },
         timeout=300,
@@ -174,6 +173,22 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
         )
 
     call = calls[0]
+    content = message.get("content") or ""
+    if message.get("tool_calls"):
+        representation = "ollama_structured_tool_calls"
+    elif "<|tool_call_start|>" in content:
+        representation = "lfm2_native_tokens"
+    else:
+        try:
+            parsed = json.loads(content)
+        except (ValueError, TypeError):
+            parsed = None
+        if isinstance(parsed, list):
+            representation = "json_array"
+        elif isinstance(parsed, dict) and "name" in parsed:
+            representation = "json_named"
+        else:
+            representation = "json_arguments_only"
     result = execute_tool(agent, call["name"], call["arguments"])
     messages.append(message)
     messages.append({
