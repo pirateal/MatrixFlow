@@ -1,0 +1,49 @@
+# MatrixFlow Operations Console — ingress qualification ledger
+
+Status: qualification work on `matrixflow-ops-ingress-reliability-v1`.
+This ledger distinguishes public web ingress from the private MatrixFlow worker fabric.
+
+## Confirmed architecture boundaries
+
+| Component | What it does | What it does not do |
+|---|---|---|
+| Cloudflare Quick Tunnel (`cloudflared tunnel --url http://127.0.0.1:8080`) | Publishes a temporary HTTPS URL and forwards browser requests to the local dashboard | Does not provide a reserved hostname, durable service identity, or MatrixFlow worker routing |
+| MatrixFlow authenticated reverse-link / mux fabric | Carries authenticated worker-to-worker TCP streams through outbound worker links and a controller relay | Does not by itself create public browser DNS or an HTTPS website |
+| MatrixFlow ingress watchdog (`experiments/network_node/ingress_watchdog.py`) | Supervises Cloudflare/Pinggy transport for the MatrixFlow `/mfrpc` WebSocket endpoint; probes real WebSocket reachability and can fail over providers | It is not an HTTP static-site watchdog; its readiness probe is specific to `/mfrpc` |
+| Pinggy free SSH reverse tunnel | Has been used for TCP relay and MatrixFlow WebSocket transport, with Cloudflare as an alternate provider | Existing evidence does not establish that the current Operations Console can be served as a public HTTPS site through the same Pinggy mode |
+
+## Existing verified MatrixFlow transport evidence
+
+- The repository's reverse-link design uses outbound WSS/WS connections from workers to a controller relay; the controller multiplexes permitted streams between authenticated workers.
+- The existing `ingress_watchdog.py` supports Cloudflare and Pinggy providers, publishes a new generation only after a public WebSocket upgrade reaches the controller, and optionally verifies the inner pinned TLS certificate.
+- The existing `ingress_watchdog_test.py` checks provider parsing, provider command construction, fallback selection, retry behaviour, TLS-pin validation and atomic generation state.
+- Earlier documented multi-runner experiments include two- and four-worker reverse-link tests and Cloudflare/Pinggy ingress replacement. These prove private worker transport through a relay, not a browser-facing static web deployment.
+
+## Operations Console qualification protocol
+
+The new qualification workflow is deliberately stricter than the old preview job:
+
+1. Compile and run the existing MatrixFlow ingress watchdog tests.
+2. Validate the dashboard assets and local HTTP origin.
+3. Start a free Cloudflare Quick Tunnel and obtain its generated hostname.
+4. Require an A/AAAA DNS answer from both Cloudflare DoH and Google Public DNS.
+5. Require an external HTTPS GET to return the actual Operations Console page marker.
+6. Stop the first tunnel, start a replacement, require a different hostname, and repeat DNS plus HTTPS checks.
+7. Publish the replacement URL only after every gate passes.
+8. Keep the runner alive and repeatedly check the public HTTPS page.
+
+The workflow intentionally does not call the GitHub Deployments API; an earlier implementation obtained a tunnel URL but failed during a deployment/status API operation with HTTP 409. That GitHub API failure was not a Cloudflare DNS failure.
+
+## Evidence classification
+
+- PASS means a named GitHub Actions run completed the corresponding check successfully.
+- FAIL means a completed run captured a failing check and its logs.
+- CANCELLED means no conclusion about the check; never count it as a DNS failure.
+- A Quick Tunnel URL is temporary and expires when its runner/tunnel exits.
+- A successful static-site Quick Tunnel test does not mean the browser's HTTP request travelled through the MatrixFlow worker overlay.
+- No claim of permanent DNS, always-on hosting, or transparent cross-runner service migration is made here.
+
+## Current qualification run
+
+The workflow on this branch is `.github/workflows/matrixflow-ops-console-ingress-qualification.yml`.
+Append the run URL, run ID, first and replacement hostnames, DNS results, HTTPS results, and any failure log diagnosis here after execution. Do not write PASS before the workflow actually passes.
