@@ -109,5 +109,27 @@ class WorkerPoolTest(unittest.TestCase):
             self.register("BAD", "mips", 64 * 1024**2, 10)
 
 
+    def test_concurrent_dispatch_never_exceeds_worker_capacity(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.register("RACE-NODE", "x86_64", 256 * 1024**2, 100, max_jobs=2)
+        admin = {"kind": "human", "role": "admin", "name": "ADMIN"}
+
+        def dispatch(index):
+            return self.pool.reserve_best(
+                admin, f"parallel-job-{index}", architecture="x86_64"
+            )
+
+        with ThreadPoolExecutor(max_workers=12) as executor:
+            results = list(executor.map(dispatch, range(12)))
+
+        acquired = [lease for lease in results if lease is not None]
+        self.assertEqual(len(acquired), 2)
+        self.assertEqual(self.pool.get("RACE-NODE")["active_jobs"], 2)
+        self.assertEqual(
+            len({lease["lease_id"] for lease in acquired}), 2
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
