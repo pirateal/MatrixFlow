@@ -1,0 +1,44 @@
+name: MatrixFlow Rolling Resource Handover Qualification
+
+on:
+  push:
+    branches: [matrixflow-resource-handover-v1]
+    paths:
+      - "experiments/resource_handover/**"
+      - ".github/workflows/matrixflow-resource-handover.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  handover-model:
+    name: Handover model (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            expected_arch: x86_64
+          - runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record actual runner architecture
+        run: |
+          uname -a
+          python3 - <<'PY'
+          import platform
+          actual = platform.machine().lower()
+          expected = "${{ matrix.expected_arch }}"
+          aliases = {"amd64": "x86_64", "arm64": "aarch64"}
+          actual = aliases.get(actual, actual)
+          print(f"actual={actual} expected={expected}")
+          if actual != expected:
+              raise SystemExit("runner architecture mismatch")
+          PY
+      - name: Run handover and fencing tests
+        working-directory: experiments/resource_handover
+        run: python3 -m unittest -v
