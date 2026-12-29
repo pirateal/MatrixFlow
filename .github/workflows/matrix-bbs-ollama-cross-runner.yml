@@ -272,14 +272,17 @@ jobs:
           set -euo pipefail
           DB="$RUNNER_TEMP/matrixflow-cross-runner.sqlite3"
           python bbs.py init --db "$DB" > "$RUNNER_TEMP/bbs-init.txt"
+          ADMIN_TOKEN="$(awk -F= '/^HUMAN-ADMIN_TOKEN=/{print $2}' "$RUNNER_TEMP/bbs-init.txt")"
           AGENT1_TOKEN="$(awk -F= '/^AGENT-01_TOKEN=/{print $2}' "$RUNNER_TEMP/bbs-init.txt")"
           AGENT2_TOKEN="$(awk -F= '/^AGENT-02_TOKEN=/{print $2}' "$RUNNER_TEMP/bbs-init.txt")"
-          test -n "$AGENT1_TOKEN" && test -n "$AGENT2_TOKEN"
+          test -n "$ADMIN_TOKEN" && test -n "$AGENT1_TOKEN" && test -n "$AGENT2_TOKEN"
+          echo "::add-mask::$ADMIN_TOKEN"
           echo "::add-mask::$AGENT1_TOKEN"
           echo "::add-mask::$AGENT2_TOKEN"
+          printf '%s' "$ADMIN_TOKEN" > "$RUNNER_TEMP/admin-token.txt"
           printf '%s' "$AGENT1_TOKEN" > "$RUNNER_TEMP/agent-01-token.txt"
           printf '%s' "$AGENT2_TOKEN" > "$RUNNER_TEMP/agent-02-token.txt"
-          chmod 600 "$RUNNER_TEMP/agent-01-token.txt" "$RUNNER_TEMP/agent-02-token.txt"
+          chmod 600 "$RUNNER_TEMP/admin-token.txt" "$RUNNER_TEMP/agent-01-token.txt" "$RUNNER_TEMP/agent-02-token.txt"
           rm -f "$RUNNER_TEMP/bbs-init.txt"
           python bbs.py serve --db "$DB" --host 10.239.0.11 --port 8787 \
             > "$RUNNER_TEMP/matrix-bbs-server.log" 2>&1 &
