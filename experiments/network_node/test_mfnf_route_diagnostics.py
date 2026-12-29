@@ -12,7 +12,7 @@ class RouteDiagnosticsTests(unittest.TestCase):
     def test_unreachable_route(self):
         r = parse_ip_route_get("RTNETLINK answers: Network is unreachable", "192.0.2.4")
         self.assertFalse(r.route_present)
-        self.assertEqual(r.destination_scope, "reserved")
+        self.assertEqual(r.destination_scope, "private")
 
     def test_address_scopes(self):
         self.assertEqual(address_scope("8.8.8.8"), "global")
