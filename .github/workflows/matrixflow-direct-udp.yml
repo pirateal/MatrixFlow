@@ -24,8 +24,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # This one-run key is deliberately transferred only through a
+          # dependent job output. Do not print it or mask it: GitHub suppresses
+          # masked values from job outputs, leaving the peer key empty.
           KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
-          echo "::add-mask::$KEY"
           echo "relay_key=$KEY" >> "$GITHUB_OUTPUT"
   peer:
     needs: rendezvous-key
@@ -40,7 +42,7 @@ jobs:
             runner: ubuntu-24.04-arm
     name: Direct UDP / ${{ matrix.worker }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
