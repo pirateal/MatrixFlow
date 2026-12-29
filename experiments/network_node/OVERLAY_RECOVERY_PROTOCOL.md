@@ -1,106 +1,82 @@
 # MatrixFlow Overlay Recovery Protocol
 
-**Status:** design specification plus isolated generation-fence primitive and unit tests; controller/worker integration and hosted-runner fault-injection tests pending  
-**Scope:** coordinated recovery after a worker, controller relay, or ingress connection fails after the IPv4 overlay has reached READY.
+**Status:** Implemented and hosted-qualified for worker-session loss, Cloudflare Quick Tunnel process restart, and the tested Cloudflare-to-Pinggy transition.  
+**Branch:** matrixflow-internal-network-secure-v1  
+**Last qualification audit:** 2026-12-30
+
+This protocol describes whole-overlay re-formation after an established worker or ingress session fails. It does not provide seamless socket migration, controller-process high availability, or automatic replay of application work.
 
 ## 1. Recovery model
 
-The first recovery implementation will use **whole-overlay re-formation**, not per-worker hot replacement. If any authenticated worker session fails after READY, the controller invalidates the current overlay generation and all workers reconnect. This is deliberately simpler to reason about than preserving a partially connected mesh or migrating live streams.
+The controller and workers recover by forming a completely new overlay generation. If an authenticated worker session fails after READY, the controller fences and drains the current generation and all four workers authenticate again. Existing TLS and MuxTunnel sessions are never resumed across generations.
 
-A reconnect is a new security session. It is never a continuation of the old TLS or MuxTunnel session.
+This design deliberately favours a simple, auditable reset over partial mesh repair. A failed worker does not silently retain its old routes while the other workers move to a new generation.
 
-## 2. Overlay generation identity
+## 2. Identity and generation fencing
 
-Each formation attempt receives a monotonically increasing generation number and a fresh random 128-bit epoch identifier. The controller's rendezvous record must bind all of the following:
+Each formation uses a monotonically increasing generation number and a fresh random 128-bit epoch. The run-scoped rendezvous binds repository, workflow run, branch, head SHA, generation, epoch, expected worker IDs, controller WebSocket URL, TLS certificate fingerprint, and expiry.
 
-- repository full name;
-- workflow run ID;
-- branch and exact head SHA;
-- generation number and random epoch;
-- exact authorized worker ID set;
-- controller WebSocket URL;
-- controller TLS certificate SHA-256 fingerprint;
-- creation and expiry times.
+Workers validate the current rendezvous and authenticate against the pinned controller TLS identity. Worker proof is bound to the current run and generation. Mux OPEN handlers capture the generation/epoch admitted for that session and reject stale-generation opens. Delayed callbacks from an older generation cannot degrade a newer READY generation.
 
-The controller publishes the new record only after the new listener and TLS certificate are ready. Workers select only the newest unexpired record matching repository, run ID, branch, head SHA and worker membership. A record from an older generation must never be selected after a newer generation has been observed.
+The generation fence is used by the live controller and worker join path. It is not merely a standalone state-machine test.
 
-The worker challenge proof must bind the epoch and generation in addition to the existing nonce, worker ID and run ID. TLS pinning and GitHub Actions job-token validation remain mandatory on every generation.
+## 3. Controller and worker state transitions
 
-## 3. State machine
+Controller:
+1. FORMING(g): admit only the exact expected worker identities for generation g.
+2. READY(g): all expected workers are authenticated, all TUN links are registered, and routing is enabled.
+3. DEGRADED(g): unexpected MuxTunnel EOF, protocol failure, or heartbeat send failure marks the matching current generation as failed.
+4. DRAINING(g): the single controller supervisor closes generation-scoped MuxTunnel sessions, pending streams, keepalive loops, router links and report state.
+5. FORMING(g+1): a fresh epoch is created, rendezvous is published, and the complete worker set is admitted again.
 
-Controller states:
+Worker:
+1. DISCOVER: retrieve the newest unexpired rendezvous for the exact run and worker.
+2. AUTHENTICATE: verify TLS pin, run identity, generation, epoch, and challenge proof.
+3. JOIN: establish Mux/TUN streams and wait for the matching generation's READY.
+4. ACTIVE: exchange only current-generation traffic.
+5. BACKOFF: after transport loss, close old streams and retry rendezvous with bounded retry/backoff. No old stream is reused in a new generation.
 
-1. **FORMING(g)** — accept only workers authenticated for generation g.
-2. **READY(g)** — all expected workers are authenticated, all TUN links are registered, and the router is active.
-3. **DEGRADED(g)** — any MuxTunnel or worker link reports failure. Stop forwarding immediately.
-4. **DRAINING(g)** — close every old mux and packet socket, discard all old routes and stream state, and invalidate generation g.
-5. **FORMING(g+1)** — publish a fresh rendezvous record and accept a complete new worker set.
+A single worker loss can invalidate the whole generation. A failure quorum distinguishes an isolated worker failure from a relay-wide failure. For a relay-wide failure, the controller waits for a later ingress generation when a supervised public URL is in use; a configured alternate provider may then be selected.
 
-Worker states:
+## 4. Hosted qualification evidence
 
-1. **DISCOVER** — retrieve a fresh, valid rendezvous record.
-2. **AUTHENTICATE** — verify TLS fingerprint and complete fresh challenge/proof plus GitHub job authorization.
-3. **JOIN** — establish the TUN stream and wait for the controller's READY signal for the same generation.
-4. **ACTIVE** — exchange packets only while the session's generation remains active.
-5. **BACKOFF** — on transport loss, stop packet I/O, close old streams, retain no old mux/session state, and retry discovery with bounded exponential backoff and jitter.
+- [Worker disconnect recovery](https://github.com/pirateal/MatrixFlow/actions/runs/52460396535): all four workers passed 12 directed routes in generation 1, worker-01 was deliberately disconnected, all four reauthenticated into generation 2, and the same 12 routes passed again with matching SHA-256.
+- [Pinggy worker recovery](https://github.com/pirateal/MatrixFlow/actions/runs/52464302543): the same four-worker recovery sequence passed on the temporary Pinggy raw-TCP ingress. This test did not restart the Pinggy tunnel process or replace its endpoint.
+- [Cloudflare ingress-process restart](https://github.com/pirateal/MatrixFlow/actions/runs/52464302657): Cloudflare Quick Tunnel was deliberately terminated, a different trycloudflare.com endpoint was published, all workers reauthenticated into generation 3, and all 12 directed routes passed. The run also proved the controller correctly classified a single-worker fault separately from the later relay-wide failure.
+- [Cloudflare-to-Pinggy provider switch](https://github.com/pirateal/MatrixFlow/actions/runs/52503307349): the workflow passed through three generations, moved from Cloudflare to Pinggy after a deliberate ingress interruption, and revalidated all 12 directed routes after re-formation.
 
-A worker must not send packets from an old TUN stream into a new generation. A controller must not route packets between generations.
+The route checks used four workers, so there were 12 directed source-to-destination paths per generation. The tests validated payload bytes and SHA-256, and the recorded router totals showed zero drops for the reported generations.
 
-## 4. Failure rules
+## 5. Failure and shutdown rules
 
-- One worker loss invalidates the whole generation in the initial implementation.
-- A failed controller ingress or relay session is treated as a generation failure, not as a transparent socket migration.
-- No worker identity may be silently transferred from one TLS session to another.
-- Every reconnect repeats TLS certificate pin verification, a fresh server nonce, proof-of-possession, GitHub Actions job identity validation and exact run/commit checks.
-- A stale, expired, wrong-branch, wrong-SHA, wrong-run or wrong-epoch rendezvous record is rejected.
-- A new generation receives fresh router, mux and TUN stream state.
-- No in-flight application task is automatically replayed. Compute tasks require a separate durable lease/idempotency protocol.
-- Recovery attempts are bounded. If the full worker set cannot reform before the deadline, the workflow fails closed and reports the missing workers and last failure class.
+- A generation is not READY until every expected worker is authenticated and every TUN link is registered.
+- Any unexpected worker Mux failure fences the current generation; graceful SHUTDOWN/ACK is not treated as a transport failure.
+- The first recovery policy rebuilds the entire worker set, not just the worker that disconnected.
+- Old-generation callbacks and OPEN messages are rejected after the epoch changes.
+- The controller uses one supervisor to own drain and re-formation; individual callbacks do not independently rebuild the overlay.
+- Recovery attempts and deadlines are bounded. If the expected worker set cannot reform, the workflow fails closed.
+- No application task is automatically replayed by this protocol. Use task IDs, durable leases, idempotency, acknowledgements and durable result commits for workload recovery.
 
-## 5. Acceptance tests
+## 6. What is not qualified
 
-The hosted-runner qualification must use four independent workers and demonstrate:
+- Controller-process crash, controller leader election, and warm-standby takeover.
+- Durable in-flight task or message replay.
+- Seamless migration of an existing TCP byte stream between ingress providers.
+- Pinggy tunnel-process restart and Pinggy hostname replacement.
+- Reverse Pinggy-to-Cloudflare provider failover.
+- Permanent named Cloudflare Tunnel plus Access policy.
+- Direct QUIC integration into the live overlay or automatic relay-to-direct and direct-to-relay stream selection.
+- Four-worker direct UDP/QUIC mesh, complete ICE candidate handling, TURN relay, or recovery after NAT rebinding.
+- Browser HTTP/WebSocket access to the operations dashboard through the MatrixFlow gateway.
 
-1. Initial generation g reaches READY and passes all 12 directed peer checks with SHA-256 integrity.
-2. The controller deliberately drops one established worker session.
-3. All four workers detect the generation failure, discard old streams and authenticate again.
-4. The controller publishes generation g+1 with a fresh epoch and TLS certificate.
-5. All four workers join generation g+1 and pass the same 12 directed peer checks.
-6. An old-generation rendezvous record and an old proof are rejected.
-7. A delayed worker from generation g cannot register a TUN link in generation g+1.
-8. A second fault (controller/relay interruption) either recovers within the configured deadline or fails closed without stale routing.
-9. Worker and controller jobs exit cleanly after an explicit shutdown acknowledgement.
+## 7. Test references
 
-Record per-generation formation time, reconnect attempts, TLS/authentication outcomes, peer reachability, bytes, packets, drops and final shutdown status.
+- Controller state and worker session code: experiments/network_node/tun_mux_overlay.py
+- Generation fence primitive and tests: experiments/network_node/overlay_generation.py and overlay_generation_test.py
+- Mux failure callback and graceful-shutdown tests: experiments/network_node/tcp_mux.py and tcp_mux_test.py
+- Ingress restart supervisor: experiments/network_node/ingress_watchdog.py
+- Ingress parsing, health and pinned TLS tests: experiments/network_node/ingress_watchdog_test.py and ingress_watchdog_tls_integration_test.py
+- Hosted recovery workflow: .github/workflows/matrixflow-secure-ingress-failover.yml
+- Full scenario matrix: docs/networking/NETWORK_SCENARIO_MATRIX.md
 
-## 6. Implementation order
-
-1. Add epoch/generation fields to rendezvous records and challenge proofs, with backwards compatibility disabled for the secure overlay path.
-2. Extract worker connection/session lifecycle from `worker_main` so a failed session can be torn down and recreated without destroying the Linux TUN device or local service listeners.
-3. Add a controller supervisor that detects any post-READY MuxTunnel failure, drains the complete generation, increments the epoch and re-forms the entire worker set.
-4. Add deterministic local tests for stale epochs, duplicate workers, old-session cleanup races, and controller generation transitions.
-5. Add a short four-runner hosted fault-injection test; do not expose the service externally until it passes repeatedly.
-6. Add bounded multi-minute stability and traffic tests before describing the fabric as persistent.
-
-## 7. Generation-fence implementation status
-
-`overlay_generation.py` now provides a thread-safe, socket-independent generation fence. It implements FORMING/READY/DEGRADED/DRAINING transitions, a fresh 128-bit epoch per generation, exact worker admission, duplicate rejection, and stale-generation callback rejection. `overlay_generation_test.py` covers readiness, unknown/duplicate worker rejection, full re-formation, old-epoch rejection and invalid transitions. These tests are part of the secure network preflight.
-
-This is a tested state primitive, **not yet the live network recovery implementation**. `OverlayController`, the rendezvous record, challenge proof, and worker session loop do not yet consume the generation/epoch fields. No established-session disconnect/reconnect claim should be made until those live paths are wired together and the hosted fault-injection acceptance test passes.
-
-## 8. Current boundary
-
-The current implementation supports bounded retries during initial formation and safe cleanup of a failed pre-READY worker slot. The four-runner IPv4 overlay has passed real cross-runner bidirectional traffic tests. Explicit MuxTunnel shutdown is being qualified separately. **Coordinated recovery after an established session drops is not implemented yet.** This document is the implementation contract for that next milestone.
-
-
-### Live generation identity binding (initial integration)
-
-The secure overlay now creates a generation fence inside `OverlayController`. The controller publishes the generation number and fresh 128-bit epoch in the run-scoped rendezvous record. Workers require those fields, verify them against the controller's TLS-protected challenge, and echo them in the authenticated hello. The controller admits each worker through the fence and only transitions to READY after the exact four-worker set has been admitted. Mux OPEN handlers are bound to the captured generation/epoch and reject stale-generation stream opens.
-
-This is the first live integration step: **generation identity and stale stream fencing are now on the live initial-formation path.** It does not yet supervise a READY generation, tear down all sessions after a fault, or automatically reconnect workers. The deliberate disconnect → generation increment → fresh rendezvous → reconnect → second 12-transfer cycle remains the next acceptance milestone. Do not call automatic recovery complete until that hosted test passes.
-
-### Established-session failure detection (in progress)
-
-`MuxTunnel` now accepts an optional one-shot `on_failure` callback. Unexpected read EOF/protocol failure and heartbeat send failure notify it; an orderly SHUTDOWN/ACK does not. The secure overlay binds each controller-side mux callback to the worker identity and the generation/epoch captured at admission. The controller then transitions the matching READY generation to DEGRADED, records the failed worker and reason, and emits `OVERLAY_GENERATION_DEGRADED`. A stale callback cannot degrade a later generation because the fence checks both generation and epoch.
-
-The mux unit test now checks that an abrupt socket close triggers exactly one failure callback and that graceful shutdown triggers none. This is **failure detection and fencing only**. The controller does not yet drain/recreate its router and mux set, increment the generation, republish rendezvous, or keep worker processes looping for a new session. The hosted fault-injection test and second 12-transfer recovery cycle remain outstanding.
+The historical implementation notes from the former version are consolidated into the current status and run evidence above. Source history and implementation commits remain available in Git.
