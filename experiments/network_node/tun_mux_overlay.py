@@ -739,6 +739,10 @@ def worker_main(args):
 
         def run_tests():
             try:
+                # Staggered starts are used by the hosted qualification to
+                # prove early-finishing workers keep forwarding for late peers.
+                if args.probe_delay:
+                    time.sleep(args.probe_delay)
                 time.sleep(3)
                 peers = [(peer, ip) for peer, ip in NODE_IPS.items() if peer != node_id]
                 with ThreadPoolExecutor(max_workers=3) as pool:
@@ -1085,6 +1089,7 @@ def main():
     w.add_argument("--issue-number", type=int, default=ISSUE_NUMBER)
     w.add_argument("--timeout", type=int, default=210)
     w.add_argument("--test-timeout", type=int, default=50)
+    w.add_argument("--probe-delay", type=float, default=0.0)
     w.add_argument("--slurm-test", action="store_true")
     w.add_argument("--dual-ic-test", action="store_true")
 
