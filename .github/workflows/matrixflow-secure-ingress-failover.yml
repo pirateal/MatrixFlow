@@ -1,0 +1,187 @@
+name: MatrixFlow Secure Overlay Worker and Cloudflare Ingress Failover
+
+on:
+  push:
+    branches:
+      - matrixflow-internal-network-secure-v1
+    paths:
+      - 'experiments/network_node/ingress_watchdog.py'
+      - 'experiments/network_node/ingress_watchdog_test.py'
+      - 'experiments/network_node/tun_mux_overlay.py'
+      - 'experiments/network_node/tun_mux_overlay_test.py'
+      - 'experiments/network_node/tun_mux_overlay_integration_test.py'
+      - 'experiments/network_node/overlay_generation.py'
+      - 'experiments/network_node/tcp_mux.py'
+      - 'experiments/network_node/secure_tls_stream.py'
+      - 'experiments/network_node/reverse_tcp_bridge.py'
+      - '.github/workflows/matrixflow-secure-ingress-failover.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-secure-ingress-failover-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and test TLS, mux, packet routing and ingress restart logic
+        run: |
+          python -m py_compile experiments/network_node/ingress_watchdog.py experiments/network_node/ingress_watchdog_test.py experiments/network_node/secure_tls_stream.py experiments/network_node/tcp_mux.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/tun_mux_overlay.py
+          python experiments/network_node/ingress_watchdog_test.py
+          python experiments/network_node/secure_tls_stream_test.py
+          python experiments/network_node/tcp_mux_test.py
+          python experiments/network_node/reverse_tcp_bridge_resilience_test.py
+          python experiments/network_node/tun_mux_overlay_test.py
+          python experiments/network_node/tun_mux_overlay_integration_test.py
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create per-run pinned TLS certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/matrixflow-controller.key" \
+            -out "$RUNNER_TEMP/matrixflow-controller.crt" \
+            -subj "/CN=matrixflow-ingress-failover-$GITHUB_RUN_ID" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/matrixflow-controller.key"
+          chmod 644 "$RUNNER_TEMP/matrixflow-controller.crt"
+      - name: Install Cloudflare tunnel client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Supervise ingress and run three-generation failover qualification
+        shell: bash
+        run: |
+          set -euo pipefail
+          STATE_FILE="$RUNNER_TEMP/matrixflow-ingress-state.json"
+          WATCHDOG_LOG="$RUNNER_TEMP/ingress-watchdog.log"
+          python -u experiments/network_node/ingress_watchdog.py cloudflare \
+            --local-port 8766 \
+            --state-file "$STATE_FILE" \
+            --startup-timeout 90 \
+            --restart-delay 2 \
+            --max-restarts 5 \
+            --drop-after-seconds 420 \
+            > "$WATCHDOG_LOG" 2>&1 &
+          WATCHDOG_PID=$!
+          cleanup() {
+            kill "$WATCHDOG_PID" 2>/dev/null || true
+            wait "$WATCHDOG_PID" 2>/dev/null || true
+            rm -f "$RUNNER_TEMP/matrixflow-controller.key"
+          }
+          trap cleanup EXIT
+
+          python - "$STATE_FILE" <<'PY'
+          import sys
+          sys.path.insert(0, "experiments/network_node")
+          from ingress_watchdog import read_ready_state
+          state = read_ready_state(sys.argv[1], timeout=120)
+          print("MATRIXFLOW_INGRESS_INITIAL_READY", state, flush=True)
+          PY
+
+          python experiments/network_node/tun_mux_overlay.py controller \
+            --bind 127.0.0.1 --port 8766 \
+            --workers worker-01,worker-02,worker-03,worker-04 \
+            --public-url-file "$STATE_FILE" \
+            --relay-url-timeout 120 --relay-failure-window 4 \
+            --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
+            --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
+            --issue-number 526 --timeout 300 --max-generations 3 --recovery-timeout 300
+
+          echo "MATRIXFLOW_INGRESS_WATCHDOG_LOG_TAIL"
+          tail -n 120 "$WATCHDOG_LOG"
+
+  workers:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: worker-01
+            virtual_ip: 10.239.0.11/24
+            probe_delay: 15
+            inject_disconnect: true
+          - node_id: worker-02
+            virtual_ip: 10.239.0.12/24
+            probe_delay: 30
+            inject_disconnect: false
+          - node_id: worker-03
+            virtual_ip: 10.239.0.13/24
+            probe_delay: 0
+            inject_disconnect: false
+          - node_id: worker-04
+            virtual_ip: 10.239.0.14/24
+            probe_delay: 45
+            inject_disconnect: false
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create TUN interface and run three-generation recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEVICE=mftun0
+          cleanup() { sudo ip link del "$DEVICE" 2>/dev/null || true; }
+          trap cleanup EXIT
+          sudo modprobe tun || true
+          test -c /dev/net/tun
+          sudo ip tuntap add dev "$DEVICE" mode tun
+          sudo ip link set dev "$DEVICE" mtu 1400 up
+          sudo ip address add "${{ matrix.virtual_ip }}" dev "$DEVICE"
+          PYTHON="$(command -v python)"
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+            "$PYTHON" experiments/network_node/tun_capability_probe.py --device "$DEVICE" \
+            --expected-address "${{ matrix.virtual_ip }}" --expected-mtu 1400
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+            "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
+            --node-id "${{ matrix.node_id }}" \
+            --virtual-ip "${{ matrix.virtual_ip }}" \
+            --issue-number 526 --timeout 300 --test-timeout 60 \
+            --probe-delay "${{ matrix.probe_delay }}" \
+            --max-generations 3 --recovery-timeout 360 \
+            ${{ matrix.inject_disconnect && '--inject-disconnect-after-report --inject-disconnect-delay 180' || '' }}
