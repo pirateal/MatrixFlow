@@ -78,6 +78,12 @@ def main():
         assert response["task_id"] == TASK["task_id"]
         assert response["pixels"] == TASK["width"] * TASK["height"]
         assert response["sha256"] == first["sha256"]
+        for metric in (
+            "connect_seconds", "request_send_seconds",
+            "response_header_seconds", "payload_receive_seconds",
+            "round_trip_seconds",
+        ):
+            assert response[metric] >= 0.0
     finally:
         server.shutdown()
         server.server_close()
@@ -118,6 +124,13 @@ def main():
         }
         assert all(tile["pixels"] == 160 * 30
                    for tile in report["tiles"].values())
+        for worker in ("worker-02", "worker-03", "worker-04"):
+            tile = report["tiles"][worker]
+            assert all(tile[key] >= 0.0 for key in (
+                "connect_seconds", "request_send_seconds",
+                "response_header_seconds", "payload_receive_seconds",
+                "round_trip_seconds",
+            ))
         print("MANDELBROT_DISTRIBUTED_LOCAL_PASS", report)
     finally:
         for server, thread in servers.values():
