@@ -9,11 +9,17 @@ import socketserver
 import ssl
 import struct
 import threading
+import sys
+from pathlib import Path
 
 from sqlalchemy import select
 
 from models import Worker
-from tcp_mux import MuxTunnel
+try:
+    from tcp_mux import MuxTunnel
+except ModuleNotFoundError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "experiments" / "network_node"))
+    from tcp_mux import MuxTunnel
 
 MAX_HANDSHAKE = 8192
 
