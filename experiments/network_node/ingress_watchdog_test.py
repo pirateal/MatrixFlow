@@ -25,6 +25,11 @@ assert endpoint_from_line(
 ) == "ws://abc-12.run.pinggy-free.link:35971/mfrpc"
 
 assert endpoint_from_line("pinggy", "tcp://host.example:70000") is None
+assert endpoint_from_line(
+    "pinggy-http",
+    "You can access local server via URL https://fakqxzqrohxxx.a.pinggy.link",
+) == "wss://fakqxzqrohxxx.a.pinggy.link/mfrpc"
+assert endpoint_from_line("pinggy-http", "no HTTPS URL here") is None
 assert endpoint_from_line("cloudflare", "no tunnel url here") is None
 
 for invalid in (
@@ -52,6 +57,12 @@ assert fallback_provider_after_limit("cloudflare", "cloudflare", False) is None
 assert pinggy_cmd[0] == "ssh"
 assert "ServerAliveInterval=5" in pinggy_cmd
 assert "-R0:localhost:8766" in pinggy_cmd
+pinggy_http_cmd = command_for("pinggy-http", 8766)
+assert pinggy_http_cmd[0] == "ssh"
+assert "free.pinggy.io" in pinggy_http_cmd
+assert "tcp@free.pinggy.io" not in pinggy_http_cmd
+assert "-R0:127.0.0.1:8766" in pinggy_http_cmd
+assert fallback_provider_after_limit("cloudflare", "pinggy-http", False) == "pinggy-http"
 
 
 # A tunnel is not ready merely because it published a hostname. Require an
