@@ -322,6 +322,20 @@ def create_app(
     def create_job(payload: JobCreate, _operator=Depends(operator_session), db: Session = Depends(db_session)):
         if len(json.dumps(payload.payload, separators=(",", ":"))) > 65536:
             raise HTTPException(status_code=413, detail="job payload exceeds 64 KiB")
+        if payload.job_type == "matrixflow.fp4_shard":
+            item = payload.payload
+            start = item.get("start", 0)
+            count = item.get("count")
+            seed = item.get("seed", 1)
+            repetitions = item.get("repetitions", 1)
+            mode = item.get("mode", "alu4")
+            if (type(start) is not int or not 0 <= start <= (1 << 64) - 1
+                    or type(count) is not int or not 1 <= count <= 1_048_576
+                    or start + count > (1 << 64) - 1
+                    or type(seed) is not int or not 0 <= seed <= 0xFFFFFFFF
+                    or type(repetitions) is not int or not 1 <= repetitions <= 4096
+                    or mode not in ("alu4", "lut2")):
+                raise HTTPException(status_code=422, detail="invalid native FP4 shard parameters")
         job = Job(
             job_id=str(uuid.uuid4()),
             job_type=payload.job_type,
