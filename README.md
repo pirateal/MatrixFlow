@@ -159,3 +159,15 @@ These milestones establish communication and transport integrity. They do **not*
 ## CPU LLM Model Comparison
 
 Compare compact and larger Ollama models on a four-thread, 16 GiB CPU runner while retaining the same OpenAI-compatible HTTP and WebSocket API: [16GB CPU Model Lab](docs/CPU_MODEL_LAB_16GB.md) · [Launch model benchmark workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-ollama-model-lab.yml).
+
+
+## MatrixFlow Service Desktop
+
+The new full browser-based Service Desktop is being built on `matrixflow-service-desktop-v1`. It combines a persistent primary controller with a warm-standby design, controller-hosted PostgreSQL and shared-file storage, hybrid local/distributed AI, the existing MatrixFlow worker network and a protected browser edge using the operator's existing Cloudflare domain.
+
+- [Approved build specification](docs/service-desktop/BUILD_SPECIFICATION.md)
+- [Controller and worker architecture](docs/service-desktop/ARCHITECTURE.md)
+- [Stage 1 acceptance and qualification record](docs/service-desktop/STAGE1_ACCEPTANCE.md)
+- [Stage 1 local deployment guide](experiments/service_desktop/README.md)
+
+Stage 1 now has a React desktop shell, FastAPI operator API, PostgreSQL/Alembic schema, worker enrollment endpoint and Docker Compose deployment. CI has qualified the API tests, PostgreSQL migration and complete local browser/API stack. This is not yet a persistent deployment; no Cloudflare URL is published.
