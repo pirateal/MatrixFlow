@@ -33,10 +33,10 @@ The latest diagnostic workflow [run 52572571257](https://github.com/pirateal/Mat
 - Both observed a 2-of-3 HTTPS public IPv4 consensus.
 - Both received a valid IPv4 STUN Binding Success response from `stun.l.google.com:19302`.
 - HTTPS and STUN address comparison returned `same_address` on both.
-- The local UDP source interface was classified `private_lan` on both.
+- The original report classified the local source as `private_lan`, but a subsequent code review found that it sampled `getsockname()` immediately after binding to `0.0.0.0`, before the UDP route was selected. **That local-interface classification is invalid and withdrawn.** The HTTPS/STUN public-address comparison remains a valid observation, but it does not reveal the local interface address.
 - The report emitted only short SHA-256 fingerprints, not the raw public address or mapped port.
 
-Interpretation: both protocols see the same public NAT egress address, while the runner's local interface is private. This is consistent with outbound NAT. It does **not** prove inbound reachability, port forwarding, NAT type, endpoint-independent mapping across destinations, or suitability for a DDNS record. The program labels a match `candidate_only`; it makes no DNS change and sends no inbound probe.
+Interpretation: the HTTPS public-IP check and STUN server observed the same public IPv4 address on both runners. This is an egress-path comparison only. It does **not** prove inbound reachability, port forwarding, NAT type, endpoint-independent mapping across destinations, or suitability for a DDNS record. The original local-interface classification was withdrawn; the probe now selects the route with a UDP connect before reading the local source address. It makes no DNS change and sends no inbound probe.
 
 This makes the hosted-runner decision clear: do not publish the runner egress IP as a stable service address. Use a reverse tunnel or the MatrixFlow controller relay. Use DDNS only on a persistent controller endpoint whose inbound path has been separately qualified.
 
@@ -217,3 +217,8 @@ A provider or package is not "working" merely because it prints a URL or opens a
 - [Chisel](https://github.com/jpillora/chisel)
 - [Bore](https://github.com/ekzhang/bore)
 - [GOST v3 documentation](https://v3.gost.run/en/)
+
+
+### Diagnostic correction (2026-12-30)
+
+The first implementation read the UDP socket address immediately after binding to `0.0.0.0`. That captured the wildcard bind, not the selected egress interface. The resulting `private_lan` classification in run 52572571257 was a measurement bug and must not be used. Commit [ecbb01c](https://github.com/pirateal/MatrixFlow/commit/ecbb01ca27068d578823a4824f5f3b45d991b47d) now connects the UDP socket to the STUN peer before reading `getsockname()`, and explicitly classifies `0.0.0.0` as `unspecified`. The dual-architecture diagnostic is being rerun. The HTTPS/STUN address fingerprint comparison in the earlier run is still valid; only the local-interface classification is withdrawn.
