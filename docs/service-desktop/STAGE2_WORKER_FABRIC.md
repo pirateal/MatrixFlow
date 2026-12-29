@@ -9,6 +9,8 @@ Stage 2 begins the transition from Stage 1 enrollment records to a real outbound
 - Re-enrollment rotates the credential and invalidates the prior credential.
 - Workers send authenticated heartbeats over HTTPS.
 - Heartbeats update live capability inventory, daemon version and telemetry.
+- The daemon probes Ollama only on worker loopback (`127.0.0.1:11434`) and reports its health and installed model names/sizes; it never exposes or proxies that port.
+- The operator Service Manager aggregates worker-local Ollama health and model inventory.
 - Operator inventory distinguishes ENROLLED, ONLINE and STALE workers.
 - A summary endpoint reports online workers and aggregated CPU/RAM inventory.
 - A small Python worker daemon inventories Linux hardware, sends heartbeats and polls for approved jobs.
@@ -68,6 +70,10 @@ python3 matrixflow_worker.py --controller http://127.0.0.1:8080 \
 ```
 
 Keep the bootstrap enrollment token out of shell history where possible. Do not publish worker credentials in logs, issue comments or workflow artifacts.
+
+## Local service discovery
+
+The worker daemon currently performs a read-only Ollama probe against its own loopback API. It reports RUNNING/STOPPED, model count and bounded model metadata. The controller aggregates this into `GET /api/v1/services`, and the Service Manager displays which worker hosts each model. This is health/inventory discovery only: service start/stop and remote model execution remain future stages.
 
 ## Durable distributed job queue
 
