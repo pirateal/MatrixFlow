@@ -98,6 +98,14 @@ class WorkerMuxClient:
                     mux.close()
             self.stop.wait(2)
 
+    def set_credential(self, credential):
+        if not isinstance(credential, str) or len(credential) < 32:
+            raise ValueError("worker Mux credential is invalid")
+        self.credential = credential
+        mux = self.mux
+        if mux is not None:
+            mux.close()
+
     def open_api_stream(self, timeout=10):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline and not self.stop.is_set():
