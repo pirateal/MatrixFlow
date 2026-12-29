@@ -42,7 +42,7 @@ jobs:
           python-version: "3.12"
       - name: Compile secure overlay and tile worker
         run: |
-          python -m py_compile experiments/network_node/secure_tls_stream.py experiments/network_node/tcp_mux.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/ingress_watchdog.py experiments/network_node/native_fractal.py experiments/network_node/mandelbrot_overlay.py experiments/network_node/fp4_distributed_overlay.py experiments/network_node/tun_mux_overlay.py
+          python -m py_compile experiments/network_node/secure_tls_stream.py experiments/network_node/tcp_mux.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/ingress_watchdog.py experiments/network_node/native_fractal.py experiments/network_node/ingress_watchdog.py experiments/network_node/ingress_watchdog_test.py experiments/network_node/ingress_watchdog_tls_integration_test.py experiments/network_node/mandelbrot_overlay.py experiments/network_node/fp4_distributed_overlay.py experiments/network_node/tun_mux_overlay.py
       - name: Verify native FP4 LUT, ALU and local shard service
         shell: bash
         run: |
@@ -66,6 +66,8 @@ jobs:
           python experiments/network_node/reverse_tcp_bridge_resilience_test.py
           python experiments/network_node/tun_mux_overlay_test.py
           python experiments/network_node/tun_mux_overlay_integration_test.py
+          python experiments/network_node/ingress_watchdog_test.py
+          python experiments/network_node/ingress_watchdog_tls_integration_test.py
           python experiments/network_node/mandelbrot_overlay_test.py
 
   controller:
@@ -103,73 +105,51 @@ jobs:
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
           chmod +x "$RUNNER_TEMP/cloudflared"
           sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
-      - name: Run secure controller and verify distributed Mandelbrot
+      - name: Supervise authenticated ingress and run distributed FP4
         shell: bash
         run: |
           set -euo pipefail
-          cloudflared tunnel --url http://127.0.0.1:8766 --no-autoupdate --loglevel info > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
-          TUNNEL_PID=$!
+          STATE_FILE="$RUNNER_TEMP/matrixflow-fp4-ingress-state.json"
+          WATCHDOG_LOG="$RUNNER_TEMP/matrixflow-fp4-ingress-watchdog.log"
+          python -u experiments/network_node/ingress_watchdog.py pinggy \
+            --local-port 8766 \
+            --state-file "$STATE_FILE" \
+            --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
+            --startup-timeout 90 \
+            --health-timeout 60 \
+            --health-interval 1 \
+            --health-check-interval 15 \
+            --health-check-timeout 12 \
+            --restart-delay 2 \
+            --max-restarts 2 \
+            --fallback-provider cloudflare \
+            > "$WATCHDOG_LOG" 2>&1 &
+          WATCHDOG_PID=$!
           cleanup() {
-            kill "$TUNNEL_PID" 2>/dev/null || true
-            wait "$TUNNEL_PID" 2>/dev/null || true
+            kill "$WATCHDOG_PID" 2>/dev/null || true
+            wait "$WATCHDOG_PID" 2>/dev/null || true
             rm -f "$RUNNER_TEMP/matrixflow-controller.key"
           }
           trap cleanup EXIT
-          URL=""
-          for attempt in $(seq 1 90); do
-            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
-            if [ -n "$URL" ]; then break; fi
-            sleep 1
-          done
-          if [ -z "$URL" ]; then
-            cat "$RUNNER_TEMP/cloudflared.log"
-            exit 1
-          fi
-          python - "$URL" "$RUNNER_TEMP/cloudflared.log" <<'PY'
-          import socket, sys, time, urllib.parse
-          sys.path.insert(0, "experiments/network_node")
-          from reverse_tcp_bridge import resolve_doh
-          host = urllib.parse.urlsplit(sys.argv[1]).hostname
-          deadline = time.monotonic() + 300
-          last = []
-          last_error = None
-          while time.monotonic() < deadline:
-              try:
-                  with socket.create_connection((host, 443), timeout=4):
-                      print("MATRIXFLOW_INGRESS_SYSTEM_DNS_TCP_READY", host, flush=True)
-                      raise SystemExit(0)
-              except OSError as exc:
-                  last_error = repr(exc)
-              last = resolve_doh(host, timeout=5)
-              print("MATRIXFLOW_INGRESS_DNS_RETRY", {
-                  "system_dns": last_error,
-                  "doh_addresses": last,
-                  "attempt_elapsed_seconds": round(300 - max(0, deadline - time.monotonic()), 1),
-              }, flush=True)
-              for address in last:
-                  try:
-                      with socket.create_connection((address, 443), timeout=4):
-                          print("MATRIXFLOW_INGRESS_DOH_TCP_READY", host, address, flush=True)
-                          raise SystemExit(0)
-                  except OSError as exc:
-                      last_error = repr(exc)
-              time.sleep(2)
-          try:
-              print(open(sys.argv[2], encoding="utf-8", errors="replace").read()[-6000:], flush=True)
-          except OSError:
-              pass
-          raise SystemExit("Cloudflare temporary ingress did not become ready: " + repr(last) + " " + repr(last_error))
-          PY
-          WS_URL="${URL/https:/wss:}/mfrpc"
+
+          # Pinggy TCP is the primary rendezvous path because this run's
+          # Quick Tunnel hostname repeatedly failed DNS propagation. The
+          # watchdog requires a real public WebSocket upgrade and the pinned
+          # inner TLS certificate before writing READY state. Cloudflare is
+          # retained as a bounded fallback provider.
           python experiments/network_node/tun_mux_overlay.py controller \
             --bind 127.0.0.1 --port 8766 \
             --workers worker-01,worker-02,worker-03,worker-04 \
-            --public-url "$WS_URL" \
+            --public-url-file "$STATE_FILE" \
+            --relay-url-timeout 300 --relay-failure-window 4 \
             --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
             --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
-            --issue-number 557 --timeout 300 --fp4-timeout 900 --mandelbrot-timeout 720
+            --issue-number 557 --timeout 480 --fp4-timeout 900 --mandelbrot-timeout 720
+
+          echo "MATRIXFLOW_FP4_INGRESS_WATCHDOG_LOG_TAIL"
+          tail -n 120 "$WATCHDOG_LOG"
 
   workers:
     needs: preflight
@@ -249,6 +229,7 @@ jobs:
             --virtual-ip "${{ matrix.virtual_ip }}" \
             --issue-number 557 --timeout 300 --test-timeout 60 \
             --probe-delay "${{ matrix.probe_delay }}" \
+            --allow-plain-ws \
             --fp4-test --fp4-library "$GITHUB_WORKSPACE/experiments/cache_circuits/libmatrixflow_fp4.so" \
             --mandelbrot-test
       - name: Upload distributed FP4 report from coordinator
