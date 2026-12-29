@@ -1,6 +1,10 @@
 [Unit]
 Description=MatrixFlow Service Desktop PostgreSQL backup
 
+[Unit]
+After=docker.service
+Requires=docker.service
+
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/matrixflow-backup-postgres
