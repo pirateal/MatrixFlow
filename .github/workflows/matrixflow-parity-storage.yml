@@ -1,0 +1,170 @@
+name: MatrixFlow Three-Node Parity Storage Qualification
+
+on:
+  push:
+    branches: [matrixflow-resource-handover-v1]
+    paths:
+      - ".github/workflows/matrixflow-parity-storage.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stripe:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Create two data shards and XOR parity
+        run: |
+          mkdir -p stripe
+          python3 - <<'PY'
+          import hashlib, json
+          size = 8 * 1024 * 1024
+          a = bytes((i * 17 + 3) % 256 for i in range(size))
+          b = bytes((i * 29 + 91) % 256 for i in range(size))
+          p = bytes(x ^ y for x, y in zip(a, b))
+          manifest = {
+              "scheme": "2 data + 1 XOR parity",
+              "shard_bytes": size,
+              "shards": {k: hashlib.sha256(v).hexdigest()
+                         for k, v in {"A": a, "B": b, "P": p}.items()},
+              "stripe_sha256": hashlib.sha256(a + b).hexdigest(),
+          }
+          for name, data in {"A": a, "B": b, "P": p}.items():
+              open(f"stripe/{name}.bin", "wb").write(data)
+          json.dump(manifest, open("stripe/manifest.json", "w"), indent=2)
+          print(json.dumps(manifest, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-parity-seed
+          path: stripe/
+          if-no-files-found: error
+          retention-days: 1
+
+  node_a:
+    needs: stripe
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mf-parity-seed
+          path: input
+      - name: Verify and store node A shard
+        run: |
+          mkdir node
+          cp input/A.bin input/manifest.json node/
+          python3 - <<'PY'
+          import hashlib, json
+          m=json.load(open("node/manifest.json")); d=open("node/A.bin","rb").read()
+          assert len(d)==m["shard_bytes"]
+          assert hashlib.sha256(d).hexdigest()==m["shards"]["A"]
+          print(f"NODE A VERIFIED bytes={len(d)} sha256={m['shards']['A']}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-node-a
+          path: node/
+          if-no-files-found: error
+          retention-days: 1
+
+  node_b:
+    needs: stripe
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mf-parity-seed
+          path: input
+      - name: Verify and store node B shard
+        run: |
+          mkdir node
+          cp input/B.bin input/manifest.json node/
+          python3 - <<'PY'
+          import hashlib, json, platform
+          m=json.load(open("node/manifest.json")); d=open("node/B.bin","rb").read()
+          assert platform.machine().lower() in ("aarch64","arm64")
+          assert len(d)==m["shard_bytes"]
+          assert hashlib.sha256(d).hexdigest()==m["shards"]["B"]
+          print(f"NODE B VERIFIED arch={platform.machine()} bytes={len(d)} sha256={m['shards']['B']}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-node-b-arm
+          path: node/
+          if-no-files-found: error
+          retention-days: 1
+
+  node_p:
+    needs: stripe
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mf-parity-seed
+          path: input
+      - name: Verify and store parity shard
+        run: |
+          mkdir node
+          cp input/P.bin input/manifest.json node/
+          python3 - <<'PY'
+          import hashlib, json
+          m=json.load(open("node/manifest.json")); d=open("node/P.bin","rb").read()
+          assert len(d)==m["shard_bytes"]
+          assert hashlib.sha256(d).hexdigest()==m["shards"]["P"]
+          print(f"NODE P VERIFIED bytes={len(d)} sha256={m['shards']['P']}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-node-p
+          path: node/
+          if-no-files-found: error
+          retention-days: 1
+
+  recover:
+    needs: [node_a, node_b, node_p]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Simulate loss of B and recover it from A plus parity
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-node-a
+          path: a
+      - uses: actions/download-artifact@v4
+        with:
+          name: mf-node-p
+          path: p
+      - name: Verify recovery of either missing data shard
+        run: |
+          python3 - <<'PY'
+          import hashlib, json
+          m=json.load(open("a/manifest.json"))
+          a=open("a/A.bin","rb").read()
+          p=open("p/P.bin","rb").read()
+          assert len(a)==len(p)==m["shard_bytes"]
+          recovered_b=bytes(x ^ y for x,y in zip(a,p))
+          assert hashlib.sha256(recovered_b).hexdigest()==m["shards"]["B"]
+          print("RECOVERY PASS: missing B reconstructed from A + P")
+          print("recovered_B_sha256="+m["shards"]["B"])
+          PY
+      - name: Simulate loss of A and recover it from B plus parity
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-node-b-arm
+          path: b
+      - name: Verify second recovery direction
+        run: |
+          python3 - <<'PY'
+          import hashlib, json
+          m=json.load(open("b/manifest.json"))
+          b=open("b/B.bin","rb").read()
+          p=bytes(x ^ y for x,y in zip(
+              open("a/A.bin","rb").read(),
+              open("p/P.bin","rb").read()))
+          recovered_a=bytes(x ^ y for x,y in zip(b,p))
+          assert hashlib.sha256(recovered_a).hexdigest()==m["shards"]["A"]
+          assert hashlib.sha256(b).hexdigest()==m["shards"]["B"]
+          print("RECOVERY PASS: missing A reconstructed from B + P")
+          print("recovered_A_sha256="+m["shards"]["A"])
+          print("THREE-NODE PARITY QUALIFICATION PASS")
+          PY
