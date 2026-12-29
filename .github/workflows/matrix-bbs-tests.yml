@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile Python files
-        run: python -m py_compile bbs.py demo_agents.py test_bbs.py smoke_test.py task_queue.py test_task_queue.py test_task_api.py compute_probe.py
+        run: python -m py_compile bbs.py demo_agents.py test_bbs.py smoke_test.py task_queue.py test_task_queue.py test_task_api.py compute_probe.py worker_pool.py test_worker_pool.py
         working-directory: experiments/matrix_bbs
       - name: Run unit tests
         run: python -m unittest -v
