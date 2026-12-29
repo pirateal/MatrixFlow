@@ -53,9 +53,14 @@ class DirectQuicTransportTests(unittest.TestCase):
                 self.assertEqual(client_result["bytes_echoed"], 4 * 256 * 1024)
                 self.assertEqual(server_result["bytes_received"], 4 * 256 * 1024)
                 self.assertTrue(client_result["sha256_verified"])
+                # Multiplexed QUIC streams may complete in a different
+                # order on the server and client. Compare the complete digest
+                # multiset rather than assuming stream completion order.
                 self.assertEqual(
-                    client_result["stream_sha256"], server_result["stream_sha256"]
+                    sorted(client_result["stream_sha256"]),
+                    sorted(server_result["stream_sha256"]),
                 )
+                self.assertEqual(len(set(client_result["stream_sha256"])), 4)
                 self.assertGreater(client_result["handshake_ms"], 0)
                 self.assertGreater(client_result["ping_rtt_ms_p50"], 0)
             finally:
