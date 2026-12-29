@@ -33,7 +33,7 @@ export default function App() {
   const [csrf, setCsrf] = useState("");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
-  const [workers, setWorkers] = useState<Worker[]>([]);
+  const [workers, setWorkers] = useState<Worker[]>([]);\n  const [summary, setSummary] = useState<Summary>({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
 
@@ -41,7 +41,7 @@ export default function App() {
     const response = await fetch("/api/v1/workers", { credentials: "same-origin" });
     if (!response.ok) throw new Error("Could not load worker inventory");
     const data = await response.json();
-    setWorkers(data.workers ?? []);
+    setWorkers(data.workers ?? []);\n    const metrics = await fetch("/api/v1/metrics/summary", { credentials: "same-origin" });\n    if (metrics.ok) setSummary(await metrics.json());
   }, []);
 
   useEffect(() => {
@@ -56,7 +56,7 @@ export default function App() {
       .finally(() => setLoading(false));
   }, [loadWorkers]);
 
-  async function login(event: FormEvent) {
+  useEffect(() => {\n    if (!authenticated) return;\n    const timer = window.setInterval(() => { loadWorkers().catch(() => setNotice("Live worker refresh failed.")); }, 15000);\n    return () => window.clearInterval(timer);\n  }, [authenticated, loadWorkers]);\n\n  async function login(event: FormEvent) {
     event.preventDefault();
     setLoginError("");
     const response = await fetch("/api/v1/auth/login", {
@@ -128,31 +128,31 @@ export default function App() {
           <span className="nav-icon">{icon}</span><span>{label}</span>
           {state !== "Available" && <span className="planned-dot" title={state}>·</span>}
         </button>)}
-        <div className="sidebar-bottom"><span className="status-dot" /> Stage 1 · Foundation</div>
+        <div className="sidebar-bottom"><span className="status-dot" /> Stage 2 · Worker presence</div>
       </aside>
       <main className="content">
         {notice && <div className="notice" onClick={() => setNotice("")}>{notice} <span>×</span></div>}
         {page === "overview" && <>
-          <div className="page-heading"><div><p className="eyebrow">CONTROL CENTRE</p><h1>Good to see you.</h1><p className="muted">Your distributed workstation, ready to grow.</p></div><span className="tag">STAGE 1 · LIVE API</span></div>
+          <div className="page-heading"><div><p className="eyebrow">CONTROL CENTRE</p><h1>Good to see you.</h1><p className="muted">Your distributed workstation, ready to grow.</p></div><span className="tag">STAGE 2 · WORKER PRESENCE</span></div>
           <div className="metric-grid">
-            <Metric label="Registered machines" value={String(workers.length)} detail="Controller inventory" />
-            <Metric label="AI agents" value="—" detail="Integration planned · Stage 3" />
-            <Metric label="Active services" value="—" detail="Service manager · Stage 2" />
-            <Metric label="Controller mode" value="PRIMARY" detail="Warm standby planned" />
+            <Metric label="Registered machines" value={String(summary.registered_workers)} detail="Controller inventory" />
+            <Metric label="Online machines" value={String(summary.online_workers)} detail="Heartbeat confirmed" />
+            <Metric label="Reported CPU cores" value={String(summary.reported_cpu_count)} detail="From online workers" />
+            <Metric label="Reported RAM" value={(summary.reported_ram_total_mb / 1024).toFixed(1) + " GiB"} detail="Online worker inventory" />
           </div>
           <section className="panel"><div className="panel-heading"><div><h2>Workspace applications</h2><p className="muted">Applications are enabled as their backend stages are completed.</p></div></div><div className="app-grid">
             {apps.slice(0, 8).map(([icon, label, key, state]) => <button key={key} className="app-tile" onClick={() => setPage(key)}><span className="app-icon">{icon}</span><strong>{label}</strong><small>{state}</small></button>)}
           </div></section>
-          <section className="panel"><div className="panel-heading"><div><h2>System status</h2><p className="muted">Stage 1 controller services</p></div></div><div className="status-list"><div><span>Operator session</span><b className="good">Authenticated</b></div><div><span>Controller API</span><b className="good">Connected</b></div><div><span>Persistent database</span><b>Configured by deployment</b></div><div><span>Worker fabric</span><b className="muted">Not connected in Stage 1</b></div></div></section>
+          <section className="panel"><div className="panel-heading"><div><h2>System status</h2><p className="muted">Live controller and worker telemetry</p></div></div><div className="status-list"><div><span>Operator session</span><b className="good">Authenticated</b></div><div><span>Controller API</span><b className="good">Connected</b></div><div><span>Persistent database</span><b>Configured by deployment</b></div><div><span>Worker fabric</span><b>{summary.online_workers} online · {summary.registered_workers - summary.online_workers} not online</b></div></div></section>
         </>}
-        {page === "machines" && <><div className="page-heading"><div><p className="eyebrow">INFRASTRUCTURE</p><h1>Machines</h1><p className="muted">Registered worker identities held by the controller.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div>
+        {page === "machines" && <><div className="page-heading"><div><p className="eyebrow">INFRASTRUCTURE</p><h1>Machines</h1><p className="muted">Live inventory with heartbeat and hardware telemetry. Refreshes every 15 seconds.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div>
           {workers.length === 0 ? <section className="empty panel"><div className="empty-icon">▦</div><h2>No workers registered yet</h2><p className="muted">The controller is ready to accept a Stage 1 enrollment request. Live heartbeats and remote service controls arrive in Stage 2.</p></section> :
-            <div className="worker-grid">{workers.map((worker) => <section className="panel worker-card" key={worker.worker_id}><div className="worker-head"><span className="app-icon">▣</span><span className="tag">{worker.state}</span></div><h2>{worker.display_name}</h2><p className="muted">{worker.worker_id}</p><div className="status-list"><div><span>Architecture</span><b>{worker.architecture}</b></div><div><span>Capabilities</span><b>{Object.keys(worker.capabilities).length} reported</b></div><div><span>Registered</span><b>{new Date(worker.registered_at).toLocaleString()}</b></div></div></section>)}</div>}
+            <div className="worker-grid">{workers.map((worker) => <section className="panel worker-card" key={worker.worker_id}><div className="worker-head"><span className="app-icon">▣</span><span className="tag">{worker.state}</span></div><h2>{worker.display_name}</h2><p className="muted">{worker.worker_id}</p><div className="status-list"><div><span>Architecture</span><b>{worker.architecture}</b></div><div><span>Capabilities</span><b>{Object.keys(worker.capabilities).length} reported</b></div><div><span>CPU / RAM available</span><b>{String(worker.telemetry?.cpu_count ?? worker.capabilities.cpu_count ?? "—")} cores / {worker.telemetry?.ram_available_mb ? (Number(worker.telemetry.ram_available_mb) / 1024).toFixed(1) + " GiB free" : "—"}</b></div><div><span>Heartbeat age</span><b>{worker.heartbeat_age_seconds ?? "—"} sec</b></div><div><span>Registered</span><b>{new Date(worker.registered_at).toLocaleString()}</b></div></div></section>)}</div>}
         </>}
         {selected && page !== "overview" && page !== "machines" && <div className="planned panel"><div className="empty-icon">{selected[0]}</div><p className="eyebrow">APPLICATION MODULE</p><h1>{selected[1]}</h1><p className="muted">{selected[3]}</p><p>This application is in the approved build specification. Its operational backend will be delivered in the corresponding implementation stage. This screen does not simulate a running service.</p><button className="secondary" onClick={() => setPage("overview")}>Return to Home</button></div>}
       </main>
     </div>
-    <footer className="taskbar"><span>MatrixFlow Service Desktop</span><span>{workers.length} registered machine(s) · Private control plane</span><span>Stage 1</span></footer>
+    <footer className="taskbar"><span>MatrixFlow Service Desktop</span><span>{workers.length} registered machine(s) · Private control plane</span><span>Stage 2</span></footer>
   </div>;
 }
 
