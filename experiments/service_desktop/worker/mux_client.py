@@ -55,10 +55,11 @@ def worker_proof(credential, nonce, worker_id):
 
 
 class WorkerMuxClient:
-    def __init__(self, controller, port, worker_id, credential, ca_file, server_name=None):
+    def __init__(self, controller, port, worker_id, credential, ca_file, server_name=None, ollama_host="127.0.0.1", ollama_port=11434):
         self.controller, self.port = controller, int(port)
         self.worker_id, self.credential = worker_id, credential
         self.ca_file, self.server_name = ca_file, server_name or controller
+        self.ollama_host, self.ollama_port = ollama_host, int(ollama_port)
         self.mux = None
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -66,6 +67,13 @@ class WorkerMuxClient:
     def start(self):
         self.thread.start()
         return self
+
+    def _open_worker_service(self, metadata):
+        if metadata != {"kind": "ollama_api", "version": 1}:
+            raise PermissionError("worker Mux service is not allowlisted")
+        upstream = socket.create_connection((self.ollama_host, self.ollama_port), timeout=5)
+        upstream.settimeout(None)
+        return upstream
 
     def _run(self):
         while not self.stop.is_set():
@@ -90,7 +98,7 @@ class WorkerMuxClient:
                 if welcome != {"type": "welcome", "worker_id": self.worker_id}:
                     raise PermissionError("controller rejected worker Mux session")
                 tls.settimeout(None)
-                mux = MuxTunnel(tls, stream_id_start=2)
+                mux = MuxTunnel(tls, on_open=self._open_worker_service, stream_id_start=2)
                 self.mux = mux
                 while not self.stop.is_set() and not mux._closed.wait(0.25):
                     pass
