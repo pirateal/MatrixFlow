@@ -63,7 +63,7 @@ jobs:
     name: MatrixFlow secure TUN overlay controller
     needs: rendezvous
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
       contents: read
       issues: write
@@ -137,8 +137,8 @@ jobs:
             --branch "$GITHUB_REF_NAME" \
             --head-sha "$GITHUB_SHA" \
             --issue-number "$ISSUE_NUMBER" \
-            --timeout 660 \
-            --hold-after-report 660
+            --timeout 1800 \
+            --hold-after-report 1800
       - name: Upload controller evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -151,7 +151,7 @@ jobs:
     name: workers (${{ matrix.node_id }}, ubuntu-24.04)
     needs: rendezvous
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
       contents: read
       issues: write
@@ -264,7 +264,7 @@ jobs:
           sudo ip tuntap add dev mftun0 mode tun
           sudo ip link set dev mftun0 mtu 1400 up
           sudo ip address add "${{ matrix.virtual_ip }}" dev mftun0
-      - name: Initialise and start BBS on worker-01 overlay IP
+      - name: Initialise BBS database and credentials
         if: matrix.role == 'bbs-host'
         working-directory: matrixflow/experiments/matrix_bbs
         shell: bash
@@ -284,18 +284,7 @@ jobs:
           printf '%s' "$AGENT2_TOKEN" > "$RUNNER_TEMP/agent-02-token.txt"
           chmod 600 "$RUNNER_TEMP/admin-token.txt" "$RUNNER_TEMP/agent-01-token.txt" "$RUNNER_TEMP/agent-02-token.txt"
           rm -f "$RUNNER_TEMP/bbs-init.txt"
-          python bbs.py serve --db "$DB" --host 10.239.0.11 --port 8787 \
-            > "$RUNNER_TEMP/matrix-bbs-server.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/bbs-server.pid"
-          for attempt in $(seq 1 30); do
-            if curl -fsS http://10.239.0.11:8787/health >/dev/null; then
-              echo "MATRIXFLOW_BBS_SERVER_READY=true"
-              exit 0
-            fi
-            sleep 1
-          done
-          cat "$RUNNER_TEMP/matrix-bbs-server.log"
-          exit 1
+          echo "MATRIXFLOW_BBS_CREDENTIALS_INITIALISED=true"
       - name: Join the secure four-worker overlay and run remote agents
         shell: bash
         working-directory: network-src
@@ -334,15 +323,12 @@ jobs:
             --node-id "${{ matrix.node_id }}" \
             --virtual-ip "${{ matrix.virtual_ip }}" \
             --device mftun0 --issue-number "$ISSUE_NUMBER" \
-            --timeout 660 --test-timeout 60 \
+            --timeout 1800 --test-timeout 60 \
             > "$RUNNER_TEMP/overlay.log" 2>&1 &
           OVERLAY_PID=$!
           cleanup() {
             sudo kill "$OVERLAY_PID" 2>/dev/null || true
             sudo ip link del mftun0 2>/dev/null || true
-            if [ -f "$RUNNER_TEMP/encrypted-token-relay.pid" ]; then
-              kill "$(cat "$RUNNER_TEMP/encrypted-token-relay.pid")" 2>/dev/null || true
-            fi
             if [ -f "$RUNNER_TEMP/bbs-server.pid" ]; then
               kill "$(cat "$RUNNER_TEMP/bbs-server.pid")" 2>/dev/null || true
             fi
@@ -373,31 +359,18 @@ jobs:
             python runner_rendezvous.py wait-keys \
               --issue "$ISSUE_NUMBER" --agents AGENT-01,AGENT-02 \
               --output-dir "$RUNNER_TEMP/agent-public-keys" --timeout 300
-            mkdir -p "$RUNNER_TEMP/token-relay"
             python runner_rendezvous.py publish-token \
               --issue "$ISSUE_NUMBER" --agent AGENT-01 \
               --token-file "$RUNNER_TEMP/agent-01-token.txt" \
-              --public-key "$RUNNER_TEMP/agent-public-keys/AGENT-01.pub.pem" \
-              --output-file "$RUNNER_TEMP/token-relay/AGENT-01.enc"
+              --public-key "$RUNNER_TEMP/agent-public-keys/AGENT-01.pub.pem"
             python runner_rendezvous.py publish-token \
               --issue "$ISSUE_NUMBER" --agent AGENT-02 \
               --token-file "$RUNNER_TEMP/agent-02-token.txt" \
-              --public-key "$RUNNER_TEMP/agent-public-keys/AGENT-02.pub.pem" \
-              --output-file "$RUNNER_TEMP/token-relay/AGENT-02.enc"
+              --public-key "$RUNNER_TEMP/agent-public-keys/AGENT-02.pub.pem"
             rm -f "$RUNNER_TEMP/agent-02-token.txt"
-            python encrypted_token_relay.py serve \
-              --bind 10.239.0.11 --port 8788 \
-              --directory "$RUNNER_TEMP/token-relay" \
-              > "$RUNNER_TEMP/encrypted-token-relay.log" 2>&1 &
-            echo $! > "$RUNNER_TEMP/encrypted-token-relay.pid"
-            for attempt in $(seq 1 30); do
-              if curl -fsS http://10.239.0.11:8788/health >/dev/null; then break; fi
-              sleep 1
-            done
-            curl -fsS http://10.239.0.11:8788/health >/dev/null
-            echo "MATRIXFLOW_AGENT_CREDENTIALS_ENCRYPTED=true"
-            echo "MATRIXFLOW_ENCRYPTED_TOKEN_RELAY_READY=true"
-            python ollama_task_controller.py seed --token-file "$RUNNER_TEMP/admin-token.txt"
+            echo "MATRIXFLOW_AGENT_CREDENTIALS_ENCRYPTED_AND_PUBLISHED=true"
+            python ollama_task_controller.py seed --token-file "$RUNNER_TEMP/admin-token.txt" \
+              2>&1 | tee "$RUNNER_TEMP/ollama-task-controller-seed.log"
           fi
 
           if [ "${{ matrix.role }}" = "agent-01" ] || [ "${{ matrix.role }}" = "agent-02" ]; then
@@ -406,24 +379,10 @@ jobs:
             AGENT_ROLE="owner"
             [ "${{ matrix.role }}" = "agent-02" ] && AGENT_NAME="AGENT-02" && AGENT_ROLE="verifier"
             echo "MATRIXFLOW_AGENT_TOKEN_FETCH_START=$AGENT_NAME"
-            RELAY_READY=0
-            for attempt in $(seq 1 120); do
-              if curl --fail --silent --show-error --connect-timeout 2 --max-time 4 \
-                http://10.239.0.11:8788/health >/dev/null 2>&1; then
-                RELAY_READY=1
-                echo "MATRIXFLOW_TOKEN_RELAY_HEALTH_OK=$AGENT_NAME"
-                break
-              fi
-              sleep 2
-            done
-            if [ "$RELAY_READY" -ne 1 ]; then
-              echo "MATRIXFLOW_TOKEN_RELAY_HEALTH_TIMEOUT=$AGENT_NAME"
-              exit 1
-            fi
-            python encrypted_token_relay.py fetch \
-              --url http://10.239.0.11:8788 --agent "$AGENT_NAME" \
-              --output-file "$RUNNER_TEMP/agent-token.enc" --timeout 90
-            echo "MATRIXFLOW_AGENT_CREDENTIALS_RETRIEVED_VIA_PRIVATE_OVERLAY=$AGENT_NAME"
+            python runner_rendezvous.py wait-token \
+              --issue "$ISSUE_NUMBER" --agent "$AGENT_NAME" \
+              --output-file "$RUNNER_TEMP/agent-token.enc" --timeout 900
+            echo "MATRIXFLOW_AGENT_ENCRYPTED_CREDENTIAL_RETRIEVED=$AGENT_NAME"
             openssl pkeyutl -decrypt -inkey "$RUNNER_TEMP/agent-private.pem" \
               -in "$RUNNER_TEMP/agent-token.enc" -out "$RUNNER_TEMP/agent-token.txt" \
               -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
@@ -470,7 +429,7 @@ jobs:
           path: |
             ${{ runner.temp }}/overlay.log
             ${{ runner.temp }}/matrix-bbs-server.log
-            ${{ runner.temp }}/encrypted-token-relay.log
+            ${{ runner.temp }}/ollama-task-controller-seed.log
             ${{ runner.temp }}/remote-agent-probe.log
             ${{ runner.temp }}/ollama-task-agent-probe.log
             ${{ runner.temp }}/worker-lscpu.txt
