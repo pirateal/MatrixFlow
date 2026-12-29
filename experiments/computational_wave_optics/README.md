@@ -10,6 +10,8 @@ This experiment adds a sampled complex-wave model alongside the existing virtual
 - **Fragment reconstruction:** only a centred fraction of the recorded plane is read; the reconstructed field is compared with the full object field. This first test measures spatial truncation, not viewpoint-dependent parallax.
 - **Holographic optical element:** a phase-only thin lens is encoded as a mask; propagation transforms an incident plane wave.
 - **Optical correlation analogue:** a matched-filter inner product compares a query field against a stored complex template.
+- **Interferometer routing:** a balanced Mach-Zehnder model moves output power between ports as the phase in one arm changes.
+- **Beam steering:** a phase-ramp holographic optical element deflects a new incident beam and its output centroid is measured.
 
 ## Why this matters to MatrixFlow
 
