@@ -159,3 +159,19 @@ These milestones establish communication and transport integrity. They do **not*
 ## CPU LLM Model Comparison
 
 Compare compact and larger Ollama models on a four-thread, 16 GiB CPU runner while retaining the same OpenAI-compatible HTTP and WebSocket API: [16GB CPU Model Lab](docs/CPU_MODEL_LAB_16GB.md) · [Launch model benchmark workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-ollama-model-lab.yml).
+
+
+## MatrixFlow Hardware Swarm web interface
+
+The first browser interface prototype is in [`docs/swarm/index.html`](docs/swarm/index.html).
+It provides hardware inventory, service-placement, Ollama/model, speech, network
+and diagnostics views. It reads the same-origin `GET /api/v1/status` endpoint
+and displays a disconnected state rather than fabricating live machine data.
+Placement controls remain disabled until the authenticated scheduler, policy
+engine and audit journal are implemented.
+
+A GitHub Pages workflow is included in
+[`.github/workflows/matrixflow-swarm-ui.yml`](.github/workflows/matrixflow-swarm-ui.yml).
+The intended address is https://pirateal.github.io/MatrixFlow/ after Pages
+enablement and a successful deployment. Do not consider it live until the
+workflow publishes its page URL and an external HTTP check succeeds.
