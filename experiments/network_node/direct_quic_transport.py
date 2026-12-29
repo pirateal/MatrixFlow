@@ -9,6 +9,7 @@ only trust anchor. This is an experiment, not yet a general peer transport.
 """
 import asyncio
 import hashlib
+import hmac
 import os
 import socket
 import ssl
@@ -131,6 +132,29 @@ def _payload(session, stream_index, size=BYTES_PER_STREAM):
     return (seed * ((size + len(seed) - 1) // len(seed)))[:size]
 
 
+QUIC_AUTH_MAGIC = b"MFQAUTH1"
+
+
+def quic_stream_auth_tag(auth_key, session, stream_id):
+    if not isinstance(auth_key, bytes) or len(auth_key) != 32:
+        raise ValueError("QUIC stream authentication key must be 256 bits")
+    message = f"MatrixFlow/QUIC/1/{session}/{stream_id}".encode("utf-8")
+    return hmac.new(auth_key, message, hashlib.sha256).digest()
+
+
+def make_quic_stream_auth_frame(auth_key, session, stream_id):
+    return QUIC_AUTH_MAGIC + quic_stream_auth_tag(auth_key, session, stream_id)
+
+
+def verify_quic_stream_auth_frame(frame, auth_key, session, stream_id):
+    if not isinstance(frame, bytes) or len(frame) != 8 + 32:
+        return False
+    if frame[:8] != QUIC_AUTH_MAGIC:
+        return False
+    expected = quic_stream_auth_tag(auth_key, session, stream_id)
+    return hmac.compare_digest(frame[8:], expected)
+
+
 def _quic_config(*, is_client, server_name=None, ca_pem=None):
     from aioquic.quic.configuration import QuicConfiguration
 
@@ -150,7 +174,7 @@ def _quic_config(*, is_client, server_name=None, ca_pem=None):
     return config
 
 
-async def _run_server(sock, *, worker_name, certfile, keyfile, session):
+async def _run_server(sock, *, worker_name, certfile, keyfile, session, auth_key):
     from aioquic.asyncio.protocol import QuicConnectionProtocol
     from aioquic.asyncio.server import QuicServer
 
@@ -163,6 +187,14 @@ async def _run_server(sock, *, worker_name, certfile, keyfile, session):
 
     async def echo_stream(reader, writer):
         try:
+            stream_id = writer.get_extra_info("stream_id")
+            auth_frame = await asyncio.wait_for(
+                reader.readexactly(8 + 32), timeout=STREAM_TIMEOUT
+            )
+            if not verify_quic_stream_auth_frame(
+                auth_frame, auth_key, session, stream_id
+            ):
+                raise PermissionError("QUIC stream peer authentication failed")
             payload = await asyncio.wait_for(
                 reader.readexactly(BYTES_PER_STREAM), timeout=STREAM_TIMEOUT
             )
@@ -228,7 +260,7 @@ async def _run_server(sock, *, worker_name, certfile, keyfile, session):
     }
 
 
-async def _run_client(sock, *, peer_endpoint, server_name, ca_pem, session):
+async def _run_client(sock, *, peer_endpoint, server_name, ca_pem, session, auth_key):
     from aioquic.asyncio.protocol import QuicConnectionProtocol
     from aioquic.quic.connection import QuicConnection
 
@@ -265,6 +297,8 @@ async def _run_client(sock, *, peer_endpoint, server_name, ca_pem, session):
         async def transfer(index):
             payload = _payload(session, index)
             reader, writer = await protocol.create_stream()
+            stream_id = writer.get_extra_info("stream_id")
+            writer.write(make_quic_stream_auth_frame(auth_key, session, stream_id))
             writer.write(payload)
             await writer.drain()
             echoed = await asyncio.wait_for(
@@ -317,7 +351,7 @@ async def _run_client(sock, *, peer_endpoint, server_name, ca_pem, session):
         transport.close()
 
 
-def run_quic_transport(sock, *, role, session, peer_endpoint=None,
+def run_quic_transport(sock, *, role, session, auth_key, peer_endpoint=None,
                        server_name=None, ca_pem=None, certfile=None, keyfile=None):
     """Run a QUIC echo test over the caller's existing UDP socket.
 
@@ -329,13 +363,13 @@ def run_quic_transport(sock, *, role, session, peer_endpoint=None,
             raise ValueError("QUIC server requires its run-scoped certificate and key")
         return asyncio.run(_run_server(
             sock, worker_name=server_name or "matrixflow-server",
-            certfile=certfile, keyfile=keyfile, session=session,
+            certfile=certfile, keyfile=keyfile, session=session, auth_key=auth_key,
         ))
     if role == "client":
         if not peer_endpoint or not server_name or not ca_pem:
             raise ValueError("QUIC client requires endpoint, server name, and CA")
         return asyncio.run(_run_client(
             sock, peer_endpoint=peer_endpoint, server_name=server_name,
-            ca_pem=ca_pem, session=session,
+            ca_pem=ca_pem, session=session, auth_key=auth_key,
         ))
     raise ValueError("role must be 'client' or 'server'")
