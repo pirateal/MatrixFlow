@@ -15,8 +15,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-secure-slurm-overlay-benchmark-${{ github.run_id }}
-  cancel-in-progress: false
+  group: matrixflow-secure-slurm-overlay-benchmark-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   preflight:
