@@ -158,6 +158,7 @@ class BBS:
                 self.worker_audit(actor,"worker.lease_released",lease_id,{})
                 return result
         if path=="/api/v1/tasks" and method=="GET":
+            if actor.get("role")!="admin": raise PermissionError("TASK_LIST_FORBIDDEN")
             return {"tasks":self.tasks.list(payload.get("project"),payload.get("limit",50))}
         if path=="/api/v1/tasks" and method=="POST":
             task=self.tasks.create(actor,payload.get("project","default"),payload.get("title",""),payload.get("payload",{}),payload.get("assigned_to"))
