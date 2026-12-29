@@ -96,12 +96,12 @@ jobs:
               with urllib.request.urlopen(req,timeout=240) as r: return json.load(r)
           catalogue=call("/v1/models")["data"]
           assert len(catalogue)==9, len(catalogue)
-          selected=call("/admin/model",{"model":"lfm2.5:8b"})
-          assert selected["model"]=="lfm2.5:8b" and selected["loaded"], selected
           result=call("/v1/chat/completions",{"model":"lfm2.5:8b","messages":[{"role":"user","content":"Reply only API_OK"}]})
-          assert result["choices"], result
-          restored=call("/admin/model",{"model":"LiquidAI/lfm2.5-1.2b-instruct"})
-          assert restored["model"]=="LiquidAI/lfm2.5-1.2b-instruct" and restored["loaded"], restored
+          assert result["choices"] and result["model"]=="lfm2.5:8b", result
+          health=call("/health")
+          assert health["active_model"]=="lfm2.5:8b" and health["loaded"], health
+          restored=call("/v1/chat/completions",{"model":"LiquidAI/lfm2.5-1.2b-instruct","messages":[{"role":"user","content":"Reply only RESTORED"}]})
+          assert restored["model"]=="LiquidAI/lfm2.5-1.2b-instruct", restored
           print("Nine-model catalogue, unauthenticated OpenAI model selection, MoE inference, and restore passed.")
           PY
       - name: Start Cloudflare Quick Tunnel
