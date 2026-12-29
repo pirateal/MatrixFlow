@@ -117,17 +117,24 @@ jobs:
           sudo dpkg -i /tmp/cloudflared.deb
           nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/cloudflared.pid"
+          # Match the previously working MatrixFlow Quick Tunnel startup:
+          # wait for both the generated hostname AND Cloudflare's registered connection.
           for i in $(seq 1 90); do
-            API_URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)
-            if [ -n "$API_URL" ]; then break; fi
+            API_URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\\.trycloudflare\\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)
+            if [ -n "$API_URL" ] && grep -q "Registered tunnel connection" "$RUNNER_TEMP/cloudflared.log"; then break; fi
             if ! kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null; then
               cat "$RUNNER_TEMP/cloudflared.log"
-              echo "::error::cloudflared exited before producing a public URL"
+              echo "::error::cloudflared exited before registering its tunnel connection"
               exit 1
             fi
             sleep 2
           done
-          test -n "${API_URL:-}" || { cat "$RUNNER_TEMP/cloudflared.log"; echo "::error::cloudflared did not provide a URL"; exit 1; }
+          test -n "${API_URL:-}" || { cat "$RUNNER_TEMP/cloudflared.log"; echo "::error::Cloudflare Quick Tunnel did not provide a URL"; exit 1; }
+          grep -q "Registered tunnel connection" "$RUNNER_TEMP/cloudflared.log" || {
+            cat "$RUNNER_TEMP/cloudflared.log"
+            echo "::error::Cloudflare Quick Tunnel never registered a connection"
+            exit 1
+          }
           API_HOST="${API_URL#https://}"
           printf "%s\n" "$API_URL" > "$RUNNER_TEMP/matrixflow-api-url.txt"
           echo "MatrixFlow API hostname: $API_HOST"
@@ -146,33 +153,12 @@ jobs:
             echo "- Public endpoint; use test data only."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=MatrixFlow API endpoint::$API_URL/v1"
-          # Keep trying both the runner resolver and Cloudflare's DNS-over-HTTPS
-          # endpoint. A tunnel URL printed by cloudflared is not considered live
-          # until DNS resolves and the public HTTPS health check succeeds.
-          for dns_try in $(seq 1 90); do
-            EDGE_IPS=$(getent ahostsv4 "$API_HOST" 2>/dev/null | awk '{print $1}' | sort -u | paste -sd, - || true)
-            if [ -z "$EDGE_IPS" ]; then
-              DNS_JSON=$(curl -fsS --max-time 8 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$API_HOST&type=A" || true)
-              EDGE_IPS=$(printf '%s' "$DNS_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(",".join(x["data"] for x in d.get("Answer",[]) if x.get("type")==1))' 2>/dev/null || true)
-            fi
-            if [ -n "$EDGE_IPS" ]; then
-              echo "Cloudflare shared anycast edge IPv4: $EDGE_IPS"
-              echo "- Cloudflare edge IPv4 (shared anycast; use hostname for HTTPS/SNI): $EDGE_IPS" >> "$GITHUB_STEP_SUMMARY"
-              if curl -fsS --connect-timeout 10 --max-time 20 "$API_URL/health" -o "$RUNNER_TEMP/public-health.json"; then
-                echo "Public tunnel health check passed:"
-                cat "$RUNNER_TEMP/public-health.json"
-                echo "- Public HTTPS health check: PASSED" >> "$GITHUB_STEP_SUMMARY"
-                break
-              fi
-              echo "DNS resolved but public HTTPS health is not ready yet."
-            else
-              echo "Waiting for Cloudflare DNS registration ($dns_try/90); hostname=$API_HOST"
-            fi
-            sleep 5
-          done
-          if [ -z "${EDGE_IPS:-}" ]; then
-            echo "::warning::No A record returned by runner DNS or Cloudflare DoH after 7.5 minutes. Keeping cloudflared alive; inspect cloudflared.log."
-          fi
+          # Registration is the tunnel startup criterion, as in the earlier working workflow.
+          # DNS propagation is reported separately; it must not block a registered tunnel.
+          echo "Cloudflare tunnel connection registered."
+          echo "Public DNS may take a short time to propagate; use the hostname, not the runner egress IP."
+          echo "- Cloudflare tunnel registration: PASSED" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Public DNS/HTTPS: checked continuously while the runner remains active" >> "$GITHUB_STEP_SUMMARY"
       - name: Keep API online and continuously publish tunnel IP
         run: |
           API_URL=$(cat "$RUNNER_TEMP/matrixflow-api-url.txt")
