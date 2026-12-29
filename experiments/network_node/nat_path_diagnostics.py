@@ -18,7 +18,7 @@ import socket
 import struct
 import sys
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 from dynamic_dns import DDNSError, detect_public_ip
 
@@ -157,6 +157,7 @@ def diagnose(timeout: float = 8.0) -> dict:
             "Do not publish an ephemeral GitHub-hosted runner egress IP as a stable DDNS target.",
         ],
     }
+    public_ip = None
     try:
         public_ip = detect_public_ip(4)
         result["https_public_ip"] = "consensus"
@@ -172,14 +173,8 @@ def diagnose(timeout: float = 8.0) -> dict:
         result["stun_port_observed"] = True
         result["local_udp_source_class"] = _classify_local(local_ip)
         if result["https_public_ip"] == "consensus":
-            same = detect_public_ip_cached = None
-            # Do not leak or persist either address; compare using the same
-            # consensus function output from this one diagnostic run.
-            try:
-                https_again = detect_public_ip(4)
-                same = https_again == mapping.address
-            except DDNSError:
-                same = None
+            # Do not leak or persist either address; compare only in memory.
+            same = public_ip == mapping.address
             result["https_stun_comparison"] = (
                 "same_address" if same is True else
                 "different_addresses" if same is False else "not_available"
