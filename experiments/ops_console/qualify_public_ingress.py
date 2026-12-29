@@ -535,10 +535,17 @@ def self_test() -> None:
         PROVIDER_ORDER,
         {"cloudflare": FakeProcess(), "localhost.run": FakeProcess()},
     ) == "localhost.run"
+    # After Pinggy fails, localhost.run is preferred; the selector wraps
+    # around to Cloudflare if that is the only remaining live tunnel.
     assert next_warm_standby(
         "pinggy",
         PROVIDER_ORDER,
         {"cloudflare": FakeProcess(), "localhost.run": FakeProcess(False)},
+    ) == "cloudflare"
+    assert next_warm_standby(
+        "pinggy",
+        PROVIDER_ORDER,
+        {"cloudflare": FakeProcess(False), "localhost.run": FakeProcess(False)},
     ) is None
     assert next_warm_standby(
         "cloudflare",
