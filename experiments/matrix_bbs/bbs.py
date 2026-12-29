@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from task_queue import TaskQueue
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -60,7 +61,13 @@ def initialise(db):
     for name,token in issued.items(): print(f"{name}_TOKEN={token}")
     print("Tokens are stored only as SHA-256 hashes in the database.")
 class BBS:
-    def __init__(self,db): self.db=db
+    def __init__(self,db):
+        self.db=db
+        self.tasks=TaskQueue(db)
+    def task_audit(self,actor,action,task_id,detail=None):
+        c=connect(self.db)
+        audit(c,actor["id"],action,"task",task_id,detail)
+        c.commit(); c.close()
     def principal(self,token):
         if not token: return None
         c=connect(self.db)
@@ -103,6 +110,32 @@ class BBS:
             slug=path.split("/")[4]; return {"posts":self.posts(slug,(payload or {}).get("limit",50))}
         if path=="/api/v1/posts" and method=="POST":
             return self.post(actor,payload.get("board","lobby"),payload.get("body",""),payload.get("parent_id"))
+        if path=="/api/v1/tasks" and method=="GET":
+            return {"tasks":self.tasks.list(payload.get("project"),payload.get("limit",50))}
+        if path=="/api/v1/tasks" and method=="POST":
+            task=self.tasks.create(actor,payload.get("project","default"),payload.get("title",""),payload.get("payload",{}),payload.get("assigned_to"))
+            self.task_audit(actor,"task.created",task["id"],{"project":task["project"],"assigned_to":task["assigned_to"]})
+            return task
+        if path=="/api/v1/tasks/claim" and method=="POST":
+            if actor.get("kind")!="agent": raise PermissionError("AGENT_REQUIRED")
+            task=self.tasks.claim(actor["name"],payload.get("lease_seconds",90))
+            if task: self.task_audit(actor,"task.claimed",task["id"],{"attempt":task["attempts"]})
+            return {"task":task}
+        parts=path.split("/")
+        if len(parts)==6 and parts[:4]==["","api","v1","tasks"] and method=="POST":
+            task_id=int(parts[4]); action=parts[5]
+            if action=="heartbeat":
+                task=self.tasks.heartbeat(task_id,payload.get("lease_token",""),payload.get("lease_seconds",90),worker=actor["name"])
+                self.task_audit(actor,"task.heartbeat",task_id,{})
+                return task
+            if action=="submit":
+                task=self.tasks.submit(task_id,payload.get("lease_token",""),payload.get("result",{}),worker=actor["name"])
+                self.task_audit(actor,"task.submitted",task_id,{})
+                return task
+            if action=="verify":
+                task=self.tasks.verify(actor,task_id,payload.get("accepted") is True)
+                self.task_audit(actor,"task.verified",task_id,{"accepted":task["status"]=="completed"})
+                return task
         raise KeyError("NOT_FOUND")
 class Handler(BaseHTTPRequestHandler):
     server_version="MatrixBBS/0.1"
