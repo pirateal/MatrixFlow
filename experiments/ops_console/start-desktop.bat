@@ -6,7 +6,7 @@ if not exist .env (
   pause
   exit /b 1
 )
-findstr /R /C:"^WEBTOP_PASSWORD=$" .env >nul
+findstr /R /C:"^WEBTOP_PASSWORD=$" /C:"^WEBTOP_PASSWORD=set-a-unique-long-password-before-use$" .env >nul
 if not errorlevel 1 (
   echo Set a unique WEBTOP_PASSWORD in .env before starting the desktop.
   pause
