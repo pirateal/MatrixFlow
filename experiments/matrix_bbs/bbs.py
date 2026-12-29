@@ -137,6 +137,13 @@ class BBS:
                                        payload.get("lease_seconds",120))
             self.worker_audit(actor,"worker.reserved",lease["lease_id"],{"worker_name":lease["worker_name"],"job_id":lease["job_id"]})
             return lease
+        if path=="/api/v1/workers/dispatch" and method=="POST":
+            lease=self.workers.reserve_best(actor,payload.get("job_id",""),payload.get("architecture"),
+                                            payload.get("min_llc_bytes",0),payload.get("min_memory_bytes",0),
+                                            payload.get("required_capabilities",[]),payload.get("lease_seconds",120))
+            if lease:
+                self.worker_audit(actor,"worker.dispatched",lease["lease_id"],{"worker_name":lease["worker_name"],"job_id":lease["job_id"],"llc_bytes":lease["llc_bytes"]})
+            return {"lease":lease}
         if path=="/api/v1/workers/leases" and method=="GET":
             return {"leases":self.workers.leases(actor,payload.get("worker_name"))}
         lease_parts=path.split("/")
