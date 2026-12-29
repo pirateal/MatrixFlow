@@ -59,21 +59,52 @@ jobs:
           echo 'This URL exists only while this GitHub-hosted runner job is active. It serves the static dashboard only; no private worker/Ollama API is exposed.' >> "$GITHUB_STEP_SUMMARY"
           echo "SWARM_DEMO_URL=$URL" >> "$GITHUB_ENV"
       - name: Verify public dashboard response
+        shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
           URL="$SWARM_DEMO_URL"
+          HOST="${URL#https://}"
           OK=0
           for n in $(seq 1 24); do
-            CODE=$(curl --location --silent --output /tmp/mf-public.html --write-out '%{http_code}' --max-time 15 "$URL/" || true)
-            if [ "$CODE" = '200' ] && grep -q 'MatrixFlow Swarm Control' /tmp/mf-public.html; then OK=1; break; fi
+            : > /tmp/mf-public.html
+            : > /tmp/mf-curl.err
+            if META=$(curl --location --silent --show-error --output /tmp/mf-public.html --write-out '%{http_code}|%{url_effective}|%{remote_ip}|%{time_total}' --connect-timeout 8 --max-time 15 "$URL/" 2>/tmp/mf-curl.err); then
+              CURL_EXIT=0
+            else
+              CURL_EXIT=$?
+            fi
+            IFS='|' read -r CODE EFFECTIVE REMOTE_IP ELAPSED <<< "$META"
+            DNS=$(python3 - "$HOST" <<'PY'
+          import socket, sys
+          host = sys.argv[1]
+          try:
+              addresses = sorted({item[4][0] for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)})
+              print(','.join(addresses) if addresses else 'NO_ANSWERS')
+          except OSError as exc:
+              print(type(exc).__name__ + ': ' + str(exc)[:180])
+          PY
+          )
+            MARKER=0
+            if grep -q 'MatrixFlow Swarm Control' /tmp/mf-public.html; then MARKER=1; fi
+            ERR=$(tr '\n' ' ' </tmp/mf-curl.err | cut -c1-240)
+            echo "attempt=$n dns=$DNS curl_exit=$CURL_EXIT http_code=${CODE:-000} effective_url=${EFFECTIVE:-none} remote_ip=${REMOTE_IP:-none} elapsed=${ELAPSED:-na}s body_marker=$MARKER curl_error=${ERR:-none}"
+            if [ "$CURL_EXIT" -eq 0 ] && [ "${CODE:-}" = '200' ] && [ "$MARKER" -eq 1 ]; then
+              OK=1
+              break
+            fi
             sleep 5
           done
           if [ "$OK" -ne 1 ]; then
-            echo 'Public tunnel URL was allocated but external content verification failed.'
-            echo 'Check DNS propagation / Quick Tunnel availability in the logs.'
+            echo 'Public dashboard qualification failed. The lines above distinguish DNS, curl/connect, HTTP, redirect and wrong-content outcomes.'
+            echo "Final DNS result: ${DNS:-not-collected}"
+            echo '--- local origin requests (a public request should appear here) ---'
+            tail -n 40 /tmp/mf-http.log 2>/dev/null || true
+            echo '--- last public response sample (first 240 bytes only) ---'
+            head -c 240 /tmp/mf-public.html 2>/dev/null | tr '\n' ' ' || true
+            echo
             exit 1
           fi
-          echo 'Public HTTP check: 200; expected dashboard content verified.' >> "$GITHUB_STEP_SUMMARY"
+          echo "Public HTTP check passed: status=$CODE remote=$REMOTE_IP elapsed=$ELAPSED seconds; expected dashboard marker verified." >> "$GITHUB_STEP_SUMMARY"
       - name: Keep temporary runner online
         run: |
           echo 'Dashboard tunnel remains active until the runner job timeout or cancellation.'
