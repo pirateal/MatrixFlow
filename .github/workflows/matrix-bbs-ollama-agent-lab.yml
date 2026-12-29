@@ -33,18 +33,22 @@ jobs:
           - label: lfm25-8b-x64-baseline
             runner: ubuntu-24.04
             model: lfm2.5:8b
+            think: "true"
             artifact: lfm25-8b-x64
           - label: lfm25-8b-arm64
             runner: ubuntu-24.04-arm
             model: lfm2.5:8b
+            think: "true"
             artifact: lfm25-8b-arm64
           - label: granite4-tiny-h-x64
             runner: ubuntu-24.04
             model: granite4:tiny-h
+            think: "false"
             artifact: granite4-tiny-h-x64
           - label: lfm25-1p2b-x64
             runner: ubuntu-24.04
             model: LiquidAI/lfm2.5-1.2b-instruct
+            think: "true"
             artifact: lfm25-1p2b-x64
 
     steps:
@@ -119,6 +123,7 @@ jobs:
           OLLAMA_MODEL: ${{ matrix.model }}
           OLLAMA_NUM_THREAD: "4"
           OLLAMA_NUM_CTX: "4096"
+          OLLAMA_THINK: ${{ matrix.think }}
           OLLAMA_URL: http://127.0.0.1:11434
           MATRIX_BBS_URL: http://127.0.0.1:8787
           MATRIX_RUNNER_LABEL: ${{ matrix.runner }}
