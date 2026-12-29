@@ -127,7 +127,7 @@ def ensure_protocol_marker(body: str, marker: str | None) -> str:
         raise ValueError("invalid host protocol marker")
     if marker in body.splitlines():
         return body
-    return marker + "\\n" + body
+    return marker + "\n" + body
 
 
 def execute_tool(agent: BBSAgent, name: str, arguments: dict,
