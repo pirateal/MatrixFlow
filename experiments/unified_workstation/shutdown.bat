@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-docker compose stop webtop code-server
+docker compose stop
 if errorlevel 1 (
   echo Shutdown returned an error. Check Docker Desktop.
   pause
