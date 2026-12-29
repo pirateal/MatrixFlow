@@ -94,7 +94,7 @@ def test_worker_http_api_uses_authenticated_persistent_mux(client, tmp_path):
         mux_client.mux.close()
         with socket.create_connection(proxy.address, timeout=25) as connection:
             connection.settimeout(25)
-            connection.sendall(b"GET /healthz HTTP/1.0\\r\\nHost: controller\\r\\n\\r\\n")
+            connection.sendall(b"GET /healthz HTTP/1.0\r\nHost: controller\r\n\r\n")
             recovered = b""
             while True:
                 part = connection.recv(4096)
