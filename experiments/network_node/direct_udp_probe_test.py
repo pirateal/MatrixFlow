@@ -69,6 +69,26 @@ class RendezvousAeadTests(unittest.TestCase):
             seal(self.record, b"short")
 
 
+class WorkerJobIdentityTests(unittest.TestCase):
+    def test_exact_active_matrix_job_is_accepted(self):
+        jobs = [
+            {"name": "Direct UDP / ubuntu-x64", "status": "in_progress", "conclusion": None},
+            {"name": "Direct UDP / ubuntu-arm64", "status": "queued", "conclusion": None},
+        ]
+        from direct_udp_probe import is_active_worker_job
+        self.assertTrue(is_active_worker_job(jobs, "ubuntu-x64"))
+        self.assertFalse(is_active_worker_job(jobs, "ubuntu-arm64"))
+
+    def test_wrong_job_name_or_completed_job_is_rejected(self):
+        jobs = [
+            {"name": "Direct UDP / ubuntu-arm64", "status": "completed", "conclusion": "success"},
+            {"name": "Other job", "status": "in_progress", "conclusion": None},
+        ]
+        from direct_udp_probe import is_active_worker_job
+        self.assertFalse(is_active_worker_job(jobs, "ubuntu-arm64"))
+        self.assertFalse(is_active_worker_job(jobs, "ubuntu-x64"))
+
+
 class ProbeFrameTests(unittest.TestCase):
     def setUp(self):
         self.key = b"k" * 32
