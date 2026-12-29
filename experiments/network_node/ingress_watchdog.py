@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from reverse_tcp_bridge import connect_websocket
+from secure_tls_stream import TLSByteStream, certificate_sha256
 
 _CLOUDFLARE_RE = re.compile(r"https://([A-Za-z0-9.-]+\.trycloudflare\.com)")
 _PINGGY_RE = re.compile(r"tcp://([A-Za-z0-9.-]+):(\d{1,5})")
@@ -58,7 +59,7 @@ def validate_endpoint(url):
 
 
 
-def probe_endpoint(url, timeout=45, interval=1.0, connector=None):
+def probe_endpoint(url, timeout=45, interval=1.0, connector=None, expected_fingerprint=None):
     """Require a real WebSocket 101 from the public edge to the live origin.
 
     A published tunnel hostname or an open TCP port is not readiness. The
@@ -69,6 +70,11 @@ def probe_endpoint(url, timeout=45, interval=1.0, connector=None):
     if timeout <= 0 or interval <= 0:
         raise ValueError("probe timeout and interval must be positive")
     validate_endpoint(url)
+    if expected_fingerprint is not None and (
+        not isinstance(expected_fingerprint, str) or len(expected_fingerprint) != 64
+        or any(ch not in "0123456789abcdef" for ch in expected_fingerprint)
+    ):
+        raise ValueError("expected TLS fingerprint must be lowercase SHA-256 hex")
     connect = connector or connect_websocket
     deadline = time.monotonic() + timeout
     attempts = 0
@@ -78,8 +84,17 @@ def probe_endpoint(url, timeout=45, interval=1.0, connector=None):
         stream = None
         try:
             stream = connect(url, timeout=min(8.0, max(2.0, deadline - time.monotonic())))
-            stream.close()
-            return {"attempts": attempts, "status": "websocket_upgrade_pass"}
+            if expected_fingerprint is not None:
+                tls = TLSByteStream(stream, expected_fingerprint=expected_fingerprint,
+                                    handshake_timeout=min(8.0, max(2.0, deadline - time.monotonic())))
+                tls.close()
+                stream = None
+                status = "websocket_and_pinned_tls_pass"
+            else:
+                stream.close()
+                stream = None
+                status = "websocket_upgrade_pass"
+            return {"attempts": attempts, "status": status}
         except (OSError, TimeoutError, ConnectionError, ValueError) as exc:
             last_error = type(exc).__name__ + ": " + str(exc)[:180]
             time.sleep(min(interval, max(0.0, deadline - time.monotonic())))
@@ -198,6 +213,7 @@ def supervise(args):
     first_ready_at = None
     injected_drop = False
     command = command_for(args.provider, args.local_port)
+    tls_fingerprint = certificate_sha256(args.tls_cert) if args.tls_cert else None
 
     while not stop.is_set():
         write_state(args.state_file, provider=args.provider,
@@ -244,6 +260,7 @@ def supervise(args):
                             health = probe_endpoint(
                                 endpoint, timeout=args.health_timeout,
                                 interval=args.health_interval,
+                                expected_fingerprint=tls_fingerprint,
                             )
                         except TimeoutError as exc:
                             print(json.dumps({
@@ -324,6 +341,8 @@ def main():
     parser.add_argument("--startup-timeout", type=float, default=90)
     parser.add_argument("--health-timeout", type=float, default=45)
     parser.add_argument("--health-interval", type=float, default=1.0)
+    parser.add_argument("--tls-cert", default=None,
+                        help="controller certificate; when set, readiness also requires pinned inner TLS")
     parser.add_argument("--restart-delay", type=float, default=2)
     parser.add_argument("--max-restarts", type=int, default=20)
     parser.add_argument("--drop-after-seconds", type=float, default=0,
