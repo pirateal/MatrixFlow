@@ -93,11 +93,15 @@ def stun_discover(timeout: float = 8.0) -> tuple[StunMapping, str]:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             sock.bind(("0.0.0.0", 0))
+            # UDP connect selects the route and local source interface without
+            # performing a network handshake. Read the source only after this;
+            # before connect(), getsockname() would merely return 0.0.0.0.
+            sock.connect((server_ip, STUN_PORT))
             local_ip = sock.getsockname()[0]
             transaction = secrets.token_bytes(12)
             request = struct.pack("!HH", 0x0001, 0) + STUN_COOKIE + transaction
             sock.settimeout(timeout)
-            sock.sendto(request, (server_ip, STUN_PORT))
+            sock.send(request)
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 sock.settimeout(max(0.1, deadline - time.monotonic()))
@@ -120,6 +124,8 @@ def _classify_local(address: str) -> str:
         ip = ipaddress.ip_address(address)
     except ValueError:
         return "unknown"
+    if ip.is_unspecified:
+        return "unspecified"
     if ip.is_loopback:
         return "loopback"
     if ip.is_link_local:
