@@ -23,7 +23,7 @@ python experiments/computational_wave_optics/test_computational_wave_optics.py
 python experiments/computational_wave_optics/computational_wave_optics.py --output-dir wave-results
 ```
 
-GitHub Actions validates Ubuntu x86-64 and ARM64 and compares deterministic outputs.
+GitHub Actions validates Ubuntu x86-64 and ARM64 and compares deterministic outputs. See the [measured results and artifact links](../../docs/storage/MATRIXFLOW_COMPUTATIONAL_WAVE_OPTICS_RESULTS_2026-12-30.md).
 
 ## Limits
 
