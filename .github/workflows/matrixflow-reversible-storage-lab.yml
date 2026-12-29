@@ -108,6 +108,13 @@ jobs:
           python -m json.tool \
             "reversible-results/${{ matrix.profile }}/fp4-lattice/fp4-lattice-report-${{ matrix.profile }}.json" \
             > /dev/null
+      - name: Test seed-and-formula 256 KiB lattice expansion
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/reversible_storage/test_seed_lattice_expansion.py
+          python experiments/reversible_storage/seed_lattice_expansion.py \
+            --output "reversible-results/${{ matrix.profile }}/seed-lattice/report.json"
       - name: Upload reproducible benchmark and volume
         uses: actions/upload-artifact@v4
         with:
