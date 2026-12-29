@@ -3,18 +3,32 @@
 **Date:** 2026-12-30 (Australia/Sydney)  
 **Branch:** `matrixflow-holographic-memory-lab-v1`  
 **Workflow:** [MatrixFlow Holographic Matrix Memory Lab](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-holographic-memory-lab.yml)  
-**Run:** [52551035052 — all jobs successful](https://github.com/pirateal/MatrixFlow/actions/runs/52551035052)  
-**Commit tested:** `aa7e7752e9cbfe4c2e9ef0792010b6405ea0a389`
+**Initial run:** [52551035052 — all jobs successful](https://github.com/pirateal/MatrixFlow/actions/runs/52551035052)  
+**Repeat run:** [52551255668 — all jobs successful](https://github.com/pirateal/MatrixFlow/actions/runs/52551255668)
 
 ## Result
 
-All three jobs passed:
+Both runs passed all three jobs:
 
 - Ubuntu x86-64 memory benchmark and RTL simulation.
 - Ubuntu ARM64 memory benchmark and RTL simulation.
 - Cross-architecture logical checksum and recall-accounting comparison.
 
-Both native runner jobs compiled the C experiment with `-O3 -std=c11 -Wall -Wextra -Werror`, recovered every compressed page, validated the report, and simulated the SystemVerilog read head with Icarus Verilog.
+The repeat run also verified the updated runner-inventory reporting and recorded the guest-visible CPU/cache topology below. Both native jobs compiled the C experiment with `-O3 -std=c11 -Wall -Wextra -Werror`, recovered every compressed page, validated the report, and simulated the SystemVerilog read head with Icarus Verilog.
+
+## Hardware acquired in the repeat run
+
+| Property | Ubuntu x86-64 | Ubuntu ARM64 |
+|---|---|---|
+| Guest-visible CPU | AMD EPYC 9V74 80-Core Processor | Arm Neoverse-V3 |
+| CPUs exposed to job | 4 logical | 4 logical |
+| L1 data | 32 KiB | 64 KiB |
+| L1 instruction | 32 KiB | 64 KiB |
+| L2 unified | 1 MiB | 3 MiB |
+| L3 unified | 32 MiB | 96 MiB |
+| Coherency line | 64 bytes | 64 bytes |
+
+These are the cache values exposed to the hosted VM on these particular allocations. They are not fixed properties of a runner label and do not imply exclusive ownership or reservation of physical host cache.
 
 ## Architecture under test
 
@@ -22,11 +36,11 @@ Both native runner jobs compiled the C experiment with `-O3 -std=c11 -Wall -Wext
 - Associative trace: 12 value-bit planes × 4,096 features × 16 bits = **98,304 bytes**.
 - Payload page: 4 KiB, stored as two exact compressed datasets.
 - At 512 records, each dataset represents 2 MiB of original page data; the metadata directory occupies 16 KiB.
-- The read head uses LUT2 descriptor `0x9` (XNOR/equality) for tag-bit comparisons across eight ways. It is combinational and contains no clock input.
+- The read head uses LUT2 descriptor `0x9` (XNOR/equality) for tag comparisons across eight ways. It is combinational and contains no clock input.
 
 ## Exact payload and recall results
 
-At 16, 64 and 256 records, all queried keys produced direct associative candidates. At 512 records:
+At 16, 64 and 256 records, all queried keys produced direct associative candidates. At 512 records, both architectures and both runs returned:
 
 | Measurement | x86-64 | ARM64 |
 |---|---:|---:|
@@ -43,14 +57,14 @@ Compression is content-dependent. The structured page generator deliberately rep
 
 ## Read-head software performance
 
-Average lookup time at 512 records, measured by the C benchmark:
+Average lookup time at 512 records, measured in the repeat run:
 
 | CPU architecture | Associative trace correlation | Exact linear tag scan |
 |---|---:|---:|
-| x86-64 | 12.26–12.43 µs | 0.261–0.262 µs |
-| ARM64 | 20.14–20.16 µs | 0.290–0.292 µs |
+| x86-64 | 15.44–15.63 µs | 0.288–0.292 µs |
+| ARM64 | 18.06 µs | 0.225–0.231 µs |
 
-The software correlation path is about 47× slower than the linear scan on the tested x86-64 runner and about 69× slower on ARM64. This is a correctness and associative-recall demonstration, not a speed win. The current implementation recomputes a 4,096-feature codeword and correlates every trace plane serially. It should next be bit-sliced/vectorized, blocked, or mapped into a genuinely parallel hardware read head. The baseline must remain available until measurements prove an improvement.
+The current software correlation path is roughly **53–54× slower** than a linear tag scan on the tested x86-64 allocation and **78–80× slower** on the tested ARM64 allocation. This is a correctness and associative-recall demonstration, not a speed win. The current implementation recomputes a 4,096-feature codeword and correlates every trace plane serially. It should next be bit-sliced/vectorized, blocked, or mapped into a genuinely parallel hardware read head. The baseline must remain available until measurements prove an improvement.
 
 ## RTL validation
 
