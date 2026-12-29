@@ -137,7 +137,7 @@ Workers compile `experiments/cache_circuits/fp4_logic_fabric.c` into `libmatrixf
 
 Each shard is deterministic from its global start index, seed, mode and repetition count. The worker returns output length, elapsed time and SHA-256 digest rather than sending the full output buffer back to the controller. Compute Laboratory can submit a single batch of 1–64 independent shards. The controller partitions the index range, queues every shard independently, and exposes per-shard worker assignment and batch completion counts. This enables several connected workers to process one logical FP4 workload concurrently.
 
-The CI test compiles the native C ABI, checks deterministic shard outputs, validates work budgets, distributes four shards to four distinct worker identities, and verifies batch completion aggregation. This is still a queue-level multi-worker qualification; actual four-host compute timing remains pending.
+The CI test compiles the native C ABI, checks deterministic shard outputs, validates work budgets, distributes four shards to four distinct worker identities, verifies batch completion aggregation, and checks that Service Manager reports native FP4 fabric readiness. This is still a queue-level multi-worker qualification; actual four-host compute timing remains pending.
 
 ## Durable distributed job queue
 
