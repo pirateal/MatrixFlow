@@ -11,7 +11,9 @@ The controller now supports:
 - Operator-only worker inventory and aggregate CPU/RAM metrics.
 - A Linux x86-64/ARM64 worker daemon with cache inventory and secure credential-file handling.
 - A hardened systemd service unit and Ubuntu installation helper for persistent workers.
-- A TLS-protected MatrixFlow Mux bridge using the existing shared `tcp_mux.py` transport, with per-worker challenge authentication and a loopback-only controller API proxy.
+- A TLS-protected MatrixFlow Mux bridge using the existing shared `tcp_mux.py` transport, with per-worker challenge authentication, reconnect recovery and a loopback-only controller API proxy.
+- Native MatrixFlow FP4 logic fabric compiled as a worker shared library; workers execute deterministic LUT2 and four-bit ALU shards through the bounded job queue.
+- FP4 batch fan-out API and Compute Laboratory controls split one logical workload into 1–64 independently leased shards, with per-shard worker assignment and batch progress aggregation.
 - A durable PostgreSQL job queue with worker claims, expiring leases, bounded retries and stored results.
 - Four allowlisted worker tasks: SHA-256, CPU prime sieve, FP4 truth-table generation and system inventory.
 - A browser Compute Laboratory view for submitting jobs and monitoring queue results.
@@ -50,7 +52,7 @@ The worker installer and systemd packaging passed CI in [run #52589186202](https
 
 The Ollama discovery and Service Manager API/UI passed the regression suite in [Stage 2 run #52589615594](https://github.com/pirateal/MatrixFlow/actions/runs/52589615594): **10 tests passed**, PostgreSQL migrations/schema passed, and worker-local model inventory was tested.
 
-The Mux transport integration passed in [Stage 2 run #52593053213](https://github.com/pirateal/MatrixFlow/actions/runs/52593053213): **12 tests passed**, including an end-to-end local TLS/Mux/HTTP proxy exchange, per-worker credential verification, nonce-bound HMAC proof, and PostgreSQL migrations/schema checks. The full Compose/browser/API smoke and frontend build also passed on the same source snapshot in [Stage 1 run #52593053551](https://github.com/pirateal/MatrixFlow/actions/runs/52593053551). The matching frontend build and full Compose browser/API smoke passed in [Stage 1 run #52589615511](https://github.com/pirateal/MatrixFlow/actions/runs/52589615511).
+The Mux transport and native FP4 batch implementation passed in [Stage 2 run #52594535338](https://github.com/pirateal/MatrixFlow/actions/runs/52594535338): **14 tests passed**, including local TLS/Mux/API proxy exchange, forced reconnect recovery, per-worker authentication, native C FP4 ALU/LUT2 shard execution, four-worker FP4 batch fan-out and progress aggregation, plus PostgreSQL migrations/schema checks. The frontend build and full Compose/browser/API smoke passed on the UI-enabled source snapshot in [Stage 1 run #52594605721](https://github.com/pirateal/MatrixFlow/actions/runs/52594605721). The matching frontend build and full Compose browser/API smoke passed in [Stage 1 run #52589615511](https://github.com/pirateal/MatrixFlow/actions/runs/52589615511).
 
 The final storage-mount and Cloudflare-template snapshot passed both workflows: [Stage 2 run #52589766527](https://github.com/pirateal/MatrixFlow/actions/runs/52589766527) and [Stage 1 run #52589766564](https://github.com/pirateal/MatrixFlow/actions/runs/52589766564). The latter requalified the Compose stack with the controller data-directory mount. The Cloudflare files are configuration templates only; no domain route or Access policy was activated. Persistent controller systemd startup, PostgreSQL backup service/timer and install scripts were added; deployment asset validation passed in [run #52590395503](https://github.com/pirateal/MatrixFlow/actions/runs/52590395503).
 
@@ -70,13 +72,13 @@ On the Stage 2 frontend/controller snapshot:
 
 ## What is proven
 
-The controller can persist worker identities, issue per-worker credentials, accept authenticated heartbeats, expose fresh telemetry, aggregate live CPU/RAM inventory, discover worker-local Ollama/model inventory, and persist/lease/retry/complete allowlisted distributed jobs. The daemon compiles, its built-in tasks and Ollama probe are covered by deterministic tests, and a hardened systemd installation path is provided. The authenticated Mux bridge and worker client compile and pass a local TLS/Mux/API proxy integration test. The frontend builds and provides live worker metrics, a job submission/queue view and service discovery.
+The controller can persist worker identities, issue per-worker credentials, accept authenticated heartbeats, expose fresh telemetry, aggregate live CPU/RAM inventory, discover worker-local Ollama/model inventory, and persist/lease/retry/complete allowlisted distributed jobs. The daemon compiles, its built-in tasks and Ollama probe are covered by deterministic tests, and a hardened systemd installation path is provided. Workers compile the native FP4 logic fabric and can execute bounded LUT2/ALU4 shards; the controller can fan out a batch across independent queue claims and report per-shard completion. The authenticated Mux bridge and worker client pass local TLS/Mux/API proxy and reconnect integration tests. The frontend builds and provides live worker metrics, a job submission/queue view and service discovery.
 
 ## What is not yet proven
 
 - No real three-machine or four-machine daemon deployment has been qualified by these CI runs; job queue correctness is currently API/worker-function qualified, not yet a live cross-host execution result.
 - The controller and worker systemd units have not yet been installed and exercised on a persistent user-owned host; the installer scripts are syntax-qualified only.
-- Mux traffic has only been qualified locally in CI. Real independent-host connectivity, firewall restrictions, reconnect recovery and sustained multi-worker load remain unqualified. Do not enable the Mux listener on a public interface.
+- Mux traffic has only been qualified locally in CI. Real independent-host connectivity, firewall restrictions and sustained multi-host load remain unqualified. The reconnect test is a local transport fault-injection test, not a WAN failover qualification. Do not enable the Mux listener on a public interface.
 - The Cloudflare Tunnel templates are not activated; the existing domain, tunnel credentials and Access policy must be configured on the controller host.
 - The temporary HTTPS heartbeat path is not yet integrated with MatrixFlow Mux/TUN.
 - The daemon must use a private HTTPS controller origin for this qualification; do not publish enrollment or heartbeat endpoints through the Cloudflare-protected browser hostname.
