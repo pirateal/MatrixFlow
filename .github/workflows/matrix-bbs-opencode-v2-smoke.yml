@@ -107,7 +107,7 @@ jobs:
           git add calculator.py test_calculator.py opencode.json
           git commit -m "baseline OpenCode V2 coding fixture"
           echo "OPENCODE_WORKSPACE=$WORKSPACE" >> "$GITHUB_ENV"
-          opencode models ollama | tee "$RUNNER_TEMP/opencode-models.txt"
+          opencode models | tee "$RUNNER_TEMP/opencode-models.txt"
           grep -F "ollama/lfm2.5:8b" "$RUNNER_TEMP/opencode-models.txt"
 
       - name: Verify 64K context and OpenAI-compatible tool calling
