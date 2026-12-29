@@ -27,7 +27,9 @@ from urllib.request import Request, urlopen
 PAGE_MARKER = b"MatrixFlow Operations Console"
 URL_PATTERNS = {
     "cloudflare": re.compile(r"https://[A-Za-z0-9-]+\.trycloudflare\.com"),
-    # Pinggy free SSH currently advertises both free.pinggy.net and\n    # run.pinggy-free.link endpoints; accept either published HTTPS host.\n    "pinggy": re.compile(r"https://(?:[A-Za-z0-9.-]*\\.free\\.pinggy\\.net|[A-Za-z0-9.-]*\\.run\\.pinggy-free\\.link)"),
+    # Pinggy free SSH currently advertises both free.pinggy.net and
+    # run.pinggy-free.link endpoints; accept either published HTTPS host.
+    "pinggy": re.compile(r"https://(?:[A-Za-z0-9.-]*\.free\.pinggy\.net|[A-Za-z0-9.-]*\.run\.pinggy-free\.link)"),
     "localhost.run": re.compile(r"https://[A-Za-z0-9.-]+\.localhost\.run"),
 }
 
@@ -323,7 +325,8 @@ def publish_pointer(provider: str, url: str) -> None:
 
 def self_test() -> None:
     assert URL_PATTERNS["cloudflare"].search("url https://abc-def.trycloudflare.com")
-    assert URL_PATTERNS["pinggy"].search("https://sqtru-20-118-31-196.free.pinggy.net")\n    assert URL_PATTERNS["pinggy"].search("https://xwhjt-20-118-31-196.run.pinggy-free.link")
+    assert URL_PATTERNS["pinggy"].search("https://sqtru-20-118-31-196.free.pinggy.net")
+    assert URL_PATTERNS["pinggy"].search("https://xwhjt-20-118-31-196.run.pinggy-free.link")
     assert URL_PATTERNS["localhost.run"].search("https://abc.localhost.run")
     assert "tcp@" not in " ".join(command_for("pinggy"))
     assert "free.pinggy.io" in command_for("pinggy")
