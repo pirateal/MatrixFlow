@@ -134,3 +134,35 @@ If the Cloudflare Tunnel client (`cloudflared`) is installed, double-click
 Keep its window open; closing it ends the public preview. Anyone with that URL
 can view the sanitized read-only dashboard. Do not point a public Quick Tunnel
 at Webtop or any administrative endpoint.
+
+
+## Ingress qualification findings — 2026-12-29
+
+The hosted qualification run [#52555072180](https://github.com/pirateal/MatrixFlow/actions/runs/52555072180)
+passed local component and dashboard-origin checks, but did **not** qualify any
+public provider. Its logs established three separate issues:
+
+- Cloudflare Quick Tunnel printed a hostname, but Cloudflare DNS and Google
+  Public DNS both returned NXDOMAIN throughout the probe window. Tunnel process
+  startup/registration is therefore not treated as public readiness.
+- Pinggy announced two hostnames and both DNS resolvers returned records for the
+  first candidate. Repeated HTTPS requests returned HTTP 200 with content that
+  was not the MatrixFlow dashboard. The prior harness stopped after testing
+  only the first hostname, so the second announced hostname was never tried.
+- localhost.run printed a real rotating `*.app.lhr.life` tunnel hostname, but
+  the parser mistakenly selected the documentation URL
+  `https://admin.localhost.run`. That URL returned an unrelated HTTP 200 page.
+  The free service also reported substantial request throttling.
+
+The qualification harness has been corrected on
+`matrixflow-ops-ingress-reliability-v1` to recognise the actual
+`*.app.lhr.life` endpoint and reject the documentation hostname. For SSH-based
+providers it now collects all announced tunnel candidates and tests each
+candidate's external HTTPS page content before rejecting the provider. This
+is a parser/qualification correction, not evidence that any provider now works.
+The next hosted run must pass the external page-marker check before any preview
+URL is published or selected.
+
+The public preview remains separate from the authenticated MatrixFlow worker
+overlay. Do not weaken internal authentication or routing to compensate for
+temporary public-ingress provider failures.
