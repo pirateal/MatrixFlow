@@ -1,0 +1,191 @@
+name: Matrix BBS OpenCode V2 local coding smoke test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrix-bbs-ollama-model-sweep-v1
+    paths:
+      - ".github/workflows/matrix-bbs-opencode-v2-smoke.yml"
+      - "experiments/matrix_bbs/opencode_smoke/**"
+      - "docs/matrix_bbs/OPENCODE_CODING_SMOKE_TEST.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrix-bbs-opencode-v2-smoke-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  opencode-v2-local:
+    name: OpenCode V2 + LFM2.5 8B — x64 / 64K
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+
+    steps:
+      - name: Check out MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install and start Ollama with 64K context
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl disable --now ollama.service || true
+          sudo systemctl stop ollama.service || true
+          (OLLAMA_CONTEXT_LENGTH=65536 OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_HOST=127.0.0.1:11434 nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 </dev/null &)
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+              ollama --version
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null || { cat "$RUNNER_TEMP/ollama.log"; exit 1; }
+
+      - name: Download LFM2.5 8B
+        run: |
+          ollama pull lfm2.5:8b
+          ollama show lfm2.5:8b
+          ollama show --modelfile lfm2.5:8b > "$RUNNER_TEMP/ollama-modelfile.txt"
+
+      - name: Install OpenCode V2 CLI locally
+        run: |
+          mkdir -p "$RUNNER_TEMP/opencode-v2-npm"
+          npm install --global --prefix "$RUNNER_TEMP/opencode-v2-npm" @opencode/cli
+          echo "$RUNNER_TEMP/opencode-v2-npm/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/opencode-v2-npm/bin:$PATH"
+          command -v opencode
+          opencode --version
+          opencode run --help | tee "$RUNNER_TEMP/opencode-help.txt"
+
+      - name: Prepare isolated fixture and V2 restricted permissions
+        working-directory: experiments/matrix_bbs/opencode_smoke
+        run: |
+          WORKSPACE="$RUNNER_TEMP/opencode-v2-workspace"
+          mkdir -p "$WORKSPACE"
+          cp calculator.py test_calculator.py "$WORKSPACE/"
+          cd "$WORKSPACE"
+          git init
+          git config user.name "MatrixFlow OpenCode V2 Test"
+          git config user.email "matrixflow-opencode-v2@example.invalid"
+          cat > opencode.json <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "ollama/lfm2.5:8b",
+            "providers": {
+              "ollama": {
+                "settings": {
+                  "baseURL": "http://127.0.0.1:11434/v1"
+                }
+              }
+            },
+            "permissions": [
+              { "action": "*", "resource": "*", "effect": "deny" },
+              { "action": "read", "resource": "*", "effect": "allow" },
+              { "action": "read", "resource": "*.env", "effect": "deny" },
+              { "action": "read", "resource": "*.env.*", "effect": "deny" },
+              { "action": "glob", "resource": "*", "effect": "allow" },
+              { "action": "grep", "resource": "*", "effect": "allow" },
+              { "action": "edit", "resource": "calculator.py", "effect": "allow" },
+              { "action": "edit", "resource": "test_calculator.py", "effect": "deny" },
+              { "action": "edit", "resource": "opencode.json", "effect": "deny" },
+              { "action": "shell", "resource": "python -m unittest *", "effect": "allow" },
+              { "action": "shell", "resource": "git status *", "effect": "allow" },
+              { "action": "shell", "resource": "git diff *", "effect": "allow" },
+              { "action": "external_directory", "resource": "*", "effect": "deny" },
+              { "action": "subagent", "resource": "*", "effect": "deny" },
+              { "action": "websearch", "resource": "*", "effect": "deny" },
+              { "action": "webfetch", "resource": "*", "effect": "deny" }
+            ]
+          }
+          JSON
+          git add calculator.py test_calculator.py opencode.json
+          git commit -m "baseline OpenCode V2 coding fixture"
+          echo "OPENCODE_WORKSPACE=$WORKSPACE" >> "$GITHUB_ENV"
+          opencode models ollama | tee "$RUNNER_TEMP/opencode-models.txt"
+          grep -F "ollama/lfm2.5:8b" "$RUNNER_TEMP/opencode-models.txt"
+
+      - name: Verify 64K context and OpenAI-compatible tool calling
+        run: |
+          curl -fsS http://127.0.0.1:11434/v1/chat/completions             -H "Content-Type: application/json"             -d '{"model":"lfm2.5:8b","messages":[{"role":"system","content":"Use the function tool. Do not answer in prose."},{"role":"user","content":"Call calculator with a=19 and b=23."}],"tools":[{"type":"function","function":{"name":"calculator","description":"Add two signed integers.","parameters":{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},"required":["a","b"]}}}],"tool_choice":"required","stream":false,"temperature":0,"max_tokens":128}'             > "$RUNNER_TEMP/tool-call-preflight.json"
+          python - <<'PY'
+          import json, urllib.request
+          with open(__import__("os").environ["RUNNER_TEMP"] + "/tool-call-preflight.json") as f:
+              data=json.load(f)
+          calls=data["choices"][0]["message"].get("tool_calls") or []
+          assert len(calls)==1, data["choices"][0]["message"]
+          call=calls[0]["function"]
+          args=call["arguments"]
+          if isinstance(args,str): args=json.loads(args)
+          assert call["name"]=="calculator" and args=={"a":19,"b":23}, call
+          with urllib.request.urlopen("http://127.0.0.1:11434/api/ps",timeout=30) as response:
+              models=json.load(response).get("models",[])
+          assert models and max(int(m.get("context_length",0)) for m in models)>=65536, models
+          print(json.dumps({"status":"passed","tool_call":call,"loaded_models":models},sort_keys=True))
+          PY
+
+      - name: Run real OpenCode V2 coding task
+        env:
+          HOME: ${{ runner.temp }}/opencode-v2-home
+        run: |
+          mkdir -p "$HOME"
+          cd "$OPENCODE_WORKSPACE"
+          set +e
+          env -i PATH="$PATH" HOME="$HOME" TERM=xterm-256color CI=true             timeout 20m opencode run --model ollama/lfm2.5:8b             "Use the read tool to inspect test_calculator.py and calculator.py. Use the edit tool to implement add(left, right) in calculator.py. Do not modify test_calculator.py or opencode.json. Then use the shell tool to run exactly 'python -m unittest -v'. Report the implementation and test result. Do not return a plan in JSON; perform the edits and test."             > "$RUNNER_TEMP/opencode-v2-run.log" 2>&1
+          rc=$?
+          cat "$RUNNER_TEMP/opencode-v2-run.log"
+          if [ "$rc" -ne 0 ]; then
+            echo "OPENCODE_V2_EXIT_CODE=$rc"
+            exit "$rc"
+          fi
+
+      - name: Verify actual edit, run acceptance tests and inspect diff
+        working-directory: ${{ runner.temp }}/opencode-v2-workspace
+        run: |
+          python - <<'PY'
+          import subprocess
+          changed=subprocess.check_output(["git","diff","--name-only"],text=True).splitlines()
+          untracked=subprocess.check_output(["git","ls-files","--others","--exclude-standard"],text=True).splitlines()
+          assert changed==["calculator.py"], f"Unexpected changed files: {changed}"
+          assert not untracked, f"Unexpected untracked files: {untracked}"
+          source=open("calculator.py",encoding="utf-8").read()
+          assert "NotImplementedError" not in source, "Placeholder remains"
+          assert "def add(" in source, "add() missing"
+          print("OPENCODE_V2_EDIT_VERIFIED changed_files="+repr(changed))
+          PY
+          python -m unittest -v
+          git diff --check
+          git diff -- calculator.py | tee "$RUNNER_TEMP/opencode-v2-code-diff.txt"
+
+      - name: Capture hardware and model state
+        if: always()
+        working-directory: experiments/matrix_bbs
+        run: |
+          python compute_probe.py --output "$RUNNER_TEMP/hardware.json" || true
+          ollama ps > "$RUNNER_TEMP/ollama-ps.txt" 2>&1 || true
+          free -h > "$RUNNER_TEMP/memory.txt" || true
+          lscpu > "$RUNNER_TEMP/lscpu.txt" || true
+
+      - name: Upload OpenCode V2 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-opencode-v2-lfm25-8b-x64
+          path: |
+            ${{ runner.temp }}/opencode-v2-run.log
+            ${{ runner.temp }}/opencode-models.txt
+            ${{ runner.temp }}/opencode-help.txt
+            ${{ runner.temp }}/opencode-v2-code-diff.txt
+            ${{ runner.temp }}/tool-call-preflight.json
+            ${{ runner.temp }}/ollama.log
+            ${{ runner.temp }}/ollama-modelfile.txt
+            ${{ runner.temp }}/ollama-ps.txt
+            ${{ runner.temp }}/hardware.json
+            ${{ runner.temp }}/memory.txt
+            ${{ runner.temp }}/lscpu.txt
+          if-no-files-found: warn
