@@ -142,7 +142,7 @@ jobs:
           if-no-files-found: warn
 
   workers:
-    name: ${{ matrix.node_id }} / ${{ matrix.role }}
+    name: workers (${{ matrix.node_id }}, ubuntu-24.04)
     needs: rendezvous
     runs-on: ubuntu-24.04
     timeout-minutes: 25
