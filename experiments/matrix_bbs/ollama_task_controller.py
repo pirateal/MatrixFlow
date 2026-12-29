@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import time
 from pathlib import Path
 
 from bbs import api
@@ -30,10 +31,24 @@ def seed(url: str, token: str) -> None:
         }, sort_keys=True), flush=True)
 
 
-def verify(url: str, token: str) -> None:
+def verify(url: str, token: str, wait_seconds: int = 0, poll_interval: float = 5.0) -> None:
     from task_worker import execute
-    tasks = api(url, token, "GET", "/api/v1/tasks", {"project": "ollama-model-agent-proof"})["tasks"]
-    by_agent = {task["assigned_to"]: task for task in tasks}
+    deadline = time.monotonic() + max(0, wait_seconds)
+    by_agent = {}
+    while True:
+        tasks = api(url, token, "GET", "/api/v1/tasks", {"project": "ollama-model-agent-proof"})["tasks"]
+        by_agent = {task["assigned_to"]: task for task in tasks}
+        if set(by_agent) == {"AGENT-01", "AGENT-02"} and all(
+            by_agent[name]["status"] == "submitted" for name in ("AGENT-01", "AGENT-02")
+        ):
+            break
+        if time.monotonic() >= deadline:
+            break
+        print("OLLAMA_TASK_CONTROLLER_WAITING=" + json.dumps({
+            "statuses": {name: by_agent[name]["status"] for name in by_agent},
+            "seconds_remaining": max(0, int(deadline-time.monotonic())),
+        }, sort_keys=True), flush=True)
+        time.sleep(max(0.5, poll_interval))
     if set(by_agent) != {"AGENT-01", "AGENT-02"}:
         raise RuntimeError(f"EXPECTED_TWO_ASSIGNED_TASKS got={sorted(by_agent)}")
     for agent, _, payload, _ in TASKS:
@@ -59,6 +74,8 @@ def main() -> int:
     parser.add_argument("command", choices=("seed", "verify"))
     parser.add_argument("--url", default=os.getenv("MATRIX_BBS_URL", "http://10.239.0.11:8787"))
     parser.add_argument("--token-file", required=True)
+    parser.add_argument("--wait-seconds", type=int, default=0)
+    parser.add_argument("--poll-interval", type=float, default=5.0)
     args = parser.parse_args()
     token = Path(args.token_file).read_text().strip()
     if not token:
@@ -66,7 +83,7 @@ def main() -> int:
     if args.command == "seed":
         seed(args.url, token)
     else:
-        verify(args.url, token)
+        verify(args.url, token, args.wait_seconds, args.poll_interval)
     return 0
 
 
