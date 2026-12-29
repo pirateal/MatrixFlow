@@ -11,6 +11,7 @@ import unittest
 from tun_mux_overlay import (
     MTU, OverlayRouter, await_worker_welcome, recv_ip_packet,
     recv_ip_packet_or_shutdown, validate_ipv4, wait_for_generation_drain,
+    wait_for_generation_ready,
 )
 
 
@@ -78,6 +79,41 @@ class ControllerHandlerLifecycleTests(unittest.TestCase):
         thread.join(1)
         self.assertFalse(thread.is_alive())
         self.assertEqual(result, ["controller_closed"])
+
+
+class GenerationOpenReadinessTests(unittest.TestCase):
+    def test_current_generation_open_waits_for_ready(self):
+        from overlay_generation import OverlayGenerationFence
+        fence = OverlayGenerationFence(("worker-01",))
+        snapshot = fence.snapshot()
+        result = []
+        thread = threading.Thread(target=lambda: result.append(
+            wait_for_generation_ready(
+                fence, snapshot.generation, snapshot.epoch,
+                timeout=1.0, poll_interval=0.001,
+            )
+        ))
+        thread.start()
+        time.sleep(0.02)
+        self.assertTrue(fence.admit(
+            "worker-01", snapshot.generation, snapshot.epoch
+        ))
+        self.assertTrue(fence.mark_ready(
+            snapshot.generation, snapshot.epoch
+        ))
+        thread.join(1)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(result[0].state, "READY")
+
+    def test_stale_generation_open_is_rejected_without_waiting(self):
+        from overlay_generation import OverlayGenerationFence
+        fence = OverlayGenerationFence(("worker-01",))
+        snapshot = fence.snapshot()
+        with self.assertRaises(PermissionError):
+            wait_for_generation_ready(
+                fence, snapshot.generation - 1, snapshot.epoch,
+                timeout=1.0,
+            )
 
 
 class WorkerShutdownTests(unittest.TestCase):
