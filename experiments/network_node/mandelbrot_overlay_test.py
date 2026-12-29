@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Local end-to-end tests for bounded Mandelbrot tile transport and assembly."""
+import hashlib
+import threading
+
+from mandelbrot_overlay import (
+    MandelbrotTileServer,
+    compute_tile,
+    request_tile,
+    run_distributed_mandelbrot,
+)
+
+TASK = {
+    "task_id": "tile-test-01",
+    "x0": 0,
+    "y0": 0,
+    "width": 64,
+    "height": 32,
+    "image_width": 64,
+    "image_height": 32,
+    "max_iter": 48,
+}
+
+
+def start_server(worker_id):
+    server = MandelbrotTileServer(("127.0.0.1", 0), worker_id)
+    thread = threading.Thread(
+        target=server.serve_forever,
+        kwargs={"poll_interval": 0.05},
+        daemon=True,
+    )
+    thread.start()
+    return server, thread
+
+
+def main():
+    first = compute_tile(TASK)
+    second = compute_tile(TASK)
+    assert first["payload"] == second["payload"]
+    assert first["sha256"] == hashlib.sha256(first["payload"]).hexdigest()
+    assert first["sha256"] == second["sha256"]
+
+    server, thread = start_server("worker-02")
+    try:
+        response = request_tile(
+            "worker-02", "127.0.0.1", TASK,
+            port=server.server_address[1], timeout=5,
+        )
+        assert response["task_id"] == TASK["task_id"]
+        assert response["pixels"] == TASK["width"] * TASK["height"]
+        assert response["sha256"] == first["sha256"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(1)
+
+    servers = {}
+    try:
+        for worker in ("worker-02", "worker-03", "worker-04"):
+            servers[worker] = start_server(worker)
+        port_map = {
+            worker: server.server_address[1]
+            for worker, (server, _thread) in servers.items()
+        }
+        report = run_distributed_mandelbrot(
+            {
+                "worker-01": "127.0.0.1",
+                "worker-02": "127.0.0.1",
+                "worker-03": "127.0.0.1",
+                "worker-04": "127.0.0.1",
+            },
+            image_width=160,
+            image_height=120,
+            max_iter=64,
+            ports=port_map,
+            timeout=10,
+        )
+        assert report["total_pixels"] == 160 * 120
+        assert report["image_sha256"] == report["reference_sha256"]
+        assert set(report["tiles"]) == {
+            "worker-01", "worker-02", "worker-03", "worker-04"
+        }
+        assert all(tile["pixels"] == 160 * 30
+                   for tile in report["tiles"].values())
+        print("MANDELBROT_DISTRIBUTED_LOCAL_PASS", report)
+    finally:
+        for server, thread in servers.values():
+            server.shutdown()
+            server.server_close()
+            thread.join(1)
+
+
+if __name__ == "__main__":
+    main()
