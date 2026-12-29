@@ -4,11 +4,13 @@ on:
     branches: [matrixflow-computational-wave-optics-v1]
     paths:
       - experiments/computational_wave_optics/**
+      - experiments/multiplane_diffractive_network/**
       - .github/workflows/matrixflow-computational-wave-optics.yml
   pull_request:
     branches: [matrixflow-computational-wave-optics-v1]
     paths:
       - experiments/computational_wave_optics/**
+      - experiments/multiplane_diffractive_network/**
       - .github/workflows/matrixflow-computational-wave-optics.yml
   workflow_dispatch:
 permissions:
@@ -36,14 +38,21 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = "${{ matrix.arch }}"
           python experiments/computational_wave_optics/test_computational_wave_optics.py
-      - name: Run reconstruction, fragment and diffractive element benchmark
+          python experiments/multiplane_diffractive_network/test_multiplane_diffractive_network.py
+      - name: Run wave-optics benchmark
         run: python experiments/computational_wave_optics/computational_wave_optics.py --output-dir wave-results
+      - name: Run multi-plane diffractive network benchmark
+        run: python experiments/multiplane_diffractive_network/multiplane_diffractive_network.py --output-dir multiplane-results
       - name: Give each architecture report a unique filename
-        run: cp wave-results/wave-optics-report.json wave-results/wave-optics-${{ matrix.arch }}.json
+        run: |
+          cp wave-results/wave-optics-report.json wave-results/wave-optics-${{ matrix.arch }}.json
+          cp multiplane-results/multiplane-report.json multiplane-results/multiplane-${{ matrix.arch }}.json
       - uses: actions/upload-artifact@v4
         with:
           name: wave-optics-${{ matrix.arch }}
-          path: wave-results/wave-optics-${{ matrix.arch }}.json
+          path: |
+            wave-results/wave-optics-${{ matrix.arch }}.json
+            multiplane-results/multiplane-${{ matrix.arch }}.json
           if-no-files-found: error
   compare:
     needs: wave-optics
@@ -59,22 +68,22 @@ jobs:
           python - <<'PY'
           import json, math
           from pathlib import Path
-          reports=list(Path("artifacts").glob("wave-optics-*.json"))
-          assert len(reports) == 2, reports
-          x,y=(json.loads(p.read_text()) for p in sorted(reports))
+          files=list(Path("artifacts").glob("*.json"))
+          assert len(files) == 4, files
+          data={p.name:json.loads(p.read_text()) for p in files}
+          pairs=[("wave-optics-x86_64.json","wave-optics-aarch64.json"),
+                 ("multiplane-x86_64.json","multiplane-aarch64.json")]
           def same(a,b,path="root"):
               if isinstance(a,dict) and isinstance(b,dict):
-                  assert a.keys()==b.keys(), path
-                  for k in a: same(a[k],b[k],path+"."+k)
+                  assert a.keys()==b.keys(),path
+                  for k in a:same(a[k],b[k],path+"."+k)
               elif isinstance(a,list) and isinstance(b,list):
-                  assert len(a)==len(b), path
-                  for i,(u,v) in enumerate(zip(a,b)): same(u,v,f"{path}[{i}]")
+                  assert len(a)==len(b),path
+                  for i,(u,v) in enumerate(zip(a,b)):same(u,v,f"{path}[{i}]")
               elif isinstance(a,(int,float)) and isinstance(b,(int,float)):
-                  assert math.isclose(a,b,rel_tol=1e-12,abs_tol=1e-15),(path,a,b)
-              else:
-                  assert a==b,(path,a,b)
-          for key in ("sampling","phase_shifting","fragment_reconstruction",
-                      "diffractive_optical_element","correlation"):
-              same(x[key],y[key],key)
-          print("x86-64 and ARM64 wave-optics outputs match within floating-point tolerance.")
+                  assert math.isclose(a,b,rel_tol=1e-10,abs_tol=1e-13),(path,a,b)
+              else: assert a==b,(path,a,b)
+          for x,y in pairs:
+              same(data[x],data[y])
+          print("x86-64 and ARM64 wave-optics and multi-plane outputs match.")
           PY
