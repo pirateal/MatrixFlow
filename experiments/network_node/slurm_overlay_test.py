@@ -2,7 +2,7 @@
 """Focused parser tests for MatrixFlow's Slurm benchmark output."""
 from unittest.mock import patch
 
-from slurm_overlay import parse, benchmark_iterations_per_segment
+from slurm_overlay import parse, benchmark_iterations_per_segment, is_controller_ready
 
 
 serial = """RESULT 0 0000000000000001
@@ -54,3 +54,12 @@ for invalid in ("0", "-1", "10000000001", "not-a-number"):
             raise AssertionError("accepted invalid benchmark iteration count: " + invalid)
 
 print("SLURM_OVERLAY_ITERATION_CONFIG_TESTS_PASS")
+
+assert is_controller_ready("controller_ready")
+assert is_controller_ready("done")
+assert not is_controller_ready("starting")
+assert not is_controller_ready("failed:slurmctld failed")
+assert not is_controller_ready(None)
+
+print("SLURM_OVERLAY_CONTROLLER_READY_BARRIER_TESTS_PASS")
+
