@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrix-bbs-distributed-${{ github.ref }}
+  group: matrix-bbs-distributed-cache-v2-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
