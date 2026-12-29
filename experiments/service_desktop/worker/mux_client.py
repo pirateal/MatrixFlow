@@ -50,7 +50,7 @@ def _recv_json(sock):
 
 
 def worker_proof(credential, nonce, worker_id):
-    message = b"matrixflow-service-desktop-mux-v1\\0" + nonce.encode() + b"\\0" + worker_id.encode()
+    message = b"matrixflow-service-desktop-mux-v1\0" + nonce.encode() + b"\0" + worker_id.encode()
     return hmac.new(credential.encode(), message, hashlib.sha256).hexdigest()
 
 
