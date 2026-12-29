@@ -1,0 +1,211 @@
+name: MatrixFlow Service Desktop — Live Demo
+
+on:
+  push:
+    branches: [matrixflow-service-desktop-v1]
+    paths:
+      - ".github/workflows/matrixflow-service-desktop-live-demo.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-service-desktop-live-demo
+  cancel-in-progress: true
+
+jobs:
+  live-demo:
+    name: Temporary protected browser desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Check out MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Generate isolated demo credentials
+        id: credentials
+        env:
+          DEMO_PUBLIC_KEY: |
+            -----BEGIN PUBLIC KEY-----
+            MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6HavkUBMaMM+NpUQl/z4
+            NEiqA3cS/IwaRf4DtzeCq9lJ+vVeiU3eXzPM3/pXjOXX9siGvRSR+euTDTExLrR6
+            tW/t2d6gxc6N96DLvyANrbW3Qpxiy2Pvj9LKYtEDsER5jrvHsFYaVgPG9+liwDwi
+            6VJqkgcHmqiIl6R58foBxSxokn0rvFL0ytaCFl/dc+5fYB3Musm/bf6vk7CwUPrG
+            EGsErtXRV6sFIyPx2IPmnTtE8HlntYMJjUUBoWs5G+PZ9tnvrga+1JiV6SvudDgx
+            /m/qjMeSZYY/qxeiFQvK30j/muUxh347uL9v15HM8lPnQquLJjzQnGp7KZhF9SXV
+            HC0+ZCHe+icHEh+poGx1de20iNJSXz9dFDlRQyHQA0KUIuIlVc+36L6UVCto50Rg
+            4nycaVNWooBpUD/q/fo/LYbg1m2FK0BIybpqErMTPXsK63pdsinTaVUGa/PpIWzU6rqSAmKJWljREABah9z5k5qKFtkv0gjuLR+FaZ1Y19+7AgMBAAE=
+            -----END PUBLIC KEY-----
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/matrixflow-demo"
+          python3 - <<'PY'
+          import os, secrets
+          root = os.environ["RUNNER_TEMP"] + "/matrixflow-demo"
+          password = secrets.token_urlsafe(32)
+          values = {
+              "POSTGRES_DB": "matrixflow",
+              "POSTGRES_USER": "matrixflow",
+              "POSTGRES_PASSWORD": secrets.token_urlsafe(36),
+              "DATABASE_URL": "",
+              "MATRIXFLOW_ADMIN_PASSWORD": password,
+              "MATRIXFLOW_SESSION_SECRET": secrets.token_urlsafe(48),
+              "MATRIXFLOW_WORKER_ENROLLMENT_TOKEN": secrets.token_urlsafe(36),
+              "MATRIXFLOW_COOKIE_SECURE": "true",
+              "MATRIXFLOW_MUX_ENABLED": "false",
+              "MATRIXFLOW_DATA_DIR": root + "/data",
+              "MATRIXFLOW_MUX_CERT_DIR": root + "/mux",
+          }
+          values["DATABASE_URL"] = (
+              "postgresql+psycopg://matrixflow:" + values["POSTGRES_PASSWORD"] +
+              "@db:5432/matrixflow"
+          )
+          with open(root + "/.env", "w") as f:
+              for key, value in values.items():
+                  f.write(f"{key}={value}\n")
+          with open(root + "/operator-password.txt", "w") as f:
+              f.write(password)
+          PY
+          chmod 600 "$RUNNER_TEMP/matrixflow-demo/.env" "$RUNNER_TEMP/matrixflow-demo/operator-password.txt"
+          printf '%s\n' "$DEMO_PUBLIC_KEY" > "$RUNNER_TEMP/matrixflow-demo/public.pem"
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/matrixflow-demo/public.pem" \
+            -in "$RUNNER_TEMP/matrixflow-demo/operator-password.txt" \
+            -out "$RUNNER_TEMP/matrixflow-demo/password.enc" \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
+          echo "::add-mask::$(cat "$RUNNER_TEMP/matrixflow-demo/operator-password.txt")"
+          echo "Encrypted one-time operator credential (decryptable only by the demo launcher):"
+          base64 -w0 "$RUNNER_TEMP/matrixflow-demo/password.enc"
+          echo
+
+      - name: Install Nginx and Cloudflare Tunnel
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nginx apache2-utils curl ca-certificates
+          curl -fsSL --retry 4 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o "$RUNNER_TEMP/cloudflared.deb"
+          sudo dpkg -i "$RUNNER_TEMP/cloudflared.deb"
+
+      - name: Build and start the Service Desktop
+        working-directory: experiments/service_desktop
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/matrixflow-demo/compose.override.yml" <<'YAML'
+          services:
+            desktop:
+              ports:
+                - "127.0.0.1:8081:80"
+          YAML
+          docker compose --env-file "$RUNNER_TEMP/matrixflow-demo/.env" \
+            -f docker-compose.yml -f "$RUNNER_TEMP/matrixflow-demo/compose.override.yml" \
+            up -d --build
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8081/healthz >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8081/healthz
+          curl -fsS http://127.0.0.1:8081/ | grep -q "MatrixFlow Service Desktop"
+
+      - name: Protect browser ingress with one-time operator password
+        run: |
+          set -euo pipefail
+          PASS="$(cat "$RUNNER_TEMP/matrixflow-demo/operator-password.txt")"
+          printf '%s\n' "$PASS" | sudo htpasswd -i -B -c /etc/nginx/.matrixflow-demo operator >/dev/null
+          sudo chmod 0640 /etc/nginx/.matrixflow-demo
+          sudo tee /etc/nginx/sites-available/default >/dev/null <<'NGINX'
+          server {
+              listen 8080;
+              server_name _;
+              auth_basic "MatrixFlow temporary demo";
+              auth_basic_user_file /etc/nginx/.matrixflow-demo;
+              client_max_body_size 16m;
+              location / {
+                  proxy_pass http://127.0.0.1:8081;
+                  proxy_http_version 1.1;
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Forwarded-Proto https;
+                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                  proxy_set_header X-Real-IP $remote_addr;
+                  proxy_read_timeout 130s;
+              }
+          }
+          NGINX
+          sudo nginx -t
+          sudo systemctl restart nginx
+          curl -fsS -u "operator:$PASS" http://127.0.0.1:8080/healthz
+
+      - name: Publish temporary HTTPS browser address
+        id: tunnel
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 >"$RUNNER_TEMP/matrixflow-demo/cloudflared.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/matrixflow-demo/cloudflared.pid"
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/matrixflow-demo/cloudflared.log" | head -n1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 2
+          done
+          if [ -z "$URL" ]; then
+            cat "$RUNNER_TEMP/matrixflow-demo/cloudflared.log"
+            echo "::error::Cloudflare did not issue a temporary HTTPS address."
+            exit 1
+          fi
+          HOST="${URL#https://}"
+          READY=false
+          for attempt in $(seq 1 90); do
+            if getent ahosts "$HOST" >/dev/null 2>&1 && curl -fsS -u "operator:$(cat "$RUNNER_TEMP/matrixflow-demo/operator-password.txt")" "$URL/healthz" >/dev/null 2>&1; then
+              READY=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$READY" != true ]; then
+            echo "::error::The tunnel hostname did not become reachable within 180 seconds."
+            tail -n 80 "$RUNNER_TEMP/matrixflow-demo/cloudflared.log"
+            exit 1
+          fi
+          {
+            echo "## MatrixFlow Service Desktop — live demo"
+            echo
+            echo "**Open the protected desktop:** $URL"
+            echo
+            echo "**Browser gateway username:** `operator`"
+            echo
+            echo "The one-time password is encrypted in the workflow log and is not printed in the job summary."
+            echo
+            echo "After the browser gateway prompt, sign in again with the same password in MatrixFlow."
+            echo
+            echo "**Lifetime:** up to 45 minutes. Cancel this workflow run to shut it down sooner."
+            echo
+            echo "This is an ephemeral demonstration controller with temporary PostgreSQL storage. It is not the persistent hybrid deployment."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "LIVE_DEMO_READY $URL"
+
+      - name: Keep the protected demo online
+        run: |
+          set -euo pipefail
+          echo "MatrixFlow Service Desktop is online for up to 45 minutes."
+          for minute in $(seq 1 90); do
+            sleep 30
+            if ! kill -0 "$(cat "$RUNNER_TEMP/matrixflow-demo/cloudflared.pid")" 2>/dev/null; then
+              echo "::error::Cloudflare tunnel process exited."
+              tail -n 80 "$RUNNER_TEMP/matrixflow-demo/cloudflared.log"
+              exit 1
+            fi
+          done
+          echo "The 45-minute demo window has ended."
+
+      - name: Shut down temporary services
+        if: always()
+        working-directory: experiments/service_desktop
+        run: |
+          docker compose --env-file "$RUNNER_TEMP/matrixflow-demo/.env" \
+            -f docker-compose.yml -f "$RUNNER_TEMP/matrixflow-demo/compose.override.yml" down -v || true
+          if [ -f "$RUNNER_TEMP/matrixflow-demo/cloudflared.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/matrixflow-demo/cloudflared.pid")" 2>/dev/null || true
+          fi
+          sudo systemctl stop nginx || true
+          sudo rm -f /etc/nginx/.matrixflow-demo
+          rm -rf "$RUNNER_TEMP/matrixflow-demo"
