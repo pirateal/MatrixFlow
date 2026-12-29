@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Worker-side persistent Mux API transport and loopback HTTP proxy."""
+import hashlib
+import hmac
+import json
+import socket
+import socketserver
+import ssl
+import struct
+import threading
+import time
+import urllib.error
+import urllib.request
+
+from tcp_mux import MuxTunnel
+from mux_bridge import _recv_json, _send_json, worker_proof
+
+
+class WorkerMuxClient:
+    def __init__(self, controller, port, worker_id, credential, ca_file, server_name=None):
+        self.controller, self.port = controller, int(port)
+        self.worker_id, self.credential = worker_id, credential
+        self.ca_file, self.server_name = ca_file, server_name or controller
+        self.mux = None
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+        return self
+
+    def _run(self):
+        while not self.stop.is_set():
+            raw = None
+            mux = None
+            try:
+                raw = socket.create_connection((self.controller, self.port), timeout=15)
+                raw.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                context = ssl.create_default_context(cafile=self.ca_file)
+                context.minimum_version = ssl.TLSVersion.TLSv1_2
+                tls = context.wrap_socket(raw, server_hostname=self.server_name)
+                challenge = _recv_json(tls)
+                if challenge.get("type") != "challenge" or not isinstance(challenge.get("nonce"), str):
+                    raise PermissionError("controller Mux challenge invalid")
+                _send_json(tls, {
+                    "type": "hello", "worker_id": self.worker_id,
+                    "nonce": challenge["nonce"],
+                    "proof": worker_proof(self.credential, challenge["nonce"], self.worker_id),
+                    "credential": self.credential,
+                })
+                welcome = _recv_json(tls)
+                if welcome != {"type": "welcome", "worker_id": self.worker_id}:
+                    raise PermissionError("controller rejected worker Mux session")
+                tls.settimeout(None)
+                mux = MuxTunnel(tls, stream_id_start=2)
+                self.mux = mux
+                while not self.stop.is_set() and not mux._closed.wait(0.25):
+                    pass
+            except (OSError, ssl.SSLError, ValueError, PermissionError, ConnectionError) as exc:
+                if not self.stop.is_set():
+                    print("SERVICE_DESKTOP_MUX_RECONNECT", type(exc).__name__, str(exc)[:160], flush=True)
+            finally:
+                if self.mux is mux:
+                    self.mux = None
+                if mux is not None:
+                    mux.close()
+            self.stop.wait(2)
+
+    def open_api_stream(self, timeout=10):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and not self.stop.is_set():
+            mux = self.mux
+            if mux is not None and not mux._closed.is_set():
+                try:
+                    return mux.open_stream({"kind": "service_desktop_api", "version": 1}, timeout=timeout)
+                except (OSError, ConnectionError, TimeoutError):
+                    pass
+            time.sleep(0.1)
+        raise ConnectionError("MatrixFlow controller Mux is unavailable")
+
+    def close(self):
+        self.stop.set()
+        mux = self.mux
+        if mux is not None:
+            mux.close()
+        self.thread.join(timeout=3)
+
+
+def relay_bidirectional(left, right):
+    import select
+    try:
+        while True:
+            readable, _, _ = select.select([left, right], [], [], 30)
+            if not readable:
+                continue
+            for source, target in ((left, right), (right, left)):
+                if source not in readable:
+                    continue
+                data = source.recv(65536)
+                if not data:
+                    return
+                target.sendall(data)
+    except OSError:
+        pass
+    finally:
+        left.close()
+        right.close()
+
+
+class WorkerMuxHTTPProxy:
+    """Loopback-only TCP proxy; each accepted HTTP connection uses one Mux stream."""
+    def __init__(self, client, bind="127.0.0.1", port=18777):
+        self.client = client
+        self.bind, self.port = bind, int(port)
+        self.server = None
+        self.thread = None
+
+    def start(self):
+        owner = self
+        class Server(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+            block_on_close = False
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self):
+                stream = owner.client.open_api_stream(timeout=20)
+                relay_bidirectional(self.request, stream)
+        self.server = Server((self.bind, self.port), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        return self
+
+    @property
+    def address(self):
+        return self.server.server_address
+
+    def close(self):
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
