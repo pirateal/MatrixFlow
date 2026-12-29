@@ -147,7 +147,7 @@ class BBS:
         if path=="/api/v1/workers/leases" and method=="GET":
             return {"leases":self.workers.leases(actor,payload.get("worker_name"))}
         lease_parts=path.split("/")
-        if len(7)==len(lease_parts) and lease_parts[:5]==["","api","v1","workers","leases"] and method=="POST":
+        if len(lease_parts)==7 and lease_parts[:5]==["","api","v1","workers","leases"] and method=="POST":
             lease_id,action=lease_parts[5],lease_parts[6]
             if action=="renew":
                 result=self.workers.renew(actor,lease_id,payload.get("lease_token",""),payload.get("lease_seconds",120))
