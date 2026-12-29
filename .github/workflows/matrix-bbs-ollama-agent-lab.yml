@@ -25,12 +25,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - model: qwen3:1.7b
-            artifact: ollama-qwen3-1-7b
-          - model: qwen2.5:3b
-            artifact: ollama-qwen2-5-3b
-          - model: llama3.2:3b
-            artifact: ollama-llama3-2-3b
+          - model: lfm2.5:8b
+            artifact: ollama-lfm2-5-8b-a1b
 
     steps:
       - name: Check out MatrixFlow
@@ -64,6 +60,7 @@ jobs:
         run: |
           ollama pull "$OLLAMA_MODEL"
           ollama list
+          ollama show "$OLLAMA_MODEL"
 
       - name: Initialise isolated Matrix BBS
         working-directory: experiments/matrix_bbs
@@ -89,6 +86,8 @@ jobs:
         working-directory: experiments/matrix_bbs
         env:
           OLLAMA_MODEL: ${{ matrix.model }}
+          OLLAMA_NUM_THREAD: "4"
+          OLLAMA_NUM_CTX: "4096"
           OLLAMA_URL: http://127.0.0.1:11434
           MATRIX_BBS_URL: http://127.0.0.1:8787
         run: |
