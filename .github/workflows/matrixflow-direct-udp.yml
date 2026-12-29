@@ -12,6 +12,7 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: read
 concurrency:
   group: matrixflow-direct-udp-${{ github.ref }}
   cancel-in-progress: true
