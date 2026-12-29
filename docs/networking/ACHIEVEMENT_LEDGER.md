@@ -1,7 +1,7 @@
 # MatrixFlow Networking Achievement Ledger
 
 **Branch:** `matrixflow-internal-network-secure-v1`  
-**Last verified:** 2026-12-29 07:25 UTC
+**Last verified:** 2026-12-29 07:26 UTC
 
 **Purpose:** Durable engineering record. Read this before repeating networking work. Keep this file updated whenever a milestone is implemented, tested, regresses, or is superseded.
 
@@ -13,7 +13,7 @@ Transport and identity:
 - Pinned `aioquic==1.10.0`, using QUIC over UDP with TLS 1.3 and ALPN `matrixflow-quic/1`.
 - Reused the same bound UDP socket that completed STUN and simultaneous UDP punching, preserving the tested NAT mapping.
 - The ARM64 worker created an ephemeral CA and server certificate with a DNS SAN for `ubuntu-arm64`. The CA trust anchor was carried in the X25519/HKDF-derived, AES-GCM-sealed run-specific rendezvous record; the x64 client validated the server certificate and name.
-- Each QUIC bidirectional stream was also authenticated with an HMAC-SHA256 first frame using the pairwise run key, bound to the run session and QUIC stream ID. Unit tests reject the wrong key, session, stream ID, and truncated authentication frame.
+- Each QUIC bidirectional stream was also authenticated with an HMAC-SHA256 first frame using the pairwise run key, bound to the run session and QUIC stream ID. Unit tests reject the wrong key, session, stream ID, and truncated authentication frame. The latest hosted run uses this HMAC-protected stream implementation.
 - The server waited for per-stream application acknowledgements before closing, avoiding loss of final echoed data during connection teardown.
 
 Hosted result:
@@ -58,10 +58,10 @@ Both workers reported `direct_udp_success: true`. The test ran for approximately
 Security and qualification boundary:
 
 - This proves one coordinated direct-UDP path between the tested x64 and ARM64 GitHub-hosted runner pair. It does not establish that arbitrary GitHub runner pairs, all NAT types, or all regions are directly reachable.
-- This is a connectivity probe, **not yet a QUIC application data plane, an IP tunnel, or a production peer transport**. No MatrixFlow workload data was sent directly over UDP.
+- This UDP probe by itself is not an IP tunnel. A later hosted qualification (see the Direct QUIC section immediately above) did use the proven direct UDP socket for a real authenticated QUIC stream exchange. No MatrixFlow workload/Slurm or full TUN traffic has yet been migrated to that direct QUIC path.
 - STUN server-reflexive endpoints alone do not prove reachability; the success claim relies on receiving authenticated peer probes and acknowledgements in both directions.
-- Keep the pinned TLS 1.3 controller-relay/MuxTunnel/TUN path as the default and fallback. The next engineering step is to qualify a standard QUIC transport over the proven direct path, with authenticated relay fallback and repeat tests after fresh socket/NAT mappings.
-- The probe uses a single public STUN server and synchronized endpoint-independent UDP punching. It is not a complete ICE implementation and does not yet cover TURN, multi-candidate ICE checks, or four-worker direct UDP mesh qualification.
+- Keep the pinned TLS 1.3 controller-relay/MuxTunnel/TUN path as the default and required fallback. The direct QUIC pair test is now complete, but seamless relay-to-direct upgrade, QUIC reconnect, automatic failback, and four-worker direct mesh qualification remain the next transport tasks.
+- The probe uses a single public STUN server and synchronized endpoint-independent UDP punching. It is not a complete ICE implementation and does not yet cover TURN, multi-candidate ICE checks, or four-worker direct UDP/QUIC mesh qualification.
 
 Implementation and test coverage:
 - `direct_udp_probe.py`: ephemeral X25519/HKDF pairwise key derivation, AES-GCM endpoint sealing, run-scoped rendezvous lookup, active GitHub Actions job identity checks, synchronized punch time, authenticated probe/ack packets and RTT/loss measurements.
@@ -271,13 +271,13 @@ New hosted qualification launched from this fix and final results are recorded i
 
 ## Current project state
 
-The internal runner network has hosted evidence for a four-runner IPv4 TUN overlay, reciprocal two-runner encrypted service routing, automatic worker-session recovery across Cloudflare and Pinggy ingress, a four-runner Slurm compute workload, two-host direct UDP connectivity, and now two-host authenticated QUIC application streams over that direct path (see the qualification entries above). Direct QUIC is experimental and is not yet the production/default data plane; the authenticated TLS 1.3 WebSocket/MuxTunnel controller relay remains the default and required fallback. Generation/epoch identity is bound into overlay rendezvous and worker authentication. The hosted recovery proof covers worker disconnect and a Cloudflare ingress-process restart under the tested controller-relay topology; it does not prove controller-process failover or durable in-flight task replay.
+The internal runner network has hosted evidence for a four-runner IPv4 TUN overlay, reciprocal two-runner encrypted service routing, automatic worker-session recovery across Cloudflare and Pinggy ingress, a four-runner Slurm compute workload, two-host direct UDP connectivity, and two-host authenticated QUIC application streams over that direct path (see the qualification entries above). Direct QUIC remains experimental and is not yet the production/default data plane; the authenticated TLS 1.3 WebSocket/MuxTunnel controller relay remains the default and required fallback. Generation/epoch identity is bound into overlay rendezvous and worker authentication. The hosted recovery proof covers worker disconnect and a Cloudflare ingress-process restart under the tested controller-relay topology; it does not prove controller-process failover or durable in-flight task replay.
 
 Recent application regressions must be kept distinct from networking:
-- The four-runner TUN all-to-all gate passed in Mandelbrot run [52468155776](https://github.com/pirateal/MatrixFlow/actions/runs/52468155776): all four workers authenticated, all 12 directed routes passed, 650 packets / 429,696 bytes were forwarded, and the router recorded zero drops. The Mandelbrot workload then failed because a tile exceeded the configured 262,144-pixel quota. A later test-only commit adds explicit quota-boundary and chunked-reference checks; the full render still requires a corrected tile plan and a new hosted run.
+- The first four-runner Mandelbrot attempts hit a 262,144-pixel tile quota, which was an application tile-size issue after the secure overlay passed. The corrected four-runner run [52471109657](https://github.com/pirateal/MatrixFlow/actions/runs/52471109657) then completed a full 1024×1024 render: 1,048,576 pixels across four 262,144-pixel tiles, all four hosted workers reported success, and the distributed image SHA-256 `11f5989eaeaf71b6e5f65db7b776bfe3bad7f02aa90a4414f4b4a312aad7ba27` matched the serial reference exactly. Router totals were 648 packets / 428,232 bytes with zero drops. Performance is not yet improved: distributed wall time was 31.185 s versus 7.041 s for the single-runner serial reference (0.226× end-to-end speedup), largely dominated by per-tile payload receive and transport overhead. This is a correctness/distribution pass, not a performance pass.
 - The four-runner Slurm run [52467026558](https://github.com/pirateal/MatrixFlow/actions/runs/52467026558) passed the 4-host IPv4 all-to-all network gate (12 routes, 652 packets / 430,067 bytes, zero drops) but failed during Slurm completion: worker-03 and worker-04 did not acknowledge benchmark completion before timeout. Their logs reported Slurmd PMIx plugin/library errors and CPU-topology configuration mismatches. This is a Slurm runtime/configuration issue after network connectivity was established, not evidence that the TUN overlay failed.
 
-Cloudflare production exposure remains deferred. Direct UDP is qualified only for the tested pair and workload-neutral probe; QUIC application transport, four-worker direct-UDP mesh, broader NAT traversal (ICE/TURN/relay upgrade), and controller-process failover remain unqualified.
+Cloudflare production exposure remains deferred. Direct UDP and authenticated QUIC application streams are qualified for the tested x64/ARM64 pair only. Direct QUIC has not been integrated as an automatic relay upgrade/failback path, and a four-worker direct-UDP/QUIC mesh, full ICE/TURN, controller-process failover, and durable in-flight task replay remain unqualified.
 
 ## Verified achievements
 
