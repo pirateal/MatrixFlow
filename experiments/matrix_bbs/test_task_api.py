@@ -44,6 +44,10 @@ class TaskAPITest(unittest.TestCase):
         listed = self.app.handle("GET", "/api/v1/tasks", self.admin, {})["tasks"]
         self.assertEqual(listed[0]["result"], {"ok": True})
 
+    def test_agents_cannot_list_all_tasks(self):
+        with self.assertRaises(PermissionError):
+            self.app.handle("GET", "/api/v1/tasks", self.agent1, {})
+
     def test_worker_can_read_only_its_assigned_task(self):
         task1 = self.app.handle("POST", "/api/v1/tasks", self.admin,
                                 {"project": "p", "title": "for agent one", "payload": {},
