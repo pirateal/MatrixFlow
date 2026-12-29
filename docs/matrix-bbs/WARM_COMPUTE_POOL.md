@@ -12,8 +12,8 @@ GitHub-hosted runners remain useful for ordinary CI and as overflow capacity. Pe
 
 Rank a host using measured properties, not CPU brand alone:
 
-1. Usable last-level cache (LLC/L3), cache sharing topology and NUMA locality.
-2. MatrixFlow workload throughput using the same benchmark on each architecture.
+1. Usable last-level cache (LLC/L3), cache sharing topology and NUMA locality. Cache capacity is the primary placement tier.
+2. MatrixFlow workload throughput using the same benchmark on each architecture, used to rank workers within a cache tier.
 3. Memory bandwidth and capacity.
 4. Core/thread count and sustained all-core frequency.
 5. Network latency/bandwidth to the controller and other workers.
@@ -67,7 +67,7 @@ Every worker advertises a machine profile with:
 - Network RTT/throughput to controller and peers.
 - Provisioning time, warm-idle cost, active cost and availability region.
 
-The inventory probe in `experiments/matrix_bbs/compute_probe.py` captures the portable host facts available from Linux sysfs and procfs. Benchmark scores must be added by the MatrixFlow qualification workflow, not guessed from model names.
+The inventory probe in `experiments/matrix_bbs/compute_probe.py` captures the portable host facts available from Linux sysfs and procfs. Benchmark scores must be added by the MatrixFlow qualification workflow, not guessed from model names. `experiments/matrix_bbs/worker_pool.py` stores authenticated worker profiles and chooses a fresh, healthy worker by cache tier first, then measured score, latency and cost. The BBS exposes `POST /api/v1/workers/register`, `POST /api/v1/workers/heartbeat`, admin-only `GET /api/v1/workers`, and admin-only `POST /api/v1/workers/select`. This is a registry and placement prototype; it does not yet provision hosts, reserve slots atomically, or dispatch jobs to a provider.
 
 ## Initial deployment shape
 
