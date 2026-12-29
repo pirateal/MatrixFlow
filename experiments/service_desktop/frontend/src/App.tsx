@@ -19,6 +19,18 @@ type Summary = {
   reported_ram_total_mb: number;
 };
 
+type Job = {
+  job_id: string;
+  job_type: string;
+  status: string;
+  assigned_worker_id?: string | null;
+  attempts: number;
+  max_attempts: number;
+  result?: Record<string, unknown> | null;
+  error?: string | null;
+  created_at: string;
+};
+
 const apps = [
   ["⌂", "Home", "overview", "Available"],
   ["▦", "Machines", "machines", "Available"],
@@ -27,7 +39,7 @@ const apps = [
   ["⌁", "Network Manager", "planned-network", "Stage 2 · In progress"],
   ["▣", "Remote Desktop", "planned-desktop", "Planned · Stage 6"],
   ["⌘", "Development Studio", "planned-development", "Planned · Stage 4"],
-  ["▤", "Compute Laboratory", "planned-compute", "Planned · Stage 5"],
+  ["▤", "Compute Laboratory", "planned-compute", "Available · Distributed jobs"],
   ["⇄", "Automation", "planned-automation", "Planned · Stage 5"],
   ["▧", "Shared Files", "planned-files", "Planned · Stage 4"],
   ["⌕", "Search & Research", "planned-search", "Planned · Stage 6"],
@@ -44,6 +56,9 @@ export default function App() {
   const [loginError, setLoginError] = useState("");
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [summary, setSummary] = useState<Summary>({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [jobType, setJobType] = useState("matrixflow.cpu_primes");
+  const [jobInput, setJobInput] = useState("100000");
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
 
@@ -56,25 +71,33 @@ export default function App() {
     if (metrics.ok) setSummary(await metrics.json());
   }, []);
 
+  const loadJobs = useCallback(async () => {
+    const response = await fetch("/api/v1/jobs", { credentials: "same-origin" });
+    if (!response.ok) throw new Error("Could not load distributed jobs");
+    const data = await response.json();
+    setJobs(data.jobs ?? []);
+  }, []);
+
   useEffect(() => {
     fetch("/api/v1/session", { credentials: "same-origin" })
       .then((r) => r.json())
       .then(async (data) => {
         setAuthenticated(Boolean(data.authenticated));
         setCsrf(data.csrf_token ?? "");
-        if (data.authenticated) await loadWorkers();
+        if (data.authenticated) { await loadWorkers(); await loadJobs(); }
       })
       .catch(() => setNotice("Controller API is not reachable. Check the local deployment."))
       .finally(() => setLoading(false));
-  }, [loadWorkers]);
+  }, [loadWorkers, loadJobs]);
 
   useEffect(() => {
     if (!authenticated) return;
     const timer = window.setInterval(() => {
       loadWorkers().catch(() => setNotice("Live worker refresh failed."));
+      loadJobs().catch(() => setNotice("Job list refresh failed."));
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [authenticated, loadWorkers]);
+  }, [authenticated, loadWorkers, loadJobs]);
 
   async function login(event: FormEvent) {
     event.preventDefault();
@@ -94,6 +117,7 @@ export default function App() {
     setAuthenticated(true);
     setPassword("");
     await loadWorkers();
+    await loadJobs();
   }
 
   async function logout() {
@@ -105,14 +129,35 @@ export default function App() {
     setAuthenticated(false);
     setCsrf("");
     setWorkers([]);
+    setJobs([]);
     setSummary({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
     setPage("overview");
+  }
+
+  async function submitJob() {
+    try {
+      let payload: Record<string, unknown> = {};
+      if (jobType === "matrixflow.cpu_primes") payload = { limit: Number(jobInput) };
+      if (jobType === "matrixflow.sha256") payload = { data: jobInput };
+      const response = await fetch("/api/v1/jobs", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({ job_type: jobType, payload, max_attempts: 3 })
+      });
+      if (!response.ok) throw new Error((await response.json()).detail ?? "Job submission failed");
+      await loadJobs();
+      setNotice("Distributed job submitted to the persistent queue.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Job submission failed.");
+    }
   }
 
   async function refresh() {
     try {
       await loadWorkers();
-      setNotice("Worker inventory refreshed from the controller.");
+      await loadJobs();
+      setNotice("Worker inventory and distributed jobs refreshed.");
     } catch {
       setNotice("Worker inventory refresh failed.");
     }
@@ -170,8 +215,12 @@ export default function App() {
           {workers.length === 0 ? <section className="empty panel"><div className="empty-icon">▦</div><h2>No workers registered yet</h2><p className="muted">Enroll a worker with the MatrixFlow worker daemon. Online status appears after its first authenticated heartbeat.</p></section> :
             <div className="worker-grid">{workers.map((worker) => <section className="panel worker-card" key={worker.worker_id}><div className="worker-head"><span className="app-icon">▣</span><span className="tag">{worker.state}</span></div><h2>{worker.display_name}</h2><p className="muted">{worker.worker_id}</p><div className="status-list"><div><span>Architecture</span><b>{worker.architecture}</b></div><div><span>Capabilities</span><b>{Object.keys(worker.capabilities).length} reported</b></div><div><span>CPU / RAM available</span><b>{String(worker.telemetry?.cpu_count ?? worker.capabilities.cpu_count ?? "—")} cores / {worker.telemetry?.ram_available_mb ? (Number(worker.telemetry.ram_available_mb) / 1024).toFixed(1) + " GiB free" : "—"}</b></div><div><span>Heartbeat age</span><b>{worker.heartbeat_age_seconds ?? "—"} sec</b></div><div><span>Last seen</span><b>{new Date(worker.last_seen_at).toLocaleString()}</b></div></div></section>)}</div>}
         </>}
+        {page === "planned-compute" && <><div className="page-heading"><div><p className="eyebrow">DISTRIBUTED EXECUTION</p><h1>Compute Laboratory</h1><p className="muted">Submit bounded jobs to the durable worker queue. Enrolled workers claim tasks independently.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div>
+          <section className="panel"><h2>Submit a distributed job</h2><div className="status-list"><div><label htmlFor="job-type">Task type</label><select id="job-type" value={jobType} onChange={(e) => setJobType(e.target.value)}><option value="matrixflow.cpu_primes">CPU prime-count benchmark</option><option value="matrixflow.sha256">SHA-256 integrity task</option><option value="matrixflow.fp4_truth_table">FP4 16-function truth table</option><option value="system.inventory">Worker hardware inventory</option></select></div>{(jobType === "matrixflow.cpu_primes" || jobType === "matrixflow.sha256") && <div><label htmlFor="job-input">{jobType === "matrixflow.cpu_primes" ? "Prime search limit (2–2,000,000)" : "Text to hash (max 1 MiB)"}</label><input id="job-input" value={jobInput} onChange={(e) => setJobInput(e.target.value)} /></div>}<div><span>Execution policy</span><b>3 attempts · 120-second lease · allowlisted task only</b></div></div><button className="primary" onClick={submitJob}>Submit job</button></section>
+          <section className="panel"><div className="panel-heading"><div><h2>Distributed job queue</h2><p className="muted">{jobs.length} recent jobs · refreshes every 15 seconds</p></div></div>{jobs.length === 0 ? <p className="muted">No jobs submitted yet.</p> : <div className="status-list">{jobs.map((job) => <div key={job.job_id}><span><b>{job.job_type}</b><small className="muted"> · {job.job_id.slice(0, 8)} · {job.assigned_worker_id ?? "unassigned"}</small></span><b>{job.status} · {job.attempts}/{job.max_attempts}{job.result ? <small className="muted"> · {JSON.stringify(job.result).slice(0, 100)}</small> : job.error ? <small className="muted"> · {job.error}</small> : null}</b></div>)}</div>}</section>
+        </>}
         {page === "planned-monitoring" && <><div className="page-heading"><div><p className="eyebrow">OBSERVABILITY</p><h1>Monitoring</h1><p className="muted">Live inventory from authenticated worker heartbeats.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div><div className="metric-grid"><Metric label="Online workers" value={String(summary.online_workers)} detail="Heartbeat age ≤ 90 seconds" /><Metric label="Registered workers" value={String(summary.registered_workers)} detail="Persistent inventory" /><Metric label="CPU cores" value={String(summary.reported_cpu_count)} detail="Reported by online workers" /><Metric label="RAM" value={(summary.reported_ram_total_mb / 1024).toFixed(1) + " GiB"} detail="Total installed RAM reported" /></div><section className="panel"><h2>Worker telemetry</h2><p className="muted">Detailed per-worker measurements are available in Machines. Data refreshes every 15 seconds.</p><button className="secondary" onClick={() => setPage("machines")}>View machine details</button></section></>}
-        {selected && page !== "overview" && page !== "machines" && page !== "planned-monitoring" && <div className="planned panel"><div className="empty-icon">{selected[0]}</div><p className="eyebrow">APPLICATION MODULE</p><h1>{selected[1]}</h1><p className="muted">{selected[3]}</p><p>This application is in the approved build specification. Its operational backend will be delivered in the corresponding implementation stage. This screen does not simulate a running service.</p><button className="secondary" onClick={() => setPage("overview")}>Return to Home</button></div>}
+        {selected && page !== "overview" && page !== "machines" && page !== "planned-monitoring" && page !== "planned-compute" && <div className="planned panel"><div className="empty-icon">{selected[0]}</div><p className="eyebrow">APPLICATION MODULE</p><h1>{selected[1]}</h1><p className="muted">{selected[3]}</p><p>This application is in the approved build specification. Its operational backend will be delivered in the corresponding implementation stage. This screen does not simulate a running service.</p><button className="secondary" onClick={() => setPage("overview")}>Return to Home</button></div>}
       </main>
     </div>
     <footer className="taskbar"><span>MatrixFlow Service Desktop</span><span>{summary.online_workers}/{summary.registered_workers} worker(s) online · Private control plane</span><span>Stage 2</span></footer>
