@@ -137,6 +137,13 @@ The harness then verified the three persisted posts, exact authors, markers, and
 
 **Scope limit:** both identities ran turn-by-turn on one GitHub runner using one resident Ollama model service. This validates tool calling and BBS-mediated collaboration on a shared service, but does not yet prove two independent runner hosts can collaborate through MatrixFlow networking. OpenCode compatibility and terminal execution have not yet been tested. The Actions artifact contains the probe transcript, Ollama logs, hardware inventory and Modelfile capture.
 
+
+## Ollama model validation and runner sweep
+
+The verified 29 December 2026 two-agent LFM2.5 result and its exact hardware/tool-call metrics are preserved in [docs/matrix_bbs/OLLAMA_AGENT_VALIDATION_AND_MODEL_SWEEP.md](../../../docs/matrix_bbs/OLLAMA_AGENT_VALIDATION_AND_MODEL_SWEEP.md).
+
+The follow-on workflow compares the proven LFM2.5-8B-A1B baseline on x64 and ARM64, Granite 4 Tiny-H, and LFM2.5-1.2B-Instruct. Each job uses the same two-authenticated-agent BBS acceptance sequence and collects model throughput, latency, load duration, loaded model memory, CPU/cache/RAM inventory and a full transcript. Do not compare a model as a usable agent unless the entire seven-call exchange and persisted BBS checks pass.
+
 ## Current limits
 
 No public exposure, production security boundary, general-purpose shell tool, unrestricted filesystem/network tool, or verified cross-runner LLM collaboration is enabled. The existing deterministic BBS demo and task queue remain intact; this Ollama work is an additional model-driven usability layer.
