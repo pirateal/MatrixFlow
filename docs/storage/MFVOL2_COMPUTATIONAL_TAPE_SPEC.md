@@ -187,3 +187,10 @@ This integration stage is covered by controller tests for computed/raw selection
 
 
 Stage 2B cross-architecture validation emits a deterministic JSON report on each native runner. The comparison job checks architecture identity, logical block sizes, selected representations, encoded payload sizes, source/reconstruction SHA-256 values, and generation/remount assertions. Timing and the architecture label are excluded from semantic equality. This is stronger than merely running the same test independently on both machines.
+
+
+## 15. Stage 2C — mixed-record physical accounting
+
+The native-runner report now includes three independently addressed block classes: formula-generated, approximately 1% sparse-XOR residual, and deterministic random data. It records logical bytes, payload bytes, per-record framing bytes, total physical record bytes, and complete volume size after a second generation is appended. The cross-architecture comparator includes these fields, so a different representation choice, residual stream, digest or physical byte count fails comparison.
+
+The reported per-record cost includes the fixed record header and commit trailer. The volume-level size also includes the volume header and the second-generation record. It does not yet model filesystem allocation units, storage-device ECC, replication, or any external formula-library distribution cost. Those must be accounted for before making claims about deployed storage efficiency.
