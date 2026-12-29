@@ -37,8 +37,17 @@ jobs:
           ! grep -Eq 'def do_POST|def do_PUT|def do_DELETE' experiments/ops_console/telemetry_agent.py
           grep -q 'tool_calling' experiments/ops_console/telemetry_agent.py
           grep -q 'audio_services' experiments/ops_console/telemetry_agent.py
-      - name: Dashboard asset smoke test
+      - name: Dashboard asset and JavaScript syntax test
         run: |
           set -euo pipefail
           test -s experiments/ops_console/index.html
           grep -q 'MatrixFlow Operations Console' experiments/ops_console/index.html
+          python - <<'PY' > /tmp/matrixflow-dashboard.js
+          from pathlib import Path
+          import re
+          html = Path("experiments/ops_console/index.html").read_text()
+          scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+          assert len(scripts) == 1, "expected one inline dashboard script"
+          print(scripts[0])
+          PY
+          node --check /tmp/matrixflow-dashboard.js
