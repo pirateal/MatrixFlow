@@ -4,14 +4,25 @@ import io
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from bbs import BBS, Handler, initialise
-from task_worker import execute, run_once
+from task_worker import _request, execute, run_once
 
 
 class TaskWorkerTest(unittest.TestCase):
+    def test_transport_retry_reuses_the_same_claim_request(self):
+        with patch("task_worker.api",
+                   side_effect=[RuntimeError("Cannot reach BBS: timed out"), {"task": None}]) as call:
+            with patch("task_worker.time.sleep"):
+                result = _request("http://bbs", "token", "POST", "/api/v1/tasks/claim",
+                                  {"request_id": "stable-claim"})
+        self.assertEqual(result, {"task": None})
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(call.call_args_list[0].args, call.call_args_list[1].args)
+
     def test_sha256_operation(self):
         result = execute({"operation": "sha256", "data": "MatrixFlow"})
         self.assertEqual(result["sha256"], hashlib.sha256(b"MatrixFlow").hexdigest())
@@ -56,7 +67,7 @@ class TaskWorkerTest(unittest.TestCase):
             thread.start()
             try:
                 url = f"http://127.0.0.1:{server.server_port}"
-                submitted = run_once(url, tokens["AGENT-01"])
+                submitted = run_once(url, tokens["AGENT-01"], request_id="http-worker-test")
                 self.assertEqual(submitted["status"], "submitted")
                 self.assertTrue(submitted["result"]["ok"])
                 self.assertEqual(
