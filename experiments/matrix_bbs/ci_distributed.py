@@ -18,8 +18,15 @@ from urllib.request import Request, urlopen
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from bbs import SCHEMA, connect, digest, now  # noqa: E402
+from task_worker import execute, run_once as run_task_once  # noqa: E402
 
 AGENTS = ("AGENT-01", "AGENT-02", "AGENT-03")
+TASK_PROJECT = "distributed-execution"
+TASK_PAYLOADS = {
+    "AGENT-01": {"operation": "sha256", "data": "MatrixFlow remote task from AGENT-01"},
+    "AGENT-02": {"operation": "sum_i64", "values": [17, -4, 29, 100, -12, 3]},
+    "AGENT-03": {"operation": "sha256", "data": "MatrixFlow remote task from AGENT-03"},
+}
 
 
 def ci_token(run_id: str, sha: str, principal: str) -> str:
@@ -46,6 +53,20 @@ def seed(db: str, run_id: str, sha: str) -> None:
     c.commit()
     c.close()
     print(json.dumps({"event": "BBS_CI_DATABASE_SEEDED", "principals": len(principals)}), flush=True)
+
+
+def create_tasks(url: str, run_id: str, sha: str) -> None:
+    token = ci_token(run_id, sha, "HUMAN-ADMIN")
+    wait_for_service(url, token, 30)
+    created = []
+    for agent in AGENTS:
+        task = request(
+            url, token, "POST", "/api/v1/tasks",
+            {"project": TASK_PROJECT, "title": f"distributed operation for {agent}",
+             "payload": TASK_PAYLOADS[agent], "assigned_to": agent},
+        )
+        created.append({"id": task["id"], "assigned_to": task["assigned_to"]})
+    print(json.dumps({"event": "BBS_DISTRIBUTED_TASKS_CREATED", "tasks": created}), flush=True)
 
 
 def request(url: str, token: str, method: str, path: str, payload=None):
@@ -130,8 +151,27 @@ def agent(args) -> None:
     print(json.dumps({"event": "BBS_AGENT_EXCHANGE_PASS", "agent": args.agent,
                       "visible_messages": len(final_posts)}), flush=True)
 
+    # Each agent now claims and executes its own task against the controller's
+    # shared task queue over the real inter-runner TUN/HTTP path.
+    deadline = time.monotonic() + args.timeout
+    submitted = None
+    while time.monotonic() < deadline and submitted is None:
+        submitted = run_task_once(args.url, token)
+        if submitted is None:
+            time.sleep(1)
+    if submitted is None:
+        raise TimeoutError(f"{args.agent} did not receive its assigned remote task")
+    if submitted["status"] != "submitted" or submitted["assigned_to"] != args.agent:
+        raise AssertionError(f"unexpected submitted task state: {submitted}")
+    result = submitted.get("result") or {}
+    if result.get("ok") is not True or result.get("output") != execute(TASK_PAYLOADS[args.agent]):
+        raise AssertionError(f"remote task returned an incorrect result: {result}")
+    print(json.dumps({"event": "BBS_REMOTE_TASK_SUBMITTED", "agent": args.agent,
+                      "runner": args.runner, "task_id": submitted["id"],
+                      "operation": TASK_PAYLOADS[args.agent]["operation"]}), flush=True)
 
-def verify(db: str, report: str) -> None:
+
+def verify(db: str, report: str, run_id: str, sha: str, url: str) -> None:
     c = connect(db)
     rows = c.execute(
         """SELECT p.id,p.parent_id,p.body,u.name author
@@ -149,6 +189,25 @@ def verify(db: str, report: str) -> None:
             f"unexpected durable state: roots={root_authors}, replies={len(replies)}, "
             f"posts={len(posts)}, audit={audit_count}"
         )
+    admin_token = ci_token(run_id, sha, "HUMAN-ADMIN")
+    task_list = request(url, admin_token, "GET", "/api/v1/tasks")["tasks"]
+    distributed_tasks = [t for t in task_list if t["project"] == TASK_PROJECT]
+    if len(distributed_tasks) != len(AGENTS):
+        raise AssertionError(f"expected {len(AGENTS)} distributed tasks, found {len(distributed_tasks)}")
+    task_verifications = []
+    for task in distributed_tasks:
+        expected = execute(task["payload"])
+        submitted = task.get("result") or {}
+        if task["status"] != "submitted" or submitted.get("ok") is not True:
+            raise AssertionError(f"task {task['id']} was not successfully submitted: {task}")
+        if submitted.get("worker") != task["assigned_to"] or submitted.get("output") != expected:
+            raise AssertionError(f"task {task['id']} result/worker mismatch: {submitted}")
+        checked = request(url, admin_token, "POST", f"/api/v1/tasks/{task['id']}/verify", {"accepted": True})
+        if checked["status"] != "completed":
+            raise AssertionError(f"task {task['id']} did not reach completed: {checked}")
+        task_verifications.append({"id": task["id"], "worker": task["assigned_to"],
+                                   "operation": task["payload"]["operation"],
+                                   "status": checked["status"], "result": submitted["output"]})
     result = {
         "status": "pass",
         "transport": "MatrixFlow authenticated TLS/MuxTunnel IPv4 TUN overlay",
@@ -158,6 +217,9 @@ def verify(db: str, report: str) -> None:
         "threaded_replies": len(replies),
         "durable_posts": len(posts),
         "audit_events": audit_count,
+        "remote_tasks_created": len(distributed_tasks),
+        "remote_tasks_verified": len(task_verifications),
+        "remote_task_results": task_verifications,
         "posts": posts,
     }
     Path(report).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
@@ -180,16 +242,25 @@ def main():
     a.add_argument("--run-id", required=True)
     a.add_argument("--sha", required=True)
     a.add_argument("--timeout", type=int, default=240)
+    t = sub.add_parser("create-tasks")
+    t.add_argument("--url", default="http://127.0.0.1:8787")
+    t.add_argument("--run-id", required=True)
+    t.add_argument("--sha", required=True)
     v = sub.add_parser("verify")
     v.add_argument("--db", required=True)
     v.add_argument("--report", required=True)
+    v.add_argument("--run-id", required=True)
+    v.add_argument("--sha", required=True)
+    v.add_argument("--url", default="http://127.0.0.1:8787")
     args = parser.parse_args()
     if args.mode == "seed":
         seed(args.db, args.run_id, args.sha)
+    elif args.mode == "create-tasks":
+        create_tasks(args.url, args.run_id, args.sha)
     elif args.mode == "agent":
         agent(args)
     else:
-        verify(args.db, args.report)
+        verify(args.db, args.report, args.run_id, args.sha, args.url)
 
 
 if __name__ == "__main__":
