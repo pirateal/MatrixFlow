@@ -111,7 +111,7 @@ jobs:
           sys.path.insert(0, "experiments/network_node")
           from reverse_tcp_bridge import resolve_doh
           host = urllib.parse.urlsplit(sys.argv[1]).hostname
-          deadline = time.monotonic() + 110
+          deadline = time.monotonic() + 300
           last = []
           last_error = None
           while time.monotonic() < deadline:
@@ -122,6 +122,11 @@ jobs:
               except OSError as exc:
                   last_error = repr(exc)
               last = resolve_doh(host, timeout=5)
+              print("MATRIXFLOW_INGRESS_DNS_RETRY", {
+                  "system_dns": last_error,
+                  "doh_addresses": last,
+                  "attempt_elapsed_seconds": round(300 - max(0, deadline - time.monotonic()), 1),
+              }, flush=True)
               for address in last:
                   try:
                       with socket.create_connection((address, 443), timeout=4):
