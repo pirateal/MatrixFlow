@@ -77,24 +77,32 @@ jobs:
           {
             "$schema": "https://opencode.ai/config.json",
             "model": "ollama/lfm2.5:8b",
-            "permissions": [
-              { "action": "shell", "resource": "*", "effect": "deny" },
-              { "action": "shell", "resource": "python -m unittest *", "effect": "allow" },
-              { "action": "shell", "resource": "git status *", "effect": "allow" },
-              { "action": "shell", "resource": "git diff *", "effect": "allow" },
-              { "action": "read", "resource": "*", "effect": "allow" },
-              { "action": "read", "resource": "*.env", "effect": "deny" },
-              { "action": "read", "resource": "*.env.*", "effect": "deny" },
-              { "action": "glob", "resource": "*", "effect": "allow" },
-              { "action": "grep", "resource": "*", "effect": "allow" },
-              { "action": "edit", "resource": "*", "effect": "allow" },
-              { "action": "edit", "resource": "test_calculator.py", "effect": "deny" },
-              { "action": "external_directory", "resource": "*", "effect": "deny" },
-              { "action": "websearch", "resource": "*", "effect": "deny" },
-              { "action": "webfetch", "resource": "*", "effect": "deny" },
-              { "action": "subagent", "resource": "*", "effect": "deny" },
-              { "action": "question", "resource": "*", "effect": "deny" }
-            ]
+            "permission": {
+              "*": "deny",
+              "bash": {
+                "*": "deny",
+                "python -m unittest *": "allow",
+                "git status *": "allow",
+                "git diff *": "allow"
+              },
+              "read": {
+                "*": "allow",
+                "*.env": "deny",
+                "*.env.*": "deny"
+              },
+              "edit": {
+                "*": "allow",
+                "test_calculator.py": "deny",
+                "opencode.json": "deny"
+              },
+              "glob": "allow",
+              "grep": "allow",
+              "external_directory": "deny",
+              "websearch": "deny",
+              "webfetch": "deny",
+              "task": "deny",
+              "question": "deny"
+            }
           }
           JSON
           git add calculator.py test_calculator.py opencode.json
