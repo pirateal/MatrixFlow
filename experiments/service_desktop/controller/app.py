@@ -94,6 +94,30 @@ def create_app(
     )
     app.state.engine = engine
 
+    app.state.mux_bridge = None
+
+    @app.on_event("startup")
+    def start_mux_bridge():
+        if os.getenv("MATRIXFLOW_MUX_ENABLED", "false").lower() != "true":
+            return
+        from mux_bridge import MuxBridgeServer
+        certfile = os.getenv("MATRIXFLOW_MUX_CERT", "/run/matrixflow/mux/server.crt")
+        keyfile = os.getenv("MATRIXFLOW_MUX_KEY", "/run/matrixflow/mux/server.key")
+        bridge = MuxBridgeServer(
+            os.getenv("MATRIXFLOW_MUX_BIND", "0.0.0.0"),
+            int(os.getenv("MATRIXFLOW_MUX_PORT", "9445")),
+            certfile, keyfile, local_session,
+            api_host="127.0.0.1", api_port=8000,
+        ).start()
+        app.state.mux_bridge = bridge
+
+    @app.on_event("shutdown")
+    def stop_mux_bridge():
+        bridge = app.state.mux_bridge
+        if bridge is not None:
+            bridge.close()
+
+
     def operator_session(request: Request, x_csrf_token: str | None = Header(default=None)):
         if request.session.get("operator") is not True:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="operator login required")
