@@ -8,7 +8,6 @@ on:
       - "experiments/network_node/ingress_watchdog.py"
       - "experiments/network_node/ingress_watchdog_test.py"
       - ".github/workflows/matrixflow-ops-console-ingress-qualification.yml"
-      - "docs/ops_console/INGRESS_QUALIFICATION_LEDGER.md"
   workflow_dispatch:
 
 permissions:
@@ -16,7 +15,7 @@ permissions:
 
 concurrency:
   group: matrixflow-ops-console-ingress-qualification
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   preflight:
