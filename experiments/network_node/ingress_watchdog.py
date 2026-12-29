@@ -22,6 +22,7 @@ from secure_tls_stream import TLSByteStream, certificate_sha256
 
 _CLOUDFLARE_RE = re.compile(r"https://([A-Za-z0-9.-]+\.trycloudflare\.com)")
 _PINGGY_RE = re.compile(r"tcp://([A-Za-z0-9.-]+):(\d{1,5})")
+_PINGGY_HTTP_RE = re.compile(r"https://([A-Za-z0-9.-]+\.a\.pinggy\.link)")
 
 
 def endpoint_from_line(provider, line):
@@ -41,6 +42,11 @@ def endpoint_from_line(provider, line):
         if not 1 <= port <= 65535:
             return None
         return "ws://" + match.group(1).lower() + ":" + str(port) + "/mfrpc"
+    if provider == "pinggy-http":
+        match = _PINGGY_HTTP_RE.search(line)
+        if not match:
+            return None
+        return "wss://" + match.group(1).lower() + "/mfrpc"
     raise ValueError("unsupported ingress provider: " + str(provider))
 
 
@@ -166,7 +172,21 @@ def command_for(provider, port):
             "cloudflared", "tunnel", "--url", f"http://127.0.0.1:{port}",
             "--no-autoupdate", "--loglevel", "info",
         ]
+    if provider == "pinggy-http":
+        # Default Pinggy mode provides public HTTP/HTTPS URLs and forwards
+        # HTTP requests, including WebSocket upgrades, to this local origin.
+        return [
+            "ssh", "-T",
+            "-o", "BatchMode=yes",
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=5",
+            "-o", "ServerAliveCountMax=2",
+            "-p", "443", "-R0:127.0.0.1:" + str(port),
+            "free.pinggy.io",
+        ]
     if provider == "pinggy":
+        # Preserve the existing raw TCP MatrixFlow relay mode.
         return [
             "ssh", "-T",
             "-o", "BatchMode=yes",
@@ -391,7 +411,7 @@ def supervise(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("provider", choices=("cloudflare", "pinggy"))
+    parser.add_argument("provider", choices=("cloudflare", "pinggy", "pinggy-http"))
     parser.add_argument("--local-port", type=int, default=8766)
     parser.add_argument("--state-file", required=True)
     parser.add_argument("--startup-timeout", type=float, default=90)
@@ -399,7 +419,7 @@ def main():
     parser.add_argument("--health-interval", type=float, default=1.0)
     parser.add_argument("--health-check-interval", type=float, default=15.0)
     parser.add_argument("--health-check-timeout", type=float, default=10.0)
-    parser.add_argument("--fallback-provider", choices=("cloudflare", "pinggy"), default=None)
+    parser.add_argument("--fallback-provider", choices=("cloudflare", "pinggy", "pinggy-http"), default=None)
     parser.add_argument("--fallback-on-injected-drop", action="store_true",
                         help="test-only: switch to fallback provider after the injected drop")
     parser.add_argument("--tls-cert", default=None,
