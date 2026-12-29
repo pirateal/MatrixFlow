@@ -1,0 +1,118 @@
+name: MatrixFlow Reversible Storage Research Lab
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-reversible-multidimensional-storage-v1
+    paths:
+      - "experiments/fractal_storage/**"
+      - "experiments/reversible_storage/**"
+      - ".github/workflows/matrixflow-reversible-storage-lab.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-reversible-storage-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  storage-experiment:
+    name: "Reversible storage / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - name: Checkout reference and experiment
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned numerical dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check numpy==2.2.6 Pillow==11.2.1
+      - name: Check native runner architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          python -c "import platform; print('MATRIXFLOW_RUNNER_ARCH=' + platform.machine())"
+      - name: Run original reference tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/fractal_storage/test_fractal_model_storage.py
+          python experiments/reversible_storage/test_tape_volume.py
+      - name: Regenerate and verify exact 8K Mandelbrot baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reversible-results/${{ matrix.profile }}/baseline
+          cc -O3 -std=c11 -fPIC -shared -fno-fast-math -ffp-contract=off \
+            experiments/fractal_storage/mandelbrot_kernel.c \
+            -o "$RUNNER_TEMP/libmatrixflow_mandelbrot.so"
+          python experiments/fractal_storage/fractal_model_storage.py \
+            --input-image Architecture.png \
+            --output-dir reversible-results/${{ matrix.profile }}/baseline \
+            --label "${{ matrix.profile }}" \
+            --kernel-library "$RUNNER_TEMP/libmatrixflow_mandelbrot.so" \
+            --kernel-source experiments/fractal_storage/mandelbrot_kernel.c
+      - name: Sweep inverse-fractal coding and write a multidimensional volume
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/reversible_storage/ifs_sweep.py \
+            --input-image Architecture.png \
+            --output-dir "reversible-results/${{ matrix.profile }}/sweep" \
+            --label "${{ matrix.profile }}"
+          python -m json.tool \
+            "reversible-results/${{ matrix.profile }}/sweep/reversible-storage-report-${{ matrix.profile }}.json" \
+            > /dev/null
+      - name: Upload reproducible benchmark and volume
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-reversible-storage-${{ matrix.profile }}
+          path: reversible-results/${{ matrix.profile }}/
+          if-no-files-found: error
+          retention-days: 14
+
+  cross-architecture:
+    name: Cross-architecture exact storage verification
+    needs: storage-experiment
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install validation dependencies
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6 Pillow==11.2.1
+      - name: Download x86-64 and ARM64 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: matrixflow-reversible-storage-*
+          path: artifacts
+          merge-multiple: false
+      - name: Compare storage reports and volume hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/reversible_storage/compare_cross_arch.py \
+            artifacts/matrixflow-reversible-storage-ubuntu-x64/sweep/reversible-storage-report-ubuntu-x64.json \
+            artifacts/matrixflow-reversible-storage-ubuntu-arm64/sweep/reversible-storage-report-ubuntu-arm64.json
