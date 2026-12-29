@@ -1,43 +1,57 @@
-# MatrixFlow Service Desktop — Stage 1
+# MatrixFlow Service Desktop
 
-This directory contains the first executable desktop/controller foundation.
+The Service Desktop is a browser-based control environment for a persistent MatrixFlow controller and independently enrolled Ubuntu workers.
 
 ## Local development
 
 Requirements: Docker Compose and a recent browser.
 
 1. Copy `.env.example` to `.env`.
-2. Set unique values for `MATRIXFLOW_ADMIN_PASSWORD`, `MATRIXFLOW_SESSION_SECRET` and `MATRIXFLOW_WORKER_ENROLLMENT_TOKEN`.
-3. Run `docker compose up --build`.
+2. Set unique values for the database password, operator password, session secret and worker enrollment token.
+3. Run `docker compose up --build -d`.
 4. Open `http://localhost:8080`.
 
-The UI and API are served from one origin. PostgreSQL is persistent in the named Compose volume `matrixflow_pgdata`. The API runs Alembic migrations before startup.
+Stop with `docker compose down`. PostgreSQL data is stored in the named Compose volume.
 
-## Stage 1 features
+## Current implementation
 
-- Operator login and cookie session.
-- CSRF protection for state-changing operator endpoints.
-- Worker enrollment using a bootstrap bearer credential.
-- Authenticated worker inventory.
-- React desktop shell with Home and Machines views.
-- PostgreSQL schema migration and test suite.
+### Stage 1 — qualified
+- Operator login, cookie session and CSRF-protected logout.
+- PostgreSQL schema migrations.
+- React desktop shell and browser gateway.
+- Bootstrap worker enrollment and authenticated worker inventory.
+- Full Compose browser/API/database smoke qualification.
 
-This is a development deployment. Do not publish it through Cloudflare until the existing domain's Access policy, secret injection, TLS, origin restrictions and external acceptance checks have been configured.
+### Stage 2 — worker presence foundation
+- Per-worker bearer credentials stored as hashes by the controller.
+- Credential rotation on re-enrollment.
+- Authenticated worker heartbeat endpoint.
+- Live/stale worker state and CPU/RAM aggregate inventory.
+- Linux worker inventory daemon for x86-64 and ARM64.
+- Worker daemon is telemetry-only: no remote shell or arbitrary command execution.
 
-## Current limits
+See [Stage 2 Worker Fabric](../../docs/service-desktop/STAGE2_WORKER_FABRIC.md) for enrollment, daemon installation and security boundaries.
 
-- No automatic primary/standby promotion or database replication.
-- No production worker certificate issuance or persistent worker daemon yet.
-- No arbitrary remote shell or public worker/model endpoint.
-- Worker registration is a Stage 1 API qualification path, not yet proof of a connected MatrixFlow worker fabric.
-- Applications shown as planned are clearly labelled as not yet implemented.
+## Worker daemon quick start
 
+First enrollment:
 
-## Qualification
+```bash
+python3 worker/matrixflow_worker.py \
+  --controller https://YOUR-CONTROLLER-HOST \
+  --worker-id worker-01 \
+  --display-name "Ubuntu worker 01" \
+  --enrollment-token "$MATRIXFLOW_WORKER_ENROLLMENT_TOKEN"
+```
 
-- Stage 1 API tests and frontend build passed: [run #52585902558](https://github.com/pirateal/MatrixFlow/actions/runs/52585902558).
-- PostgreSQL 16 migration and schema inspection passed with the full Stage 1 suite: [run #52586051946](https://github.com/pirateal/MatrixFlow/actions/runs/52586051946).
+Subsequent starts use the saved credential:
 
-- Full Compose stack and browser/API smoke passed: [run #52586347043](https://github.com/pirateal/MatrixFlow/actions/runs/52586347043).
+```bash
+python3 worker/matrixflow_worker.py --controller https://YOUR-CONTROLLER-HOST --worker-id worker-01
+```
 
-These are CI qualification results, not proof of a persistent production deployment or external Cloudflare access.
+For localhost-only testing, pass `--allow-http-localhost` with `http://127.0.0.1:8080`.
+
+## Deployment boundary
+
+The local address is not a public service. Before Cloudflare publication, configure the existing domain, Cloudflare Access, origin restrictions, HTTPS, secret injection, backups and external acceptance tests. Do not expose worker enrollment, heartbeat, raw Ollama or arbitrary worker services to the public browser ingress.
