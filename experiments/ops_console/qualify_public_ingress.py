@@ -575,12 +575,18 @@ def self_test() -> None:
     assert seen == ["localhost.run", "cloudflare"]
 
     seen.clear()
+    assert verified_warm_standbys(
+        "pinggy", PROVIDER_ORDER, standby_processes, standby_urls, verify_standby
+    ) == ["localhost.run", "cloudflare"]
+    assert seen == ["localhost.run", "cloudflare"]
+
+    seen.clear()
     def reject_all(url, provider):
         seen.append(provider)
         return False
-    assert find_verified_standby(
+    assert verified_warm_standbys(
         "pinggy", PROVIDER_ORDER, standby_processes, standby_urls, reject_all
-    ) is None
+    ) == []
     assert seen == ["localhost.run", "cloudflare"]
     print("PUBLIC_INGRESS_QUALIFIER_SELF_TEST_PASS")
 def _handle_termination(_signum, _frame) -> None:
@@ -624,6 +630,29 @@ def find_verified_standby(
         if verifier(url, provider):
             return provider
     return None
+
+
+def verified_warm_standbys(
+    current_provider: str,
+    provider_order: tuple[str, ...],
+    processes: dict[str, subprocess.Popen[str]],
+    candidates: dict[str, str],
+    verifier,
+) -> list[str]:
+    """Return every live standby that passes fresh public verification."""
+    if current_provider not in provider_order:
+        raise ValueError("current provider is not in provider order")
+    start = provider_order.index(current_provider)
+    verified: list[str] = []
+    for offset in range(1, len(provider_order)):
+        provider = provider_order[(start + offset) % len(provider_order)]
+        process = processes.get(provider)
+        url = candidates.get(provider)
+        if process is None or process.poll() is not None or not url:
+            continue
+        if verifier(url, provider):
+            verified.append(provider)
+    return verified
 
 
 def attempt_provider(provider: str, runner) -> tuple[subprocess.Popen[str], str] | None:
@@ -722,22 +751,18 @@ def main() -> int:
                     )
                     return verify_public(url, provider, timeout=60)
 
-                promoted = find_verified_standby(
+                verified_standbys = verified_warm_standbys(
                     failed_provider,
                     PROVIDER_ORDER,
                     processes,
                     candidates,
                     verify_standby,
                 )
-                if promoted is not None:
-                    # The selected standby has passed fresh DNS and HTTPS
-                    # checks; keep it and retire the remaining redundant links.
-                    for provider in list(processes):
-                        if provider != promoted:
-                            stop_process(processes.pop(provider, None))
-                            candidates.pop(provider, None)
-                else:
-                    for provider in list(processes):
+                promoted = verified_standbys[0] if verified_standbys else None
+                # Retire only the standbys which failed re-verification. Keep
+                # every healthy one running for the next promotion.
+                for provider in list(processes):
+                    if provider not in verified_standbys:
                         stop_process(processes.pop(provider, None))
                         candidates.pop(provider, None)
 
