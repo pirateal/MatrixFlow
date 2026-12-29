@@ -70,6 +70,18 @@ In addition to the earlier recovery run 52460396535:
 - Both transports carried all 12 directed transfers in each generation, 16,431 bytes each with SHA-256 verification, all four workers reauthenticated to the new generation, and all workers completed successfully.
 - These runs establish equivalence for the tested four-node worker-disconnect recovery path. Pinggy remains an experimental temporary ingress; Cloudflare Quick Tunnel remains the established baseline. Neither is a production named tunnel configuration.
 
+## Failure-quorum isolation correction — 2026-12-29
+
+Hosted recovery logs exposed a controller lifecycle defect: after the first MuxTunnel failure set `generation_failed`, every worker's socketserver handler returned from `handle_worker`. The server then closed the other three healthy worker sockets. The controller consequently counted a single worker fault as four failed links and emitted a false `relay_wide=true`.
+
+This did not break the worker-recovery traffic test, but it invalidated the distinction between an isolated worker fault and a real ingress outage. The handler lifecycle has been corrected:
+- Commit `ee582b6f7381e62fdbb423b59cb5393c2bb754a7` adds a generation-scoped drain event and keeps established handlers alive after a Mux failure.
+- The supervisor closes the old generation's MuxTunnels and streams first, then signals the old generation's handlers to exit.
+- Commit `b39da09cb934db5d04a65a4cb1f8547c3b365e96` adds tests for worker-failure isolation and final controller shutdown.
+- Hosted preflight [run 52464302556](https://github.com/pirateal/MatrixFlow/actions/runs/52464302556) passed; the updated `tun_mux_overlay_test.py` suite ran 16 tests, including both handler-lifecycle cases.
+- The first ingress-restart attempt [run 52463287073](https://github.com/pirateal/MatrixFlow/actions/runs/52463287073) was cancelled by a subsequent branch update before its relay-drop phase; it is not a relay-failover result.
+- Replacement qualifications [run 52464302657](https://github.com/pirateal/MatrixFlow/actions/runs/52464302657) and [run 52464322283](https://github.com/pirateal/MatrixFlow/actions/runs/52464322283) use the corrected handler lifecycle. They are in progress; no Cloudflare ingress process-restart pass is claimed yet.
+
 ## Ingress-process restart qualification — active, not yet passed
 
 The new implementation adds `experiments/network_node/ingress_watchdog.py`, which supervises Cloudflare or Pinggy tunnel processes, parses a changing endpoint, and atomically publishes the latest endpoint plus a tunnel generation in a state file. The controller now optionally consumes that state file and can distinguish a single worker session loss from a relay-wide outage by collecting per-worker MuxTunnel failure callbacks.
@@ -80,7 +92,7 @@ Commits:
 - `1b74a1307ceabb2a510833d9a5bf46ee22dec129` — controller consumes replacement ingress state and tracks relay-wide worker failure quorum.
 - `7c87e43709dc858e5ad564b963e2ad8759f9e212` — three-generation Cloudflare relay-failure workflow.
 
-[Cloudflare ingress-restart qualification run 52463287073](https://github.com/pirateal/MatrixFlow/actions/runs/52463287073) has passed its initial preflight and is queued/running. It deliberately terminates the first Cloudflare Quick Tunnel after 420 seconds, expects a new endpoint to be obtained, and requires the controller to reform generation 3 after the first worker-disconnect recovery in generation 2. Do not mark relay restart recovery achieved until logs show the watchdog's injected drop, a new ingress endpoint generation, relay-wide failure quorum, generation-3 rendezvous and four-worker authentication, 12 generation-3 directed transfers, clean worker completion, and all six jobs successful.
+The first Cloudflare ingress-restart attempt [run 52463287073](https://github.com/pirateal/MatrixFlow/actions/runs/52463287073) was cancelled by a later branch update before the forced relay-drop phase. Replacement runs [52464302657](https://github.com/pirateal/MatrixFlow/actions/runs/52464302657) and [52464322283](https://github.com/pirateal/MatrixFlow/actions/runs/52464322283) use the corrected handler lifecycle. They deliberately terminate the first Cloudflare Quick Tunnel after 420 seconds, expect a replacement endpoint, and require the controller to reform generation 3. Do not mark relay restart recovery achieved until logs show the watchdog's injected drop, a new ingress endpoint generation, relay-wide failure quorum based on all four actual transport failures, generation-3 rendezvous and four-worker authentication, 12 generation-3 directed transfers, clean worker completion, and all six jobs successful.
 
 ## Recovery qualification PASSED — 2026-12-29 06:02 UTC
 
