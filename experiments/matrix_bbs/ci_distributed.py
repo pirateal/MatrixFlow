@@ -84,9 +84,26 @@ def wait_for(url: str, token: str, expected_posts: int, expected_replies: int, t
     raise TimeoutError(f"timed out waiting for BBS state: {last_error}")
 
 
+def wait_for_service(url: str, token: str, timeout: int):
+    deadline = time.monotonic() + timeout
+    last_error = "not attempted"
+    while time.monotonic() < deadline:
+        try:
+            health = request(url, token, "GET", "/health")
+            if health.get("ok") is True:
+                return request(url, token, "GET", "/api/v1/me")
+            last_error = "health endpoint did not report ready"
+        except Exception as exc:
+            last_error = str(exc)
+        time.sleep(2)
+    raise TimeoutError(f"BBS service/route did not become ready: {last_error}")
+
+
 def agent(args) -> None:
     token = ci_token(args.run_id, args.sha, args.agent)
-    me = request(args.url, token, "GET", "/api/v1/me")
+    # Workers start concurrently. The TUN link and BBS process may not yet
+    # be ready when this client starts, so retry the first authenticated call.
+    me = wait_for_service(args.url, token, args.timeout)
     if me["name"] != args.agent or me["kind"] != "agent":
         raise AssertionError(f"identity mismatch: {me}")
     created = request(
