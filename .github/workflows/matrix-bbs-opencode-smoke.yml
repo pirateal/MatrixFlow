@@ -35,17 +35,19 @@ jobs:
       - name: Install and start Ollama with 64K context
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
-          pkill -x ollama || true
+          # Stop the installer-created system service; it uses the default 4K context.
+          sudo systemctl disable --now ollama.service || true
+          sudo systemctl stop ollama.service || true
           (OLLAMA_CONTEXT_LENGTH=65536 OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_HOST=127.0.0.1:11434 nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 </dev/null &)
           for attempt in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
               ollama --version
-              exit 0
+              break
             fi
             sleep 2
           done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null || { cat "$RUNNER_TEMP/ollama.log"; exit 1; }
           cat "$RUNNER_TEMP/ollama.log"
-          exit 1
 
       - name: Download LFM2.5 8B
         run: |
@@ -111,7 +113,7 @@ jobs:
 
       - name: Verify Ollama allocated 64K context
         run: |
-          curl -fsS http://127.0.0.1:11434/api/generate             -H "Content-Type: application/json"             -d '{"model":"lfm2.5:8b","prompt":"","stream":false,"keep_alive":"30m"}'             > "$RUNNER_TEMP/model-preload.json"
+          curl -fsS http://127.0.0.1:11434/api/generate             -H "Content-Type: application/json"             -d '{"model":"lfm2.5:8b","prompt":"","stream":false,"keep_alive":"30m","options":{"num_ctx":65536}}'             > "$RUNNER_TEMP/model-preload.json"
           ollama ps | tee "$RUNNER_TEMP/ollama-ps-before.txt"
           python - <<'PY'
           import json, urllib.request
