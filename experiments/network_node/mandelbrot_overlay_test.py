@@ -145,11 +145,13 @@ def main():
                 ports=port_map,
                 timeout=10,
                 image_path=image_path,
+                scheduler="static",
             )
             png = Path(image_path).read_bytes()
             assert png.startswith(b"\x89PNG\r\n\x1a\n")
             assert struct.unpack(">II", png[16:24]) == (160, 120)
             assert report["image_file"]["image_file_bytes"] == len(png)
+        assert report["scheduler"] == "static"
         assert report["total_pixels"] == 160 * 120
         assert report["image_sha256"] == report["reference_sha256"]
         assert set(report["tiles"]) == {
@@ -165,7 +167,32 @@ def main():
                 "compression_seconds", "decompression_seconds",
                 "round_trip_seconds",
             ))
-        print("MANDELBROT_DISTRIBUTED_LOCAL_PASS", report)
+        dynamic_report = run_distributed_mandelbrot(
+            {
+                "worker-01": "127.0.0.1",
+                "worker-02": "127.0.0.1",
+                "worker-03": "127.0.0.1",
+                "worker-04": "127.0.0.1",
+            },
+            image_width=512,
+            image_height=4096,
+            max_iter=8,
+            ports=port_map,
+            timeout=10,
+            scheduler="dynamic",
+        )
+        assert dynamic_report["scheduler"] == "dynamic"
+        assert dynamic_report["tile_count"] == 8
+        assert dynamic_report["image_sha256"] == dynamic_report["reference_sha256"]
+        assert set(dynamic_report["tiles"]) == {
+            "worker-01", "worker-02", "worker-03", "worker-04"
+        }
+        assert all(tile["tile_count"] >= 1
+                   for tile in dynamic_report["tiles"].values())
+        assert sum(tile["tile_count"] for tile in dynamic_report["tiles"].values()) == 8
+        assert sum(tile["pixels"] for tile in dynamic_report["tiles"].values()) == 512 * 4096
+        print("MANDELBROT_DISTRIBUTED_STATIC_PASS", report)
+        print("MANDELBROT_DISTRIBUTED_DYNAMIC_PASS", dynamic_report)
     finally:
         for server, thread in servers.values():
             server.shutdown()

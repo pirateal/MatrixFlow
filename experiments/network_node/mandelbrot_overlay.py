@@ -9,7 +9,7 @@ import struct
 import time
 import zlib
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 PORT = 24001
 MAX_TILE_PIXELS = 262_144
@@ -341,13 +341,15 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
 
 def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
                                max_iter=96, port=PORT, ports=None, timeout=120,
-                               image_path=None):
-    """Render a four-region image using bounded tiles over the private overlay."""
+                               image_path=None, scheduler="dynamic"):
+    """Render verified Mandelbrot tiles with static stripes or dynamic work stealing."""
     nodes = list(node_ips)
     if len(nodes) != 4 or len(set(nodes)) != 4 or "worker-01" not in nodes:
         raise ValueError("the qualification requires four unique nodes including worker-01")
     if image_height % len(nodes):
         raise ValueError("image height must be divisible by worker count")
+    if scheduler not in ("static", "dynamic"):
+        raise ValueError("scheduler must be 'static' or 'dynamic'")
     if not (1 <= image_width <= MAX_IMAGE_DIMENSION and
             1 <= image_height <= MAX_IMAGE_DIMENSION):
         raise ValueError("image dimensions exceed supported limits")
@@ -360,14 +362,31 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
     rows_per_tile = max(1, min(MAX_IMAGE_DIMENSION, MAX_TILE_PIXELS // image_width))
     worker_rows = image_height // len(nodes)
     tasks = {}
-    for index, node in enumerate(nodes):
-        worker_y0 = index * worker_rows
-        worker_y1 = worker_y0 + worker_rows
-        for y0 in range(worker_y0, worker_y1, rows_per_tile):
-            tile_height = min(rows_per_tile, worker_y1 - y0)
-            task_id = "mandelbrot-g1-%s-y%d" % (node, y0)
+    if scheduler == "static":
+        # Preserve the original fixed-stripe policy as a benchmark baseline.
+        for index, node in enumerate(nodes):
+            worker_y0 = index * worker_rows
+            worker_y1 = worker_y0 + worker_rows
+            for y0 in range(worker_y0, worker_y1, rows_per_tile):
+                tile_height = min(rows_per_tile, worker_y1 - y0)
+                task_id = "mandelbrot-static-%s-y%d" % (node, y0)
+                tasks[task_id] = {
+                    "node": node,
+                    "task": {
+                        "task_id": task_id, "x0": 0, "y0": y0,
+                        "width": image_width, "height": tile_height,
+                        "image_width": image_width, "image_height": image_height,
+                        "max_iter": max_iter,
+                    },
+                }
+    else:
+        # Build one global queue. Tile boundaries obey the same pixel quota,
+        # but no worker owns a fixed image region.
+        for y0 in range(0, image_height, rows_per_tile):
+            tile_height = min(rows_per_tile, image_height - y0)
+            task_id = "mandelbrot-dynamic-y%d" % y0
             tasks[task_id] = {
-                "node": node,
+                "node": None,
                 "task": {
                     "task_id": task_id, "x0": 0, "y0": y0,
                     "width": image_width, "height": tile_height,
@@ -378,36 +397,68 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
 
     distributed_started = time.perf_counter()
     results = {}
-    # Bound per-peer pressure on the routed TCP overlay. The controller
-    # computes its own quarter with one local worker; each remote runner
-    # serves at most two concurrent tile RPCs.
+    # Keep the controller at one local compute slot and cap each remote
+    # runner at two in-flight RPCs. Dynamic mode replenishes the slot that
+    # finishes first, so faster workers naturally receive more tiles.
+    worker_slots = {
+        node: (1 if node == "worker-01" else 2)
+        for node in nodes
+    }
     executors = {
-        node: ThreadPoolExecutor(max_workers=1 if node == "worker-01" else 2)
+        node: ThreadPoolExecutor(max_workers=worker_slots[node])
         for node in nodes
     }
     futures = {}
+
+    def submit_task(node, task):
+        executor = executors[node]
+        future = (executor.submit(compute_tile, task) if node == "worker-01" else
+                  executor.submit(request_tile, node, node_ips[node], task,
+                                  port_map[node], timeout))
+        futures[future] = (node, task)
+
+    def record_result(future, node, task):
+        try:
+            value = future.result()
+        except Exception as exc:
+            raise RuntimeError(
+                "tile %s on %s failed: %s: %s" %
+                (task["task_id"], node, type(exc).__name__, exc)
+            ) from exc
+        results[task["task_id"]] = {
+            **{k: v for k, v in value.items() if k != "payload"},
+            "node": node, "payload": value["payload"],
+            "y0": task["y0"], "height": task["height"],
+        }
+
     try:
-        for task_id, entry in tasks.items():
-            node, task = entry["node"], entry["task"]
-            executor = executors[node]
-            future = (executor.submit(compute_tile, task) if node == "worker-01" else
-                      executor.submit(request_tile, node, node_ips[node], task,
-                                      port_map[node], timeout))
-            futures[future] = (node, task)
-        for future in as_completed(futures):
-            node, task = futures[future]
-            try:
-                value = future.result()
-            except Exception as exc:
-                raise RuntimeError(
-                    "tile %s on %s failed: %s: %s" %
-                    (task["task_id"], node, type(exc).__name__, exc)
-                ) from exc
-            results[task["task_id"]] = {
-                **{k: v for k, v in value.items() if k != "payload"},
-                "node": node, "payload": value["payload"],
-                "y0": task["y0"], "height": task["height"],
-            }
+        if scheduler == "static":
+            for entry in tasks.values():
+                submit_task(entry["node"], entry["task"])
+            while futures:
+                completed, _ = wait(futures, return_when=FIRST_COMPLETED)
+                for future in completed:
+                    node, task = futures.pop(future)
+                    record_result(future, node, task)
+        else:
+            pending_tasks = iter(tasks.values())
+            available_slots = [
+                node for node in nodes for _ in range(worker_slots[node])
+            ]
+
+            def replenish_slot(node):
+                entry = next(pending_tasks, None)
+                if entry is not None:
+                    submit_task(node, entry["task"])
+
+            for node in available_slots:
+                replenish_slot(node)
+            while futures:
+                completed, _ = wait(futures, return_when=FIRST_COMPLETED)
+                for future in completed:
+                    node, task = futures.pop(future)
+                    record_result(future, node, task)
+                    replenish_slot(node)
     finally:
         for executor in executors.values():
             executor.shutdown(wait=True, cancel_futures=True)
@@ -445,6 +496,9 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
         summary = {
             "worker": node, "tile_count": len(ordered),
             "y0": ordered[0]["y0"], "height": sum(item["height"] for item in ordered),
+            "row_segments": [
+                {"y0": item["y0"], "height": item["height"]} for item in ordered
+            ],
             "pixels": len(combined), "sha256": hashlib.sha256(combined).hexdigest(),
             "compute_seconds": round(sum(item.get("compute_seconds", 0.0)
                                          for item in ordered), 6),
@@ -454,9 +508,14 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
             summary[key] = round(sum(item.get(key, 0.0) for item in ordered), 6)
         worker_reports[node] = summary
 
+    worker_compute = [item["compute_seconds"] for item in worker_reports.values()]
     report = {
-        "workers": nodes, "image_width": image_width, "image_height": image_height,
+        "workers": nodes, "scheduler": scheduler, "worker_slot_limits": worker_slots,
+        "image_width": image_width, "image_height": image_height,
         "max_iter": max_iter, "total_pixels": len(image), "tile_count": len(results),
+        "max_to_min_worker_compute_ratio": round(
+            max(worker_compute) / max(min(worker_compute), 1e-9), 3
+        ),
         "max_tile_pixels": max(entry["task"]["width"] * entry["task"]["height"]
                                for entry in tasks.values()),
         "distributed_wall_seconds": round(distributed_seconds, 6),
