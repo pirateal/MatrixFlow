@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import base64
+import builtins
 import json
 import unittest
 
@@ -164,7 +165,7 @@ class DynamicDnsTests(unittest.TestCase):
 
     def test_cli_dry_run_never_calls_provider(self):
         output = []
-        original = ddns.print
+        original = builtins.print
         try:
             ddns.print = lambda value: output.append(value)
             code = ddns.main(["--provider", "desec", "--hostname", "node.example.org",
