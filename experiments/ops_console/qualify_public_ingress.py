@@ -552,6 +552,32 @@ def self_test() -> None:
         PROVIDER_ORDER,
         {"pinggy": FakeProcess(), "localhost.run": FakeProcess()},
     ) == "pinggy"
+
+    standby_processes = {
+        "cloudflare": FakeProcess(),
+        "localhost.run": FakeProcess(),
+    }
+    standby_urls = {
+        "cloudflare": "https://cloudflare.example",
+        "localhost.run": "https://localhost.example",
+    }
+    seen = []
+    def verify_standby(url, provider):
+        seen.append(provider)
+        return provider == "cloudflare"
+    assert find_verified_standby(
+        "pinggy", PROVIDER_ORDER, standby_processes, standby_urls, verify_standby
+    ) == "cloudflare"
+    assert seen == ["localhost.run", "cloudflare"]
+
+    seen.clear()
+    def reject_all(url, provider):
+        seen.append(provider)
+        return False
+    assert find_verified_standby(
+        "pinggy", PROVIDER_ORDER, standby_processes, standby_urls, reject_all
+    ) is None
+    assert seen == ["localhost.run", "cloudflare"]
     print("PUBLIC_INGRESS_QUALIFIER_SELF_TEST_PASS")
 def _handle_termination(_signum, _frame) -> None:
     raise KeyboardInterrupt
@@ -571,6 +597,28 @@ def next_warm_standby(
         process = processes.get(candidate)
         if process is not None and process.poll() is None:
             return candidate
+    return None
+
+
+def find_verified_standby(
+    current_provider: str,
+    provider_order: tuple[str, ...],
+    processes: dict[str, subprocess.Popen[str]],
+    candidates: dict[str, str],
+    verifier,
+) -> str | None:
+    """Return the next live standby whose public endpoint passes verification."""
+    if current_provider not in provider_order:
+        raise ValueError("current provider is not in provider order")
+    start = provider_order.index(current_provider)
+    for offset in range(1, len(provider_order)):
+        provider = provider_order[(start + offset) % len(provider_order)]
+        process = processes.get(provider)
+        url = candidates.get(provider)
+        if process is None or process.poll() is not None or not url:
+            continue
+        if verifier(url, provider):
+            return provider
     return None
 
 
