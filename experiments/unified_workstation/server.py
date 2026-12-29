@@ -117,7 +117,10 @@ def workspace_path(role: str, relative: str, *, write: bool = False) -> Path:
     if role not in ALLOWED_ROLES:
         raise ValueError("Unknown agent workspace.")
     rel = _safe_relative(relative)
-    base = (WORKSPACE_ROOT / role).resolve() if write else WORKSPACE_ROOT.resolve()
+    # Read and write both remain inside the named role's own directory.
+    # Cross-agent reads are performed by workspace_read after validating the
+    # role prefix; writes never accept another role's prefix.
+    base = (WORKSPACE_ROOT / role).resolve()
     target = (base / rel).resolve()
     if not _within(target, base):
         raise ValueError("Workspace path escaped its allowed root.")
