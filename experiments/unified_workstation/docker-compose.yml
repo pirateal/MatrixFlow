@@ -1,0 +1,66 @@
+services:
+  webtop:
+    image: lscr.io/linuxserver/webtop:ubuntu-xfce
+    container_name: matrixflow-unified-webtop
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PUID: \${PUID:-1000}
+      PGID: \${PGID:-1000}
+      TZ: \${TZ:-Australia/Sydney}
+      CUSTOM_USER: \${WEBTOP_USER:-operator}
+      PASSWORD: \${WEBTOP_PASSWORD:?Run setup_local.py to create a private desktop password}
+      TITLE: MatrixFlow Linux Desktop
+    volumes:
+      - ./state/webtop:/config
+      - ./state/workspaces:/workspace
+    ports:
+      - "127.0.0.1:3001:3000"
+    shm_size: "1gb"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 8s
+      retries: 5
+      start_period: 45s
+
+  code-server:
+    image: lscr.io/linuxserver/code-server:latest
+    container_name: matrixflow-unified-code
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PUID: \${PUID:-1000}
+      PGID: \${PGID:-1000}
+      TZ: \${TZ:-Australia/Sydney}
+      PASSWORD: \${CODE_SERVER_PASSWORD:?Run setup_local.py to create a private editor password}
+      SUDO_PASSWORD: \${CODE_SERVER_PASSWORD}
+      DEFAULT_WORKSPACE: /config/workspace
+      TITLE: MatrixFlow Agent Workspaces
+    volumes:
+      - ./state/code-server:/config
+      - ./state/workspaces:/config/workspace
+    ports:
+      - "127.0.0.1:8443:8443"
+    shm_size: "512mb"
+
+  # Optional CPU-only Ollama fallback. Prefer the host Ollama service on
+  # Windows when it is available so the workstation can use the host GPU.
+  ollama:
+    image: ollama/ollama:latest
+    container_name: matrixflow-unified-ollama
+    profiles: ["bundled-llm"]
+    restart: unless-stopped
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: "10m"
+    volumes:
+      - ollama-data:/root/.ollama
+    ports:
+      - "127.0.0.1:11435:11434"
+
+volumes:
+  ollama-data:
