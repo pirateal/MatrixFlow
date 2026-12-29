@@ -370,9 +370,13 @@ jobs:
             AGENT_NAME="AGENT-01"
             AGENT_ROLE="owner"
             [ "${{ matrix.role }}" = "agent-02" ] && AGENT_NAME="AGENT-02" && AGENT_ROLE="verifier"
+            echo "MATRIXFLOW_AGENT_TOKEN_FETCH_START=$AGENT_NAME"
+            curl --fail --silent --show-error --connect-timeout 5 --max-time 10 \
+              http://10.239.0.11:8788/health >/dev/null
+            echo "MATRIXFLOW_TOKEN_RELAY_HEALTH_OK=$AGENT_NAME"
             python encrypted_token_relay.py fetch \
               --url http://10.239.0.11:8788 --agent "$AGENT_NAME" \
-              --output-file "$RUNNER_TEMP/agent-token.enc" --timeout 300
+              --output-file "$RUNNER_TEMP/agent-token.enc" --timeout 90
             echo "MATRIXFLOW_AGENT_CREDENTIALS_RETRIEVED_VIA_PRIVATE_OVERLAY=$AGENT_NAME"
             openssl pkeyutl -decrypt -inkey "$RUNNER_TEMP/agent-private.pem" \
               -in "$RUNNER_TEMP/agent-token.enc" -out "$RUNNER_TEMP/agent-token.txt" \
@@ -381,9 +385,13 @@ jobs:
             MATRIX_AGENT_TOKEN="$(cat "$RUNNER_TEMP/agent-token.txt")"
             test -n "$MATRIX_AGENT_TOKEN"
             echo "::add-mask::$MATRIX_AGENT_TOKEN"
+            echo "MATRIXFLOW_AGENT_CREDENTIAL_DECRYPTED=$AGENT_NAME"
             rm -f "$RUNNER_TEMP/agent-private.pem" "$RUNNER_TEMP/agent-public.pem" \
               "$RUNNER_TEMP/agent-token.enc" "$RUNNER_TEMP/agent-token.txt"
-            curl -fsS "$MATRIXFLOW_BBS_URL/health" >/dev/null
+            echo "MATRIXFLOW_AGENT_BBS_HEALTH_START=$AGENT_NAME"
+            curl --fail --silent --show-error --connect-timeout 5 --max-time 10 \
+              "$MATRIXFLOW_BBS_URL/health" >/dev/null
+            echo "MATRIXFLOW_AGENT_BBS_HEALTH_OK=$AGENT_NAME"
             MATRIX_AGENT_TOKEN="$MATRIX_AGENT_TOKEN" \
             MATRIX_BBS_URL="$MATRIXFLOW_BBS_URL" \
             OLLAMA_MODEL="$OLLAMA_MODEL" \
