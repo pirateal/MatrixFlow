@@ -499,7 +499,11 @@ class OverlayController:
                 ).start()
             if not self.ready.wait(240):
                 raise TimeoutError("all four workers did not authenticate")
-            self.done.wait()
+            # A post-READY failure wakes every handler in this generation so
+            # the controller supervisor can drain the complete generation.
+            while not self.done.is_set():
+                if self.generation_failed.wait(0.25):
+                    break
 
         except Exception as exc:
             print(json.dumps({"event": "worker_session_error", "worker": node_id,
@@ -569,6 +573,48 @@ class OverlayController:
                                       "error": type(exc).__name__,
                                       "detail": str(exc)[:160]}), flush=True)
                     return
+
+    def drain_and_reform(self):
+        """Close every resource in a degraded generation and start a fresh epoch.
+
+        The caller must be the single controller supervisor. No worker is
+        admitted while the fence is DRAINING; old callbacks are fenced by the
+        generation/epoch pair before sockets are closed.
+        """
+        snapshot = self.generation_fence.snapshot()
+        if not self.generation_fence.begin_drain(
+                snapshot.generation, snapshot.epoch):
+            raise RuntimeError("only the degraded current generation can be drained")
+        with self.lock:
+            muxes = list(self.muxes.values())
+            pending = list(self.pending.values())
+            self.muxes.clear()
+            self.pending.clear()
+            keepalive = list(self.pending_keepalive_stop.values())
+            self.pending_keepalive_stop.clear()
+        for stop_event in keepalive:
+            stop_event.set()
+        for mux in muxes:
+            mux.close(graceful=True)
+        for stream in pending:
+            try:
+                stream.close()
+            except OSError:
+                pass
+        self.router.close()
+        # Reset every generation-scoped event and report by replacing the
+        # router rather than trying to reuse queues or sockets from old links.
+        self.router = OverlayRouter()
+        self.ready.clear()
+        self.generation_failed.clear()
+        self.generation_failure = None
+        next_generation = self.generation_fence.reform()
+        print(json.dumps({
+            "event": "OVERLAY_GENERATION_REFORMED",
+            "generation": next_generation.generation,
+            "epoch": next_generation.epoch,
+        }), flush=True)
+        return next_generation
 
     def close(self):
         if self.closed:
