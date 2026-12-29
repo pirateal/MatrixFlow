@@ -82,7 +82,7 @@ def main():
                 image_path=image_path,
             )
             png = Path(image_path).read_bytes()
-            assert png.startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+            assert png.startswith(b"\x89PNG\r\n\x1a\n")
             assert struct.unpack(">II", png[16:24]) == (160, 120)
             assert report["image_file"]["image_file_bytes"] == len(png)
         assert report["total_pixels"] == 160 * 120
