@@ -1,0 +1,285 @@
+name: MatrixFlow Cross-Runner Ollama BBS Agents
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrix-bbs-cross-runner-agent-v1
+    paths:
+      - "experiments/matrix_bbs/**"
+      - "experiments/network_node/tun_mux_overlay.py"
+      - ".github/workflows/matrixflow-cross-runner-ollama-agents.yml"
+      - "docs/matrix_bbs/CROSS_RUNNER_OLLAMA_AGENT_TEST.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-cross-runner-ollama-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: BBS and secure overlay preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrix-bbs-cross-runner-agent-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile BBS, adapter, agent and overlay
+        run: |
+          python -m py_compile \
+            experiments/matrix_bbs/bbs.py \
+            experiments/matrix_bbs/task_queue.py \
+            experiments/matrix_bbs/worker_pool.py \
+            experiments/matrix_bbs/bbs_ci_credentials.py \
+            experiments/matrix_bbs/seed_distributed_bbs.py \
+            experiments/matrix_bbs/ollama_tool_adapter.py \
+            experiments/matrix_bbs/ollama_distributed_agent.py \
+            experiments/network_node/tcp_mux.py \
+            experiments/network_node/reverse_tcp_bridge.py \
+            experiments/network_node/secure_tls_stream.py \
+            experiments/network_node/tun_mux_overlay.py
+          cd experiments/matrix_bbs
+          python -m unittest -v \
+            test_bbs_ci_credentials.py \
+            test_ollama_tool_adapter.py \
+            test_ollama_distributed_agent.py
+      - name: Qualify four-node overlay router and local TLS integration
+        run: |
+          python experiments/network_node/tun_mux_overlay_test.py
+          python experiments/network_node/tun_mux_overlay_integration_test.py
+
+  controller:
+    needs: preflight
+    name: MatrixFlow overlay controller
+    runs-on: ubuntu-24.04
+    timeout-minutes: 11
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrix-bbs-cross-runner-agent-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install temporary control-plane ingress
+        run: |
+          curl -fsSL \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Start encrypted overlay controller and keep fabric open for agents
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --url http://127.0.0.1:8766 \
+            --no-autoupdate --loglevel info \
+            > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' \
+              "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then
+            cat "$RUNNER_TEMP/cloudflared.log"
+            exit 1
+          fi
+          WS_URL="${URL/https:/wss:}/mfrpc"
+          echo "Temporary controller-only ingress ready; BBS service is not exposed here."
+          python -u experiments/network_node/tun_mux_overlay.py controller \
+            --bind 127.0.0.1 --port 8766 \
+            --workers worker-01,worker-02,worker-03,worker-04 \
+            --public-url "$WS_URL" \
+            --github-token "$GITHUB_TOKEN" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --branch "$GITHUB_REF_NAME" \
+            --head-sha "$GITHUB_SHA" \
+            --issue-number 526 \
+            --timeout 600 \
+            --hold-after-report 480
+
+  workers:
+    needs: preflight
+    name: workers (${{ matrix.node_id }}, ${{ matrix.virtual_ip }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 11
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: worker-01
+            virtual_ip: 10.239.0.11/24
+            runner: ubuntu-24.04
+            role: bbs-host
+          - node_id: worker-02
+            virtual_ip: 10.239.0.12/24
+            runner: ubuntu-24.04
+            role: agent-01
+          - node_id: worker-03
+            virtual_ip: 10.239.0.13/24
+            runner: ubuntu-24.04-arm
+            role: agent-02
+          - node_id: worker-04
+            virtual_ip: 10.239.0.14/24
+            runner: ubuntu-24.04
+            role: overlay-peer
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrix-bbs-cross-runner-agent-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Join pinned TLS MatrixFlow TUN fabric and run assigned role
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MATRIX_NODE: ${{ matrix.node_id }}
+          MATRIX_ROLE: ${{ matrix.role }}
+          MATRIX_VIRTUAL_IP: ${{ matrix.virtual_ip }}
+          MATRIX_RUNNER: ${{ matrix.runner }}
+        run: |
+          set -euo pipefail
+          DEVICE="mftun0"
+          sudo modprobe tun || true
+          test -c /dev/net/tun
+          sudo ip tuntap add dev "$DEVICE" mode tun
+          sudo ip link set dev "$DEVICE" mtu 1400 up
+          sudo ip address add "$MATRIX_VIRTUAL_IP" dev "$DEVICE"
+          PYTHON="$(command -v python)"
+          sudo "$PYTHON" experiments/network_node/tun_capability_probe.py \
+            --device "$DEVICE" --expected-address "$MATRIX_VIRTUAL_IP" --expected-mtu 1400
+
+          # The overlay process is the only process that receives the short-lived
+          # GitHub API token. Remove it from this shell before starting Ollama or
+          # the model agent; neither model receives GitHub credentials.
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+            nohup "$PYTHON" -u experiments/network_node/tun_mux_overlay.py worker \
+            --node-id "$MATRIX_NODE" --virtual-ip "$MATRIX_VIRTUAL_IP" \
+            --device "$DEVICE" --timeout 600 \
+            > "$RUNNER_TEMP/overlay-worker.log" 2>&1 < /dev/null &
+          OVERLAY_PID=$!
+          echo "Overlay worker PID: $OVERLAY_PID"
+          unset GITHUB_TOKEN
+
+          # Role 1 hosts the BBS only on its overlay virtual IP.
+          if [ "$MATRIX_ROLE" = "bbs-host" ]; then
+            DB="$RUNNER_TEMP/matrix-bbs.sqlite3"
+            cd experiments/matrix_bbs
+            python seed_distributed_bbs.py --db "$DB" \
+              --run-id "$GITHUB_RUN_ID" --commit-sha "$GITHUB_SHA"
+            (python -u bbs.py serve --db "$DB" --host 10.239.0.11 --port 8787 \
+              > "$RUNNER_TEMP/bbs.log" 2>&1 < /dev/null) &
+            BBS_PID=$!
+            BBS_READY=0
+            for attempt in $(seq 1 60); do
+              if curl -fsS http://10.239.0.11:8787/health >/dev/null 2>&1; then
+                BBS_READY=1
+                break
+              fi
+              sleep 1
+            done
+            if [ "$BBS_READY" -ne 1 ]; then
+              cat "$RUNNER_TEMP/bbs.log"
+              kill "$BBS_PID" 2>/dev/null || true
+              exit 1
+            fi
+            echo "MATRIX_BBS_OVERLAY_SERVICE_READY 10.239.0.11:8787"
+            # Remain alive until controller drains the overlay generation.
+            wait "$OVERLAY_PID"
+            kill "$BBS_PID" 2>/dev/null || true
+            exit 0
+          fi
+
+          # Roles 2 and 3 each run their own Ollama process and model.
+          if [ "$MATRIX_ROLE" = "agent-01" ] || [ "$MATRIX_ROLE" = "agent-02" ]; then
+            curl -fsSL https://ollama.com/install.sh | sh
+            for attempt in $(seq 1 60); do
+              if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+                break
+              fi
+              sleep 2
+            done
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
+            if [ "$MATRIX_ROLE" = "agent-01" ]; then
+              MODEL="LiquidAI/lfm2.5-1.2b-instruct"
+              AGENT="AGENT-01"
+            else
+              MODEL="lfm2.5:8b"
+              AGENT="AGENT-02"
+            fi
+            ollama pull "$MODEL"
+            ollama show "$MODEL"
+            cd experiments/matrix_bbs
+            export OLLAMA_MODEL="$MODEL"
+            export OLLAMA_NUM_THREAD=4
+            export OLLAMA_NUM_CTX=4096
+            export OLLAMA_THINK=true
+            export MATRIX_AGENT_NAME="$AGENT"
+            export MATRIX_BBS_URL="http://10.239.0.11:8787"
+            export MATRIX_RUNNER_NAME="$MATRIX_RUNNER"
+            export MATRIX_AGENT_REPORT_PATH="$RUNNER_TEMP/$AGENT-report.json"
+            # The Python client derives only a run-scoped BBS token; it receives
+            # no GitHub API token, shell tool, or host filesystem capability.
+            python -u ollama_distributed_agent.py 2>&1 | tee "$RUNNER_TEMP/$AGENT-agent.log"
+            wait "$OVERLAY_PID"
+            exit 0
+          fi
+
+          # Worker 04 is an overlay-only peer and stays routed for the full test.
+          if [ "$MATRIX_ROLE" = "overlay-peer" ]; then
+            wait "$OVERLAY_PID"
+            exit 0
+          fi
+
+          echo "Unknown matrix role: $MATRIX_ROLE"
+          exit 2
+
+      - name: Capture worker hardware and overlay evidence
+        if: always()
+        run: |
+          python experiments/matrix_bbs/compute_probe.py \
+            --output "$RUNNER_TEMP/hardware.json" || true
+          ollama ps > "$RUNNER_TEMP/ollama-ps.txt" 2>&1 || true
+          free -h > "$RUNNER_TEMP/memory.txt" || true
+          lscpu > "$RUNNER_TEMP/lscpu.txt" || true
+
+      - name: Upload cross-runner evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-cross-runner-${{ matrix.node_id }}-${{ runner.arch }}
+          path: |
+            ${{ runner.temp }}/overlay-worker.log
+            ${{ runner.temp }}/bbs.log
+            ${{ runner.temp }}/AGENT-01-agent.log
+            ${{ runner.temp }}/AGENT-02-agent.log
+            ${{ runner.temp }}/AGENT-01-report.json
+            ${{ runner.temp }}/AGENT-02-report.json
+            ${{ runner.temp }}/ollama-ps.txt
+            ${{ runner.temp }}/hardware.json
+            ${{ runner.temp }}/memory.txt
+            ${{ runner.temp }}/lscpu.txt
+          if-no-files-found: warn
