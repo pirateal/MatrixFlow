@@ -36,6 +36,7 @@ jobs:
         uses: actions/checkout@v4
       - name: Validate gateway source and model registry
         run: |
+          python3 -m pip install --user aiohttp
           python3 -m py_compile runner-chat/server.py runner-chat/provision_models.py
           python3 -m json.tool runner-chat/model_registry.json >/dev/null
           python3 -m unittest discover -s runner-chat/tests -v
@@ -70,8 +71,6 @@ jobs:
           curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
       - name: Provision all selectable models to disk
         run: python3 runner-chat/provision_models.py
-      - name: Install gateway dependencies
-        run: python3 -m pip install --user aiohttp
       - name: Start multi-model gateway
         run: |
           nohup python3 runner-chat/server.py > "$RUNNER_TEMP/matrixflow-gateway.log" 2>&1 &
