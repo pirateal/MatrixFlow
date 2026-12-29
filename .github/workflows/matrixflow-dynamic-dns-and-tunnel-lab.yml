@@ -373,17 +373,35 @@ jobs:
             exit 1
           fi
           PUBLIC_URL="https://$ENDPOINT.gost.run"
+          HOST="$ENDPOINT.gost.run"
           echo "GOST_WISPER_PUBLIC_URL $PUBLIC_URL"
+          echo "GOST_WISPER_DNS $(getent ahosts "$HOST" | awk '{print $1}' | sort -u | paste -sd, - || true)"
           PASS=0
           for n in $(seq 1 45); do
             : > "$RUNNER_TEMP/wisper-health.body"
-            CODE=$(curl --silent --show-error --location --output "$RUNNER_TEMP/wisper-health.body" \
-              --write-out '%{http_code}' --connect-timeout 8 --max-time 15 "$PUBLIC_URL/health" 2>"$RUNNER_TEMP/wisper-curl.err" || true)
+            : > "$RUNNER_TEMP/wisper-curl.err"
+            META=$(curl --silent --show-error --location --output "$RUNNER_TEMP/wisper-health.body" \
+              --dump-header "$RUNNER_TEMP/wisper-headers.txt" \
+              --write-out '%{http_code}|%{url_effective}|%{remote_ip}|%{time_total}' \
+              --connect-timeout 8 --max-time 15 "$PUBLIC_URL/health" 2>"$RUNNER_TEMP/wisper-curl.err" || true)
+            IFS='|' read -r CODE EFFECTIVE REMOTE_IP ELAPSED <<< "$META"
             if [ "$CODE" = "200" ] && grep -q MATRIXFLOW_GOST_WISPER_HEALTH_V1 "$RUNNER_TEMP/wisper-health.body"; then PASS=1; break; fi
-            echo "GOST_WISPER_CHECK attempt=$n http=$CODE error=$(tr '\n' ' ' < "$RUNNER_TEMP/wisper-curl.err" | cut -c1-160)"
+            echo "GOST_WISPER_CHECK attempt=$n http=$CODE remote=$REMOTE_IP elapsed=${ELAPSED}s effective=$EFFECTIVE error=$(tr '\n' ' ' < "$RUNNER_TEMP/wisper-curl.err" | cut -c1-160)"
             sleep 2
           done
-          test "$PASS" -eq 1
+          if [ "$PASS" -ne 1 ]; then
+            echo "GOST_WISPER_PUBLIC_CONTENT_FAILED status=${CODE:-unknown}"
+            echo "--- response headers ---"
+            cat "$RUNNER_TEMP/wisper-headers.txt" 2>/dev/null || true
+            echo "--- response body (first 512 bytes) ---"
+            head -c 512 "$RUNNER_TEMP/wisper-health.body" 2>/dev/null | tr '\n' ' ' || true
+            echo
+            echo "--- local origin request log ---"
+            tail -n 20 "$RUNNER_TEMP/wisper-origin.log" 2>/dev/null || true
+            echo "--- GOST connector log ---"
+            tail -n 80 "$RUNNER_TEMP/gost-wisper.log" 2>/dev/null || true
+            exit 1
+          fi
           curl --fail --silent --show-error --location --connect-timeout 8 --max-time 30 \
             --output "$RUNNER_TEMP/wisper.payload" \
             --write-out 'gost Wisper public HTTPS transfer_seconds=%{time_total}\n' \
@@ -435,7 +453,7 @@ jobs:
       - name: Collect GOST diagnostics
         if: always()
         run: |
-          for file in "$RUNNER_TEMP"/gost-tcp.log "$RUNNER_TEMP"/gost-udp.log "$RUNNER_TEMP"/probe.log "$RUNNER_TEMP"/udp-echo.log; do
+          for file in "$RUNNER_TEMP"/gost-tcp.log "$RUNNER_TEMP"/gost-udp.log "$RUNNER_TEMP"/gost-wisper.log "$RUNNER_TEMP"/wisper-origin.log "$RUNNER_TEMP"/wisper-headers.txt "$RUNNER_TEMP"/wisper-curl.err "$RUNNER_TEMP"/wisper-health.body "$RUNNER_TEMP"/probe.log "$RUNNER_TEMP"/udp-echo.log; do
             echo "--- $file"
             cat "$file" 2>/dev/null || true
           done
