@@ -84,7 +84,8 @@ def run(output:Path,iterations=160):
  for planes,seed in ((2,20261230),(3,20261231)):
   base,phases=optimize(inputs,masks,labels,planes,iterations,seed)
   trained=objective(forward(inputs,phases),masks,labels)
-  held_labels=np.asarray([0,0,0,1,1,1,2,2,2])\n  held_full=objective(forward(heldout,phases),masks,held_labels)
+  held_labels=np.asarray([0,0,0,1,1,1,2,2,2])
+  held_full=objective(forward(heldout,phases),masks,held_labels)
   held_q3=objective(forward(heldout,quantize(phases,8)),masks,held_labels)
   pack=lambda v:dict(zip(("cross_entropy","routing_accuracy","detector_scores","target_detector_share"),v))
   experiments.append({
