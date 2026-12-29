@@ -377,12 +377,16 @@ class OverlayRouter:
             if not isinstance(detail, str) or len(detail) > 1200:
                 raise ValueError("invalid FP4 completion detail")
             if status == "done":
-                if not isinstance(report, dict) or report.get("schema") != "matrixflow-distributed-fp4-v1":
-                    raise ValueError("successful FP4 completion requires a schema-valid report")
+                if not isinstance(report, dict) or report.get("schema") != "matrixflow-distributed-fp4-v2":
+                    raise ValueError("successful FP4 completion requires a schema-v2 report")
                 cases = report.get("cases")
-                if (report.get("case_count") != 36 or
+                work_scales = report.get("work_scales")
+                expected_scales = [1, 4, 16]
+                expected_working_sets = (4096, 16384, 65536, 262144, 1048576, 4194304)
+                if (report.get("case_count") != 108 or
                         report.get("all_hashes_match") is not True or
-                        not isinstance(cases, list) or len(cases) != 36):
+                        work_scales != expected_scales or
+                        not isinstance(cases, list) or len(cases) != 108):
                     raise ValueError("FP4 benchmark matrix is incomplete or not hash-verified")
                 seen = set()
                 for item in cases:
@@ -390,24 +394,43 @@ class OverlayRouter:
                         raise ValueError("FP4 case did not pass")
                     mode = item.get("mode")
                     working_set = item.get("working_set_bytes")
+                    requested_scale = item.get("requested_work_scale")
+                    effective_scale = item.get("effective_work_scale")
+                    work_operations = item.get("work_operations")
                     worker_count = item.get("worker_count")
                     digest = item.get("sha256")
                     reference = item.get("reference_sha256")
+                    valid_digest = lambda value: (
+                        isinstance(value, str) and len(value) == 64 and
+                        all(char in "0123456789abcdef" for char in value)
+                    )
                     if (mode not in ("lut2", "alu4") or
-                            working_set not in (4096, 16384, 65536, 262144, 1048576, 4194304) or
+                            working_set not in expected_working_sets or
+                            requested_scale not in expected_scales or
+                            type(effective_scale) not in (int, float) or
+                            not 0 < effective_scale <= requested_scale or
+                            type(work_operations) is not int or
+                            not 1 <= work_operations <= 4294967296 or
                             worker_count not in (1, 2, 4) or
-                            not isinstance(digest, str) or len(digest) != 64 or
-                            not isinstance(reference, str) or len(reference) != 64 or digest != reference):
+                            not valid_digest(digest) or not valid_digest(reference) or
+                            digest != reference):
                         raise ValueError("FP4 case metadata or output digest is invalid")
-                    key = (mode, working_set, worker_count)
+                    key = (mode, working_set, requested_scale, worker_count)
                     if key in seen:
                         raise ValueError("duplicate FP4 benchmark case")
                     seen.add(key)
-                if len(seen) != 36:
-                    raise ValueError("FP4 benchmark matrix does not cover every mode/size/worker count")
+                expected_cases = {
+                    (mode, size, scale, count)
+                    for mode in ("lut2", "alu4")
+                    for size in expected_working_sets
+                    for scale in expected_scales
+                    for count in (1, 2, 4)
+                }
+                if seen != expected_cases:
+                    raise ValueError("FP4 benchmark matrix does not cover every mode/size/scale/worker count")
             if report is not None and (
                 not isinstance(report, dict) or
-                len(json.dumps(report, sort_keys=True)) > 16384
+                len(json.dumps(report, sort_keys=True)) > 65536
             ):
                 raise ValueError("FP4 report summary is invalid or too large")
             completion = {"worker": source_node, "status": status,
@@ -1514,10 +1537,14 @@ def _worker_main_once(args, tun_fd=None):
                                 "schema": report["schema"],
                                 "case_count": report["case_count"],
                                 "all_hashes_match": report["all_hashes_match"],
+                                "work_scales": report["work_scales"],
                                 "cases": [{
                                     "status": item["status"],
                                     "mode": item["mode"],
                                     "working_set_bytes": item["working_set_bytes"],
+                                    "requested_work_scale": item["requested_work_scale"],
+                                    "effective_work_scale": item["effective_work_scale"],
+                                    "work_operations": item["work_operations"],
                                     "worker_count": item["worker_count"],
                                     "sha256": item["sha256"],
                                     "reference_sha256": item["reference_sha256"],
