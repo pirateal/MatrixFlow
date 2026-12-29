@@ -57,7 +57,7 @@ The internal runner network has a validated four-runner IPv4 overlay and a valid
 
 The recovery implementation landed after the initial ledger snapshot. Do not reimplement it:
 - `3a66bb0dda341959f7b961fcf6474d054bf7961d` — controller drain and fresh-generation rebuild primitive.
-- `cf457028a1b4cd18b73e3d12e9d75819b5743d6fc` — bounded worker generation rejoin loop and fault injection.
+- `cf457028a1b4cd18c44b41de270cdbb29f642339` — bounded worker generation rejoin loop and fault injection.
 - `57a4f44e23ecf9c68a22106b43afc8cbdfe93c88` — controller supervisor drain, rendezvous republish and reformation.
 - `238dedb17ed1b27d0d3ec44f51f302474ce4fd08` — expected fault injection enters recovery path.
 - `96f892d4e677a5c32e064a17568d158c0e7da698` — workers select newest generation rendezvous.
