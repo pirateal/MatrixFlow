@@ -288,7 +288,11 @@ def main():
             pass
     except KeyboardInterrupt:
         stop.set()
-    if mux_proxy is not None:\n        mux_proxy.close()\n    if mux_client is not None:\n        mux_client.close()\n    return 2 if fatal.is_set() else 0
+    if mux_proxy is not None:
+        mux_proxy.close()
+    if mux_client is not None:
+        mux_client.close()
+    return 2 if fatal.is_set() else 0
 
 
 if __name__ == "__main__":
