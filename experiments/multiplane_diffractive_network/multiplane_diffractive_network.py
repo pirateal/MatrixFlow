@@ -75,21 +75,35 @@ def robustness(inputs,masks,labels,phases,rng,trials=24):
  return result
 
 def run(output:Path,iterations=160):
- start=time.perf_counter(); inputs=make_inputs(); heldout=make_inputs(angles=(-5.,-3.,-1.,1.,3.,5.)); masks=detector_masks(); labels=np.asarray([0,0,1,1,2,2]); experiments=[]
+ start=time.perf_counter()
+ inputs=make_inputs()
+ heldout=make_inputs(angles=(-5.,-3.,-1.,1.,3.,5.))
+ masks=detector_masks()
+ labels=np.asarray([0,0,1,1,2,2])
+ experiments=[]
  for planes,seed in ((2,20261230),(3,20261231)):
-  base,phases=optimize(inputs,masks,labels,planes,iterations,seed); trained=objective(forward(inputs,phases),masks,labels)
-  experiments.append({"phase_planes":planes,"propagation_gaps":planes+1,"iterations":iterations,
+  base,phases=optimize(inputs,masks,labels,planes,iterations,seed)
+  trained=objective(forward(inputs,phases),masks,labels)
+  held_full=objective(forward(heldout,phases),masks,labels)
+  held_q3=objective(forward(heldout,quantize(phases,8)),masks,labels)
+  pack=lambda v:dict(zip(("cross_entropy","routing_accuracy","detector_scores","target_detector_share"),v))
+  experiments.append({
+   "phase_planes":planes,"propagation_gaps":planes+1,"iterations":iterations,
    "baseline":{"cross_entropy":base[0],"routing_accuracy":base[1],"detector_scores":base[2],"target_detector_share":base[3]},
    "optimized":{"cross_entropy":trained[0],"routing_accuracy":trained[1],"detector_scores":trained[2],"target_detector_share":trained[3]},
-   "robustness_sweep":robustness(inputs,masks,labels,phases,np.random.default_rng(seed+1000)),\n   "heldout_intermediate_angles":{"angles_deg":[-5.,-3.,-1.,1.,3.,5.],\n    "full_precision":dict(zip(("cross_entropy","routing_accuracy","detector_scores","target_detector_share"),objective(forward(heldout,phases),masks,labels))),\n    "3_bit_quantized":dict(zip(("cross_entropy","routing_accuracy","detector_scores","target_detector_share"),objective(forward(heldout,quantize(phases,8)),masks,labels)))},
+   "robustness_sweep":robustness(inputs,masks,labels,phases,np.random.default_rng(seed+1000)),
+   "heldout_intermediate_angles":{"angles_deg":[-5.,-3.,-1.,1.,3.,5.],
+    "full_precision":pack(held_full),"3_bit_quantized":pack(held_q3)},
    "optimizer":"deterministic SPSA","best_loss_improved":bool(trained[0]<base[0])})
  report={"schema":"matrixflow-multiplane-diffractive-network-v2",
   "environment":{"machine":platform.machine(),"python":sys.version.split()[0],"numpy":np.__version__},
   "model":{"grid":[32,32],"input_channels":6,"target_labels":[0,0,1,1,2,2],"detector_channels":3,"scalar_wave_model":True,
    "phase_quantization_bits_tested":[1,2,3,4],"phase_noise_radians_tested":[0.,.02,.04,.08,.16]},
   "experiments":experiments,"elapsed_seconds":time.perf_counter()-start}
- output.mkdir(parents=True,exist_ok=True); (output/"multiplane-report.json").write_text(json.dumps(report,indent=2,sort_keys=True)+"\n")
- print(json.dumps(report,indent=2,sort_keys=True)); return report
+ output.mkdir(parents=True,exist_ok=True)
+ (output/"multiplane-report.json").write_text(json.dumps(report,indent=2,sort_keys=True)+"\n")
+ print(json.dumps(report,indent=2,sort_keys=True))
+ return report
 
 if __name__=="__main__":
  p=argparse.ArgumentParser(); p.add_argument("--output-dir",type=Path,default=Path("multiplane-results")); p.add_argument("--iterations",type=int,default=160)
