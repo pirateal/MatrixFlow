@@ -14,6 +14,11 @@ from direct_udp_probe import (
 class RendezvousAeadTests(unittest.TestCase):
     def setUp(self):
         self.key = bytes(range(32))
+        self.record = {
+            "session": "test-run-17-1",
+            "worker": "ubuntu-x64",
+            "endpoint": {"ip": "198.51.100.12", "port": 42123},
+        }
 
     def test_x25519_peers_derive_the_same_pairwise_key(self):
         left = X25519PrivateKey.generate()
@@ -34,11 +39,6 @@ class RendezvousAeadTests(unittest.TestCase):
         first = derive_peer_key(left, peer_public, "run-abc-1")
         second = derive_peer_key(left, peer_public, "run-abc-2")
         self.assertNotEqual(first, second)
-        self.record = {
-            "session": "test-run-17-1",
-            "worker": "ubuntu-x64",
-            "endpoint": {"ip": "198.51.100.12", "port": 42123},
-        }
 
     def test_aes_gcm_round_trip(self):
         encoded = seal(self.record, self.key)
