@@ -1200,6 +1200,7 @@ def _worker_main_once(args):
                         image_width=int(os.getenv("MATRIXFLOW_MANDELBROT_WIDTH", "320")),
                         image_height=int(os.getenv("MATRIXFLOW_MANDELBROT_HEIGHT", "240")),
                         max_iter=int(os.getenv("MATRIXFLOW_MANDELBROT_MAX_ITER", "96")),
+                        image_path=os.getenv("MATRIXFLOW_MANDELBROT_OUTPUT"),
                     )
                     print("MATRIXFLOW_MANDELBROT_DISTRIBUTED_PASS " +
                           json.dumps(report, sort_keys=True), flush=True)
