@@ -1,0 +1,125 @@
+# MatrixFlow Networking Achievement Ledger
+
+**Branch:** matrixflow-internal-network-secure-v1  
+**Last verified:** 2026-12-29  
+**Purpose:** Durable engineering record. Read this before repeating networking work. Keep this file updated whenever a milestone is implemented, tested, regresses, or is superseded.
+
+## Current project state
+
+The internal runner network has a validated four-runner IPv4 overlay and a validated two-runner reciprocal service relay. Generation/epoch identity is bound into the secure overlay's initial rendezvous and worker authentication. Established MuxTunnel failures now have a one-shot callback, and the controller fences the matching READY generation to DEGRADED. **Automatic recovery after a live established-session loss is not complete.** There is no controller supervisor that drains and rebuilds the whole overlay, increments/re-publishes the generation, or worker loop that rejoins the new generation. Cloudflare production exposure remains deferred.
+
+## Verified achievements
+
+### A. Four independent GitHub-hosted runners: full directed IPv4 overlay
+
+- Workflow: [run 52453152055](https://github.com/pirateal/MatrixFlow/actions/runs/52453152055)
+- Result: all six jobs passed (preflight, controller, and four worker jobs).
+- Four distinct hosted worker jobs authenticated and became ready.
+- Every worker successfully tested all other three workers: **12 directed transfers**.
+- Every transfer carried **16,431 bytes** and recorded a SHA-256 digest.
+- Router aggregate: **650 packets, 429,696 bytes, zero dropped packets**.
+- Worker startup was deliberately staggered (15s, 30s, 0s, 45s); early workers continued forwarding for later workers.
+- Controller completed four MuxTunnel SHUTDOWN/ACK handshakes; logs showed four MUX_SHUTDOWN_ACK_WAIT received results.
+- This is a controller-relayed TUN IPv4 overlay between four independent runner VMs. It is not a direct physical worker-to-worker full mesh.
+
+### B. Two independent hosted workers: reciprocal service routing
+
+- Workflow: [run 52453152051](https://github.com/pirateal/MatrixFlow/actions/runs/52453152051)
+- Result: all four jobs passed (preflight, controller, and two worker jobs).
+- worker-01 independently opened a route to worker-02; worker-02 independently opened a separate route to worker-01.
+- Both directions transferred **262,180 response bytes** and passed SHA-256 verification.
+- The two directions were reported separately; this proves independent reciprocal stream initiation, not merely a response on one existing stream.
+
+### C. Secure network preflight and generation primitive
+
+- Workflow: [run 52453167309](https://github.com/pirateal/MatrixFlow/actions/runs/52453167309)
+- Result: passed.
+- Generation fence tests passed:
+  - formation and readiness;
+  - reject stale, unknown, and duplicate sessions;
+  - release failed pre-READY admission for retry;
+  - full reformation invalidates old epoch;
+  - old generation cannot degrade a new generation;
+  - invalid transitions fail closed.
+- Slurm overlay port-policy and parser tests passed.
+
+### D. MuxTunnel lifecycle tests
+
+- Two-worker and four-worker preflight logs include:
+  - TCP_MUX_GRACEFUL_SHUTDOWN_PASS;
+  - TCP_MUX_UNEXPECTED_DISCONNECT_CALLBACK_PASS;
+  - TCP_MUX_CONCURRENT_STREAMS_PASS.
+- MuxTunnel accepts an optional one-shot on_failure callback. Unexpected read/protocol EOF and heartbeat send failure notify it. Graceful shutdown does not notify it.
+- The controller-side secure overlay binds each MuxTunnel callback to the worker ID and captured generation/epoch. The generation fence only degrades the currently matching READY generation, so an old callback cannot degrade a later generation.
+- The tests prove local mux callback semantics. They do not yet prove hosted fault injection or end-to-end automatic recovery.
+
+## Important implementation map
+
+| File | Responsibility |
+|---|---|
+| experiments/network_node/tcp_mux.py | Framed multiplexing, heartbeat, graceful SHUTDOWN/ACK, one-shot unexpected-failure callback |
+| experiments/network_node/tcp_mux_test.py | Concurrent stream, graceful shutdown, unexpected disconnect callback tests |
+| experiments/network_node/tun_mux_overlay.py | Four-worker TUN overlay, controller admission, generation-bound stream OPEN, controller failure fencing |
+| experiments/network_node/overlay_generation.py | Thread-safe generation/epoch fence and state transitions |
+| experiments/network_node/overlay_generation_test.py | Generation admission, stale identity, release, and reformation tests |
+| experiments/network_node/reverse_tcp_bridge.py | Run-scoped rendezvous publishing/lookup; compatibility epoch for legacy callers |
+| experiments/network_node/OVERLAY_RECOVERY_PROTOCOL.md | Recovery state machine and acceptance contract |
+| docs/networking/INTERNAL_RUNNER_NETWORK_SECURITY.md | Overall topology, threat boundaries, routing policy, Cloudflare restrictions |
+
+## Important fixes already made — do not redo without evidence
+
+1. **Rendezvous epoch compatibility:** legacy reverse-TCP callers do not pass an epoch. publish_rendezvous now generates a random 128-bit epoch when omitted, while validating explicit epochs. Commit f463a4bcd6af820c5a0706adef5b6ce4bebaf238.
+2. **Generation-bound initial handshake:** rendezvous generation/epoch are echoed in the controller challenge and authenticated worker hello; exact worker admission and stream OPEN are fenced. See branch history and OVERLAY_RECOVERY_PROTOCOL.md.
+3. **MuxTunnel unexpected failure callback:** commit b757a06d9ac44ba823e3d12e9d75819b5743d6fc.
+4. **Controller generation degradation integration:** commit 572d87d3d21873684d123158a1f0fe2fe2d50cc3, syntax correction a55a597d11d5658295c2cd98dbd8b2e4bdd1b3e8.
+5. **Regression test for unexpected disconnect callback:** commit 704be13116729fa12b8a92db431b3bc3f60c3176.
+6. **Recovery boundary documented:** commit 2bbdb98054a3efe3231b0c9943818c4c1a57d0ee.
+
+Do not assume an older run's cancellation or failure invalidates a later passing run. Use the run IDs above as the current verified baseline and check the current branch before changing these components.
+
+## Remaining work — exact next milestone
+
+### E. Implement coordinated generation recovery
+
+The required acceptance test is:
+
+1. Start controller and four independent worker jobs; authenticate generation 1 and record its epoch.
+2. Confirm all 12 directed transfers pass in generation 1.
+3. Deliberately terminate one established worker session after READY.
+4. Verify controller logs one OVERLAY_GENERATION_DEGRADED event for generation 1, with the failed worker and reason.
+5. Fence every old-generation OPEN and callback; do not allow partial mixing of old and new worker links.
+6. Drain and close every old MuxTunnel, stream, TUN link, router queue, and generation-scoped report/event.
+7. Transition DEGRADED → DRAINING → FORMING; increment generation to 2 and generate a fresh unpredictable 128-bit epoch.
+8. Republish the run-scoped rendezvous with generation 2 and the new epoch.
+9. All four worker processes—not only the failed worker—must rediscover rendezvous, authenticate again, and rebuild their MuxTunnel/TUN links against generation 2.
+10. Reject a replay of the generation-1 epoch/proof and any stale generation-1 OPEN.
+11. Repeat all 12 directed transfers in generation 2 with byte counts and SHA-256 checks.
+12. Capture a hosted GitHub Actions run proving the full sequence. Only then mark automatic recovery as achieved.
+
+### Required design safeguards
+
+- Make recovery a single-owner controller state machine; do not let multiple Mux callbacks independently rebuild the network.
+- Use a bounded recovery attempt/deadline and explicit terminal failure. Never silently retry forever.
+- Ensure each worker has a persistent supervisor loop with backoff and rendezvous refresh; preserve the existing worker identity and fixed virtual IP.
+- A new generation must get a fresh epoch and fresh router/mux/TUN state. Never reuse stream IDs or pending route state across generations.
+- Ensure report IDs and readiness events are generation-scoped.
+- A lost worker invalidates the entire four-worker generation for the first implementation. Reconnect all four before routing traffic again.
+- Keep graceful shutdown separate from unexpected failure handling.
+- Add tests for duplicate failure notifications, simultaneous worker losses, late stale callbacks, stale rendezvous, controller interruption, recovery timeout, and failure during recovery.
+- Keep the internal controller-relay topology as fallback. Do not add public ingress or arbitrary proxy routes.
+
+### F. After recovery is proven
+
+1. Run Slurm/CPU workload traffic through the recovered generation.
+2. Add controller restart/failover tests and durable task/message recovery.
+3. Only after internal recovery passes, configure a named Cloudflare Tunnel and narrow Access policy. Keep inner TLS pinning and run-scoped worker authentication.
+4. Update this ledger with run links, exact transfer totals, digests, failure injections, and limitations.
+
+## Rules for future work
+
+- Read this ledger and experiments/network_node/OVERLAY_RECOVERY_PROTOCOL.md before editing networking.
+- Treat the hosted run evidence as the source of truth; local tests are necessary but not sufficient.
+- After each change, run preflight first, then two-worker transport if shared mux/bridge code changed, then four-worker overlay if TUN/controller/generation code changed.
+- Do not cancel a healthy long-running hosted qualification unless a concrete blocking defect is identified.
+- Record commit SHA, workflow run ID, job conclusions, and actual log evidence here after each milestone.
+- Clearly distinguish implemented, locally tested, hosted-tested, and production-deployed features.
