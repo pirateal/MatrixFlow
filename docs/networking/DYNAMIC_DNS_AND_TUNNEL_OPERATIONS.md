@@ -4,6 +4,25 @@
 **Branch:** `matrixflow-internal-network-secure-v1`  
 **Scope:** Dynamic DNS, changing public IP addresses, outbound reverse tunnels, and qualification of third-party transport packages.
 
+## Latest hosted qualification — 2026-12-30
+
+The combined DDNS and tunnel-package lab completed successfully in [workflow run 52571166013](https://github.com/pirateal/MatrixFlow/actions/runs/52571166013).
+
+**Dynamic DNS**
+- 23 unit tests passed, covering all four provider adapters plus the persistent monitor's debounce, change-only updates, rate limit, state-file binding, failure sanitization and dry-run.
+- `systemd-analyze verify` passed for `experiments/network_node/systemd/matrixflow-ddns.service`.
+- A live 2-of-3 public IP detection check passed and returned a globally routable runner egress IP. It ran in `--dry-run`; **no DNS API/provider record was modified**.
+- This validates the detector and monitor logic, not a production DNS update. It does not make the GitHub runner's egress IP a reachable endpoint.
+
+**Cross-architecture package lab**
+- frp 0.73.0 passed token-authenticated WebSocket/TLS 1 MiB HTTPS probe on x86-64 and ARM64.
+- Chisel 1.13.1 passed authenticated reverse SSH/HTTP 1 MiB HTTPS probe on x86-64 and ARM64.
+- All four payload hashes were identical: `3a814d27145f9540c495715da2f85208f3805c323d7da3e9867df2992be4432d`.
+- GOST 3.3.3 passed TCP forwarding (1 MiB HTTPS payload) on both architectures with the same hash. It also passed 128 UDP echo datagrams × 1,200 bytes on both architectures; total UDP payload was 153,600 bytes and the hashes matched: `05814e4d0d81219a4529492be626e3bd687a667f066b9f1b2bda7850697458bf`.
+- Bore 0.6.0 passed a local authenticated-server TCP tunnel test with a 1 MiB HTTPS payload and the same payload hash. The optional public `bore.pub` endpoint was **unavailable** in this run: the client could not connect to its control port 7835. The public-relay step is informational, so it did not mask the successful local package qualification.
+
+**Qualification boundary:** frp, Chisel, GOST and local Bore tests were same-runner loopback tests on their respective architectures. They establish installability/configuration and payload correctness, not cross-runner NAT traversal, public DNS, long-term availability, failover, or equivalent behavior to MatrixFlow's four-worker overlay. No tunnel package replaces MatrixFlow's authentication and route policy.
+
 ## 1. Do not confuse DNS with reachability
 
 Dynamic DNS changes the IP address associated with a DNS name. It does not:
