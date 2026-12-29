@@ -242,6 +242,33 @@ def create_app(
                 ram_total += int((row.telemetry or {}).get("ram_total_mb", 0) or 0)
         return {"registered_workers": len(rows), "online_workers": online, "reported_cpu_count": cpu_total, "reported_ram_total_mb": ram_total, "sampled_at": now.isoformat()}
 
+    @app.get("/api/v1/services")
+    def list_services(_operator=Depends(require_operator), db: Session = Depends(db_session)):
+        now = datetime.now(timezone.utc)
+        rows = db.scalars(select(Worker).order_by(Worker.worker_id)).all()
+        services = []
+        for row in rows:
+            seen = row.last_seen_at
+            if seen.tzinfo is None:
+                seen = seen.replace(tzinfo=timezone.utc)
+            age = max(0.0, (now - seen).total_seconds())
+            worker_online = row.state == "ONLINE" and age <= 90
+            reported = (row.telemetry or {}).get("services", {})
+            for service_id, details in reported.items():
+                if not isinstance(details, dict):
+                    continue
+                services.append({
+                    "service_id": str(service_id)[:64],
+                    "worker_id": row.worker_id,
+                    "worker_state": "ONLINE" if worker_online else ("STALE" if row.state == "ONLINE" else row.state),
+                    "state": details.get("state", "UNKNOWN") if worker_online else "UNKNOWN",
+                    "model_count": int(details.get("model_count", 0) or 0),
+                    "models": details.get("models", [])[:100] if isinstance(details.get("models", []), list) else [],
+                    "heartbeat_age_seconds": round(age, 1),
+                })
+        return {"services": services}
+
+
     def resolve_worker(authorization: str | None, db: Session):
         supplied = authorization.removeprefix("Bearer ").strip() if authorization else ""
         if not supplied:
