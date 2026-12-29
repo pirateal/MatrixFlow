@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import reverse_tcp_bridge as bridge
+from reverse_tcp_bridge import BridgeController
 
 
 class _Response:
@@ -78,6 +79,26 @@ class ReverseBridgeResilienceTests(unittest.TestCase):
                 require_tls=True, return_record=True,
             )
         self.assertEqual(result, valid)
+
+    def test_failed_pre_ready_worker_slot_can_be_reclaimed_safely(self):
+        import threading
+        controller = BridgeController.__new__(BridgeController)
+        controller.lock = threading.RLock()
+        controller.ready = threading.Event()
+        old_stream = object()
+        replacement_stream = object()
+        controller.pending = {"worker-01": old_stream}
+
+        self.assertTrue(controller.release_pending_worker("worker-01", old_stream))
+        self.assertNotIn("worker-01", controller.pending)
+
+        controller.pending["worker-01"] = replacement_stream
+        self.assertFalse(controller.release_pending_worker("worker-01", old_stream))
+        self.assertIs(controller.pending["worker-01"], replacement_stream)
+
+        controller.ready.set()
+        self.assertFalse(controller.release_pending_worker("worker-01", replacement_stream))
+        self.assertIs(controller.pending["worker-01"], replacement_stream)
 
     def test_rendezvous_times_out_when_only_stale_records_exist(self):
         run = {
