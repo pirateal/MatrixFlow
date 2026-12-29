@@ -66,3 +66,36 @@ A pass establishes digital page multiplexing, finite reference-code capacity, pi
 3. Compare orthogonal reference codes with angle/shift codebooks that have measurable cross-correlation.
 4. Add a soft-decision decoder such as LDPC and compare ECC overhead versus recovered-page rate.
 5. Move to a single static optical coupon and SLM/DMD only when an actual safe optics bench and suitable recording medium are available.
+
+
+## Spatial channel follow-on: page registration and optical tolerance
+
+**Latest runner evidence:** [run #52562732684 — x86-64 + ARM64 + cross-architecture PASS](https://github.com/pirateal/MatrixFlow/actions/runs/52562732684). The spatial results are recorded in [the full results ledger](../../docs/storage/MATRIXFLOW_VOLUME_HOLOGRAPHIC_STORAGE_RESULTS_2026-12-30.md#spatial-impairment-and-oversampled-page-experiment).
+
+The next channel model adds the image-plane impairments a page-camera reader would have to tolerate:
+- page translation and rotation;
+- a separable blur kernel;
+- nonuniform illumination and low-order phase ramps;
+- finite 12-bit component quantization and additive detector noise.
+
+The first one-pixel-per-bit page format proved too sensitive to spatial resampling. The current page format uses a **160×160 detector grid** with four page-specific 16×16 corner fiducials, 128 distributed pilot symbols, and **2×2 detector samples per pilot/ECC symbol**. The reader searches a bounded grid of angle and translation corrections using the fiducials, then estimates phase and illumination planes from the pilot cells. It averages each 2×2 detector cell before deciding its symbol.
+
+This is an explicit density-versus-tolerance trade. It does not add payload bytes; it spends more detector area on each logical symbol and leaves a registration guard around the page.
+
+### Spatial results at the mild profile
+
+| Pages in the virtual volume | Exact pages | Notes |
+|---:|---:|---|
+| 1 | 1/1 | clean exact control |
+| 8 | 7/8 | one page failed integrity check |
+| 16 | 15/16 | 155 codewords corrected; one page rejected |
+| 32 | 27/32 | 5 page failures |
+| 64 | 54/64 | no code collision, but spatial error accumulation |
+| 65 | 53/65 | one reference-code collision plus spatial failures |
+
+A stronger 16-page challenge profile recovered 5/16 pages exactly. Uncorrectable pages remain rejected by their page checksum; the reader does not silently report them as valid data.
+
+The x86-64 and ARM64 reports agreed on all logical page outcomes and MatrixFlow controller signatures. The virtual 160×160×64 complex64 volume consumes 13,107,200 host bytes, so this implementation is a simulation/workload model, not a compact storage representation.
+
+The model is still not a physical holography simulation: there is no Maxwell solver, material grating, Bragg diffraction, speckle, real SLM/camera response or optical-media ageing. It is a spatially impaired coherent-baseband surrogate. The next improvement should focus on interleaving and stronger soft-decision error correction (LDPC), as well as faster fiducial registration.
+
