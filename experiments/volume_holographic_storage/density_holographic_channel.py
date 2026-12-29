@@ -50,13 +50,13 @@ def _make_blur_operator(size: int) -> np.ndarray:
     for index in range(size):
         operator[index, index] = 0.80
         if index == 0:
-            operator[index, 1] += 0.20
+            operator[index, 1] = 0.20
         else:
-            operator[index, index - 1] += 0.10
+            operator[index, index - 1] = 0.10
         if index == size - 1:
-            operator[index, size - 2] += 0.20
+            operator[index, size - 2] = 0.20
         else:
-            operator[index, index + 1] += 0.10
+            operator[index, index + 1] = 0.10
     return operator
 
 
