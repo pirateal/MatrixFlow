@@ -171,8 +171,8 @@ jobs:
             probe_delay: 45
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      MATRIXFLOW_MANDELBROT_WIDTH: "1024"
-      MATRIXFLOW_MANDELBROT_HEIGHT: "1024"
+      MATRIXFLOW_MANDELBROT_WIDTH: "3840"
+      MATRIXFLOW_MANDELBROT_HEIGHT: "2160"
       MATRIXFLOW_MANDELBROT_MAX_ITER: "254"
     steps:
       - uses: actions/checkout@v4
