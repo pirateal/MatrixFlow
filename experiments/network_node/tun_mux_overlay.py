@@ -624,10 +624,9 @@ class OverlayController:
                               **self.generation_failure}), flush=True)
 
     def _handle_generation_open(self, worker, metadata, generation, epoch):
-        current = self.generation_fence.snapshot()
-        if (current.generation != generation or current.epoch != epoch or
-                current.state != "READY"):
-            raise PermissionError("stale-generation stream OPEN rejected")
+        wait_for_generation_ready(
+            self.generation_fence, generation, epoch, timeout=5.0
+        )
         return self.router.handle_open(worker, metadata)
 
     def _keep_pending_session_alive(self, node_id, ws, stop_event,
@@ -723,6 +722,32 @@ class OverlayController:
         self.router.close()
         self.server.shutdown()
         self.server.server_close()
+
+
+def wait_for_generation_ready(generation_fence, generation, epoch,
+                               timeout=5.0, poll_interval=0.005):
+    """Wait for the current authenticated generation to become READY.
+
+    A worker may send its first OPEN immediately after the control-plane
+    welcome, while the controller is still constructing the final MuxTunnel.
+    Permit only that short FORMING-to-READY window; generation/epoch changes
+    and every non-FORMING failure state remain fail-closed.
+    """
+    if timeout <= 0 or poll_interval <= 0:
+        raise ValueError("generation readiness timeout and poll interval must be positive")
+    deadline = time.monotonic() + timeout
+    while True:
+        snapshot = generation_fence.snapshot()
+        if (snapshot.generation != generation or snapshot.epoch != epoch):
+            raise PermissionError("stale-generation stream OPEN rejected")
+        if snapshot.state == "READY":
+            return snapshot
+        if snapshot.state != "FORMING":
+            raise PermissionError("stream OPEN rejected outside generation formation")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("current overlay generation did not become ready")
+        time.sleep(min(poll_interval, remaining))
 
 
 def wait_for_generation_drain(done_event, drained_event, poll_interval=0.25):
