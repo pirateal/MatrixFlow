@@ -76,6 +76,8 @@ jobs:
             --output "reversible-results/${{ matrix.profile }}/mfvol2/adaptive-tile-report.json"
           python experiments/reversible_storage/test_reversible_wavelet.py
           python experiments/reversible_storage/test_fp4_state_lattice_codec.py
+          python experiments/reversible_storage/test_matrixflow_lattice_reconstruction.py
+          python -c "import json; from experiments.reversible_storage.matrixflow_lattice_reconstruction import benchmark_summary; json.dump(benchmark_summary(), open('reversible-results/${{ matrix.profile }}/mfvol2/lattice-reconstruction-report.json', 'w'), sort_keys=True, indent=2)"
       - name: Regenerate and verify exact 8K Mandelbrot baseline
         shell: bash
         run: |
@@ -190,3 +192,6 @@ jobs:
           python experiments/reversible_storage/compare_mfvol2_adaptive_tiles.py \
             artifacts/matrixflow-reversible-storage-ubuntu-x64/mfvol2/adaptive-tile-report.json \
             artifacts/matrixflow-reversible-storage-ubuntu-arm64/mfvol2/adaptive-tile-report.json
+          python experiments/reversible_storage/compare_matrixflow_lattice_reconstruction.py \\
+            artifacts/matrixflow-reversible-storage-ubuntu-x64/mfvol2/lattice-reconstruction-report.json \\
+            artifacts/matrixflow-reversible-storage-ubuntu-arm64/mfvol2/lattice-reconstruction-report.json
