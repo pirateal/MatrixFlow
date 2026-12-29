@@ -2,9 +2,11 @@ import socket
 import socketserver
 import subprocess
 import threading
+import sys
 from pathlib import Path
 from sqlalchemy.orm import sessionmaker
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
 from mux_bridge import MuxBridgeServer
 from mux_client import WorkerMuxClient, WorkerMuxHTTPProxy
 
