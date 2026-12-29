@@ -129,7 +129,9 @@ jobs:
           # cloudflared can print the Quick Tunnel hostname before its public
           # DNS record is resolvable. Do not publish rendezvous metadata until
           # every worker can resolve the ingress hostname.
-          export MATRIXFLOW_INGRESS_HOST="$(printf '%s' "$URL" | sed -E 's#^https://([^/]+).*#\\1#')"
+          export MATRIXFLOW_INGRESS_URL="$URL"
+          export MATRIXFLOW_INGRESS_HOST="$(python -c 'import os; from urllib.parse import urlsplit; print(urlsplit(os.environ["MATRIXFLOW_INGRESS_URL"]).hostname or "")')"
+          test -n "$MATRIXFLOW_INGRESS_HOST"
           python - <<'PY'
           import os, socket, sys, time
           host = os.environ["MATRIXFLOW_INGRESS_HOST"]
