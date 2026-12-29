@@ -271,6 +271,86 @@ jobs:
           PY
           ollama ps | tee "$RUNNER_TEMP/opencode-terminal-ollama-ps.txt"
 
+
+      - name: Test native OpenCode terminal with two exact commands
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORKSPACE="$GITHUB_WORKSPACE/experiments/matrix_bbs"
+          cd "$WORKSPACE"
+          cat > opencode.json <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "ollama/lfm2.5:8b",
+            "default_agent": "matrixflow-shell",
+            "permissions": [
+              { "action": "*", "resource": "*", "effect": "deny" },
+              { "action": "shell", "resource": "python3 -m unittest -v test_task_queue", "effect": "allow" },
+              { "action": "shell", "resource": "git status --short", "effect": "allow" }
+            ],
+            "agents": {
+              "matrixflow-shell": {
+                "mode": "primary",
+                "description": "Native OpenCode terminal test with two exact command permissions",
+                "system": "Use the native terminal tool. Run exactly these two commands, in order, and no others: (1) python3 -m unittest -v test_task_queue; (2) git status --short. Wait for each real command result. Report whether the tests passed and summarize git status. Do not use shell wrappers, pipes, redirects, cd, sudo, or any other command. Do not edit files.",
+                "steps": 5,
+                "permissions": [
+                  { "action": "*", "resource": "*", "effect": "deny" },
+                  { "action": "shell", "resource": "python3 -m unittest -v test_task_queue", "effect": "allow" },
+                  { "action": "shell", "resource": "git status --short", "effect": "allow" }
+                ]
+              }
+            }
+          }
+          JSON
+
+          opencode run --standalone --agent matrixflow-shell --model ollama/lfm2.5:8b --format json \
+            "Use the native terminal tool to run exactly two commands in order: python3 -m unittest -v test_task_queue, then git status --short. Do not use any other command or modify the repository. Wait for both results and report them." \
+            2>&1 | tee "$RUNNER_TEMP/opencode-native-shell-output.jsonl"
+
+          python3 - "$RUNNER_TEMP/opencode-native-shell-output.jsonl" <<'PY'
+          import json, sys
+          path = sys.argv[1]
+          expected = {
+              "python3 -m unittest -v test_task_queue",
+              "git status --short",
+          }
+          calls = []
+          with open(path, encoding="utf-8") as stream:
+              for line in stream:
+                  try:
+                      event = json.loads(line)
+                  except json.JSONDecodeError:
+                      continue
+                  if event.get("type") != "tool_use":
+                      continue
+                  part = event.get("part") or {}
+                  if part.get("tool") not in {"shell", "bash"}:
+                      continue
+                  state = part.get("state") or {}
+                  command = (state.get("input") or {}).get("command")
+                  calls.append((command, state))
+          if len(calls) != 2:
+              raise SystemExit(f"EXPECTED_TWO_NATIVE_TERMINAL_CALLS got={len(calls)} calls={[x[0] for x in calls]!r}")
+          commands = {command for command, _ in calls}
+          if commands != expected:
+              raise SystemExit(f"NATIVE_TERMINAL_COMMAND_ALLOWLIST_MISMATCH got={commands!r}")
+          by_command = {command: state for command, state in calls}
+          test_state = by_command["python3 -m unittest -v test_task_queue"]
+          if test_state.get("status") != "completed":
+              raise SystemExit("UNITTEST_COMMAND_NOT_COMPLETED")
+          test_output = str(test_state.get("output", ""))
+          if "Ran 7 tests" not in test_output or "OK" not in test_output:
+              raise SystemExit("UNITTEST_COMMAND_DID_NOT_REPORT_SEVEN_PASSING_TESTS: " + test_output[-1000:])
+          git_state = by_command["git status --short"]
+          if git_state.get("status") != "completed":
+              raise SystemExit("GIT_STATUS_COMMAND_NOT_COMPLETED")
+          print("OPENCODE_NATIVE_SHELL_VERIFIED=true")
+          print("OPENCODE_NATIVE_SHELL_ALLOWED_COMMANDS=2")
+          print("OPENCODE_NATIVE_SHELL_TESTS=7")
+          PY
+          rm -f opencode.json
+
       - name: Capture service and runner evidence
         if: always()
         shell: bash
@@ -287,6 +367,7 @@ jobs:
           path: |
             ${{ runner.temp }}/opencode-output.jsonl
             ${{ runner.temp }}/opencode-terminal-output.jsonl
+            ${{ runner.temp }}/opencode-native-shell-output.jsonl
             ${{ runner.temp }}/opencode-safe-tool-unit-tests.log
             ${{ runner.temp }}/opencode-terminal-ollama-ps.txt
             ${{ runner.temp }}/opencode-models.txt
