@@ -685,3 +685,23 @@ Acceptance criteria for closing this benchmark iteration:
 - All 108 benchmark cases complete and the report is schema v2 with exact result/reference hash equality.
 - Performance comparisons use `speedup_vs_single_worker_full_path`, with `serial_kernel_seconds` retained as a separate measurement. Report the actual scale, effective scale and operations per case.
 - Treat a result above 1.0 as a measured speedup only for the tested runner cohort and workload. Otherwise keep the performance bottleneck open and investigate fused multi-stage FP4 work to amortize the secure transport path.
+
+
+## FP4 benchmark hardening — 16-shard matched plan and API backoff — implementation and preflight passed; distributed run in progress — 2026-12-29
+
+Follow-up work after the first 36-case distributed FP4 success:
+
+- `3271fd8e51badc809a94bb4696931f00ebfcee5b` adds three requested work levels (1×/4×/16×) and matched full-path timing against a one-worker/four-slot baseline. Native serial kernel time remains a separate metric.
+- `800df8f01567b317734e3667e81c3d9e81c21544` updates controller validation for schema v2, all 108 combinations, work-scale and lane-work metadata, and every result/reference SHA-256 pair.
+- `8bb94a596327ba838287cd3d1e453407350e2436` instruments GitHub REST failures with safe status, response message, request ID and rate-limit headers; retries only explicitly rate-limited idempotent GET requests; and backs off issue-comment rendezvous polling from 2 seconds to a 15-second ceiling. Credentials are not logged.
+- `d41fd8dbea145162085013370c33158dd0e48842` changes the comparison to a fixed partition of 16 disjoint shards for 1, 2 and 4 worker configurations (with four slots per worker). Thus task count, lane ranges, output reassembly and hash work are held constant; only the number of machines executing concurrently changes.
+- `805c3de6c161def85616ce214bd3ea7529026480` corrects the test fixture for a 1,003-lane uneven partition; `11d0392a50c7ccf405cfe1e899ef742a991aa0fc` corrects the test import syntax.
+
+Preflight evidence:
+- The network preflight [run 52547996058](https://github.com/pirateal/MatrixFlow/actions/runs/52547996058) passed on commit `11d0392a50c7ccf405cfe1e899ef742a991aa0fc`.
+- The main FP4 preflight in [run 52547996033](https://github.com/pirateal/MatrixFlow/actions/runs/52547996033) passed on the same commit. It includes the new fixed-16-shard coverage test, repetition/output identity test, persistent RPC reuse test, C logic checks, TLS/Mux/TUN and Mandelbrot regression suite.
+- The new GitHub REST diagnostic tests passed in the prior main preflight on commit `8bb94a596327ba838287cd3d1e453407350e2436`: a secondary-rate-limit 403 is retried for GET only, while a non-retryable integration-permission 403 is surfaced without retry. Neither test logs the token.
+- One parallel Cloudflare Quick Tunnel qualification still failed because its `trycloudflare.com` hostname did not resolve on worker machines. The Pinggy-first FP4 run is a separate ingress path; this DNS failure is not evidence of FP4 kernel failure.
+- Main benchmark run [52547996033](https://github.com/pirateal/MatrixFlow/actions/runs/52547996033) has passed preflight and allocated its controller plus four worker jobs. At ledger update time it had not yet published an artifact or completed the 108-case matrix.
+
+Acceptance remains: all four workers authenticate; overlay peer checks pass with zero drops; all 108 cases pass exact hashes; and per-case distributed full-path time is compared with the matched one-worker full-path baseline. No speedup is claimed until that artifact is verified.
