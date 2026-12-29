@@ -7,6 +7,8 @@ on:
     paths:
       - 'experiments/network_node/mandelbrot_overlay.py'
       - 'experiments/network_node/mandelbrot_overlay_test.py'
+      - 'experiments/network_node/native_fractal.py'
+      - 'experiments/network_node/native_fractal.c'
       - 'experiments/network_node/tun_mux_overlay.py'
       - 'experiments/network_node/tun_mux_overlay_test.py'
       - 'experiments/network_node/tun_mux_overlay_integration_test.py'
@@ -36,7 +38,7 @@ jobs:
           python-version: "3.12"
       - name: Compile secure overlay and tile worker
         run: |
-          python -m py_compile experiments/network_node/secure_tls_stream.py experiments/network_node/tcp_mux.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/ingress_watchdog.py experiments/network_node/mandelbrot_overlay.py experiments/network_node/tun_mux_overlay.py
+          python -m py_compile experiments/network_node/secure_tls_stream.py experiments/network_node/tcp_mux.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/ingress_watchdog.py experiments/network_node/native_fractal.py experiments/network_node/mandelbrot_overlay.py experiments/network_node/tun_mux_overlay.py
       - name: Run TLS, mux, rendezvous, routing and Mandelbrot tests
         run: |
           python experiments/network_node/secure_tls_stream_test.py
@@ -174,6 +176,9 @@ jobs:
       MATRIXFLOW_MANDELBROT_WIDTH: "7680"
       MATRIXFLOW_MANDELBROT_HEIGHT: "4320"
       MATRIXFLOW_MANDELBROT_MAX_ITER: "254"
+      MATRIXFLOW_MANDELBROT_BACKEND: "native"
+      MATRIXFLOW_MANDELBROT_LOCAL_SLOTS: "4"
+      MATRIXFLOW_MANDELBROT_REMOTE_SLOTS: "4"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -195,10 +200,10 @@ jobs:
           sudo ip address add "${{ matrix.virtual_ip }}" dev "$DEVICE"
           PYTHON="$(command -v python)"
           export MATRIXFLOW_MANDELBROT_OUTPUT="$RUNNER_TEMP/matrixflow-mandelbrot.png"
-          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_MANDELBROT_WIDTH,MATRIXFLOW_MANDELBROT_HEIGHT,MATRIXFLOW_MANDELBROT_MAX_ITER,MATRIXFLOW_MANDELBROT_OUTPUT \
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_MANDELBROT_WIDTH,MATRIXFLOW_MANDELBROT_HEIGHT,MATRIXFLOW_MANDELBROT_MAX_ITER,MATRIXFLOW_MANDELBROT_OUTPUT,MATRIXFLOW_MANDELBROT_BACKEND,MATRIXFLOW_MANDELBROT_LOCAL_SLOTS,MATRIXFLOW_MANDELBROT_REMOTE_SLOTS \
             "$PYTHON" experiments/network_node/tun_capability_probe.py --device "$DEVICE" \
             --expected-address "${{ matrix.virtual_ip }}" --expected-mtu 1400
-          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_MANDELBROT_WIDTH,MATRIXFLOW_MANDELBROT_HEIGHT,MATRIXFLOW_MANDELBROT_MAX_ITER,MATRIXFLOW_MANDELBROT_OUTPUT \
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_MANDELBROT_WIDTH,MATRIXFLOW_MANDELBROT_HEIGHT,MATRIXFLOW_MANDELBROT_MAX_ITER,MATRIXFLOW_MANDELBROT_OUTPUT,MATRIXFLOW_MANDELBROT_BACKEND,MATRIXFLOW_MANDELBROT_LOCAL_SLOTS,MATRIXFLOW_MANDELBROT_REMOTE_SLOTS \
             "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
             --node-id "${{ matrix.node_id }}" \
             --virtual-ip "${{ matrix.virtual_ip }}" \
@@ -213,3 +218,4 @@ jobs:
           path: ${{ runner.temp }}/matrixflow-mandelbrot.png
           if-no-files-found: warn
           retention-days: 7
+

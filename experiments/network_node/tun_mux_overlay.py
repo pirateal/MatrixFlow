@@ -922,6 +922,11 @@ def _worker_main_once(args, tun_fd=None):
     supplied_ip = str(ipaddress.ip_interface(args.virtual_ip).ip)
     if supplied_ip != virtual_ip:
         raise ValueError("worker virtual IP does not match the fixed registry")
+    if (args.mandelbrot_test and
+            os.getenv("MATRIXFLOW_MANDELBROT_BACKEND", "python").strip().lower() == "native"):
+        from native_fractal import prepare_native_kernel
+        native_status = prepare_native_kernel()
+        print("MATRIXFLOW_NATIVE_KERNEL_READY " + json.dumps(native_status), flush=True)
     echo = OverlayEchoServer((virtual_ip, SERVICE_PORT), EchoHandler)
     echo_thread = threading.Thread(target=echo.serve_forever, daemon=True)
     echo_thread.start()
@@ -1262,6 +1267,9 @@ def _worker_main_once(args, tun_fd=None):
                         image_height=int(os.getenv("MATRIXFLOW_MANDELBROT_HEIGHT", "240")),
                         max_iter=int(os.getenv("MATRIXFLOW_MANDELBROT_MAX_ITER", "96")),
                         image_path=os.getenv("MATRIXFLOW_MANDELBROT_OUTPUT"),
+                        compute_backend=os.getenv("MATRIXFLOW_MANDELBROT_BACKEND", "python").strip().lower(),
+                        local_slots=int(os.getenv("MATRIXFLOW_MANDELBROT_LOCAL_SLOTS", "1")),
+                        remote_slots=int(os.getenv("MATRIXFLOW_MANDELBROT_REMOTE_SLOTS", "2")),
                     )
                     print("MATRIXFLOW_MANDELBROT_DISTRIBUTED_PASS " +
                           json.dumps(report, sort_keys=True), flush=True)
@@ -1739,3 +1747,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

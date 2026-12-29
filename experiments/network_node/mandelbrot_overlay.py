@@ -94,6 +94,10 @@ def _validate_task(task):
         raise ValueError("tile lies outside the image bounds")
     if not 1 <= values["max_iter"] <= MAX_ITERATIONS:
         raise ValueError("max_iter must be in 1..254")
+    backend = task.get("backend", "python")
+    if backend not in ("python", "native"):
+        raise ValueError("backend must be python or native")
+    values["backend"] = backend
     return task_id, values
 
 
@@ -131,27 +135,31 @@ def _compute_reference_image(width, height, max_iter):
 def compute_tile(task):
     """Return one row-major byte-per-pixel Mandelbrot tile and its digest."""
     task_id, p = _validate_task(task)
-    output = bytearray()
-    width, height = p["width"], p["height"]
-    image_width, image_height = p["image_width"], p["image_height"]
-    max_iter = p["max_iter"]
     started = time.perf_counter()
-    for local_y in range(height):
-        y = p["y0"] + local_y
-        cy = -1.25 + (y / max(1, image_height - 1)) * 2.5
-        for local_x in range(width):
-            x = p["x0"] + local_x
-            cx = -2.25 + (x / max(1, image_width - 1)) * 3.0
-            zx = 0.0
-            zy = 0.0
-            iteration = 0
-            while iteration < max_iter and zx * zx + zy * zy <= 4.0:
-                zx_new = zx * zx - zy * zy + cx
-                zy = 2.0 * zx * zy + cy
-                zx = zx_new
-                iteration += 1
-            output.append(255 if iteration == max_iter else iteration)
-    payload = bytes(output)
+    if p["backend"] == "native":
+        from native_fractal import compute_native_mandelbrot_tile
+        payload = compute_native_mandelbrot_tile(p)
+    else:
+        output = bytearray()
+        width, height = p["width"], p["height"]
+        image_width, image_height = p["image_width"], p["image_height"]
+        max_iter = p["max_iter"]
+        for local_y in range(height):
+            y = p["y0"] + local_y
+            cy = -1.25 + (y / max(1, image_height - 1)) * 2.5
+            for local_x in range(width):
+                x = p["x0"] + local_x
+                cx = -2.25 + (x / max(1, image_width - 1)) * 3.0
+                zx = 0.0
+                zy = 0.0
+                iteration = 0
+                while iteration < max_iter and zx * zx + zy * zy <= 4.0:
+                    zx_new = zx * zx - zy * zy + cx
+                    zy = 2.0 * zx * zy + cy
+                    zx = zx_new
+                    iteration += 1
+                output.append(255 if iteration == max_iter else iteration)
+        payload = bytes(output)
     elapsed = time.perf_counter() - started
     return {
         "task_id": task_id,
@@ -159,6 +167,8 @@ def compute_tile(task):
         "sha256": hashlib.sha256(payload).hexdigest(),
         "compute_seconds": elapsed,
     }
+
+
 
 
 _TILE_RPC_LOCAL = threading.local()
@@ -413,8 +423,9 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
 
 def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
                                max_iter=96, port=PORT, ports=None, timeout=120,
-                               image_path=None, scheduler="dynamic"):
-    """Render verified Mandelbrot tiles with static stripes or dynamic work stealing."""
+                               image_path=None, scheduler="dynamic",
+                               compute_backend="python", local_slots=1, remote_slots=2):
+    """Render verified Mandelbrot tiles using Python or native C execution."""
     nodes = list(node_ips)
     if len(nodes) != 4 or len(set(nodes)) != 4 or "worker-01" not in nodes:
         raise ValueError("the qualification requires four unique nodes including worker-01")
@@ -422,6 +433,12 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
         raise ValueError("image height must be divisible by worker count")
     if scheduler not in ("static", "dynamic"):
         raise ValueError("scheduler must be 'static' or 'dynamic'")
+    if compute_backend not in ("python", "native"):
+        raise ValueError("compute_backend must be 'python' or 'native'")
+    if type(local_slots) is not int or not 1 <= local_slots <= 8:
+        raise ValueError("local_slots must be in 1..8")
+    if type(remote_slots) is not int or not 1 <= remote_slots <= 8:
+        raise ValueError("remote_slots must be in 1..8")
     if not (1 <= image_width <= MAX_IMAGE_DIMENSION and
             1 <= image_height <= MAX_IMAGE_DIMENSION):
         raise ValueError("image dimensions exceed supported limits")
@@ -430,12 +447,14 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
     port_map = {node: int((ports or {}).get(node, port)) for node in nodes}
     if any(not 1 <= value <= 65535 for value in port_map.values()):
         raise ValueError("tile worker ports must be in 1..65535")
+    if compute_backend == "native":
+        from native_fractal import prepare_native_kernel
+        prepare_native_kernel()
 
     rows_per_tile = max(1, min(MAX_IMAGE_DIMENSION, MAX_TILE_PIXELS // image_width))
     worker_rows = image_height // len(nodes)
     tasks = {}
     if scheduler == "static":
-        # Preserve the original fixed-stripe policy as a benchmark baseline.
         for index, node in enumerate(nodes):
             worker_y0 = index * worker_rows
             worker_y1 = worker_y0 + worker_rows
@@ -448,12 +467,10 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
                         "task_id": task_id, "x0": 0, "y0": y0,
                         "width": image_width, "height": tile_height,
                         "image_width": image_width, "image_height": image_height,
-                        "max_iter": max_iter,
+                        "max_iter": max_iter, "backend": compute_backend,
                     },
                 }
     else:
-        # Build one global queue. Tile boundaries obey the same pixel quota,
-        # but no worker owns a fixed image region.
         for y0 in range(0, image_height, rows_per_tile):
             tile_height = min(rows_per_tile, image_height - y0)
             task_id = "mandelbrot-dynamic-y%d" % y0
@@ -463,17 +480,14 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
                     "task_id": task_id, "x0": 0, "y0": y0,
                     "width": image_width, "height": tile_height,
                     "image_width": image_width, "image_height": image_height,
-                    "max_iter": max_iter,
+                    "max_iter": max_iter, "backend": compute_backend,
                 },
             }
 
     distributed_started = time.perf_counter()
     results = {}
-    # Keep the controller at one local compute slot and cap each remote
-    # runner at two in-flight RPCs. Dynamic mode replenishes the slot that
-    # finishes first, so faster workers naturally receive more tiles.
     worker_slots = {
-        node: (1 if node == "worker-01" else 2)
+        node: (local_slots if node == "worker-01" else remote_slots)
         for node in nodes
     }
     executors = {
@@ -534,6 +548,7 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
     finally:
         for executor in executors.values():
             executor.shutdown(wait=True, cancel_futures=True)
+        close_tile_rpc_sessions()
     distributed_seconds = time.perf_counter() - distributed_started
 
     image = bytearray(image_width * image_height)
@@ -573,8 +588,14 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
             ],
             "pixels": len(combined), "sha256": hashlib.sha256(combined).hexdigest(),
             "compute_seconds": round(sum(item.get("compute_seconds", 0.0)
-                                         for item in ordered), 6),
+                                          for item in ordered), 6),
             "wire_bytes": sum(item.get("wire_bytes", 0) for item in ordered),
+            "new_connections": sum(
+                1 for item in ordered if item.get("connection_reused") is False
+            ),
+            "reused_connections": sum(
+                1 for item in ordered if item.get("connection_reused") is True
+            ),
         }
         for key in metric_keys:
             summary[key] = round(sum(item.get(key, 0.0) for item in ordered), 6)
@@ -582,7 +603,9 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
 
     worker_compute = [item["compute_seconds"] for item in worker_reports.values()]
     report = {
-        "workers": nodes, "scheduler": scheduler, "worker_slot_limits": worker_slots,
+        "workers": nodes, "scheduler": scheduler,
+        "compute_backend": compute_backend,
+        "worker_slot_limits": worker_slots,
         "image_width": image_width, "image_height": image_height,
         "max_iter": max_iter, "total_pixels": len(image), "tile_count": len(results),
         "max_to_min_worker_compute_ratio": round(
@@ -591,6 +614,8 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
         "max_tile_pixels": max(entry["task"]["width"] * entry["task"]["height"]
                                for entry in tasks.values()),
         "distributed_wall_seconds": round(distributed_seconds, 6),
+        "pixels_per_second": round(len(image) / max(distributed_seconds, 1e-9), 2),
+        "serial_reference_backend": "python",
         "serial_reference_seconds": round(reference["compute_seconds"], 6),
         "end_to_end_speedup_vs_serial": round(
             reference["compute_seconds"] / max(distributed_seconds, 1e-9), 3
@@ -602,4 +627,6 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
         "image_file": image_file, "tiles": worker_reports,
     }
     return report
+
+
 

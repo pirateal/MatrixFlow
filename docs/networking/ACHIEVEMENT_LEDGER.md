@@ -538,3 +538,24 @@ Interpretation and limitations:
 - Remote request measurements show substantial accumulated connection and response-header wait. These are sums across overlapping RPCs, not critical-path wall time. They justify investigating persistent tile connections, lower per-tile RPC overhead, and concurrency before claiming network saturation or linear scaling.
 - Keep the preceding static run [52503307409](https://github.com/pirateal/MatrixFlow/actions/runs/52503307409) as the historical baseline. Do not claim the dynamic run's speedup delta as a controlled scheduler-only improvement.
 - Next performance qualification: compare Python scalar tiles against a portable native C kernel on the same runner cohort, verify byte-for-byte equality against the Python reference, and measure one-, two-, and four-slot execution per runner. Keep the secure transport and serial verification enabled.
+
+## Four-runner persistent tile RPC qualification PASSED — 2026-12-29
+
+Hosted workflow [run 52510103025](https://github.com/pirateal/MatrixFlow/actions/runs/52510103025) completed successfully with all six jobs (preflight, controller, and four workers). The benchmark used the dynamic global tile scheduler and persistent TCP sessions over the authenticated Cloudflare WebSocket/MuxTunnel/TUN overlay.
+
+Workload and integrity:
+- 7680 × 4320 grayscale image (33,177,600 pixels), 254 maximum iterations, 128 tiles.
+- Distributed wall time: **61.729022 s**; serial Python reference: **146.782399 s**; reported end-to-end speedup: **2.378×** for this hosted cohort.
+- Pixel SHA-256: `3fc7dc44b5320fd7befbfa5d2b87902b3c361eec86efbaa67a29e9becf358dd0`, exactly matching the serial reference.
+- Aggregate worker compute time: 195.870975 s; max/min per-worker compute-time ratio: 1.489.
+- Worker distribution: worker-01 68 tiles / 17,510,400 pixels; worker-02 17 / 4,439,040; worker-03 21 / 5,483,520; worker-04 22 / 5,744,640. Worker-01 computed locally; workers 02–04 served RPC tiles.
+- Artifact ID: `18139747633`; artifact name: `matrixflow-mandelbrot-52510103025`.
+
+Persistent connection measurements:
+- Sum of remote `connect_seconds`: **10.373173 s** (worker-02 4.915941 s, worker-03 4.817962 s, worker-04 0.639270 s).
+- The prior dynamic run without persistent sessions [52507425445](https://github.com/pirateal/MatrixFlow/actions/runs/52507425445) accumulated **163.488812 s** of remote connect time (54.928000 + 51.424587 + 57.136225 s). This is a 93.7% reduction in the sum of connection-setup timings across tile requests.
+- The wall times (82.229531 s vs 61.729022 s) and speedups (1.883× vs 2.378×) are promising but are separate runner cohorts, not a controlled A/B comparison. Do not claim the entire wall-time difference was caused by persistent sessions.
+- Per-request `response_header_seconds` includes remote tile computation plus response/transport/queueing time; it is not a pure network-latency metric. Keep remote compute time, connection setup, payload receive and response wait distinct in analysis.
+
+Next experiment: portable native C11 Mandelbrot kernel invoked through ctypes (which releases the Python GIL during the C call), with the existing Python scalar implementation retained as the byte-exact serial reference. Compare one, two and four compute slots per runner while keeping transport and SHA-256 checks enabled.
+

@@ -94,6 +94,9 @@ def main():
 
     first = compute_tile(TASK)
     second = compute_tile(TASK)
+    native_first = compute_tile(dict(TASK, backend="native"))
+    assert native_first["payload"] == first["payload"]
+    assert native_first["sha256"] == first["sha256"]
     assert first["payload"] == second["payload"]
     assert first["sha256"] == hashlib.sha256(first["payload"]).hexdigest()
     assert first["sha256"] == second["sha256"]
@@ -176,6 +179,36 @@ def main():
                 "compression_seconds", "decompression_seconds",
                 "round_trip_seconds",
             ))
+        native_report = run_distributed_mandelbrot(
+            {
+                "worker-01": "127.0.0.1",
+                "worker-02": "127.0.0.1",
+                "worker-03": "127.0.0.1",
+                "worker-04": "127.0.0.1",
+            },
+            image_width=512,
+            image_height=4096,
+            max_iter=8,
+            ports=port_map,
+            timeout=10,
+            scheduler="dynamic",
+            compute_backend="native",
+            local_slots=2,
+            remote_slots=2,
+        )
+        assert native_report["compute_backend"] == "native"
+        assert native_report["serial_reference_backend"] == "python"
+        assert native_report["image_sha256"] == native_report["reference_sha256"]
+        assert native_report["worker_slot_limits"] == {
+            "worker-01": 2, "worker-02": 2,
+            "worker-03": 2, "worker-04": 2,
+        }
+        remote_tiles = sum(tile["tile_count"] for node, tile in native_report["tiles"].items()
+                           if node != "worker-01")
+        opened = sum(tile["new_connections"] for tile in native_report["tiles"].values())
+        reused = sum(tile["reused_connections"] for tile in native_report["tiles"].values())
+        assert opened + reused == remote_tiles
+        assert opened >= 3
         dynamic_report = run_distributed_mandelbrot(
             {
                 "worker-01": "127.0.0.1",
@@ -201,6 +234,7 @@ def main():
         assert sum(tile["tile_count"] for tile in dynamic_report["tiles"].values()) == 8
         assert sum(tile["pixels"] for tile in dynamic_report["tiles"].values()) == 512 * 4096
         print("MANDELBROT_DISTRIBUTED_STATIC_PASS", report)
+        print("MANDELBROT_DISTRIBUTED_NATIVE_PASS", native_report)
         print("MANDELBROT_DISTRIBUTED_DYNAMIC_PASS", dynamic_report)
     finally:
         for server, thread in servers.values():
@@ -211,4 +245,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
