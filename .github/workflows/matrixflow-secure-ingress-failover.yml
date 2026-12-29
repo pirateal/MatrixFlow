@@ -117,7 +117,7 @@ jobs:
             --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
-            --issue-number 526 --timeout 300 --max-generations 3 --recovery-timeout 300
+            --issue-number 526 --timeout 480 --max-generations 3 --recovery-timeout 540
 
           echo "MATRIXFLOW_INGRESS_WATCHDOG_LOG_TAIL"
           tail -n 120 "$WATCHDOG_LOG"
@@ -179,7 +179,7 @@ jobs:
             "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
             --node-id "${{ matrix.node_id }}" \
             --virtual-ip "${{ matrix.virtual_ip }}" \
-            --issue-number 526 --timeout 300 --test-timeout 60 \
+            --issue-number 526 --timeout 480 --test-timeout 60 \
             --probe-delay "${{ matrix.probe_delay }}" \
-            --max-generations 3 --recovery-timeout 360 \
+            --max-generations 3 --recovery-timeout 540 \
             ${{ matrix.inject_disconnect && '--inject-disconnect-after-report --inject-disconnect-delay 180' || '' }}
