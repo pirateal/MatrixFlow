@@ -210,6 +210,51 @@ class OverlayPacketRouterTests(unittest.TestCase):
             1.25,
         )
 
+    def test_worker01_mandelbrot_completion_requires_matching_image_digest(self):
+        digest = "a" * 64
+        workers = ["worker-01", "worker-02", "worker-03", "worker-04"]
+        report = {
+            "image_sha256": digest,
+            "reference_sha256": digest,
+            "workers": workers,
+            "total_pixels": 1600,
+            "tiles": {
+                node: {"sha256": (str(index) * 64)[:64], "pixels": 400}
+                for index, node in enumerate(workers, start=1)
+            },
+        }
+        stream = self.router.handle_open("worker-01", {
+            "kind": "mandelbrot_complete", "node_id": "worker-01",
+            "status": "done", "detail": "", "report": report,
+        })
+        stream.sendall(b"ACK")
+        stream.close()
+        self.assertTrue(self.router.mandelbrot_done.wait(1))
+        self.assertEqual(self.router.mandelbrot_completion["status"], "done")
+        self.assertEqual(
+            self.router.mandelbrot_completion["report"]["image_sha256"], digest
+        )
+
+    def test_mandelbrot_completion_rejects_wrong_worker_or_digest(self):
+        with self.assertRaises(PermissionError):
+            self.router.handle_open("worker-02", {
+                "kind": "mandelbrot_complete", "node_id": "worker-02",
+                "status": "done", "detail": "", "report": {},
+            })
+        workers = ["worker-01", "worker-02", "worker-03", "worker-04"]
+        report = {
+            "image_sha256": "a" * 64,
+            "reference_sha256": "b" * 64,
+            "workers": workers,
+            "total_pixels": 1600,
+            "tiles": {node: {"sha256": "c" * 64} for node in workers},
+        }
+        with self.assertRaises(ValueError):
+            self.router.handle_open("worker-01", {
+                "kind": "mandelbrot_complete", "node_id": "worker-01",
+                "status": "done", "detail": "", "report": report,
+            })
+
     def test_non_controller_worker_cannot_report_slurm_completion(self):
         with self.assertRaises(PermissionError):
             self.router.handle_open("worker-02", {
