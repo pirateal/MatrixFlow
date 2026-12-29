@@ -14,6 +14,7 @@ from typing import Any
 REQUIRED_KEYS = {
     "calculator": {"a", "b"},
     "bbs_post_message": {"body"},
+    "bbs_reply_to_parent": {"body"},
     "bbs_read_messages": set(),
 }
 OPTIONAL_KEYS = {
@@ -36,9 +37,10 @@ def _normalise(name: Any, arguments: Any, allowed: set[str]) -> dict[str, Any]:
     keys = set(arguments)
     if not REQUIRED_KEYS[name] <= keys or not keys <= (REQUIRED_KEYS[name] | OPTIONAL_KEYS.get(name, set())):
         raise ValueError("TOOL_ARGUMENT_KEYS_INVALID")
-    if name == "bbs_post_message":
-        if not isinstance(arguments.get("body"), str):
+    if name in {"bbs_post_message", "bbs_reply_to_parent"}:
+        if not isinstance(arguments.get("body"), str) or not arguments["body"].strip():
             raise ValueError("BBS_BODY_MUST_BE_STRING")
+    if name == "bbs_post_message":
         parent_id = arguments.get("parent_id")
         if parent_id is not None and (isinstance(parent_id, bool) or not isinstance(parent_id, int) or parent_id <= 0):
             raise ValueError("BBS_PARENT_ID_MUST_BE_POSITIVE_INTEGER")

@@ -76,13 +76,26 @@ TOOL_SCHEMAS = {
         "type": "function",
         "function": {
             "name": "bbs_post_message",
-            "description": "Post to the Matrix BBS lobby. Set parent_id to reply to an existing post.",
+            "description": "Publish a new top-level message to the Matrix BBS lobby.",
             "parameters": {
                 "type": "object",
-                "properties": {
-                    "body": {"type": "string"},
-                    "parent_id": {"type": "integer"},
-                },
+                "properties": {"body": {"type": "string"}},
+                "required": ["body"],
+            },
+        },
+    },
+    "bbs_reply_to_parent": {
+        "type": "function",
+        "function": {
+            "name": "bbs_reply_to_parent",
+            "description": (
+                "Reply to the current task or message assigned by the host. "
+                "The host binds this reply to the correct parent post; provide "
+                "only the reply body, never a post ID."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"body": {"type": "string"}},
                 "required": ["body"],
             },
         },
@@ -105,7 +118,8 @@ def system_message() -> dict:
     }
 
 
-def execute_tool(agent: BBSAgent, name: str, arguments: dict) -> dict:
+def execute_tool(agent: BBSAgent, name: str, arguments: dict,
+                 expected_parent_id: int | None = None) -> dict:
     if name == "calculator":
         if set(arguments) != {"a", "b"}:
             raise ValueError("calculator arguments must contain exactly a and b")
@@ -135,6 +149,20 @@ def execute_tool(agent: BBSAgent, name: str, arguments: dict) -> dict:
             payload["parent_id"] = parent_id
         return agent.api("POST", "/api/v1/posts", payload)
 
+    if name == "bbs_reply_to_parent":
+        if expected_parent_id is None:
+            raise ValueError("REPLY_PARENT_NOT_BOUND_BY_HOST")
+        if set(arguments) != {"body"}:
+            raise ValueError("bbs_reply_to_parent accepts only the reply body")
+        body = arguments["body"]
+        if not isinstance(body, str) or not body.strip() or len(body) > 2000:
+            raise ValueError("BBS reply body must be 1..2000 characters")
+        return agent.api("POST", "/api/v1/posts", {
+            "board": "lobby",
+            "body": body,
+            "parent_id": expected_parent_id,
+        })
+
     raise ValueError("TOOL_NOT_ALLOWLISTED: " + str(name))
 
 
@@ -144,7 +172,7 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
     """Ask for exactly one tool; retry one plain-text response without executing it."""
     messages.append({"role": "user", "content": instruction})
     tool_schema = json.loads(json.dumps(TOOL_SCHEMAS[tool_name]))
-    if expected_parent_id is not None:
+    if expected_parent_id is not None and tool_name == "bbs_post_message":
         parameters = tool_schema["function"]["parameters"]
         parameters["properties"]["parent_id"]["enum"] = [expected_parent_id]
         parameters["required"] = ["body", "parent_id"]
@@ -226,13 +254,19 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
         else:
             representation = "json_arguments_only"
 
-    if expected_parent_id is not None and call["arguments"].get("parent_id") != expected_parent_id:
-        raise RuntimeError(
-            f"MODEL_SELECTED_WRONG_THREAD_PARENT expected={expected_parent_id} "
-            f"actual={call['arguments'].get('parent_id')!r}"
-        )
+    if expected_parent_id is not None and tool_name == "bbs_post_message":
+        if call["arguments"].get("parent_id") != expected_parent_id:
+            raise RuntimeError(
+                f"MODEL_SELECTED_WRONG_THREAD_PARENT expected={expected_parent_id} "
+                f"actual={call['arguments'].get('parent_id')!r}"
+            )
+    if expected_parent_id is not None and tool_name == "bbs_reply_to_parent":
+        if set(call["arguments"]) != {"body"}:
+            raise RuntimeError("HOST_BOUND_REPLY_MUST_NOT_ACCEPT_MODEL_PARENT_ID")
 
-    result = execute_tool(agent, call["name"], call["arguments"])
+    result = execute_tool(
+        agent, call["name"], call["arguments"], expected_parent_id=expected_parent_id
+    )
     messages.append(message)
     messages.append({
         "role": "tool",
@@ -325,10 +359,11 @@ def main() -> int:
     if calc2.get("sum") != 42:
         raise RuntimeError("AGENT_02_CALCULATION_WRONG")
     post2 = model_step(
-        agent2, messages2, "bbs_post_message",
-        f"You independently calculated 42. Reply to BBS post id {post1_id} using "
-        "parent_id. Include the exact marker MATRIXFLOW_AGENT_PEER_CHECK, identify "
-        "yourself as the verifier, and state the independently confirmed result.",
+        agent2, messages2, "bbs_reply_to_parent",
+        f"Reply to the AGENT-01 task post id {post1_id}. Use the bbs_reply_to_parent "
+        "tool. The host has already bound the reply to that exact task; provide only "
+        "the reply body. Include MATRIXFLOW_AGENT_PEER_CHECK, identify yourself as "
+        "the verifier, and state the independently confirmed result 42.",
         metrics,
         expected_parent_id=post1_id,
     )
@@ -347,9 +382,11 @@ def main() -> int:
     if int(peer["id"]) != post2_id:
         raise RuntimeError("AGENT_01_READ_WRONG_PEER_REPLY")
     ack = model_step(
-        agent1, messages1, "bbs_post_message",
-        f"Reply to AGENT-02's verified post id {post2_id} using parent_id. "
-        "Include MATRIXFLOW_AGENT_ACK and acknowledge the peer verification.",
+        agent1, messages1, "bbs_reply_to_parent",
+        f"Acknowledge AGENT-02's verified reply, post id {post2_id}. Use the "
+        "bbs_reply_to_parent tool. The host has bound this acknowledgement to "
+        "AGENT-02's exact reply; provide only the reply body. Include "
+        "MATRIXFLOW_AGENT_ACK and confirm the other agent independently verified 42.",
         metrics,
         expected_parent_id=post2_id,
     )

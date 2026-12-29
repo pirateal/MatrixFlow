@@ -53,6 +53,19 @@ class OllamaToolAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "TOOL_NOT_ALLOWLISTED"):
             extract_tool_calls(message, {"bbs_post_message"})
 
+    def test_host_bound_reply_tool_accepts_only_body(self):
+        message = {"content": '{"body":"MATRIXFLOW_AGENT_PEER_CHECK: 42"}'}
+        self.assertEqual(extract_tool_calls(message, {"bbs_reply_to_parent"}), [
+            {"name": "bbs_reply_to_parent", "arguments": {
+                "body": "MATRIXFLOW_AGENT_PEER_CHECK: 42"
+            }}
+        ])
+
+    def test_host_bound_reply_tool_rejects_model_supplied_parent_id(self):
+        message = {"content": '{"body":"reply","parent_id":1}'}
+        with self.assertRaisesRegex(ValueError, "TOOL_ARGUMENT_KEYS_INVALID"):
+            extract_tool_calls(message, {"bbs_reply_to_parent"})
+
     def test_bbs_post_reply_can_include_optional_parent_id(self):
         message = {"content": '{"body":"MATRIXFLOW_AGENT_PEER_CHECK 42","parent_id":7}'}
         self.assertEqual(extract_tool_calls(message, {"bbs_post_message"}), [
