@@ -82,11 +82,46 @@ jobs:
           printf 'MATRIXFLOW_OPENCODE_PROBE_TOKEN=%s\n' "$PROBE_TOKEN" > OPENCODE_PROBE.txt
           chmod 600 OPENCODE_PROBE.txt
 
+          # Check the native Ollama API before starting OpenCode.
+          ollama list
+          curl -fsS http://127.0.0.1:11434/api/tags | tee "$RUNNER_TEMP/ollama-api-tags.json"
+          curl -fsS http://127.0.0.1:11434/api/show -d '{"name":"lfm2.5:8b"}' | tee "$RUNNER_TEMP/ollama-api-show.json"
+          python3 - <<'PY'
+          import json
+          with open("$RUNNER_TEMP/ollama-api-show.json", encoding="utf-8") as f:
+              data = json.load(f)
+          capabilities = set(data.get("capabilities", []))
+          print("OLLAMA_MODEL_CAPABILITIES=" + json.dumps(sorted(capabilities)))
+          if "completion" not in capabilities:
+              raise SystemExit("LFM2.5 Ollama model is not advertised as a completion model")
+          PY
+
           cat > opencode.jsonc <<'JSON'
           {
             "$schema": "https://opencode.ai/config.json",
             "model": "ollama/lfm2.5:8b",
             "default_agent": "matrixflow-readonly",
+            "providers": {
+              "ollama": {
+                "settings": {
+                  "baseURL": "http://127.0.0.1:11434/v1"
+                },
+                "models": {
+                  "lfm2.5:8b": {
+                    "name": "Liquid AI LFM2.5-8B-A1B",
+                    "capabilities": {
+                      "tools": true,
+                      "input": ["text"],
+                      "output": ["text"]
+                    },
+                    "limit": {
+                      "context": 65536,
+                      "output": 2048
+                    }
+                  }
+                }
+              }
+            },
             "permissions": [
               { "action": "*", "resource": "*", "effect": "deny" },
               { "action": "read", "resource": "OPENCODE_PROBE.txt", "effect": "allow" }
@@ -105,6 +140,9 @@ jobs:
             }
           }
           JSON
+
+          opencode models | tee "$RUNNER_TEMP/opencode-models.txt"
+          grep -F "ollama/lfm2.5:8b" "$RUNNER_TEMP/opencode-models.txt"
 
           free -h | tee "$RUNNER_TEMP/opencode-memory-before.txt"
           set +e
@@ -144,6 +182,9 @@ jobs:
           name: matrix-bbs-opencode-lfm2-5-8b-readonly-${{ runner.arch }}
           path: |
             ${{ runner.temp }}/opencode-output.jsonl
+            ${{ runner.temp }}/opencode-models.txt
+            ${{ runner.temp }}/ollama-api-tags.json
+            ${{ runner.temp }}/ollama-api-show.json
             ${{ runner.temp }}/opencode-version.txt
             ${{ runner.temp }}/opencode-ollama-ps.txt
             ${{ runner.temp }}/opencode-memory-before.txt
