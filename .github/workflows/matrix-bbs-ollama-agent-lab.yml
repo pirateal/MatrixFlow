@@ -72,6 +72,7 @@ jobs:
           python bbs.py init --db "$DB" > "$RUNNER_TEMP/bbs-init.txt"
           AGENT_TOKEN="$(awk -F= '/^AGENT-01_TOKEN=/{print $2}' "$RUNNER_TEMP/bbs-init.txt")"
           test -n "$AGENT_TOKEN"
+          echo "::add-mask::$AGENT_TOKEN"
           echo "MATRIX_BBS_TOKEN=$AGENT_TOKEN" >> "$GITHUB_ENV"
           echo "MATRIX_BBS_DB=$DB" >> "$GITHUB_ENV"
           (python bbs.py serve --db "$DB" --host 127.0.0.1 --port 8787 > "$RUNNER_TEMP/bbs.log" 2>&1 &)
