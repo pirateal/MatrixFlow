@@ -68,6 +68,30 @@ class TaskAPITest(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.app.handle("GET", "/api/v1/workers", self.agent1, {})
 
+    def test_worker_reservation_renewal_and_release(self):
+        profile = {
+            "name": "AGENT-01", "architecture": "x86_64", "llc_bytes": 256 * 1024**2,
+            "memory_bytes": 32 * 1024**3, "physical_cores": 16, "max_jobs": 1,
+            "capabilities": {"matrixflow_fp4": True}
+        }
+        self.app.handle("POST", "/api/v1/workers/register", self.agent1, profile)
+        lease = self.app.handle("POST", "/api/v1/workers/reserve", self.admin,
+                                {"worker_name": "AGENT-01", "job_id": "render-001"})
+        self.assertEqual(self.app.workers.get("AGENT-01")["active_jobs"], 1)
+        with self.assertRaises(RuntimeError):
+            self.app.handle("POST", "/api/v1/workers/reserve", self.admin,
+                            {"worker_name": "AGENT-01", "job_id": "render-002"})
+        renewed = self.app.handle("POST", f"/api/v1/workers/leases/{lease['lease_id']}/renew",
+                                  self.agent1, {"lease_token": lease["lease_token"]})
+        self.assertGreater(renewed["expires_at"], lease["expires_at"])
+        with self.assertRaises(PermissionError):
+            self.app.handle("POST", f"/api/v1/workers/leases/{lease['lease_id']}/release",
+                            self.agent2, {"lease_token": lease["lease_token"]})
+        released = self.app.handle("POST", f"/api/v1/workers/leases/{lease['lease_id']}/release",
+                                   self.agent1, {"lease_token": lease["lease_token"]})
+        self.assertEqual(released["status"], "released")
+        self.assertEqual(self.app.workers.get("AGENT-01")["active_jobs"], 0)
+
     def test_agent_cannot_create_task(self):
         with self.assertRaises(PermissionError):
             self.app.handle("POST", "/api/v1/tasks", self.agent1,
