@@ -5,7 +5,6 @@ The caller supplies an already-authenticated TLS socket. This module does not
 perform authentication or create network listeners; it multiplexes bounded,
 length-prefixed OPEN/OK/ERROR/DATA/CLOSE frames over that socket.
 """
-import base64
 import json
 import queue
 import select
@@ -16,7 +15,9 @@ import itertools
 import time
 
 MAX_FRAME = 96 * 1024
-CHUNK = 48 * 1024
+CHUNK = 64 * 1024
+_BINARY_DATA_MAGIC = b"\x00MF"
+_BINARY_DATA_HEADER = struct.Struct("!I")
 
 
 def _recv_exact(sock, size):
@@ -63,15 +64,28 @@ class MuxTunnel:
             print("MUX_FAILURE_CALLBACK_ERROR", type(callback_error).__name__,
                   str(callback_error)[:160], flush=True)
 
-    def _send(self, message):
-        raw = json.dumps(message, separators=(",", ":")).encode("utf-8")
-        if not raw or len(raw) > MAX_FRAME:
-            raise ValueError("invalid multiplex frame size")
-        packet = struct.pack("!I", len(raw)) + raw
+    def _send_packet(self, packet):
         with self._send_lock:
             if self._closed.is_set() or self._closing.is_set():
                 raise ConnectionError("tunnel is closing or closed")
             self.transport.sendall(packet)
+
+    def _send(self, message):
+        raw = json.dumps(message, separators=(",", ":")).encode("utf-8")
+        if not raw or len(raw) > MAX_FRAME:
+            raise ValueError("invalid multiplex frame size")
+        self._send_packet(struct.pack("!I", len(raw)) + raw)
+
+    def _send_data(self, stream_id, data):
+        # Binary DATA avoids base64 expansion and JSON work on the hot path.
+        if type(stream_id) is not int or stream_id <= 0:
+            raise ValueError("invalid multiplex DATA stream ID")
+        if not data or len(data) > CHUNK:
+            raise ValueError("invalid multiplex DATA chunk size")
+        body = _BINARY_DATA_MAGIC + _BINARY_DATA_HEADER.pack(stream_id) + data
+        if len(body) > MAX_FRAME:
+            raise ValueError("multiplex DATA frame exceeds limit")
+        self._send_packet(struct.pack("!I", len(body)) + body)
 
     def _new_stream(self, stream_id):
         inbound = queue.Queue(maxsize=64)
@@ -124,7 +138,23 @@ class MuxTunnel:
                 size = struct.unpack("!I", _recv_exact(self.transport, 4))[0]
                 if size < 2 or size > MAX_FRAME:
                     raise ValueError("invalid multiplex frame length")
-                msg = json.loads(_recv_exact(self.transport, size))
+                frame = _recv_exact(self.transport, size)
+                if frame.startswith(_BINARY_DATA_MAGIC):
+                    if len(frame) < len(_BINARY_DATA_MAGIC) + _BINARY_DATA_HEADER.size:
+                        raise ValueError("truncated multiplex DATA header")
+                    offset = len(_BINARY_DATA_MAGIC)
+                    sid = _BINARY_DATA_HEADER.unpack(
+                        frame[offset:offset + _BINARY_DATA_HEADER.size]
+                    )[0]
+                    data = frame[offset + _BINARY_DATA_HEADER.size:]
+                    if sid <= 0 or not data or len(data) > CHUNK:
+                        raise ValueError("invalid multiplex DATA frame")
+                    with self._lock:
+                        state = self._streams.get(sid)
+                    if state:
+                        state["in"].put(data)
+                    continue
+                msg = json.loads(frame)
                 typ, sid = msg.get("t"), msg.get("id")
                 if typ == "OPEN":
                     if not self._open_slots.acquire(blocking=False):
@@ -150,14 +180,6 @@ class MuxTunnel:
                         if typ == "ERROR":
                             state["error"] = str(msg.get("error", "remote open failed"))
                         state["ready"].set()
-                elif typ == "DATA":
-                    data = base64.b64decode(msg.get("b", ""), validate=True)
-                    if len(data) > CHUNK:
-                        raise ValueError("oversized data chunk")
-                    with self._lock:
-                        state = self._streams.get(sid)
-                    if state:
-                        state["in"].put(data)
                 elif typ == "PING":
                     self._send({"t": "PONG", "id": 0, "ts": msg.get("ts")})
                 elif typ == "PONG":
@@ -259,8 +281,7 @@ class MuxTunnel:
                         local_eof = True
                         self._send({"t": "CLOSE", "id": sid})
                     else:
-                        self._send({"t": "DATA", "id": sid,
-                                    "b": base64.b64encode(data).decode("ascii")})
+                        self._send_data(sid, data)
                 try:
                     incoming = state["in"].get_nowait()
                 except queue.Empty:
