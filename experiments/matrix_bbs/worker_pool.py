@@ -195,6 +195,64 @@ class WorkerPool:
         return {"lease_id":lease_id,"worker_name":worker_name,"job_id":job_id,
                 "lease_token":token,"expires_at":now+lease_seconds}
 
+    def reserve_best(self, actor: dict, job_id: str, architecture: str | None = None,
+                     min_llc_bytes: int = 0, min_memory_bytes: int = 0,
+                     required_capabilities: list[str] | None = None,
+                     lease_seconds: int = 120) -> dict | None:
+        if actor.get("role") != "admin":
+            raise PermissionError("WORKER_RESERVE_FORBIDDEN")
+        job_id = str(job_id).strip()
+        if not job_id or len(job_id) > 120:
+            raise ValueError("INVALID_JOB_ID")
+        lease_seconds = min(max(int(lease_seconds), 15), 3600)
+        now, required = time.time(), set(required_capabilities or [])
+        aliases = {"amd64":"x86_64","arm64":"aarch64"}
+        wanted_arch = aliases.get(architecture.lower(), architecture.lower()) if architecture else None
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._expire_leases(db, now)
+            rows = db.execute(
+                """SELECT * FROM workers WHERE state IN ('standby','busy')
+                   AND active_jobs < max_jobs AND last_heartbeat>=?""",
+                (now-self.heartbeat_timeout,)
+            ).fetchall()
+            candidates = []
+            for row in rows:
+                item = dict(row)
+                caps = json.loads(item["capabilities_json"])
+                actual_arch = aliases.get(item["architecture"], item["architecture"])
+                if wanted_arch and actual_arch != wanted_arch:
+                    continue
+                if item["llc_bytes"] < min_llc_bytes or item["memory_bytes"] < min_memory_bytes:
+                    continue
+                if not required.issubset(set(caps.keys())):
+                    continue
+                score = item["benchmark_score"]
+                if item["network_rtt_ms"] is not None:
+                    score -= min(item["network_rtt_ms"], 1000) * 0.0001
+                if item["hourly_cost"] is not None:
+                    score -= item["hourly_cost"] * 0.00001
+                item["selection_score"] = score
+                candidates.append(item)
+            if not candidates:
+                db.commit()
+                return None
+            chosen = max(candidates, key=lambda item: (item["llc_bytes"], item["selection_score"], item["name"]))
+            token, lease_id = secrets.token_urlsafe(32), uuid.uuid4().hex
+            db.execute(
+                "INSERT INTO worker_leases(lease_id,worker_name,job_id,lease_token_hash,status,"
+                "expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                (lease_id,chosen["name"],job_id,self._token_hash(token),"active",
+                 now+lease_seconds,now,now)
+            )
+            db.execute("UPDATE workers SET active_jobs=active_jobs+1,state='busy',updated_at=? WHERE name=?",
+                       (now,chosen["name"]))
+            db.commit()
+        return {"lease_id":lease_id,"worker_name":chosen["name"],"job_id":job_id,
+                "lease_token":token,"expires_at":now+lease_seconds,
+                "architecture":chosen["architecture"],"llc_bytes":chosen["llc_bytes"],
+                "benchmark_score":chosen["benchmark_score"]}
+
     def renew(self, actor: dict, lease_id: str, token: str,
               lease_seconds: int = 120) -> dict:
         if actor.get("kind") != "agent" or not actor.get("name"):
