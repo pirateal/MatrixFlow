@@ -181,10 +181,27 @@ jobs:
           sudo nginx -t
           sudo systemctl restart nginx
           for port in 8080 8081 8082; do
-            curl --fail --silent --user "operator:$SESSION_PASSWORD" "http://127.0.0.1:$port/" -o "/tmp/mf-local-$port.html"
+            READY=0
+            for attempt in $(seq 1 30); do
+              STATUS="$(curl --silent --show-error --location --max-redirs 5 --max-time 20 \
+                --user "operator:$SESSION_PASSWORD" \
+                --output "/tmp/mf-local-$port.html" --write-out '%{http_code}' \
+                "http://127.0.0.1:$port/" || true)"
+              echo "Authenticated local proxy port=$port attempt=$attempt HTTP=${STATUS:-NO_RESPONSE}"
+              if [ "$STATUS" = "200" ]; then READY=1; break; fi
+              sleep 3
+            done
+            if [ "$READY" -ne 1 ]; then
+              echo "::error::Local reverse proxy on port $port did not become ready."
+              docker compose -f experiments/unified_workstation/docker-compose.yml ps --all || true
+              docker logs --tail 100 matrixflow-unified-webtop || true
+              docker logs --tail 100 matrixflow-unified-code || true
+              sudo tail -n 100 /var/log/nginx/error.log || true
+              exit 1
+            fi
           done
           grep -q 'MatrixFlow Unified Workstation' /tmp/mf-local-8080.html
-          echo "All three locally authenticated reverse proxies returned HTTP 200."
+          echo "All three authenticated browser proxies returned HTTP 200."
 
       - name: Publish three authenticated HTTPS endpoints and keep services alive
         shell: bash
