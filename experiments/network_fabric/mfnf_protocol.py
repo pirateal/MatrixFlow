@@ -134,3 +134,33 @@ def verify_worker_ticket(ticket: str, secret: bytes, expected_run: str,
     if claims["exp"] - claims["iat"] > 900:
         raise ProtocolError("ticket lifetime exceeds policy")
     return claims["worker"]
+
+
+async def read_frame(reader, key: bytes) -> Frame:
+    """Read exactly one bounded frame from an asyncio StreamReader.
+
+    The fixed header is validated before reading the advertised payload, so a
+    peer cannot make this helper buffer an unbounded length-prefixed record.
+    """
+    import asyncio
+
+    try:
+        header = await reader.readexactly(HEADER.size)
+        magic, version, kind, _flags, _sequence, size = HEADER.unpack(header)
+        if magic != MAGIC or version != VERSION:
+            raise ProtocolError("bad magic or unsupported version")
+        if kind not in (REGISTER, DATA, ACK, HEARTBEAT, ERROR):
+            raise ProtocolError("unsupported frame kind")
+        if size > MAX_PAYLOAD:
+            raise ProtocolError("payload exceeds configured limit")
+        tail = await reader.readexactly(size + TAG_BYTES)
+    except asyncio.IncompleteReadError as exc:
+        raise ProtocolError("truncated stream frame") from exc
+    return decode_frame(header + tail, key)
+
+
+async def write_frame(writer, frame: Frame, key: bytes) -> None:
+    """Write one authenticated frame and apply asyncio stream backpressure."""
+    packet = encode_frame(frame, key)
+    writer.write(packet)
+    await writer.drain()
