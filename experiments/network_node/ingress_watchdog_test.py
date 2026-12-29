@@ -6,6 +6,7 @@ from pathlib import Path
 from ingress_watchdog import (
     command_for,
     endpoint_from_line,
+    probe_endpoint,
     read_ready_state,
     validate_endpoint,
     write_state,
@@ -46,6 +47,41 @@ pinggy_cmd = command_for("pinggy", 8766)
 assert pinggy_cmd[0] == "ssh"
 assert "ServerAliveInterval=5" in pinggy_cmd
 assert "-R0:localhost:8766" in pinggy_cmd
+
+
+# A tunnel is not ready merely because it published a hostname. Require an
+# actual public WebSocket upgrade to the live MatrixFlow origin.
+class FakeStream:
+    def __init__(self):
+        self.closed = False
+    def close(self):
+        self.closed = True
+
+attempts = []
+def flaky_connector(url, timeout=5):
+    attempts.append(url)
+    if len(attempts) < 3:
+        raise ConnectionError("HTTP 530 from temporary edge")
+    return FakeStream()
+
+probe = probe_endpoint(
+    "wss://example.trycloudflare.com/mfrpc",
+    timeout=2, interval=0.001, connector=flaky_connector,
+)
+assert probe == {"attempts": 3, "status": "websocket_upgrade_pass"}
+assert len(attempts) == 3
+
+def dead_connector(url, timeout=5):
+    raise ConnectionError("origin unavailable")
+try:
+    probe_endpoint(
+        "wss://example.trycloudflare.com/mfrpc",
+        timeout=0.01, interval=0.001, connector=dead_connector,
+    )
+except TimeoutError as exc:
+    assert "public WebSocket ingress" in str(exc)
+else:
+    raise AssertionError("probe accepted an unavailable origin")
 
 with tempfile.TemporaryDirectory() as temp:
     path = str(Path(temp) / "ingress-state.json")
