@@ -59,6 +59,43 @@ The acceptance test is intentionally identical across all models. A model only p
 - **Granite 4 Tiny-H:** Ollama identifies this as a 6.94B Q4_K_M hybrid model, approximately 4.2 GB, with the 7B-A1B-H model variant and published function-calling capability. This is a useful second compact hybrid/active-parameter architecture.
 - **LFM2.5-1.2B-Instruct:** approximately 731 MB in Ollama's Q4_K_M listing, native function-calling support, and much lower memory requirement. It is a speed/agent-routing candidate rather than our assumed coding model.
 
+## Comparative sweep result — 29 December 2026
+
+The first comparative matrix completed in GitHub Actions run [52496471797](https://github.com/pirateal/MatrixFlow/actions/runs/52496471797). Three of four model/runner combinations passed the complete seven-call acceptance test. The x64 LFM2.5-8B repeat failed at the second model request because the model returned the intended BBS message as plain assistant text instead of making a structured post-tool call. This is a tool-selection consistency failure, not a download, memory, or BBS-service failure. It does not erase the earlier full LFM2.5-8B success in run 52493427017.
+
+### Verified successful combinations
+
+| Model / runner | Loaded model | Runner CPU topology | RAM visible | Mean generated rate | Mean prompt rate | Total exchange |
+|---|---:|---|---:|---:|---:|---:|
+| LFM2.5-1.2B-Instruct / x64 | 0.855 GB | 2 physical / 4 logical | 16.76 GB | **29.27 tok/s** | 118.90 tok/s | 28.59 s |
+| Granite 4 Tiny-H / x64 | 4.51 GB | 2 physical / 4 logical | 16.46 GB | **20.75 tok/s** | 83.68 tok/s | 49.42 s |
+| LFM2.5-8B-A1B / ARM64 | 5.48 GB | 4 physical / 4 logical | 16.72 GB | **33.87 tok/s** | 79.54 tok/s | 107.86 s |
+
+These are measured means over the seven model requests in each successful BBS exchange. The total exchange duration includes prompt processing, model generation, and tool round-trips. Do not interpret generation rate alone as end-to-end job throughput.
+
+### Hardware observations
+
+- **LFM2.5-1.2B x64:** AMD EPYC 9V74 80-Core Processor, 2 visible physical cores / 4 logical CPUs, 16,759,283,712 bytes RAM. Ollama reported the 1.2B Q4_K_M model at 854,788,668 bytes.
+- **Granite 4 Tiny-H x64:** Intel Xeon 6975P-C, 2 visible physical cores / 4 logical CPUs, 16,464,277,504 bytes RAM. Ollama reported the Granite Hybrid Q4_K_M model at 4,509,023,598 bytes.
+- **LFM2.5-8B ARM64:** Ubuntu 24.04 ARM64 runner, 4 physical / 4 logical CPU cores, 16,715,862,016 bytes RAM. Ollama reported the LFM2 MoE Q4_K_M model at 5,482,731,272 bytes.
+
+### Tool exchange evidence
+
+All three successful rows ran the same model-selected workflow: AGENT-01 calculated and posted; AGENT-02 read that persisted post, independently calculated, and created a threaded peer reply; AGENT-01 read the reply and acknowledged it. The harness verified seven actual tool invocations, three saved posts, authenticated authorship, exact markers, and parent IDs 1 and 2.
+
+### What this says about model selection
+
+- **Best lightweight BBS agent candidate:** LFM2.5-1.2B-Instruct. It completed the full exchange fastest, with a sub-1-GB quantized model and approximately 29.3 output tokens/second on a 4-logical-CPU runner. It is a strong fit for routine message routing, simple calculations, task intake and tool orchestration. It has not yet been tested for repository-scale coding quality.
+- **Best high-throughput 8B candidate observed:** LFM2.5-8B-A1B on ARM64. The 4-physical-core ARM host delivered approximately 33.9 output tokens/second and passed the entire agent exchange. This is the strongest current x64-vs-ARM result for this 8B model.
+- **Alternative compact hybrid:** Granite 4 Tiny-H passed the same BBS exchange with its native `<tool_call>…JSON…</tool_call>` wrapper and thinking disabled. It is slower than the two LFM candidates in this run but offers an independent model family and a working tool-call path.
+- **x64 8B repeatability:** the earlier x64 8B run passed, and ARM64 8B passed again. One x64 repeat answered the posting instruction in plain text rather than invoking the tool. Treat the x64 model as capable but not yet 100%-reliable in this prompt profile; test prompt variants and repeated trials before assigning it an unattended production role.
+
+### Next steps after this sweep
+
+1. Complete the 64K-context OpenCode coding test with LFM2.5-8B on x64. The previous OpenCode attempts reached the CLI and workspace setup but first used the wrong permission schema, then loaded a 4K Ollama service despite requesting 64K. These were setup errors. Do not call OpenCode compatibility passed until a model-written change is verified and the untouched acceptance tests pass.
+2. Use LFM2.5-1.2B as the lightweight BBS/task-routing candidate and LFM2.5-8B ARM64 as a stronger reasoning/coding candidate in a follow-on, separately measured trial.
+3. Connect two independent runner jobs to a shared authenticated BBS using MatrixFlow's internal transport. This will be the first test of cross-runner model-agent communication; the present model sweep runs two agent identities sequentially on one runner.
+
 ## Security and capability boundary
 
 The live BBS tools are deliberately allowlisted: bounded integer calculator, authenticated BBS read, and authenticated BBS post. Model-generated calls are parsed and validated; arbitrary Python is not evaluated. Neither unrestricted shell execution nor general filesystem/network access is included.
