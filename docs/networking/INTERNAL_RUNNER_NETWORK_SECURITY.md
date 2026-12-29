@@ -1,6 +1,6 @@
 # MatrixFlow Internal Runner Network and Routing Design
 
-**Status:** Secure transport implementation in progress; hosted-runner qualification pending  
+**Status:** Internal TLS/Mux relay, four-worker IPv4 overlay, and worker/ingress recovery are hosted-qualified; direct QUIC is pair-only experimental; browser HTTP-to-MatrixFlow service routing and production public ingress remain unqualified.  
 **Branch:** `matrixflow-internal-network-secure-v1`  
 **Updated:** 2026-12-29
 
@@ -266,3 +266,18 @@ Latest verified hosted evidence:
 - Secure preflight: [Actions run 52472462013](https://github.com/pirateal/MatrixFlow/actions/runs/52472462013), passed TLS, multiplexing, router-policy, four-client TUN, generation fencing, and Slurm policy/parser tests.
 
 The controller supervisor and worker-generation rejoin path have hosted recovery evidence for the tested worker and ingress failures. This does not prove controller-process failover or durable in-flight task replay. Direct QUIC is currently a tested two-host data path only; seamless relay-to-direct upgrade/fallback and four-host direct mesh are not yet implemented/qualified. Keep Cloudflare named-tunnel production exposure disabled until a dedicated permanent-hostname and Access-policy review/qualification is complete.
+
+
+## 13. Dashboard HTTP ingress integration status (2026-12-30)
+
+The full scenario-by-scenario evidence and next acceptance tests are in [NETWORK_SCENARIO_MATRIX.md](NETWORK_SCENARIO_MATRIX.md). Read it before changing a provider or rerunning a tunnel experiment.
+
+A recent static dashboard runner attempt, [run 52564825422](https://github.com/pirateal/MatrixFlow/actions/runs/52564825422), started a local Python HTTP server successfully and allocated a Cloudflare Quick Tunnel hostname. Cloudflare's edge connectivity prechecks passed, but the external page-content check failed and the hosted runner stopped. The workflow suppressed curl's useful failure detail, so this run does not establish whether the public failure was DNS, HTTP status, redirect, or wrong response content.
+
+That dashboard workflow pointed Cloudflare directly at `python http.server`. It did not use the MatrixFlow ingress watchdog, pinned inner TLS, worker admission, MuxTunnel, or IPv4 packet router. The failure therefore does not invalidate the independently hosted-qualified MatrixFlow WebSocket ingress and worker overlay.
+
+A prior Operations Console page was separately confirmed viewable by the operator. That is evidence that a page was reachable, not proof that all dashboard buttons, live telemetry, or browser-to-worker routes worked. The clean static Swarm dashboard is another artifact and currently has no authenticated worker API gateway.
+
+The required architecture is a controller-side HTTP gateway on a separate browser-facing endpoint. It should serve the UI and expose a same-origin API, authenticate the operator, enforce request policy and audit, then open only a configured, generation-bound named Mux service stream to the worker API. Keep `/mfrpc` dedicated to MatrixFlow worker sessions. Do not expose arbitrary host/port proxying or raw Ollama endpoints.
+
+The public HTTP qualification must report DNS answers/errors, curl exit status, HTTP status, redirect target, exact content marker and origin access-log observation. Do not publish a temporary address merely because a tunnel process printed one.
