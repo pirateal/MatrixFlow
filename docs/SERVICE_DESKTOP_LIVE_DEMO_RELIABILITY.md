@@ -6,7 +6,7 @@ Status: live-demo launcher correction committed; current end-to-end public URL q
 
 The browser was given a Cloudflare Quick Tunnel hostname that returned `DNS_PROBE_FINISHED_NXDOMAIN`.
 
-The first live-demo run was `52599476104`. The workflow extracted a Quick Tunnel hostname, but its own DNS/HTTP check did not pass before the runner was stopped. The tunnel process is owned by the ephemeral GitHub Actions runner. When that process/job stops, the temporary Quick Tunnel endpoint is no longer a valid service address. A hostname printed by `cloudflared` is only a candidate address, not proof that public DNS and HTTPS are ready.
+The first live-demo run was `52599476104`. The workflow extracted a Quick Tunnel hostname, but its own DNS/HTTP check did not pass before the runner was stopped. Inspection of that run's downloaded connection artifact confirmed that `connection.txt` contained the literal suffix `\\n`, not just a normal newline. The tunnel process is owned by the ephemeral GitHub Actions runner. When that process/job stops, the temporary Quick Tunnel endpoint is no longer a valid service address. A hostname printed by `cloudflared` is only a candidate address, not proof that public DNS and HTTPS are ready.
 
 ## Earlier MatrixFlow evidence to reuse
 
@@ -21,10 +21,10 @@ The proven pattern is: start a loopback-only controller; start `cloudflared`; pu
 ## Desktop launcher defects and corrections
 
 1. **Premature publication.** The original desktop launcher published a hostname before public DNS and the controller's HTTPS health route were verified. The corrected workflow waits for public health success before publishing the URL.
-2. **URL file escaping regression.** A shell format string used two backslashes before `n` (`printf '%s\\n'`). Bash therefore wrote the literal characters `\\n` after the hostname. The read-back value was not the hostname. The current workflow uses the single-backslash newline format `printf '%s\n'`.
+2. **URL file escaping regression.** A shell format string used two backslashes before `n` (`printf '%s\\n'`). Bash therefore wrote the literal characters `\\n` after the hostname. The read-back value was not the hostname. The current workflow uses the single-backslash newline format `printf '%s\n'` and validates the saved URL round-trip before attempting public access.
 3. **Credential handoff.** The password is encrypted using an RSA public key embedded in the workflow. The private key used to decrypt the run artifact must be the matching key pair and must stay outside the repository and public logs. Never replace only the public key.
-4. **Run lifetime.** The live-demo workflow must not cancel an active run when another commit arrives. Its concurrency setting is `cancel-in-progress: false`. A temporary URL is valid only while its own tunnel process remains alive.
-5. **Final health check.** The runner verifies the exact URL read back from disk using an IPv4 HTTPS request to `/healthz` with the generated gateway credentials. The URL is published only after that succeeds.
+4. **Run lifetime.** The live-demo workflow uses a single concurrency group with `cancel-in-progress: true`, so a deliberate replacement run supersedes an older tunnel instead of leaving multiple temporary sessions active. Avoid pushing additional workflow edits after the intended launch begins. A temporary URL is valid only while its own tunnel process remains alive.
+5. **Final health check.** The runner verifies the exact URL read back from disk using `curl --ipv4` to the public HTTPS `/healthz` endpoint with the generated gateway credentials. The IPv4 flag is required because earlier MatrixFlow runner tests exposed unusable IPv6 routes. This request proves name resolution, the public HTTPS path and the protected application health response together. The URL is published only after that succeeds.
 
 ## Qualification checklist
 
