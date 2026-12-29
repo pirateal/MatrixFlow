@@ -1,0 +1,211 @@
+name: Matrix BBS distributed four-runner integration
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrix-bbs-foundation-v1
+    paths:
+      - "experiments/matrix_bbs/**"
+      - ".github/workflows/matrix-bbs-distributed.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrix-bbs-distributed-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: pirateal/MatrixFlow
+          ref: matrixflow-internal-network-secure-v1
+          path: network-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate BBS application
+        run: |
+          python -m py_compile experiments/matrix_bbs/*.py
+          python -m unittest -v
+          python smoke_test.py
+        working-directory: experiments/matrix_bbs
+      - name: Validate secure overlay transport
+        run: |
+          python experiments/network_node/secure_tls_stream_test.py
+          python experiments/network_node/tcp_mux_test.py
+          python experiments/network_node/reverse_tcp_bridge_resilience_test.py
+          python experiments/network_node/tun_mux_overlay_test.py
+          python experiments/network_node/tun_mux_overlay_integration_test.py
+        working-directory: network-source
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: pirateal/MatrixFlow
+          ref: matrixflow-internal-network-secure-v1
+          path: network-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create ephemeral controller TLS identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/matrixflow-controller.key" \
+            -out "$RUNNER_TEMP/matrixflow-controller.crt" \
+            -subj "/CN=matrixflow-bbs-$GITHUB_RUN_ID" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/matrixflow-controller.key"
+      - name: Install ephemeral Cloudflare ingress
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Run secure controller relay for BBS workers
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --url http://127.0.0.1:8766 --no-autoupdate --loglevel info > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true; rm -f "$RUNNER_TEMP/matrixflow-controller.key"' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          test -n "$URL"
+          WS_URL="${URL/https:/wss:}/mfrpc"
+          python network-source/experiments/network_node/tun_mux_overlay.py controller \
+            --bind 127.0.0.1 --port 8766 \
+            --workers worker-01,worker-02,worker-03,worker-04 \
+            --public-url "$WS_URL" \
+            --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
+            --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
+            --issue-number 544 --timeout 300 --hold-after-report 30
+
+  workers:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: worker-01
+            virtual_ip: 10.239.0.11/24
+            probe_delay: 0
+          - node_id: worker-02
+            virtual_ip: 10.239.0.12/24
+            probe_delay: 5
+            agent: AGENT-01
+          - node_id: worker-03
+            virtual_ip: 10.239.0.13/24
+            probe_delay: 10
+            agent: AGENT-02
+          - node_id: worker-04
+            virtual_ip: 10.239.0.14/24
+            probe_delay: 15
+            agent: AGENT-03
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: pirateal/MatrixFlow
+          ref: matrixflow-internal-network-secure-v1
+          path: network-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Start BBS server and join the secure four-runner overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEVICE=mftun0
+          DB="$RUNNER_TEMP/matrix-bbs.sqlite3"
+          OVERLAY_LOG="$RUNNER_TEMP/overlay.log"
+          BBS_LOG="$RUNNER_TEMP/bbs-server.log"
+          OVERLAY_PID=""
+          BBS_PID=""
+          cleanup() {
+            if [ -n "$OVERLAY_PID" ]; then kill "$OVERLAY_PID" 2>/dev/null || true; wait "$OVERLAY_PID" 2>/dev/null || true; fi
+            if [ -n "$BBS_PID" ]; then kill "$BBS_PID" 2>/dev/null || true; wait "$BBS_PID" 2>/dev/null || true; fi
+            sudo ip link del "$DEVICE" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          if [ "${{ matrix.node_id }}" = "worker-01" ]; then
+            python experiments/matrix_bbs/ci_distributed.py seed --db "$DB" --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
+            python experiments/matrix_bbs/bbs.py serve --db "$DB" --host 0.0.0.0 --port 8787 > "$BBS_LOG" 2>&1 &
+            BBS_PID=$!
+            for attempt in $(seq 1 30); do
+              if curl -fsS http://127.0.0.1:8787/health >/dev/null; then break; fi
+              sleep 1
+            done
+            curl -fsS http://127.0.0.1:8787/health
+          fi
+          sudo modprobe tun || true
+          test -c /dev/net/tun
+          sudo ip tuntap add dev "$DEVICE" mode tun
+          sudo ip link set dev "$DEVICE" mtu 1400 up
+          sudo ip address add "${{ matrix.virtual_ip }}" dev "$DEVICE"
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+            "$(command -v python)" network-source/experiments/network_node/tun_capability_probe.py \
+            --device "$DEVICE" --expected-address "${{ matrix.virtual_ip }}" --expected-mtu 1400
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+            "$(command -v python)" network-source/experiments/network_node/tun_mux_overlay.py worker \
+            --node-id "${{ matrix.node_id }}" --virtual-ip "${{ matrix.virtual_ip }}" \
+            --issue-number 544 --timeout 300 --test-timeout 70 --probe-delay "${{ matrix.probe_delay }}" \
+            > "$OVERLAY_LOG" 2>&1 &
+          OVERLAY_PID=$!
+          if [ "${{ matrix.node_id }}" != "worker-01" ]; then
+            python experiments/matrix_bbs/ci_distributed.py agent \
+              --agent "${{ matrix.agent }}" --runner "${{ matrix.node_id }}" \
+              --url http://10.239.0.11:8787 --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" --timeout 260
+          fi
+          wait "$OVERLAY_PID"
+          OVERLAY_PID=""
+          if [ "${{ matrix.node_id }}" = "worker-01" ]; then
+            python experiments/matrix_bbs/ci_distributed.py verify \
+              --db "$DB" --report "$RUNNER_TEMP/bbs-distributed-report.json"
+            cp "$OVERLAY_LOG" "$RUNNER_TEMP/bbs-overlay.log"
+            cp "$BBS_LOG" "$RUNNER_TEMP/bbs-server.log"
+          fi
+      - name: Upload distributed BBS verification report
+        if: always() && matrix.node_id == 'worker-01'
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrix-bbs-distributed-report
+          path: |
+            ${{ runner.temp }}/bbs-distributed-report.json
+            ${{ runner.temp }}/bbs-overlay.log
+            ${{ runner.temp }}/bbs-server.log
+          if-no-files-found: warn
