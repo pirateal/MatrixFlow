@@ -1,8 +1,8 @@
 """Strict parser for Ollama/LFM2 tool-call representations.
 
-Never evaluate model-generated Python. The LFM2 parser accepts only a list of
-plain function calls with literal keyword arguments, then validates tool names
-and argument keys against the local allowlist.
+Never evaluate model-generated Python. The LFM2 parser accepts only simple
+function calls with literal keyword arguments, then validates function names
+and argument keys against a local allowlist.
 """
 from __future__ import annotations
 
@@ -16,9 +16,14 @@ REQUIRED_KEYS = {
     "bbs_post_message": {"body"},
     "bbs_read_messages": set(),
 }
+OPTIONAL_KEYS = {
+    "calculator": set(),
+    "bbs_post_message": {"parent_id"},
+    "bbs_read_messages": set(),
+}
 THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
 LFM2_BLOCK = re.compile(
-    r"<\|tool_call_start\|>\s*(.*?)\s*<\|tool_call_end\|>",
+    r"<\\|tool_call_start\\|>\\s*(.*?)\\s*<\\|tool_call_end\\|>",
     re.DOTALL,
 )
 
@@ -30,14 +35,20 @@ def _normalise(name: Any, arguments: Any, allowed: set[str]) -> dict[str, Any]:
         arguments = json.loads(arguments)
     if not isinstance(arguments, dict):
         raise ValueError("TOOL_ARGUMENTS_MUST_BE_OBJECT")
-    if set(arguments) != REQUIRED_KEYS[name]:
+    keys = set(arguments)
+    if not REQUIRED_KEYS[name].issubset(keys) or not keys.issubset(
+        REQUIRED_KEYS[name] | OPTIONAL_KEYS[name]
+    ):
         raise ValueError("TOOL_ARGUMENT_KEYS_INVALID")
     return {"name": name, "arguments": arguments}
 
 
 def _parse_pythonic(block: str, allowed: set[str]) -> list[dict[str, Any]]:
-    """Parse LFM2's [tool_name(key=literal)] form with Python AST, never eval."""
-    node = ast.parse(block.strip(), mode="eval").body
+    """Parse LFM2's [tool_name(key=literal)] format with AST, never eval."""
+    try:
+        node = ast.parse(block.strip(), mode="eval").body
+    except SyntaxError as exc:
+        raise ValueError("LFM2_CALL_SYNTAX_INVALID") from exc
     if not isinstance(node, (ast.List, ast.Tuple)):
         raise ValueError("LFM2_CALLS_MUST_BE_LIST")
     calls: list[dict[str, Any]] = []
@@ -50,17 +61,21 @@ def _parse_pythonic(block: str, allowed: set[str]) -> list[dict[str, Any]]:
         for keyword in item.keywords:
             if keyword.arg in arguments:
                 raise ValueError("DUPLICATE_TOOL_ARGUMENT")
-            arguments[keyword.arg] = ast.literal_eval(keyword.value)
+            try:
+                arguments[keyword.arg] = ast.literal_eval(keyword.value)
+            except (ValueError, TypeError, SyntaxError) as exc:
+                raise ValueError("TOOL_ARGUMENT_MUST_BE_LITERAL") from exc
         calls.append(_normalise(item.func.id, arguments, allowed))
     return calls
 
 
-def extract_tool_calls(message: dict[str, Any], allowed: set[str] | None = None) -> list[dict[str, Any]]:
+def extract_tool_calls(message: dict[str, Any],
+                       allowed: set[str] | None = None) -> list[dict[str, Any]]:
     """Return validated {name, arguments} records or an empty list.
 
-    Handles native Ollama message.tool_calls, LFM2 special-token Pythonic calls,
-    an exact JSON {name, parameters|arguments} fallback, and an unnamed exact
-    argument object only when a single exposed allowlisted tool schema matches.
+    Supports native Ollama message.tool_calls, LFM2's special-token Pythonic
+    format, and LFM2's JSON function-call format. Unnamed JSON arguments are
+    inferred only when exactly one exposed tool schema matches.
     """
     allowed = set(REQUIRED_KEYS) if allowed is None else set(allowed)
 
@@ -92,6 +107,7 @@ def extract_tool_calls(message: dict[str, Any], allowed: set[str] | None = None)
     if isinstance(payload, dict) and "name" in payload:
         args = payload.get("parameters", payload.get("arguments", {}))
         return [_normalise(payload["name"], args, allowed)]
+
     if isinstance(payload, dict) and isinstance(payload.get("tool_calls"), list):
         calls = []
         for call in payload["tool_calls"]:
@@ -100,11 +116,16 @@ def extract_tool_calls(message: dict[str, Any], allowed: set[str] | None = None)
                 raise ValueError("JSON_TOOL_CALL_INVALID")
             calls.append(_normalise(fn.get("name"), fn.get("arguments", {}), allowed))
         return calls
+
     if isinstance(payload, dict):
-        # Some single-tool prompts return only the argument object. Infer the
-        # tool only when one exposed allowlisted schema matches exactly.
-        matches = [name for name in allowed if set(payload) == REQUIRED_KEYS.get(name)]
+        keys = set(payload)
+        matches = [
+            name for name in allowed
+            if REQUIRED_KEYS[name].issubset(keys)
+            and keys.issubset(REQUIRED_KEYS[name] | OPTIONAL_KEYS[name])
+        ]
         if len(matches) == 1:
             return [_normalise(matches[0], payload, allowed)]
-        raise ValueError("JSON_TOOL_NAME_REQUIRED_OR_AMBIGUOUS")
+        if len(allowed) == 1 or len(matches) > 1:
+            raise ValueError("JSON_TOOL_NAME_REQUIRED_OR_AMBIGUOUS")
     return []
