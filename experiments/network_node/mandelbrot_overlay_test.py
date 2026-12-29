@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import socket
 """Local end-to-end tests for bounded Mandelbrot tile transport and assembly."""
 import hashlib
 import struct
