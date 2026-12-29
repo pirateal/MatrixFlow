@@ -511,3 +511,30 @@ Important boundary: this is a tested control-plane state machine, **not yet wire
 - Cross-provider recovery qualification [run 52503307349](https://github.com/pirateal/MatrixFlow/actions/runs/52503307349) completed successfully across preflight, controller, and all four workers. Cloudflare Quick Tunnel first passed public WebSocket plus pinned inner TLS. The test then deliberately terminated Cloudflare ingress; the watchdog selected Pinggy, which also passed public WebSocket plus the same pinned inner TLS check.
 - The same run exercised three overlay generations: generation 1 on Cloudflare; generation 2 after a deliberate worker disconnect/rejoin; and generation 3 after the ingress interruption and provider switch to Pinggy. All four TUN links became ready in generations 2 and 3, all 12 directed peer routes passed in both generations with 16,431-byte payloads and matching per-route SHA-256 reports, and generation-3 router statistics reported 650 packets with zero drops. This validates the tested Cloudflare → Pinggy failover and rejoin path, not permanent availability of either free tunnel provider.
 - A separate standalone four-worker TUN qualification [run 52503307451](https://github.com/pirateal/MatrixFlow/actions/runs/52503307451) failed during its own ingress setup. Keep that failure visible: it does not negate the integrated recovery pass above, but shows that independent Cloudflare tunnel establishment remains intermittent and needs repeat qualification.
+
+## Four-runner dynamic Mandelbrot scheduler qualification PASSED — 2026-12-29
+
+Hosted workflow [run 52507425445](https://github.com/pirateal/MatrixFlow/actions/runs/52507425445) completed successfully with all six jobs: preflight, controller, and worker-01 through worker-04. It used the authenticated Cloudflare WebSocket/MuxTunnel/TUN overlay and dynamic global tile queue.
+
+Workload and integrity:
+- 8K grayscale image: 7680 × 4320 = 33,177,600 pixels; maximum iteration count 254; 128 quota-bounded tiles.
+- Distributed wall time: **82.229531 s**.
+- Serial Python reference time: **154.818526 s**.
+- Measured end-to-end speedup: **1.883×** for this runner cohort and workload.
+- Pixel SHA-256: `3fc7dc44b5320fd7befbfa5d2b87902b3c361eec86efbaa67a29e9becf358dd0`, exactly equal to the serial reference hash.
+- Aggregate reported worker compute time: 196.008219 s; max/min per-worker compute-time ratio: 2.833.
+- Artifact ID: `18138926747`; artifact name: `matrixflow-mandelbrot-52507425445`.
+
+Scheduling distribution:
+- worker-01: 81 tiles, 20,904,960 pixels, 77.436676 s compute (controller-side local execution).
+- worker-02: 15 tiles, 3,916,800 pixels, 40.038356 s compute.
+- worker-03: 16 tiles, 4,177,920 pixels, 51.199442 s compute.
+- worker-04: 16 tiles, 4,177,920 pixels, 27.333745 s compute.
+- All four hosted runner jobs participated, but worker-01 computed its assigned tiles locally; worker-02 through worker-04 served remote tile requests over the overlay.
+
+Interpretation and limitations:
+- The run demonstrates successful dynamic task allocation and verified distributed output. The 1.883× speedup is a positive single-run result, not a controlled A/B comparison to static scheduling: the earlier static 8K run used a different runner cohort and its serial reference took 275.949898 s.
+- The current dynamic policy is not yet balanced by compute share: the local controller runner received 81/128 tiles, while each remote runner received 15–16. The scheduler is currently replenishing the slot that finishes first, without measuring and compensating for local-vs-network task cost.
+- Remote request measurements show substantial accumulated connection and response-header wait. These are sums across overlapping RPCs, not critical-path wall time. They justify investigating persistent tile connections, lower per-tile RPC overhead, and concurrency before claiming network saturation or linear scaling.
+- Keep the preceding static run [52503307409](https://github.com/pirateal/MatrixFlow/actions/runs/52503307409) as the historical baseline. Do not claim the dynamic run's speedup delta as a controlled scheduler-only improvement.
+- Next performance qualification: compare Python scalar tiles against a portable native C kernel on the same runner cohort, verify byte-for-byte equality against the Python reference, and measure one-, two-, and four-slot execution per runner. Keep the secure transport and serial verification enabled.
