@@ -1,0 +1,30 @@
+name: MatrixFlow Authenticated Mux Checkpoint Handover
+
+on:
+  push:
+    branches: [matrixflow-live-handover-fabric-v1]
+    paths:
+      - "experiments/network_node/tcp_mux.py"
+      - "experiments/network_node/tcp_mux_fabric.py"
+      - "experiments/network_node/tcp_mux_handover_transfer_test.py"
+      - ".github/workflows/matrixflow-mux-handover-transfer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checkpoint-transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner inventory
+        run: |
+          uname -a
+          python3 --version
+          openssl version
+      - name: Compile authenticated fabric
+        run: python3 -m py_compile experiments/network_node/tcp_mux.py experiments/network_node/tcp_mux_fabric.py experiments/network_node/tcp_mux_handover_transfer_test.py
+      - name: Transfer 16 MiB checkpoint through two authenticated workers
+        run: python3 experiments/network_node/tcp_mux_handover_transfer_test.py
