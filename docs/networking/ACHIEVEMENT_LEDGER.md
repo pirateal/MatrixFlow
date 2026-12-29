@@ -398,3 +398,15 @@ The required acceptance test is:
 - Corrected recovery qualification run `52457875654` is the active hosted attempt. Its preflight passed and controller plus all four worker jobs started. At ledger update time the end-to-end jobs were still running; no generation-2 recovery result is claimed yet.
 - The corrected fault-injection delay is 180 seconds (`b418e3c3be29590cb8346ddc2e253ce92774481e`) so the staggered peer probes can settle before worker-01 disconnects.
 - Next evidence to record: generation-1 all-to-all report, injected disconnect, DEGRADED/DRAIN/REFORM, generation-2 epoch, all four worker re-authentications, and 12 successful generation-2 directed transfers with hashes and router counters.
+
+## 2026-12-29 four-runner Mandelbrot qualification — passed
+
+- Source revision: `907363280dcf70f449cc2405a05986179e9db042`.
+- Hosted workflow: [run 52470302001](https://github.com/pirateal/MatrixFlow/actions/runs/52470302001) — completed successfully; preflight, controller, and all four worker jobs passed.
+- Workload: 1024 × 1024 grayscale Mandelbrot image, 254 iterations, 1,048,576 total pixels. Four workers each computed one 1024 × 256 tile (262,144 pixels).
+- Correctness: assembled image SHA-256 and serial-reference SHA-256 both equal `11f5989eaeaf71b6e5f65db7b776bfe3bad7f02aa90a4414f4b4a312aad7ba27`. Exact pixel equality was checked before completion.
+- Artifact: [matrixflow-mandelbrot-52470302001](https://github.com/pirateal/MatrixFlow/actions/runs/52470302001/artifacts/18124105680), PNG grayscale 8-bit, 75,499 bytes.
+- Overlay prerequisite in the same run: all 12 directed worker-to-worker probes passed; each transferred 16,431 bytes with SHA-256 verification. Router totals: 648 packets, 428,232 bytes, zero drops.
+- Timings: serial reference 8.711346 s; distributed wall time 32.524839 s; aggregate worker compute time 6.899444 s. End-to-end speedup ratio 0.268× (distributed was slower). Remote tile round trips were 26.86–32.51 s, so network/transport overhead dominates this hosted workload. Do not describe this as a performance speedup.
+- Root cause of the preceding quota failure: serial reference calculation attempted to pass the entire 1024 × 1024 image through the single-tile validator, whose 262,144-pixel limit is intentional. Fix in `e7f1e04f6e0a6405d2e07293ce1f55c934b2573e`: compute the serial reference in quota-bounded chunks without weakening the tile limit. Boundary and chunking tests added in `907363280dcf70f449cc2405a05986179e9db042`; the hosted preflight passed.
+- Classification: four-runner execution, routing, tile transport, exact assembly, serial equivalence, and PNG artifact are hosted-tested. The Cloudflare Quick Tunnel remains ephemeral, and this test demonstrates correctness rather than distributed speedup. Next engineering milestone is to profile and reduce remote request/round-trip overhead before scaling the workload.
