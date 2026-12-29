@@ -2,21 +2,17 @@
 
 **NO VERIFIED LIVE URL**
 
-No public dashboard URL is currently published. Do not reuse any earlier Quick Tunnel or Pinggy hostname after its GitHub Actions tunnel process has stopped.
+No public dashboard URL is currently published. Do not reuse earlier temporary Cloudflare, Pinggy or localhost.run hostnames after their GitHub Actions tunnel has stopped.
 
 Current static dashboard qualification:
-- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52555072180
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52559052851
 - Branch: `matrixflow-ops-ingress-reliability-v1`
-- Preflight: **PASS**.
-- Public ingress: **IN PROGRESS**.
-- Providers: Cloudflare Quick Tunnel, Pinggy HTTP aliases, then localhost.run.
+- Change under test: multi-alias Pinggy probing, Pinggy screening bypass, correct localhost.run allocated-host parsing, and independent Cloudflare/Google DNS gates.
+- A URL will be published only when public DNS resolves through both independent DoH resolvers and external HTTPS returns HTTP 200 with the real Operations Console page marker.
 
-Confirmed Cloudflare result:
-- Run #52553744039 allocated a Quick Tunnel and registered with the Cloudflare edge.
-- Cloudflare's own network checks passed, but Cloudflare DoH and Google DoH returned NXDOMAIN (status 3) for A, AAAA and CNAME; the runner resolver also failed. The external page was unreachable.
+Confirmed results:
+- Cloudflare Quick Tunnel has registered with its edge in multiple runs, but its generated hostnames returned NXDOMAIN at Cloudflare and Google DoH.
+- Pinggy HTTP mode has passed MatrixFlow public WSS plus the controller's pinned inner-TLS handshake (run #52555257973). This does not prove the static dashboard website path.
+- The previous static-site run #52555072180 did not verify a dashboard URL: the Pinggy probe did not try all aliases, and localhost.run's documentation URL was mistaken for the allocated endpoint. The new test corrects both issues.
 
-Confirmed MatrixFlow transport result:
-- Run #52555257973 passed Pinggy HTTP-mode public WSS and the MatrixFlow inner pinned-TLS handshake. The deliberately incorrect pin was rejected.
-- That run tested the controller ingress endpoint, not the Operations Console website. Its temporary tunnel has stopped and its URL must not be reused.
-
-A website URL will be published here only after an external HTTPS request returns HTTP 200 with the actual MatrixFlow Operations Console page marker, and the selected tunnel remains alive.
+No hostname from a completed runner is safe to reuse.
