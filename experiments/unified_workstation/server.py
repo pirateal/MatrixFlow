@@ -41,6 +41,12 @@ ROLE_PROMPTS = {
     "reviewer": "You are the independent MatrixFlow reviewer. Inspect repository files and other agents' workspace outputs. Look for security, correctness, portability and test gaps. Write review findings only in your own workspace.",
     "operations": "You are the MatrixFlow Linux and distributed-operations specialist. Diagnose service, worker, network and resource issues using read-only inspection tools. Write operational runbooks in your own workspace."
 }
+COUNCIL_MODEL_PREFERENCES = {
+    "planner": "qwen3:4b",
+    "architect": "qwen3:8b",
+    "coder": "qwen2.5-coder:3b",
+    "reviewer": "qwen3:4b",
+}
 MODEL_CATALOG = {
     "qwen3:4b": "Qwen 3 4B — general tool-calling default",
     "qwen2.5-coder:3b": "Qwen 2.5 Coder 3B — code specialist",
@@ -599,9 +605,12 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(429, {"error": "Agent queue is busy. Wait for the current task."})
                     return
                 try:
+                    installed = {item["name"] for item in model_status()["models"] if item["installed"]}
                     results = []
                     for role in ("planner", "architect", "coder", "reviewer"):
-                        results.append(run_expert(role, model, prompt.strip()))
+                        preferred = COUNCIL_MODEL_PREFERENCES.get(role, model)
+                        selected = preferred if preferred in installed else model
+                        results.append(run_expert(role, selected, prompt.strip()))
                     self._json(200, {"ok": True, "results": results})
                 finally:
                     AGENT_LOCK.release()
