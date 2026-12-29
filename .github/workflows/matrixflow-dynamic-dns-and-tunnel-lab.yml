@@ -9,6 +9,8 @@ on:
       - 'experiments/network_node/dynamic_dns_test.py'
       - 'experiments/network_node/dynamic_dns_agent.py'
       - 'experiments/network_node/dynamic_dns_agent_test.py'
+      - 'experiments/network_node/nat_path_diagnostics.py'
+      - 'experiments/network_node/nat_path_diagnostics_test.py'
       - 'experiments/network_node/systemd/matrixflow-ddns.service'
       - 'experiments/network_node/tunnel_probe_server.py'
       - '.github/workflows/matrixflow-dynamic-dns-and-tunnel-lab.yml'
@@ -34,14 +36,43 @@ jobs:
           python-version: "3.12"
       - name: Compile and run provider-mocked Dynamic DNS tests
         run: |
-          python -m py_compile experiments/network_node/dynamic_dns.py experiments/network_node/dynamic_dns_test.py experiments/network_node/dynamic_dns_agent.py experiments/network_node/dynamic_dns_agent_test.py experiments/network_node/tunnel_probe_server.py
+          python -m py_compile experiments/network_node/dynamic_dns.py experiments/network_node/dynamic_dns_test.py experiments/network_node/dynamic_dns_agent.py experiments/network_node/dynamic_dns_agent_test.py experiments/network_node/nat_path_diagnostics.py experiments/network_node/nat_path_diagnostics_test.py experiments/network_node/tunnel_probe_server.py
           sudo useradd --system --no-create-home matrixflow-ddns 2>/dev/null || true
           systemd-analyze verify experiments/network_node/systemd/matrixflow-ddns.service
           cd experiments/network_node
-          python -m unittest -v dynamic_dns_test dynamic_dns_agent_test
+          python -m unittest -v dynamic_dns_test dynamic_dns_agent_test nat_path_diagnostics_test
           python dynamic_dns.py --provider desec --hostname matrixflow-lab.example.org --ip 8.8.8.8 --dry-run
           # Live public-IP detection only: --dry-run performs no DNS write.
           python dynamic_dns.py --provider desec --hostname matrixflow-lab.example.org --dry-run
+
+  nat-path-diagnostic:
+    needs: ddns-unit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compare HTTPS public IP and STUN UDP mapping (read-only)
+        run: |
+          python -m py_compile experiments/network_node/nat_path_diagnostics.py
+          python experiments/network_node/nat_path_diagnostics.py --timeout 8 --pretty | tee "$RUNNER_TEMP/nat-report.json"
+          {
+            echo "## NAT path diagnostic (${{ matrix.arch }})"
+            echo 'This is read-only. The report intentionally fingerprints rather than prints public addresses.'
+            cat "$RUNNER_TEMP/nat-report.json"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   self-hosted-package-lab:
     needs: ddns-unit
