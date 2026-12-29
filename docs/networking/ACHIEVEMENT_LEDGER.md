@@ -663,3 +663,25 @@ Artifacts and next qualification:
 - FP4 report artifact: `matrixflow-distributed-fp4-52541205539`, artifact ID `18153676197`. It contains the per-case hashes, timings, shard counts, RPC counts, wire bytes and worker records.
 - Next performance experiment: batch substantially more FP4 operations into each remote request, retain persistent streams, and measure larger compute-dense tiles. Add equivalent single-runner full-path measurements so network overhead and compute scaling can be separated. Keep exact-hash checks and the secure overlay qualification enabled.
 - Status: **distributed execution and correctness qualified on four hosted Ubuntu x86-64 runners; performance scaling remains open.** Do not claim four-node speedup from this run.
+
+
+## Scaled distributed FP4 benchmark — implementation committed; hosted measurement in progress — 2026-12-29
+
+The first secure four-worker FP4 qualification passed all 36 correctness cases, but exposed that per-shard compute was too small relative to network, scheduling and validation overhead. The next benchmark iteration changes the measurement and workload design without weakening the authenticated Mux path.
+
+Implementation commits:
+- `3271fd8e51badc809a94bb4696931f00ebfcee5b`: benchmark now tests requested work scales 1×, 4× and 16× across the two FP4 modes, six logical working sets, and 1/2/4 worker counts. The report records actual lane-operation count and effective scale, including when the 4096-repeat C ABI cap limits the requested scale.
+- The one-worker/four-slot case is now the matched full-path baseline. Comparison timing includes task scheduling, shard calls, output validation, reassembly and final SHA-256 verification. Native serial kernel time is reported separately instead of being used as the distributed speedup denominator.
+- Added a regression test that increased inner repetitions preserve byte-exact output, and that repeated RPCs reuse a persistent connection.
+- `800df8f01567b317734e3667e81c3d9e81c21544`: controller completion validation now accepts schema v2, validates the complete 108-case matrix (2 modes × 6 sizes × 3 work scales × 3 worker counts), checks actual work counts and every result/reference SHA-256 pair, and permits a 64 KiB summary. The Mux frame ceiling remains 96 KiB.
+
+Hosted validation:
+- [FP4/Mandelbrot workflow run 52545279449](https://github.com/pirateal/MatrixFlow/actions/runs/52545279449), commit `800df8f01567b317734e3667e81c3d9e81c21544`: preflight passed, including C compilation, the local shard-service and repeated-output tests, TLS/Mux/rendezvous/TUN tests, and Mandelbrot regression tests. At the time of this ledger update, controller and all four worker jobs were active; the 108-case report had not yet been produced.
+- [Secure Network Preflight run 52545279315](https://github.com/pirateal/MatrixFlow/actions/runs/52545279315) also passed on the same commit.
+- Concurrent legacy recovery qualifications triggered by the shared overlay source path encountered GitHub API HTTP 403 responses during worker rendezvous/rejoin and controller authentication timeouts. A separate ingress-failover controller also timed out while its watchdog remained in the `starting` state. These are control-plane/ingress failures in those separate qualifications, not failures of FP4 output correctness. The exact 403 cause is not yet established; do not label it a rate limit or permission defect without the response body.
+
+Acceptance criteria for closing this benchmark iteration:
+- The controller authenticates all four workers and passes the existing 12 directed peer exchanges with zero dropped packets.
+- All 108 benchmark cases complete and the report is schema v2 with exact result/reference hash equality.
+- Performance comparisons use `speedup_vs_single_worker_full_path`, with `serial_kernel_seconds` retained as a separate measurement. Report the actual scale, effective scale and operations per case.
+- Treat a result above 1.0 as a measured speedup only for the tested runner cohort and workload. Otherwise keep the performance bottleneck open and investigate fused multi-stage FP4 work to amortize the secure transport path.
