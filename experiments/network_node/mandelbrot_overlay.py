@@ -187,7 +187,7 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
 
 
 def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
-                               max_iter=96, port=PORT, timeout=120):
+                               max_iter=96, port=PORT, ports=None, timeout=120):
     """Run one horizontal tile on each node; assemble and verify exact pixels."""
     nodes = list(node_ips)
     if len(nodes) != 4 or len(set(nodes)) != 4 or "worker-01" not in nodes:
@@ -198,6 +198,9 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
             1 <= image_height <= MAX_IMAGE_DIMENSION):
         raise ValueError("image dimensions exceed supported limits")
     tile_height = image_height // len(nodes)
+    port_map = {node: int((ports or {}).get(node, port)) for node in nodes}
+    if any(not 1 <= value <= 65535 for value in port_map.values()):
+        raise ValueError("tile worker ports must be in 1..65535")
     tasks = {}
     for index, node in enumerate(nodes):
         tasks[node] = {
@@ -221,7 +224,7 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
                 futures[pool.submit(compute_tile, task)] = node
             else:
                 futures[pool.submit(
-                    request_tile, node, node_ips[node], task, port, timeout
+                    request_tile, node, node_ips[node], task, port_map[node], timeout
                 )] = node
         for future in as_completed(futures):
             node = futures[future]
