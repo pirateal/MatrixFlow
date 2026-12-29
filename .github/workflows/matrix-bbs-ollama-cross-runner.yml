@@ -445,6 +445,9 @@ jobs:
             OLLAMA_NUM_CTX="$OLLAMA_NUM_CTX" \
               python ollama_remote_agent_probe.py --role "$AGENT_ROLE" --timeout 540 \
               2>&1 | tee "$RUNNER_TEMP/remote-agent-probe.log"
+            MATRIX_BBS_TOKEN="$MATRIX_AGENT_TOKEN" MATRIX_BBS_URL="$MATRIXFLOW_BBS_URL" OLLAMA_MODEL="$OLLAMA_MODEL" \
+              python ollama_task_agent_probe.py --max-tool-calls 8 \
+              2>&1 | tee "$RUNNER_TEMP/ollama-task-agent-probe.log"
             echo "MATRIXFLOW_REMOTE_AGENT_ROLE_PASSED=$AGENT_ROLE"
           fi
 
