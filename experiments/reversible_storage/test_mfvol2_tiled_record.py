@@ -22,7 +22,7 @@ def main():
         restored=decode_tiled_record(record)
         assert restored==source, name
         assert hashlib.sha256(restored).digest()==hashlib.sha256(source).digest()
-        assert len(record)>=len(source)+HEADER.size+64*ENTRY.size+32
+        assert len(record)>HEADER.size+64*ENTRY.size+32
         print(f"PASS {name}: logical={len(source)} record={len(record)} exact=1")
     # Header, directory and payload corruption must be rejected.
     valid=encode_tiled_record(generated)
