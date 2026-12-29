@@ -1,0 +1,102 @@
+"""Strict parser for Ollama/LFM2 tool-call representations.
+
+Never evaluate model-generated Python. The LFM2 parser accepts only a list of
+plain function calls with literal keyword arguments, then validates tool names
+and argument keys against the local allowlist.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import re
+from typing import Any
+
+REQUIRED_KEYS = {
+    "calculator": {"a", "b"},
+    "bbs_post_message": {"body"},
+    "bbs_read_messages": set(),
+}
+THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
+LFM2_BLOCK = re.compile(
+    r"<\|tool_call_start\|>\s*(.*?)\s*<\|tool_call_end\|>",
+    re.DOTALL,
+)
+
+
+def _normalise(name: Any, arguments: Any, allowed: set[str]) -> dict[str, Any]:
+    if not isinstance(name, str) or name not in REQUIRED_KEYS or name not in allowed:
+        raise ValueError("TOOL_NOT_ALLOWLISTED")
+    if isinstance(arguments, str):
+        arguments = json.loads(arguments)
+    if not isinstance(arguments, dict):
+        raise ValueError("TOOL_ARGUMENTS_MUST_BE_OBJECT")
+    if set(arguments) != REQUIRED_KEYS[name]:
+        raise ValueError("TOOL_ARGUMENT_KEYS_INVALID")
+    return {"name": name, "arguments": arguments}
+
+
+def _parse_pythonic(block: str, allowed: set[str]) -> list[dict[str, Any]]:
+    """Parse LFM2's [tool_name(key=literal)] form with Python AST, never eval."""
+    node = ast.parse(block.strip(), mode="eval").body
+    if not isinstance(node, (ast.List, ast.Tuple)):
+        raise ValueError("LFM2_CALLS_MUST_BE_LIST")
+    calls: list[dict[str, Any]] = []
+    for item in node.elts:
+        if not isinstance(item, ast.Call) or not isinstance(item.func, ast.Name):
+            raise ValueError("LFM2_CALL_MUST_BE_SIMPLE_FUNCTION")
+        if item.args or any(keyword.arg is None for keyword in item.keywords):
+            raise ValueError("LFM2_CALL_REQUIRES_NAMED_LITERAL_ARGUMENTS")
+        arguments: dict[str, Any] = {}
+        for keyword in item.keywords:
+            if keyword.arg in arguments:
+                raise ValueError("DUPLICATE_TOOL_ARGUMENT")
+            arguments[keyword.arg] = ast.literal_eval(keyword.value)
+        calls.append(_normalise(item.func.id, arguments, allowed))
+    return calls
+
+
+def extract_tool_calls(message: dict[str, Any], allowed: set[str] | None = None) -> list[dict[str, Any]]:
+    """Return validated {name, arguments} records or an empty list.
+
+    Handles native Ollama message.tool_calls, LFM2 special-token Pythonic calls,
+    and an exact JSON {name, parameters|arguments} fallback.
+    """
+    allowed = set(REQUIRED_KEYS) if allowed is None else set(allowed)
+
+    native = message.get("tool_calls") or []
+    if native:
+        calls = []
+        for call in native:
+            fn = call.get("function") or {}
+            calls.append(_normalise(fn.get("name"), fn.get("arguments", {}), allowed))
+        return calls
+
+    content = message.get("content")
+    if not isinstance(content, str):
+        return []
+    content = THINK_BLOCK.sub("", content).strip()
+
+    blocks = LFM2_BLOCK.findall(content)
+    if blocks:
+        calls: list[dict[str, Any]] = []
+        for block in blocks:
+            calls.extend(_parse_pythonic(block, allowed))
+        return calls
+
+    try:
+        payload = json.loads(content)
+    except (json.JSONDecodeError, TypeError):
+        return []
+
+    if isinstance(payload, dict) and "name" in payload:
+        args = payload.get("parameters", payload.get("arguments", {}))
+        return [_normalise(payload["name"], args, allowed)]
+    if isinstance(payload, dict) and isinstance(payload.get("tool_calls"), list):
+        calls = []
+        for call in payload["tool_calls"]:
+            fn = call.get("function") if isinstance(call, dict) else None
+            if not isinstance(fn, dict):
+                raise ValueError("JSON_TOOL_CALL_INVALID")
+            calls.append(_normalise(fn.get("name"), fn.get("arguments", {}), allowed))
+        return calls
+    return []
