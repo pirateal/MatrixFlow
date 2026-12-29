@@ -199,6 +199,14 @@ def _terminate(process):
         process.wait(timeout=5)
 
 
+
+def fallback_provider_after_limit(current_provider, fallback_provider, fallback_used):
+    """Return a one-time alternate provider after the primary exhausts retries."""
+    if fallback_used or not fallback_provider or fallback_provider == current_provider:
+        return None
+    return fallback_provider
+
+
 def supervise(args):
     stop = threading.Event()
 
@@ -350,9 +358,12 @@ def supervise(args):
 
         restart_count += 1
         if restart_count > args.max_restarts:
-            if args.fallback_provider and not fallback_used:
+            next_provider = fallback_provider_after_limit(
+                current_provider, args.fallback_provider, fallback_used
+            )
+            if next_provider:
                 previous_provider = current_provider
-                current_provider = args.fallback_provider
+                current_provider = next_provider
                 fallback_used = True
                 restart_count = 0
                 command = command_for(current_provider, args.local_port)
