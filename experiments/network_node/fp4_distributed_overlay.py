@@ -230,11 +230,27 @@ def _close_rpc_sessions():
             pass
 
 
+def _discard_rpc_session(worker_id):
+    sessions = getattr(_SESSION_LOCAL, "sessions", {})
+    broken = sessions.pop(worker_id, None)
+    if broken is not None:
+        with _SESSIONS_LOCK:
+            _SESSIONS.discard(broken)
+        try:
+            broken.close()
+        except OSError:
+            pass
+
+
 def request_fp4_shard(worker_id, task, stream_opener, timeout=180):
-    """Send one deterministic shard request over a reusable authenticated stream."""
+    """Send a deterministic shard over a reusable stream; reconnect once on I/O loss.
+
+    The kernel is deterministic and stateless, so replaying a task after a lost
+    response cannot mutate worker state. Protocol and integrity failures are
+    not retried.
+    """
     if not callable(stream_opener):
         raise TypeError("FP4 remote shard requires an authenticated stream opener")
-    sock, reused = _rpc_session(worker_id, timeout, stream_opener)
     request = {
         "op": "fp4_shard",
         "task_id": task["task_id"],
@@ -244,52 +260,49 @@ def request_fp4_shard(worker_id, task, stream_opener, timeout=180):
         "seed": task["seed"],
         "repetitions": task["repetitions"],
     }
-    try:
-        encoded = json.dumps(request, sort_keys=True, separators=(",", ":")).encode() + b"\n"
-        sock.sendall(encoded)
-        response_line = _recv_line(sock)
-        response = json.loads(response_line.decode("utf-8"))
-        if response.get("status") != "ok":
-            raise RuntimeError("FP4 worker rejected shard: " + str(response))
-        for key, expected in (
-            ("worker_id", worker_id),
-            ("task_id", task["task_id"]),
-            ("mode", task["mode"]),
-            ("start", task["start"]),
-            ("count", task["count"]),
-        ):
-            if response.get(key) != expected:
-                raise PermissionError("FP4 response " + key + " does not match request")
-        expected_length = FP4Kernel.output_length(task["count"], task["mode"])
-        if response.get("payload_length") != expected_length:
-            raise ValueError("FP4 response payload length does not match its shard")
-        payload = _recv_exact(sock, expected_length)
-        digest = hashlib.sha256(payload).hexdigest()
-        if digest != response.get("sha256"):
-            raise ValueError("FP4 result SHA-256 verification failed")
-        return {
-            "worker": worker_id,
-            "task_id": task["task_id"],
-            "start": task["start"],
-            "count": task["count"],
-            "payload": payload,
-            "sha256": digest,
-            "compute_seconds": float(response["compute_seconds"]),
-            "wire_bytes": len(encoded) + len(response_line) + 1 + len(payload),
-            "connection_reused": reused,
-        }
-    except Exception:
-        sessions = getattr(_SESSION_LOCAL, "sessions", {})
-        broken = sessions.pop(worker_id, None)
-        if broken is not None:
-            with _SESSIONS_LOCK:
-                _SESSIONS.discard(broken)
-            try:
-                broken.close()
-            except OSError:
-                pass
-        raise
-
+    encoded = json.dumps(request, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+    for attempt in range(2):
+        sock, reused = _rpc_session(worker_id, timeout, stream_opener)
+        try:
+            sock.sendall(encoded)
+            response_line = _recv_line(sock)
+            response = json.loads(response_line.decode("utf-8"))
+            if response.get("status") != "ok":
+                raise RuntimeError("FP4 worker rejected shard: " + str(response))
+            for key, expected in (
+                ("worker_id", worker_id),
+                ("task_id", task["task_id"]),
+                ("mode", task["mode"]),
+                ("start", task["start"]),
+                ("count", task["count"]),
+            ):
+                if response.get(key) != expected:
+                    raise PermissionError("FP4 response " + key + " does not match request")
+            expected_length = FP4Kernel.output_length(task["count"], task["mode"])
+            if response.get("payload_length") != expected_length:
+                raise ValueError("FP4 response payload length does not match its shard")
+            payload = _recv_exact(sock, expected_length)
+            digest = hashlib.sha256(payload).hexdigest()
+            if digest != response.get("sha256"):
+                raise ValueError("FP4 result SHA-256 verification failed")
+            return {
+                "worker": worker_id,
+                "task_id": task["task_id"],
+                "start": task["start"],
+                "count": task["count"],
+                "payload": payload,
+                "sha256": digest,
+                "compute_seconds": float(response["compute_seconds"]),
+                "wire_bytes": len(encoded) + len(response_line) + 1 + len(payload),
+                "connection_reused": reused,
+                "reconnect_attempts": attempt,
+            }
+        except (ConnectionError, OSError, TimeoutError):
+            _discard_rpc_session(worker_id)
+            if attempt == 0:
+                continue
+            raise
+    raise ConnectionError("FP4 RPC reconnect exhausted")
 
 def run_distributed_fp4(local_worker, remote_workers, remote_stream_openers,
                         library_path, *, slots_per_worker=4, timeout=180,
