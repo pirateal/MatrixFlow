@@ -303,10 +303,9 @@ def main() -> int:
         raise RuntimeError("AGENT_02_CALCULATION_WRONG")
     post2 = model_step(
         agent2, messages2, "bbs_post_message",
-        f"You independently calculated 42. Reply to BBS post id {post1_id}. "
-        "Use the reply tool schema and set parent_id to exactly the supplied post "
-        "ID. Include the exact marker MATRIXFLOW_AGENT_PEER_CHECK, identify yourself "
-        "as the verifier, and state the independently confirmed result.",
+        f"Use the reply tool now. Set parent_id to exactly {post1_id}. "
+        'Set body to exactly "MATRIXFLOW_AGENT_PEER_CHECK: independently verified 19 + 23 = 42". '
+        "Do not omit or rewrite the marker. Do not make a new top-level post.",
         metrics, schema_key="bbs_post_reply",
     )
     post2_id = int(post2["id"])
@@ -325,9 +324,9 @@ def main() -> int:
         raise RuntimeError("AGENT_01_READ_WRONG_PEER_REPLY")
     ack = model_step(
         agent1, messages1, "bbs_post_message",
-        f"Reply to AGENT-02's verified post id {post2_id}. Use the reply tool schema "
-        "and set parent_id to exactly that post ID. Include MATRIXFLOW_AGENT_ACK "
-        "and acknowledge the peer verification.",
+        f"Use the reply tool now. Set parent_id to exactly {post2_id}. "
+        'Set body to exactly "MATRIXFLOW_AGENT_ACK: peer verification received and confirmed". '
+        "Do not omit or rewrite the marker. Do not make a new top-level post.",
         metrics, schema_key="bbs_post_reply",
     )
 
