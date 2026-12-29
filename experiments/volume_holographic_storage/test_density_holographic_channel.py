@@ -101,6 +101,17 @@ def test_secdec_interleaver_round_trip_and_symbol_burst_spreading() -> None:
         assert all(len(set(group.tolist())) == bits_per_symbol for group in groups)
 
 
+
+
+def test_full_reference_depth_payload_scales_linearly() -> None:
+    depth = 64
+    expected = {1: 16 * 1024, 2: 32 * 1024, 3: 48 * 1024}
+    for bits_per_symbol in (1, 2, 3):
+        capacity_bytes = BASE_PAYLOAD_BYTES * bits_per_symbol * depth
+        assert capacity_bytes == expected[bits_per_symbol]
+        assert capacity_bytes // (BASE_PAYLOAD_BYTES * bits_per_symbol) == depth
+
+
 if __name__ == "__main__":
     test_gray_psk_mapping_is_reversible_for_every_symbol()
     test_fixed_page_area_carries_same_number_of_data_cells()
@@ -108,4 +119,5 @@ if __name__ == "__main__":
     test_half_degree_registration_refines_the_coarse_grid()
     test_inverse_blur_reconstructs_writer_kernel_including_edges()
     test_secdec_interleaver_round_trip_and_symbol_burst_spreading()
-    print("Density packing, registration, blur and ECC-interleaver tests passed.")
+    test_full_reference_depth_payload_scales_linearly()
+    print("Density packing, registration, blur, interleaver and capacity tests passed.")
