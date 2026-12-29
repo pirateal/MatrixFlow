@@ -112,12 +112,12 @@ The earlier local preflight run `52441941519` passed all 12 steps. A preceding i
 
 ### Resilience test coverage
 
-Added `reverse_tcp_bridge_resilience_test.py` to the short preflight. It injects a DNS-over-HTTPS resolver failure followed by a successful fallback, verifies retry after a transient WebSocket connection error, confirms expired and wrong-commit rendezvous entries are skipped, and confirms stale-only rendezvous data times out. These are deterministic fault-injection/unit tests; they do not yet simulate a live relay outage or a worker reconnecting across a newly authenticated session.
+Added `reverse_tcp_bridge_resilience_test.py` to the short preflight. It injects a DNS-over-HTTPS resolver failure followed by a successful fallback, verifies retry after a transient WebSocket connection error, confirms expired and wrong-commit rendezvous entries are skipped, and confirms stale-only rendezvous data times out. These are deterministic fault-injection/unit tests. The controller now releases a failed worker identity slot if its pre-overlay session fails, but only when that exact stream still owns the slot and before the overlay becomes ready. A regression test verifies a replacement stream can claim the slot, a late old handler cannot remove that replacement, and established overlay slots are not silently released. This covers safe retry during overlay formation, not transparent recovery after an established relay/session drops; established-session reconnection still requires a coordinated overlay re-formation protocol.
 
 ### Remaining work
 
-1. Exercise delayed DNS propagation and an actual temporary ingress outage in a bounded hosted-runner test, without weakening TLS pinning or worker authentication.
-2. Add an end-to-end worker reconnect test proving that reconnection repeats TLS pinning and worker authentication and cannot reuse a stale run record.
+1. Exercise an actual temporary ingress outage during overlay formation in a bounded hosted-runner test, without weakening TLS pinning or worker authentication.
+2. Design coordinated overlay re-formation after an established relay/session drops; every replacement session must repeat TLS pinning, fresh challenge proof, GitHub Actions worker authorization, and run/commit rendezvous validation.
 3. Benchmark small, medium and sustained bidirectional transfers; record throughput, latency, CPU and relay overhead.
 4. Design stable Cloudflare ingress/access policy separately from the temporary Quick Tunnel used for qualification.
 5. Only then progress to production external exposure and distributed compute scheduling.
