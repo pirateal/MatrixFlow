@@ -1,0 +1,44 @@
+name: MatrixFlow AI Operations Control Plane — Tests
+
+on:
+  push:
+    branches: [matrixflow-ops-ai-control-plane-v1]
+    paths:
+      - "experiments/ops_console/**"
+      - "docs/operations/AI_OPERATIONS_CONTROL_PLANE_ROADMAP.md"
+      - ".github/workflows/matrixflow-ops-ai-control-plane.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-ops-ai-control-plane-tests
+  cancel-in-progress: true
+
+jobs:
+  ops-console-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile telemetry bridge and tests
+        run: |
+          set -euo pipefail
+          python -m py_compile experiments/ops_console/telemetry_agent.py
+          python -m unittest discover -s experiments/ops_console -p "test_*.py" -v
+      - name: Verify read-only capability API contract
+        run: |
+          set -euo pipefail
+          grep -q '"/api/v1/capabilities"' experiments/ops_console/telemetry_agent.py
+          ! grep -Eq 'def do_POST|def do_PUT|def do_DELETE' experiments/ops_console/telemetry_agent.py
+          grep -q 'tool_calling' experiments/ops_console/telemetry_agent.py
+          grep -q 'audio_services' experiments/ops_console/telemetry_agent.py
+      - name: Dashboard asset smoke test
+        run: |
+          set -euo pipefail
+          test -s experiments/ops_console/index.html
+          grep -q 'MatrixFlow Operations Console' experiments/ops_console/index.html
