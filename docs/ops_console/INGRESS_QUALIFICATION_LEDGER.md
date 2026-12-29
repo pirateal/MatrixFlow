@@ -196,3 +196,25 @@ Pinggy documents that its free browser screening can be bypassed by the `X-Pingg
 - Scope: static read-only Operations Console only. Browser requests are forwarded by Pinggy SSH HTTP ingress; they are not routed through the MatrixFlow worker overlay. The separate Pinggy WSS + pinned-inner-TLS controller pass remains recorded under run #52555257973.
 
 The ChatGPT-side browsing/container resolver could not independently resolve this generated hostname in its isolated network at the time of this record. This does not change the GitHub runner's positive independent-DoH and external-HTTPS test results; do not claim a second independent client-side verification beyond those logged workflow checks.
+
+
+## Static dashboard qualification — providers passed, runner later cancelled
+
+- [GitHub Actions run #52559052851](https://github.com/pirateal/MatrixFlow/actions/runs/52559052851)
+- Preflight: **PASS**.
+- Cloudflare Quick Tunnel: **FAIL** — generated host `despite-barrier-diy-functional.trycloudflare.com` returned DNS status 3 (NXDOMAIN) through both Cloudflare and Google DoH in 60 attempts. The system resolver also could not resolve it.
+- Pinggy HTTP: **PASS** — both generated aliases were captured. The selected `uvnrh-52-250-49-184.free.pinggy.net` returned A and AAAA addresses through both independent DoH providers; the runner system resolver also resolved it; external HTTPS returned HTTP 200 with the Operations Console marker. The `X-Pinggy-No-Screen: 1` header was sent. Multiple `KEEPALIVE_HTTPS_PASS` checks succeeded.
+- localhost.run: **PASS** — the actual assigned `3333f07e8ee8d4.app.lhr.life` host was parsed (not the `admin.localhost.run` documentation link); Cloudflare and Google DoH returned A records; the system resolver resolved it; external HTTPS returned HTTP 200 with the dashboard marker.
+- Selected provider: Pinggy, according to the configured priority order (Cloudflare, Pinggy, localhost.run).
+- The workflow wrote a verified pointer and served the selected URL for several successful keepalive checks.
+- Final run conclusion: **CANCELLED** at 16:08:02 UTC on 2026-12-29. The runner cleanup stopped the tunnel processes; both generated URLs are now withdrawn and must not be reused.
+- The logs show the cancellation, but do not identify a reliable cause. No claim is made that Cloudflare or Pinggy terminated the workflow.
+
+This is the first run where both Pinggy and localhost.run independently passed the actual static-dashboard HTTPS acceptance gate. A subsequent active run is still required to hand over a live address.
+
+## Separate fallback hardening regression branch
+
+- Branch: `matrixflow-ops-ingress-hardening-v1`.
+- Run: [#52560084495](https://github.com/pirateal/MatrixFlow/actions/runs/52560084495).
+- Result: **PASS** — Python compilation, MatrixFlow watchdog tests, qualifier self-tests, exception-safe provider fallback simulation, explicit IPv4 loopback forwarding command checks, and local dashboard HTTP smoke test.
+- Changes are isolated on the hardening branch and have not been merged to the qualification branch or `main`.
