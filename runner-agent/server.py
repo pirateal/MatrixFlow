@@ -128,12 +128,35 @@ async def chat_completions(request):
         "model": MODEL,
         "messages": messages,
         "stream": False,
+        "think": False,
         "keep_alive": -1,
         "options": options,
     }
     tools = openai_tools_to_ollama(body.get("tools"))
     if tools:
         payload["tools"] = tools
+        # LFM2.5 may narrate a proposed call instead of emitting Ollama's
+        # native tool_calls. Constrain a fallback envelope to valid JSON;
+        # the adapter validates the name and argument shape before exposing
+        # it to OpenCode as a real function call.
+        names = [item["function"]["name"] for item in tools]
+        payload["format"] = {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "enum": names},
+                "arguments": {"type": "object"},
+            },
+            "required": ["name", "arguments"],
+            "additionalProperties": False,
+        }
+        payload["messages"] = [
+            {"role": "system", "content": (
+                "Select and invoke an available function to perform the user's "
+                "requested action. Return only the function name and its "
+                "arguments in the required JSON format. Never describe a call."
+            )},
+            *messages,
+        ]
 
     started = time.perf_counter()
     try:
@@ -155,6 +178,35 @@ async def chat_completions(request):
     message = data.get("message") or {}
     tool_calls = normalize_tool_calls(message.get("tool_calls"))
     content = message.get("content") or None
+    if tools and not tool_calls and content:
+        try:
+            envelope = json.loads(content)
+            name = envelope.get("name")
+            args = envelope.get("arguments")
+            allowed = {item["function"]["name"]: item["function"]["parameters"]
+                       for item in tools}
+            if name in allowed and isinstance(args, dict):
+                schema = allowed[name]
+                required = schema.get("required", [])
+                properties = schema.get("properties", {})
+                valid = all(key in args for key in required)
+                valid = valid and all(
+                    key in properties and
+                    (properties[key].get("type") != "string" or isinstance(value, str)) and
+                    (properties[key].get("type") != "integer" or isinstance(value, int)) and
+                    (properties[key].get("type") != "number" or isinstance(value, (int, float))) and
+                    (properties[key].get("type") != "boolean" or isinstance(value, bool)) and
+                    (properties[key].get("type") != "object" or isinstance(value, dict)) and
+                    (properties[key].get("type") != "array" or isinstance(value, list))
+                    for key, value in args.items()
+                )
+                if valid:
+                    tool_calls = normalize_tool_calls([{
+                        "function": {"name": name, "arguments": args}
+                    }])
+                    content = None
+        except (ValueError, TypeError, AttributeError):
+            pass
     finish_reason = "tool_calls" if tool_calls else "stop"
     usage = {
         "prompt_tokens": data.get("prompt_eval_count", 0),
