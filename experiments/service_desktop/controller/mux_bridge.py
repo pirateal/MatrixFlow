@@ -157,6 +157,11 @@ class MuxBridgeServer:
                 if self.sessions.get(worker_id) is mux:
                     self.sessions.pop(worker_id, None)
 
+    def has_worker(self, worker_id):
+        with self.lock:
+            mux = self.sessions.get(worker_id)
+        return bool(mux is not None and not mux._closed.is_set())
+
     def open_worker_service(self, worker_id, metadata, timeout=10):
         if metadata != {"kind": "ollama_api", "version": 1}:
             raise PermissionError("controller Mux service is not allowlisted")
