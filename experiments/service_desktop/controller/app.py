@@ -130,7 +130,7 @@ def create_app(
             if seen.tzinfo is None:
                 seen = seen.replace(tzinfo=timezone.utc)
             age = max(0.0, (now - seen).total_seconds())
-            state = "ONLINE" if row.worker_token_hash and age <= 90 else ("STALE" if row.worker_token_hash else row.state)
+            state = "ONLINE" if row.state == "ONLINE" and age <= 90 else ("STALE" if row.state == "ONLINE" else row.state)
             workers.append({
                 "worker_id": row.worker_id,
                 "display_name": row.display_name,
