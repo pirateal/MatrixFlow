@@ -19,7 +19,9 @@ type Summary = {
   reported_ram_total_mb: number;
 };
 
-type Service = { service_id: string; worker_id: string; worker_state: string; state: string; model_count: number; models: Array<{ name: string; size_bytes: number }>; heartbeat_age_seconds: number };\n\ntype Job = {
+type Service = { service_id: string; worker_id: string; worker_state: string; state: string; model_count: number; models: Array<{ name: string; size_bytes: number }>; heartbeat_age_seconds: number };
+
+type Job = {
   job_id: string;
   job_type: string;
   status: string;
@@ -56,7 +58,8 @@ export default function App() {
   const [loginError, setLoginError] = useState("");
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [summary, setSummary] = useState<Summary>({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
-  const [jobs, setJobs] = useState<Job[]>([]);\n  const [services, setServices] = useState<Service[]>([]);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [services, setServices] = useState<Service[]>([]);
   const [jobType, setJobType] = useState("matrixflow.cpu_primes");
   const [jobInput, setJobInput] = useState("100000");
   const [loading, setLoading] = useState(true);
@@ -71,7 +74,14 @@ export default function App() {
     if (metrics.ok) setSummary(await metrics.json());
   }, []);
 
-  const loadServices = useCallback(async () => {\n    const response = await fetch("/api/v1/services", { credentials: "same-origin" });\n    if (!response.ok) throw new Error("Could not load service inventory");\n    const data = await response.json();\n    setServices(data.services ?? []);\n  }, []);\n\n  const loadJobs = useCallback(async () => {
+  const loadServices = useCallback(async () => {
+    const response = await fetch("/api/v1/services", { credentials: "same-origin" });
+    if (!response.ok) throw new Error("Could not load service inventory");
+    const data = await response.json();
+    setServices(data.services ?? []);
+  }, []);
+
+  const loadJobs = useCallback(async () => {
     const response = await fetch("/api/v1/jobs", { credentials: "same-origin" });
     if (!response.ok) throw new Error("Could not load distributed jobs");
     const data = await response.json();
@@ -94,7 +104,8 @@ export default function App() {
     if (!authenticated) return;
     const timer = window.setInterval(() => {
       loadWorkers().catch(() => setNotice("Live worker refresh failed."));
-      loadJobs().catch(() => setNotice("Job list refresh failed."));\n      loadServices().catch(() => setNotice("Service inventory refresh failed."));
+      loadJobs().catch(() => setNotice("Job list refresh failed."));
+      loadServices().catch(() => setNotice("Service inventory refresh failed."));
     }, 15000);
     return () => window.clearInterval(timer);
   }, [authenticated, loadWorkers, loadJobs, loadServices]);
@@ -118,6 +129,7 @@ export default function App() {
     setPassword("");
     await loadWorkers();
     await loadJobs();
+    await loadServices();
   }
 
   async function logout() {
@@ -130,6 +142,7 @@ export default function App() {
     setCsrf("");
     setWorkers([]);
     setJobs([]);
+    setServices([]);
     setSummary({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
     setPage("overview");
   }
@@ -157,7 +170,8 @@ export default function App() {
     try {
       await loadWorkers();
       await loadJobs();
-      setNotice("Worker inventory and distributed jobs refreshed.");
+      await loadServices();
+      setNotice("Worker, service and job inventory refreshed.");
     } catch {
       setNotice("Worker inventory refresh failed.");
     }
