@@ -49,3 +49,12 @@ The test intentionally starts with the same known model on each host. It is vali
 ## Qualification status
 
 Initial workflow was added on `matrix-bbs-foundation-v1` at commit `3218c1e8b3b8417649ca027183a0f4ae6c0f2474`. The first run is [GitHub Actions #52580029717](https://github.com/pirateal/MatrixFlow/actions/runs/52580029717). Do not mark the swarm qualified until all preflight, controller, and four runner jobs complete successfully and the coordinator artifact reports four verified messages with the correct threaded sequence.
+
+
+## First qualification attempt — DNS failure
+
+Run [#52580029717](https://github.com/pirateal/MatrixFlow/actions/runs/52580029717) did not qualify the swarm. Preflight passed, but the controller timed out after five minutes waiting for worker authentication. All three worker logs independently reported `gaierror` / `[Errno -2] Name or service not known` while resolving the temporary `trycloudflare.com` rendezvous hostname. No BBS agent messages were exchanged, and no model inference stage was reached.
+
+This is an ingress DNS readiness failure, not evidence of a MatrixFlow packet-routing defect or a model failure. The controller successfully created and published the run-scoped rendezvous record. The worker-01 hardware probe independently reported an Intel Xeon Platinum 8573C, 2 physical / 4 logical CPUs, 16 GiB RAM and 260 MiB L3; this is runner inventory only, not a completed swarm benchmark.
+
+The workflow was then changed to wait for the Quick Tunnel hostname to resolve on the controller before publishing rendezvous, and to resolve the exact run-scoped rendezvous hostname on each worker before starting the Mux handshake. DNS readiness has a bounded 180-second window and emits explicit readiness/failure log markers. This is a mitigation to be qualified by a subsequent run, not yet a proven fix.
