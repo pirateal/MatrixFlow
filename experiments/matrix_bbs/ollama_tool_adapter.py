@@ -22,11 +22,7 @@ OPTIONAL_KEYS = {
     "bbs_read_messages": set(),
 }
 THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
-GRANITE_TOOL_BLOCK = re.compile(r"<tool_call>\\s*(.*?)\\s*</tool_call>", re.DOTALL)
-LFM2_BLOCK = re.compile(
-    r"<\\|tool_call_start\\|>\\s*(.*?)\\s*<\\|tool_call_end\\|>",
-    re.DOTALL,
-)
+GRANITE_TOOL_BLOCK = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL)
 
 
 def _normalise(name: Any, arguments: Any, allowed: set[str]) -> dict[str, Any]:
