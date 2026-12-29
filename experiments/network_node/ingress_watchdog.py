@@ -212,14 +212,16 @@ def supervise(args):
     restart_count = 0
     first_ready_at = None
     injected_drop = False
-    command = command_for(args.provider, args.local_port)
+    current_provider = args.provider
+    fallback_used = False
+    command = command_for(current_provider, args.local_port)
     tls_fingerprint = certificate_sha256(args.tls_cert) if args.tls_cert else None
 
     while not stop.is_set():
-        write_state(args.state_file, provider=args.provider,
+        write_state(args.state_file, provider=current_provider,
                     generation=generation, status="starting")
         print(json.dumps({"event": "INGRESS_STARTING",
-                          "provider": args.provider,
+                          "provider": current_provider,
                           "restart": restart_count}), flush=True)
         try:
             process = subprocess.Popen(
@@ -227,9 +229,10 @@ def supervise(args):
                 text=True, bufsize=1,
             )
         except OSError as exc:
-            write_state(args.state_file, provider=args.provider,
+            write_state(args.state_file, provider=current_provider,
                         generation=generation, status="failed")
             print(json.dumps({"event": "INGRESS_SPAWN_FAILED",
+                              "provider": current_provider,
                               "error": type(exc).__name__,
                               "detail": str(exc)[:200]}), flush=True)
             return 1
@@ -240,6 +243,7 @@ def supervise(args):
         endpoint = None
         startup_deadline = time.monotonic() + args.startup_timeout
         endpoint_announced = False
+        last_health_check = time.monotonic()
 
         while not stop.is_set() and process.poll() is None:
             if endpoint is None and time.monotonic() >= startup_deadline:
@@ -254,7 +258,7 @@ def supervise(args):
             if line:
                 print("[ingress] " + line[:1200], flush=True)
                 if endpoint is None:
-                    endpoint = endpoint_from_line(args.provider, line)
+                    endpoint = endpoint_from_line(current_provider, line)
                     if endpoint:
                         try:
                             health = probe_endpoint(
@@ -265,22 +269,23 @@ def supervise(args):
                         except TimeoutError as exc:
                             print(json.dumps({
                                 "event": "INGRESS_PUBLIC_PROBE_FAILED",
-                                "provider": args.provider,
+                                "provider": current_provider,
                                 "detail": str(exc)[:300],
                             }), flush=True)
                             endpoint = None
                             _terminate(process)
                             break
                         generation += 1
-                        write_state(args.state_file, provider=args.provider,
+                        write_state(args.state_file, provider=current_provider,
                                     generation=generation, status="ready",
                                     url=endpoint)
                         if first_ready_at is None:
                             first_ready_at = time.monotonic()
                         endpoint_announced = True
+                        last_health_check = time.monotonic()
                         print(json.dumps({
                             "event": "INGRESS_READY",
-                            "provider": args.provider,
+                            "provider": current_provider,
                             "generation": generation,
                             "url": endpoint,
                             "health": health,
@@ -292,11 +297,38 @@ def supervise(args):
                 injected_drop = True
                 print(json.dumps({
                     "event": "INGRESS_TEST_INJECT_DROP",
-                    "provider": args.provider,
+                    "provider": current_provider,
                     "generation": generation,
                 }), flush=True)
+                if args.fallback_on_injected_drop:
+                    restart_count = args.max_restarts
                 _terminate(process)
                 break
+
+            if (endpoint_announced and args.health_check_interval > 0 and
+                    time.monotonic() - last_health_check >= args.health_check_interval):
+                try:
+                    health = probe_endpoint(
+                        endpoint, timeout=args.health_check_timeout,
+                        interval=args.health_interval,
+                        expected_fingerprint=tls_fingerprint,
+                    )
+                    print(json.dumps({
+                        "event": "INGRESS_PERIODIC_HEALTH_PASS",
+                        "provider": current_provider,
+                        "generation": generation,
+                        "health": health,
+                    }), flush=True)
+                    last_health_check = time.monotonic()
+                except TimeoutError as exc:
+                    print(json.dumps({
+                        "event": "INGRESS_PERIODIC_HEALTH_FAILED",
+                        "provider": current_provider,
+                        "generation": generation,
+                        "detail": str(exc)[:300],
+                    }), flush=True)
+                    _terminate(process)
+                    break
 
         if stop.is_set():
             _terminate(process)
@@ -307,28 +339,41 @@ def supervise(args):
             _terminate(process)
             exit_code = process.returncode
 
-        write_state(args.state_file, provider=args.provider,
+        write_state(args.state_file, provider=current_provider,
                     generation=generation, status="restarting")
         print(json.dumps({
             "event": "INGRESS_EXIT",
-            "provider": args.provider,
+            "provider": current_provider,
             "generation": generation,
             "exit_code": exit_code,
         }), flush=True)
 
         restart_count += 1
         if restart_count > args.max_restarts:
-            write_state(args.state_file, provider=args.provider,
+            if args.fallback_provider and not fallback_used:
+                previous_provider = current_provider
+                current_provider = args.fallback_provider
+                fallback_used = True
+                restart_count = 0
+                command = command_for(current_provider, args.local_port)
+                print(json.dumps({
+                    "event": "INGRESS_PROVIDER_FAILOVER",
+                    "from": previous_provider,
+                    "to": current_provider,
+                    "generation": generation,
+                }), flush=True)
+                continue
+            write_state(args.state_file, provider=current_provider,
                         generation=generation, status="failed")
             print("INGRESS_RESTART_LIMIT_EXCEEDED", flush=True)
             return 1
         if not stop.wait(args.restart_delay):
             continue
 
-    write_state(args.state_file, provider=args.provider,
+    write_state(args.state_file, provider=current_provider,
                 generation=generation, status="stopped")
     print(json.dumps({"event": "INGRESS_STOPPED",
-                      "provider": args.provider,
+                      "provider": current_provider,
                       "generation": generation}), flush=True)
     return 0
 
@@ -341,6 +386,11 @@ def main():
     parser.add_argument("--startup-timeout", type=float, default=90)
     parser.add_argument("--health-timeout", type=float, default=45)
     parser.add_argument("--health-interval", type=float, default=1.0)
+    parser.add_argument("--health-check-interval", type=float, default=15.0)
+    parser.add_argument("--health-check-timeout", type=float, default=10.0)
+    parser.add_argument("--fallback-provider", choices=("cloudflare", "pinggy"), default=None)
+    parser.add_argument("--fallback-on-injected-drop", action="store_true",
+                        help="test-only: switch to fallback provider after the injected drop")
     parser.add_argument("--tls-cert", default=None,
                         help="controller certificate; when set, readiness also requires pinned inner TLS")
     parser.add_argument("--restart-delay", type=float, default=2)
@@ -350,8 +400,14 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.local_port <= 65535:
         parser.error("--local-port must be in 1..65535")
-    if args.startup_timeout <= 0 or args.health_timeout <= 0 or args.health_interval <= 0 or args.restart_delay < 0:
+    if (args.startup_timeout <= 0 or args.health_timeout <= 0 or
+            args.health_interval <= 0 or args.health_check_timeout <= 0 or
+            args.health_check_interval < 0 or args.restart_delay < 0):
         parser.error("invalid startup/restart timing")
+    if args.fallback_provider == args.provider:
+        parser.error("--fallback-provider must differ from the primary provider")
+    if args.fallback_on_injected_drop and not args.fallback_provider:
+        parser.error("--fallback-on-injected-drop requires --fallback-provider")
     if args.max_restarts < 0 or args.drop_after_seconds < 0:
         parser.error("invalid restart/drop limit")
     raise SystemExit(supervise(args))
