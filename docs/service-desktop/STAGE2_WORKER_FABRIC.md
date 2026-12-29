@@ -52,7 +52,7 @@ python3 matrixflow_worker.py \
   --enrollment-token "$MATRIXFLOW_WORKER_ENROLLMENT_TOKEN"
 ```
 
-The daemon creates `~/.config/matrixflow/worker.token` with restrictive permissions. Subsequent starts can omit the enrollment token:
+The daemon creates `~/.config/matrixflow/worker.token` with restrictive permissions. For now, the controller URL must be a private HTTPS origin reachable from the worker, not the public Cloudflare Access-protected browser hostname. Do not publish the heartbeat/enrollment routes through the public browser tunnel. The production worker transport will move onto the existing MatrixFlow authenticated Mux/TUN fabric in Stage 2.1. Subsequent starts can omit the enrollment token:
 
 ```bash
 python3 matrixflow_worker.py \
@@ -71,7 +71,7 @@ Keep the bootstrap enrollment token out of shell history where possible. Do not 
 
 ## Security and limitations
 
-- Production worker connections require HTTPS. The daemon does not disable TLS certificate validation.
+- Production worker connections require HTTPS. The daemon does not disable TLS certificate validation. The temporary heartbeat transport is for private-network qualification only; it is not the final network architecture.
 - Worker credentials are bearer secrets; protect the host account and credential file.
 - The bootstrap enrollment token is still a shared deployment secret. A later stage should replace it with operator-approved, single-use enrollment tickets or mTLS certificate issuance.
 - Heartbeat authentication is separate from operator cookie/CSRF authentication.
