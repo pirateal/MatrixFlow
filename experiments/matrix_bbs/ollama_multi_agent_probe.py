@@ -22,6 +22,7 @@ BBS_URL = os.getenv("MATRIX_BBS_URL", "http://127.0.0.1:8787")
 MODEL = os.environ["OLLAMA_MODEL"]
 NUM_THREAD = int(os.getenv("OLLAMA_NUM_THREAD", "4"))
 NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "4096"))
+THINK_MODE = os.getenv("OLLAMA_THINK", "true").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def http_json(url: str, method: str = "GET", payload: dict | None = None,
@@ -76,14 +77,26 @@ TOOL_SCHEMAS = {
         "type": "function",
         "function": {
             "name": "bbs_post_message",
-            "description": "Post to the Matrix BBS lobby. Set parent_id to reply to an existing post.",
+            "description": "Create a new top-level message in the Matrix BBS lobby. Do not set a parent.",
+            "parameters": {
+                "type": "object",
+                "properties": {"body": {"type": "string"}},
+                "required": ["body"],
+            },
+        },
+    },
+    "bbs_post_reply": {
+        "type": "function",
+        "function": {
+            "name": "bbs_post_message",
+            "description": "Reply to a specific existing Matrix BBS post. parent_id is required and must be the exact ID supplied by the host.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "body": {"type": "string"},
                     "parent_id": {"type": "integer"},
                 },
-                "required": ["body"],
+                "required": ["body", "parent_id"],
             },
         },
     },
@@ -139,7 +152,8 @@ def execute_tool(agent: BBSAgent, name: str, arguments: dict) -> dict:
 
 
 def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
-               instruction: str, metrics: list[dict]) -> dict:
+               instruction: str, metrics: list[dict],
+               schema_key: str | None = None) -> dict:
     """Ask for exactly one tool, execute it, and return its verified host result."""
     messages.append({"role": "user", "content": instruction})
     started = time.perf_counter()
@@ -149,9 +163,9 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
         {
             "model": MODEL,
             "messages": messages,
-            "tools": [TOOL_SCHEMAS[tool_name]],
+            "tools": [TOOL_SCHEMAS[schema_key or tool_name]],
             "stream": False,
-            "think": True,
+            "think": THINK_MODE,
             "options": {
                 "temperature": 0.2,
                 "top_k": 80,
@@ -164,7 +178,16 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
     )
     elapsed = time.perf_counter() - started
     message = response.get("message") or {}
-    calls = extract_tool_calls(message, {tool_name})
+    try:
+        calls = extract_tool_calls(message, {tool_name})
+    except Exception as exc:
+        diagnostic = {
+            "role": message.get("role"),
+            "content": (message.get("content") or "")[:4000],
+            "tool_calls": message.get("tool_calls"),
+        }
+        print("MODEL_TOOL_PARSE_DIAGNOSTIC=" + json.dumps(diagnostic, sort_keys=True), flush=True)
+        raise RuntimeError(f"MODEL_TOOL_PARSE_FAILED expected={tool_name}: {exc}") from exc
     if len(calls) != 1 or calls[0]["name"] != tool_name:
         diagnostic = (message.get("content") or "")[:2500]
         raise RuntimeError(
@@ -173,7 +196,15 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
         )
 
     call = calls[0]
-    result = execute_tool(agent, call["name"], call["arguments"])
+    arguments = call["arguments"]
+    if (schema_key == "bbs_post_reply") and "parent_id" not in arguments:
+        raise RuntimeError("MODEL_REPLY_MISSING_PARENT_ID: " + repr(arguments))
+    if (schema_key != "bbs_post_reply") and tool_name == "bbs_post_message" and "parent_id" in arguments:
+        raise RuntimeError("MODEL_NEW_POST_MUST_NOT_HAVE_PARENT_ID: " + repr(arguments))
+    print("MODEL_TOOL_SELECTION=" + json.dumps({
+        "agent": agent.me["name"], "tool": call["name"], "arguments": arguments
+    }, sort_keys=True), flush=True)
+    result = execute_tool(agent, call["name"], arguments)
     messages.append(message)
     messages.append({
         "role": "tool",
@@ -272,10 +303,11 @@ def main() -> int:
         raise RuntimeError("AGENT_02_CALCULATION_WRONG")
     post2 = model_step(
         agent2, messages2, "bbs_post_message",
-        f"You independently calculated 42. Reply to BBS post id {post1_id} using "
-        "parent_id. Include the exact marker MATRIXFLOW_AGENT_PEER_CHECK, identify "
-        "yourself as the verifier, and state the independently confirmed result.",
-        metrics,
+        f"You independently calculated 42. Reply to BBS post id {post1_id}. "
+        "Use the reply tool schema and set parent_id to exactly the supplied post "
+        "ID. Include the exact marker MATRIXFLOW_AGENT_PEER_CHECK, identify yourself "
+        "as the verifier, and state the independently confirmed result.",
+        metrics, schema_key="bbs_post_reply",
     )
     post2_id = int(post2["id"])
     if post2.get("parent_id") != post1_id:
@@ -293,9 +325,10 @@ def main() -> int:
         raise RuntimeError("AGENT_01_READ_WRONG_PEER_REPLY")
     ack = model_step(
         agent1, messages1, "bbs_post_message",
-        f"Reply to AGENT-02's verified post id {post2_id} using parent_id. "
-        "Include MATRIXFLOW_AGENT_ACK and acknowledge the peer verification.",
-        metrics,
+        f"Reply to AGENT-02's verified post id {post2_id}. Use the reply tool schema "
+        "and set parent_id to exactly that post ID. Include MATRIXFLOW_AGENT_ACK "
+        "and acknowledge the peer verification.",
+        metrics, schema_key="bbs_post_reply",
     )
 
     final_posts = agent1.api("GET", "/api/v1/boards/lobby/posts").get("posts", [])
