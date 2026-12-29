@@ -52,7 +52,7 @@ def command_for(provider: str) -> list[str]:
             "-o", "ExitOnForwardFailure=yes",
             "-o", "ServerAliveInterval=10",
             "-o", "ServerAliveCountMax=3",
-            "-R0:localhost:8080", "free.pinggy.io",
+            "-R0:127.0.0.1:8080", "free.pinggy.io",
         ]
     if provider == "localhost.run":
         return [
@@ -62,7 +62,7 @@ def command_for(provider: str) -> list[str]:
             "-o", "ExitOnForwardFailure=yes",
             "-o", "ServerAliveInterval=10",
             "-o", "ServerAliveCountMax=3",
-            "-R", "80:localhost:8080", "nokey@localhost.run",
+            "-R", "80:127.0.0.1:8080", "nokey@localhost.run",
         ]
     raise ValueError("unsupported provider: " + provider)
 
@@ -463,6 +463,23 @@ def self_test() -> None:
     assert "tcp@" not in " ".join(command_for("pinggy"))
     assert "free.pinggy.io" in command_for("pinggy")
     assert "nokey@localhost.run" in command_for("localhost.run")
+    assert "-R0:127.0.0.1:8080" in command_for("pinggy")
+    assert "80:127.0.0.1:8080" in command_for("localhost.run")
+
+    # A broken provider must be treated as a failed candidate so the next
+    # provider can still be attempted.
+    sequence = []
+    def broken_provider():
+        sequence.append("broken")
+        raise OSError("simulated SSH startup failure")
+    def working_provider():
+        sequence.append("working")
+        return ("fake-process", "https://working.example")
+    assert attempt_provider("broken", broken_provider) is None
+    assert attempt_provider("working", working_provider) == (
+        "fake-process", "https://working.example"
+    )
+    assert sequence == ["broken", "working"]
     assert _resolver_has_address({
         "cloudflare_A": {"status": 0, "answers": ["5:alias.example.", "1:192.0.2.1"]},
         "google_A": {"status": 3, "answers": []},
@@ -476,6 +493,26 @@ def _handle_termination(_signum, _frame) -> None:
     raise KeyboardInterrupt
 
 
+def attempt_provider(provider: str, runner) -> tuple[subprocess.Popen[str], str] | None:
+    """Treat one provider's startup/probe exception as a failed candidate.
+
+    A failed or unavailable provider must never prevent the next configured
+    provider from being attempted.
+    """
+    try:
+        result = runner()
+    except Exception as exc:
+        print(
+            f"PROVIDER_QUALIFICATION_EXCEPTION provider={provider} "
+            f"error={type(exc).__name__}: {str(exc)[:200]}",
+            flush=True,
+        )
+        return None
+    if result is None:
+        print(f"PROVIDER_NOT_QUALIFIED provider={provider}", flush=True)
+    return result
+
+
 def main() -> int:
     signal.signal(signal.SIGTERM, _handle_termination)
     if "--self-test" in sys.argv:
@@ -485,24 +522,18 @@ def main() -> int:
     processes: dict[str, subprocess.Popen[str]] = {}
     candidates: dict[str, str] = {}
     try:
-        # Cloudflare stays the preferred provider, but registration alone is
-        # not readiness: two independent generations must serve the page.
-        cf = qualify_cloudflare()
-        if cf:
-            processes["cloudflare"] = cf[0]
-            candidates["cloudflare"] = cf[1]
-        else:
-            print("CLOUDFLARE_NOT_QUALIFIED; trying free HTTPS reverse-tunnel providers", flush=True)
-
-        pinggy = qualify_ssh_provider("pinggy")
-        if pinggy:
-            processes["pinggy"] = pinggy[0]
-            candidates["pinggy"] = pinggy[1]
-
-        localrun = qualify_ssh_provider("localhost.run")
-        if localrun:
-            processes["localhost.run"] = localrun[0]
-            candidates["localhost.run"] = localrun[1]
+        # Keep Cloudflare first, but never let one provider's exception block
+        # attempts of the later outbound SSH ingress providers.
+        tests = (
+            ("cloudflare", qualify_cloudflare),
+            ("pinggy", lambda: qualify_ssh_provider("pinggy")),
+            ("localhost.run", lambda: qualify_ssh_provider("localhost.run")),
+        )
+        for provider, runner in tests:
+            result = attempt_provider(provider, runner)
+            if result:
+                processes[provider] = result[0]
+                candidates[provider] = result[1]
 
         selected = next((name for name in ("cloudflare", "pinggy", "localhost.run") if name in candidates), None)
         if selected is None:
