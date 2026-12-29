@@ -48,11 +48,13 @@ def worker_proof(credential, nonce, worker_id):
     return hmac.new(credential.encode(), message, hashlib.sha256).hexdigest()
 
 
-def validate_worker_credential(session_factory, worker_id, credential):
+def validate_worker_credential(session_factory, worker_id, credential, enrollment_token=None):
     if not isinstance(worker_id, str) or not worker_id or len(worker_id) > 96:
         return False
     if not isinstance(credential, str) or len(credential) < 32 or len(credential) > 256:
         return False
+    if enrollment_token and hmac.compare_digest(credential, enrollment_token):
+        return True
     with session_factory() as db:
         row = db.get(Worker, worker_id)
         if row is None or not row.worker_token_hash:
@@ -64,9 +66,10 @@ class MuxBridgeServer:
     """TLS listener; worker OPEN requests can reach only the local controller API."""
 
     def __init__(self, bind, port, certfile, keyfile, session_factory,
-                 api_host="127.0.0.1", api_port=8000):
+                 api_host="127.0.0.1", api_port=8000, enrollment_token=None):
         self.session_factory = session_factory
         self.api_host, self.api_port = api_host, int(api_port)
+        self.enrollment_token = enrollment_token
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.context.minimum_version = ssl.TLSVersion.TLSv1_2
         self.context.load_cert_chain(certfile, keyfile)
@@ -123,7 +126,7 @@ class MuxBridgeServer:
             credential = hello.get("credential")
             if (hello.get("type") != "hello" or hello.get("nonce") != nonce
                     or not isinstance(proof, str)
-                    or not validate_worker_credential(self.session_factory, worker_id, credential)
+                    or not validate_worker_credential(self.session_factory, worker_id, credential, self.enrollment_token)
                     or not hmac.compare_digest(proof, worker_proof(credential, nonce, worker_id))):
                 raise PermissionError("worker Mux authentication failed")
             _send_json(tls, {"type": "welcome", "worker_id": worker_id})
