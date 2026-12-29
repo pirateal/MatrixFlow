@@ -770,7 +770,7 @@ def establish_worker_session(url, github_token, repo, run_id, node_id,
     raise TimeoutError("worker could not complete authenticated handshake: " + str(last_error))
 
 
-def worker_main(args):
+def _worker_main_once(args):
     node_id = args.node_id
     virtual_ip = NODE_IPS[node_id]
     supplied_ip = str(ipaddress.ip_interface(args.virtual_ip).ip)
@@ -886,6 +886,16 @@ def worker_main(args):
         report.close()
         print(json.dumps({"event": "OVERLAY_TCP_REACHABILITY_PASS",
                           "worker": node_id, "results": results}), flush=True)
+
+        if (args.inject_disconnect_after_report and
+                rendezvous["generation"] == 1):
+            print(json.dumps({
+                "event": "RECOVERY_TEST_INJECT_DISCONNECT",
+                "worker": node_id, "generation": rendezvous["generation"],
+            }), flush=True)
+            time.sleep(2)
+            mux.close(graceful=False)
+            return
 
         if args.dual_ic_test:
             benchmark_done = threading.Event()
@@ -1100,6 +1110,43 @@ def worker_main(args):
             dual_ic_server.server_close()
 
 
+def worker_main(args):
+    """Run complete overlay generations, recreating local TUN state each time."""
+    max_generations = max(1, int(args.max_generations))
+    for generation_index in range(max_generations):
+        deadline = time.monotonic() + max(30, int(args.recovery_timeout))
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                print(json.dumps({
+                    "event": "WORKER_GENERATION_ATTEMPT",
+                    "worker": args.node_id,
+                    "generation_index": generation_index + 1,
+                    "attempt": attempt,
+                }), flush=True)
+                _worker_main_once(args)
+                break
+            except Exception as exc:
+                if generation_index == 0 or time.monotonic() >= deadline:
+                    raise
+                print(json.dumps({
+                    "event": "WORKER_REJOIN_RETRY",
+                    "worker": args.node_id,
+                    "generation_index": generation_index + 1,
+                    "error": type(exc).__name__,
+                    "detail": str(exc)[:160],
+                }), flush=True)
+                time.sleep(min(3.0, 0.5 * attempt))
+        if generation_index + 1 < max_generations:
+            print(json.dumps({
+                "event": "WORKER_GENERATION_SESSION_CLOSED",
+                "worker": args.node_id,
+                "generation_index": generation_index + 1,
+            }), flush=True)
+    return 0
+
+
 def controller_main(args):
     workers = [item.strip() for item in args.workers.split(",") if item.strip()]
     if set(workers) != set(NODE_IPS):
@@ -1177,6 +1224,8 @@ def main():
     c.add_argument("--timeout", type=int, default=210)
     c.add_argument("--hold-after-report", type=int, default=0)
     c.add_argument("--slurm-timeout", type=int, default=0)
+    c.add_argument("--max-generations", type=int, default=1)
+    c.add_argument("--recovery-timeout", type=int, default=120)
 
     w = sub.add_parser("worker")
     w.add_argument("--node-id", choices=sorted(NODE_IPS), required=True)
@@ -1189,6 +1238,9 @@ def main():
     w.add_argument("--timeout", type=int, default=210)
     w.add_argument("--test-timeout", type=int, default=50)
     w.add_argument("--probe-delay", type=float, default=0.0)
+    w.add_argument("--max-generations", type=int, default=1)
+    w.add_argument("--recovery-timeout", type=int, default=180)
+    w.add_argument("--inject-disconnect-after-report", action="store_true")
     w.add_argument("--slurm-test", action="store_true")
     w.add_argument("--dual-ic-test", action="store_true")
 
