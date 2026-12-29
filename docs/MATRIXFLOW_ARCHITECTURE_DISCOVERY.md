@@ -29,3 +29,12 @@
 - Latest shared 100-job discovery batch remains [Research Factory run #51](https://github.com/pirateal/MatrixFlow/actions/runs/51732926587), successful 100/100. Dedicated factory branch run #68 is a separate six-worker smoke/aggregation batch.
 - [PR #25](https://github.com/pirateal/MatrixFlow/pull/25) remains draft. No numerical datapath promotion until exact-output checks, deterministic scalar baseline, setup-inclusive timing, memory traffic, storage and repeatability are supplied.
 - Immediate action: add an implementation-triggered exact-head workflow run when computational code changes; do not create a redundant run for documentation-only edits.
+
+
+## Verification refresh — 2026-12-30
+
+- Current branch head is `32bd341592e5`; its latest changes are documentation-only. The latest implementation validation remains [run #381](https://github.com/pirateal/MatrixFlow/actions/runs/51732926395), which passed `cpu-reference` and `windows-msvc-pass35` on implementation SHA `e21737ea`. It does not validate later implementation changes; none are present in the current branch commits since that code SHA.
+- The workflow `.github/workflows/matrixflow-computational-architecture.yml` supports `workflow_dispatch` and push triggers for computational experiment source. The available GitHub connection in this run exposed read and file-write operations but no workflow-dispatch action, so no manual run was fabricated or claimed.
+- Keep promotion criteria unchanged: deterministic scalar/reference output, numerical exactness or stated error bounds, setup-inclusive end-to-end runtime, reconstruction cost, memory traffic, peak and persistent storage, held-out quality and repeatability on a second runner.
+- [PR #25](https://github.com/pirateal/MatrixFlow/pull/25) remains draft. Separate symbolic-control tests from numerical FP4 datapath tests; no system-level speedup claim until integrated baseline comparison exists.
+- Immediate engineering task: make the next actual computational implementation change trigger the existing workflow and capture complete benchmark records. Avoid burning a runner solely to validate documentation.
