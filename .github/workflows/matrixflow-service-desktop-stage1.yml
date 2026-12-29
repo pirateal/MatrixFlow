@@ -20,6 +20,25 @@ permissions:
 jobs:
   controller:
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: matrixflow_test
+          POSTGRES_USER: matrixflow
+          POSTGRES_PASSWORD: stage1-ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U matrixflow -d matrixflow_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://matrixflow:stage1-ci-only-password@127.0.0.1:5432/matrixflow_test
+      MATRIXFLOW_ADMIN_PASSWORD: stage1-ci-operator-password
+      MATRIXFLOW_SESSION_SECRET: stage1-ci-session-secret-with-at-least-32-characters
+      MATRIXFLOW_WORKER_ENROLLMENT_TOKEN: stage1-ci-worker-enrollment-token-123456
     defaults:
       run:
         working-directory: experiments/service_desktop/controller
@@ -33,6 +52,19 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m compileall -q .
       - run: pytest -q
+      - name: Apply schema migration to PostgreSQL
+        run: alembic upgrade head
+      - name: Verify migrated worker table
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, inspect
+          engine = create_engine(os.environ["DATABASE_URL"])
+          tables = inspect(engine).get_table_names()
+          assert "workers" in tables, tables
+          assert "alembic_version" in tables, tables
+          print("POSTGRES_MIGRATION_PASS", sorted(tables))
+          PY
 
   frontend:
     runs-on: ubuntu-24.04
