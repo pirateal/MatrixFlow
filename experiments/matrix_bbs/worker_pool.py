@@ -173,8 +173,9 @@ class WorkerPool:
                 continue
             if not required.issubset(set(caps.keys())):
                 continue
-            # Throughput is primary; larger LLC and lower RTT are tie-breakers.
-            score = item["benchmark_score"] + item["llc_bytes"] / (1024**3) * 0.01
+            # Cache capacity is the first ordering key; measured workload
+            # throughput, latency and cost break ties within a cache tier.
+            score = item["benchmark_score"]
             if item["network_rtt_ms"] is not None:
                 score -= min(item["network_rtt_ms"], 1000) * 0.0001
             if item["hourly_cost"] is not None:
@@ -184,4 +185,4 @@ class WorkerPool:
             candidates.append(item)
         if not candidates:
             return None
-        return max(candidates, key=lambda item: (item["selection_score"], item["llc_bytes"], item["name"]))
+        return max(candidates, key=lambda item: (item["llc_bytes"], item["selection_score"], item["name"]))
