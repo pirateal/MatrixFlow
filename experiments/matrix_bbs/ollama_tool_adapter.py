@@ -16,6 +16,9 @@ REQUIRED_KEYS = {
     "bbs_post_message": {"body"},
     "bbs_read_messages": set(),
 }
+OPTIONAL_KEYS = {
+    "bbs_post_message": {"parent_id"},
+}
 THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
 LFM2_BLOCK = re.compile(
     r"<\|tool_call_start\|>\s*(.*?)\s*<\|tool_call_end\|>",
@@ -30,8 +33,18 @@ def _normalise(name: Any, arguments: Any, allowed: set[str]) -> dict[str, Any]:
         arguments = json.loads(arguments)
     if not isinstance(arguments, dict):
         raise ValueError("TOOL_ARGUMENTS_MUST_BE_OBJECT")
-    if set(arguments) != REQUIRED_KEYS[name]:
+    keys = set(arguments)
+    if not REQUIRED_KEYS[name] <= keys or not keys <= (REQUIRED_KEYS[name] | OPTIONAL_KEYS.get(name, set())):
         raise ValueError("TOOL_ARGUMENT_KEYS_INVALID")
+    if name == "bbs_post_message":
+        if not isinstance(arguments.get("body"), str):
+            raise ValueError("BBS_BODY_MUST_BE_STRING")
+        parent_id = arguments.get("parent_id")
+        if parent_id is not None and (isinstance(parent_id, bool) or not isinstance(parent_id, int) or parent_id <= 0):
+            raise ValueError("BBS_PARENT_ID_MUST_BE_POSITIVE_INTEGER")
+    if name == "calculator":
+        if any(isinstance(arguments.get(key), bool) or not isinstance(arguments.get(key), int) for key in ("a", "b")):
+            raise ValueError("CALCULATOR_ARGUMENTS_MUST_BE_INTEGERS")
     return {"name": name, "arguments": arguments}
 
 
@@ -103,7 +116,11 @@ def extract_tool_calls(message: dict[str, Any], allowed: set[str] | None = None)
     if isinstance(payload, dict):
         # Some single-tool prompts return only the argument object. Infer the
         # tool only when one exposed allowlisted schema matches exactly.
-        matches = [name for name in allowed if set(payload) == REQUIRED_KEYS.get(name)]
+        matches = [
+            name for name in allowed
+            if REQUIRED_KEYS.get(name, set()) <= set(payload)
+            and set(payload) <= (REQUIRED_KEYS.get(name, set()) | OPTIONAL_KEYS.get(name, set()))
+        ]
         if len(matches) == 1:
             return [_normalise(matches[0], payload, allowed)]
         raise ValueError("JSON_TOOL_NAME_REQUIRED_OR_AMBIGUOUS")
