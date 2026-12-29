@@ -184,3 +184,6 @@ The write API accepts `representation="raw"`, `"auto"`, or `"computed"`. Auto-se
 The scanner rejects unknown record kinds and nonconsecutive per-address generations. Physical append order remains distinct from logical coordinate navigation: the current cursor traverses sorted logical addresses, while record sequence preserves physical append history.
 
 This integration stage is covered by controller tests for computed/raw selection, remount, exact reads and preservation of prior computed generations. Cross-architecture CI is the acceptance gate; do not treat the implementation as validated until both native architectures and the cross-architecture job pass.
+
+
+Stage 2B cross-architecture validation emits a deterministic JSON report on each native runner. The comparison job checks architecture identity, logical block sizes, selected representations, encoded payload sizes, source/reconstruction SHA-256 values, and generation/remount assertions. Timing and the architecture label are excluded from semantic equality. This is stronger than merely running the same test independently on both machines.
