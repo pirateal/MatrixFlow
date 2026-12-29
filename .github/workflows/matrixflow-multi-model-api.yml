@@ -120,7 +120,7 @@ jobs:
           # Match the previously working MatrixFlow Quick Tunnel startup:
           # wait for both the generated hostname AND Cloudflare's registered connection.
           for i in $(seq 1 90); do
-            API_URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\\.trycloudflare\\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)
+            API_URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)
             if [ -n "$API_URL" ] && grep -q "Registered tunnel connection" "$RUNNER_TEMP/cloudflared.log"; then break; fi
             if ! kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null; then
               cat "$RUNNER_TEMP/cloudflared.log"
