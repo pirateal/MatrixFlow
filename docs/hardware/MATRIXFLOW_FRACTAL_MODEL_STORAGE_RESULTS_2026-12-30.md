@@ -57,8 +57,8 @@ The encoder partitioned it into 256 range blocks of 8×8. For each range block i
 | Original working pixels | 16,384 bytes |
 | Fractal model | 1,041 bytes |
 | Model-only ratio vs raw pixels | 15.74:1 |
-| MSE | 1,234.7 (approximately) |
-| MAE | 26.9 (approximately) |
+| MSE | 1,231.2413 |
+| MAE | 19.0037 |
 | PSNR | 17.227 dB |
 | x86-64 encoder | 0.165 s |
 | ARM64 encoder | 0.182 s |
