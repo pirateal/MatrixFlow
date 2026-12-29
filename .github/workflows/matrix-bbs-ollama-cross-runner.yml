@@ -125,6 +125,30 @@ jobs:
             sleep 1
           done
           test -n "$URL"
+
+          # cloudflared can print the Quick Tunnel hostname before its public
+          # DNS record is resolvable. Do not publish rendezvous metadata until
+          # every worker can resolve the ingress hostname.
+          export MATRIXFLOW_INGRESS_HOST="$(printf '%s' "$URL" | sed -E 's#^https://([^/]+).*#\\1#')"
+          python - <<'PY'
+          import os, socket, sys, time
+          host = os.environ["MATRIXFLOW_INGRESS_HOST"]
+          deadline = time.monotonic() + 180
+          attempt = 0
+          while time.monotonic() < deadline:
+              attempt += 1
+              try:
+                  answers = sorted({item[4][0] for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)})
+                  print(f"MATRIXFLOW_INGRESS_DNS_READY host={host} addresses={answers} attempt={attempt}", flush=True)
+                  break
+              except OSError as exc:
+                  print(f"MATRIXFLOW_INGRESS_DNS_WAIT host={host} attempt={attempt} error={exc}", flush=True)
+                  time.sleep(3)
+          else:
+              print(f"MATRIXFLOW_INGRESS_DNS_TIMEOUT host={host}", flush=True)
+              sys.exit(1)
+          PY
+
           WS_URL="$(printf '%s' "$URL" | sed 's#^https:#wss:#')/mfrpc"
           python experiments/network_node/tun_mux_overlay.py controller \
             --bind 127.0.0.1 --port 8766 \
