@@ -16,6 +16,7 @@ on:
       - 'experiments/network_node/reverse_tcp_bridge.py'
       - 'experiments/network_node/reverse_tcp_bridge_resilience_test.py'
       - '.github/workflows/matrixflow-secure-four-worker-overlay.yml'
+      - '.github/workflows/matrixflow-secure-four-worker-recovery.yml'
 
 permissions:
   contents: read
