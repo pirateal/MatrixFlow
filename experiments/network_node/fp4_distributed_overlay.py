@@ -400,6 +400,7 @@ def run_distributed_fp4(local_worker, remote_workers, remote_stream_openers,
                                         "compute_seconds": elapsed,
                                         "wire_bytes": 0,
                                         "connection_reused": True,
+                                        "reconnect_attempts": 0,
                                     }
                                 future = executors[worker].submit(local_compute)
                             else:
@@ -415,7 +416,7 @@ def run_distributed_fp4(local_worker, remote_workers, remote_stream_openers,
                                 "worker": node, "shards": 0, "lanes": 0,
                                 "compute_seconds": 0.0, "rpc_calls": 0,
                                 "wire_bytes": 0, "new_sessions": 0,
-                                "reused_sessions": 0,
+                                "reused_sessions": 0, "reconnect_attempts": 0,
                             }
                             for node in selected
                         }
@@ -434,6 +435,7 @@ def run_distributed_fp4(local_worker, remote_workers, remote_stream_openers,
                             stats["lanes"] += task["count"]
                             stats["compute_seconds"] += result["compute_seconds"]
                             stats["wire_bytes"] += result["wire_bytes"]
+                            stats["reconnect_attempts"] += result.get("reconnect_attempts", 0)
                             if worker != local_worker:
                                 stats["rpc_calls"] += 1
                                 stats["reused_sessions" if result["connection_reused"]
