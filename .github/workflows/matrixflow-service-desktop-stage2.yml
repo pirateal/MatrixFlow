@@ -7,6 +7,7 @@ on:
       - "experiments/service_desktop/**"
       - "docs/service-desktop/**"
       - ".github/workflows/matrixflow-service-desktop-stage2.yml"
+      - ".github/workflows/matrixflow-service-desktop-stage2.yml"
   pull_request:
     paths:
       - "experiments/service_desktop/**"
