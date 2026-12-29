@@ -97,9 +97,11 @@ class TaskQueue:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 """SELECT * FROM tasks
-                   WHERE status IN ('created','assigned','leased','executing')
-                     AND (assigned_to IS NULL OR assigned_to=?)
-                     AND (status IN ('created','assigned') OR lease_expires_at IS NULL OR lease_expires_at<?)
+                   WHERE
+                     (status='created' AND assigned_to IS NULL)
+                     OR (status='assigned' AND assigned_to=?)
+                     OR (status IN ('leased','executing') AND
+                         (lease_expires_at IS NULL OR lease_expires_at<?))
                    ORDER BY CASE status WHEN 'assigned' THEN 0 WHEN 'created' THEN 1 ELSE 2 END, id LIMIT 1""",
                 (worker, now)).fetchone()
             if row is None:
