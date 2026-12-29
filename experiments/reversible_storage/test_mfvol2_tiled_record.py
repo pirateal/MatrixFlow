@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Tests for the serialized MFVOL2 adaptive tile record prototype."""
-import hashlib, random
+import argparse, hashlib, json, platform, random\nfrom pathlib import Path
 from mfvol2_tiled_record import encode_tiled_record, decode_tiled_record, HEADER, ENTRY
 
 def lattice(seed,n):
     from mfvol2_computational_codec import expand_lattice_v1
     return expand_lattice_v1(seed,n)
 
-def main():
+def main():\n    parser=argparse.ArgumentParser()\n    parser.add_argument("--output", type=Path)\n    args=parser.parse_args()\n    rows=[]
     seed=bytes((i*37+13)&255 for i in range(256))
     generated=lattice(seed,256*1024)
     sparse=bytearray(generated)
@@ -23,7 +23,7 @@ def main():
         assert restored==source, name
         assert hashlib.sha256(restored).digest()==hashlib.sha256(source).digest()
         assert len(record)>HEADER.size+64*ENTRY.size+32
-        print(f"PASS {name}: logical={len(source)} record={len(record)} exact=1")
+        rows.append({"dataset":name,"logical_bytes":len(source),"record_bytes":len(record),"record_sha256":hashlib.sha256(record).hexdigest(),"source_sha256":hashlib.sha256(source).hexdigest(),"exact":True})\n        print(f"PASS {name}: logical={len(source)} record={len(record)} exact=1")
     # Header, directory and payload corruption must be rejected.
     valid=encode_tiled_record(generated)
     for pos in (0,HEADER.size,HEADER.size+64*ENTRY.size):
@@ -36,5 +36,5 @@ def main():
         try: decode_tiled_record(damaged)
         except ValueError: pass
         else: raise AssertionError("length corruption accepted")
-    print("PASS corruption, truncation and trailing-data rejection")
+    print("PASS corruption, truncation and trailing-data rejection")\n    report={"schema_version":1,"architecture":platform.machine(),"rows":rows,"malformed_inputs_rejected":True}\n    if args.output:\n        args.output.parent.mkdir(parents=True,exist_ok=True)\n        args.output.write_text(json.dumps(report,indent=2,sort_keys=True)+"\\n",encoding="utf-8")
 if __name__=="__main__": main()
