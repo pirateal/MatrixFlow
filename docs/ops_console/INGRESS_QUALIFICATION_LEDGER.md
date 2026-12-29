@@ -9,8 +9,8 @@ This ledger distinguishes public web ingress from the private MatrixFlow worker 
 |---|---|---|
 | Cloudflare Quick Tunnel (`cloudflared tunnel --url http://127.0.0.1:8080`) | Publishes a temporary HTTPS URL and forwards browser requests to the local dashboard | Does not provide a reserved hostname, durable service identity, or MatrixFlow worker routing |
 | MatrixFlow authenticated reverse-link / mux fabric | Carries authenticated worker-to-worker TCP streams through outbound worker links and a controller relay | Does not by itself create public browser DNS or an HTTPS website |
-| MatrixFlow ingress watchdog (`experiments/network_node/ingress_watchdog.py`) | Supervises Cloudflare/Pinggy transport for the MatrixFlow `/mfrpc` WebSocket endpoint; probes real WebSocket reachability and can fail over providers | It is not an HTTP static-site watchdog; its readiness probe is specific to `/mfrpc` |
-| Pinggy free SSH reverse tunnel | Has been used for TCP relay and MatrixFlow WebSocket transport, with Cloudflare as an alternate provider | Existing evidence does not establish that the current Operations Console can be served as a public HTTPS site through the same Pinggy mode |
+| MatrixFlow ingress watchdog (`experiments/network_node/ingress_watchdog.py`) | Supervises Cloudflare WSS, Pinggy raw TCP, and Pinggy HTTP/WSS ingress for the MatrixFlow `/mfrpc` endpoint; probes public WebSocket reachability and can verify a pinned inner TLS certificate | It is not a static-site host; its readiness probe is specific to `/mfrpc` |
+| Pinggy HTTP mode | Provides public HTTPS for an HTTP origin; the real MatrixFlow `/mfrpc` WSS + pinned-inner-TLS path has now passed qualification | It is distinct from Pinggy TCP mode; the dashboard's HTTP pass and the MatrixFlow WSS pass are separate tests |
 
 ## Existing verified MatrixFlow transport evidence
 
@@ -90,3 +90,33 @@ The workflow was probing immediately after the hostname appeared in cloudflared'
 - Cloudflare client installation: **PASS**.
 - Public ingress qualification: **IN PROGRESS** at last observation.
 - This version waits for cloudflared's `Registered tunnel connection` marker before starting DNS/HTTPS probes. The final outcome and provider diagnostics must be appended after the run completes.
+
+
+## Confirmed Cloudflare and Pinggy diagnosis — run #52553744039
+
+- [GitHub Actions run #52553744039](https://github.com/pirateal/MatrixFlow/actions/runs/52553744039)
+- Preflight: **PASS** — watchdog compilation and unit tests, qualifier self-test, dashboard assets and local HTTP origin passed.
+- Cloudflare Quick Tunnel allocated `https://spring-indicator-agricultural-fool.trycloudflare.com`.
+- Cloudflare edge registration: **PASS** — `Registered tunnel connection` was present. Cloudflare's own pre-checks also passed DNS for the Argotunnel regions, UDP/QUIC to both regions, TCP/HTTP2 to both regions, and access to `api.cloudflare.com:443`.
+- Public hostname DNS: **FAIL** — Cloudflare DoH and Google DoH returned DNS status `3` (NXDOMAIN) for A, AAAA and CNAME. The runner's system resolver also returned `gaierror: Name or service not known`.
+- Public HTTPS: **FAIL** — 89 attempts over the verification window all failed at name resolution. No HTTP request reached the local dashboard.
+- This is a second confirmed instance of "edge connected, Quick Tunnel hostname not published/resolvable" and is not a failure of the MatrixFlow private worker router.
+
+The same run then started Pinggy HTTP mode successfully: SSH created a reverse-forwarded port and printed both `*.free.pinggy.net` and `*.run.pinggy-free.link` HTTPS hosts. The qualification harness still only recognised the old `*.pinggy.link` suffix, so it waited 120 seconds and failed to parse the output. That was a **test-harness parser failure**, not evidence that Pinggy itself failed. Because the provider exception was not caught by the runner sequence, localhost.run was not attempted in this run.
+
+## Pinggy HTTP to MatrixFlow WSS + pinned TLS — run #52555257973
+
+- [GitHub Actions run #52555257973](https://github.com/pirateal/MatrixFlow/actions/runs/52555257973)
+- Branch: `matrixflow-pinggy-http-wss-qualification-v1`.
+- Preflight: **PASS** — Python compilation, watchdog unit tests and the local MatrixFlow controller/TLS integration test passed.
+- Pinggy default HTTP tunnel: **PASS** — SSH reverse forwarding allocated a remote port and printed both public HTTPS host formats.
+- The qualification parser accepted `https://akorv-3-42-157-23.run.pinggy-free.link` and the existing MatrixFlow `probe_endpoint` reached the local `BridgeController`.
+- Public WebSocket upgrade: **PASS**.
+- MatrixFlow inner pinned TLS handshake: **PASS**, one attempt.
+- Deliberately incorrect inner TLS fingerprint: **REJECTED**, as required.
+- Final marker: `PINGGY_MATRIXFLOW_HTTP_WSS_QUALIFICATION_PASS`.
+
+**Scope of this pass:** this proves Pinggy HTTP-mode ingress can carry the MatrixFlow controller's WSS endpoint and preserve the separate pinned inner TLS layer. It does not yet prove worker HMAC authentication, multiplexed peer traffic, or a complete cross-runner service handover over this HTTP-mode tunnel. Those remain separate qualification stages.
+
+The initial run [#52554504639](https://github.com/pirateal/MatrixFlow/actions/runs/52554504639) failed only because the watchdog parser expected `*.a.pinggy.link`; Pinggy actually printed `*.run.pinggy-free.link` and `*.free.pinggy.net`. The parser was expanded to accept all three observed/documented Pinggy HTTP hostname suffixes, and the re-run passed.
+

@@ -40,6 +40,21 @@ hostname. A stable browser address requires an owner-controlled domain and a
 managed ingress/service-identity design. MatrixFlow's private router cannot
 remove the browser's need for an initial public bootstrap address.
 
+## Temporary public ingress provider results
+
+Public web ingress and the private MatrixFlow worker overlay are separate layers. The current qualification records are maintained in [the ingress qualification ledger](../../docs/ops_console/INGRESS_QUALIFICATION_LEDGER.md).
+
+| Provider/mode | Command pattern | Verified result |
+|---|---|---|
+| Cloudflare Quick Tunnel | `cloudflared tunnel --url http://127.0.0.1:8080` | In two qualification runs the tunnel registered with the Cloudflare edge, but the generated `trycloudflare.com` hostname returned NXDOMAIN at Cloudflare DoH and Google DoH. No public dashboard page was reachable in those runs. |
+| Pinggy HTTP | `ssh -p 443 -R0:localhost:8080 free.pinggy.io` | MatrixFlow WSS plus pinned inner TLS passed in run #52555257973. The static dashboard HTTPS qualification is recorded separately and must be checked before sharing a website URL. |
+| Pinggy TCP | `ssh -p 443 -R0:localhost:8766 tcp@free.pinggy.io` | Existing MatrixFlow raw TCP relay tests passed. This is not the HTTP website mode. |
+| localhost.run | `ssh -R 80:localhost:8080 nokey@localhost.run` | Documented free HTTPS reverse-tunnel option; the current multi-provider Actions qualification is the place to check its actual test outcome. |
+
+Pinggy HTTP terminates public HTTPS at Pinggy and forwards the HTTP/WebSocket request through the encrypted SSH tunnel to the local service. Its free tunnel prints more than one hostname format, so the MatrixFlow parser accepts `*.a.pinggy.link`, `*.run.pinggy-free.link`, and `*.free.pinggy.net`. The free public hostname is temporary. Pinggy's free browser flow may show a one-time interstitial; that is not an access-control system.
+
+The MatrixFlow `pinggy` provider remains raw TCP mode. The new `pinggy-http` provider is the separate HTTPS/WSS mode. Do not change one into the other or describe a static website pass as a complete worker-overlay/handover pass.
+
 ## Run locally
 
 From this directory:
