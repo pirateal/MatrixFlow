@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Supervise an ephemeral Cloudflare or Pinggy ingress and publish atomic state.
+
+Workers still authenticate inside MatrixFlow TLS 1.3. This process only owns
+the public ingress process and makes its latest rendezvous URL available to
+the controller. It never handles MatrixFlow payloads or credentials.
+"""
+import argparse
+import json
+import os
+import queue
+import re
+import signal
+import subprocess
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+_CLOUDFLARE_RE = re.compile(r"https://([A-Za-z0-9.-]+\.trycloudflare\.com)")
+_PINGGY_RE = re.compile(r"tcp://([A-Za-z0-9.-]+):(\d{1,5})")
+
+
+def endpoint_from_line(provider, line):
+    """Return the MatrixFlow WS rendezvous URL found in one tunnel log line."""
+    if not isinstance(line, str):
+        return None
+    if provider == "cloudflare":
+        match = _CLOUDFLARE_RE.search(line)
+        if not match:
+            return None
+        return "wss://" + match.group(1).lower() + "/mfrpc"
+    if provider == "pinggy":
+        match = _PINGGY_RE.search(line)
+        if not match:
+            return None
+        port = int(match.group(2))
+        if not 1 <= port <= 65535:
+            return None
+        return "ws://" + match.group(1).lower() + ":" + str(port) + "/mfrpc"
+    raise ValueError("unsupported ingress provider: " + str(provider))
+
+
+def validate_endpoint(url):
+    """Validate a tunnel URL before it can enter the authenticated rendezvous."""
+    if not isinstance(url, str) or len(url) > 512:
+        raise ValueError("invalid ingress endpoint")
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("ws", "wss") or not parsed.hostname:
+        raise ValueError("ingress endpoint must use ws:// or wss://")
+    if parsed.path != "/mfrpc" or parsed.query or parsed.fragment:
+        raise ValueError("ingress endpoint path must be exactly /mfrpc")
+    if parsed.port is not None and not 1 <= parsed.port <= 65535:
+        raise ValueError("ingress endpoint port is invalid")
+    return url
+
+
+def write_state(path, *, provider, generation, status, url=None):
+    """Atomically publish tunnel state so readers never observe partial JSON."""
+    if status not in ("starting", "ready", "restarting", "stopped", "failed"):
+        raise ValueError("invalid ingress state")
+    if type(generation) is not int or generation < 0:
+        raise ValueError("invalid ingress generation")
+    if status == "ready":
+        validate_endpoint(url)
+    elif url is not None:
+        raise ValueError("only a ready ingress state may contain an endpoint")
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "provider": provider,
+        "generation": generation,
+        "status": status,
+        "url": url,
+        "updated_at": time.time(),
+    }
+    temporary = target.with_name(target.name + ".tmp")
+    temporary.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+    os.replace(temporary, target)
+
+
+def read_ready_state(path, timeout=90, after_generation=None):
+    """Wait for a ready URL, optionally requiring a later tunnel generation."""
+    if timeout <= 0:
+        raise ValueError("timeout must be positive")
+    deadline = time.monotonic() + timeout
+    last_error = "state file not present"
+    while time.monotonic() < deadline:
+        try:
+            payload = json.loads(Path(path).read_text(encoding="utf-8"))
+            if payload.get("status") == "ready":
+                generation = payload.get("generation")
+                if type(generation) is not int or generation < 1:
+                    last_error = "invalid tunnel generation"
+                elif after_generation is not None and generation <= after_generation:
+                    last_error = "waiting for a replacement tunnel generation"
+                else:
+                    validate_endpoint(payload.get("url"))
+                    return payload
+            else:
+                last_error = "ingress state is " + str(payload.get("status"))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            last_error = type(exc).__name__ + ": " + str(exc)[:160]
+        time.sleep(0.25)
+    raise TimeoutError("ingress URL did not become ready: " + last_error)
+
+
+def command_for(provider, port):
+    if provider == "cloudflare":
+        return [
+            "cloudflared", "tunnel", "--url", f"http://127.0.0.1:{port}",
+            "--no-autoupdate", "--loglevel", "info",
+        ]
+    if provider == "pinggy":
+        return [
+            "ssh", "-T",
+            "-o", "BatchMode=yes",
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=5",
+            "-o", "ServerAliveCountMax=2",
+            "-p", "443", "-R0:localhost:" + str(port),
+            "tcp@free.pinggy.io",
+        ]
+    raise ValueError("unsupported ingress provider: " + str(provider))
+
+
+def _reader(pipe, output):
+    try:
+        for line in iter(pipe.readline, ""):
+            output.put(line.rstrip("\r\n"))
+    finally:
+        output.put(None)
+
+
+def _terminate(process):
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=8)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def supervise(args):
+    stop = threading.Event()
+
+    def request_stop(_signum, _frame):
+        stop.set()
+
+    signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGINT, request_stop)
+
+    generation = 0
+    restart_count = 0
+    first_ready_at = None
+    injected_drop = False
+    command = command_for(args.provider, args.local_port)
+
+    while not stop.is_set():
+        write_state(args.state_file, provider=args.provider,
+                    generation=generation, status="starting")
+        print(json.dumps({"event": "INGRESS_STARTING",
+                          "provider": args.provider,
+                          "restart": restart_count}), flush=True)
+        try:
+            process = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, bufsize=1,
+            )
+        except OSError as exc:
+            write_state(args.state_file, provider=args.provider,
+                        generation=generation, status="failed")
+            print(json.dumps({"event": "INGRESS_SPAWN_FAILED",
+                              "error": type(exc).__name__,
+                              "detail": str(exc)[:200]}), flush=True)
+            return 1
+
+        output = queue.Queue()
+        threading.Thread(target=_reader, args=(process.stdout, output),
+                         daemon=True, name="ingress-output").start()
+        endpoint = None
+        startup_deadline = time.monotonic() + args.startup_timeout
+        endpoint_announced = False
+
+        while not stop.is_set() and process.poll() is None:
+            if endpoint is None and time.monotonic() >= startup_deadline:
+                print("INGRESS_STARTUP_TIMEOUT", flush=True)
+                break
+            try:
+                line = output.get(timeout=0.25)
+            except queue.Empty:
+                line = ""
+            if line is None:
+                break
+            if line:
+                print("[ingress] " + line[:1200], flush=True)
+                if endpoint is None:
+                    endpoint = endpoint_from_line(args.provider, line)
+                    if endpoint:
+                        generation += 1
+                        write_state(args.state_file, provider=args.provider,
+                                    generation=generation, status="ready",
+                                    url=endpoint)
+                        if first_ready_at is None:
+                            first_ready_at = time.monotonic()
+                        endpoint_announced = True
+                        print(json.dumps({
+                            "event": "INGRESS_READY",
+                            "provider": args.provider,
+                            "generation": generation,
+                            "url": endpoint,
+                        }), flush=True)
+
+            if (endpoint_announced and args.drop_after_seconds > 0 and
+                    not injected_drop and first_ready_at is not None and
+                    time.monotonic() - first_ready_at >= args.drop_after_seconds):
+                injected_drop = True
+                print(json.dumps({
+                    "event": "INGRESS_TEST_INJECT_DROP",
+                    "provider": args.provider,
+                    "generation": generation,
+                }), flush=True)
+                _terminate(process)
+                break
+
+        if stop.is_set():
+            _terminate(process)
+            break
+
+        exit_code = process.poll()
+        if exit_code is None:
+            _terminate(process)
+            exit_code = process.returncode
+
+        write_state(args.state_file, provider=args.provider,
+                    generation=generation, status="restarting")
+        print(json.dumps({
+            "event": "INGRESS_EXIT",
+            "provider": args.provider,
+            "generation": generation,
+            "exit_code": exit_code,
+        }), flush=True)
+
+        restart_count += 1
+        if restart_count > args.max_restarts:
+            write_state(args.state_file, provider=args.provider,
+                        generation=generation, status="failed")
+            print("INGRESS_RESTART_LIMIT_EXCEEDED", flush=True)
+            return 1
+        if not stop.wait(args.restart_delay):
+            continue
+
+    write_state(args.state_file, provider=args.provider,
+                generation=generation, status="stopped")
+    print(json.dumps({"event": "INGRESS_STOPPED",
+                      "provider": args.provider,
+                      "generation": generation}), flush=True)
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("provider", choices=("cloudflare", "pinggy"))
+    parser.add_argument("--local-port", type=int, default=8766)
+    parser.add_argument("--state-file", required=True)
+    parser.add_argument("--startup-timeout", type=float, default=90)
+    parser.add_argument("--restart-delay", type=float, default=2)
+    parser.add_argument("--max-restarts", type=int, default=20)
+    parser.add_argument("--drop-after-seconds", type=float, default=0,
+                        help="test-only: terminate the first tunnel after it is ready")
+    args = parser.parse_args()
+    if not 1 <= args.local_port <= 65535:
+        parser.error("--local-port must be in 1..65535")
+    if args.startup_timeout <= 0 or args.restart_delay < 0:
+        parser.error("invalid startup/restart timing")
+    if args.max_restarts < 0 or args.drop_after_seconds < 0:
+        parser.error("invalid restart/drop limit")
+    raise SystemExit(supervise(args))
+
+
+if __name__ == "__main__":
+    main()
