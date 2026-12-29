@@ -287,6 +287,16 @@ def create_app(
             age = max(0.0, (now - seen).total_seconds())
             worker_online = row.state == "ONLINE" and age <= 90
             reported = (row.telemetry or {}).get("services", {})
+            fp4_ready = (row.capabilities or {}).get("native_fp4_fabric") is True
+            services.append({
+                "service_id": "native_fp4_fabric",
+                "worker_id": row.worker_id,
+                "worker_state": "ONLINE" if worker_online else ("STALE" if row.state == "ONLINE" else row.state),
+                "state": "READY" if worker_online and fp4_ready else "NOT_INSTALLED" if worker_online else "UNKNOWN",
+                "model_count": 0,
+                "models": [],
+                "heartbeat_age_seconds": round(age, 1),
+            })
             for service_id, details in reported.items():
                 if not isinstance(details, dict):
                     continue
