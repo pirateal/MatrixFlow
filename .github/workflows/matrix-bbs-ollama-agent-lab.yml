@@ -138,3 +138,97 @@ jobs:
             ${{ runner.temp }}/hardware.json
             ${{ runner.temp }}/ollama-modelfile.txt
           if-no-files-found: warn
+
+  opencode-compatibility:
+    name: OpenCode + Ollama 64K read-only compatibility
+    needs: model-agent
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Install Ollama with 64K context
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama
+          sudo mkdir -p /etc/systemd/system/ollama.service.d
+          sudo tee /etc/systemd/system/ollama.service.d/context.conf >/dev/null <<'EOF'
+          [Service]
+          Environment="OLLAMA_CONTEXT_LENGTH=65536"
+          Environment="OLLAMA_NUM_PARALLEL=1"
+          Environment="OLLAMA_MAX_LOADED_MODELS=1"
+          EOF
+          sudo systemctl daemon-reload
+          sudo systemctl start ollama
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          sudo journalctl -u ollama --no-pager -n 100
+          exit 1
+
+      - name: Download model and install OpenCode
+        run: |
+          ollama --version
+          ollama pull lfm2.5:8b
+          curl -fsSL https://opencode.ai/install | bash
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          opencode --version
+
+      - name: Run read-only OpenCode tool compatibility test
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          WORKSPACE="$RUNNER_TEMP/opencode-readonly-workspace"
+          mkdir -p "$WORKSPACE"
+          cd "$WORKSPACE"
+          PROBE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+          printf 'MATRIXFLOW_OPENCODE_PROBE_TOKEN=%s\n' "$PROBE_TOKEN" > OPENCODE_PROBE.txt
+          cat > opencode.jsonc <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "ollama/lfm2.5:8b",
+            "permissions": [
+              { "action": "*", "resource": "*", "effect": "deny" },
+              { "action": "read", "resource": "OPENCODE_PROBE.txt", "effect": "allow" }
+            ]
+          }
+          JSON
+          free -h | tee "$RUNNER_TEMP/opencode-memory-before.txt"
+          set +e
+          opencode run --standalone --model ollama/lfm2.5:8b --format json \
+            "Use the read tool to read OPENCODE_PROBE.txt. Return the exact value of MATRIXFLOW_OPENCODE_PROBE_TOKEN and nothing else. Do not guess." \
+            2>&1 | tee "$RUNNER_TEMP/opencode-output.jsonl"
+          RESULT=${PIPESTATUS[0]}
+          set -e
+          if [ "$RESULT" -ne 0 ]; then
+            echo "OPENCODE_RUN_EXIT=$RESULT"
+            exit "$RESULT"
+          fi
+          if ! grep -F "$PROBE_TOKEN" "$RUNNER_TEMP/opencode-output.jsonl" >/dev/null; then
+            echo "OPENCODE_DID_NOT_READ_PROBE_FILE"
+            exit 1
+          fi
+          echo "OPENCODE_READ_TOOL_VERIFIED=true"
+          ollama ps | tee "$RUNNER_TEMP/opencode-ollama-ps.txt"
+          free -h | tee "$RUNNER_TEMP/opencode-memory-after.txt"
+
+      - name: Capture OpenCode compatibility evidence
+        if: always()
+        run: |
+          sudo journalctl -u ollama --no-pager -n 200 > "$RUNNER_TEMP/opencode-ollama-service.log" || true
+          free -h > "$RUNNER_TEMP/opencode-final-memory.txt" || true
+
+      - name: Upload OpenCode test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-lfm2-5-8b-readonly-${{ runner.arch }}
+          path: |
+            ${{ runner.temp }}/opencode-output.jsonl
+            ${{ runner.temp }}/opencode-ollama-ps.txt
+            ${{ runner.temp }}/opencode-memory-before.txt
+            ${{ runner.temp }}/opencode-memory-after.txt
+            ${{ runner.temp }}/opencode-final-memory.txt
+            ${{ runner.temp }}/opencode-ollama-service.log
+          if-no-files-found: warn
