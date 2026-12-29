@@ -61,7 +61,9 @@ jobs:
         run: python experiments/network_node/tun_mux_overlay_test.py
       - name: Test four-client packet flow in both directions
         run: python experiments/network_node/tun_mux_overlay_integration_test.py
-      - name: Test overlay generation fencing and stale-session rejection\n        run: python experiments/network_node/overlay_generation_test.py\n      - name: Test Slurm port-direction policy and benchmark parser
+      - name: Test overlay generation fencing and stale-session rejection
+        run: python experiments/network_node/overlay_generation_test.py
+      - name: Test Slurm port-direction policy and benchmark parser
         run: |
           python experiments/network_node/slurm_port_policy_test.py
           python experiments/network_node/slurm_overlay_test.py
