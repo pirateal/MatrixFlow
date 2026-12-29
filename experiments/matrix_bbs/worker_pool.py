@@ -92,7 +92,7 @@ class WorkerPool:
             raise PermissionError("WORKER_IDENTITY_MISMATCH")
         p = self._validate_profile(profile)
         now = time.time()
-        state = "busy" if 0 else "standby"
+        state = "standby"
         encoded = json.dumps(p["capabilities"], sort_keys=True, separators=(",", ":"))
         with self._connect() as db:
             db.execute(
