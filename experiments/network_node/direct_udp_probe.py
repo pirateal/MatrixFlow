@@ -179,6 +179,16 @@ def publish_state(root, token, comment_id, session, worker, public_key, shared_k
     return comment_id
 
 
+def is_active_worker_job(jobs, worker):
+    expected = f"Direct UDP / {worker}"
+    return any(
+        item.get("name") == expected
+        and item.get("status") == "in_progress"
+        and item.get("conclusion") is None
+        for item in jobs
+    )
+
+
 def percentile(values, p):
     if not values:
         return None
@@ -255,6 +265,12 @@ def main():
         raise PermissionError("current GitHub token could not verify this Actions run")
     if str(run_meta.get("run_attempt", run_attempt)) != str(run_attempt):
         raise PermissionError("Actions run attempt does not match this worker")
+    if run_meta.get("head_sha") != os.environ.get("GITHUB_SHA"):
+        raise PermissionError("Actions run commit does not match this worker checkout")
+    jobs_url = f"{root}/actions/runs/{run_id}/jobs?per_page=100"
+    own_jobs = api("GET", jobs_url, token).get("jobs", [])
+    if not is_active_worker_job(own_jobs, worker):
+        raise PermissionError("current worker is not an active job in this Actions run")
     created_at = run_meta.get("created_at")
     if not created_at:
         raise RuntimeError("Actions run response omitted created_at")
@@ -296,8 +312,10 @@ def main():
             for comment in api("GET", comments_url, token):
                 candidate = announcement_payload(comment, session, peer)
                 if candidate:
-                    peer_announcement = candidate
-                    break
+                    peer_jobs = api("GET", jobs_url, token).get("jobs", [])
+                    if is_active_worker_job(peer_jobs, peer):
+                        peer_announcement = candidate
+                        break
             if peer_announcement:
                 break
             time.sleep(1)
