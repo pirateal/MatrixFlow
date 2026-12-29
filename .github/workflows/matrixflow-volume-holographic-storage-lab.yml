@@ -2,6 +2,13 @@ name: MatrixFlow Volume-Holographic Storage Lab
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - matrixflow-volume-holographic-storage-lab-v1
+    paths:
+      - "experiments/volume_holographic_storage/**"
+      - "docs/storage/MATRIXFLOW_VOLUME_HOLOGRAPHIC_STORAGE_RESULTS_2026-12-30.md"
+      - ".github/workflows/matrixflow-volume-holographic-storage-lab.yml"
   push:
     branches:
       - matrixflow-volume-holographic-storage-lab-v1
