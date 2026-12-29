@@ -45,7 +45,7 @@ const headers=()=>({"Authorization":"Bearer "+token,"Content-Type":"application/
 async function getJSON(path,opts={}){const r=await fetch(path,opts);const d=await r.json();if(!r.ok)throw Error(d.error?.message||d.error||r.statusText);return d}
 async function connect(){
  token=$("token").value.trim();if(!token){$("status").textContent="Token required";return}
- try{await loadCatalogue();await refreshHealth();$("status").textContent="Connected"}
+ try{await loadCatalogue();await getJSON("/admin/model",{headers:headers()});await refreshHealth();$("status").textContent="Connected"}
  catch(e){$("status").textContent=e.message;token=""}
 }
 async function loadCatalogue(){
