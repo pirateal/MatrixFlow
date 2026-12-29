@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: write
-  deployments: write
 
 concurrency:
   group: matrixflow-ops-console-live
@@ -17,7 +16,7 @@ concurrency:
 
 jobs:
   live-preview:
-    name: Serve read-only console through temporary Cloudflare Tunnel
+    name: Verify DNS and external HTTPS before publishing preview
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
@@ -43,7 +42,7 @@ jobs:
           echo $! >/tmp/matrixflow-http.pid
           for i in $(seq 1 30); do
             if curl --fail --silent http://127.0.0.1:8080/ >/dev/null; then
-              echo "Dashboard HTTP server is healthy on loopback."
+              echo "Loopback dashboard health check passed."
               exit 0
             fi
             sleep 1
@@ -51,7 +50,8 @@ jobs:
           cat /tmp/matrixflow-http.log
           exit 1
 
-      - name: Open temporary public read-only tunnel
+      - name: Open temporary tunnel and verify public DNS plus HTTPS
+        id: public_check
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,46 +68,98 @@ jobs:
               exit 1
             fi
             URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/matrixflow-cloudflared.log | head -n1 || true)"
-            if [ -n "$URL" ]; then
-              break
-            fi
+            if [ -n "$URL" ]; then break; fi
             sleep 2
           done
-
           if [ -z "$URL" ]; then
             echo "Cloudflare did not issue a Quick Tunnel URL."
             cat /tmp/matrixflow-cloudflared.log
             exit 1
           fi
 
-          echo "MATRIXFLOW_LIVE_PREVIEW_URL=$URL" | tee /tmp/matrixflow-preview-url.txt
-          echo "::notice title=MatrixFlow live preview::$URL"
-          echo "This is a temporary public read-only preview. Do not use it for secrets, desktop access, or worker control."
+          HOST="${URL#https://}"
+          VERIFIED=0
+          for i in $(seq 1 90); do
+            if ! kill -0 "$(cat /tmp/matrixflow-cloudflared.pid)" 2>/dev/null; then
+              cat /tmp/matrixflow-cloudflared.log
+              exit 1
+            fi
+            CF_DNS=0
+            GOOGLE_DNS=0
+            PUBLIC_HTTP=0
+            if curl --fail --silent --show-error --max-time 8 \
+                -H 'accept: application/dns-json' \
+                --get --data-urlencode "name=$HOST" --data-urlencode 'type=A' \
+                https://cloudflare-dns.com/dns-query \
+                | jq -e '[.Answer[]? | select(.type == 1 or .type == 28)] | length > 0' >/dev/null; then
+              CF_DNS=1
+            fi
+            if curl --fail --silent --show-error --max-time 8 \
+                --get --data-urlencode "name=$HOST" --data-urlencode 'type=A' \
+                https://dns.google/resolve \
+                | jq -e '[.Answer[]? | select(.type == 1 or .type == 28)] | length > 0' >/dev/null; then
+              GOOGLE_DNS=1
+            fi
+            if curl --fail --silent --show-error --location --max-time 15 "$URL/" \
+                -o /tmp/matrixflow-public-page.html \
+                && grep -q 'MatrixFlow Operations Console' /tmp/matrixflow-public-page.html; then
+              PUBLIC_HTTP=1
+            fi
+            echo "External acceptance attempt $i: Cloudflare DNS=$CF_DNS Google DNS=$GOOGLE_DNS HTTPS content=$PUBLIC_HTTP"
+            if [ "$CF_DNS" -eq 1 ] && [ "$GOOGLE_DNS" -eq 1 ] && [ "$PUBLIC_HTTP" -eq 1 ]; then
+              VERIFIED=1
+              break
+            fi
+            sleep 2
+          done
 
-          PREVIEW_NOTE="$(printf '# MatrixFlow live preview\n\n- URL: %s\n- Started: %s\n- GitHub Actions run: %s\n- Mode: public, read-only dashboard preview\n\nThis address is temporary and expires when its GitHub-hosted runner stops. Do not use it for secrets, Linux desktop access, or worker control.\n' "$URL" "$GITHUB_RUN_ID" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | base64 -w0)"
+          if [ "$VERIFIED" -ne 1 ]; then
+            echo "::error::Public preview failed external DNS/HTTPS acceptance; URL will not be published."
+            cat /tmp/matrixflow-cloudflared.log
+            exit 1
+          fi
+
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "Public acceptance passed: two independent DNS-over-HTTPS resolvers and an external HTTPS content fetch."
+
+          PREVIEW_NOTE="$(printf '# MatrixFlow live preview\n\n- URL: %s\n- Started (run ID): %s\n- GitHub Actions run: %s\n- External acceptance: PASS (Cloudflare DoH, Google DoH, HTTPS content)\n- Mode: public, read-only dashboard preview\n\nTemporary address: it expires when its GitHub-hosted runner stops. This is not a stable service hostname and is not the MatrixFlow worker overlay. Do not use it for secrets, Linux desktop access, or worker control.\n' "$URL" "$GITHUB_RUN_ID" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | base64 -w0)"
           POINTER_BRANCH="matrixflow-ops-console-preview-pointer"
           POINTER_PATH="OPS_CONSOLE_PREVIEW.md"
           POINTER_SHA="$(gh api "repos/$GITHUB_REPOSITORY/contents/$POINTER_PATH?ref=$POINTER_BRANCH" --jq '.sha' 2>/dev/null || true)"
           if [ -n "$POINTER_SHA" ]; then
             gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/$POINTER_PATH" \
-              -f message="Publish current temporary MatrixFlow preview URL" \
+              -f message="Publish externally verified temporary MatrixFlow preview" \
               -f content="$PREVIEW_NOTE" -f sha="$POINTER_SHA" -f branch="$POINTER_BRANCH" >/dev/null
           else
             gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/$POINTER_PATH" \
-              -f message="Publish current temporary MatrixFlow preview URL" \
+              -f message="Publish externally verified temporary MatrixFlow preview" \
               -f content="$PREVIEW_NOTE" -f branch="$POINTER_BRANCH" >/dev/null
           fi
-          echo "Published the current temporary address to the preview pointer branch."
+          echo "Published only after external DNS and HTTPS acceptance passed."
 
+      - name: Keep checking public DNS and HTTPS while preview is live
+        shell: bash
+        env:
+          URL: ${{ steps.public_check.outputs.url }}
+        run: |
+          set -euo pipefail
+          HOST="${URL#https://}"
           for i in $(seq 1 20000); do
-            if ! kill -0 "$(cat /tmp/matrixflow-cloudflared.pid)" 2>/dev/null; then
-              echo "Cloudflare tunnel exited unexpectedly."
-              cat /tmp/matrixflow-cloudflared.log
-              exit 1
-            fi
-            if ! curl --fail --silent http://127.0.0.1:8080/ >/dev/null; then
-              echo "Dashboard health check failed."
-              exit 1
+            kill -0 "$(cat /tmp/matrixflow-cloudflared.pid)"
+            curl --fail --silent --show-error --max-time 15 "$URL/" \
+              -o /tmp/matrixflow-public-page.html
+            grep -q 'MatrixFlow Operations Console' /tmp/matrixflow-public-page.html
+            curl --fail --silent --show-error --max-time 8 \
+              -H 'accept: application/dns-json' \
+              --get --data-urlencode "name=$HOST" --data-urlencode 'type=A' \
+              https://cloudflare-dns.com/dns-query \
+              | jq -e '[.Answer[]? | select(.type == 1 or .type == 28)] | length > 0' >/dev/null
+            curl --fail --silent --show-error --max-time 8 \
+              --get --data-urlencode "name=$HOST" --data-urlencode 'type=A' \
+              https://dns.google/resolve \
+              | jq -e '[.Answer[]? | select(.type == 1 or .type == 28)] | length > 0' >/dev/null
+            if [ "$((i % 5))" -eq 0 ]; then
+              echo "Public DNS + HTTPS acceptance still passing (check $i)."
             fi
             sleep 60
           done
