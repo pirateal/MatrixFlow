@@ -3,6 +3,7 @@ import threading
 import unittest
 from pathlib import Path
 from urllib.error import HTTPError
+from unittest.mock import patch
 
 import encrypted_token_relay as relay
 
@@ -41,8 +42,23 @@ class EncryptedTokenRelayTests(unittest.TestCase):
 
     def test_health_endpoint(self):
         import urllib.request
-        with urllib.request.urlopen(self.url + "/health", timeout=2) as response:
-            self.assertEqual(response.read(), b"ready\n")
+        with patch.object(relay, "emit_event") as emit:
+            with urllib.request.urlopen(self.url + "/health", timeout=2) as response:
+                self.assertEqual(response.read(), b"ready\n")
+        emit.assert_called_once_with(
+            "TOKEN_RELAY_REQUEST", "127.0.0.1", "/health", 200
+        )
+
+    def test_token_request_logs_agent_and_peer_without_payload(self):
+        import urllib.request
+        with patch.object(relay, "emit_event") as emit:
+            request = urllib.request.Request(self.url + "/v1/tokens/AGENT-01")
+            with urllib.request.urlopen(request, timeout=2) as response:
+                payload = response.read()
+        self.assertEqual(len(payload), relay.CIPHERTEXT_BYTES)
+        emit.assert_called_once_with(
+            "TOKEN_RELAY_REQUEST", "127.0.0.1", "/v1/tokens/AGENT-01", 200
+        )
 
 
 if __name__ == "__main__":
