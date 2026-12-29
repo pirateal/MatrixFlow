@@ -23,7 +23,9 @@ permissions:
 
 concurrency:
   group: matrixflow-secure-four-worker-recovery-${{ github.ref }}
-  cancel-in-progress: false
+  # A newer qualification supersedes a stale run; never leave a pending recovery
+  # test blocked behind worker processes from an earlier failed attempt.
+  cancel-in-progress: true
 
 jobs:
   preflight:
