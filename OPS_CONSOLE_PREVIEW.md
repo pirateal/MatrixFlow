@@ -2,20 +2,21 @@
 
 **NO VERIFIED LIVE URL**
 
-The previous temporary Cloudflare Quick Tunnel preview has been withdrawn because its GitHub-hosted runner stopped and its hostname no longer resolves.
+No public dashboard URL is currently published. Do not reuse any earlier Quick Tunnel or Pinggy hostname after its GitHub Actions tunnel process has stopped.
 
-A replacement link is not published until a test from the public internet verifies that HTTPS returns HTTP 200 and the actual MatrixFlow Operations Console page marker.
-
-Current multi-provider qualification:
-- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52553744039
+Current static dashboard qualification:
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52555072180
 - Branch: `matrixflow-ops-ingress-reliability-v1`
-- Providers tested in order: Cloudflare Quick Tunnel (including replacement generation if generation 1 passes), Pinggy HTTP mode, then localhost.run.
-- The preflight passed; public ingress testing is still in progress.
+- Preflight: **PASS**.
+- Public ingress: **IN PROGRESS**.
+- Providers: Cloudflare Quick Tunnel, Pinggy HTTP aliases, then localhost.run.
 
-Confirmed prior Cloudflare failure:
-- Run #52552177053 allocated a Quick Tunnel hostname and logged `Registered tunnel connection`, but neither Cloudflare nor Google DNS-over-HTTPS returned an A/AAAA answer in 30 checks. External HTTPS failed with `Could not resolve host`.
+Confirmed Cloudflare result:
+- Run #52553744039 allocated a Quick Tunnel and registered with the Cloudflare edge.
+- Cloudflare's own network checks passed, but Cloudflare DoH and Google DoH returned NXDOMAIN (status 3) for A, AAAA and CNAME; the runner resolver also failed. The external page was unreachable.
 
-Confirmed Pinggy capability:
-- Run #52541205539 passed authenticated MatrixFlow worker WebSocket and pinned-TLS checks through Pinggy TCP mode. This is not a public website test.
+Confirmed MatrixFlow transport result:
+- Run #52555257973 passed Pinggy HTTP-mode public WSS and the MatrixFlow inner pinned-TLS handshake. The deliberately incorrect pin was rejected.
+- That run tested the controller ingress endpoint, not the Operations Console website. Its temporary tunnel has stopped and its URL must not be reused.
 
-Do not use the old temporary hostname or infer that an announced tunnel URL is ready.
+A website URL will be published here only after an external HTTPS request returns HTTP 200 with the actual MatrixFlow Operations Console page marker, and the selected tunnel remains alive.
