@@ -95,7 +95,7 @@ def runner_profile(url: str, token: str, agent: str, runner: str) -> dict:
         "physical_cores": topo.get("physical_cores") or topo.get("logical_cpus") or 0,
         "benchmark_score": benchmark_score,
         "network_rtt_ms": statistics.median(rtts),
-        "hourly_cost": 0.0,
+        "hourly_cost": None,
         "max_jobs": 1,
         "capabilities": {
             "task_sha256": True,
@@ -269,7 +269,7 @@ def agent(args) -> None:
     if submitted["status"] != "submitted" or submitted["assigned_to"] != args.agent:
         raise AssertionError(f"unexpected submitted task state: {submitted}")
     result = submitted.get("result") or {}
-    if result.get("ok") is not True or result.get("output") != execute(TASK_PAYLOADS[args.agent]):
+    if result.get("ok") is not True or result.get("output") != execute(submitted["payload"]):
         raise AssertionError(f"remote task returned an incorrect result: {result}")
     print(json.dumps({"event": "BBS_REMOTE_TASK_SUBMITTED", "agent": args.agent,
                       "runner": args.runner, "task_id": submitted["id"],
@@ -334,11 +334,16 @@ def verify(db: str, report: str, run_id: str, sha: str, url: str, lease_file: st
                                    "benchmark_score": lease["benchmark_score"],
                                    "result": submitted["output"]})
     Path(lease_file).unlink(missing_ok=True)
+    worker_profiles = request(url, admin_token, "GET", "/api/v1/workers")["workers"]
+    runner_by_worker = {
+        item["name"]: item.get("capabilities", {}).get("runner_id", "unknown")
+        for item in worker_profiles
+    }
     result = {
         "status": "pass",
         "transport": "MatrixFlow authenticated TLS/MuxTunnel IPv4 TUN overlay",
         "server_worker": "worker-01",
-        "agent_workers": {item["worker_name"]: item["job_id"] for item in leases},
+        "worker_runners": {name: runner_by_worker.get(name, "unknown") for name in AGENTS},
         "root_posts": len(roots),
         "threaded_replies": len(replies),
         "durable_posts": len(posts),
