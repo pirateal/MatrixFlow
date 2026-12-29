@@ -1,4 +1,5 @@
 import importlib.util
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -184,17 +185,43 @@ def test_failed_job_is_requeued_until_attempt_limit(client):
     assert failed_again.json()["status"] == "FAILED"
 
 
-def test_worker_daemon_builtin_tasks_are_bounded_and_deterministic(monkeypatch):
+def test_worker_daemon_builtin_tasks_are_bounded_and_deterministic(monkeypatch, tmp_path):
     worker_path = Path(__file__).resolve().parents[1] / "worker" / "matrixflow_worker.py"
     spec = importlib.util.spec_from_file_location("matrixflow_worker", worker_path)
     worker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(worker)
+
+    fp4_source = Path(__file__).resolve().parents[3] / "experiments" / "cache_circuits" / "fp4_logic_fabric.c"
+    fp4_library = tmp_path / "libmatrixflow_fp4.so"
+    subprocess.run([
+        "cc", "-O3", "-std=c11", "-fPIC", "-shared", "-DMATRIXFLOW_FP4_LIBRARY",
+        "-o", str(fp4_library), str(fp4_source),
+    ], check=True)
+    monkeypatch.setenv("MATRIXFLOW_FP4_LIBRARY", str(fp4_library))
 
     digest = worker.execute_job({"job_type": "matrixflow.sha256", "payload": {"data": "hello"}})
     assert digest == {"sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", "bytes": 5}
 
     primes = worker.execute_job({"job_type": "matrixflow.cpu_primes", "payload": {"limit": 100}})
     assert primes["prime_count"] == 25
+
+
+    fp4_alu = worker.execute_job({
+        "job_type": "matrixflow.fp4_shard",
+        "payload": {"start": 0, "count": 256, "seed": 12345, "repetitions": 2, "mode": "alu4"},
+    })
+    fp4_alu_repeat = worker.execute_job({
+        "job_type": "matrixflow.fp4_shard",
+        "payload": {"start": 0, "count": 256, "seed": 12345, "repetitions": 2, "mode": "alu4"},
+    })
+    assert fp4_alu["output_bytes"] == 256
+    assert fp4_alu["output_sha256"] == fp4_alu_repeat["output_sha256"]
+    fp4_lut = worker.execute_job({
+        "job_type": "matrixflow.fp4_shard",
+        "payload": {"start": 4096, "count": 128, "seed": 7, "repetitions": 1, "mode": "lut2"},
+    })
+    assert fp4_lut["output_bytes"] == 256
+    assert fp4_lut["mode"] == "lut2"
 
     truth = worker.execute_job({"job_type": "matrixflow.fp4_truth_table", "payload": {}})
     assert truth["function_count"] == 16
@@ -220,6 +247,8 @@ def test_worker_daemon_builtin_tasks_are_bounded_and_deterministic(monkeypatch):
 
     with pytest.raises(ValueError):
         worker.execute_job({"job_type": "matrixflow.cpu_primes", "payload": {"limit": 999999999}})
+    with pytest.raises(ValueError):
+        worker.execute_job({"job_type": "matrixflow.fp4_shard", "payload": {"count": 0, "mode": "alu4"}})
     with pytest.raises(ValueError):
         worker.execute_job({"job_type": "unknown.shell", "payload": {"command": "id"}})
 
