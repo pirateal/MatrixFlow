@@ -1,0 +1,156 @@
+# MFVOL2 — MatrixFlow Computational Tape Specification (Draft)
+
+**Status:** experimental design, Stage 1 controller prototype  
+**Branch:** `matrixflow-reversible-multidimensional-storage-v1`  
+**Predecessor:** MFVOL1 append-only record prototype  
+**Compatibility:** MFVOL2 is a new format; MFVOL1 remains readable by its existing reader and is not silently reinterpreted.
+
+## 1. Purpose
+
+MFVOL2 treats a storage volume as an append-oriented tape with a controller that can locate, verify, reconstruct, and navigate logical data blocks. A logical block may be stored raw or represented by a computational description. The controller must preserve exact original bytes regardless of representation.
+
+The format is not a claim of general-purpose compression. A shorter representation is possible only when the data has exploitable structure or shares information with other stored records. All comparisons must include the complete per-volume and shared-description cost.
+
+## 2. Design principles
+
+1. **Exactness first.** A successful read returns the original byte sequence or a clear integrity/reconstruction error.
+2. **Raw is always valid.** Every block can fall back to raw storage.
+3. **Append-only commit discipline.** Records become visible only after a complete commit marker and integrity check.
+4. **Logical/physical separation.** A logical block address is independent of its append position.
+5. **Controller-mediated access.** Applications use logical read/write/seek operations rather than parsing physical records.
+6. **Cross-architecture determinism.** Encodings and reconstructed bytes must match on x86-64 and ARM64. Timing is reported separately.
+7. **Bounded resource use.** Validate lengths, coordinates, nesting depth and decoder work before allocating or executing.
+8. **No implicit execution.** Formula records are data/metadata in Stage 1. No arbitrary executable code is loaded from a volume.
+9. **No silent repair.** Corruption is reported unless a future explicitly tested redundancy scheme can repair it.
+10. **No main-branch merge without approval.**
+
+## 3. Logical block model
+
+Initial benchmark profile:
+
+- Logical block size: 262,144 bytes (256 KiB).
+- 100 logical blocks per benchmark volume (25 MiB original payload).
+- Six unsigned 32-bit logical coordinates: `(x, y, z, t, p, c)`.
+- A block identity is the coordinate tuple plus a generation number.
+- Duplicate coordinates are allowed only as newer generations; the directory selects the latest committed generation while older records remain available for rewind/history.
+- Partial final application blocks are represented with an explicit logical length and deterministic padding policy; padding is never returned as user data.
+
+The initial controller may use an in-memory directory rebuilt by scanning the tape. A persistent directory/index record is a later optimization and must be reconstructible from committed records.
+
+## 4. Physical record classes
+
+MFVOL2 records are typed and versioned:
+
+| Record | Meaning |
+|---|---|
+| VOLUME_MANIFEST | Volume identity, geometry, feature flags and format parameters |
+| RAW_BLOCK | Exact untransformed block bytes |
+| SEED | Seed material referenced by a reconstruction descriptor |
+| FORMULA_DESCRIPTOR | Bounded declarative formula identifier and parameters |
+| RESIDUAL | Exact correction bytes/positions for a reconstructed block |
+| BLOCK_DESCRIPTOR | Logical address, generation, representation and references |
+| CHECKPOINT | Controller/index snapshot with covered sequence range |
+| JOURNAL | Transaction/commit metadata |
+| INTEGRITY | Optional future group digest or parity metadata |
+
+A block descriptor must identify all dependencies needed to reconstruct that block. Dependencies must resolve to earlier committed records in the same volume for Stage 1. Cross-volume references are deferred.
+
+## 5. Record framing and commit
+
+Each record contains:
+
+- Record magic and format version.
+- Monotonic sequence number.
+- Record type and flags.
+- Six-dimensional logical address where applicable.
+- Generation and logical payload length where applicable.
+- Encoded payload length.
+- SHA-256 digest of the payload.
+- Payload.
+- Commit trailer containing a fixed magic and matching sequence.
+
+A record is committed only when its full framing, payload digest and matching trailer validate. An incomplete final record may be truncated to the previous valid commit boundary. A malformed or digest-invalid committed record is corruption and must not be skipped as though it were an interrupted tail.
+
+The existing MFVOL1 framing is not changed in place. MFVOL2 implementation must define its own constants and tests.
+
+## 6. Controller command contract
+
+Initial synchronous API:
+
+- `mount(path)`: validate volume header and scan committed records.
+- `unmount()`: close controller state cleanly.
+- `write_block(coords, data, representation="raw")`: append a new generation and publish it only after commit.
+- `read_block(coords, generation=None)`: return exact logical bytes.
+- `seek(coords)`: position the logical cursor.
+- `rewind()`: position before the first logical record.
+- `space_forward(count=1)` / `space_backward(count=1)`: move through logical block history.
+- `verify()`: validate framing, payload hashes, dependency references and reconstructed block hashes.
+- `checkpoint()`: append a rebuildable index snapshot.
+- `restore_checkpoint(id)`: rebuild controller state from a valid checkpoint plus later committed records.
+
+Stage 1 implements raw blocks, logical addressing, generations, sequential navigation, scanning, verification and torn-tail recovery. Formula/seed/residual reconstruction and persistent checkpoints are separate subsequent stages.
+
+## 7. Representation selection and accounting
+
+A future adaptive encoder evaluates candidates per block or tile:
+
+- Raw.
+- Shared dictionary/reference.
+- Seed + bounded formula + exact residual.
+- Reversible transform + conventional lossless coder.
+- Previous generation + exact delta.
+- Other explicitly registered deterministic codecs.
+
+Candidate selection minimizes **total incremental volume bytes**, not just payload bytes. Include descriptor, seed, residual, formula-library growth, indexes, checksums, alignment, and protection overhead. Shared costs are charged once at volume scope and amortized transparently across blocks.
+
+If no candidate is smaller or safe, store RAW_BLOCK.
+
+## 8. Recursive description encoding
+
+Recursive description encoding is an experiment, not a format requirement. Each encoded layer must declare its input length, output length, decoder identity/version, dependencies and digest. Stop adding layers when the complete next-layer representation is not smaller. Enforce a maximum nesting depth and reject cycles or unresolved dependencies.
+
+## 9. Integrity, recovery and security boundaries
+
+Stage 1 uses per-record SHA-256 and commit trailers. It does not claim ECC, parity repair, authenticated encryption, tamper-proof metadata, or distributed replication. Those require separately specified and fault-injected stages.
+
+Decoder inputs are untrusted. Formula descriptors must use a closed registry of bounded operations, integer widths, dimensions and iteration limits. No `eval`, dynamic module import, shell execution, or arbitrary native code execution is permitted.
+
+## 10. Benchmark plan
+
+A reproducible 100-block, 25 MiB corpus contains:
+
+- 20 deterministic procedural/generated blocks.
+- 20 structured matrix blocks.
+- 20 blocks with controlled modifications.
+- 20 repeated/related-pattern blocks.
+- 20 cryptographically generated random blocks.
+
+Report for each block and volume:
+
+- Original logical bytes.
+- Physical bytes, including all records and metadata.
+- Representation and dependency IDs.
+- Exactness and SHA-256.
+- Encode/decode time and throughput.
+- Random-access latency and sequential throughput.
+- Peak memory and controller scan time.
+- Recovery behavior under torn-write and bit-flip injection.
+
+Compare raw, conventional lossless compression, and computational representations. Never describe a generator descriptor as general-purpose compression.
+
+## 11. Validation gates
+
+Stage 1 passes only if:
+
+1. 100 blocks can be written and read byte-for-byte.
+2. Duplicate-address generations preserve old history and select the latest by default.
+3. Forward/backward navigation returns deterministic logical order.
+4. A truncated final write is recoverable without losing earlier committed blocks.
+5. A committed payload bit flip is detected.
+6. Repeated scans rebuild the same logical directory.
+7. x86-64 and ARM64 produce identical volume semantics and reconstructed hashes.
+8. No test requires or modifies the repository's `main` branch.
+
+## 12. Deferred features
+
+Not in Stage 1: physical tape hardware, robotic cartridge management, ECC/parity repair, encryption/key management, compression claims, executable formula plugins, distributed replication, Cloudflare exposure, network transport, full 6D spatial query engine, and production filesystem integration.
