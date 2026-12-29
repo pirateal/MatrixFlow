@@ -92,14 +92,6 @@ def extract_tool_calls(message: dict[str, Any], allowed: set[str] | None = None)
     if isinstance(payload, dict) and "name" in payload:
         args = payload.get("parameters", payload.get("arguments", {}))
         return [_normalise(payload["name"], args, allowed)]
-    if isinstance(payload, dict):
-        # Some single-tool prompts return only the argument object. Infer the
-        # tool only when one exposed allowlisted schema matches exactly.
-        matches = [name for name in allowed if set(payload) == REQUIRED_KEYS.get(name)]
-        if len(matches) == 1:
-            return [_normalise(matches[0], payload, allowed)]
-        if len(matches) > 1:
-            raise ValueError("JSON_TOOL_NAME_AMBIGUOUS")
     if isinstance(payload, dict) and isinstance(payload.get("tool_calls"), list):
         calls = []
         for call in payload["tool_calls"]:
@@ -108,4 +100,11 @@ def extract_tool_calls(message: dict[str, Any], allowed: set[str] | None = None)
                 raise ValueError("JSON_TOOL_CALL_INVALID")
             calls.append(_normalise(fn.get("name"), fn.get("arguments", {}), allowed))
         return calls
+    if isinstance(payload, dict):
+        # Some single-tool prompts return only the argument object. Infer the
+        # tool only when one exposed allowlisted schema matches exactly.
+        matches = [name for name in allowed if set(payload) == REQUIRED_KEYS.get(name)]
+        if len(matches) == 1:
+            return [_normalise(matches[0], payload, allowed)]
+        raise ValueError("JSON_TOOL_NAME_REQUIRED_OR_AMBIGUOUS")
     return []
