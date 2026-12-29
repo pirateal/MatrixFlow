@@ -1,0 +1,36 @@
+[Unit]
+Description=MatrixFlow Service Desktop Worker
+Documentation=https://github.com/pirateal/MatrixFlow
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=matrixflow-worker
+Group=matrixflow-worker
+StateDirectory=matrixflow-worker
+StateDirectoryMode=0750
+Environment=HOME=/var/lib/matrixflow-worker
+EnvironmentFile=/etc/matrixflow/worker.env
+WorkingDirectory=/var/lib/matrixflow-worker
+ExecStart=/usr/bin/python3 /opt/matrixflow/matrixflow_worker.py --controller=${MATRIXFLOW_CONTROLLER} --worker-id=${MATRIXFLOW_WORKER_ID} --credential-file=/var/lib/matrixflow-worker/worker.token --interval=20 --enrollment-token=${MATRIXFLOW_WORKER_ENROLLMENT_TOKEN}
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
