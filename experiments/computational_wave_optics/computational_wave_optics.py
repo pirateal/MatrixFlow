@@ -35,8 +35,8 @@ def propagate(field: np.ndarray, wavelength: float, spacing: float,
     field = np.asarray(field, dtype=np.complex128)
     if field.ndim != 2 or field.shape[0] != field.shape[1]:
         raise ValueError("field must be a square 2-D array")
-    if wavelength <= 0 or spacing <= 0 or distance < 0:
-        raise ValueError("wavelength/spacing must be positive and distance non-negative")
+    if wavelength <= 0 or spacing <= 0:
+        raise ValueError("wavelength and spacing must be positive")
     n = field.shape[0]
     fx = np.fft.fftfreq(n, d=spacing)
     fy = np.fft.fftfreq(n, d=spacing)
@@ -96,8 +96,10 @@ def intensity_fidelity(actual: np.ndarray, expected: np.ndarray) -> float:
 
 
 def fragment_reconstruction(object_wave: np.ndarray, reference: np.ndarray,
-                            fraction: float) -> tuple[np.ndarray, float]:
-    """Four-phase reconstruction when only a centred hologram fragment is read."""
+                            fraction: float, wavelength: float, spacing: float,
+                            object_distance: float,
+                            expected_object_plane: np.ndarray) -> tuple[np.ndarray, float]:
+    """Reconstruct the object plane from a centred fragment of the hologram aperture."""
     if not 0 < fraction <= 1:
         raise ValueError("fragment fraction must be in (0,1]")
     n = object_wave.shape[0]
@@ -110,8 +112,11 @@ def fragment_reconstruction(object_wave: np.ndarray, reference: np.ndarray,
         for phase in (0.0, np.pi / 2, np.pi, 3 * np.pi / 2)
     )
     # Outside the fragment, zeroing all four captures yields zero recovered field.
-    recovered = reconstruct_four_phase(captures, reference)
-    return recovered, intensity_fidelity(recovered, object_wave)
+    recovered_hologram_plane = reconstruct_four_phase(captures, reference)
+    reconstructed_object_plane = propagate(
+        recovered_hologram_plane, wavelength, spacing, -object_distance)
+    return reconstructed_object_plane, intensity_fidelity(
+        reconstructed_object_plane, expected_object_plane)
 
 
 def holographic_lens(n: int, spacing: float, wavelength: float,
@@ -135,7 +140,9 @@ def matched_filter_score(query: np.ndarray, stored_template: np.ndarray) -> floa
 def run_benchmark(output: Path) -> dict:
     n, wavelength, spacing, z = 128, 532e-9, 8e-6, 0.012
     started = time.perf_counter()
-    obj = make_object_field(n)
+    object_plane = make_object_field(n)
+    object_distance = 0.006
+    obj = propagate(object_plane, wavelength, spacing, object_distance)
     ref = reference_wave(n, spacing, wavelength, angle_x_deg=2.0)
     phase_shots = tuple(
         record_intensity(obj, ref * np.exp(1j * phase))
@@ -148,11 +155,13 @@ def run_benchmark(output: Path) -> dict:
 
     fragments = []
     for fraction in (1.0, 0.5, 0.25, 0.125, 0.0625):
-        fragment, fidelity = fragment_reconstruction(obj, ref, fraction)
+        fragment, fidelity = fragment_reconstruction(
+            obj, ref, fraction, wavelength, spacing, object_distance, object_plane)
         fragments.append({
             "area_fraction": fraction,
             "linear_width_fraction": float(np.sqrt(fraction)),
             "reconstruction_fidelity": fidelity,
+            "reconstructed_object_plane_nonzero_samples": int(np.count_nonzero(np.abs(fragment) > 1e-12)),
             "nonzero_samples": int(np.count_nonzero(np.abs(fragment) > 1e-12)),
         })
 
@@ -173,6 +182,7 @@ def run_benchmark(output: Path) -> dict:
                         "numpy": np.__version__},
         "sampling": {"shape": [n, n], "wavelength_m": wavelength,
                      "pixel_spacing_m": spacing, "propagation_distance_m": z,
+                     "object_to_hologram_distance_m": object_distance,
                      "reference_angle_deg": 2.0},
         "phase_shifting": {
             "captures": 4,
