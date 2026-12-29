@@ -1,0 +1,173 @@
+name: MatrixFlow Operations Console — Ingress Qualification
+
+on:
+  push:
+    branches: [matrixflow-ops-ingress-reliability-v1]
+    paths:
+      - "experiments/ops_console/**"
+      - "experiments/network_node/ingress_watchdog.py"
+      - "experiments/network_node/ingress_watchdog_test.py"
+      - ".github/workflows/matrixflow-ops-console-ingress-qualification.yml"
+      - "docs/ops_console/INGRESS_QUALIFICATION_LEDGER.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-ops-console-ingress-qualification
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and test the existing MatrixFlow ingress watchdog
+        run: |
+          set -euo pipefail
+          python -m py_compile experiments/network_node/ingress_watchdog.py
+          python experiments/network_node/ingress_watchdog_test.py
+      - name: Validate Operations Console assets
+        run: |
+          set -euo pipefail
+          test -s experiments/ops_console/index.html
+          grep -q 'MatrixFlow Operations Console' experiments/ops_console/index.html
+          python3 -m http.server --directory experiments/ops_console 8080 --bind 127.0.0.1 >/tmp/mf-http.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:8080/ -o /tmp/mf-local.html; then break; fi
+            sleep 1
+          done
+          grep -q 'MatrixFlow Operations Console' /tmp/mf-local.html
+          echo "Local dashboard asset and HTTP smoke test passed."
+
+  public-ingress:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install free Cloudflare Quick Tunnel client
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            --output /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          cloudflared --version
+      - name: Qualify DNS, public HTTPS and tunnel replacement
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -m http.server --directory experiments/ops_console 8080 --bind 127.0.0.1 >/tmp/matrixflow-http.log 2>&1 &
+          echo $! >/tmp/matrixflow-http.pid
+          for i in $(seq 1 30); do
+            curl --fail --silent http://127.0.0.1:8080/ >/dev/null && break
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8080/ | grep -q 'MatrixFlow Operations Console'
+
+          start_tunnel() {
+            local generation="$1"
+            local logfile="/tmp/matrixflow-cloudflared-${generation}.log"
+            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 >"$logfile" 2>&1 &
+            echo $! >"/tmp/matrixflow-cloudflared-${generation}.pid"
+            local url=""
+            for i in $(seq 1 90); do
+              if ! kill -0 "$(cat "/tmp/matrixflow-cloudflared-${generation}.pid")" 2>/dev/null; then
+                cat "$logfile"
+                return 1
+              fi
+              url="$(grep -Eo 'https://[a-z0-9-]+\\.trycloudflare\\.com' "$logfile" | head -n1 || true)"
+              if [ -n "$url" ]; then
+                printf '%s' "$url"
+                return 0
+              fi
+              sleep 2
+            done
+            cat "$logfile"
+            return 1
+          }
+
+          verify_public() {
+            local url="$1"
+            local host="${url#https://}"
+            local verified=0
+            for i in $(seq 1 90); do
+              local cf_dns=0 google_dns=0 public_https=0
+              if curl --fail --silent --max-time 8 -H 'accept: application/dns-json' \
+                --get --data-urlencode "name=$host" --data-urlencode 'type=A' \
+                https://cloudflare-dns.com/dns-query \
+                | jq -e '[.Answer[]? | select(.type == 1 or .type == 28)] | length > 0' >/dev/null; then cf_dns=1; fi
+              if curl --fail --silent --max-time 8 \
+                --get --data-urlencode "name=$host" --data-urlencode 'type=A' \
+                https://dns.google/resolve \
+                | jq -e '[.Answer[]? | select(.type == 1 or .type == 28)] | length > 0' >/dev/null; then google_dns=1; fi
+              if curl --fail --silent --show-error --location --max-time 15 "$url/" \
+                -o /tmp/matrixflow-public.html \
+                && grep -q 'MatrixFlow Operations Console' /tmp/matrixflow-public.html; then public_https=1; fi
+              echo "External check $i for $host: Cloudflare_DoH=$cf_dns Google_DoH=$google_dns HTTPS_page=$public_https"
+              if [ "$cf_dns" -eq 1 ] && [ "$google_dns" -eq 1 ] && [ "$public_https" -eq 1 ]; then
+                verified=1
+                break
+              fi
+              sleep 2
+            done
+            test "$verified" -eq 1
+          }
+
+          URL1="$(start_tunnel 1)"
+          echo "First temporary URL: $URL1"
+          verify_public "$URL1"
+          echo "FIRST_GENERATION_EXTERNAL_DNS_AND_HTTPS_PASS=$URL1" >> "$GITHUB_STEP_SUMMARY"
+
+          kill "$(cat /tmp/matrixflow-cloudflared-1.pid)"
+          for i in $(seq 1 10); do
+            kill -0 "$(cat /tmp/matrixflow-cloudflared-1.pid)" 2>/dev/null || break
+            sleep 1
+          done
+          URL2="$(start_tunnel 2)"
+          echo "Replacement temporary URL: $URL2"
+          if [ "$URL1" = "$URL2" ]; then
+            echo "::error::Expected a newly allocated Quick Tunnel hostname after replacement."
+            exit 1
+          fi
+          verify_public "$URL2"
+          echo "REPLACEMENT_GENERATION_EXTERNAL_DNS_AND_HTTPS_PASS=$URL2" >> "$GITHUB_STEP_SUMMARY"
+
+          printf '# MatrixFlow Operations Console — verified temporary preview\n\n- URL: %s\n- Previous generation: %s\n- Verified: Cloudflare DNS-over-HTTPS, Google Public DNS-over-HTTPS, and external HTTPS page content.\n- GitHub Actions run: %s\n- Lifetime: only while this hosted runner and tunnel remain alive.\n- Scope: static read-only dashboard; not routed through the MatrixFlow worker overlay.\n' \
+            "$URL2" "$URL1" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            > /tmp/OPS_CONSOLE_PREVIEW.md
+          CONTENT="$(base64 -w0 /tmp/OPS_CONSOLE_PREVIEW.md)"
+          POINTER_BRANCH="matrixflow-ops-console-preview-pointer"
+          POINTER_SHA="$(gh api "repos/$GITHUB_REPOSITORY/contents/OPS_CONSOLE_PREVIEW.md?ref=$POINTER_BRANCH" --jq '.sha')"
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/OPS_CONSOLE_PREVIEW.md" \
+            -f message="Publish externally verified Operations Console preview" \
+            -f content="$CONTENT" -f sha="$POINTER_SHA" -f branch="$POINTER_BRANCH" >/dev/null
+          echo "VERIFIED_PREVIEW_URL=$URL2" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published verified replacement URL to $POINTER_BRANCH."
+
+          echo "The replacement tunnel is now serving. Public DNS/HTTPS will be checked every 60 seconds."
+          while true; do
+            kill -0 "$(cat /tmp/matrixflow-cloudflared-2.pid)"
+            curl --fail --silent --show-error --location --max-time 15 "$URL2/" \
+              -o /tmp/matrixflow-public.html
+            grep -q 'MatrixFlow Operations Console' /tmp/matrixflow-public.html
+            sleep 60
+          done
+      - name: Stop dashboard and tunnel processes
+        if: always()
+        run: |
+          for f in /tmp/matrixflow-cloudflared-1.pid /tmp/matrixflow-cloudflared-2.pid /tmp/matrixflow-http.pid; do
+            if [ -f "$f" ]; then kill "$(cat "$f")" 2>/dev/null || true; fi
+          done
