@@ -194,25 +194,30 @@ class _TileHandler(socketserver.BaseRequestHandler):
                 raise PermissionError("unsupported tile operation")
             result = compute_tile(request)
             payload = result.pop("payload")
+            # Mandelbrot byte planes contain repeated runs and are much
+            # smaller on the wire when compressed before entering the overlay.
+            # Keep the digest over original pixels for end-to-end verification.
+            wire_payload = zlib.compress(payload, level=1)
             response = {
                 "status": "ok",
                 "worker_id": self.server.worker_id,
                 "task_id": result["task_id"],
                 "payload_length": len(payload),
+                "wire_payload_length": len(wire_payload),
+                "encoding": "zlib",
                 "sha256": result["sha256"],
                 "compute_seconds": round(result["compute_seconds"], 6),
             }
-            # Send the small response header and tile bytes together. Separate
-            # writes can incur a delayed-ACK/Nagle stall over an encapsulated
-            # long-haul TCP overlay, dominating tiny compute tasks.
+            # Send the response header and compressed tile bytes together.
             header = json.dumps(
                 response, sort_keys=True, separators=(",", ":")
             ).encode() + b"\n"
-            self.request.sendall(header + payload)
+            self.request.sendall(header + wire_payload)
             print("MANDELBROT_TILE_SERVED " + json.dumps({
                 "worker": self.server.worker_id,
                 "task_id": result["task_id"],
                 "pixels": len(payload),
+                "wire_bytes": len(wire_payload),
                 "sha256": result["sha256"],
                 "compute_seconds": response["compute_seconds"],
             }, sort_keys=True), flush=True)
@@ -264,8 +269,18 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
         expected_length = task["width"] * task["height"]
         if response.get("payload_length") != expected_length:
             raise ValueError("tile worker returned an unexpected payload length")
-        payload = _recv_exact(sock, expected_length)
+        wire_length = response.get("wire_payload_length")
+        if type(wire_length) is not int or not 1 <= wire_length <= MAX_TILE_PIXELS + 4096:
+            raise ValueError("tile worker returned an invalid wire payload length")
+        wire_payload = _recv_exact(sock, wire_length)
         payload_at = time.perf_counter()
+        if response.get("encoding") != "zlib":
+            raise ValueError("tile worker returned an unsupported payload encoding")
+        decompressor = zlib.decompressobj()
+        payload = decompressor.decompress(wire_payload, expected_length + 1)
+        if (len(payload) != expected_length or not decompressor.eof or
+                decompressor.unconsumed_tail or decompressor.unused_data):
+            raise ValueError("compressed tile payload has an invalid length or framing")
         digest = hashlib.sha256(payload).hexdigest()
         if digest != response.get("sha256"):
             raise ValueError("tile payload SHA-256 verification failed")
