@@ -296,3 +296,23 @@ def test_mux_auth_uses_per_worker_credential_and_nonce(client):
     proof_b = worker_proof(credential, "nonce-b", "worker-mux-auth")
     assert proof_a != proof_b
     assert proof_a != worker_proof(credential, "nonce-a", "worker-other")
+
+
+def test_native_fp4_shard_job_is_validated_and_queued(client):
+    login = client.post("/api/v1/auth/login", json={"password": "test-operator-password"})
+    headers = {"X-CSRF-Token": login.json()["csrf_token"]}
+    invalid = client.post(
+        "/api/v1/jobs",
+        headers=headers,
+        json={"job_type": "matrixflow.fp4_shard", "payload": {"count": 0, "mode": "alu4"}},
+    )
+    assert invalid.status_code == 422
+    created = client.post(
+        "/api/v1/jobs",
+        headers=headers,
+        json={"job_type": "matrixflow.fp4_shard", "payload": {
+            "start": 4096, "count": 1024, "seed": 7, "repetitions": 3, "mode": "lut2",
+        }},
+    )
+    assert created.status_code == 200
+    assert created.json()["job"]["job_type"] == "matrixflow.fp4_shard"
