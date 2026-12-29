@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: matrix-bbs-tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   stdlib-tests:
     runs-on: ubuntu-latest
@@ -33,3 +37,30 @@ jobs:
       - name: Run two-agent live HTTP smoke test
         run: python smoke_test.py
         working-directory: experiments/matrix_bbs
+      - name: Capture actual runner CPU and cache inventory
+        run: python compute_probe.py --output "$RUNNER_TEMP/matrixflow-hardware.json"
+        working-directory: experiments/matrix_bbs
+      - name: Upload hardware inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-hardware-${{ runner.arch }}
+          path: ${{ runner.temp }}/matrixflow-hardware.json
+          if-no-files-found: error
+
+  arm64-probe:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Capture ARM64 CPU and cache inventory
+        run: python compute_probe.py --output "$RUNNER_TEMP/matrixflow-hardware.json"
+        working-directory: experiments/matrix_bbs
+      - name: Upload ARM64 hardware inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-hardware-ARM64
+          path: ${{ runner.temp }}/matrixflow-hardware.json
+          if-no-files-found: error
