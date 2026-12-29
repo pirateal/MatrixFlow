@@ -1,0 +1,105 @@
+name: MatrixFlow Operations Console — Live Preview
+
+on:
+  push:
+    branches: [matrixflow-ops-console-v1]
+    paths:
+      - "experiments/ops_console/**"
+      - ".github/workflows/matrixflow-ops-console-live.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-ops-console-live
+  cancel-in-progress: true
+
+jobs:
+  live-preview:
+    name: Serve read-only console through temporary Cloudflare Tunnel
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Check out dashboard
+        uses: actions/checkout@v4
+
+      - name: Install Cloudflare Tunnel client
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            --output /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          cloudflared --version
+
+      - name: Start static read-only dashboard
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/ops_console
+          python3 -m http.server 8080 --bind 127.0.0.1 >/tmp/matrixflow-http.log 2>&1 &
+          echo $! >/tmp/matrixflow-http.pid
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8080/ >/dev/null; then
+              echo "Dashboard HTTP server is healthy on loopback."
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/matrixflow-http.log
+          exit 1
+
+      - name: Open temporary public read-only tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 \
+            >/tmp/matrixflow-cloudflared.log 2>&1 &
+          echo $! >/tmp/matrixflow-cloudflared.pid
+
+          URL=""
+          for i in $(seq 1 90); do
+            if ! kill -0 "$(cat /tmp/matrixflow-cloudflared.pid)" 2>/dev/null; then
+              cat /tmp/matrixflow-cloudflared.log
+              exit 1
+            fi
+            URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/matrixflow-cloudflared.log | head -n1 || true)"
+            if [ -n "$URL" ]; then
+              break
+            fi
+            sleep 2
+          done
+
+          if [ -z "$URL" ]; then
+            echo "Cloudflare did not issue a Quick Tunnel URL."
+            cat /tmp/matrixflow-cloudflared.log
+            exit 1
+          fi
+
+          echo "MATRIXFLOW_LIVE_PREVIEW_URL=$URL" | tee /tmp/matrixflow-preview-url.txt
+          echo "::notice title=MatrixFlow live preview::$URL"
+          echo "This is a temporary public read-only preview. Do not use it for secrets, desktop access, or worker control."
+
+          for i in $(seq 1 20000); do
+            if ! kill -0 "$(cat /tmp/matrixflow-cloudflared.pid)" 2>/dev/null; then
+              echo "Cloudflare tunnel exited unexpectedly."
+              cat /tmp/matrixflow-cloudflared.log
+              exit 1
+            fi
+            if ! curl --fail --silent http://127.0.0.1:8080/ >/dev/null; then
+              echo "Dashboard health check failed."
+              exit 1
+            fi
+            sleep 60
+          done
+
+      - name: Stop preview processes
+        if: always()
+        shell: bash
+        run: |
+          for file in /tmp/matrixflow-cloudflared.pid /tmp/matrixflow-http.pid; do
+            if [ -f "$file" ]; then
+              kill "$(cat "$file")" 2>/dev/null || true
+            fi
+          done
