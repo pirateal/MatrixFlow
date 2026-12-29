@@ -111,6 +111,55 @@ def timed(args):
     critical_path_seconds = max(task_times_ns.values()) / 1_000_000_000
     return wall_seconds, hashes, task_times_ns, critical_path_seconds
 
+def _diagnostic_command(label, command, timeout=15):
+    """Run a bounded read-only Slurm/network diagnostic without masking the first error."""
+    result = run(command, timeout=timeout, check=False)
+    print("SLURM_DIAGNOSTIC " + json.dumps({
+        "label": label,
+        "returncode": result.returncode,
+        "output": result.stdout[-7000:],
+    }, sort_keys=True), flush=True)
+    return result.stdout
+
+
+def diagnose_worker_node(node):
+    print("SLURM_NODE_DIAGNOSTICS_BEGIN " + node, flush=True)
+    for label, command in (
+        ("hostname", ["hostname", "-f"]),
+        ("overlay_address", ["ip", "-brief", "address", "show", "mftun0"]),
+        ("controller_route", ["ip", "route", "get", IPS["worker-01"]]),
+        ("controller_hosts_entry", ["getent", "hosts", "worker-01"]),
+        ("munge_state", ["sudo", "systemctl", "status", "munge", "--no-pager", "-l"]),
+        ("slurmd_state", ["sudo", "systemctl", "status", "slurmd", "--no-pager", "-l"]),
+        ("slurmd_journal", ["sudo", "journalctl", "-u", "slurmd", "-n", "70", "--no-pager"]),
+        ("listening_sockets", ["sudo", "ss", "-lntup"]),
+    ):
+        _diagnostic_command(node + ":" + label, command)
+    probe = [
+        "python", "-c",
+        "import socket,sys; s=socket.create_connection((sys.argv[1],6817),timeout=4); "
+        "print('TCP_6817_CONNECT_PASS',s.getpeername()); s.close()",
+        IPS["worker-01"],
+    ]
+    _diagnostic_command(node + ":controller_6817_probe", probe, timeout=8)
+    print("SLURM_NODE_DIAGNOSTICS_END " + node, flush=True)
+
+
+def diagnose_controller_cluster():
+    print("SLURM_CONTROLLER_DIAGNOSTICS_BEGIN", flush=True)
+    for label, command in (
+        ("sinfo_nodes", ["sinfo", "-N", "-h", "-o", "%N %T %C"]),
+        ("scontrol_show_nodes", ["scontrol", "show", "nodes", "-dd"]),
+        ("scontrol_ping", ["scontrol", "ping"]),
+        ("controller_service", ["sudo", "systemctl", "status", "slurmctld", "--no-pager", "-l"]),
+        ("controller_journal", ["sudo", "journalctl", "-u", "slurmctld", "-n", "100", "--no-pager"]),
+        ("slurmd_journal", ["sudo", "journalctl", "-u", "slurmd", "-n", "70", "--no-pager"]),
+        ("listening_sockets", ["sudo", "ss", "-lntup"]),
+    ):
+        _diagnostic_command("controller:" + label, command)
+    print("SLURM_CONTROLLER_DIAGNOSTICS_END", flush=True)
+
+
 def benchmark_iterations_per_segment():
     """Return a bounded per-rank CPU workload, configurable by the workflow."""
     raw = os.getenv("MATRIXFLOW_SLURM_ITERATIONS_PER_SEGMENT", "30000000")
@@ -127,12 +176,26 @@ def benchmark():
     iterations_per_segment = benchmark_iterations_per_segment()
     total_iterations = 4 * iterations_per_segment
     end=time.monotonic()+150
+    last_output = ""
     while time.monotonic()<end:
-        r=run(["sinfo","-N","-h","-o","%N %T"],10,False)
-        idle={x.split()[0] for x in r.stdout.splitlines() if len(x.split())>1 and x.split()[1].lower()=="idle"}
-        if set(IPS)<=idle: break
+        r=run(["sinfo","-N","-h","-o","%N %T %C"],10,False)
+        last_output = r.stdout
+        idle={x.split()[0] for x in r.stdout.splitlines()
+              if len(x.split())>1 and x.split()[1].lower()=="idle"}
+        print("SLURM_NODE_REGISTRATION_PROGRESS " + json.dumps({
+            "idle_nodes": sorted(idle),
+            "expected_nodes": sorted(IPS),
+            "sinfo": last_output.strip()[-3000:],
+        }, sort_keys=True), flush=True)
+        if set(IPS)<=idle:
+            break
         time.sleep(3)
-    else: raise TimeoutError("four Slurm nodes did not reach IDLE: "+r.stdout)
+    else:
+        diagnose_controller_cluster()
+        raise TimeoutError(
+            "four Slurm nodes did not reach IDLE; last sinfo: " +
+            last_output[-3000:]
+        )
 
     placement = run(["srun","-N4","-n4","hostname"],60)
     hosts = sorted(set(placement.stdout.split()))
@@ -263,8 +326,13 @@ def run_worker(node):
         run(["sudo","systemctl","restart","munge"])
         run(["munge","-n"],10)
         run(["sudo","systemctl","restart","slurmd"])
+        diagnose_worker_node(node)
         if node=="worker-01":
             run(["sudo","systemctl","restart","slurmctld"])
+            _diagnostic_command(
+                "worker-01:controller_service_after_restart",
+                ["sudo","systemctl","status","slurmctld","--no-pager","-l"],
+            )
             try:
                 State.report=benchmark()
                 with State.lock:
