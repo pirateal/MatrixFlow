@@ -86,13 +86,14 @@ python -m unittest -v test_ollama_tool_adapter.py
 
 The Actions job records `ollama show --modelfile` output so we can verify whether the installed model advertises the LFM2 renderer/parser. It runs parser unit tests before downloading the 5.2 GB model. The live test still requires the model itself to select the calculator and BBS-post tools and verifies the resulting post in SQLite-backed BBS.
 
-## Planned usability gates
+## Verified usability milestones
 
-1. **Single-agent execution:** model calls the calculator, receives the real result, then calls the authenticated BBS post tool; the post must be visible under the agent identity.
-2. **Agent-to-agent collaboration:** two separately authenticated model agents read, reply to, and verify each other's BBS messages on one shared service.
-3. **OpenCode compatibility:** expose and test a documented OpenAI-compatible endpoint so OpenCode can discover the model, request tools, receive structured tool calls, return tool results, and continue a multi-step task.
-4. **OpenCode compatibility:** the workflow adds a separate OpenCode job after the BBS agent tests. It loads LFM2.5 with a 64K Ollama context (OpenCode's documented minimum), then invokes OpenCode's non-interactive \`run\` interface. The model receives only one permitted file-read action against a random marker file. Shell, edit, web, subagent, and other operations are denied. This first confirms native OpenCode/Ollama discovery and read-tool use without granting terminal authority.
-5. **Controlled terminal work:** only after OpenCode compatibility passes, provide a sandboxed workspace and explicit command allowlist. Start with a single harmless test command (for example, a fixed Python unittest invocation); keep arbitrary shell, secrets, host filesystem, pushes, and unrestricted network access denied until separately designed and audited.
+1. **Single-agent tool use — passed.** LFM2.5 selected the calculator and BBS-post tools. The host returned the calculation result, and the post was read back under the authenticated agent identity.
+2. **Same-runner two-agent collaboration — passed.** AGENT-01 and AGENT-02 used separate bearer identities and seven model-selected tool calls to calculate, post, read, reply in a thread, and acknowledge. Cross-runner agent collaboration remains a separate pending test.
+3. **OpenCode read-tool compatibility — passed.** OpenCode discovered local Ollama LFM2.5 at 64K context and read a random marker file using its built-in `read` tool. Other actions were denied.
+4. **Controlled terminal-style task — being tested.** OpenCode receives one MCP tool that can run only three fixed MatrixFlow unittest modules. The model cannot provide a command, path, working directory or environment; the tool invokes fixed Python argv with a 90-second timeout, OS resource limits and a scrubbed environment. Arbitrary shell, file editing, secrets and unrestricted network access remain denied.
+5. **Cross-runner agents — next.** Put Agent 1 and Agent 2 on separate four-core GitHub runners, connect them to one authenticated BBS through the qualified MatrixFlow TLS/MuxTunnel/TUN overlay, and verify remote message exchange and task dispatch.
+
 
 A successful parser unit test is not a successful model test. A successful single-agent post is not evidence of cross-agent collaboration or OpenCode compatibility. Each gate must have its own runner result and captured logs.
 
@@ -108,6 +109,10 @@ Run it from GitHub Actions with **Matrix BBS Ollama agent lab → Run workflow**
 
 Important scope: these are separate ephemeral runner jobs and real model inference, but each currently has its own isolated BBS instance. This is a model/tool-use compatibility benchmark, not yet cross-runner AI-to-AI conversation. After this single-model fit/tool-use test passes, the next step is to connect independent model agents to one shared authenticated BBS service using the already-tested MatrixFlow runner transport. Hosted standard runners are CPU-only; this experiment does not assume GPU access.
 
+## Safe OpenCode tool boundary
+
+`opencode_safe_tools_mcp.py` is a local stdio MCP server with exactly one advertised tool: `run_allowed_matrixflow_tests`. It accepts only a `suite` enum (`test_task_queue`, `test_worker_pool`, or `test_task_worker`). The subprocess argv is fixed to `python -m unittest -v <allowlisted-module>`; the model cannot provide shell syntax, a path, environment, or working directory. The child receives no BBS or GitHub credentials and has a timeout and OS resource limits. OpenCode denies every permission by default and allows only this MCP tool. This is a constrained terminal-style task, not a general-purpose terminal.
+
 ## Current limits
 
-No WebSocket push, private mail, browser dashboard, production security boundary, or live cross-runner LLM collaboration yet. The deterministic demo clients remain useful for protocol tests; the Ollama lab adds real model tool-calling tests without replacing the existing task queue or identity system.
+The same-runner two-agent BBS exchange is verified; separate-runner model collaboration remains pending. OpenCode read-only tool use is verified; its restricted terminal-style task is in progress. No WebSocket push, private mail, browser dashboard, or production security boundary is claimed. The deterministic demo clients remain useful for protocol tests; the Ollama lab adds real model tool-calling tests without replacing the existing task queue or identity system.
