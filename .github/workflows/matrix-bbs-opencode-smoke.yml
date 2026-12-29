@@ -147,6 +147,61 @@ jobs:
           print(json.dumps({"loaded_models": models, "context_lengths": contexts}, indent=2))
           PY
 
+      - name: Probe OpenAI-compatible Ollama structured tool calling
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.request
+
+          payload = {
+              "model": "lfm2.5:8b",
+              "messages": [
+                  {"role": "system", "content": "Use the function tool when requested. Do not answer in prose."},
+                  {"role": "user", "content": "Call calculator with a=19 and b=23."}
+              ],
+              "tools": [{
+                  "type": "function",
+                  "function": {
+                      "name": "calculator",
+                      "description": "Add two signed integers.",
+                      "parameters": {
+                          "type": "object",
+                          "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
+                          "required": ["a", "b"]
+                      }
+                  }
+              }],
+              "tool_choice": "required",
+              "stream": False,
+              "temperature": 0,
+              "max_tokens": 128
+          }
+          request = urllib.request.Request(
+              "http://127.0.0.1:11434/v1/chat/completions",
+              data=json.dumps(payload).encode(),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with urllib.request.urlopen(request, timeout=180) as response:
+              data = json.load(response)
+          message = data["choices"][0]["message"]
+          calls = message.get("tool_calls") or []
+          assert len(calls) == 1, f"Expected one structured tool call, got {message!r}"
+          function = calls[0]["function"]
+          assert function["name"] == "calculator", function
+          arguments = function["arguments"]
+          if isinstance(arguments, str):
+              arguments = json.loads(arguments)
+          assert arguments == {"a": 19, "b": 23}, arguments
+          print(json.dumps({
+              "status": "passed",
+              "endpoint": "/v1/chat/completions",
+              "model": data.get("model"),
+              "tool_call": {"name": function["name"], "arguments": arguments},
+              "usage": data.get("usage"),
+          }, sort_keys=True))
+          PY
+
       - name: Run real OpenCode coding task
         env:
           HOME: ${{ runner.temp }}/opencode-home
