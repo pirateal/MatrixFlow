@@ -31,3 +31,11 @@ This is a development deployment. Do not publish it through Cloudflare until the
 - No arbitrary remote shell or public worker/model endpoint.
 - Worker registration is a Stage 1 API qualification path, not yet proof of a connected MatrixFlow worker fabric.
 - Applications shown as planned are clearly labelled as not yet implemented.
+
+
+## Qualification
+
+- Stage 1 API tests and frontend build passed: [run #52585902558](https://github.com/pirateal/MatrixFlow/actions/runs/52585902558).
+- PostgreSQL 16 migration and schema inspection passed with the full Stage 1 suite: [run #52586051946](https://github.com/pirateal/MatrixFlow/actions/runs/52586051946).
+
+These are CI qualification results, not proof of a persistent production deployment or external Cloudflare access.
