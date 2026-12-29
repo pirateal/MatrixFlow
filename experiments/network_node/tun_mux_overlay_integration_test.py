@@ -36,11 +36,15 @@ def connect_worker(url, repo, run_id, node_id, tls_fingerprint):
     ws = TLSByteStream(raw_ws, expected_fingerprint=tls_fingerprint)
     challenge = recv_frame(ws)
     nonce = challenge.get("nonce")
-    if challenge.get("type") != "challenge" or not isinstance(nonce, str):
-        raise AssertionError("controller challenge is missing")
+    generation = challenge.get("generation")
+    epoch = challenge.get("epoch")
+    if (challenge.get("type") != "challenge" or not isinstance(nonce, str) or
+            type(generation) is not int or not isinstance(epoch, str)):
+        raise AssertionError("controller challenge is missing generation identity")
     send_frame(ws, {
         "type": "hello", "node_id": node_id,
         "repo": repo, "run_id": run_id,
+        "generation": generation, "epoch": epoch,
         "github_token": fake_token,
         "proof": token_proof(fake_token, nonce, node_id, run_id),
     })
