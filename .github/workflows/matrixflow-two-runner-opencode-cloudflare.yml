@@ -1,0 +1,223 @@
+name: MatrixFlow Two-Runner OpenCode Agent Network
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-two-runner-opencode-cloudflare-v1
+    paths:
+      - "runner-agent/**"
+      - ".github/workflows/matrixflow-two-runner-opencode-cloudflare.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-two-runner-opencode-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  agent:
+    name: \${{ matrix.agent_id }} — LFM2.5 + Cloudflare API
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - agent_id: agent-a
+            artifact_name: matrixflow-agent-a
+          - agent_id: agent-b
+            artifact_name: matrixflow-agent-b
+    env:
+      OLLAMA_MODEL: lfm2.5:8b
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_NUM_THREADS: "4"
+      OLLAMA_NUM_CTX: "4096"
+      OLLAMA_NUM_PARALLEL: "1"
+      MATRIXFLOW_AGENT_ID: \${{ matrix.agent_id }}
+    steps:
+      - name: Check out MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Install runner dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-aiohttp curl jq openssl
+          python3 --version
+          lscpu
+          free -h
+          df -h /
+
+      - name: Install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          nohup env OLLAMA_HOST="$OLLAMA_HOST" OLLAMA_NUM_PARALLEL=1 ollama serve \
+            > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/ollama.pid"
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/ollama.log"
+          exit 1
+
+      - name: Download LFM2.5 model
+        run: |
+          ollama pull "$OLLAMA_MODEL"
+          ollama show "$OLLAMA_MODEL"
+          ollama list
+
+      - name: Verify structured model tool calling
+        run: |
+          set -o pipefail
+          python3 runner-agent/smoke.py 2>&1 | tee "$RUNNER_TEMP/tool-smoke.json"
+
+      - name: Create one-time API bearer key
+        shell: bash
+        run: |
+          API_KEY="$(openssl rand -hex 32)"
+          test "\${#API_KEY}" -eq 64
+          echo "::add-mask::$API_KEY"
+          echo "MATRIXFLOW_API_KEY=$API_KEY" >> "$GITHUB_ENV"
+          {
+            echo "## $MATRIXFLOW_AGENT_ID API credentials"
+            echo ""
+            echo "- Model: \`$OLLAMA_MODEL\`"
+            echo "- Runner: \`$(uname -m)\` / Ubuntu 24.04"
+            echo "- Threads: \`$OLLAMA_NUM_THREADS\`"
+            echo "- Context: \`$OLLAMA_NUM_CTX\`"
+            echo "- API base URL: \`PENDING_CLOUDFLARE_URL/v1\`"
+            echo ""
+            echo "**One-time bearer key (keep private):**"
+            echo ""
+            echo "\`$API_KEY\`"
+            echo ""
+            echo "This key is unique to this worker and this workflow run."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Start authenticated OpenAI-compatible gateway
+        run: |
+          nohup env \
+            OLLAMA_MODEL="$OLLAMA_MODEL" \
+            OLLAMA_URL="http://127.0.0.1:11434" \
+            OLLAMA_NUM_THREADS="$OLLAMA_NUM_THREADS" \
+            OLLAMA_NUM_CTX="$OLLAMA_NUM_CTX" \
+            MATRIXFLOW_API_KEY="$MATRIXFLOW_API_KEY" \
+            python3 runner-agent/server.py \
+            > "$RUNNER_TEMP/gateway.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/gateway.pid"
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' \
+            http://127.0.0.1:8080/v1/models)" = "401"
+          curl -fsS http://127.0.0.1:8080/v1/models \
+            -H "Authorization: Bearer $MATRIXFLOW_API_KEY"
+
+      - name: Start Cloudflare Quick Tunnel
+        run: |
+          curl -L --fail --silent --show-error \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb \
+            -o "$RUNNER_TEMP/cloudflared.deb"
+          sudo dpkg -i "$RUNNER_TEMP/cloudflared.deb"
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 \
+            > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/cloudflared.pid"
+          for attempt in $(seq 1 90); do
+            API_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' \
+              "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$API_URL" ]; then
+              break
+            fi
+            sleep 2
+          done
+          test -n "\${API_URL:-}" || {
+            cat "$RUNNER_TEMP/cloudflared.log"
+            echo "::error::Cloudflare Quick Tunnel did not return a URL"
+            exit 1
+          }
+          echo "MATRIXFLOW_PUBLIC_URL=$API_URL" >> "$GITHUB_ENV"
+          {
+            echo ""
+            echo "## Live $MATRIXFLOW_AGENT_ID endpoint"
+            echo ""
+            echo "- **OpenAI-compatible base URL:** \`$API_URL/v1\`"
+            echo "- Health: $API_URL/health"
+            echo "- Models: $API_URL/v1/models (Bearer key required)"
+            echo "- Chat: $API_URL/v1/chat/completions (Bearer key required)"
+            echo "- Model: \`$OLLAMA_MODEL\`"
+            echo "- Agent identity: \`$MATRIXFLOW_AGENT_ID\`"
+            echo ""
+            echo "The endpoint is public but API requests require the bearer key above."
+            echo "This Quick Tunnel hostname is temporary and expires when the job stops."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "$MATRIXFLOW_AGENT_ID API: $API_URL"
+
+      - name: Verify public API authentication and model listing
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS "$MATRIXFLOW_PUBLIC_URL/health" >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' \
+            "$MATRIXFLOW_PUBLIC_URL/v1/models")" = "401"
+          curl -fsS "$MATRIXFLOW_PUBLIC_URL/v1/models" \
+            -H "Authorization: Bearer $MATRIXFLOW_API_KEY"
+
+      - name: Capture runner and service evidence
+        if: always()
+        run: |
+          {
+            echo "agent=$MATRIXFLOW_AGENT_ID"
+            echo "architecture=$(uname -m)"
+            echo "cpu=$(nproc)"
+            echo "model=$OLLAMA_MODEL"
+            echo "context=$OLLAMA_NUM_CTX"
+            echo "threads=$OLLAMA_NUM_THREADS"
+            lscpu
+            free -h
+            df -h /
+          } > "$RUNNER_TEMP/runner-inventory.txt"
+          tail -n 120 "$RUNNER_TEMP/ollama.log" > "$RUNNER_TEMP/ollama-tail.log" || true
+          tail -n 120 "$RUNNER_TEMP/gateway.log" > "$RUNNER_TEMP/gateway-tail.log" || true
+          tail -n 120 "$RUNNER_TEMP/cloudflared.log" > "$RUNNER_TEMP/cloudflared-tail.log" || true
+
+      - name: Upload runner evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: \${{ matrix.artifact_name }}-\${{ github.run_id }}
+          path: |
+            \${{ runner.temp }}/tool-smoke.json
+            \${{ runner.temp }}/runner-inventory.txt
+            \${{ runner.temp }}/ollama-tail.log
+            \${{ runner.temp }}/gateway-tail.log
+            \${{ runner.temp }}/cloudflared-tail.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Keep agent API alive
+        run: |
+          echo "Keeping $MATRIXFLOW_AGENT_ID alive for OpenCode testing."
+          while true; do
+            curl -fsS http://127.0.0.1:8080/health >/dev/null || {
+              echo "Gateway stopped"
+              cat "$RUNNER_TEMP/gateway.log"
+              exit 1
+            }
+            kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" || {
+              echo "Cloudflare tunnel stopped"
+              cat "$RUNNER_TEMP/cloudflared.log"
+              exit 1
+            }
+            sleep 30
+          done
