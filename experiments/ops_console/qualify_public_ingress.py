@@ -133,6 +133,43 @@ def wait_for_url(
     raise TimeoutError(f"{provider} did not announce its public URL within {timeout}s")
 
 
+def wait_for_candidate_urls(
+    provider: str,
+    process: subprocess.Popen[str],
+    output: queue.Queue[str | None],
+    timeout: int = 120,
+) -> list[str]:
+    """Collect every provider-issued endpoint, not documentation URLs."""
+    deadline = time.monotonic() + timeout
+    candidates: list[str] = []
+    first_seen = None
+    while time.monotonic() < deadline:
+        if process.poll() is not None and output.empty():
+            break
+        wait = 0.5 if first_seen is None else min(0.5, max(0.05, first_seen + 3 - time.monotonic()))
+        try:
+            line = output.get(timeout=wait)
+        except queue.Empty:
+            if first_seen is not None and time.monotonic() >= first_seen + 3:
+                break
+            continue
+        if line is None:
+            if process.poll() is not None:
+                break
+            continue
+        match = URL_PATTERNS[provider].search(line)
+        if match:
+            url = match.group(0).rstrip(".,)")
+            if url not in candidates:
+                candidates.append(url)
+                first_seen = first_seen or time.monotonic()
+    if not candidates:
+        raise TimeoutError(f"{provider} did not announce a usable tunnel endpoint within {timeout}s")
+    for url in candidates:
+        print(f"{provider} announced tunnel candidate: {url}", flush=True)
+    return candidates
+
+
 def _doh_query(endpoint: str, host: str, record_type: str) -> dict:
     params = urlencode({"name": host, "type": record_type})
     request = Request(
@@ -264,12 +301,14 @@ def qualify_ssh_provider(provider: str) -> tuple[subprocess.Popen[str], str] | N
     keep_process = False
     try:
         process, output = launch(provider)
-        url = wait_for_url(provider, process, output)
-        if not verify_public(url):
-            return None
-        print(f"{provider.upper().replace('.', '_')}_HTTPS_PASS url={url}", flush=True)
-        keep_process = True
-        return process, url
+        urls = wait_for_candidate_urls(provider, process, output)
+        for url in urls:
+            if verify_public(url, timeout=45):
+                print(f"{provider.upper().replace('.', '_')}_HTTPS_PASS url={url}", flush=True)
+                keep_process = True
+                return process, url
+            print(f"{provider.upper().replace('.', '_')}_CANDIDATE_REJECTED url={url}", flush=True)
+        return None
     finally:
         # Caller retains a successful process; failed processes are retired.
         if process is not None and not keep_process:
@@ -327,7 +366,8 @@ def self_test() -> None:
     assert URL_PATTERNS["cloudflare"].search("url https://abc-def.trycloudflare.com")
     assert URL_PATTERNS["pinggy"].search("https://sqtru-20-118-31-196.free.pinggy.net")
     assert URL_PATTERNS["pinggy"].search("https://xwhjt-20-118-31-196.run.pinggy-free.link")
-    assert URL_PATTERNS["localhost.run"].search("https://abc.localhost.run")
+    assert URL_PATTERNS["localhost.run"].search("https://46825b5628a808.app.lhr.life")
+    assert not URL_PATTERNS["localhost.run"].search("https://admin.localhost.run")
     assert "tcp@" not in " ".join(command_for("pinggy"))
     assert "free.pinggy.io" in command_for("pinggy")
     assert "nokey@localhost.run" in command_for("localhost.run")
