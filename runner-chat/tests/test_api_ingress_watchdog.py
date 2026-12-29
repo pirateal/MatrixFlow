@@ -4,6 +4,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from api_ingress_watchdog import endpoint_from_line, probe_public_api, write_state
 
 
