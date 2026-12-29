@@ -13,7 +13,39 @@ import urllib.error
 import urllib.request
 
 from tcp_mux import MuxTunnel
-from mux_bridge import _recv_json, _send_json, worker_proof
+
+
+MAX_HANDSHAKE = 8192
+
+
+def _recv_exact(sock, size):
+    chunks = []
+    while size:
+        part = sock.recv(size)
+        if not part:
+            raise ConnectionError("Mux handshake closed")
+        chunks.append(part)
+        size -= len(part)
+    return b"".join(chunks)
+
+
+def _send_json(sock, value):
+    raw = json.dumps(value, separators=(",", ":")).encode("utf-8")
+    if not raw or len(raw) > MAX_HANDSHAKE:
+        raise ValueError("invalid Mux handshake frame")
+    sock.sendall(struct.pack("!I", len(raw)) + raw)
+
+
+def _recv_json(sock):
+    size = struct.unpack("!I", _recv_exact(sock, 4))[0]
+    if size < 2 or size > MAX_HANDSHAKE:
+        raise ValueError("invalid Mux handshake length")
+    return json.loads(_recv_exact(sock, size))
+
+
+def worker_proof(credential, nonce, worker_id):
+    message = b"matrixflow-service-desktop-mux-v1\\0" + nonce.encode() + b"\\0" + worker_id.encode()
+    return hmac.new(credential.encode(), message, hashlib.sha256).hexdigest()
 
 
 class WorkerMuxClient:
