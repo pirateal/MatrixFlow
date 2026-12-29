@@ -16,13 +16,13 @@ The controller now supports:
 - FP4 batch fan-out API and Compute Laboratory controls split one logical workload into 1–64 independently leased shards, with per-shard worker assignment and batch progress aggregation.
 - Service Manager reports native FP4 fabric availability alongside worker-local Ollama discovery.
 - A durable PostgreSQL job queue with worker claims, expiring leases, bounded retries and stored results.
-- Four allowlisted worker tasks: SHA-256, CPU prime sieve, FP4 truth-table generation and system inventory.
+- Five allowlisted worker task types: SHA-256, CPU prime sieve, FP4 truth-table generation, native FP4 shard execution and system inventory.
 - A browser Compute Laboratory view for submitting jobs and monitoring queue results.
 - Worker-local Ollama health/model discovery and a browser Service Manager view.
 - Controller-side persistent shared-storage mount and existing-domain Cloudflare Tunnel configuration templates.
 - Worker-local Ollama health/model discovery with an operator Service Manager view.
 
-The worker daemon is deliberately telemetry-only. It has no remote shell, arbitrary command, service-control or job-execution endpoint.
+The worker daemon exposes telemetry and a bounded allowlist of typed jobs. It has no remote shell, arbitrary command execution, unrestricted job endpoint or service-control API.
 
 ## CI evidence
 
