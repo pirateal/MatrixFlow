@@ -31,3 +31,23 @@ services:
     profiles: ["tunnel"]
     depends_on:
       - dashboard
+
+  webtop:
+    image: lscr.io/linuxserver/webtop:ubuntu-xfce
+    container_name: matrixflow-webtop
+    restart: unless-stopped
+    profiles: ["desktop"]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Australia/Sydney
+      CUSTOM_USER: ${WEBTOP_USER:?Set WEBTOP_USER in .env}
+      PASSWORD: ${WEBTOP_PASSWORD:?Set WEBTOP_PASSWORD in .env}
+      TITLE: MatrixFlow Linux Workspace
+    volumes:
+      - ./webtop-config:/config
+    ports:
+      - "127.0.0.1:3001:3000"
+    shm_size: "1gb"
