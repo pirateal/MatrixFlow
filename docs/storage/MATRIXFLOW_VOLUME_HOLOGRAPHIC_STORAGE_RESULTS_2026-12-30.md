@@ -204,3 +204,52 @@ The strongest result is not “we have a holographic hard drive”. It is that a
 - [x86 spatial runner report ZIP](https://github.com/pirateal/MatrixFlow/actions/runs/52562732684/artifacts/18162687227)
 - [ARM64 spatial runner report ZIP](https://github.com/pirateal/MatrixFlow/actions/runs/52562732684/artifacts/18162106991)
 - [Architecture proposal](MATRIXFLOW_VOLUME_HOLOGRAPHIC_STORAGE_ARCHITECTURE.md)
+
+## 11. PSK density, full-volume capacity and robustness — run #52569703267
+
+The density experiment kept the page geometry fixed and changed only the number of bits carried by each complex PSK symbol. A 2×2 detector cell still represents one symbol. BPSK carries one bit, QPSK two, and 8-PSK three. SECDED(13,8), the interleaver, phase registration and the calibrated inverse blur were held in the channel.
+
+The 64-page full-volume file sizes are therefore 16 KiB, 32 KiB and 48 KiB for 1×, 2× and 3×. These are logical payload bytes in this simulator's fixed page format, not a physical medium density claim.
+
+### Clean geometry: all three densities reconstruct exactly
+
+| Modulation | Relative density | Full 64-page file | Exact pages | File SHA exact |
+|---|---:|---:|---:|---|
+| BPSK | 1× | 16,384 bytes | 64/64 | Yes |
+| QPSK | 2× | 32,768 bytes | 64/64 | Yes |
+| 8-PSK | 3× | 49,152 bytes | 64/64 | Yes |
+
+The same results were obtained on x86-64 and ARM64, with zero raw coded-bit errors and zero uncorrectable codewords. This confirms that the 3× symbol mapping is viable in the clean synthetic channel.
+
+### Mild spatial impairment: 2× remains exact; 3× degrades
+
+| Modulation | File size (30-page test) | Exact pages | Raw coded-bit errors | Uncorrectable codewords | File SHA exact |
+|---|---:|---:|---:|---:|---|
+| BPSK (1×) | 7,680 bytes | 30/30 | 0 | 0 | Yes |
+| QPSK (2×) | 7,680 bytes | 15/15 | 0 | 0 | Yes |
+| 8-PSK (3×) | 7,680 bytes | 2/10 | 787 | 35 | No |
+
+At full 64-page depth under the same mild profile:
+
+| Modulation | File size | Exact pages | Raw coded-bit errors | Uncorrectable codewords | File SHA exact |
+|---|---:|---:|---:|---:|---|
+| BPSK (1×) | 16,384 bytes | 64/64 | 0 | 0 | Yes |
+| QPSK (2×) | 32,768 bytes | 64/64 | 0 | 0 | Yes |
+| 8-PSK (3×) | 49,152 bytes | 13/64 | 5,154 | 324 | No |
+
+The detector-noise sweep from sigma 0.00 to 0.30 did not restore 3× file integrity: it remained 2/10 exact pages throughout. That indicates the remaining 8-PSK weakness is not simply additive detector noise; constellation separation under phase/registration/blur residuals is the likely dominant sensitivity in this synthetic model.
+
+### Architecture agreement and interpretation
+
+x86-64 and ARM64 produced identical page outcomes, error counts, file hashes and capacity results. Timing is exploratory only. The result supports a useful distinction:
+- **2× density is currently robust** in this mildly impaired channel.
+- **3× density is demonstrated in clean geometry**, but is not yet robust to the current mild spatial profile.
+- More robust 3× operation likely needs better phase tracking / symbol soft decisions or a more separated coding/modulation design.
+
+This is a real measured density experiment inside the digital model. It does not establish physical holographic storage density, since diffraction efficiency, medium dynamic range, optical SNR and material cross-talk are not simulated.
+
+### Density artifacts
+
+- [x86-64 density and reconstructed-file artifact](https://github.com/pirateal/MatrixFlow/actions/runs/52569703267/artifacts/18164523302)
+- [ARM64 density and reconstructed-file artifact](https://github.com/pirateal/MatrixFlow/actions/runs/52569703267/artifacts/18166581010)
+- [GitHub Actions run #52569703267 — density, capacity and noise sweep](https://github.com/pirateal/MatrixFlow/actions/runs/52569703267)
