@@ -128,6 +128,17 @@ The Mux bridge and worker client passed an end-to-end local TLS/Mux/API proxy in
 
 The worker daemon currently performs a read-only Ollama probe against its own loopback API. It reports RUNNING/STOPPED, model count and bounded model metadata. The controller aggregates this into `GET /api/v1/services`, and the Service Manager displays which worker hosts each model. This is health/inventory discovery only: service start/stop and remote model execution remain future stages.
 
+## Native FP4 shard jobs and batch fan-out
+
+Workers compile `experiments/cache_circuits/fp4_logic_fabric.c` into `libmatrixflow_fp4.so` during installation when a C compiler is available. The daemon exposes the bounded `matrixflow.fp4_shard` task with two modes:
+
+- `alu4`: composed four-bit add/XOR/AND/OR fabric.
+- `lut2`: all 16 two-input Boolean truth-table functions.
+
+Each shard is deterministic from its global start index, seed, mode and repetition count. The worker returns output length, elapsed time and SHA-256 digest rather than sending the full output buffer back to the controller. Compute Laboratory can submit a single batch of 1–64 independent shards. The controller partitions the index range, queues every shard independently, and exposes per-shard worker assignment and batch completion counts. This enables several connected workers to process one logical FP4 workload concurrently.
+
+The CI test compiles the native C ABI, checks deterministic shard outputs, validates work budgets, distributes four shards to four distinct worker identities, and verifies batch completion aggregation. This is still a queue-level multi-worker qualification; actual four-host compute timing remains pending.
+
 ## Durable distributed job queue
 
 The controller also exposes an initial persistent task queue:
