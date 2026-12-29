@@ -286,7 +286,7 @@ class WorkerPool:
             if row is None or row["status"] != "active" or row["expires_at"] < now:
                 db.rollback()
                 raise PermissionError("WORKER_LEASE_NOT_ACTIVE")
-            if is_agent and row["worker_name"] != actor["name"]:
+            if row["worker_name"] != actor["name"]:
                 db.rollback()
                 raise PermissionError("WORKER_LEASE_OWNED_BY_ANOTHER")
             if not secrets.compare_digest(row["lease_token_hash"], self._token_hash(token)):
@@ -310,7 +310,7 @@ class WorkerPool:
             if row is None:
                 db.rollback()
                 raise KeyError("WORKER_LEASE_NOT_FOUND")
-            if row["worker_name"] != actor["name"]:
+            if is_agent and row["worker_name"] != actor["name"]:
                 db.rollback()
                 raise PermissionError("WORKER_LEASE_OWNED_BY_ANOTHER")
             if row["status"] != "active":
