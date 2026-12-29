@@ -129,18 +129,22 @@ class WorkerPool:
         name = actor.get("name")
         if actor.get("kind") != "agent" or not name:
             raise PermissionError("WORKER_IDENTITY_REQUIRED")
+        now = time.time()
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._expire_leases(db, now)
             row = db.execute("SELECT * FROM workers WHERE name=?", (name,)).fetchone()
             if row is None:
+                db.rollback()
                 raise KeyError("WORKER_NOT_REGISTERED")
             active = row["active_jobs"] if active_jobs is None else active_jobs
             if isinstance(active, bool) or not isinstance(active, int) or not 0 <= active <= row["max_jobs"]:
                 raise ValueError("INVALID_ACTIVE_JOB_COUNT")
-            now = time.time()
             state = "busy" if active else "standby"
             db.execute("UPDATE workers SET active_jobs=?,state=?,last_heartbeat=?,updated_at=? WHERE name=?",
                        (active,state,now,now,name))
-            return self.get(name)
+            db.commit()
+        return self.get(name)
 
     @staticmethod
     def _token_hash(token: str) -> str:
@@ -334,7 +338,10 @@ class WorkerPool:
     def list(self) -> list[dict]:
         now = time.time()
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._expire_leases(db, now)
             rows = db.execute("SELECT * FROM workers ORDER BY name").fetchall()
+            db.commit()
         result = []
         for row in rows:
             item = dict(row)
@@ -349,10 +356,13 @@ class WorkerPool:
         now = time.time()
         required = set(required_capabilities or [])
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._expire_leases(db, now)
             rows = db.execute(
                 """SELECT * FROM workers WHERE state IN ('standby','busy')
                    AND active_jobs < max_jobs AND last_heartbeat>=?""",
                 (now - self.heartbeat_timeout,)).fetchall()
+            db.commit()
         candidates = []
         for row in rows:
             item = dict(row)
