@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """MatrixFlow Service Desktop worker heartbeat daemon (no remote command execution)."""
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -69,11 +70,13 @@ def inventory():
     return architecture, capabilities, telemetry
 
 
-def request_json(url, payload, credential=None, timeout=15):
+def request_json(url, payload, credential=None, timeout=15, extra_headers=None):
     body = json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     if credential:
         headers["Authorization"] = "Bearer " + credential
+    if extra_headers:
+        headers.update(extra_headers)
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
@@ -86,6 +89,63 @@ def ensure_secure_url(url, allow_http_localhost=False):
     if parsed.scheme != "https" and not (allow_http_localhost and local and parsed.scheme == "http"):
         raise ValueError("controller URL must use HTTPS (HTTP is allowed only for localhost testing)")
 
+
+
+def execute_job(job):
+    """Execute only explicitly supported, bounded built-in job types."""
+    kind = job.get("job_type")
+    payload = job.get("payload") or {}
+    started = time.monotonic()
+    if kind == "matrixflow.sha256":
+        value = payload.get("data")
+        if not isinstance(value, str) or len(value.encode("utf-8")) > 1024 * 1024:
+            raise ValueError("sha256 job requires a string no larger than 1 MiB")
+        raw = value.encode("utf-8")
+        return {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
+    if kind == "matrixflow.cpu_primes":
+        limit = payload.get("limit")
+        if type(limit) is not int or not 2 <= limit <= 2_000_000:
+            raise ValueError("cpu_primes limit must be an integer from 2 to 2000000")
+        sieve = bytearray(b"\x01") * (limit + 1)
+        sieve[0:2] = b"\x00\x00"
+        for number in range(2, int(limit ** 0.5) + 1):
+            if sieve[number]:
+                start = number * number
+                count = ((limit - start) // number) + 1
+                sieve[start:limit + 1:number] = b"\x00" * count
+        return {"limit": limit, "prime_count": sum(sieve), "elapsed_ms": round((time.monotonic() - started) * 1000, 3)}
+    if kind == "matrixflow.fp4_truth_table":
+        tables = []
+        for descriptor in range(16):
+            outputs = [((descriptor >> ((x << 1) | y)) & 1) for x, y in ((0, 0), (0, 1), (1, 0), (1, 1))]
+            tables.append({"descriptor": descriptor, "outputs": outputs})
+        return {"function_count": len(tables), "truth_tables": tables}
+    if kind == "system.inventory":
+        architecture, capabilities, telemetry = inventory()
+        return {"architecture": architecture, "capabilities": capabilities, "telemetry": telemetry}
+    raise ValueError("unsupported job type")
+
+
+def process_one_job(base, credential):
+    claim = request_json(base + "/api/v1/jobs/claim", {}, credential)
+    job = claim.get("job")
+    if not job:
+        return False
+    lease = job.get("lease_token")
+    job_id = job.get("job_id")
+    try:
+        result = execute_job(job)
+        completion = {"success": True, "result": result}
+    except Exception as exc:
+        completion = {"success": False, "result": {}, "error": (type(exc).__name__ + ": " + str(exc))[:900]}
+    request_json(
+        base + "/api/v1/jobs/" + job_id + "/complete",
+        completion,
+        credential,
+        extra_headers={"X-Job-Lease": lease},
+    )
+    print("JOB_FINISHED", job_id, job.get("job_type"), completion["success"], flush=True)
+    return True
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -137,6 +197,7 @@ def main():
                 "daemon_version": VERSION,
             }, credential)
             print("HEARTBEAT_OK", result["worker_id"], telemetry["cpu_count"], telemetry["ram_available_mb"], flush=True)
+            process_one_job(base, credential)
             delay = args.interval
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403):
