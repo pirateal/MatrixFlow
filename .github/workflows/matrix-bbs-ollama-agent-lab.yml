@@ -173,6 +173,7 @@ jobs:
           ollama pull lfm2.5:8b
           curl -fsSL https://opencode.ai/install | bash
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.opencode/bin:$PATH"
           opencode --version
 
       - name: Run read-only OpenCode tool compatibility test
