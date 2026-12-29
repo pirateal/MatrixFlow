@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Check out unified workstation
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install ingress and authentication tools
         run: |
@@ -48,11 +50,12 @@ jobs:
           CODE_SERVER_PASSWORD=$PASSWORD
           TZ=Australia/Sydney
           PUID=1000
-          PGID=1000
+          PGID=$(id -g)
           EOF
+          sed -i "s/^PUID=.*/PUID=$(id -u)/; s/^PGID=.*/PGID=$(id -g)/" .env
           mkdir -p state/workspaces/{coordinator,architect,planner,coder,reviewer,operations}
           mkdir -p state/webtop state/code-server
-          sudo chown -R 1000:1000 state
+          sudo chown -R "$(id -u):$(id -g)" state
           chmod 600 .env
           echo "Credentials generated and masked. No password is written to the job log."
 
@@ -134,7 +137,7 @@ jobs:
                   proxy_http_version 1.1;
                   proxy_set_header Host 127.0.0.1:8765;
                   proxy_set_header Origin http://127.0.0.1:8765;
-                  proxy_set_header Authorization "";
+                  proxy_set_header Authorization $http_authorization;
                   proxy_set_header X-Forwarded-Proto https;
                   proxy_read_timeout 360s;
               }
@@ -151,7 +154,7 @@ jobs:
                   proxy_set_header Host $host;
                   proxy_set_header Upgrade $http_upgrade;
                   proxy_set_header Connection $matrixflow_connection_upgrade;
-                  proxy_set_header Authorization "";
+                  proxy_set_header Authorization $http_authorization;
                   proxy_set_header X-Forwarded-Proto https;
                   proxy_read_timeout 3600s;
                   proxy_buffering off;
@@ -170,7 +173,7 @@ jobs:
                   proxy_set_header Host $host;
                   proxy_set_header Upgrade $http_upgrade;
                   proxy_set_header Connection $matrixflow_connection_upgrade;
-                  proxy_set_header Authorization "";
+                  proxy_set_header Authorization $http_authorization;
                   proxy_set_header X-Forwarded-Proto https;
                   proxy_read_timeout 3600s;
                   proxy_buffering off;
@@ -188,8 +191,6 @@ jobs:
       - name: Publish three authenticated HTTPS endpoints and keep services alive
         shell: bash
         timeout-minutes: 44
-        env:
-          SESSION_PASSWORD: ${{ env.SESSION_PASSWORD }}
         run: |
           set -euo pipefail
           python3 experiments/unified_workstation/session_ingress.py \
