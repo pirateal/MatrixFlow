@@ -44,6 +44,42 @@ AVAILABLE_DATA_CELLS = SYMBOL_CELL_COUNT - PILOT_BITS
 VOLUME_BYTES = REFERENCE_DEPTH * PAGE_SIZE * PAGE_SIZE * np.dtype(np.complex64).itemsize
 
 
+def _make_blur_operator(size: int) -> np.ndarray:
+    """Matrix for the exact 0.1/0.8/0.1 reflect-boundary blur in the writer."""
+    operator = np.zeros((size, size), dtype=np.float64)
+    for index in range(size):
+        operator[index, index] = 0.80
+        if index == 0:
+            operator[index, 1] += 0.20
+        else:
+            operator[index, index - 1] += 0.10
+        if index == size - 1:
+            operator[index, size - 2] += 0.20
+        else:
+            operator[index, index + 1] += 0.10
+    return operator
+
+
+_BLUR_OPERATOR = _make_blur_operator(PAGE_SIZE)
+_BLUR_INVERSE = np.linalg.inv(_BLUR_OPERATOR)
+
+
+def unblur_page(image: np.ndarray, passes: int) -> np.ndarray:
+    """Undo the known separable writer blur using its inverse linear operator.
+
+    This is calibrated compensation for the exact synthetic kernel used in
+    this channel. It is not a general physical-optics deconvolution method.
+    """
+    if passes < 0 or passes > 4:
+        raise ValueError("blur passes must be in [0,4]")
+    out = np.asarray(image, dtype=np.complex128)
+    for _ in range(passes):
+        out = _BLUR_INVERSE @ out @ _BLUR_INVERSE.T
+    return out.astype(np.complex64)
+
+
+
+
 def deterministic_file_bytes(size: int = FILE_BYTES) -> bytes:
     """Build a reproducible binary test file without relying on content heuristics."""
     output = bytearray()
@@ -225,6 +261,9 @@ class DensityVirtualVolume(SpatialVirtualHolographicVolume):
     def read_density_page(self, page_id: int) -> dict:
         meta = self.pages[page_id]
         observed = self.demodulate(page_id)
+        blur_passes = int(meta["write_impairment"]["blur_passes"])
+        if blur_passes:
+            observed = unblur_page(observed, blur_passes)
         aligned, registration = self.register_page(page_id, observed)
         equalized, equalizer = self.equalize_page(page_id, aligned)
         samples = equalized.reshape(-1)[meta["data_indices"]].mean(axis=1)
@@ -351,6 +390,7 @@ def run_experiment(output_dir: Path, label: str, severity: str,
             "pilot_cells_per_page": PILOT_BITS,
             "spatial_profile": severity,
             "registration_search": "integer coarse grid plus 0.5-degree / half-pixel local refinement",
+            "blur_compensation": "inverse of exact writer 0.1/0.8/0.1 separable kernel; passes from page metadata",
             "detector_noise_sigma": noise_sigma,
             "quantization_bits_per_complex_component": 12,
             "constellations": ["BPSK", "Gray-coded QPSK", "Gray-coded 8-PSK"],
