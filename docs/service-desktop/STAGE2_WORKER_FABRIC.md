@@ -73,7 +73,7 @@ Keep the bootstrap enrollment token out of shell history where possible. Do not 
 
 ## Persistent Mux transport for worker API traffic
 
-The worker daemon now includes an optional authenticated MatrixFlow Mux transport. It reuses the repository's existing `experiments/network_node/tcp_mux.py` implementation rather than introducing a second stream protocol.
+The worker daemon now includes an optional authenticated MatrixFlow Mux transport. Its local TLS/Mux proxy integration test is part of the Stage 2 qualification suite. It reuses the repository's existing `experiments/network_node/tcp_mux.py` implementation rather than introducing a second stream protocol.
 
 - The worker establishes an outbound TLS connection to the controller's Mux listener.
 - The controller sends a fresh random challenge; the worker proves possession of its bootstrap enrollment token or its individual worker credential using HMAC-SHA-256.
