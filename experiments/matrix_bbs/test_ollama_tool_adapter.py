@@ -66,6 +66,28 @@ class OllamaToolAdapterTests(unittest.TestCase):
                 '<|tool_call_start|>[calculator(a=19)]<|tool_call_end|>'
             })
 
+
+    def test_bbs_post_supports_threaded_parent_id(self):
+        message = {
+            "content": '{"body":"Peer check", "parent_id": 7}'
+        }
+        self.assertEqual(
+            extract_tool_calls(message, {"bbs_post_message"}),
+            [{"name": "bbs_post_message",
+              "arguments": {"body": "Peer check", "parent_id": 7}}],
+        )
+
+    def test_named_json_tool_supports_parent_id(self):
+        message = {
+            "content": '{"name":"bbs_post_message","parameters":'
+                       '{"body":"Peer check","parent_id":7}}'
+        }
+        self.assertEqual(
+            extract_tool_calls(message, {"bbs_post_message"}),
+            [{"name": "bbs_post_message",
+              "arguments": {"body": "Peer check", "parent_id": 7}}],
+        )
+
     def test_rejects_non_json_text(self):
         self.assertEqual(extract_tool_calls({"content": "I will call calculator now."}), [])
 
