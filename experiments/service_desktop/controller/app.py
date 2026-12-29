@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import os
 import secrets
@@ -23,6 +24,16 @@ class WorkerEnrollment(BaseModel):
     display_name: str = Field(min_length=1, max_length=160)
     architecture: Literal["x86_64", "aarch64"]
     capabilities: dict = Field(default_factory=dict)
+
+
+class WorkerHeartbeat(BaseModel):
+    capabilities: dict = Field(default_factory=dict)
+    telemetry: dict = Field(default_factory=dict)
+    daemon_version: str = Field(default="0.2.0", max_length=32)
+
+
+def _credential_hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def create_app(
@@ -58,7 +69,7 @@ def create_app(
         finally:
             db.close()
 
-    app = FastAPI(title="MatrixFlow Service Desktop API", version="0.1.0")
+    app = FastAPI(title="MatrixFlow Service Desktop API", version="0.2.0")
     app.add_middleware(
         SessionMiddleware,
         secret_key=secret,
@@ -84,7 +95,7 @@ def create_app(
 
     @app.get("/healthz")
     def health():
-        return {"status": "ok", "service": "matrixflow-service-desktop-controller"}
+        return {"status": "ok", "service": "matrixflow-service-desktop-controller", "api_version": "0.2.0"}
 
     @app.get("/api/v1/session")
     def session_state(request: Request):
@@ -111,21 +122,28 @@ def create_app(
         _operator=Depends(require_operator),
         db: Session = Depends(db_session),
     ):
+        now = datetime.now(timezone.utc)
         rows = db.scalars(select(Worker).order_by(Worker.worker_id)).all()
-        return {
-            "workers": [
-                {
-                    "worker_id": row.worker_id,
-                    "display_name": row.display_name,
-                    "architecture": row.architecture,
-                    "state": row.state,
-                    "capabilities": row.capabilities,
-                    "registered_at": row.registered_at.isoformat(),
-                    "last_seen_at": row.last_seen_at.isoformat(),
-                }
-                for row in rows
-            ]
-        }
+        workers = []
+        for row in rows:
+            seen = row.last_seen_at
+            if seen.tzinfo is None:
+                seen = seen.replace(tzinfo=timezone.utc)
+            age = max(0.0, (now - seen).total_seconds())
+            state = "ONLINE" if row.worker_token_hash and age <= 90 else ("STALE" if row.worker_token_hash else row.state)
+            workers.append({
+                "worker_id": row.worker_id,
+                "display_name": row.display_name,
+                "architecture": row.architecture,
+                "state": state,
+                "capabilities": row.capabilities,
+                "telemetry": row.telemetry or {},
+                "daemon_version": row.daemon_version,
+                "heartbeat_age_seconds": round(age, 1),
+                "registered_at": row.registered_at.isoformat(),
+                "last_seen_at": row.last_seen_at.isoformat(),
+            })
+        return {"workers": workers}
 
     @app.post("/api/v1/workers/enroll")
     def enroll_worker(
@@ -140,25 +158,75 @@ def create_app(
             raise HTTPException(status_code=422, detail="too many capability fields")
         now = datetime.now(timezone.utc)
         row = db.get(Worker, payload.worker_id)
+        worker_credential = secrets.token_urlsafe(48)
         if row is None:
             row = Worker(
                 worker_id=payload.worker_id,
                 display_name=payload.display_name,
                 architecture=payload.architecture,
                 capabilities=payload.capabilities,
-                state="REGISTERED",
+                telemetry={},
+                daemon_version="enrolled",
+                state="ENROLLED",
                 registered_at=now,
                 last_seen_at=now,
+                worker_token_hash=_credential_hash(worker_credential),
             )
             db.add(row)
         else:
             row.display_name = payload.display_name
             row.architecture = payload.architecture
             row.capabilities = payload.capabilities
-            row.state = "REGISTERED"
+            row.state = "ENROLLED"
             row.last_seen_at = now
+            row.worker_token_hash = _credential_hash(worker_credential)
         db.commit()
-        return {"registered": True, "worker_id": row.worker_id, "state": row.state}
+        return {
+            "registered": True,
+            "worker_id": row.worker_id,
+            "state": row.state,
+            "worker_credential": worker_credential,
+            "credential_notice": "Store securely; this credential is shown only once. Re-enrollment rotates it.",
+        }
+
+    @app.post("/api/v1/workers/heartbeat")
+    def worker_heartbeat(
+        payload: WorkerHeartbeat,
+        authorization: str | None = Header(default=None),
+        db: Session = Depends(db_session),
+    ):
+        supplied = authorization.removeprefix("Bearer ").strip() if authorization else ""
+        if not supplied:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="worker credential required")
+        row = db.scalars(select(Worker).where(Worker.worker_token_hash == _credential_hash(supplied))).first()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid worker credential")
+        if len(payload.capabilities) > 64 or len(payload.telemetry) > 64:
+            raise HTTPException(status_code=422, detail="telemetry payload too large")
+        row.capabilities = payload.capabilities
+        row.telemetry = payload.telemetry
+        row.daemon_version = payload.daemon_version
+        row.state = "ONLINE"
+        row.last_seen_at = datetime.now(timezone.utc)
+        db.commit()
+        return {"accepted": True, "worker_id": row.worker_id, "state": row.state, "heartbeat_interval_seconds": 20}
+
+    @app.get("/api/v1/metrics/summary")
+    def metrics_summary(_operator=Depends(require_operator), db: Session = Depends(db_session)):
+        rows = db.scalars(select(Worker)).all()
+        now = datetime.now(timezone.utc)
+        online = 0
+        cpu_total = 0
+        ram_total = 0
+        for row in rows:
+            seen = row.last_seen_at
+            if seen.tzinfo is None:
+                seen = seen.replace(tzinfo=timezone.utc)
+            if row.worker_token_hash and (now - seen).total_seconds() <= 90:
+                online += 1
+                cpu_total += int((row.telemetry or {}).get("cpu_count", 0) or 0)
+                ram_total += int((row.telemetry or {}).get("ram_total_mb", 0) or 0)
+        return {"registered_workers": len(rows), "online_workers": online, "reported_cpu_count": cpu_total, "reported_ram_total_mb": ram_total, "sampled_at": now.isoformat()}
 
     return app
 
@@ -167,7 +235,6 @@ def _configured_app():
     try:
         return create_app()
     except RuntimeError as exc:
-        # Keep imports usable for tests and tooling, but fail closed at startup.
         configuration_error = str(exc)
         unconfigured = FastAPI(title="MatrixFlow Service Desktop API (unconfigured)")
 
