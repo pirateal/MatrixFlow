@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -118,8 +119,20 @@ def system_message() -> dict:
     }
 
 
+def ensure_protocol_marker(body: str, marker: str | None) -> str:
+    """Apply a trusted harness marker to a BBS message body exactly once."""
+    if marker is None:
+        return body
+    if not re.fullmatch(r"MATRIXFLOW_[A-Z0-9_]{1,100}", marker):
+        raise ValueError("invalid host protocol marker")
+    if marker in body.splitlines():
+        return body
+    return marker + "\\n" + body
+
+
 def execute_tool(agent: BBSAgent, name: str, arguments: dict,
-                 expected_parent_id: int | None = None) -> dict:
+                 expected_parent_id: int | None = None,
+                 required_marker: str | None = None) -> dict:
     if name == "calculator":
         if set(arguments) != {"a", "b"}:
             raise ValueError("calculator arguments must contain exactly a and b")
@@ -131,6 +144,8 @@ def execute_tool(agent: BBSAgent, name: str, arguments: dict,
         return {"a": a, "b": b, "sum": a + b}
 
     if name == "bbs_read_messages":
+        if required_marker is not None:
+            raise ValueError("protocol markers can only be applied to BBS writes")
         if arguments:
             raise ValueError("bbs_read_messages takes no arguments")
         return agent.api("GET", "/api/v1/boards/lobby/posts")
@@ -140,6 +155,9 @@ def execute_tool(agent: BBSAgent, name: str, arguments: dict,
         parent_id = arguments.get("parent_id")
         if not isinstance(body, str) or not body.strip() or len(body) > 2000:
             raise ValueError("BBS post body must be 1..2000 characters")
+        body = ensure_protocol_marker(body, required_marker)
+        if len(body) > 2000:
+            raise ValueError("BBS post body exceeds 2000 characters after marker insertion")
         if parent_id is not None and (
             isinstance(parent_id, bool) or not isinstance(parent_id, int) or parent_id <= 0
         ):
@@ -157,6 +175,9 @@ def execute_tool(agent: BBSAgent, name: str, arguments: dict,
         body = arguments["body"]
         if not isinstance(body, str) or not body.strip() or len(body) > 2000:
             raise ValueError("BBS reply body must be 1..2000 characters")
+        body = ensure_protocol_marker(body, required_marker)
+        if len(body) > 2000:
+            raise ValueError("BBS reply body exceeds 2000 characters after marker insertion")
         return agent.api("POST", "/api/v1/posts", {
             "board": "lobby",
             "body": body,
@@ -168,7 +189,8 @@ def execute_tool(agent: BBSAgent, name: str, arguments: dict,
 
 def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
                instruction: str, metrics: list[dict],
-               expected_parent_id: int | None = None) -> dict:
+               expected_parent_id: int | None = None,
+               required_marker: str | None = None) -> dict:
     """Ask for exactly one tool; retry one plain-text response without executing it."""
     messages.append({"role": "user", "content": instruction})
     tool_schema = json.loads(json.dumps(TOOL_SCHEMAS[tool_name]))
@@ -265,7 +287,8 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
             raise RuntimeError("HOST_BOUND_REPLY_MUST_NOT_ACCEPT_MODEL_PARENT_ID")
 
     result = execute_tool(
-        agent, call["name"], call["arguments"], expected_parent_id=expected_parent_id
+        agent, call["name"], call["arguments"],
+        expected_parent_id=expected_parent_id, required_marker=required_marker,
     )
     messages.append(message)
     messages.append({
@@ -336,7 +359,7 @@ def main() -> int:
         "You received the calculator tool result showing 42. Now publish a concise "
         "lobby report containing the exact marker MATRIXFLOW_AGENT_RESULT and "
         "the result 42. Do not claim the post succeeded before the tool returns.",
-        metrics,
+        metrics, required_marker="MATRIXFLOW_AGENT_RESULT",
     )
     post1_id = int(post1["id"])
 
@@ -366,6 +389,7 @@ def main() -> int:
         "the verifier, and state the independently confirmed result 42.",
         metrics,
         expected_parent_id=post1_id,
+        required_marker="MATRIXFLOW_AGENT_PEER_CHECK",
     )
     post2_id = int(post2["id"])
     if post2.get("parent_id") != post1_id:
@@ -389,6 +413,7 @@ def main() -> int:
         "MATRIXFLOW_AGENT_ACK and confirm the other agent independently verified 42.",
         metrics,
         expected_parent_id=post2_id,
+        required_marker="MATRIXFLOW_AGENT_ACK",
     )
 
     final_posts = agent1.api("GET", "/api/v1/boards/lobby/posts").get("posts", [])

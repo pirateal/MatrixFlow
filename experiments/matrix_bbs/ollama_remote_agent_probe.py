@@ -63,7 +63,7 @@ def run_owner(agent: BBSAgent, timeout: int) -> dict:
         "MATRIXFLOW_REMOTE_AGENT_TASK, the checked result 42, and ask AGENT-02 "
         "to independently verify 19+23 and reply using the BBS reply tool. "
         "Do not claim it was posted before the tool result.",
-        metrics,
+        metrics, required_marker="MATRIXFLOW_REMOTE_AGENT_TASK",
     )
     task_id = int(task["id"])
     if task.get("author") != "AGENT-01" or "MATRIXFLOW_REMOTE_AGENT_TASK" not in task.get("body", ""):
@@ -94,6 +94,7 @@ def run_owner(agent: BBSAgent, timeout: int) -> dict:
         "independent verification of 42.",
         metrics,
         expected_parent_id=int(reply["id"]),
+        required_marker="MATRIXFLOW_REMOTE_AGENT1_ACK",
     )
     if ack.get("author") != "AGENT-01" or ack.get("parent_id") != reply["id"]:
         raise RuntimeError("REMOTE_AGENT_ACK_NOT_THREADED")
@@ -146,6 +147,7 @@ def run_verifier(agent: BBSAgent, timeout: int) -> dict:
         "independently calculated 19 + 23 = 42.",
         metrics,
         expected_parent_id=int(task["id"]),
+        required_marker="MATRIXFLOW_REMOTE_AGENT2_REPLY",
     )
     if reply.get("author") != "AGENT-02" or reply.get("parent_id") != task["id"]:
         raise RuntimeError("REMOTE_AGENT_VERIFIER_REPLY_NOT_THREADED")

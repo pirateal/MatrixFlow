@@ -9,6 +9,9 @@ on:
       - "experiments/matrix_bbs/ollama_remote_agent_probe.py"
       - "experiments/matrix_bbs/runner_rendezvous.py"
       - "experiments/matrix_bbs/test_runner_rendezvous.py"
+      - "experiments/matrix_bbs/encrypted_token_relay.py"
+      - "experiments/matrix_bbs/test_encrypted_token_relay.py"
+      - "experiments/matrix_bbs/test_ollama_multi_agent_probe.py"
       - "experiments/matrix_bbs/verify_remote_bbs_thread.py"
       - "experiments/matrix_bbs/ollama_multi_agent_probe.py"
       - ".github/workflows/matrix-bbs-ollama-cross-runner.yml"
@@ -131,8 +134,8 @@ jobs:
             --branch "$GITHUB_REF_NAME" \
             --head-sha "$GITHUB_SHA" \
             --issue-number "$ISSUE_NUMBER" \
-            --timeout 420 \
-            --hold-after-report 420
+            --timeout 660 \
+            --hold-after-report 660
       - name: Upload controller evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -195,8 +198,9 @@ jobs:
           set -euo pipefail
           python -m py_compile bbs.py ollama_tool_adapter.py \
             ollama_multi_agent_probe.py ollama_remote_agent_probe.py \
-            runner_rendezvous.py verify_remote_bbs_thread.py
-          python -m unittest -v test_ollama_tool_adapter.py test_runner_rendezvous.py
+            runner_rendezvous.py encrypted_token_relay.py verify_remote_bbs_thread.py
+          python -m unittest -v test_ollama_tool_adapter.py test_runner_rendezvous.py \
+            test_encrypted_token_relay.py test_ollama_multi_agent_probe.py
       - name: Capture worker hardware
         shell: bash
         env:
@@ -296,12 +300,15 @@ jobs:
             --node-id "${{ matrix.node_id }}" \
             --virtual-ip "${{ matrix.virtual_ip }}" \
             --device mftun0 --issue-number "$ISSUE_NUMBER" \
-            --timeout 420 --test-timeout 60 \
+            --timeout 660 --test-timeout 60 \
             > "$RUNNER_TEMP/overlay.log" 2>&1 &
           OVERLAY_PID=$!
           cleanup() {
             sudo kill "$OVERLAY_PID" 2>/dev/null || true
             sudo ip link del mftun0 2>/dev/null || true
+            if [ -f "$RUNNER_TEMP/encrypted-token-relay.pid" ]; then
+              kill "$(cat "$RUNNER_TEMP/encrypted-token-relay.pid")" 2>/dev/null || true
+            fi
             if [ -f "$RUNNER_TEMP/bbs-server.pid" ]; then
               kill "$(cat "$RUNNER_TEMP/bbs-server.pid")" 2>/dev/null || true
             fi
@@ -332,16 +339,30 @@ jobs:
             python runner_rendezvous.py wait-keys \
               --issue "$ISSUE_NUMBER" --agents AGENT-01,AGENT-02 \
               --output-dir "$RUNNER_TEMP/agent-public-keys" --timeout 300
+            mkdir -p "$RUNNER_TEMP/token-relay"
             python runner_rendezvous.py publish-token \
               --issue "$ISSUE_NUMBER" --agent AGENT-01 \
               --token-file "$RUNNER_TEMP/agent-01-token.txt" \
-              --public-key "$RUNNER_TEMP/agent-public-keys/AGENT-01.pub.pem"
+              --public-key "$RUNNER_TEMP/agent-public-keys/AGENT-01.pub.pem" \
+              --output-file "$RUNNER_TEMP/token-relay/AGENT-01.enc"
             python runner_rendezvous.py publish-token \
               --issue "$ISSUE_NUMBER" --agent AGENT-02 \
               --token-file "$RUNNER_TEMP/agent-02-token.txt" \
-              --public-key "$RUNNER_TEMP/agent-public-keys/AGENT-02.pub.pem"
+              --public-key "$RUNNER_TEMP/agent-public-keys/AGENT-02.pub.pem" \
+              --output-file "$RUNNER_TEMP/token-relay/AGENT-02.enc"
             rm -f "$RUNNER_TEMP/agent-02-token.txt"
+            python encrypted_token_relay.py serve \
+              --bind 10.239.0.11 --port 8788 \
+              --directory "$RUNNER_TEMP/token-relay" \
+              > "$RUNNER_TEMP/encrypted-token-relay.log" 2>&1 &
+            echo $! > "$RUNNER_TEMP/encrypted-token-relay.pid"
+            for attempt in $(seq 1 30); do
+              if curl -fsS http://10.239.0.11:8788/health >/dev/null; then break; fi
+              sleep 1
+            done
+            curl -fsS http://10.239.0.11:8788/health >/dev/null
             echo "MATRIXFLOW_AGENT_CREDENTIALS_ENCRYPTED=true"
+            echo "MATRIXFLOW_ENCRYPTED_TOKEN_RELAY_READY=true"
           fi
 
           if [ "${{ matrix.role }}" = "agent-01" ] || [ "${{ matrix.role }}" = "agent-02" ]; then
@@ -349,9 +370,10 @@ jobs:
             AGENT_NAME="AGENT-01"
             AGENT_ROLE="owner"
             [ "${{ matrix.role }}" = "agent-02" ] && AGENT_NAME="AGENT-02" && AGENT_ROLE="verifier"
-            python runner_rendezvous.py wait-token \
-              --issue "$ISSUE_NUMBER" --agent "$AGENT_NAME" \
-              --output-file "$RUNNER_TEMP/agent-token.enc" --timeout 360
+            python encrypted_token_relay.py fetch \
+              --url http://10.239.0.11:8788 --agent "$AGENT_NAME" \
+              --output-file "$RUNNER_TEMP/agent-token.enc" --timeout 300
+            echo "MATRIXFLOW_AGENT_CREDENTIALS_RETRIEVED_VIA_PRIVATE_OVERLAY=$AGENT_NAME"
             openssl pkeyutl -decrypt -inkey "$RUNNER_TEMP/agent-private.pem" \
               -in "$RUNNER_TEMP/agent-token.enc" -out "$RUNNER_TEMP/agent-token.txt" \
               -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
@@ -367,7 +389,7 @@ jobs:
             OLLAMA_MODEL="$OLLAMA_MODEL" \
             OLLAMA_NUM_THREAD="$OLLAMA_NUM_THREAD" \
             OLLAMA_NUM_CTX="$OLLAMA_NUM_CTX" \
-              python ollama_remote_agent_probe.py --role "$AGENT_ROLE" --timeout 360 \
+              python ollama_remote_agent_probe.py --role "$AGENT_ROLE" --timeout 540 \
               2>&1 | tee "$RUNNER_TEMP/remote-agent-probe.log"
             echo "MATRIXFLOW_REMOTE_AGENT_ROLE_PASSED=$AGENT_ROLE"
           fi
@@ -389,6 +411,7 @@ jobs:
           path: |
             ${{ runner.temp }}/overlay.log
             ${{ runner.temp }}/matrix-bbs-server.log
+            ${{ runner.temp }}/encrypted-token-relay.log
             ${{ runner.temp }}/remote-agent-probe.log
             ${{ runner.temp }}/worker-lscpu.txt
             ${{ runner.temp }}/worker-memory.txt

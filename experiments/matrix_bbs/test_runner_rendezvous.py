@@ -59,11 +59,14 @@ class RendezvousTests(unittest.TestCase):
                 "openssl", "pkey", "-in", str(private), "-pubout", "-out", str(public),
             ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             clear.write_text("ephemeral-agent-token-123", encoding="utf-8")
-            subprocess.run([
-                "openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey", str(public),
-                "-in", str(clear), "-out", str(encrypted),
-                "-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256",
-            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            comments = mock.Mock()
+            comments.run_id = "42"
+            with mock.patch.object(rr, "IssueComments", return_value=comments):
+                rr.encrypt_token(1, "AGENT-01", str(clear), str(public), str(encrypted))
+            self.assertTrue(comments.post.call_args.args[0].startswith(
+                "MATRIXFLOW_BBS_TOKEN_V1|42|AGENT-01|"
+            ))
+            self.assertEqual(len(encrypted.read_bytes()), 256)
             subprocess.run([
                 "openssl", "pkeyutl", "-decrypt", "-inkey", str(private),
                 "-in", str(encrypted), "-out", str(recovered),

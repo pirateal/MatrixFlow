@@ -144,7 +144,7 @@ def wait_keys(issue: int, agents: list[str], output_dir: str, timeout: int) -> N
     print(json.dumps({"event": "BBS_AGENT_PUBLIC_KEYS_READY", "agents": sorted(found)}))
 
 
-def encrypt_token(issue: int, agent: str, token_file: str, public_key_file: str) -> None:
+def encrypt_token(issue: int, agent: str, token_file: str, public_key_file: str, output_file: str | None = None) -> None:
     agent = _validate_agent(agent)
     token = Path(token_file).read_bytes().strip()
     if not token or len(token) > 512:
@@ -164,7 +164,13 @@ def encrypt_token(issue: int, agent: str, token_file: str, public_key_file: str)
             ],
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         )
-        encoded = base64.b64encode(output_path.read_bytes()).decode("ascii")
+        ciphertext = output_path.read_bytes()
+        encoded = base64.b64encode(ciphertext).decode("ascii")
+    if output_file:
+        destination = Path(output_file)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(ciphertext)
+        destination.chmod(0o600)
     comments.post(f"{TOKEN_MARKER}|{comments.run_id}|{agent}|{encoded}")
     print(json.dumps({"event": "BBS_AGENT_TOKEN_ENCRYPTED_AND_PUBLISHED", "agent": agent}))
 
@@ -213,6 +219,7 @@ def main() -> int:
     p.add_argument("--agent", required=True)
     p.add_argument("--token-file", required=True)
     p.add_argument("--public-key", required=True)
+    p.add_argument("--output-file")
     p = sub.add_parser("wait-token")
     p.add_argument("--issue", type=int, required=True)
     p.add_argument("--agent", required=True)
@@ -225,7 +232,7 @@ def main() -> int:
     elif args.cmd == "wait-keys":
         wait_keys(args.issue, args.agents.split(","), args.output_dir, args.timeout)
     elif args.cmd == "publish-token":
-        encrypt_token(args.issue, args.agent, args.token_file, args.public_key)
+        encrypt_token(args.issue, args.agent, args.token_file, args.public_key, args.output_file)
     elif args.cmd == "wait-token":
         wait_token(args.issue, args.agent, args.output_file, args.timeout)
     return 0
