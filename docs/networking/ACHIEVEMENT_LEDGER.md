@@ -85,17 +85,40 @@ This did not break the worker-recovery traffic test, but it invalidated the dist
 Handler-lifecycle regression check:
 - [Standard four-worker overlay run 52464265215](https://github.com/pirateal/MatrixFlow/actions/runs/52464265215) passed all six jobs on the handler-lifecycle fix. All four workers authenticated; all 12 directed TCP routes passed with 16,431 bytes and SHA-256 each; the router recorded 648 packets / 428,232 bytes and zero drops.
 
-## Ingress-process restart qualification — active, not yet passed
+## Cloudflare ingress-process restart qualification PASSED — 2026-12-29
 
-The new implementation adds `experiments/network_node/ingress_watchdog.py`, which supervises Cloudflare or Pinggy tunnel processes, parses a changing endpoint, and atomically publishes the latest endpoint plus a tunnel generation in a state file. The controller now optionally consumes that state file and can distinguish a single worker session loss from a relay-wide outage by collecting per-worker MuxTunnel failure callbacks.
+[Hosted three-generation relay failover run 52464302657](https://github.com/pirateal/MatrixFlow/actions/runs/52464302657) completed successfully: all six jobs passed (preflight, controller, and all four workers). This verifies worker-session recovery and an actual Cloudflare tunnel-process restart in one workflow.
 
-Commits:
-- `3fae037bc813fe6b42f985621a5e1f61e4ee7b0e` — ingress watchdog.
-- `17e60e758347132c25bb5a575797c601680aa168` — watchdog parser/state tests.
-- `1b74a1307ceabb2a510833d9a5bf46ee22dec129` — controller consumes replacement ingress state and tracks relay-wide worker failure quorum.
-- `7c87e43709dc858e5ad564b963e2ad8759f9e212` — three-generation Cloudflare relay-failure workflow.
+Controller log evidence:
+- Initial watchdog endpoint generation 1: `wss://motivation-instant-cars-efficiency.trycloudflare.com/mfrpc`.
+- Overlay generation 1: all four workers authenticated, all 12 directed routes passed, 16,431 bytes each with SHA-256 verification. Router: 648 packets / 428,232 bytes; zero drops.
+- Injected worker-01 disconnect: `OVERLAY_INGRESS_FAILURE_QUORUM` recorded only `["worker-01"]`, with `relay_wide=false`. The three healthy peer sessions remained connected until the controller deliberately drained the generation. This confirms the handler-lifecycle correction prevents a single worker fault from being misclassified as a relay outage.
+- Overlay generation 2: all four workers reauthenticated and all 12 directed routes passed. Router: 652 packets / 431,160 bytes; zero drops.
+- Watchdog emitted `INGRESS_TEST_INJECT_DROP`, killed the original Cloudflare process (exit -9), restarted its supervisor, and published a **different endpoint** as ingress generation 2: `wss://promote-villages-soc-arthritis.trycloudflare.com/mfrpc`.
+- The four established worker transport failures were independently observed: `OVERLAY_INGRESS_FAILURE_QUORUM` listed worker-01, worker-02, worker-03 and worker-04, with `relay_wide=true`.
+- Controller drained overlay generation 2, reformed overlay generation 3 with a fresh epoch, selected Cloudflare ingress generation 2 and published the new rendezvous against the replacement hostname.
+- All four workers authenticated to overlay generation 3; all 12 directed routes passed again, 16,431 bytes each with SHA-256 verification. Router: 650 packets / 429,696 bytes; zero drops.
+- All four workers emitted `WORKER_ALL_GENERATIONS_COMPLETE` for generation 3 and all six GitHub Actions jobs completed successfully.
 
-The first Cloudflare ingress-restart attempt [run 52463287073](https://github.com/pirateal/MatrixFlow/actions/runs/52463287073) was cancelled by a later branch update before the forced relay-drop phase. Replacement runs [52464302657](https://github.com/pirateal/MatrixFlow/actions/runs/52464302657) and [52464322283](https://github.com/pirateal/MatrixFlow/actions/runs/52464322283) use the corrected handler lifecycle. They deliberately terminate the first Cloudflare Quick Tunnel after 420 seconds, expect a replacement endpoint, and require the controller to reform generation 3. Do not mark relay restart recovery achieved until logs show the watchdog's injected drop, a new ingress endpoint generation, relay-wide failure quorum based on all four actual transport failures, generation-3 rendezvous and four-worker authentication, 12 generation-3 directed transfers, clean worker completion, and all six jobs successful.
+This proves the current prototype can distinguish a single worker-session fault from a relay-wide outage, restart an ephemeral Cloudflare Quick Tunnel with a changed hostname, publish a fresh rendezvous, reform the secure overlay and restore all four workers' traffic. It is still a hosted test using temporary Cloudflare Quick Tunnels; it does **not** qualify a permanent named production tunnel, external Cloudflare Access policy, controller-process failover, or durable in-flight task replay.
+
+Implementation references:
+- `3fae037bc813fe6b42f985621a5e1f61e4ee7b0e` — ingress watchdog for Cloudflare/Pinggy.
+- `17e60e758347132c25bb5a575797c601680aa168` — watchdog endpoint/state tests.
+- `1b74a1307ceabb2a510833d9a5bf46ee22dec129` — controller consumes supervised ingress state and counts the relay-wide failure quorum.
+- `ee582b6f7381e62fdbb423b59cb5393c2bb754a7` — keep healthy worker handlers open until generation drain completes.
+- `b39da09cb934db5d04a65a4cb1f8547c3b365e96` — handler-lifecycle isolation tests.
+- `206fc883e46fc324d8dedd35ffe26460cbe32a8a` — unique run-scoped concurrency group for ingress failover tests.
+
+## Slurm node-registration diagnosis — active
+
+The prior successful four-runner Slurm proof remains valid: [run 52462432084](https://github.com/pirateal/MatrixFlow/actions/runs/52462432084) executed checksum-verified CPU work across four hosted runner VMs. A later regression attempt [run 52464302567](https://github.com/pirateal/MatrixFlow/actions/runs/52464302567) failed before benchmark placement: the controller's `sinfo` reported only `worker-01 idle`; worker-02/03/04 never reached IDLE. The controller then marked the benchmark failed and peers shut down. This is a Slurm daemon registration/startup problem under that run, not evidence that the previously qualified TUN routes failed.
+
+Diagnostics have been added in commit `2e40d8d3f45772abf0ec797d1cba1ea284062555`:
+- Per worker: hostname, TUN address, route to worker-01, hosts resolution, MUNGE/slurmd systemd state, slurmd journal, listening sockets, and TCP connectivity to controller port 6817.
+- Controller on timeout: full `sinfo`, `scontrol show nodes`, `scontrol ping`, slurmctld status/journal, slurmd journal and listening sockets.
+- Hosted diagnostic retry [run 52465352418](https://github.com/pirateal/MatrixFlow/actions/runs/52465352418) is queued behind current runner activity; no new Slurm pass is claimed yet.
+
 
 ## Recovery qualification PASSED — 2026-12-29 06:02 UTC
 
