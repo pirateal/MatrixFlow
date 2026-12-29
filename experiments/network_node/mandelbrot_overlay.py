@@ -2,9 +2,13 @@
 """Bounded CPU Mandelbrot tile RPC over the MatrixFlow private IPv4 overlay."""
 import hashlib
 import json
+import os
 import socket
 import socketserver
+import struct
 import time
+import zlib
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 PORT = 24001
@@ -12,6 +16,56 @@ MAX_TILE_PIXELS = 262_144
 MAX_IMAGE_DIMENSION = 1024
 MAX_ITERATIONS = 254
 MAX_HEADER_BYTES = 8192
+
+
+def _png_chunk(kind, payload):
+    return (
+        struct.pack(">I", len(payload)) + kind + payload +
+        struct.pack(">I", zlib.crc32(kind + payload) & 0xffffffff)
+    )
+
+
+def write_grayscale_png(path, width, height, pixels):
+    """Atomically write the assembled byte-per-pixel image as an 8-bit PNG."""
+    if not isinstance(path, str) or not path or len(path) > 1024:
+        raise ValueError("image output path must be a non-empty string up to 1024 chars")
+    if (type(width) is not int or type(height) is not int or
+            not 1 <= width <= MAX_IMAGE_DIMENSION or
+            not 1 <= height <= MAX_IMAGE_DIMENSION):
+        raise ValueError("invalid PNG dimensions")
+    if not isinstance(pixels, (bytes, bytearray)) or len(pixels) != width * height:
+        raise ValueError("PNG pixel payload length does not match dimensions")
+    rows = b"".join(
+        b"\\x00" + bytes(pixels[y * width:(y + 1) * width])
+        for y in range(height)
+    )
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    png = (
+        b"\\x89PNG\\r\\n\\x1a\\n" +
+        _png_chunk(b"IHDR", ihdr) +
+        _png_chunk(b"IDAT", zlib.compress(rows, level=6)) +
+        _png_chunk(b"IEND", b"")
+    )
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(target.name + ".tmp")
+    try:
+        with temporary.open("wb") as handle:
+            handle.write(png)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, target)
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return {
+        "image_file": str(target),
+        "image_file_bytes": len(png),
+        "image_file_format": "PNG grayscale 8-bit",
+    }
 
 
 def _validate_task(task):
@@ -192,7 +246,8 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
 
 
 def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
-                               max_iter=96, port=PORT, ports=None, timeout=120):
+                               max_iter=96, port=PORT, ports=None, timeout=120,
+                               image_path=None):
     """Run one horizontal tile on each node; assemble and verify exact pixels."""
     nodes = list(node_ips)
     if len(nodes) != 4 or len(set(nodes)) != 4 or "worker-01" not in nodes:
@@ -275,6 +330,9 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
     if image_digest != reference["sha256"]:
         raise AssertionError("assembled image digest differs from serial reference")
 
+    image_file = write_grayscale_png(
+        image_path, image_width, image_height, image
+    ) if image_path else None
     report = {
         "workers": nodes,
         "image_width": image_width,
@@ -291,6 +349,7 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
         ),
         "image_sha256": image_digest,
         "reference_sha256": reference["sha256"],
+        "image_file": image_file,
         "tiles": {
             node: {key: value for key, value in result.items() if key != "payload"}
             for node, result in results.items()
