@@ -173,3 +173,11 @@ The next qualification now:
 - applies the same provider-aware HTTPS probe to keepalive checks.
 
 Pinggy documents that its free browser screening can be bypassed by the `X-Pinggy-No-Screen` request header: [Pinggy screening documentation](https://pinggy.io/docs/http_tunnels/screening/). localhost.run documents SSH-based HTTPS forwarding and rotating free domains: [localhost.run basics](https://localhost.run/docs).
+
+
+## Intermediate qualifier self-test corrections
+
+- Runs [#52558622929](https://github.com/pirateal/MatrixFlow/actions/runs/52558622929) and [#52558673822](https://github.com/pirateal/MatrixFlow/actions/runs/52558673822) failed in **preflight only**. The new self-test expected localhost.run's observed `*.app.lhr.life` hostname, while the matcher still accepted only `*.localhost.run`. Public ingress was skipped in both runs, so they provide no evidence for or against the provider.
+- Corrected matcher: accept the allocated `*.app.lhr.life` endpoint and reject the informational `admin.localhost.run` link.
+- Corrected preflight: **PASS** in [run #52559052851](https://github.com/pirateal/MatrixFlow/actions/runs/52559052851). This confirms the static qualifier self-tests, MatrixFlow watchdog tests and local dashboard smoke test all pass at commit `802323e0b19ca17f5be1d02467e5301ed231a2bd`.
+- Public ingress in run #52559052851 is still in progress at the latest observation; no URL is verified until its DNS and HTTPS gates pass.
