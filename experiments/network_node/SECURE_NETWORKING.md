@@ -101,6 +101,12 @@ The explicit shutdown exchange is now implemented and its focused test passed in
 
 A new four-worker qualification is configured to hold the overlay for 25 seconds after the peer tests, long enough to cross the 20-second MuxTunnel heartbeat interval, before exercising the explicit shutdown exchange. Run [52446713635](https://github.com/pirateal/MatrixFlow/actions/runs/52446713635) is pending; do not treat the idle-heartbeat qualification as passed until all six jobs complete successfully.
 
+### Repeated staggered four-runner qualification and teardown finding
+
+GitHub Actions run [52447379774](https://github.com/pirateal/MatrixFlow/actions/runs/52447379774) completed successfully across preflight, controller and all four independent workers after the worker-side teardown was changed to request the MuxTunnel shutdown handshake. The deliberately staggered probes again passed all 12 directed peer transfers. Each transfer returned 16,431 bytes with matching expected content/SHA-256; router counters were 648 packets, 428,232 bytes and zero drops. Workers also exercised bounded DNS retry while the temporary ingress name propagated.
+
+One qualification remains: the hosted logs still contain `MUX_READ_ERROR ConnectionError peer closed` during final teardown, despite all six jobs succeeding and the local SHUTDOWN/ACK test passing. Therefore this run confirms the packet fabric and staggered forwarding, but does **not** yet prove clean graceful shutdown across the WebSocket/TLS relay. The next teardown change should log whether each side receives `SHUTDOWN` and `SHUTDOWN_ACK`, then correct the transport ordering rather than suppressing the read error.
+
 ### Worker packet-forwarding lifetime correction
 
 An older four-worker run exposed an intermittent ordering failure: workers 03 and 04 reported success, while workers 01 and 02 timed out reaching worker 03. Inspection found that a worker stopped its TUN transmit pump as soon as its own peer probes finished. Other workers could still be testing it, so it no longer returned their TCP responses. The worker now keeps both TUN transmit and receive forwarding active until the controller closes the generation.
