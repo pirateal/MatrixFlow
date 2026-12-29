@@ -2,6 +2,8 @@
 
 Status: experimental CPU/cache prototype, not a physical holographic medium and not yet a general-purpose memory backend.
 
+**Runner evidence:** [x86-64 + ARM64 results, including recall, compression and RTL validation](../../docs/hardware/MATRIXFLOW_HOLOGRAPHIC_MEMORY_RESULTS_2026-12-30.md) · [GitHub Actions run 52551035052](https://github.com/pirateal/MatrixFlow/actions/runs/52551035052).
+
 This experiment joins three MatrixFlow ideas: multidimensional logical addressing, FP4/LUT-defined logic, and cache-aware execution.
 
 ## Architecture
