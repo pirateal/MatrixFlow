@@ -1,0 +1,70 @@
+name: MatrixFlow Swarm Web UI — Verify and Publish
+on:
+  push:
+    branches: [matrixflow-swarm-web-clean-v1]
+    paths:
+      - 'docs/swarm/index.html'
+      - '.github/workflows/matrixflow-swarm-ui.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/swarm/index.html'
+      - '.github/workflows/matrixflow-swarm-ui.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: matrixflow-swarm-pages
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate dashboard JavaScript and content
+        run: |
+          set -euo pipefail
+          python - <<'PY' > /tmp/swarm.js
+          from pathlib import Path
+          import re
+          p=Path('docs/swarm/index.html')
+          s=p.read_text()
+          assert 'MatrixFlow Swarm Control' in s
+          assert 'Ollama inference' in s
+          assert 'Service placement' in s
+          assert '/api/v1/status' in s
+          scripts=re.findall(r'<script>(.*?)</script>',s,re.S)
+          assert len(scripts)==1
+          print(scripts[0])
+          PY
+          node --check /tmp/swarm.js
+  deploy:
+    if: github.event_name == 'push'
+    needs: verify
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - name: Assemble site
+        run: |
+          mkdir -p _site
+          cp docs/swarm/index.html _site/index.html
+          touch _site/.nojekyll
+      - name: Upload site artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
