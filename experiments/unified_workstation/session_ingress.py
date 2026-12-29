@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Launch and qualify three authenticated Pinggy HTTP ingress endpoints."""
 """Launch authenticated public HTTP endpoints with free-provider fallback."""
 import argparse
 import base64
