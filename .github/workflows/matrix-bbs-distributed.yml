@@ -6,8 +6,7 @@ on:
     branches:
       - matrix-bbs-foundation-v1
     paths:
-      - "experiments/matrix_bbs/ci_distributed.py"
-      - "experiments/matrix_bbs/task_worker.py"
+      - "experiments/matrix_bbs/**"
       - ".github/workflows/matrix-bbs-distributed.yml"
 
 permissions:
@@ -155,12 +154,14 @@ jobs:
           DB="$RUNNER_TEMP/matrix-bbs.sqlite3"
           OVERLAY_LOG="$RUNNER_TEMP/overlay.log"
           BBS_LOG="$RUNNER_TEMP/bbs-server.log"
+          LEASE_FILE="$RUNNER_TEMP/bbs-worker-leases.json"
           OVERLAY_PID=""
           BBS_PID=""
           cleanup() {
             if [ -n "$OVERLAY_PID" ]; then kill "$OVERLAY_PID" 2>/dev/null || true; wait "$OVERLAY_PID" 2>/dev/null || true; fi
             if [ -n "$BBS_PID" ]; then kill "$BBS_PID" 2>/dev/null || true; wait "$BBS_PID" 2>/dev/null || true; fi
             sudo ip link del "$DEVICE" 2>/dev/null || true
+            rm -f "$LEASE_FILE"
           }
           trap cleanup EXIT
           if [ "${{ matrix.node_id }}" = "worker-01" ]; then
@@ -172,8 +173,6 @@ jobs:
               sleep 1
             done
             curl -fsS http://127.0.0.1:8787/health
-            python experiments/matrix_bbs/ci_distributed.py create-tasks \
-              --url http://127.0.0.1:8787 --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
           fi
           sudo modprobe tun || true
           test -c /dev/net/tun
@@ -193,13 +192,18 @@ jobs:
             python experiments/matrix_bbs/ci_distributed.py agent \
               --agent "${{ matrix.agent }}" --runner "${{ matrix.node_id }}" \
               --url http://10.239.0.11:8787 --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" --timeout 260
+          else
+            python experiments/matrix_bbs/ci_distributed.py create-tasks \
+              --url http://127.0.0.1:8787 --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" \
+              --lease-file "$LEASE_FILE" --timeout 240
           fi
           wait "$OVERLAY_PID"
           OVERLAY_PID=""
           if [ "${{ matrix.node_id }}" = "worker-01" ]; then
             python experiments/matrix_bbs/ci_distributed.py verify \
               --db "$DB" --report "$RUNNER_TEMP/bbs-distributed-report.json" \
-              --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" --url http://127.0.0.1:8787
+              --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" --url http://127.0.0.1:8787 \
+              --lease-file "$LEASE_FILE"
             cp "$OVERLAY_LOG" "$RUNNER_TEMP/bbs-overlay.log"
           fi
       - name: Upload distributed BBS verification report
