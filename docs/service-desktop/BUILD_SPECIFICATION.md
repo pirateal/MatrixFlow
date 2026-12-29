@@ -1,6 +1,6 @@
 # MatrixFlow Service Desktop — Build Specification
 
-**Status:** approved product and deployment specification; Stage 1 implementation in progress.  
+**Status:** approved product and deployment specification; Stage 1 qualified; Stage 2 worker presence, durable jobs and local service discovery qualified in CI; authenticated Mux/TUN integration and live multi-host qualification remain in progress.  
 **Branch:** `matrixflow-service-desktop-v1`  
 **Main branch:** no changes; no merge is authorised.
 
@@ -159,7 +159,19 @@ Do not rewrite the proven network fabric or duplicate the BBS. Integrate existin
 | 6 | Remote desktop and research | Protected interactive desktop and cited research workflow |
 | 7 | Cloudflare production edge, standby failover, backup/restore and hardening | External access and failover pass independent qualification |
 
-## 9. Stage 1 boundaries
+## 9. Current implementation status
+
+The executable implementation lives in `experiments/service_desktop/` on `matrixflow-service-desktop-v1`.
+
+- Stage 1: React desktop shell, FastAPI controller, operator login/session/CSRF, PostgreSQL migrations and full Compose browser/API smoke — qualified.
+- Stage 2 foundation: per-worker credentials, authenticated heartbeats, live CPU/RAM/cache inventory, Ollama loopback discovery, persistent leased job queue, bounded retries, built-in SHA-256/prime/FP4-truth-table/inventory tasks, Compute Laboratory and Service Manager views, Ubuntu systemd worker packaging — qualified in CI.
+- Stage 2 network completion: replace the temporary private HTTPS heartbeat/job transport with the existing authenticated MatrixFlow Mux/TUN worker fabric; qualify three or more real workers and reconnect/failover — not yet qualified.
+- Cloudflare: named tunnel and Access configuration templates prepared for the existing domain; not activated.
+- Controller HA: hybrid primary/warm standby documented; replication, fencing and promotion not implemented.
+
+Qualification records: [Stage 1 acceptance](STAGE1_ACCEPTANCE.md), [Stage 2 acceptance](STAGE2_ACCEPTANCE.md), [Stage 2 worker and job protocol](STAGE2_WORKER_FABRIC.md), and [Cloudflare deployment guide](../../deployments/cloudflare/README.md).
+
+## 10. Stage 1 boundaries
 
 Stage 1 does not claim:
 - Production Cloudflare deployment or a public URL.
