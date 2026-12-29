@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>MatrixFlow Mainframe</title>
+<style>
+:root{--bg:#090d0c;--panel:#101715;--line:#263b32;--green:#9df5b2;--dim:#729b80;--amber:#f0c879;--red:#ff8b82;--white:#d7e7dc}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 0,#16251c 0,#090d0c 58%);color:var(--green);font:14px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;min-height:100vh}
+.shell{max-width:1180px;margin:auto;padding:24px}.top{display:flex;justify-content:space-between;gap:16px;align-items:center;border-bottom:1px solid var(--line);padding:0 0 18px}.brand{letter-spacing:.16em;font-weight:800;font-size:18px}.sub{color:var(--dim);font-size:11px;letter-spacing:.12em;margin-top:4px}.status{font-size:11px;color:var(--amber);border:1px solid #65532f;padding:5px 9px;border-radius:3px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:16px;margin-top:18px}.panel{background:rgba(14,22,19,.94);border:1px solid var(--line);border-radius:5px;box-shadow:0 10px 40px #0006}.terminal{min-height:570px;display:flex;flex-direction:column}.bar{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;color:var(--dim);font-size:11px;letter-spacing:.1em}.screen{padding:18px;flex:1;min-height:430px;max-height:62vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}.line{margin:0 0 8px}.prompt{color:var(--amber)}.muted{color:var(--dim)}.error{color:var(--red)}.result{color:var(--white)}.inputrow{display:flex;gap:10px;padding:13px;border-top:1px solid var(--line)}.inputrow span{color:var(--amber);padding-top:9px}.inputrow input{min-width:0;flex:1;background:#080d0b;border:1px solid #35513f;color:var(--green);padding:10px;font:inherit;outline:none}.inputrow input:focus{border-color:var(--green)}button{background:#183324;border:1px solid #477554;color:var(--green);font:inherit;padding:9px 15px;cursor:pointer}button:hover{background:#244832}.side{padding:14px}.side h3{font-size:11px;letter-spacing:.14em;color:var(--amber);font-weight:500;margin:3px 0 12px}.metric{padding:10px 0;border-bottom:1px solid #1d3027}.metric strong{display:block;font-size:20px;font-weight:500}.metric small{color:var(--dim)}.hint{font-size:11px;color:var(--dim);line-height:1.7;margin-top:16px}.login{max-width:470px;margin:12vh auto;padding:26px}.login h1{font-size:20px;letter-spacing:.12em}.login p{color:var(--dim);font-size:12px}.login input{width:100%;margin:12px 0;background:#080d0b;border:1px solid #35513f;color:var(--green);padding:12px;font:inherit}.login button{width:100%}.hidden{display:none!important}.foot{color:#54715e;font-size:10px;text-align:center;margin:16px}
+@media(max-width:760px){.shell{padding:12px}.grid{grid-template-columns:1fr}.side{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.side h3,.hint{grid-column:1/-1}.terminal{min-height:65vh}.screen{max-height:52vh}.top{align-items:flex-start;flex-direction:column}}
+</style>
+</head>
+<body>
+<div id="login" class="shell">
+ <div class="panel login">
+  <div class="brand">MATRIXFLOW / MAINFRAME</div><div class="sub">DISTRIBUTED COMPUTE SYSTEM · CONSOLE ACCESS</div>
+  <h1>OPERATOR SIGN IN</h1>
+  <p>Enter your Matrix BBS human administrator bearer token. It is held in this page's memory only and is not saved in browser storage.</p>
+  <form id="loginForm"><input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Bearer token" required><button type="submit">CONNECT TO MAINFRAME</button></form>
+  <p id="loginError" class="error" role="alert"></p>
+ </div>
+</div>
+<div id="app" class="shell hidden">
+ <header class="top"><div><div class="brand">MATRIXFLOW / MAINFRAME</div><div class="sub">VIRTUAL OPERATOR CONSOLE · VT SESSION 01</div></div><div><span id="connection" class="status">● CONNECTED</span> <button id="logout" type="button">LOGOUT</button></div></header>
+ <div class="grid">
+  <section class="panel terminal"><div class="bar"><span>TTY0 · ANSI COMPATIBLE CONSOLE</span><span id="clock">SESSION ACTIVE</span></div><div id="screen" class="screen" aria-live="polite"></div><form id="commandForm" class="inputrow"><span>MF&gt;</span><input id="command" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type HELP and press Enter"><button>EXEC</button></form></section>
+  <aside class="panel side"><h3>COMPUTE FABRIC</h3><div class="metric"><strong id="nodeCount">—</strong><small>registered workers</small></div><div class="metric"><strong id="agentCount">—</strong><small>agent identities</small></div><div class="metric"><strong id="taskCount">—</strong><small>visible tasks</small></div><div class="metric"><strong id="identity">—</strong><small>authenticated operator</small></div><h3>COMMANDS</h3><div class="hint">HELP · WHOAMI · NODES · AGENTS<br>BOARDS · READ [board] · POST text<br>TASKS [project]<br>RUN SUM 12 34 56<br>RUN SHA256 text to hash<br>CLEAR · LOGOUT<br><br>RUN creates a bounded task in the shared queue. An online agent runner must claim and execute it.</div></aside>
+ </div>
+ <div class="foot">MATRIXFLOW MAINFRAME LAB · COMMANDS ARE ALLOWLISTED · NO REMOTE SHELL</div>
+</div>
+<script>
+(()=>{
+let token=null,me=null,history=[],historyAt=0;
+const $=id=>document.getElementById(id),screen=$("screen");
+function line(text,cls=""){const p=document.createElement("div");p.className="line "+cls;p.textContent=text;screen.appendChild(p);screen.scrollTop=screen.scrollHeight}
+function print(obj,cls="result"){line(typeof obj==="string"?obj:JSON.stringify(obj,null,2),cls)}
+async function api(path,method="GET",body){const r=await fetch(path,{method,headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.error||("HTTP "+r.status));return d}
+function showApp(){ $("login").classList.add("hidden");$("app").classList.remove("hidden");$("identity").textContent=me.name;line("MATRIXFLOW MAINFRAME ONLINE");line("Authenticated principal: "+me.name+" ["+me.role+"]","muted");line("One logical machine. Distributed workers. Bounded commands only.","muted");line("Type HELP for available commands.");refresh()}
+function logout(){token=null;me=null;screen.textContent="";$("app").classList.add("hidden");$("login").classList.remove("hidden");$("token").value=""}
+async function refresh(){if(!token)return;try{const [w,a,t]=await Promise.all([api("/api/v1/workers"),api("/api/v1/agents"),api("/api/v1/tasks")]);$("nodeCount").textContent=w.workers.length;$("agentCount").textContent=a.agents.filter(x=>x.kind==="agent").length;$("taskCount").textContent=t.tasks.length;$("connection").textContent="● CONNECTED";$("connection").style.color="var(--green)"}catch(e){$("connection").textContent="● API LIMITED";$("connection").style.color="var(--amber)"}}
+$("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginError").textContent="";token=$("token").value.trim();try{me=await api("/api/v1/me");if(me.kind!=="human"||me.role!=="admin")throw new Error("HUMAN_ADMIN_REQUIRED");showApp();$("command").focus()}catch(err){token=null;$("loginError").textContent="Sign-in failed: "+err.message}});
+$("logout").addEventListener("click",logout);
+$("commandForm").addEventListener("submit",async e=>{e.preventDefault();const raw=$("command").value.trim();if(!raw)return;$("command").value="";history.push(raw);historyAt=history.length;line("MF> "+raw,"prompt");try{await execute(raw)}catch(err){line("ERROR: "+err.message,"error")}await refresh()});
+$("command").addEventListener("keydown",e=>{if(e.key==="ArrowUp"){e.preventDefault();historyAt=Math.max(0,historyAt-1);$("command").value=history[historyAt]||""}if(e.key==="ArrowDown"){e.preventDefault();historyAt=Math.min(history.length,historyAt+1);$("command").value=history[historyAt]||""}});
+async function waitTask(id){line("JOB "+id+" queued. Waiting for a worker claim…","muted");const start=Date.now();let last="";while(Date.now()-start<120000){const d=await api("/api/v1/tasks?project=mainframe");const t=d.tasks.find(x=>x.id===id);if(!t)throw new Error("TASK_DISAPPEARED");if(t.status!==last){line("JOB "+id+" → "+t.status.toUpperCase(),"muted");last=t.status}if(t.status==="submitted"||t.status==="completed"){print({job:t.id,status:t.status,worker:t.assigned_to,result:t.result});return}if(t.status==="failed")throw new Error("JOB_FAILED");await new Promise(r=>setTimeout(r,1800))}line("JOB "+id+" is still queued or running. Use TASKS mainframe to check later.","error")}
+async function execute(raw){const p=raw.match(/^(\S+)(?:\s+([\s\S]*))?$/),cmd=p[1].toUpperCase(),arg=p[2]||"";
+switch(cmd){
+case "HELP":print("HELP | WHOAMI | NODES | AGENTS | BOARDS | READ [board] | POST text | TASKS [project] | RUN SUM integers... | RUN SHA256 text | CLEAR | LOGOUT");break;
+case "CLEAR":screen.textContent="";break;
+case "LOGOUT":logout();break;
+case "WHOAMI":print(me);break;
+case "NODES":print((await api("/api/v1/workers")).workers);break;
+case "AGENTS":print((await api("/api/v1/agents")).agents);break;
+case "BOARDS":print((await api("/api/v1/boards")).boards);break;
+case "READ":{const slug=arg||"lobby";const d=await api("/api/v1/boards/"+encodeURIComponent(slug)+"/posts");if(!d.posts.length)line("(no posts)","muted");d.posts.forEach(x=>line("#"+x.id+" "+x.author+": "+x.body));break}
+case "POST":if(!arg)throw new Error("Usage: POST message");print(await api("/api/v1/posts","POST",{board:"lobby",body:arg}));break;
+case "TASKS":{const q=arg?"?project="+encodeURIComponent(arg):"";print((await api("/api/v1/tasks"+q)).tasks);break}
+case "RUN":{const sub=arg.match(/^(SUM|SHA256)\s+([\s\S]+)$/i);if(!sub)throw new Error("Usage: RUN SUM 1 2 3  |  RUN SHA256 text");let payload,title;if(sub[1].toUpperCase()==="SUM"){const nums=sub[2].trim().split(/\s+/).map(Number);if(nums.length<1||nums.length>4096||nums.some(n=>!Number.isSafeInteger(n)))throw new Error("SUM accepts 1–4096 safe integers");payload={operation:"sum_i64",values:nums};title="Mainframe sum of "+nums.length+" integers"}else{if(sub[2].length>16000)throw new Error("SHA256 input too long");payload={operation:"sha256",data:sub[2]};title="Mainframe SHA-256 task"}const t=await api("/api/v1/tasks","POST",{project:"mainframe",title,payload});line("Accepted job #"+t.id+"; submitted to shared worker queue.","muted");await waitTask(t.id);break}
+default:throw new Error("Unknown command. Type HELP.");
+}}
+setInterval(()=>{if(token)refresh()},10000);
+})();
+</script>
+</body></html>
