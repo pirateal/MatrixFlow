@@ -210,6 +210,20 @@ class OverlayPacketRouterTests(unittest.TestCase):
             1.25,
         )
 
+    def test_mandelbrot_start_control_is_restricted_to_worker01(self):
+        stream = self.router.handle_open("worker-01", {
+            "kind": "mandelbrot_start", "node_id": "worker-01",
+        })
+        stream.close()
+        with self.assertRaises(PermissionError):
+            self.router.handle_open("worker-02", {
+                "kind": "mandelbrot_start", "node_id": "worker-02",
+            })
+        with self.assertRaises(PermissionError):
+            self.router.handle_open("worker-01", {
+                "kind": "mandelbrot_start", "node_id": "worker-02",
+            })
+
     def test_worker01_mandelbrot_completion_requires_matching_image_digest(self):
         digest = "a" * 64
         workers = ["worker-01", "worker-02", "worker-03", "worker-04"]
