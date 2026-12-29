@@ -144,3 +144,11 @@ The required acceptance test is:
 - Do not cancel a healthy long-running hosted qualification unless a concrete blocking defect is identified.
 - Record commit SHA, workflow run ID, job conclusions, and actual log evidence here after each milestone.
 - Clearly distinguish implemented, locally tested, hosted-tested, and production-deployed features.
+
+## 2026-12-29 qualification orchestration update
+
+- Commit `2123cab8ad99f15a80e9a9e01ee5fafca88ba3b8` changes the four-worker automatic-recovery workflow concurrency policy to `cancel-in-progress: true`. A newer qualification now supersedes a stale run in the same concurrency group.
+- The earlier stuck recovery attempt `52457003341` was subsequently cancelled by GitHub; it is not evidence of an overlay or recovery pass.
+- Corrected recovery qualification run `52457875654` is the active hosted attempt. Its preflight passed and controller plus all four worker jobs started. At ledger update time the end-to-end jobs were still running; no generation-2 recovery result is claimed yet.
+- The corrected fault-injection delay is 180 seconds (`b418e3c3be29590cb8346ddc2e253ce92774481e`) so the staggered peer probes can settle before worker-01 disconnects.
+- Next evidence to record: generation-1 all-to-all report, injected disconnect, DEGRADED/DRAIN/REFORM, generation-2 epoch, all four worker re-authentications, and 12 successful generation-2 directed transfers with hashes and router counters.
