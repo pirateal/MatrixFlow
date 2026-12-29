@@ -137,7 +137,8 @@ class VirtualHolographicVolume:
         code = page_id % self.depth
         z = np.arange(self.depth, dtype=np.float32)
         reference = np.exp(2j * np.pi * code * z / self.depth).astype(np.complex64)
-        phase = np.complex64(np.exp(1j * ((page_id * 0.137) % (2.0 * np.pi))))
+        # A shared reference code uses the same reference phase; code collisions must alias.
+        phase = np.complex64(1.0 + 0.0j)
         self.field += (reference[:, None, None] * symbols[None, :, :] * phase).astype(np.complex64)
         self.pages[page_id] = {
             "payload": payload,
