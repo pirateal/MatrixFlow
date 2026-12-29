@@ -149,10 +149,13 @@ def main() -> int:
         if not tool_calls:
             break
         tool_rounds += 1
+        calculator_result_was_returned_before_this_round = "calculator" in called
         for call in tool_calls:
             fn = call.get("function") or {}
             name = fn.get("name", "")
             arguments = fn.get("arguments") or {}
+            if name == "bbs_post_message" and not calculator_result_was_returned_before_this_round:
+                raise RuntimeError("MODEL_POSTED_BEFORE_RECEIVING_CALCULATOR_RESULT")
             if isinstance(arguments, str):
                 arguments = json.loads(arguments)
             result = invoke_tool(name, arguments)
