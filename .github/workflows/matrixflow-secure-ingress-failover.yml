@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-secure-ingress-failover-${{ github.run_id }}
+  group: matrixflow-secure-ingress-failover-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
