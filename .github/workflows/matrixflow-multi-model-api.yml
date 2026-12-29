@@ -117,6 +117,19 @@ jobs:
           done
           test -n "${API_URL:-}" || { cat "$RUNNER_TEMP/cloudflared.log"; exit 1; }
           echo "$API_URL" > "$RUNNER_TEMP/matrixflow-api-url.txt"
+          # Quick Tunnel DNS can lag behind edge registration. Retry the public
+          # endpoint rather than failing on the first transient NXDOMAIN.
+          for i in $(seq 1 60); do
+            if curl --connect-timeout 5 --max-time 15 -fsS "$API_URL/health" -o "$RUNNER_TEMP/public-health.json"; then
+              break
+            fi
+            sleep 5
+          done
+          test -s "$RUNNER_TEMP/public-health.json" || {
+            echo "Cloudflare tunnel was registered but its public hostname did not become reachable."
+            cat "$RUNNER_TEMP/cloudflared.log"
+            exit 1
+          }
           {
             echo "## MatrixFlow multi-model CPU API"
             echo ""
