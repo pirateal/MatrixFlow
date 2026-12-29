@@ -10,27 +10,27 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tcp_mux import MuxTunnel
-import unittest
+def test_graceful_shutdown():
+    import contextlib
+    import io
+    left, right = socket.socketpair()
+    local = MuxTunnel(left, heartbeat_interval=5)
+    remote = MuxTunnel(right, heartbeat_interval=5)
+    output = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(output):
+            local.close(graceful=True)
+            assert remote._closed.wait(1), "peer did not observe shutdown"
+            remote._reader.join(timeout=1)
+        assert not remote._reader.is_alive(), "peer reader did not exit"
+        assert "MUX_READ_ERROR" not in output.getvalue(), output.getvalue()
+        print("TCP_MUX_GRACEFUL_SHUTDOWN_PASS")
+    finally:
+        local.close()
+        remote.close()
 
-class MuxShutdownTests(unittest.TestCase):
-    def test_graceful_shutdown_is_a_protocol_event_not_a_read_error(self):
-        import contextlib
-        import io
-        left, right = socket.socketpair()
-        local = MuxTunnel(left, heartbeat_interval=5)
-        remote = MuxTunnel(right, heartbeat_interval=5)
-        output = io.StringIO()
-        try:
-            with contextlib.redirect_stdout(output):
-                local.close(graceful=True)
-                self.assertTrue(remote._closed.wait(1))
-                # Allow the reader to finish its shutdown branch.
-                remote._reader.join(timeout=1)
-            self.assertFalse(remote._reader.is_alive())
-            self.assertNotIn("MUX_READ_ERROR", output.getvalue())
-        finally:
-            local.close()
-            remote.close()
+
+test_graceful_shutdown()
 
 
 
