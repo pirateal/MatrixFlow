@@ -63,6 +63,7 @@ class NatPathDiagnosticsTests(unittest.TestCase):
         self.assertEqual(nat._classify_local("100.64.1.20"),
                          "carrier_grade_nat_shared_space")
         self.assertEqual(nat._classify_local("127.0.0.1"), "loopback")
+        self.assertEqual(nat._classify_local("0.0.0.0"), "unspecified")
         self.assertEqual(nat._classify_local("8.8.8.8"), "global")
 
 
