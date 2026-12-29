@@ -127,6 +127,42 @@ def holographic_lens(n: int, spacing: float, wavelength: float,
     return np.exp(-1j * k * (x * x + y * y) / (2.0 * focal_length))
 
 
+def mach_zehnder_outputs(phase_difference_rad: float) -> tuple[float, float]:
+    """Ideal balanced two-arm interferometer using two 50/50 beam splitters."""
+    splitter = np.array([[1.0, 1.0], [1.0, -1.0]], dtype=np.complex128) / np.sqrt(2.0)
+    input_ports = np.array([1.0, 0.0], dtype=np.complex128)
+    arms = splitter @ input_ports
+    arms[1] *= np.exp(1j * phase_difference_rad)
+    output_ports = splitter @ arms
+    powers = np.abs(output_ports) ** 2
+    return float(powers[0]), float(powers[1])
+
+
+def phase_grating_mask(n: int, spacing: float, wavelength: float,
+                       steering_angle_deg: float) -> np.ndarray:
+    """A phase-ramp holographic optical element that steers an incident beam."""
+    x, _ = coordinates(n, spacing)
+    k = 2.0 * np.pi / wavelength
+    return np.exp(1j * k * np.sin(np.deg2rad(steering_angle_deg)) * x)
+
+
+def beam_steering_measurement(n: int, wavelength: float, spacing: float,
+                              distance: float, angle_deg: float) -> dict:
+    x, y = coordinates(n, spacing)
+    waist = n * spacing * 0.08
+    incident = np.exp(-(x*x + y*y) / (2.0 * waist*waist))
+    mask = phase_grating_mask(n, spacing, wavelength, angle_deg)
+    output = propagate(incident * mask, wavelength, spacing, distance)
+    intensity = np.abs(output) ** 2
+    centroid = float(np.sum(x * intensity) / (np.sum(intensity) + 1e-15))
+    return {
+        "steering_angle_deg": angle_deg,
+        "measured_centroid_x_m": centroid,
+        "paraxial_expected_centroid_x_m": float(distance * np.tan(np.deg2rad(angle_deg))),
+        "centroid_error_m": float(centroid - distance * np.tan(np.deg2rad(angle_deg))),
+    }
+
+
 def matched_filter_score(query: np.ndarray, stored_template: np.ndarray) -> float:
     """Complex optical-correlation analogue; normalized matched-filter magnitude."""
     q = np.asarray(query, dtype=np.complex128).ravel()
@@ -176,6 +212,11 @@ def run_benchmark(output: Path) -> dict:
 
     score_self = matched_filter_score(obj, obj)
     score_other = matched_filter_score(obj, np.roll(obj, 19, axis=1))
+    interferometer = {
+        str(phase): list(mach_zehnder_outputs(phase))
+        for phase in (0.0, np.pi / 2, np.pi)
+    }
+    steering = beam_steering_measurement(n, wavelength, spacing, 0.020, 0.20)
     report = {
         "schema": "matrixflow-computational-wave-optics-v1",
         "environment": {"machine": platform.machine(), "python": sys.version.split()[0],
@@ -197,6 +238,12 @@ def run_benchmark(output: Path) -> dict:
             "focal_length_m": lens_f,
             "on_axis_4x4_energy_fraction": focus_concentration,
         },
+        "interferometer": {
+            "type": "ideal balanced Mach-Zehnder with two 50/50 splitters",
+            "output_power_by_phase_rad": interferometer,
+            "total_power_by_phase": {key: sum(value) for key, value in interferometer.items()},
+        },
+        "beam_steering": steering,
         "correlation": {"matching_score": score_self, "shifted_nonmatch_score": score_other},
         "elapsed_seconds": time.perf_counter() - started,
     }
