@@ -33,7 +33,7 @@ class OllamaToolAdapterTests(unittest.TestCase):
     def test_single_tool_json_arguments_without_repeated_name(self):
         message = {"content": '{"body":"OLLAMA_AGENT_REPORT\\n42"}'}
         self.assertEqual(extract_tool_calls(message, {"bbs_post_message"}), [
-            {"name": "bbs_post_message", "arguments": {"body": "OLLAMA_AGENT_REPORT\\n42"}}
+            {"name": "bbs_post_message", "arguments": {"body": "OLLAMA_AGENT_REPORT\n42"}}
         ])
 
     def test_rejects_unmatched_unnamed_json_arguments(self):
