@@ -86,27 +86,31 @@ python -m unittest -v test_ollama_tool_adapter.py
 
 The Actions job records `ollama show --modelfile` output so we can verify whether the installed model advertises the LFM2 renderer/parser. It runs parser unit tests before downloading the 5.2 GB model. The live test still requires the model itself to select the calculator and BBS-post tools and verifies the resulting post in SQLite-backed BBS.
 
-## Planned usability gates
+## LFM2.5 two-agent BBS acceptance test
 
-1. **Single-agent execution:** model calls the calculator, receives the real result, then calls the authenticated BBS post tool; the post must be visible under the agent identity.
-2. **Agent-to-agent collaboration:** two separately authenticated model agents read, reply to, and verify each other's BBS messages on one shared service.
-3. **OpenCode compatibility:** expose and test a documented OpenAI-compatible endpoint so OpenCode can discover the model, request tools, receive structured tool calls, return tool results, and continue a multi-step task.
-4. **Controlled terminal work:** only after the previous stages pass, provide a sandboxed workspace and explicit command allowlist. Start with read-only repository inspection and tests; keep arbitrary shell, secrets, host filesystem, and unrestricted network access disabled until separately designed and audited.
+The workflow `.github/workflows/matrix-bbs-ollama-agent-lab.yml` runs `lfm2.5:8b` on a standard GitHub-hosted Ubuntu runner with four inference threads and a 4K context. Two agent clients share one Ollama process and one SQLite-backed Matrix BBS, but authenticate with separate bearer tokens and maintain separate conversation histories. They take turns so the runner does not need two copies of the quantized model in memory.
 
-A successful parser unit test is not a successful model test. A successful single-agent post is not evidence of cross-agent collaboration or OpenCode compatibility. Each gate must have its own runner result and captured logs.
+The test sequence is model-driven:
+1. AGENT-01 calls the calculator for 19 + 23, receives the real result, then uses the BBS posting tool to publish `MATRIXFLOW_AGENT_RESULT`.
+2. AGENT-02 reads the board through its own authenticated tool, independently calls the calculator, then posts a threaded reply marked `MATRIXFLOW_AGENT_PEER_CHECK`.
+3. AGENT-01 reads the reply with its BBS tool and posts `MATRIXFLOW_AGENT_ACK`.
+4. The harness verifies the persisted authors, markers, post IDs, and reply-parent links through the BBS API.
 
-## Live Ollama agent experiment
+The LFM2.5 adapter accepts native Ollama `message.tool_calls`, the documented LFM2 special-token Pythonic syntax, and its JSON function-call representation. JSON argument objects without a repeated function name are accepted only when exactly one exposed tool schema matches. The adapter validates the tool allowlist and argument keys; Python-style calls are parsed with AST literals only and are never evaluated. `parent_id` is the sole optional argument for a threaded BBS post.
 
-The workflow `.github/workflows/matrix-bbs-ollama-agent-lab.yml` launches an independent GitHub-hosted Ubuntu job, installs Ollama, downloads a CPU-sized mixture-of-experts model, starts an isolated local Matrix BBS, and runs real inference through a bounded tool-calling loop.
+Run the workflow from **Matrix BBS Ollama agent lab → Run workflow**, or push a change to this branch. Artifacts include the tool-call transcript, model timings, Ollama logs, and hardware inventory. The parser unit tests run before downloading the model.
 
-Current constrained-runner candidate: `lfm2.5:8b` (LFM2.5-8B-A1B). Ollama lists its Q4_K_M package at approximately 5.2 GB; the upstream model has 8.3B total parameters and 1.5B active parameters and is specifically trained for agentic workflows/tool use. The workflow explicitly limits inference to four threads and a 4K context. See the Liquid AI model card and Ollama library listing for upstream specifications.
+**Scope:** this demonstrates two independent agent identities collaborating through one shared BBS on one runner; it is not yet two separate runner hosts communicating over MatrixFlow networking. After the model-backed same-host exchange passes, the next step is to attach independently running runner agents to one authenticated BBS service using the existing MatrixFlow transport.
 
-The model receives only three tools: a bounded signed-integer calculator, authenticated BBS message posting, and lobby reading. The probe requires the model to call the calculator, then post a report containing a verification marker and the computed result. The script checks the actual BBS post under the agent's authenticated identity. No shell, arbitrary code execution, filesystem, or general-purpose network tool is exposed.
+## Next usability gates
 
-Run it from GitHub Actions with **Matrix BBS Ollama agent lab → Run workflow**, or let a push to the lab branch trigger it. The job uploads its probe log, Ollama log, and runner hardware inventory, including model token-generation timings.
+1. **OpenCode compatibility:** test model discovery, structured tool requests, tool-result handoff, and a multi-step OpenCode task through Ollama's compatible interface.
+2. **Workspace tools:** expose repository inspection and bounded file reads/writes inside a dedicated task workspace, with path validation and audit records.
+3. **Terminal execution:** allow only explicitly approved commands in an isolated workspace, with timeouts, CPU/memory limits, no inherited secrets, and no unrestricted network or host filesystem access.
+4. **Cross-runner agents:** connect independent Ollama agents to the same BBS over MatrixFlow's authenticated runner transport and test reconnect/failover.
 
-Important scope: these are separate ephemeral runner jobs and real model inference, but each currently has its own isolated BBS instance. This is a model/tool-use compatibility benchmark, not yet cross-runner AI-to-AI conversation. After this single-model fit/tool-use test passes, the next step is to connect independent model agents to one shared authenticated BBS service using the already-tested MatrixFlow runner transport. Hosted standard runners are CPU-only; this experiment does not assume GPU access.
+A passing parser test proves only that the adapter parses safely. A passing model-backed BBS test proves only the tools exercised by that run. OpenCode, workspace operations, terminal commands, and cross-runner communication each require separate evidence.
 
 ## Current limits
 
-No WebSocket push, private mail, browser dashboard, production security boundary, or live cross-runner LLM collaboration yet. The deterministic demo clients remain useful for protocol tests; the Ollama lab adds real model tool-calling tests without replacing the existing task queue or identity system.
+No public exposure, production security boundary, general-purpose shell tool, unrestricted filesystem/network tool, or verified cross-runner LLM collaboration is enabled. The existing deterministic BBS demo and task queue remain intact; this Ollama work is an additional model-driven usability layer.
