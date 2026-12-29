@@ -82,19 +82,23 @@ jobs:
             cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 >"$logfile" 2>&1 &
             echo $! >"/tmp/matrixflow-cloudflared-${generation}.pid"
             local url=""
+            local registered=0
             for i in $(seq 1 90); do
               if ! kill -0 "$(cat "/tmp/matrixflow-cloudflared-${generation}.pid")" 2>/dev/null; then
                 cat "$logfile"
                 return 1
               fi
               url="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$logfile" | head -n1 || true)"
-              if [ -n "$url" ]; then
+              if [ -n "$url" ] && grep -q 'Registered tunnel connection' "$logfile"; then
+                registered=1
+                echo "Cloudflare tunnel generation $generation registered with the edge." >&2
                 printf '%s' "$url"
                 return 0
               fi
               sleep 2
             done
-            cat "$logfile"
+            echo "Cloudflare tunnel did not register before the startup deadline." >&2
+            cat "$logfile" >&2
             return 1
           }
 
@@ -131,6 +135,7 @@ jobs:
           echo "FIRST_GENERATION_EXTERNAL_DNS_AND_HTTPS_PASS=$URL1" >> "$GITHUB_STEP_SUMMARY"
 
           kill "$(cat /tmp/matrixflow-cloudflared-1.pid)"
+          wait "$(cat /tmp/matrixflow-cloudflared-1.pid)" 2>/dev/null || true
           for i in $(seq 1 10); do
             kill -0 "$(cat /tmp/matrixflow-cloudflared-1.pid)" 2>/dev/null || break
             sleep 1
