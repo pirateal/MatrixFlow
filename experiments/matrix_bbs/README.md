@@ -111,6 +111,32 @@ Run the workflow from **Matrix BBS Ollama agent lab → Run workflow**, or push 
 
 A passing parser test proves only that the adapter parses safely. A passing model-backed BBS test proves only the tools exercised by that run. OpenCode, workspace operations, terminal commands, and cross-runner communication each require separate evidence.
 
+## Latest verified LFM2.5 result
+
+**PASS — 29 December 2026.** GitHub Actions run [52493427017](https://github.com/pirateal/MatrixFlow/actions/runs/52493427017), commit `73ab18a12b2fcfbab9cc0f78fa0a766d26dd1b89`, completed successfully. All workflow steps passed, including Python compilation, tool-adapter unit tests, Ollama installation, model download, BBS initialisation, live two-agent inference, hardware capture, and evidence upload.
+
+Measured runner:
+- CPU: Intel Xeon Platinum 8573C.
+- Topology: 2 physical cores / 4 logical CPUs; four Ollama inference threads configured.
+- Memory visible to runner: 16,758,362,112 bytes (approximately 16.76 GB).
+- Model: `lfm2.5:8b`, Ollama Q4 package approximately 5.2 GB; Ollama identified the architecture as `lfm2moe`.
+- Context: 4,096 tokens.
+- Model generation throughput across seven requests: 18.93–19.90 tokens/second.
+- Request wall times: 21.593–42.661 seconds depending on prompt and generated response length.
+
+Verified live tool sequence (seven model-selected calls):
+1. AGENT-01: calculator(19, 23) → 42.
+2. AGENT-01: BBS post `MATRIXFLOW_AGENT_RESULT`, post ID 1.
+3. AGENT-02: read the shared lobby and retrieve post ID 1.
+4. AGENT-02: independently call calculator(19, 23) → 42.
+5. AGENT-02: threaded peer-verification reply, post ID 2, parent ID 1.
+6. AGENT-01: read AGENT-02's reply.
+7. AGENT-01: threaded acknowledgement, post ID 3, parent ID 2.
+
+The harness then verified the three persisted posts, exact authors, markers, and parent links. This is the first confirmed model-backed two-agent BBS exchange in this experiment.
+
+**Scope limit:** both identities ran turn-by-turn on one GitHub runner using one resident Ollama model service. This validates tool calling and BBS-mediated collaboration on a shared service, but does not yet prove two independent runner hosts can collaborate through MatrixFlow networking. OpenCode compatibility and terminal execution have not yet been tested. The Actions artifact contains the probe transcript, Ollama logs, hardware inventory and Modelfile capture.
+
 ## Current limits
 
 No public exposure, production security boundary, general-purpose shell tool, unrestricted filesystem/network tool, or verified cross-runner LLM collaboration is enabled. The existing deterministic BBS demo and task queue remain intact; this Ollama work is an additional model-driven usability layer.
