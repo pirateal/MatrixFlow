@@ -92,6 +92,22 @@ class TaskAPITest(unittest.TestCase):
         self.assertEqual(released["status"], "released")
         self.assertEqual(self.app.workers.get("AGENT-01")["active_jobs"], 0)
 
+    def test_one_call_dispatch_atomically_selects_and_reserves_worker(self):
+        profile = {
+            "name": "AGENT-01", "architecture": "x86_64", "vendor": "AMD",
+            "llc_bytes": 768 * 1024**2, "memory_bytes": 64 * 1024**3,
+            "physical_cores": 32, "benchmark_score": 80, "max_jobs": 1,
+            "capabilities": {"matrixflow_fp4": True}
+        }
+        self.app.handle("POST", "/api/v1/workers/register", self.agent1, profile)
+        response = self.app.handle("POST", "/api/v1/workers/dispatch", self.admin,
+                                   {"job_id": "fp4-cache-bench", "architecture": "amd64",
+                                    "min_llc_bytes": 512 * 1024**2,
+                                    "required_capabilities": ["matrixflow_fp4"]})
+        lease = response["lease"]
+        self.assertEqual(lease["worker_name"], "AGENT-01")
+        self.assertEqual(self.app.workers.get("AGENT-01")["active_jobs"], 1)
+
     def test_agent_cannot_create_task(self):
         with self.assertRaises(PermissionError):
             self.app.handle("POST", "/api/v1/tasks", self.agent1,
