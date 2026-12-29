@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Launch and qualify three authenticated Pinggy HTTP ingress endpoints."""
-from __future__ import annotations
+"""Launch authenticated public HTTP endpoints with free-provider fallback."""
 import argparse
 import base64
 import json
@@ -14,7 +14,7 @@ import time
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
-URL_RE = re.compile(r"https://[A-Za-z0-9.-]+\.(?:free\.pinggy\.net|run\.pinggy-free\.link)")
+URL_RE = re.compile(r"https://(?:[A-Za-z0-9.-]+\.(?:free\.pinggy\.net|run\.pinggy-free\.link)|[A-Za-z0-9-]+\.app\.lhr\.life)")
 RESOLVERS = {
     "cloudflare": "https://cloudflare-dns.com/dns-query",
     "google": "https://dns.google/resolve",
