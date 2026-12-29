@@ -165,10 +165,17 @@ class BBS:
             return task
         if path=="/api/v1/tasks/claim" and method=="POST":
             if actor.get("kind")!="agent": raise PermissionError("AGENT_REQUIRED")
-            task=self.tasks.claim(actor["name"],payload.get("lease_seconds",90))
-            if task: self.task_audit(actor,"task.claimed",task["id"],{"attempt":task["attempts"]})
+            task=self.tasks.claim(actor["name"],payload.get("lease_seconds",90),payload.get("request_id"))
+            if task: self.task_audit(actor,"task.claimed",task["id"],{"attempt":task["attempts"],"recovered":task.get("claim_recovered",False)})
             return {"task":task}
         parts=path.split("/")
+        if len(parts)==5 and parts[:4]==["","api","v1","tasks"] and method=="GET":
+            task=self.tasks.get(int(parts[4]))
+            if actor.get("role")!="admin" and not (
+                actor.get("kind")=="agent" and task.get("assigned_to")==actor.get("name")
+            ):
+                raise PermissionError("TASK_READ_FORBIDDEN")
+            return task
         if len(parts)==6 and parts[:4]==["","api","v1","tasks"] and method=="POST":
             task_id=int(parts[4]); action=parts[5]
             if action=="heartbeat":
