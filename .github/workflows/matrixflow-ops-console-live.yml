@@ -8,9 +8,8 @@ on:
       - ".github/workflows/matrixflow-ops-console-live.yml"
 
 permissions:
-  contents: read
+  contents: write
   deployments: write
-  statuses: write
 
 concurrency:
   group: matrixflow-ops-console-live
@@ -95,11 +94,20 @@ jobs:
             -f environment_url="$URL" \
             -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             -f description="Temporary read-only preview hosted on GitHub Actions runner" >/dev/null
-          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
-            -f state=success \
-            -f target_url="$URL" \
-            -f context="matrixflow/ops-console-live-preview" \
-            -f description="Temporary read-only dashboard is online on a GitHub-hosted runner" >/dev/null
+          PREVIEW_NOTE="$(printf '# MatrixFlow live preview\n\n- URL: %s\n- Started: %s\n- GitHub Actions run: %s\n- Mode: public, read-only dashboard preview\n\nThis address is temporary and expires when its GitHub-hosted runner stops. Do not use it for secrets, Linux desktop access, or worker control.\n' "$URL" "$GITHUB_RUN_ID" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | base64 -w0)"
+          POINTER_BRANCH="matrixflow-ops-console-preview-pointer"
+          POINTER_PATH="OPS_CONSOLE_PREVIEW.md"
+          POINTER_SHA="$(gh api "repos/$GITHUB_REPOSITORY/contents/$POINTER_PATH?ref=$POINTER_BRANCH" --jq '.sha' 2>/dev/null || true)"
+          if [ -n "$POINTER_SHA" ]; then
+            gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/$POINTER_PATH" \
+              -f message="Publish current temporary MatrixFlow preview URL" \
+              -f content="$PREVIEW_NOTE" -f sha="$POINTER_SHA" -f branch="$POINTER_BRANCH" >/dev/null
+          else
+            gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/$POINTER_PATH" \
+              -f message="Publish current temporary MatrixFlow preview URL" \
+              -f content="$PREVIEW_NOTE" -f branch="$POINTER_BRANCH" >/dev/null
+          fi
+          echo "Published the current temporary address to the preview pointer branch."
           echo "Published temporary URL in deployment and commit status: $DEPLOYMENT_ID"
 
           for i in $(seq 1 20000); do
