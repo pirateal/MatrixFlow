@@ -71,6 +71,59 @@ python3 matrixflow_worker.py --controller http://127.0.0.1:8080 \
 
 Keep the bootstrap enrollment token out of shell history where possible. Do not publish worker credentials in logs, issue comments or workflow artifacts.
 
+## Persistent Mux transport for worker API traffic
+
+The worker daemon now includes an optional authenticated MatrixFlow Mux transport. It reuses the repository's existing `experiments/network_node/tcp_mux.py` implementation rather than introducing a second stream protocol.
+
+- The worker establishes an outbound TLS connection to the controller's Mux listener.
+- The controller sends a fresh random challenge; the worker proves possession of its bootstrap enrollment token or its individual worker credential using HMAC-SHA-256.
+- After enrollment, the daemon rotates the Mux identity to the per-worker credential and reconnects.
+- Worker HTTP API calls are sent through a loopback-only proxy on `127.0.0.1:18777`; the controller accepts only the `service_desktop_api` Mux stream and connects it to its own local API.
+- The worker's API bearer credential and job lease remain independently validated by the FastAPI API.
+- The controller API is not exposed as a public worker endpoint. The Mux listener is a separate TLS port and must be bound to a private controller interface and firewall-restricted to worker networks.
+- TLS server certificate validation is performed by the worker using the configured CA file and server name.
+
+### Enable the controller Mux listener
+
+Create a private certificate on the controller. Use the exact DNS name that workers will use as the certificate SAN:
+
+```bash
+cd /opt/MatrixFlow/experiments/service_desktop
+sudo mkdir -p secrets/mux
+sudo openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 825 \
+  -keyout secrets/mux/server.key -out secrets/mux/server.crt \
+  -subj "/CN=controller.internal" \
+  -addext "subjectAltName=DNS:controller.internal"
+sudo chmod 0600 secrets/mux/server.key
+sudo chmod 0644 secrets/mux/server.crt
+```
+
+Set these values in `/etc/matrixflow/service-desktop.env`:
+
+```ini
+MATRIXFLOW_MUX_ENABLED=true
+MATRIXFLOW_MUX_BIND=PRIVATE_CONTROLLER_IP
+MATRIXFLOW_MUX_PORT=9445
+MATRIXFLOW_MUX_CERT_DIR=./secrets/mux
+```
+
+Set `MATRIXFLOW_MUX_BIND` to the controller's private interface address, not `0.0.0.0` or the public browser hostname. Configure the host firewall to allow TCP 9445 only from the trusted worker network, then restart the controller service.
+
+Copy `server.crt` securely to each worker as `/etc/matrixflow/mux-ca.crt`. Configure the worker environment:
+
+```ini
+MATRIXFLOW_MUX_CONTROLLER=PRIVATE_CONTROLLER_IP
+MATRIXFLOW_MUX_PORT=9445
+MATRIXFLOW_MUX_CA=/etc/matrixflow/mux-ca.crt
+MATRIXFLOW_MUX_SERVER_NAME=controller.internal
+```
+
+The `MATRIXFLOW_MUX_SERVER_NAME` must match the certificate SAN. On first start, the worker uses the enrollment token only to establish its bootstrap Mux session and enroll. It then saves its individual credential with mode 0600 and reconnects using that credential. Remove the enrollment token from the worker environment file after enrollment.
+
+### Qualification boundary
+
+The Mux bridge and worker client have been added with an end-to-end local TLS/Mux/API proxy integration test. The production deployment still requires a real private-interface test across independent hosts, firewall qualification, reconnect testing and load testing before the Mux transport is considered production-qualified.
+
 ## Local service discovery
 
 The worker daemon currently performs a read-only Ollama probe against its own loopback API. It reports RUNNING/STOPPED, model count and bounded model metadata. The controller aggregates this into `GET /api/v1/services`, and the Service Manager displays which worker hosts each model. This is health/inventory discovery only: service start/stop and remote model execution remain future stages.
