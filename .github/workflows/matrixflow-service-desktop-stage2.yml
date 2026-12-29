@@ -66,5 +66,9 @@ jobs:
           columns = {c["name"] for c in inspector.get_columns("workers")}
           required = {"worker_id", "worker_token_hash", "telemetry", "daemon_version", "last_seen_at"}
           assert required <= columns, (required - columns)
-          print("STAGE2_WORKER_SCHEMA_PASS", sorted(columns))
+          tables = set(inspector.get_table_names())
+          assert "desktop_jobs" in tables, tables
+          job_columns = {c["name"] for c in inspector.get_columns("desktop_jobs")}
+          assert {"job_id", "job_type", "status", "lease_token_hash", "lease_expires_at", "result"} <= job_columns, job_columns
+          print("STAGE2_WORKER_AND_JOB_SCHEMA_PASS", sorted(columns), sorted(job_columns))
           PY
