@@ -316,3 +316,50 @@ def test_native_fp4_shard_job_is_validated_and_queued(client):
     )
     assert created.status_code == 200
     assert created.json()["job"]["job_type"] == "matrixflow.fp4_shard"
+
+
+def test_fp4_batch_fans_out_to_multiple_workers_and_aggregates_progress(client):
+    login = client.post("/api/v1/auth/login", json={"password": "test-operator-password"})
+    csrf = login.json()["csrf_token"]
+    created = client.post(
+        "/api/v1/jobs/fp4-batches",
+        headers={"X-CSRF-Token": csrf},
+        json={"total_count": 1024, "shard_count": 4, "seed": 7, "repetitions": 1, "mode": "alu4"},
+    )
+    assert created.status_code == 200
+    batch = created.json()
+    assert batch["shard_count"] == 4
+    shards = sorted(batch["jobs"], key=lambda item: item["payload"]["start"])
+    assert [(item["payload"]["start"], item["payload"]["count"]) for item in shards] == [
+        (0, 256), (256, 256), (512, 256), (768, 256),
+    ]
+
+    claimed = []
+    for index in range(4):
+        enrolled = client.post(
+            "/api/v1/workers/enroll",
+            headers={"Authorization": "Bearer test-worker-enrollment-token-123456"},
+            json={"worker_id": f"worker-fp4-{index}", "display_name": f"FP4 worker {index}", "architecture": "x86_64"},
+        )
+        token = enrolled.json()["worker_credential"]
+        claim = client.post("/api/v1/jobs/claim", headers={"Authorization": "Bearer " + token})
+        claimed.append((token, claim.json()["job"]))
+    assert len({item[1]["job_id"] for item in claimed}) == 4
+    assert {item[1]["job_id"] for item in claimed} == {item["job_id"] for item in shards}
+
+    for index, (token, job) in enumerate(claimed):
+        complete = client.post(
+            f"/api/v1/jobs/{job['job_id']}/complete",
+            headers={"Authorization": "Bearer " + token, "X-Job-Lease": job["lease_token"]},
+            json={"success": True, "result": {"output_sha256": f"{index:064x}", "count": job["payload"]["count"]}},
+        )
+        assert complete.status_code == 200
+        assert complete.json()["status"] == "SUCCEEDED"
+
+    status = client.get(f"/api/v1/jobs/fp4-batches/{batch['batch_id']}")
+    assert status.status_code == 200
+    result = status.json()
+    assert result["complete"] is True
+    assert result["status_counts"] == {"SUCCEEDED": 4}
+    assert result["total_elements"] == 1024
+    assert result["completed_elements"] == 1024
