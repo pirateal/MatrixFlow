@@ -1,0 +1,41 @@
+name: MatrixFlow Service Desktop — Deployment Assets
+
+on:
+  push:
+    branches: [matrixflow-service-desktop-v1]
+    paths:
+      - "deployments/controller/**"
+      - "deployments/cloudflare/**"
+      - "experiments/service_desktop/worker/systemd/**"
+      - "experiments/service_desktop/worker/install_worker.sh"
+      - ".github/workflows/matrixflow-service-desktop-deployment.yml"
+  pull_request:
+    paths:
+      - "deployments/controller/**"
+      - "deployments/cloudflare/**"
+      - "experiments/service_desktop/worker/systemd/**"
+      - "experiments/service_desktop/worker/install_worker.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-deployment-assets:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate shell installers and backup script
+        run: |
+          bash -n deployments/controller/install_controller.sh
+          bash -n deployments/controller/backup-postgres.sh
+          bash -n experiments/service_desktop/worker/install_worker.sh
+      - name: Validate deployment templates exist and are non-empty
+        run: |
+          test -s deployments/controller/matrixflow-service-desktop.service
+          test -s deployments/controller/matrixflow-backup.service
+          test -s deployments/controller/matrixflow-backup.timer
+          test -s deployments/cloudflare/config.yml.example
+          test -s deployments/cloudflare/systemd/matrixflow-cloudflared.service
+          test -s experiments/service_desktop/worker/systemd/matrixflow-worker.service
+          echo "SERVICE_DESKTOP_DEPLOYMENT_ASSETS_PASS"
