@@ -1,0 +1,203 @@
+name: MatrixFlow Four-Runner Distributed Mandelbrot over Secure Overlay
+
+on:
+  push:
+    branches:
+      - matrixflow-internal-network-secure-v1
+    paths:
+      - 'experiments/network_node/mandelbrot_overlay.py'
+      - 'experiments/network_node/mandelbrot_overlay_test.py'
+      - 'experiments/network_node/tun_mux_overlay.py'
+      - 'experiments/network_node/tun_mux_overlay_test.py'
+      - 'experiments/network_node/tun_mux_overlay_integration_test.py'
+      - 'experiments/network_node/reverse_tcp_bridge.py'
+      - 'experiments/network_node/tcp_mux.py'
+      - 'experiments/network_node/secure_tls_stream.py'
+      - '.github/workflows/matrixflow-secure-mandelbrot-overlay.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-secure-mandelbrot-overlay-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile secure overlay and tile worker
+        run: |
+          python -m py_compile experiments/network_node/secure_tls_stream.py experiments/network_node/tcp_mux.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/ingress_watchdog.py experiments/network_node/mandelbrot_overlay.py experiments/network_node/tun_mux_overlay.py
+      - name: Run TLS, mux, rendezvous, routing and Mandelbrot tests
+        run: |
+          python experiments/network_node/secure_tls_stream_test.py
+          python experiments/network_node/tcp_mux_test.py
+          python experiments/network_node/reverse_tcp_bridge_integration_test.py
+          python experiments/network_node/reverse_tcp_bridge_resilience_test.py
+          python experiments/network_node/tun_mux_overlay_test.py
+          python experiments/network_node/tun_mux_overlay_integration_test.py
+          python experiments/network_node/mandelbrot_overlay_test.py
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create per-run pinned TLS certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/matrixflow-controller.key" \
+            -out "$RUNNER_TEMP/matrixflow-controller.crt" \
+            -subj "/CN=matrixflow-mandelbrot-$GITHUB_RUN_ID" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/matrixflow-controller.key"
+          chmod 644 "$RUNNER_TEMP/matrixflow-controller.crt"
+      - name: Install Cloudflare temporary ingress
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Run secure controller and verify distributed Mandelbrot
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --url http://127.0.0.1:8766 --no-autoupdate --loglevel info > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          cleanup() {
+            kill "$TUNNEL_PID" 2>/dev/null || true
+            wait "$TUNNEL_PID" 2>/dev/null || true
+            rm -f "$RUNNER_TEMP/matrixflow-controller.key"
+          }
+          trap cleanup EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then
+            cat "$RUNNER_TEMP/cloudflared.log"
+            exit 1
+          fi
+          python - "$URL" "$RUNNER_TEMP/cloudflared.log" <<'PY'
+          import socket, sys, time, urllib.parse
+          sys.path.insert(0, "experiments/network_node")
+          from reverse_tcp_bridge import resolve_doh
+          host = urllib.parse.urlsplit(sys.argv[1]).hostname
+          deadline = time.monotonic() + 110
+          last = []
+          last_error = None
+          while time.monotonic() < deadline:
+              try:
+                  with socket.create_connection((host, 443), timeout=4):
+                      print("MATRIXFLOW_INGRESS_SYSTEM_DNS_TCP_READY", host, flush=True)
+                      raise SystemExit(0)
+              except OSError as exc:
+                  last_error = repr(exc)
+              last = resolve_doh(host, timeout=5)
+              for address in last:
+                  try:
+                      with socket.create_connection((address, 443), timeout=4):
+                          print("MATRIXFLOW_INGRESS_DOH_TCP_READY", host, address, flush=True)
+                          raise SystemExit(0)
+                  except OSError as exc:
+                      last_error = repr(exc)
+              time.sleep(2)
+          try:
+              print(open(sys.argv[2], encoding="utf-8", errors="replace").read()[-6000:], flush=True)
+          except OSError:
+              pass
+          raise SystemExit("Cloudflare temporary ingress did not become ready: " + repr(last) + " " + repr(last_error))
+          PY
+          WS_URL="${URL/https:/wss:}/mfrpc"
+          python experiments/network_node/tun_mux_overlay.py controller \
+            --bind 127.0.0.1 --port 8766 \
+            --workers worker-01,worker-02,worker-03,worker-04 \
+            --public-url "$WS_URL" \
+            --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
+            --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
+            --issue-number 526 --timeout 300 --mandelbrot-timeout 240
+
+  workers:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: worker-01
+            virtual_ip: 10.239.0.11/24
+            probe_delay: 15
+          - node_id: worker-02
+            virtual_ip: 10.239.0.12/24
+            probe_delay: 30
+          - node_id: worker-03
+            virtual_ip: 10.239.0.13/24
+            probe_delay: 0
+          - node_id: worker-04
+            virtual_ip: 10.239.0.14/24
+            probe_delay: 45
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create TUN and run worker-side tile service
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEVICE=mftun0
+          cleanup() { sudo ip link del "$DEVICE" 2>/dev/null || true; }
+          trap cleanup EXIT
+          sudo modprobe tun || true
+          test -c /dev/net/tun
+          sudo ip tuntap add dev "$DEVICE" mode tun
+          sudo ip link set dev "$DEVICE" mtu 1400 up
+          sudo ip address add "${{ matrix.virtual_ip }}" dev "$DEVICE"
+          PYTHON="$(command -v python)"
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+            "$PYTHON" experiments/network_node/tun_capability_probe.py --device "$DEVICE" \
+            --expected-address "${{ matrix.virtual_ip }}" --expected-mtu 1400
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+            "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
+            --node-id "${{ matrix.node_id }}" \
+            --virtual-ip "${{ matrix.virtual_ip }}" \
+            --issue-number 526 --timeout 300 --test-timeout 60 \
+            --probe-delay "${{ matrix.probe_delay }}" \
+            --mandelbrot-test
