@@ -45,3 +45,6 @@ Never replace a failed or cancelled run with a success claim. Keep the workflow 
 - Added a dedicated branch workflow. Run [#52561236645](https://github.com/pirateal/MatrixFlow/actions/runs/52561236645) passed the Python compile/unit suite, read-only API contract checks and dashboard asset smoke test.
 
 **Limitations:** this is a sanitized capability inventory, not automatic process discovery, model inference, audio execution or a command API. The browser still cannot launch jobs. The dashboard's previously reported non-working button remains to be identified and fixed; this branch does not claim it is fixed. The next CI revision also adds a JavaScript parser check for the inline dashboard script.
+
+
+- Follow-up run [#52561273731](https://github.com/pirateal/MatrixFlow/actions/runs/52561273731) passed the six Python tests, API contract checks, dashboard asset check and Node.js syntax validation of the inline dashboard script.
