@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """MatrixFlow Ollama gateway: validated model catalogue, serialized single-model switching."""
-import asyncio, hmac, json, os, time, uuid
+import asyncio, json, os, time, uuid
+from collections import defaultdict, deque
 from pathlib import Path
 from aiohttp import web, ClientSession, WSMsgType
 
 OLLAMA=os.getenv("OLLAMA_BASE_URL","http://127.0.0.1:11434")
 THREADS=int(os.getenv("OLLAMA_NUM_THREADS","4"))
 CONTEXT=int(os.getenv("OLLAMA_NUM_CTX","4096"))
-TOKEN=os.getenv("MATRIXFLOW_ADMIN_TOKEN","")
 REGISTRY=json.loads(Path(os.getenv("MATRIXFLOW_MODEL_REGISTRY",Path(__file__).with_name("model_registry.json"))).read_text())
 CATALOG={m["id"]:m for m in REGISTRY["models"]}
 SELECTABLE={k:v for k,v in CATALOG.items() if v.get("selectable")}
@@ -18,14 +18,25 @@ LOCK=asyncio.Lock()
 def out(data,status=200):
     return web.json_response(data,status=status,headers={"Cache-Control":"no-store"})
 
-def authorized(req):
-    supplied=req.headers.get("Authorization","")
-    if supplied.lower().startswith("bearer "): supplied=supplied[7:].strip()
-    else: supplied=req.headers.get("X-MatrixFlow-Admin-Token","")
-    return bool(TOKEN and supplied and hmac.compare_digest(TOKEN,supplied))
+def authorized(req): return True
 
-def auth_error():
-    return out({"error":"Model switching requires a valid MATRIXFLOW_ADMIN_TOKEN bearer token."},401 if TOKEN else 503)
+def auth_error(): return out({"error":"This endpoint is public."},401)
+
+# Temporary public tunnel guard: six inference requests per client IP per rolling minute.
+_REQUESTS=defaultdict(deque)
+_RATE_LIMIT=6
+_RATE_WINDOW=60
+
+@web.middleware
+async def public_rate_limit(req, handler):
+    if req.path in ("/v1/chat/completions","/api/chat","/ws"):
+        client=req.headers.get("CF-Connecting-IP") or req.remote or "unknown"
+        now=time.monotonic(); recent=_REQUESTS[client]
+        while recent and now-recent[0]>=_RATE_WINDOW: recent.popleft()
+        if len(recent)>=_RATE_LIMIT:
+            return out({"error":{"message":"Temporary public API limit: 6 inference requests per minute per IP.","type":"rate_limit_error"}},429)
+        recent.append(now)
+    return await handler(req)
 
 def opts(): return {"num_ctx":CONTEXT,"num_thread":THREADS}
 
@@ -179,7 +190,7 @@ async def websocket_api(req):
 async def root(req):
     return web.Response(body=Path(__file__).with_name("index.html").read_bytes(),content_type="text/html")
 
-app=web.Application(client_max_size=8*1024*1024)
+app=web.Application(client_max_size=8*1024*1024,middlewares=[public_rate_limit])
 app.on_startup.append(startup)
 app.router.add_get("/",root); app.router.add_get("/health",health)
 app.router.add_get("/api/models",models); app.router.add_post("/api/chat",browser_chat)
