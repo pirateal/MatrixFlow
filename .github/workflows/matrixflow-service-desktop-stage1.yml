@@ -80,3 +80,72 @@ jobs:
           cache-dependency-path: experiments/service_desktop/frontend/package.json
       - run: npm install
       - run: npm run build
+
+  compose-smoke:
+    runs-on: ubuntu-24.04
+    env:
+      POSTGRES_DB: matrixflow
+      POSTGRES_USER: matrixflow
+      POSTGRES_PASSWORD: stage1-compose-db-password
+      DATABASE_URL: postgresql+psycopg://matrixflow:stage1-compose-db-password@db:5432/matrixflow
+      MATRIXFLOW_ADMIN_PASSWORD: stage1-compose-operator-password
+      MATRIXFLOW_SESSION_SECRET: stage1-compose-session-secret-with-at-least-32-characters
+      MATRIXFLOW_WORKER_ENROLLMENT_TOKEN: stage1-compose-worker-enrollment-token-123456
+      MATRIXFLOW_COOKIE_SECURE: "false"
+    defaults:
+      run:
+        working-directory: experiments/service_desktop
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the complete local stack
+        run: docker compose up -d --build
+      - name: Verify browser gateway, operator login and worker registration
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/healthz >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8080/healthz
+          curl -fsS http://127.0.0.1:8080/ | grep -q "MatrixFlow Service Desktop"
+          python - <<'PY'
+          import http.cookiejar
+          import json
+          import urllib.request
+
+          base = "http://127.0.0.1:8080"
+          cookies = http.cookiejar.CookieJar()
+          client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookies))
+
+          def post(path, payload, headers=None):
+              request = urllib.request.Request(
+                  base + path,
+                  data=json.dumps(payload).encode(),
+                  headers={"Content-Type": "application/json", **(headers or {})},
+                  method="POST",
+              )
+              with client.open(request, timeout=10) as response:
+                  return json.load(response)
+
+          login = post("/api/v1/auth/login", {"password": "stage1-compose-operator-password"})
+          assert login["authenticated"] is True
+          registered = post(
+              "/api/v1/workers/enroll",
+              {
+                  "worker_id": "compose-smoke-worker",
+                  "display_name": "Compose smoke worker",
+                  "architecture": "aarch64",
+                  "capabilities": {"cpu_count": 4, "ram_gib": 16},
+              },
+              {"Authorization": "Bearer stage1-compose-worker-enrollment-token-123456"},
+          )
+          assert registered["registered"] is True
+          with client.open(base + "/api/v1/workers", timeout=10) as response:
+              workers = json.load(response)["workers"]
+          assert any(w["worker_id"] == "compose-smoke-worker" for w in workers)
+          post("/api/v1/auth/logout", {}, {"X-CSRF-Token": login["csrf_token"]})
+          print("COMPOSE_BROWSER_API_SMOKE_PASS")
+          PY
+      - name: Stop and remove the local stack
+        if: always()
+        run: docker compose down -v
