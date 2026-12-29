@@ -164,7 +164,7 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
     )
     elapsed = time.perf_counter() - started
     message = response.get("message") or {}
-    calls = extract_tool_calls(message)
+    calls = extract_tool_calls(message, {tool_name})
     if len(calls) != 1 or calls[0]["name"] != tool_name:
         diagnostic = (message.get("content") or "")[:2500]
         raise RuntimeError(
