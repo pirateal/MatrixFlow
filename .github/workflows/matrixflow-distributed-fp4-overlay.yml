@@ -193,6 +193,8 @@ jobs:
       contents: read
       issues: read
       actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     strategy:
       fail-fast: false
       matrix:

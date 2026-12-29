@@ -466,3 +466,5 @@ def run_distributed_fp4(local_worker, remote_workers, remote_stream_openers,
         "transport": report["transport"],
     }, sort_keys=True), flush=True)
     return report
+
+# The shard service is exposed only through the authenticated worker Mux allowlist.
