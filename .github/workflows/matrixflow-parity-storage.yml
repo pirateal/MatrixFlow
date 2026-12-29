@@ -5,6 +5,7 @@ on:
     branches: [matrixflow-resource-handover-v1]
     paths:
       - ".github/workflows/matrixflow-parity-storage.yml"
+      - "experiments/resource_handover/**"
   workflow_dispatch:
 
 permissions:
