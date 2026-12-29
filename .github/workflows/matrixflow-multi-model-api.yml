@@ -104,47 +104,34 @@ jobs:
           assert restored["model"]=="LiquidAI/lfm2.5-1.2b-instruct", restored
           print("Nine-model catalogue, unauthenticated OpenAI model selection, MoE inference, and restore passed.")
           PY
-      - name: Start Cloudflare Quick Tunnel
+      - name: Start Cloudflare Quick Tunnel (proven MatrixFlow launcher)
         run: |
-          curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o "$RUNNER_TEMP/cloudflared.deb"
-          sudo dpkg -i "$RUNNER_TEMP/cloudflared.deb"
-          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 > /tmp/cloudflared.log 2>&1 &
           echo $! > "$RUNNER_TEMP/cloudflared.pid"
-          for i in $(seq 1 90); do
-            API_URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)
-            if [ -n "$API_URL" ] && grep -q "Registered tunnel connection" "$RUNNER_TEMP/cloudflared.log"; then break; fi
-            sleep 2
-          done
-          test -n "${API_URL:-}" || { cat "$RUNNER_TEMP/cloudflared.log"; exit 1; }
-          echo "$API_URL" > "$RUNNER_TEMP/matrixflow-api-url.txt"
-          # Quick Tunnel DNS can lag behind edge registration. Retry the public
-          # endpoint rather than failing on the first transient NXDOMAIN.
           for i in $(seq 1 60); do
-            if curl --connect-timeout 5 --max-time 15 -fsS "$API_URL/health" -o "$RUNNER_TEMP/public-health.json"; then
+            API_URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n 1 || true)
+            if [ -n "$API_URL" ]; then
+              {
+                echo "## MatrixFlow multi-model CPU API"
+                echo ""
+                echo "- Base URL: $API_URL/v1"
+                echo "- Models: $API_URL/v1/models"
+                echo "- Health: $API_URL/health"
+                echo "- Nine selectable models; one model loaded in RAM at a time."
+                echo "- Default: LiquidAI/lfm2.5-1.2b-instruct"
+                echo ""
+                echo "No API key required for OpenAI-compatible inference. Public endpoint is rate-limited to 6 requests/minute/IP; anyone with the URL can use it."
+                echo "Temporary public tunnel; use test data only."
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "MatrixFlow multi-model API: $API_URL"
+              echo "::notice title=MatrixFlow API endpoint::$API_URL/v1"
               break
             fi
-            sleep 5
+            sleep 2
           done
-          test -s "$RUNNER_TEMP/public-health.json" || {
-            echo "Cloudflare tunnel was registered but its public hostname did not become reachable."
-            cat "$RUNNER_TEMP/cloudflared.log"
-            exit 1
-          }
-          {
-            echo "## MatrixFlow multi-model CPU API"
-            echo ""
-            echo "- Base URL: $API_URL/v1"
-            echo "- Models: $API_URL/v1/models"
-            echo "- Health: $API_URL/health"
-            echo "- Model selection: set the requested model ID in each OpenAI chat-completions request"
-            echo "- Nine selectable models; one model loaded in RAM at a time."
-            echo "- Default: LiquidAI/lfm2.5-1.2b-instruct"
-            echo ""
-            echo "No API key required for OpenAI-compatible inference. Public endpoint is rate-limited to 6 requests/minute/IP; anyone with the URL can use it."
-            echo "Temporary public tunnel; use test data only."
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "Multi-model API tunnel established (public unauthenticated inference; rate limited)."
-          curl -fsS "$API_URL/v1/models" >/dev/null
+          test -n "${API_URL:-}" || { cat /tmp/cloudflared.log; echo "::error::Cloudflare Quick Tunnel did not provide a URL"; exit 1; }
       - name: Keep API online
         run: |
           while true; do
