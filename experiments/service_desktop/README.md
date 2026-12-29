@@ -38,4 +38,6 @@ This is a development deployment. Do not publish it through Cloudflare until the
 - Stage 1 API tests and frontend build passed: [run #52585902558](https://github.com/pirateal/MatrixFlow/actions/runs/52585902558).
 - PostgreSQL 16 migration and schema inspection passed with the full Stage 1 suite: [run #52586051946](https://github.com/pirateal/MatrixFlow/actions/runs/52586051946).
 
+- Full Compose stack and browser/API smoke passed: [run #52586347043](https://github.com/pirateal/MatrixFlow/actions/runs/52586347043).
+
 These are CI qualification results, not proof of a persistent production deployment or external Cloudflare access.
