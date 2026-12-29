@@ -93,6 +93,15 @@ Add Slurm or MatrixFlow-native scheduling only after every required control and 
 
 ## 8. Current validation results
 
+### Latest four-worker and shutdown qualification
+
+GitHub Actions run [52446358133](https://github.com/pirateal/MatrixFlow/actions/runs/52446358133) completed successfully across all six jobs (preflight, controller and four independent workers). It reported all 12 directed peer transfers successful, 650 routed packets, 428,603 bytes and zero drops. All peer payload checksums matched. This run included the clean worker-exit handling but preceded the explicit MuxTunnel `SHUTDOWN`/`SHUTDOWN_ACK` protocol.
+
+The explicit shutdown exchange is now implemented and its focused test passed in preflight run [52446611865](https://github.com/pirateal/MatrixFlow/actions/runs/52446611865). The test verifies that the receiver consumes the shutdown frame, acknowledges it, exits its reader without a `MUX_READ_ERROR`, and that the existing concurrent full-duplex stream test still passes. The complete preflight also passed the TLS, bridge-resilience, routing, integration and Slurm policy checks.
+
+A new four-worker qualification is configured to hold the overlay for 25 seconds after the peer tests, long enough to cross the 20-second MuxTunnel heartbeat interval, before exercising the explicit shutdown exchange. Run [52446713635](https://github.com/pirateal/MatrixFlow/actions/runs/52446713635) is pending; do not treat the idle-heartbeat qualification as passed until all six jobs complete successfully.
+
+
 ### Independent hosted-runner overlay
 
 On 2026-12-29, GitHub Actions run [52442409071](https://github.com/pirateal/MatrixFlow/actions/runs/52442409071) completed successfully for commit
