@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from reverse_tcp_bridge import connect_websocket
+
 _CLOUDFLARE_RE = re.compile(r"https://([A-Za-z0-9.-]+\.trycloudflare\.com)")
 _PINGGY_RE = re.compile(r"tcp://([A-Za-z0-9.-]+):(\d{1,5})")
 
@@ -53,6 +55,44 @@ def validate_endpoint(url):
     if parsed.port is not None and not 1 <= parsed.port <= 65535:
         raise ValueError("ingress endpoint port is invalid")
     return url
+
+
+
+def probe_endpoint(url, timeout=45, interval=1.0, connector=None):
+    """Require a real WebSocket 101 from the public edge to the live origin.
+
+    A published tunnel hostname or an open TCP port is not readiness. The
+    MatrixFlow controller must already be listening and accept /mfrpc before
+    this endpoint is advertised to workers. Application TLS and worker HMAC
+    authentication still happen after this transport-level probe.
+    """
+    if timeout <= 0 or interval <= 0:
+        raise ValueError("probe timeout and interval must be positive")
+    validate_endpoint(url)
+    connect = connector or connect_websocket
+    deadline = time.monotonic() + timeout
+    attempts = 0
+    last_error = None
+    while time.monotonic() < deadline:
+        attempts += 1
+        stream = None
+        try:
+            stream = connect(url, timeout=min(8.0, max(2.0, deadline - time.monotonic())))
+            stream.close()
+            return {"attempts": attempts, "status": "websocket_upgrade_pass"}
+        except (OSError, TimeoutError, ConnectionError, ValueError) as exc:
+            last_error = type(exc).__name__ + ": " + str(exc)[:180]
+            time.sleep(min(interval, max(0.0, deadline - time.monotonic())))
+        finally:
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+    raise TimeoutError(
+        "public WebSocket ingress did not reach MatrixFlow origin after "
+        + str(attempts) + " attempts: " + str(last_error)
+    )
 
 
 def write_state(path, *, provider, generation, status, url=None):
@@ -200,6 +240,20 @@ def supervise(args):
                 if endpoint is None:
                     endpoint = endpoint_from_line(args.provider, line)
                     if endpoint:
+                        try:
+                            health = probe_endpoint(
+                                endpoint, timeout=args.health_timeout,
+                                interval=args.health_interval,
+                            )
+                        except TimeoutError as exc:
+                            print(json.dumps({
+                                "event": "INGRESS_PUBLIC_PROBE_FAILED",
+                                "provider": args.provider,
+                                "detail": str(exc)[:300],
+                            }), flush=True)
+                            endpoint = None
+                            _terminate(process)
+                            break
                         generation += 1
                         write_state(args.state_file, provider=args.provider,
                                     generation=generation, status="ready",
@@ -212,6 +266,7 @@ def supervise(args):
                             "provider": args.provider,
                             "generation": generation,
                             "url": endpoint,
+                            "health": health,
                         }), flush=True)
 
             if (endpoint_announced and args.drop_after_seconds > 0 and
@@ -267,6 +322,8 @@ def main():
     parser.add_argument("--local-port", type=int, default=8766)
     parser.add_argument("--state-file", required=True)
     parser.add_argument("--startup-timeout", type=float, default=90)
+    parser.add_argument("--health-timeout", type=float, default=45)
+    parser.add_argument("--health-interval", type=float, default=1.0)
     parser.add_argument("--restart-delay", type=float, default=2)
     parser.add_argument("--max-restarts", type=int, default=20)
     parser.add_argument("--drop-after-seconds", type=float, default=0,
@@ -274,7 +331,7 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.local_port <= 65535:
         parser.error("--local-port must be in 1..65535")
-    if args.startup_timeout <= 0 or args.restart_delay < 0:
+    if args.startup_timeout <= 0 or args.health_timeout <= 0 or args.health_interval <= 0 or args.restart_delay < 0:
         parser.error("invalid startup/restart timing")
     if args.max_restarts < 0 or args.drop_after_seconds < 0:
         parser.error("invalid restart/drop limit")
