@@ -162,6 +162,8 @@ export default function App() {
     setWorkers([]);
     setJobs([]);
     setServices([]);
+    setModels([]);
+    setChatResponse("");
     setSummary({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
     setPage("overview");
   }
@@ -224,7 +226,8 @@ export default function App() {
       await loadWorkers();
       await loadJobs();
       await loadServices();
-      setNotice("Worker, service and job inventory refreshed.");
+      await loadModels();
+      setNotice("Worker, service, model and job inventory refreshed.");
     } catch {
       setNotice("Worker inventory refresh failed.");
     }
