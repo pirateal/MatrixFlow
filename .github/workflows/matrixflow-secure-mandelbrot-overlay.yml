@@ -57,6 +57,9 @@ jobs:
       actions: read
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MATRIXFLOW_MANDELBROT_WIDTH: "1024"
+      MATRIXFLOW_MANDELBROT_HEIGHT: "1024"
+      MATRIXFLOW_MANDELBROT_MAX_ITER: "254"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -143,7 +146,7 @@ jobs:
             --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
-            --issue-number 526 --timeout 300 --mandelbrot-timeout 240
+            --issue-number 526 --timeout 300 --mandelbrot-timeout 420
 
   workers:
     needs: preflight
@@ -191,10 +194,10 @@ jobs:
           sudo ip link set dev "$DEVICE" mtu 1400 up
           sudo ip address add "${{ matrix.virtual_ip }}" dev "$DEVICE"
           PYTHON="$(command -v python)"
-          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_MANDELBROT_WIDTH,MATRIXFLOW_MANDELBROT_HEIGHT,MATRIXFLOW_MANDELBROT_MAX_ITER \
             "$PYTHON" experiments/network_node/tun_capability_probe.py --device "$DEVICE" \
             --expected-address "${{ matrix.virtual_ip }}" --expected-mtu 1400
-          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_MANDELBROT_WIDTH,MATRIXFLOW_MANDELBROT_HEIGHT,MATRIXFLOW_MANDELBROT_MAX_ITER \
             "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
             --node-id "${{ matrix.node_id }}" \
             --virtual-ip "${{ matrix.virtual_ip }}" \
