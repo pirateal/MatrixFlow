@@ -59,7 +59,8 @@ def extract_tool_calls(message: dict[str, Any], allowed: set[str] | None = None)
     """Return validated {name, arguments} records or an empty list.
 
     Handles native Ollama message.tool_calls, LFM2 special-token Pythonic calls,
-    and an exact JSON {name, parameters|arguments} fallback.
+    an exact JSON {name, parameters|arguments} fallback, and an unnamed exact
+    argument object only when a single exposed allowlisted tool schema matches.
     """
     allowed = set(REQUIRED_KEYS) if allowed is None else set(allowed)
 
@@ -91,6 +92,14 @@ def extract_tool_calls(message: dict[str, Any], allowed: set[str] | None = None)
     if isinstance(payload, dict) and "name" in payload:
         args = payload.get("parameters", payload.get("arguments", {}))
         return [_normalise(payload["name"], args, allowed)]
+    if isinstance(payload, dict):
+        # Some single-tool prompts return only the argument object. Infer the
+        # tool only when one exposed allowlisted schema matches exactly.
+        matches = [name for name in allowed if set(payload) == REQUIRED_KEYS.get(name)]
+        if len(matches) == 1:
+            return [_normalise(matches[0], payload, allowed)]
+        if len(matches) > 1:
+            raise ValueError("JSON_TOOL_NAME_AMBIGUOUS")
     if isinstance(payload, dict) and isinstance(payload.get("tool_calls"), list):
         calls = []
         for call in payload["tool_calls"]:

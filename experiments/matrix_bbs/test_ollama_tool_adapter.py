@@ -30,6 +30,16 @@ class OllamaToolAdapterTests(unittest.TestCase):
             {"name": "calculator", "arguments": {"a": 19, "b": 23}}
         ])
 
+    def test_single_tool_json_arguments_without_repeated_name(self):
+        message = {"content": '{"body":"OLLAMA_AGENT_REPORT\\n42"}'}
+        self.assertEqual(extract_tool_calls(message, {"bbs_post_message"}), [
+            {"name": "bbs_post_message", "arguments": {"body": "OLLAMA_AGENT_REPORT\\n42"}}
+        ])
+
+    def test_rejects_unmatched_unnamed_json_arguments(self):
+        with self.assertRaisesRegex(ValueError, "JSON_TOOL_NAME_REQUIRED_OR_AMBIGUOUS"):
+            extract_tool_calls({"content": '{"shell":"id"}'}, {"calculator"})
+
     def test_rejects_unlisted_function(self):
         with self.assertRaisesRegex(ValueError, "TOOL_NOT_ALLOWLISTED"):
             extract_tool_calls({"content":
