@@ -30,6 +30,26 @@ def read_cache_inventory():
     return result
 
 
+
+def probe_ollama():
+    """Inspect only the worker-local Ollama API; never expose or proxy its port."""
+    request = urllib.request.Request("http://127.0.0.1:11434/api/tags", headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            data = json.loads(response.read(1024 * 1024).decode("utf-8"))
+        models = data.get("models", [])
+        return {
+            "state": "RUNNING",
+            "model_count": len(models),
+            "models": [
+                {"name": str(model.get("name", ""))[:160], "size_bytes": int(model.get("size", 0) or 0)}
+                for model in models[:100]
+            ],
+        }
+    except (OSError, ValueError, KeyError, json.JSONDecodeError):
+        return {"state": "STOPPED", "model_count": 0, "models": []}
+
+
 def inventory():
     architecture = platform.machine().lower()
     architecture = "aarch64" if architecture in ("aarch64", "arm64") else "x86_64" if architecture in ("x86_64", "amd64") else architecture
@@ -58,6 +78,7 @@ def inventory():
         "root_disk_total_mb": disk.total // (1024 * 1024),
         "root_disk_free_mb": disk.free // (1024 * 1024),
         "hostname": socket.gethostname()[:128],
+        "services": {"ollama": probe_ollama()},
     }
     capabilities = {
         "architecture": architecture,
