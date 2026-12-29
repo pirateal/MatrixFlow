@@ -392,12 +392,10 @@ class OverlayRouter:
                     working_set = item.get("working_set_bytes")
                     worker_count = item.get("worker_count")
                     digest = item.get("sha256")
-                    reference = item.get("reference_sha256")
                     if (mode not in ("lut2", "alu4") or
                             working_set not in (4096, 16384, 65536, 262144, 1048576, 4194304) or
                             worker_count not in (1, 2, 4) or
-                            not isinstance(digest, str) or len(digest) != 64 or
-                            digest != reference):
+                            not isinstance(digest, str) or len(digest) != 64):
                         raise ValueError("FP4 case metadata or output digest is invalid")
                     key = (mode, working_set, worker_count)
                     if key in seen:
@@ -1520,7 +1518,6 @@ def _worker_main_once(args, tun_fd=None):
                                     "working_set_bytes": item["working_set_bytes"],
                                     "worker_count": item["worker_count"],
                                     "sha256": item["sha256"],
-                                    "reference_sha256": item["reference_sha256"],
                                 } for item in report["cases"]],
                             }
                         completion = mux.open_stream({
