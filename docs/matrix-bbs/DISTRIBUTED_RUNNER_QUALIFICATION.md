@@ -121,3 +121,24 @@ BBS CI [run 52492153792](https://github.com/pirateal/MatrixFlow/actions/runs/524
 The first barrier-enabled integration attempt [run 52492145222](https://github.com/pirateal/MatrixFlow/actions/runs/52492145222) failed because of the `kill -0` false negative described above. That does not count as an overlay failure or a task execution pass. The corrected workflow is committed as `ffe4995bdb6f88f8a22b5b9497433b989b7dc1d6`; its live four-runner run is [52492546683](https://github.com/pirateal/MatrixFlow/actions/runs/52492546683).
 
 **Qualification status:** local BBS, retry, cache-selection and capacity-reservation tests pass. Live cache-aware reservation has been observed on four runners. The corrected live run still needs to prove all three tasks reach `completed` and all three worker reservations are released before cache-aware remote execution is marked qualified.
+
+
+### Controller-issued fabric readiness barrier — 29 December 2026
+
+The four-runner attempt [run 52492820509](https://github.com/pirateal/MatrixFlow/actions/runs/52492820509) passed the secure overlay preflight but failed during live TCP qualification. Worker-04 authenticated and opened its TUN link, then timed out probing worker-01. Worker-02 and worker-03 subsequently timed out while trying to reach the BBS HTTP service. The worker-01 controller could not dispatch because no worker profiles had registered. No cache-aware remote tasks were completed in this attempt.
+
+The overlay worker previously started peer probes after a fixed delay. That delay did not prove all four TUN links were installed in the controller's router. The secure-network branch now adds an explicit controller-issued barrier:
+
+1. The controller waits until all four TUN links are registered.
+2. It sends each worker an allowlisted `fabric_ready` MuxTunnel OPEN carrying that worker's identity and the current generation/epoch.
+3. Each worker accepts only its own matching control message and signals its local readiness event.
+4. The worker starts its staggered TCP peer probes only after receiving that signal.
+
+The change is committed on `matrixflow-internal-network-secure-v1`:
+
+- `3fe632d2548c93eae09bb1a3fa8d26d16dd74a50` — controller-issued fabric-ready control and worker-side probe gate.
+- `60aa7a0d9af858215f5ed5cb29fe2dacb36f19b3` — local four-client integration test verifies the controller sends the barrier and each worker receives its own generation-scoped signal.
+
+The local integration test is part of the distributed workflow's preflight. The updated BBS workflow will run it before allocating a fresh four-runner cohort.
+
+**Qualification status:** the new control barrier is implemented but not yet CI-confirmed. It must pass the local four-client integration test, then a live four-runner TCP all-to-all test. Only after those pass should the cache-aware BBS registration, dispatch, task completion and lease-release stages be treated as eligible for qualification.
