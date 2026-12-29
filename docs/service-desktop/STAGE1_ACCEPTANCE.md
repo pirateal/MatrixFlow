@@ -38,3 +38,20 @@ Stage 1 delivers the first executable vertical slice:
 ## Explicit non-claims
 
 A passing Stage 1 CI run does not prove Cloudflare deployment, real worker connectivity, standby replication/failover, model inference, remote desktop or service execution. Those remain later acceptance gates.
+
+
+## Qualification evidence
+
+The first Stage 1 qualification is [GitHub Actions run #52586051946](https://github.com/pirateal/MatrixFlow/actions/runs/52586051946), commit `2bb7dbac08a5a8d2ea2a512573632830617e1dae`.
+
+Verified in that run:
+- Python controller compiles.
+- Four API tests pass, covering liveness, anonymous denial, operator login, CSRF logout, worker enrollment, invalid enrollment credentials and invalid worker identity.
+- React/TypeScript frontend builds successfully.
+- PostgreSQL 16 service starts and becomes healthy.
+- Alembic applies revision `0001_initial` to PostgreSQL.
+- Post-migration inspection finds both `workers` and `alembic_version`.
+
+The earlier frontend/controller smoke run [#52585902558](https://github.com/pirateal/MatrixFlow/actions/runs/52585902558) also passed before PostgreSQL migration qualification was added.
+
+**Stage 1 status:** core controller API, operator session, worker enrollment, desktop shell, and PostgreSQL migration are implemented and CI-qualified. Docker Compose image build and full local browser smoke remain additional packaging checks. No persistent host has been provisioned, and no Cloudflare URL has been published.
