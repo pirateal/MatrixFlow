@@ -1,3 +1,10 @@
+## 2026-12-30 dashboard ingress diagnostic follow-up
+
+- Updated the standalone Swarm dashboard runner verifier on branch `matrixflow-swarm-web-clean-v1`, commit [6f01270](https://github.com/pirateal/MatrixFlow/commit/6f01270eb345318176efeb9e1ba81bc6c72ad1af).
+- The verifier now records DNS resolution, curl exit/error, HTTP status, redirect target, remote IP, elapsed time, expected body marker, and local-origin request logs.
+- Follow-up [run 52567054021](https://github.com/pirateal/MatrixFlow/actions/runs/52567054021) started from that commit. The local server and Quick Tunnel URL-publication steps passed; public dashboard content verification was still in progress at the last check. No browser URL is claimed until that check completes successfully.
+- This remains a separate static HTTP demo. It is not yet routed through MatrixFlow Mux/TUN and exposes no private worker or Ollama API.
+
 ## 2026-12-30 network scenario review and dashboard ingress diagnosis
 
 The scenario matrix is now recorded in [NETWORK_SCENARIO_MATRIX.md](NETWORK_SCENARIO_MATRIX.md). It classifies each provider, transport, worker-recovery and workload scenario as hosted-passed, locally tested, failed, or not yet qualified.
