@@ -124,7 +124,7 @@ class BBS:
             self.task_audit(actor,"worker.registered",worker["name"],{"architecture":worker["architecture"],"llc_bytes":worker["llc_bytes"]})
             return worker
         if path=="/api/v1/workers/heartbeat" and method=="POST":
-            worker=self.workers.heartbeat(actor,payload.get("active_jobs"))
+            worker=self.workers.heartbeat(actor)
             return worker
         if path=="/api/v1/workers/select" and method=="POST":
             if actor.get("role")!="admin": raise PermissionError("WORKER_SELECT_FORBIDDEN")
