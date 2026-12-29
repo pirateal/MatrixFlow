@@ -18,7 +18,8 @@ permissions:
 
 concurrency:
   group: matrixflow-multi-model-api
-  cancel-in-progress: true
+  # A newer push must not tear down the live public API tunnel.
+  cancel-in-progress: false
 
 jobs:
   multi-model-api:
@@ -126,8 +127,23 @@ jobs:
                 echo "No API key required for OpenAI-compatible inference. Public endpoint is rate-limited to 6 requests/minute/IP; anyone with the URL can use it."
                 echo "Temporary public tunnel; use test data only."
               } >> "$GITHUB_STEP_SUMMARY"
+              printf "%s\n" "$API_URL" > "$RUNNER_TEMP/matrixflow-api-url.txt"
               echo "MatrixFlow multi-model API: $API_URL"
               echo "::notice title=MatrixFlow API endpoint::$API_URL/v1"
+              API_HOST="${API_URL#https://}"
+              echo "Checking Cloudflare edge DNS for $API_HOST (addresses are shared Cloudflare anycast edges, not a dedicated runner IP)."
+              for dns_try in $(seq 1 45); do
+                EDGE_IPS=$(getent ahosts "$API_HOST" | awk '{print $1}' | sort -u | paste -sd, - || true)
+                if [ -n "$EDGE_IPS" ]; then
+                  echo "Cloudflare edge IPs: $EDGE_IPS"
+                  echo "- Cloudflare edge IPs (shared anycast): $EDGE_IPS" >> "$GITHUB_STEP_SUMMARY"
+                  break
+                fi
+                sleep 2
+              done
+              if [ -z "${EDGE_IPS:-}" ]; then
+                echo "::warning::Tunnel hostname has not resolved in runner DNS yet; keeping the tunnel alive for external propagation checks."
+              fi
               break
             fi
             sleep 2
