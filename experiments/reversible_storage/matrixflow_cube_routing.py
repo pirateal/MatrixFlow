@@ -3,7 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib, json
 from pathlib import Path
-from matrixflow_lattice_reconstruction import MatrixFlowLattice, OUTPUT_MASK, REQUEST_BITS
+try:
+    from .matrixflow_lattice_reconstruction import MatrixFlowLattice, OUTPUT_MASK, REQUEST_BITS
+except ImportError:
+    from matrixflow_lattice_reconstruction import MatrixFlowLattice, OUTPUT_MASK, REQUEST_BITS
 
 @dataclass(frozen=True)
 class Cube:
