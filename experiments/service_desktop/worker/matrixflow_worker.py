@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """MatrixFlow Service Desktop worker heartbeat daemon (no remote command execution)."""
 import argparse
+import ctypes
 import hashlib
 import json
 import os
@@ -79,6 +80,7 @@ def inventory():
         "root_disk_free_mb": disk.free // (1024 * 1024),
         "hostname": socket.gethostname()[:128],
         "services": {"ollama": probe_ollama()},
+        "native_fp4_fabric": Path(os.getenv("MATRIXFLOW_FP4_LIBRARY", str(Path(__file__).with_name("libmatrixflow_fp4.so")))).is_file(),
     }
     capabilities = {
         "architecture": architecture,
@@ -112,6 +114,62 @@ def ensure_secure_url(url, allow_http_localhost=False):
 
 
 
+
+def load_fp4_library():
+    path = Path(os.getenv("MATRIXFLOW_FP4_LIBRARY", str(Path(__file__).with_name("libmatrixflow_fp4.so"))))
+    if not path.is_file():
+        raise RuntimeError("native MatrixFlow FP4 fabric is not installed on this worker")
+    library = ctypes.CDLL(str(path))
+    function = library.matrixflow_fp4_compute_shard
+    function.argtypes = [
+        ctypes.c_uint64, ctypes.c_size_t, ctypes.c_uint32,
+        ctypes.c_uint, ctypes.c_uint,
+        ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_double),
+    ]
+    function.restype = ctypes.c_int
+    return function
+
+
+def execute_fp4_shard(payload):
+    start = payload.get("start", 0)
+    count = payload.get("count")
+    seed = payload.get("seed", 1)
+    repetitions = payload.get("repetitions", 1)
+    mode_name = payload.get("mode", "alu4")
+    if type(start) is not int or not 0 <= start <= (1 << 64) - 1:
+        raise ValueError("FP4 shard start must be an unsigned 64-bit integer")
+    if type(count) is not int or not 1 <= count <= 1_048_576 or start + count > (1 << 64) - 1:
+        raise ValueError("FP4 shard count must be from 1 to 1048576 without index overflow")
+    if type(seed) is not int or not 0 <= seed <= 0xFFFFFFFF:
+        raise ValueError("FP4 shard seed must be an unsigned 32-bit integer")
+    if type(repetitions) is not int or not 1 <= repetitions <= 4096:
+        raise ValueError("FP4 shard repetitions must be from 1 to 4096")
+    modes = {"lut2": 0, "alu4": 1}
+    if mode_name not in modes:
+        raise ValueError("FP4 shard mode must be lut2 or alu4")
+    output_bytes = count * (2 if mode_name == "lut2" else 1)
+    output = (ctypes.c_uint8 * output_bytes)()
+    elapsed = ctypes.c_double()
+    compute = load_fp4_library()
+    status = compute(
+        start, count, seed, repetitions, modes[mode_name],
+        output, ctypes.byref(elapsed),
+    )
+    if status != 0:
+        raise RuntimeError("native FP4 fabric returned status " + str(status))
+    digest = hashlib.sha256(bytes(output)).hexdigest()
+    return {
+        "mode": mode_name,
+        "start": start,
+        "count": count,
+        "seed": seed,
+        "repetitions": repetitions,
+        "output_bytes": output_bytes,
+        "output_sha256": digest,
+        "elapsed_seconds": round(elapsed.value, 9),
+    }
+
+
 def execute_job(job):
     """Execute only explicitly supported, bounded built-in job types."""
     kind = job.get("job_type")
@@ -135,6 +193,8 @@ def execute_job(job):
                 count = ((limit - start) // number) + 1
                 sieve[start:limit + 1:number] = b"\x00" * count
         return {"limit": limit, "prime_count": sum(sieve), "elapsed_ms": round((time.monotonic() - started) * 1000, 3)}
+    if kind == "matrixflow.fp4_shard":
+        return execute_fp4_shard(payload)
     if kind == "matrixflow.fp4_truth_table":
         tables = []
         for descriptor in range(16):
