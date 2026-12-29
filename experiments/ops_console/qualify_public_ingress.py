@@ -575,8 +575,11 @@ def self_test() -> None:
     assert seen == ["localhost.run", "cloudflare"]
 
     seen.clear()
+    def verify_all(url, provider):
+        seen.append(provider)
+        return True
     assert verified_warm_standbys(
-        "pinggy", PROVIDER_ORDER, standby_processes, standby_urls, verify_standby
+        "pinggy", PROVIDER_ORDER, standby_processes, standby_urls, verify_all
     ) == ["localhost.run", "cloudflare"]
     assert seen == ["localhost.run", "cloudflare"]
 
