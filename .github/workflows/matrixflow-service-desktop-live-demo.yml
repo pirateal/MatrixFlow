@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: matrixflow-service-desktop-live-demo
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   live-demo:
@@ -161,28 +161,47 @@ jobs:
           printf '%s\n' "$URL" > "$RUNNER_TEMP/matrixflow-demo/connection.txt"
           echo "Cloudflare issued a candidate Quick Tunnel hostname; waiting for its DNS record and HTTPS health check before publishing it."
 
-      - name: Wait for Quick Tunnel DNS and verify HTTPS
+      - name: Wait for Quick Tunnel DNS and verify public IPv4 HTTPS
         run: |
           set -euo pipefail
           URL="$(cat "$RUNNER_TEMP/matrixflow-demo/connection.txt")"
-          HOST="${URL#https://}"
           PASS="$(cat "$RUNNER_TEMP/matrixflow-demo/operator-password.txt")"
+          if [ "$URL" != "$(cat "$RUNNER_TEMP/matrixflow-demo/connection.txt")" ]; then
+            echo "::error::The saved tunnel URL did not round-trip exactly."
+            exit 1
+          fi
+          case "$URL" in
+            https://*.trycloudflare.com) ;;
+            *) echo "::error::Unexpected Quick Tunnel URL format."; exit 1 ;;
+          esac
           READY=false
-          echo "Waiting up to 18 minutes for Cloudflare to publish ${HOST}."
-          for attempt in $(seq 1 54); do
-            DNS_JSON="$(curl -fsS --max-time 12 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=${HOST}&type=A" 2>/dev/null || printf '{}')"
-            DNS_READY="$(printf '%s' "$DNS_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("yes" if d.get("Status")==0 and any(x.get("type") in (1,5,28) and x.get("data") for x in d.get("Answer",[])) else "no")' 2>/dev/null || echo no)"
-            if [ "$DNS_READY" = "yes" ] && curl -fsS --connect-timeout 8 --max-time 15 -u "operator:$PASS" "$URL/healthz" >/dev/null 2>&1; then
+          echo "Waiting up to 14 minutes for public IPv4 HTTPS health on the same Quick Tunnel."
+          for attempt in $(seq 1 120); do
+            if ! kill -0 "$(cat "$RUNNER_TEMP/matrixflow-demo/cloudflared.pid")" 2>/dev/null; then
+              echo "::error::cloudflared exited before public health verification."
+              tail -n 80 "$RUNNER_TEMP/matrixflow-demo/cloudflared.log" || true
+              exit 1
+            fi
+            if curl --ipv4 --fail --silent --show-error \
+              --connect-timeout 2 --max-time 5 \
+              -u "operator:$PASS" "$URL/healthz" \
+              -o "$RUNNER_TEMP/matrixflow-demo/public-health.json" \
+              2>"$RUNNER_TEMP/matrixflow-demo/public-health.err"; then
               READY=true
-              echo "Verified DNS record and HTTPS controller health on attempt $attempt."
+              echo "Public IPv4 DNS + HTTPS + authenticated health check passed on attempt $attempt."
               break
             fi
-            echo "Tunnel DNS/HTTPS not ready yet (attempt $attempt/54); keeping the same tunnel open."
-            sleep 20
+            echo "Public IPv4 health not ready (attempt $attempt/120); retrying the same hostname."
+            sleep 2
           done
           if [ "$READY" != true ]; then
-            echo "::error::Quick Tunnel DNS and HTTPS health did not become ready within 18 minutes. No demo URL will be published."
-            tail -n 80 "$RUNNER_TEMP/matrixflow-demo/cloudflared.log" || true
+            echo "::error::Public IPv4 HTTPS health did not pass within the retry window. No demo URL will be published."
+            echo "IPv4 DNS lookup:"
+            getent ahostsv4 "\${URL#https://}" || true
+            echo "Last HTTPS error:"
+            cat "$RUNNER_TEMP/matrixflow-demo/public-health.err" || true
+            echo "cloudflared diagnostics:"
+            tail -n 100 "$RUNNER_TEMP/matrixflow-demo/cloudflared.log" || true
             exit 1
           fi
           {
@@ -190,17 +209,17 @@ jobs:
             echo
             echo "**Open the protected desktop:** $URL"
             echo
-            echo "**Browser gateway username:** `operator`"
+            echo "Browser gateway username: operator"
             echo
             echo "The gateway password is encrypted in the connection artifact; it is not printed in this public workflow."
             echo
             echo "Use the same password at the MatrixFlow application login."
             echo
-            echo "**Lifetime:** 45 minutes after DNS and HTTPS verification. Cancel this workflow run to shut it down sooner."
+            echo "**Lifetime:** 45 minutes after the external IPv4 HTTPS health check. Cancel this workflow run to shut it down sooner."
             echo
             echo "This is an ephemeral demonstration controller with temporary PostgreSQL storage, not the persistent hybrid deployment."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "VERIFIED_LIVE_DEMO $URL"
+          echo "VERIFIED_LIVE_DEMO_IPV4 $URL"
 
       - name: Publish encrypted demo connection details
         uses: actions/upload-artifact@v4
