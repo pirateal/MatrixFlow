@@ -14,6 +14,7 @@ The controller now supports:
 - A durable PostgreSQL job queue with worker claims, expiring leases, bounded retries and stored results.
 - Four allowlisted worker tasks: SHA-256, CPU prime sieve, FP4 truth-table generation and system inventory.
 - A browser Compute Laboratory view for submitting jobs and monitoring queue results.
+- Worker-local Ollama health/model discovery with an operator Service Manager view.
 
 The worker daemon is deliberately telemetry-only. It has no remote shell, arbitrary command, service-control or job-execution endpoint.
 
@@ -60,7 +61,7 @@ On the Stage 2 frontend/controller snapshot:
 
 ## What is proven
 
-The controller can persist worker identities, issue per-worker credentials, accept authenticated heartbeats, expose fresh telemetry, aggregate live CPU/RAM inventory, and persist/lease/retry/complete allowlisted distributed jobs. The daemon compiles and its four built-in tasks are covered by deterministic tests. The frontend builds and provides live worker metrics and a job submission/queue view.
+The controller can persist worker identities, issue per-worker credentials, accept authenticated heartbeats, expose fresh telemetry, aggregate live CPU/RAM inventory, discover worker-local Ollama/model inventory, and persist/lease/retry/complete allowlisted distributed jobs. The daemon compiles and its four built-in tasks are covered by deterministic tests. The frontend builds and provides live worker metrics and a job submission/queue view.
 
 ## What is not yet proven
 
