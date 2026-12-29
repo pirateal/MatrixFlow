@@ -5,6 +5,7 @@ from pathlib import Path
 
 from ingress_watchdog import (
     command_for,
+    fallback_provider_after_limit,
     endpoint_from_line,
     probe_endpoint,
     read_ready_state,
@@ -44,6 +45,10 @@ assert cloudflare_cmd[:2] == ["cloudflared", "tunnel"]
 assert "--url" in cloudflare_cmd and "http://127.0.0.1:8766" in cloudflare_cmd
 
 pinggy_cmd = command_for("pinggy", 8766)
+assert fallback_provider_after_limit("cloudflare", "pinggy", False) == "pinggy"
+assert fallback_provider_after_limit("pinggy", "cloudflare", False) == "cloudflare"
+assert fallback_provider_after_limit("cloudflare", "pinggy", True) is None
+assert fallback_provider_after_limit("cloudflare", "cloudflare", False) is None
 assert pinggy_cmd[0] == "ssh"
 assert "ServerAliveInterval=5" in pinggy_cmd
 assert "-R0:localhost:8766" in pinggy_cmd
