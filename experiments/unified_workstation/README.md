@@ -1,0 +1,115 @@
+# MatrixFlow Unified Workstation
+
+One local-first workstation that joins the previously separate Operations Console,
+Linux desktop, browser IDE, Ollama inference endpoint and MatrixFlow expert agents.
+
+## What is included
+
+- **Ubuntu XFCE desktop** in a Webtop container, with persistent configuration.
+- **Browser IDE** using Code-server. It opens the same persistent workspace tree used by the agents.
+- **Six specialist roles:** coordinator, architect, planner, coder, reviewer and operations.
+- **Ollama model inventory and pull controls** for Qwen 3 4B, Qwen 2.5 Coder 3B, Qwen 3 8B and Qwen 2.5 1.5B.
+- **Tool calling** for repository text inspection, system status, bounded MatrixFlow reference benchmarks and isolated workspace file operations.
+- **Persistent workspaces** under state/workspaces/<role>/.
+- **Start, restart and shutdown buttons** backed by a strict Docker Compose service allowlist.
+- **Eight-runner CI capacity test** to exercise eight independent GitHub-hosted CPU workers in parallel and aggregate their reports.
+
+The expert roles are separate system prompts routed to a tool-calling model. This is a
+Mixture-of-Experts-style agent council, not a claim that the base LLM itself is a
+sparse MoE architecture.
+
+## Start on Windows
+
+Requirements: Docker Desktop with Linux containers, Python 3.10+, and an Ollama host
+service for GPU-backed inference (recommended). Your existing Windows Ollama can
+use the RTX 3060. The optional bundled Ollama container is CPU-only.
+
+1. Open experiments/unified_workstation in the repository.
+2. Double-click start-local.bat.
+3. On first start, setup creates separate random passwords for the desktop and Code-server. Save them from the console output.
+4. The dashboard opens at http://127.0.0.1:8765.
+5. The Linux desktop is at http://127.0.0.1:3001; the browser IDE is at http://127.0.0.1:8443.
+6. In Models & inference, pull qwen3:4b and optionally qwen2.5-coder:3b. You can also use a previously installed model if it appears in the local Ollama inventory.
+
+On first start the script checks the existing host Ollama API at port 11434. If it is
+not reachable, it starts the optional CPU-only Ollama container on port 11435 and points
+the workstation at it. The bundled model can be pulled from the Models panel.
+
+## Linux launch
+
+From this directory:
+
+    python3 setup_local.py --ensure-env
+    docker compose up -d webtop code-server
+    python3 server.py
+
+If a local Ollama service is available at http://127.0.0.1:11434, the agent panel
+will discover its installed models. To use the bundled CPU-only service instead:
+
+    docker compose --profile bundled-llm up -d ollama
+    MATRIXFLOW_OLLAMA_BASE_URL=http://127.0.0.1:11435 MATRIXFLOW_BUNDLED_OLLAMA=1 python3 server.py
+
+## Agent operation model
+
+Each agent has a separate workspace. Model tool calls can:
+
+- list role workspaces;
+- read an approved text file from another agent's workspace;
+- write source/text proposals only inside the active role's own workspace;
+- read approved text files from the MatrixFlow repository;
+- inspect safe host and container status;
+- run a bounded 16/32/48/64-square integer matrix reference workload.
+
+They cannot execute shell commands, run arbitrary Python, modify the repository, access
+secrets, push to GitHub or merge code. The coder writes proposals in
+state/workspaces/coder/; the reviewer can inspect those files and writes its own
+review in state/workspaces/reviewer/. Use Code-server to inspect the artifacts and
+manually promote reviewed changes into the repository.
+
+The four-agent Council action invokes planner, architect, coder and reviewer
+sequentially. Running sequentially avoids loading several large models in RAM/VRAM at
+once. The coordinator and operations roles can be run separately.
+
+## Desktop controls
+
+The dashboard provides:
+
+- **Start:** docker compose up -d webtop code-server (and bundled Ollama if selected).
+- **Restart:** restarts the allowlisted desktop/editor/model services.
+- **Shutdown:** stops those services without killing the small loopback control process,
+  so the page stays available and its Start button can bring the environment back.
+
+The control plane invokes fixed argument arrays; it does not accept shell strings.
+The UI and control API bind to 127.0.0.1:8765 and reject non-loopback clients and
+cross-origin mutations. Desktop and IDE ports also bind to loopback.
+
+**Do not expose ports 8765, 3001, 8443 or 11434/11435 through a public Quick Tunnel.**
+A browser desktop and code editor are administrative access. A future remote deployment
+must use an owner-managed domain, authenticated access proxy, independent application
+authentication, durable host storage and verified restart/failover before being exposed.
+
+## Eight-runner experiment
+
+The workflow matrixflow-unified-workstation.yml starts eight independent
+ubuntu-24.04 GitHub-hosted jobs. Each executes the same deterministic CPU reference
+probe and returns host/architecture/resource metadata plus a checksum. An aggregate job
+requires all eight distinct reports and matching results.
+
+These are **ephemeral CI machines**, not eight permanent worker servers. They test
+parallel acquisition and result aggregation; they do not host the desktop or remain
+available after the workflow exits. If GitHub concurrency limits are reached, some
+jobs may queue.
+
+## Current scope and next engineering gates
+
+- The Linux desktop and browser IDE are Docker services on the selected local host.
+- Host Ollama can use the host GPU; the bundled Ollama fallback is CPU-only.
+- Agent workspaces persist on the host while the state/ directory is retained.
+- CI validates the API, Compose configuration, safe tools and eight-worker report path.
+- No live MatrixFlow overlay telemetry adapter or full remote runner scheduler is claimed
+  by this workstation release yet.
+- No code is automatically copied from agent workspaces into the repository; human
+  review remains required.
+
+For a fresh installation, the system does not invent live worker counts. It shows only
+the local host and Docker service state that it can actually inspect.
