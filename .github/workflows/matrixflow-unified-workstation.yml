@@ -1,0 +1,108 @@
+name: MatrixFlow Unified Workstation - Eight Runner Validation
+
+on:
+  push:
+    branches: [matrixflow-unified-workstation-v1]
+    paths:
+      - "experiments/unified_workstation/**"
+      - ".github/workflows/matrixflow-unified-workstation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-unified-workstation-validation
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Workstation API, security and Compose validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install YAML validation dependency
+        run: python -m pip install --disable-pip-version-check pyyaml
+      - name: Compile and run workstation regression tests
+        run: |
+          set -euo pipefail
+          python -m py_compile experiments/unified_workstation/server.py experiments/unified_workstation/setup_local.py experiments/unified_workstation/worker_probe.py
+          cd experiments/unified_workstation
+          python -m unittest -v
+      - name: Validate Compose boundaries
+        run: |
+          python - <<'PY'
+          import yaml
+          from pathlib import Path
+          p=Path("experiments/unified_workstation/docker-compose.yml")
+          d=yaml.safe_load(p.read_text())
+          services=d["services"]
+          assert {"webtop","code-server","ollama"} <= set(services)
+          assert services["ollama"]["profiles"] == ["bundled-llm"]
+          for name in ("webtop","code-server","ollama"):
+              ports=services[name].get("ports",[])
+              assert ports and all(str(x).startswith("127.0.0.1:") for x in ports), (name,ports)
+          assert "no-new-privileges:true" in services["webtop"]["security_opt"]
+          print("Compose service and loopback exposure checks passed.")
+          PY
+
+  runner-pool:
+    name: Independent CPU worker - ${{ matrix.worker }}
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker: [worker-01, worker-02, worker-03, worker-04, worker-05, worker-06, worker-07, worker-08]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run assigned MatrixFlow reference probe
+        env:
+          WORKER_ID: ${{ matrix.worker }}
+        run: python experiments/unified_workstation/worker_probe.py --worker-id "$WORKER_ID" --output-dir worker-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: worker-report-${{ matrix.worker }}
+          path: worker-results/${{ matrix.worker }}.json
+          if-no-files-found: error
+          retention-days: 14
+
+  aggregate:
+    name: Require all eight worker reports
+    needs: runner-pool
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: worker-report-*
+          path: combined-results
+          merge-multiple: true
+      - name: Validate complete and consistent worker set
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          expected={f"worker-{i:02d}" for i in range(1,9)}
+          records=[json.loads(p.read_text()) for p in Path("combined-results").glob("*.json")]
+          actual={r["worker_id"] for r in records}
+          if actual != expected:
+              raise SystemExit(f"worker report mismatch missing={sorted(expected-actual)} extra={sorted(actual-expected)}")
+          if len({r["checksum_sha256"] for r in records}) != 1:
+              raise SystemExit("workers did not produce identical deterministic results")
+          if any(r["status"] != "passed" or r["logical_cpus"] < 1 for r in records):
+              raise SystemExit("invalid worker report")
+          print(f"All {len(records)} independent CPU workers passed.")
+          for r in sorted(records,key=lambda x:x["worker_id"]):
+              print(r["worker_id"],r["machine"],r["logical_cpus"],r["elapsed_seconds"],"s")
+          print("Shared checksum:",records[0]["checksum_sha256"])
+          PY
