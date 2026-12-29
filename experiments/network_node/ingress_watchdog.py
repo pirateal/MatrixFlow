@@ -22,7 +22,9 @@ from secure_tls_stream import TLSByteStream, certificate_sha256
 
 _CLOUDFLARE_RE = re.compile(r"https://([A-Za-z0-9.-]+\.trycloudflare\.com)")
 _PINGGY_RE = re.compile(r"tcp://([A-Za-z0-9.-]+):(\d{1,5})")
-_PINGGY_HTTP_RE = re.compile(r"https://([A-Za-z0-9.-]+\.a\.pinggy\.link)")
+_PINGGY_HTTP_RE = re.compile(
+    r"https://([A-Za-z0-9.-]+(?:\\.free\\.pinggy\\.net|\\.run\\.pinggy-free\\.link|\\.a\\.pinggy\\.link))"
+)
 
 
 def endpoint_from_line(provider, line):

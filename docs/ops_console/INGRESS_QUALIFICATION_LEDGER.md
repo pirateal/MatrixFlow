@@ -151,3 +151,25 @@ The workflow was probing immediately after the hostname appeared in cloudflared'
 - Public dashboard qualification: **IN PROGRESS** at the latest observation.
 - The run follows Cloudflare Quick Tunnel with Pinggy HTTP aliases and localhost.run. It must still return HTTP 200 with the actual Operations Console page marker before a URL may be published.
 - No dashboard URL is verified by the results recorded above; the successful WSS test is not a static website test.
+
+
+## Static dashboard provider run — #52555072180
+
+- [GitHub Actions run #52555072180](https://github.com/pirateal/MatrixFlow/actions/runs/52555072180)
+- Preflight: **PASS** — dashboard assets/local HTTP and ingress qualifier self-tests passed.
+- Cloudflare: **FAIL** — same registered-edge but public hostname NXDOMAIN result, as described under run #52553744039.
+- Pinggy HTTP: SSH allocated the tunnel and DNS resolved through Cloudflare and Google DoH. The single chosen hostname returned HTTP 200 but not the dashboard page marker. The run did not try the second alias. This is an external HTTP wrong-page result; it is not a DNS failure and does not invalidate the separate MatrixFlow WSS/pinned-TLS pass.
+- localhost.run: SSH connected and DNS resolved. The parser mistakenly selected the welcome-banner URL `https://admin.localhost.run`. The actual allocated free endpoint appeared later as `https://46825b5628a808.app.lhr.life`. The probe therefore checked the wrong host and received a different HTTP 200 page. The free service also reported throttling. This does not establish that the actual allocated endpoint failed.
+- No dashboard URL was published.
+
+### Corrected public-site test
+
+The next qualification now:
+- matches localhost.run's actual rotating `*.app.lhr.life` hostname, not its informational admin URL;
+- collects every Pinggy hostname announced for one SSH tunnel and tries each alias;
+- sends Pinggy's documented `X-Pinggy-No-Screen: 1` header for the public HTTP probe;
+- requires A/AAAA answers independently from Cloudflare DoH and Google DoH before accepting HTTPS;
+- captures content type, final URL and a bounded response-body sample for a wrong-page diagnosis;
+- applies the same provider-aware HTTPS probe to keepalive checks.
+
+Pinggy documents that its free browser screening can be bypassed by the `X-Pinggy-No-Screen` request header: [Pinggy screening documentation](https://pinggy.io/docs/http_tunnels/screening/). localhost.run documents SSH-based HTTPS forwarding and rotating free domains: [localhost.run basics](https://localhost.run/docs).

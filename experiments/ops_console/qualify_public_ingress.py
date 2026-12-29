@@ -32,7 +32,7 @@ URL_PATTERNS = {
     "pinggy": re.compile(r"https://(?:[A-Za-z0-9.-]*\.free\.pinggy\.net|[A-Za-z0-9.-]*\.run\.pinggy-free\.link)"),
     # localhost.run currently announces a rotating app.lhr.life tunnel hostname.
     # Do not mistake documentation links such as admin.localhost.run for a tunnel.
-    "localhost.run": re.compile(r"https://[A-Za-z0-9-]+\.app\.lhr\.life"),
+    "localhost.run": re.compile(r"https://(?:[A-Za-z0-9-]+\.app\.lhr\.life|(?!admin\.)[A-Za-z0-9-]+\.localhost\.run)"),
 }
 
 
@@ -172,6 +172,52 @@ def wait_for_candidate_urls(
     return candidates
 
 
+def wait_for_urls(
+    provider: str,
+    process: subprocess.Popen[str],
+    output: queue.Queue[str | None],
+    timeout: int = 120,
+    settle_seconds: float = 2.5,
+    maximum: int = 4,
+) -> list[str]:
+    """Collect all distinct tunnel URLs announced by an SSH provider."""
+    deadline = time.monotonic() + timeout
+    urls: list[str] = []
+    last_candidate_at = None
+    while time.monotonic() < deadline:
+        if process.poll() is not None and output.empty():
+            if urls:
+                break
+            raise RuntimeError(f"{provider} process exited before publishing a tunnel URL")
+        remaining = deadline - time.monotonic()
+        if urls and last_candidate_at is not None:
+            remaining = min(remaining, max(0.05, settle_seconds - (time.monotonic() - last_candidate_at)))
+        try:
+            line = output.get(timeout=min(0.5, max(0.05, remaining)))
+        except queue.Empty:
+            if urls and last_candidate_at is not None and time.monotonic() - last_candidate_at >= settle_seconds:
+                break
+            continue
+        if line is None:
+            if process.poll() is not None:
+                break
+            continue
+        match = URL_PATTERNS[provider].search(line)
+        if not match:
+            continue
+        url = match.group(0).rstrip(".,)")
+        if url not in urls:
+            urls.append(url)
+            last_candidate_at = time.monotonic()
+            print(f"{provider} announced tunnel candidate {len(urls)}: {url}", flush=True)
+            if len(urls) >= maximum:
+                break
+    if not urls:
+        raise TimeoutError(f"{provider} did not announce a recognised tunnel URL within {timeout}s")
+    print(f"{provider} candidate URLs: {json.dumps(urls)}", flush=True)
+    return urls
+
+
 def _doh_query(endpoint: str, host: str, record_type: str) -> dict:
     params = urlencode({"name": host, "type": record_type})
     request = Request(
@@ -220,18 +266,27 @@ def dns_diagnostics(host: str) -> dict:
     return result
 
 
-def probe_once(url: str, timeout: float = 6) -> tuple[bool, str]:
-    request = Request(url + "/", headers={
+def probe_once(url: str, timeout: float = 6, provider: str | None = None) -> tuple[bool, str]:
+    headers = {
         "user-agent": "MatrixFlow-Operations-Console-Qualification/1",
         "accept": "text/html",
-    })
+    }
+    if provider == "pinggy":
+        # Bypass Pinggy's free-tier browser screening page for this synthetic
+        # HTTP-client probe, so the test reaches the dashboard origin.
+        headers["X-Pinggy-No-Screen"] = "1"
+    request = Request(url + "/", headers=headers)
     try:
         with urlopen(request, timeout=timeout) as response:
             body = response.read(512 * 1024)
             if response.status != 200:
                 return False, f"HTTP_{response.status}"
             if PAGE_MARKER not in body:
-                return False, "HTTP_200_WRONG_PAGE"
+                sample = " ".join(body[:220].decode("utf-8", errors="replace").split())
+                return False, (
+                    f"HTTP_200_WRONG_PAGE content_type={response.headers.get('Content-Type', 'unknown')} "
+                    f"final_url={response.geturl()} sample={sample[:140]}"
+                )
             return True, "HTTP_200_PAGE_MARKER_PASS"
     except HTTPError as exc:
         return False, f"HTTP_{exc.code}"
@@ -240,28 +295,65 @@ def probe_once(url: str, timeout: float = 6) -> tuple[bool, str]:
         return False, type(reason).__name__ + ": " + str(reason)[:180]
 
 
-def verify_public(url: str, timeout: int = 180) -> bool:
+def _resolver_has_address(diagnostics: dict, resolver: str) -> bool:
+    """Require an A or AAAA answer from the named independent DoH resolver."""
+    for record_type in ("A", "AAAA"):
+        item = diagnostics.get(f"{resolver}_{record_type}", {})
+        if item.get("status") != 0:
+            continue
+        for answer in item.get("answers", []):
+            rrtype, _, _value = answer.partition(":")
+            if rrtype in ("1", "28"):
+                return True
+    return False
+
+
+def verify_public(url: str, provider: str, timeout: int = 120) -> bool:
     host = urlsplit(url).hostname
     if not host:
         raise ValueError("invalid public URL: " + url)
-    print(f"Beginning external HTTPS qualification for {url}", flush=True)
-    dns_diagnostics(host)
+    print(f"Beginning external HTTPS qualification for {provider}: {url}", flush=True)
     deadline = time.monotonic() + timeout
     attempt = 0
-    last_error = "no request attempted"
+    last_error = "public DNS has not returned an address"
+    dns_ok = {"cloudflare": False, "google": False}
     while time.monotonic() < deadline:
         attempt += 1
-        ok, detail = probe_once(url, timeout=min(6, max(1, deadline - time.monotonic())))
-        last_error = detail
-        if attempt == 1 or attempt % 10 == 0 or ok:
-            print(f"HTTPS_CHECK attempt={attempt} host={host} result={detail}", flush=True)
-        if ok:
-            print(f"EXTERNAL_HTTPS_PASS provider_url={url}", flush=True)
-            dns_diagnostics(host)
-            return True
+        if attempt == 1 or attempt % 10 == 0:
+            diagnostics = dns_diagnostics(host)
+            dns_ok["cloudflare"] = _resolver_has_address(diagnostics, "cloudflare")
+            dns_ok["google"] = _resolver_has_address(diagnostics, "google")
+            print(
+                f"DNS_GATE host={host} Cloudflare={int(dns_ok['cloudflare'])} "
+                f"Google={int(dns_ok['google'])}",
+                flush=True,
+            )
+        if not all(dns_ok.values()):
+            last_error = (
+                f"DNS_NOT_READY Cloudflare={int(dns_ok['cloudflare'])} "
+                f"Google={int(dns_ok['google'])}"
+            )
+        else:
+            ok, detail = probe_once(
+                url,
+                timeout=min(8, max(1, deadline - time.monotonic())),
+                provider=provider,
+            )
+            last_error = detail
+            if ok:
+                print(f"EXTERNAL_HTTPS_PASS provider={provider} url={url}", flush=True)
+                return True
+        if attempt == 1 or attempt % 10 == 0:
+            print(
+                f"HTTPS_CHECK provider={provider} attempt={attempt} host={host} result={last_error}",
+                flush=True,
+            )
         time.sleep(min(2, max(0, deadline - time.monotonic())))
-    print(f"EXTERNAL_HTTPS_FAIL host={host} attempts={attempt} last_error={last_error}", flush=True)
-    dns_diagnostics(host)
+    print(
+        f"EXTERNAL_HTTPS_FAIL provider={provider} host={host} "
+        f"attempts={attempt} last_error={last_error}",
+        flush=True,
+    )
     return False
 
 
@@ -273,7 +365,7 @@ def qualify_cloudflare() -> tuple[subprocess.Popen[str], str] | None:
         process1, output1 = launch("cloudflare")
         first = process1
         url1 = wait_for_url("cloudflare", process1, output1)
-        if not verify_public(url1):
+        if not verify_public(url1, "cloudflare"):
             return None
         print("CLOUDFLARE_GENERATION_1_PASS", flush=True)
         stop_process(process1)
@@ -285,7 +377,7 @@ def qualify_cloudflare() -> tuple[subprocess.Popen[str], str] | None:
         if url1 == url2:
             print("CLOUDFLARE_REPLACEMENT_FAIL same hostname reused", flush=True)
             return None
-        if not verify_public(url2):
+        if not verify_public(url2, "cloudflare"):
             return None
         print(f"CLOUDFLARE_REPLACEMENT_PASS old={url1} new={url2}", flush=True)
         keep_second = True
@@ -303,20 +395,18 @@ def qualify_ssh_provider(provider: str) -> tuple[subprocess.Popen[str], str] | N
     keep_process = False
     try:
         process, output = launch(provider)
-        urls = wait_for_candidate_urls(provider, process, output)
+        urls = wait_for_urls(provider, process, output)
         for url in urls:
-            if verify_public(url, timeout=45):
+            print(f"Testing {provider} HTTPS candidate: {url}", flush=True)
+            if verify_public(url, provider):
                 print(f"{provider.upper().replace('.', '_')}_HTTPS_PASS url={url}", flush=True)
                 keep_process = True
                 return process, url
-            print(f"{provider.upper().replace('.', '_')}_CANDIDATE_REJECTED url={url}", flush=True)
+            print(f"{provider.upper().replace('.', '_')}_CANDIDATE_NOT_QUALIFIED url={url}", flush=True)
         return None
     finally:
-        # Caller retains a successful process; failed processes are retired.
         if process is not None and not keep_process:
             stop_process(process)
-
-
 def publish_pointer(provider: str, url: str) -> None:
     run_url = (
         os.environ.get("GITHUB_SERVER_URL", "https://github.com")
@@ -373,9 +463,15 @@ def self_test() -> None:
     assert "tcp@" not in " ".join(command_for("pinggy"))
     assert "free.pinggy.io" in command_for("pinggy")
     assert "nokey@localhost.run" in command_for("localhost.run")
+    assert _resolver_has_address({
+        "cloudflare_A": {"status": 0, "answers": ["5:alias.example.", "1:192.0.2.1"]},
+        "google_A": {"status": 3, "answers": []},
+    }, "cloudflare")
+    assert not _resolver_has_address({
+        "cloudflare_A": {"status": 3, "answers": []},
+        "cloudflare_AAAA": {"status": 0, "answers": []},
+    }, "cloudflare")
     print("PUBLIC_INGRESS_QUALIFIER_SELF_TEST_PASS")
-
-
 def _handle_termination(_signum, _frame) -> None:
     raise KeyboardInterrupt
 
@@ -425,7 +521,7 @@ def main() -> int:
             process = processes[selected]
             if process.poll() is not None:
                 raise RuntimeError(f"selected {selected} tunnel process exited")
-            ok, detail = probe_once(selected_url, timeout=8)
+            ok, detail = probe_once(selected_url, timeout=8, provider=selected)
             if ok:
                 failures = 0
                 print(f"KEEPALIVE_HTTPS_PASS provider={selected}", flush=True)

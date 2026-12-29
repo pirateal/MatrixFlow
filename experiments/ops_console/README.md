@@ -166,3 +166,10 @@ URL is published or selected.
 The public preview remains separate from the authenticated MatrixFlow worker
 overlay. Do not weaken internal authentication or routing to compensate for
 temporary public-ingress provider failures.
+
+
+### Latest public ingress test findings
+
+The current test harness now distinguishes a tunnel URL from the actual hostname assigned to the runner. Pinggy can announce more than one alias for one remote forward; localhost.run's welcome banner can mention `admin.localhost.run` before it prints the random `*.app.lhr.life` address. The qualifier now checks the assigned hostname(s), not the provider's documentation link.
+
+Pinggy's HTTP-mode test sends its documented `X-Pinggy-No-Screen: 1` header and then checks the actual page marker. Both Cloudflare and Google public DNS must independently return an A or AAAA address before the dashboard URL is accepted. A Pinggy MatrixFlow WSS + pinned-inner-TLS pass is recorded separately from the static dashboard HTTPS test.
