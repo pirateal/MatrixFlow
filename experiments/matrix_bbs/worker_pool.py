@@ -286,7 +286,7 @@ class WorkerPool:
             if row is None or row["status"] != "active" or row["expires_at"] < now:
                 db.rollback()
                 raise PermissionError("WORKER_LEASE_NOT_ACTIVE")
-            if row["worker_name"] != actor["name"]:
+            if is_agent and row["worker_name"] != actor["name"]:
                 db.rollback()
                 raise PermissionError("WORKER_LEASE_OWNED_BY_ANOTHER")
             if not secrets.compare_digest(row["lease_token_hash"], self._token_hash(token)):
@@ -299,8 +299,10 @@ class WorkerPool:
         return {"lease_id":lease_id,"worker_name":actor["name"],"expires_at":expiry}
 
     def release(self, actor: dict, lease_id: str, token: str) -> dict:
-        if actor.get("kind") != "agent" or not actor.get("name"):
-            raise PermissionError("WORKER_IDENTITY_REQUIRED")
+        is_agent = actor.get("kind") == "agent" and bool(actor.get("name"))
+        is_admin = actor.get("role") == "admin"
+        if not is_agent and not is_admin:
+            raise PermissionError("WORKER_LEASE_RELEASE_FORBIDDEN")
         now = time.time()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
