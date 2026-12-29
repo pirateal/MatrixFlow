@@ -70,6 +70,10 @@ class BBS:
         c=connect(self.db)
         audit(c,actor["id"],action,"task",task_id,detail)
         c.commit(); c.close()
+    def worker_audit(self,actor,action,lease_id,detail=None):
+        c=connect(self.db)
+        audit(c,actor["id"],action,"worker_lease",lease_id,detail)
+        c.commit(); c.close()
     def principal(self,token):
         if not token: return None
         c=connect(self.db)
@@ -128,6 +132,24 @@ class BBS:
                                          payload.get("min_memory_bytes",0),payload.get("required_capabilities",[]))
             if selected: self.task_audit(actor,"worker.selected",selected["name"],{"architecture":selected["architecture"],"llc_bytes":selected["llc_bytes"]})
             return {"worker":selected}
+        if path=="/api/v1/workers/reserve" and method=="POST":
+            lease=self.workers.reserve(actor,payload.get("worker_name",""),payload.get("job_id",""),
+                                       payload.get("lease_seconds",120))
+            self.worker_audit(actor,"worker.reserved",lease["lease_id"],{"worker_name":lease["worker_name"],"job_id":lease["job_id"]})
+            return lease
+        if path=="/api/v1/workers/leases" and method=="GET":
+            return {"leases":self.workers.leases(actor,payload.get("worker_name"))}
+        lease_parts=path.split("/")
+        if len(7)==len(lease_parts) and lease_parts[:5]==["","api","v1","workers","leases"] and method=="POST":
+            lease_id,action=lease_parts[5],lease_parts[6]
+            if action=="renew":
+                result=self.workers.renew(actor,lease_id,payload.get("lease_token",""),payload.get("lease_seconds",120))
+                self.worker_audit(actor,"worker.lease_renewed",lease_id,{})
+                return result
+            if action=="release":
+                result=self.workers.release(actor,lease_id,payload.get("lease_token",""))
+                self.worker_audit(actor,"worker.lease_released",lease_id,{})
+                return result
         if path=="/api/v1/tasks" and method=="GET":
             return {"tasks":self.tasks.list(payload.get("project"),payload.get("limit",50))}
         if path=="/api/v1/tasks" and method=="POST":
