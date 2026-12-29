@@ -115,7 +115,7 @@ jobs:
           sudo chmod 0640 /etc/nginx/.matrixflow-demo
           sudo tee /etc/nginx/sites-available/default >/dev/null <<'NGINX'
           server {
-              listen 8080;
+              listen 18765;
               server_name _;
               auth_basic "MatrixFlow temporary demo";
               auth_basic_user_file /etc/nginx/.matrixflow-demo;
@@ -134,16 +134,16 @@ jobs:
           sudo nginx -t
           sudo nginx
           for attempt in $(seq 1 20); do
-            if curl -fsS -u "operator:$PASS" http://127.0.0.1:8080/healthz >/dev/null; then break; fi
+            if curl -fsS -u "operator:$PASS" http://127.0.0.1:18765/healthz >/dev/null; then break; fi
             sleep 1
           done
-          curl -fsS -u "operator:$PASS" http://127.0.0.1:8080/healthz
+          curl -fsS -u "operator:$PASS" http://127.0.0.1:18765/healthz
 
       - name: Publish temporary HTTPS browser address
         id: tunnel
         run: |
           set -euo pipefail
-          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 >"$RUNNER_TEMP/matrixflow-demo/cloudflared.log" 2>&1 &
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:18765 >"$RUNNER_TEMP/matrixflow-demo/cloudflared.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/matrixflow-demo/cloudflared.pid"
           URL=""
           for attempt in $(seq 1 90); do
