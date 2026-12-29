@@ -182,7 +182,7 @@ def test_failed_job_is_requeued_until_attempt_limit(client):
     assert failed_again.json()["status"] == "FAILED"
 
 
-def test_worker_daemon_builtin_tasks_are_bounded_and_deterministic():
+def test_worker_daemon_builtin_tasks_are_bounded_and_deterministic(monkeypatch):
     worker_path = Path(__file__).resolve().parents[1] / "worker" / "matrixflow_worker.py"
     spec = importlib.util.spec_from_file_location("matrixflow_worker", worker_path)
     worker = importlib.util.module_from_spec(spec)
@@ -198,6 +198,23 @@ def test_worker_daemon_builtin_tasks_are_bounded_and_deterministic():
     assert truth["function_count"] == 16
     assert truth["truth_tables"][0]["outputs"] == [0, 0, 0, 0]
     assert truth["truth_tables"][15]["outputs"] == [1, 1, 1, 1]
+
+
+    class FakeOllamaResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _limit):
+            return b'{"models":[{"name":"lfm2.5:8b","size":1234}]}'
+
+    monkeypatch.setattr(worker.urllib.request, "urlopen", lambda *_args, **_kwargs: FakeOllamaResponse())
+    ollama = worker.probe_ollama()
+    assert ollama["state"] == "RUNNING"
+    assert ollama["model_count"] == 1
+    assert ollama["models"][0]["name"] == "lfm2.5:8b"
 
     with pytest.raises(ValueError):
         worker.execute_job({"job_type": "matrixflow.cpu_primes", "payload": {"limit": 999999999}})
