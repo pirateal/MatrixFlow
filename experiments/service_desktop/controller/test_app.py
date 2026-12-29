@@ -40,7 +40,7 @@ def test_operator_login_and_worker_enrollment(client):
     credential = enrolled.json()["worker_credential"]
     assert len(credential) >= 40
     workers = client.get("/api/v1/workers").json()["workers"]
-    assert workers[0]["state"] == "STALE"
+    assert workers[0]["state"] == "ENROLLED"
     logout = client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": csrf})
     assert logout.status_code == 200
     assert client.get("/api/v1/workers").status_code == 401
