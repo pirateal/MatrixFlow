@@ -22,6 +22,7 @@ OPTIONAL_KEYS = {
     "bbs_read_messages": set(),
 }
 THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
+GRANITE_TOOL_BLOCK = re.compile(r"<tool_call>\\s*(.*?)\\s*</tool_call>", re.DOTALL)
 LFM2_BLOCK = re.compile(
     r"<\\|tool_call_start\\|>\\s*(.*?)\\s*<\\|tool_call_end\\|>",
     re.DOTALL,
@@ -111,6 +112,22 @@ def extract_tool_calls(message: dict[str, Any],
         calls: list[dict[str, Any]] = []
         for block in blocks:
             calls.extend(_parse_pythonic(block, allowed))
+        return calls
+
+    # Granite 4's Ollama template wraps JSON function-call objects in
+    # <tool_call>...</tool_call>. Parse only the enclosed JSON object.
+    granite_blocks = GRANITE_TOOL_BLOCK.findall(content)
+    if granite_blocks:
+        calls: list[dict[str, Any]] = []
+        for block in granite_blocks:
+            try:
+                payload = json.loads(block)
+            except json.JSONDecodeError as exc:
+                raise ValueError("GRANITE_TOOL_CALL_JSON_INVALID") from exc
+            if not isinstance(payload, dict) or "name" not in payload:
+                raise ValueError("GRANITE_TOOL_CALL_OBJECT_INVALID")
+            args = payload.get("arguments", payload.get("parameters", {}))
+            calls.append(_normalise(payload["name"], args, allowed))
         return calls
 
     try:
