@@ -154,3 +154,17 @@ Stage 1 passes only if:
 ## 12. Deferred features
 
 Not in Stage 1: physical tape hardware, robotic cartridge management, ECC/parity repair, encryption/key management, compression claims, executable formula plugins, distributed replication, Cloudflare exposure, network transport, full 6D spatial query engine, and production filesystem integration.
+
+
+## 13. Stage 2A — bounded computational codec
+
+Stage 2A adds an independently tested representation candidate; it does not yet change MFVOL2 on-disk record types or the Stage 1 controller's raw-block read/write path.
+
+- Formula registry ID 1 is a fixed 2D byte-lattice recurrence, with a 256-byte seed and a maximum logical block size of 256 KiB.
+- The codec stores a fixed envelope, formula ID, seed and sparse XOR residual. The envelope carries explicit seed and residual lengths.
+- The decoder accepts only the closed numeric registry ID. It does not evaluate expressions, import modules, load plugins, or execute volume-supplied code.
+- Residual varints must be canonical; positions must be strictly increasing and in range; truncation, trailing bytes, unknown IDs and oversized inputs are rejected.
+- The selector chooses the computational representation only when its complete encoded payload is smaller than the raw block. Otherwise it returns the raw bytes unchanged.
+- Exact reconstruction is checked before a candidate is returned. SHA-256 values are reported for source and reconstructed bytes.
+
+The Stage 2A test corpus covers formula-only data, sparse modifications, deterministic random data, raw fallback, unknown formula IDs and malformed residuals. This stage proves a bounded codec candidate, not yet its integration into MFVOL2 record framing, generation history or controller navigation. The next gate is to add a typed computed-block record whose dependencies are self-contained and whose reads pass through the existing controller API.
