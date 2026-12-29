@@ -59,7 +59,9 @@ jobs:
           python experiments/reversible_storage/test_tape_volume.py
           python experiments/reversible_storage/test_mfvol2_controller.py
           python experiments/reversible_storage/test_mfvol2_computational_codec.py
-          python experiments/reversible_storage/test_mfvol2_computed_records.py
+          mkdir -p "reversible-results/${{ matrix.profile }}/mfvol2"
+          python experiments/reversible_storage/test_mfvol2_computed_records.py \
+            --output "reversible-results/${{ matrix.profile }}/mfvol2/computed-record-report.json"
           python experiments/reversible_storage/test_reversible_wavelet.py
           python experiments/reversible_storage/test_fp4_state_lattice_codec.py
       - name: Regenerate and verify exact 8K Mandelbrot baseline
@@ -161,3 +163,6 @@ jobs:
           python experiments/reversible_storage/compare_seed_lattice.py \
             artifacts/matrixflow-reversible-storage-ubuntu-x64/seed-lattice/report.json \
             artifacts/matrixflow-reversible-storage-ubuntu-arm64/seed-lattice/report.json
+          python experiments/reversible_storage/compare_mfvol2_computed_records.py \
+            artifacts/matrixflow-reversible-storage-ubuntu-x64/mfvol2/computed-record-report.json \
+            artifacts/matrixflow-reversible-storage-ubuntu-arm64/mfvol2/computed-record-report.json
