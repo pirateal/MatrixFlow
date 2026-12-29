@@ -18,7 +18,7 @@ jobs:
   live-demo:
     name: Temporary protected browser desktop
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 75
     steps:
       - name: Check out MatrixFlow
         uses: actions/checkout@v4
@@ -28,14 +28,15 @@ jobs:
         env:
           DEMO_PUBLIC_KEY: |
             -----BEGIN PUBLIC KEY-----
-            MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6HavkUBMaMM+NpUQl/z4
-            NEiqA3cS/IwaRf4DtzeCq9lJ+vVeiU3eXzPM3/pXjOXX9siGvRSR+euTDTExLrR6
-            tW/t2d6gxc6N96DLvyANrbW3Qpxiy2Pvj9LKYtEDsER5jrvHsFYaVgPG9+liwDwi
-            6VJqkgcHmqiIl6R58foBxSxokn0rvFL0ytaCFl/dc+5fYB3Musm/bf6vk7CwUPrG
-            EGsErtXRV6sFIyPx2IPmnTtE8HlntYMJjUUBoWs5G+PZ9tnvrga+1JiV6SvudDgx
-            /m/qjMeSZYY/qxeiFQvK30j/muUxh347uL9v15HM8lPnQquLJjzQnGp7KZhF9SXV
-            HC0+ZCHe+icHEh+poGx1de20iNJSXz9dFDlRQyHQA0KUIuIlVc+36L6UVCto50Rg
-            4nycaVNWooBpUD/q/fo/LYbg1m2FK0BIybpqErMTPXsK63pdsinTaVUGa/PpIWzU6rqSAmKJWljREABah9z5k5qKFtkv0gjuLR+FaZ1Y19+7AgMBAAE=
+            MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAsA1FCRniQsDQuyjQPx88
+            9hc+bk9rFgd3uhmX6p0VawReR6qGUkDbPeCgaOLMHzdYdQBOIXMPmvRwyjPdAt0+
+            ukNYb9tjOdoGU6zO5Wv97DEfq1UE1RRRJT72FEOUz9bxTVpM75BIfzIoDverdmd+
+            AjdQWgnhLNmMxCge//D/GI6aA2O11NXl7p3JKMMZbbqW/gCdwaV+MkEC/cZ1voxF
+            fju9MVVLF96iA6IEZ61CieRBuwb8/6ei0DBGjZpZDyeR8ieutO8TVF6FSUQfYL6E
+            7v/zNGWemv/kl8ZJ2ZwDt3y8vzDb6BoG8CymRk7nav8F7qWuoXRXr+vy49RhZCyo
+            u+nqrUfmPYxcsclPuUSV1UuC/Owh2Dw3byl73OYwYvWxorSOp6GuvuA3NMtssjnb
+            R7AuojNw+w+iYPiXillK6Z6ZkVKt8Kz5/wjuqIkxnQTQ/0nu0iqtRrTDIBtgvzro
+            mYtmWdly1whRk14RxOvzIlLqmM5vQwBPShx8RYpwcLlzAgMBAAE=
             -----END PUBLIC KEY-----
         run: |
           set -euo pipefail
@@ -158,47 +159,58 @@ jobs:
             exit 1
           fi
           printf '%s\\n' "$URL" > "$RUNNER_TEMP/matrixflow-demo/connection.txt"
+          echo "Cloudflare issued a candidate Quick Tunnel hostname; waiting for its DNS record and HTTPS health check before publishing it."
+
+      - name: Wait for Quick Tunnel DNS and verify HTTPS
+        run: |
+          set -euo pipefail
+          URL="$(cat "$RUNNER_TEMP/matrixflow-demo/connection.txt")"
+          HOST="${URL#https://}"
+          PASS="$(cat "$RUNNER_TEMP/matrixflow-demo/operator-password.txt")"
+          READY=false
+          echo "Waiting up to 18 minutes for Cloudflare to publish ${HOST}."
+          for attempt in $(seq 1 54); do
+            DNS_JSON="$(curl -fsS --max-time 12 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=${HOST}&type=A" 2>/dev/null || printf '{}')"
+            DNS_READY="$(printf '%s' "$DNS_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("yes" if d.get("Status")==0 and any(x.get("type") in (1,5,28) and x.get("data") for x in d.get("Answer",[])) else "no")' 2>/dev/null || echo no)"
+            if [ "$DNS_READY" = "yes" ] && curl -fsS --connect-timeout 8 --max-time 15 -u "operator:$PASS" "$URL/healthz" >/dev/null 2>&1; then
+              READY=true
+              echo "Verified DNS record and HTTPS controller health on attempt $attempt."
+              break
+            fi
+            echo "Tunnel DNS/HTTPS not ready yet (attempt $attempt/54); keeping the same tunnel open."
+            sleep 20
+          done
+          if [ "$READY" != true ]; then
+            echo "::error::Quick Tunnel DNS and HTTPS health did not become ready within 18 minutes. No demo URL will be published."
+            tail -n 80 "$RUNNER_TEMP/matrixflow-demo/cloudflared.log" || true
+            exit 1
+          fi
           {
-            echo "## MatrixFlow Service Desktop — live demo"
+            echo "## MatrixFlow Service Desktop — verified live demo"
             echo
             echo "**Open the protected desktop:** $URL"
             echo
             echo "**Browser gateway username:** `operator`"
             echo
-            echo "The one-time password is in the encrypted connection artifact, not in this summary."
+            echo "The gateway password is encrypted in the connection artifact; it is not printed in this public workflow."
             echo
-            echo "After the browser gateway prompt, sign in again with the same password in MatrixFlow."
+            echo "Use the same password at the MatrixFlow application login."
             echo
-            echo "**Lifetime:** up to 45 minutes. Cancel this workflow run to shut it down sooner."
+            echo "**Lifetime:** 45 minutes after DNS and HTTPS verification. Cancel this workflow run to shut it down sooner."
             echo
-            echo "Cloudflare Quick Tunnel DNS can take a few minutes to propagate after the URL is issued."
-            echo
-            echo "This is an ephemeral demonstration controller with temporary PostgreSQL storage. It is not the persistent hybrid deployment."
+            echo "This is an ephemeral demonstration controller with temporary PostgreSQL storage, not the persistent hybrid deployment."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "LIVE_DEMO_READY $URL"
+          echo "VERIFIED_LIVE_DEMO $URL"
 
-      - name: Check temporary tunnel reachability
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          URL="$(cat "$RUNNER_TEMP/matrixflow-demo/connection.txt")"
-          HOST="${URL#https://}"
-          READY=false
-          for attempt in $(seq 1 90); do
-            if getent ahosts "$HOST" >/dev/null 2>&1 && curl -fsS -u "operator:$(cat "$RUNNER_TEMP/matrixflow-demo/operator-password.txt")" "$URL/healthz" >/dev/null 2>&1; then
-              READY=true
-              break
-            fi
-            sleep 2
-          done
-          if [ "$READY" = true ]; then
-            echo "LIVE_DEMO_REACHABLE $URL"
-            echo "### Tunnel health: reachable" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::warning::The tunnel is connected, but the hostname has not passed the DNS/HTTP check yet. The demo remains online; retry the address shortly."
-            echo "### Tunnel health: pending DNS/edge propagation" >> "$GITHUB_STEP_SUMMARY"
-            tail -n 30 "$RUNNER_TEMP/matrixflow-demo/cloudflared.log" || true
-          fi
+      - name: Publish encrypted demo connection details
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-service-desktop-demo-connection
+          path: |
+            ${{ runner.temp }}/matrixflow-demo/connection.txt
+            ${{ runner.temp }}/matrixflow-demo/password.enc
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Publish encrypted demo connection details
         uses: actions/upload-artifact@v4
