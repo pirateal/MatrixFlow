@@ -5,7 +5,7 @@ This service exposes models qualified by the 2026-12-29 four-thread / 16-GiB CPU
 ## Runtime policy
 
 - Four CPU threads, 4096-token context, CPU-only.
-- All selectable model weights are downloaded and retained on runner disk.
+- All selectable model weights are downloaded and retained on runner disk. The prior qualification runner reported a 145-GB root filesystem with 85 GB free before model downloads; the deployment workflow requires at least 55 GB free before provisioning.
 - Exactly one model is loaded in RAM at a time.
 - Model switching is serialized with inference. A switch waits for the current request, unloads the old model, warms the selected model, and then makes it active.
 - A failed switch attempts to restore the previously active model.
