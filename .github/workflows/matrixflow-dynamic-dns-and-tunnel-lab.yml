@@ -447,16 +447,16 @@ jobs:
           data = bytes((i * 37 + 11) & 0xff for i in range(1024 * 1024))
           pathlib.Path(sys.argv[1]).write_bytes(data)
           PY
-          python -m http.server 8443 --bind 127.0.0.1 --directory "$RUNNER_TEMP/wisper-origin" \
+          python -m http.server 8445 --bind 127.0.0.1 --directory "$RUNNER_TEMP/wisper-origin" \
             > "$RUNNER_TEMP/wisper-origin.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/wisper-origin.pid"
           for n in $(seq 1 20); do
-            if curl --silent --fail http://127.0.0.1:8443/health | grep -q MATRIXFLOW_GOST_WISPER_HEALTH_V1; then break; fi
+            if curl --silent --fail http://127.0.0.1:8445/health | grep -q MATRIXFLOW_GOST_WISPER_HEALTH_V1; then break; fi
             sleep 1
           done
           TUNNEL_ID=$(python -c 'import uuid; print(uuid.uuid4())')
           "$RUNNER_TEMP/bin/gost" \
-            -L "rtcp://:0/127.0.0.1:8443" \
+            -L "rtcp://:0/127.0.0.1:8445" \
             -F "tunnel+wss://wisper.gost.run:443?tunnel.id=$TUNNEL_ID" \
             > "$RUNNER_TEMP/gost-wisper.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/gost-wisper.pid"
