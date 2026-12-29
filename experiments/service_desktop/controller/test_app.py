@@ -5,6 +5,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import create_app
+from sqlalchemy.orm import sessionmaker
+from mux_bridge import validate_worker_credential, worker_proof
 
 
 @pytest.fixture()
@@ -245,3 +247,23 @@ def test_worker_service_inventory_is_operator_visible_and_stale_safe(client):
     assert ollama["service_id"] == "ollama"
     assert ollama["state"] == "RUNNING"
     assert ollama["model_count"] == 2
+
+
+def test_mux_auth_uses_per_worker_credential_and_nonce(client):
+    enrolled = client.post(
+        "/api/v1/workers/enroll",
+        headers={"Authorization": "Bearer test-worker-enrollment-token-123456"},
+        json={"worker_id": "worker-mux-auth", "display_name": "Mux auth worker", "architecture": "x86_64"},
+    )
+    credential = enrolled.json()["worker_credential"]
+    session_factory = sessionmaker(bind=client.app.state.engine)
+    assert validate_worker_credential(session_factory, "worker-mux-auth", credential)
+    assert not validate_worker_credential(session_factory, "worker-mux-auth", "x" * 64)
+    assert validate_worker_credential(
+        session_factory, "worker-mux-auth", "test-worker-enrollment-token-123456",
+        "test-worker-enrollment-token-123456",
+    )
+    proof_a = worker_proof(credential, "nonce-a", "worker-mux-auth")
+    proof_b = worker_proof(credential, "nonce-b", "worker-mux-auth")
+    assert proof_a != proof_b
+    assert proof_a != worker_proof(credential, "nonce-a", "worker-other")
