@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """MFVOL2 Stage 3 prototype: tile-wise adaptive exact representation selection.
 
+Cross-architecture validation is performed by the storage research workflow.
+
 Each tile independently compares raw bytes against the closed Stage 2A
 seed/formula/XOR-residual candidate. Per-tile descriptor bytes are charged
 before selection. This is a research benchmark, not yet an MFVOL2 disk format.
