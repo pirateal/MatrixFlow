@@ -110,10 +110,14 @@ The run validates the four-runner IPv4 overlay over the temporary Cloudflare Qui
 
 The earlier local preflight run `52441941519` passed all 12 steps. A preceding integration test had failed because it did not supply the controller TLS certificate and key. The test was corrected to generate a temporary certificate and pin its SHA-256 fingerprint on both workers. The security requirement was retained, not disabled.
 
+### Resilience test coverage
+
+Added `reverse_tcp_bridge_resilience_test.py` to the short preflight. It injects a DNS-over-HTTPS resolver failure followed by a successful fallback, verifies retry after a transient WebSocket connection error, confirms expired and wrong-commit rendezvous entries are skipped, and confirms stale-only rendezvous data times out. These are deterministic fault-injection/unit tests; they do not yet simulate a live relay outage or a worker reconnecting across a newly authenticated session.
+
 ### Remaining work
 
-1. Test delayed DNS propagation and transient ingress failure without weakening TLS pinning or worker authentication.
-2. Add explicit reconnection and stale-run rendezvous rejection tests.
+1. Exercise delayed DNS propagation and an actual temporary ingress outage in a bounded hosted-runner test, without weakening TLS pinning or worker authentication.
+2. Add an end-to-end worker reconnect test proving that reconnection repeats TLS pinning and worker authentication and cannot reuse a stale run record.
 3. Benchmark small, medium and sustained bidirectional transfers; record throughput, latency, CPU and relay overhead.
 4. Design stable Cloudflare ingress/access policy separately from the temporary Quick Tunnel used for qualification.
 5. Only then progress to production external exposure and distributed compute scheduling.
