@@ -899,7 +899,7 @@ def _worker_main_once(args):
             }), flush=True)
             time.sleep(max(2.0, float(args.inject_disconnect_delay)))
             mux.close(graceful=False)
-            return
+            return int(rendezvous["generation"])
 
         if args.dual_ic_test:
             benchmark_done = threading.Event()
@@ -1112,46 +1112,65 @@ def _worker_main_once(args):
         if dual_ic_server is not None:
             dual_ic_server.shutdown()
             dual_ic_server.server_close()
+    return int(rendezvous["generation"])
 
 
 def worker_main(args):
-    """Run complete overlay generations, recreating local TUN state each time."""
+    """Follow authenticated controller generations and stop after the final one."""
     max_generations = max(1, int(args.max_generations))
-    for generation_index in range(max_generations):
-        deadline = time.monotonic() + max(30, int(args.recovery_timeout))
-        attempt = 0
-        while True:
-            attempt += 1
-            try:
-                print(json.dumps({
-                    "event": "WORKER_GENERATION_ATTEMPT",
-                    "worker": args.node_id,
-                    "generation_index": generation_index + 1,
-                    "attempt": attempt,
-                }), flush=True)
-                _worker_main_once(args)
-                break
-            except Exception as exc:
-                # A peer or controller failure can interrupt generation 1
-                # before its full probe report. Keep the worker process alive
-                # and retry rendezvous until the controller publishes the
-                # replacement generation, subject to the bounded deadline.
-                if time.monotonic() >= deadline:
-                    raise
-                print(json.dumps({
-                    "event": "WORKER_REJOIN_RETRY",
-                    "worker": args.node_id,
-                    "generation_index": generation_index + 1,
-                    "error": type(exc).__name__,
-                    "detail": str(exc)[:160],
-                }), flush=True)
-                time.sleep(min(3.0, 0.5 * attempt))
-        if generation_index + 1 < max_generations:
+    completed_generation = 0
+    deadline = time.monotonic() + max(30, int(args.recovery_timeout))
+    attempt = 0
+    while completed_generation < max_generations:
+        attempt += 1
+        try:
+            print(json.dumps({
+                "event": "WORKER_GENERATION_ATTEMPT",
+                "worker": args.node_id,
+                "generation_index": completed_generation + 1,
+                "attempt": attempt,
+            }), flush=True)
+            observed_generation = int(_worker_main_once(args))
+            if observed_generation <= completed_generation:
+                raise RuntimeError(
+                    f"stale controller generation {observed_generation}; "
+                    f"already completed {completed_generation}"
+                )
+            if observed_generation > max_generations:
+                raise RuntimeError(
+                    f"controller generation {observed_generation} exceeds "
+                    f"configured maximum {max_generations}"
+                )
+            completed_generation = observed_generation
             print(json.dumps({
                 "event": "WORKER_GENERATION_SESSION_CLOSED",
                 "worker": args.node_id,
-                "generation_index": generation_index + 1,
+                "generation_index": completed_generation,
             }), flush=True)
+            deadline = time.monotonic() + max(30, int(args.recovery_timeout))
+            attempt = 0
+        except Exception as exc:
+            # Retry failed sessions against the newest rendezvous, but never
+            # count a failed connection attempt as a completed generation.
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"{args.node_id} could not join generation "
+                    f"{completed_generation + 1} before recovery deadline: {exc}"
+                ) from exc
+            print(json.dumps({
+                "event": "WORKER_REJOIN_RETRY",
+                "worker": args.node_id,
+                "generation_index": completed_generation + 1,
+                "attempt": attempt,
+                "error": type(exc).__name__,
+                "detail": str(exc)[:160],
+            }), flush=True)
+            time.sleep(min(3.0, 0.5 * attempt))
+    print(json.dumps({
+        "event": "WORKER_ALL_GENERATIONS_COMPLETE",
+        "worker": args.node_id,
+        "generation": completed_generation,
+    }), flush=True)
     return 0
 
 
