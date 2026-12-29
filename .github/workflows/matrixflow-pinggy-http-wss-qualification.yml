@@ -1,0 +1,45 @@
+name: MatrixFlow Pinggy HTTP — WSS and pinned TLS qualification
+
+on:
+  push:
+    branches: [matrixflow-pinggy-http-wss-qualification-v1]
+    paths:
+      - "experiments/network_node/ingress_watchdog.py"
+      - "experiments/network_node/ingress_watchdog_test.py"
+      - "experiments/network_node/qualify_pinggy_http_wss.py"
+      - "experiments/network_node/reverse_tcp_bridge.py"
+      - "experiments/network_node/secure_tls_stream.py"
+      - ".github/workflows/matrixflow-pinggy-http-wss-qualification.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-pinggy-http-wss-qualification
+  cancel-in-progress: true
+
+jobs:
+  pinggy-http-wss:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile MatrixFlow ingress modules and run unit tests
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            experiments/network_node/ingress_watchdog.py \
+            experiments/network_node/reverse_tcp_bridge.py \
+            experiments/network_node/secure_tls_stream.py \
+            experiments/network_node/qualify_pinggy_http_wss.py
+          python experiments/network_node/ingress_watchdog_test.py
+          python experiments/network_node/ingress_watchdog_tls_integration_test.py
+      - name: Test real public Pinggy HTTP tunnel, WebSocket upgrade and pinned inner TLS
+        run: |
+          set -euo pipefail
+          python -u experiments/network_node/qualify_pinggy_http_wss.py \
+            --startup-timeout 120 --probe-timeout 60
