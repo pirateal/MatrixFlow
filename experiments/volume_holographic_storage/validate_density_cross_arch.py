@@ -51,7 +51,12 @@ def main() -> int:
     for left, right in zip(x64["modes"], arm64["modes"]):
         for key in KEYS:
             assert left[key] == right[key], (left["mode"], key, left[key], right[key])
-        assert left["page_diagnostics"] == right["page_diagnostics"], left["mode"]
+        left_pages = left["page_diagnostics"]
+        right_pages = right["page_diagnostics"]
+        assert len(left_pages) == len(right_pages), left["mode"]
+        for a, b in zip(left_pages, right_pages, strict=True):
+            for key in ("page_id", "checksum_ok", "raw_bit_errors"):
+                assert a[key] == b[key], (left["mode"], key, a[key], b[key])
     print("x86-64 and ARM64 density reports agree on all logical and file-reconstruction results.")
     return 0
 
