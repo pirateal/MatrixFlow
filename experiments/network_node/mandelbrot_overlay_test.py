@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Local end-to-end tests for bounded Mandelbrot tile transport and assembly."""
 import hashlib
+import struct
+import tempfile
 import threading
+from pathlib import Path
 
 from mandelbrot_overlay import (
     MandelbrotTileServer,
@@ -62,19 +65,26 @@ def main():
             worker: server.server_address[1]
             for worker, (server, _thread) in servers.items()
         }
-        report = run_distributed_mandelbrot(
-            {
-                "worker-01": "127.0.0.1",
-                "worker-02": "127.0.0.1",
-                "worker-03": "127.0.0.1",
-                "worker-04": "127.0.0.1",
-            },
-            image_width=160,
-            image_height=120,
-            max_iter=64,
-            ports=port_map,
-            timeout=10,
-        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            image_path = str(Path(temp_dir) / "matrixflow-test.png")
+            report = run_distributed_mandelbrot(
+                {
+                    "worker-01": "127.0.0.1",
+                    "worker-02": "127.0.0.1",
+                    "worker-03": "127.0.0.1",
+                    "worker-04": "127.0.0.1",
+                },
+                image_width=160,
+                image_height=120,
+                max_iter=64,
+                ports=port_map,
+                timeout=10,
+                image_path=image_path,
+            )
+            png = Path(image_path).read_bytes()
+            assert png.startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+            assert struct.unpack(">II", png[16:24]) == (160, 120)
+            assert report["image_file"]["image_file_bytes"] == len(png)
         assert report["total_pixels"] == 160 * 120
         assert report["image_sha256"] == report["reference_sha256"]
         assert set(report["tiles"]) == {
