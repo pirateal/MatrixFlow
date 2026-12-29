@@ -6,10 +6,25 @@ import threading
 import unittest
 from pathlib import Path
 
-from direct_quic_transport import create_server_identity, run_quic_transport
+from direct_quic_transport import (
+    create_server_identity,
+    make_quic_stream_auth_frame,
+    quic_stream_auth_tag,
+    run_quic_transport,
+    verify_quic_stream_auth_frame,
+)
 
 
 class DirectQuicTransportTests(unittest.TestCase):
+    def test_quic_stream_auth_tag_is_bound_to_session_and_stream(self):
+        key = b"q" * 32
+        frame = make_quic_stream_auth_frame(key, "run-1", 12)
+        self.assertTrue(verify_quic_stream_auth_frame(frame, key, "run-1", 12))
+        self.assertFalse(verify_quic_stream_auth_frame(frame, b"z" * 32, "run-1", 12))
+        self.assertFalse(verify_quic_stream_auth_frame(frame, key, "run-2", 12))
+        self.assertFalse(verify_quic_stream_auth_frame(frame, key, "run-1", 16))
+        self.assertFalse(verify_quic_stream_auth_frame(frame[:-1], key, "run-1", 12))
+
     def test_pinned_tls_quic_echo_over_existing_sockets(self):
         with tempfile.TemporaryDirectory(prefix="mf-quic-test-") as temp:
             identity = create_server_identity("matrixflow-quic-test", temp)
@@ -27,6 +42,7 @@ class DirectQuicTransportTests(unittest.TestCase):
                         server_socket,
                         role="server",
                         session="local-quic-qualification",
+                        auth_key=b"m" * 32,
                         server_name="matrixflow-quic-test",
                         certfile=identity["certfile"],
                         keyfile=identity["keyfile"],
@@ -41,6 +57,7 @@ class DirectQuicTransportTests(unittest.TestCase):
                     client_socket,
                     role="client",
                     session="local-quic-qualification",
+                    auth_key=b"m" * 32,
                     peer_endpoint=server_endpoint,
                     server_name="matrixflow-quic-test",
                     ca_pem=identity["ca_pem"],
