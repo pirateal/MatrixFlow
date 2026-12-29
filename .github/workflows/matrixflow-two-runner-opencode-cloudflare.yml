@@ -27,8 +27,12 @@ jobs:
         include:
           - agent_id: agent-a
             artifact_name: matrixflow-agent-a
+            tunnel_secret: CLOUDFLARE_AGENT_A_TUNNEL_TOKEN
+            hostname_var: MATRIXFLOW_AGENT_A_HOSTNAME
           - agent_id: agent-b
             artifact_name: matrixflow-agent-b
+            tunnel_secret: CLOUDFLARE_AGENT_B_TUNNEL_TOKEN
+            hostname_var: MATRIXFLOW_AGENT_B_HOSTNAME
     env:
       OLLAMA_MODEL: lfm2.5:8b
       OLLAMA_HOST: 127.0.0.1:11434
@@ -121,44 +125,64 @@ jobs:
           curl -fsS http://127.0.0.1:8080/v1/models \
             -H "Authorization: Bearer $MATRIXFLOW_API_KEY"
 
-      - name: Start Cloudflare Quick Tunnel
+      - name: Install cloudflared
         run: |
           curl -L --fail --silent --show-error \
             https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb \
             -o "$RUNNER_TEMP/cloudflared.deb"
           sudo dpkg -i "$RUNNER_TEMP/cloudflared.deb"
-          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 \
-            > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/cloudflared.pid"
-          for attempt in $(seq 1 90); do
-            API_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' \
-              "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
-            if [ -n "$API_URL" ]; then
-              break
-            fi
-            sleep 2
-          done
-          test -n "\${API_URL:-}" || {
-            cat "$RUNNER_TEMP/cloudflared.log"
-            echo "::error::Cloudflare Quick Tunnel did not return a URL"
-            exit 1
-          }
+
+      - name: Start Cloudflare Tunnel
+        run: |
+          if [ -n "$CLOUDFLARE_TUNNEL_TOKEN" ]; then
+            test -n "$MATRIXFLOW_PUBLIC_HOSTNAME" || {
+              echo "::error::Set the matching MATRIXFLOW_AGENT_*_HOSTNAME repository variable."
+              exit 1
+            }
+            API_URL="https://$MATRIXFLOW_PUBLIC_HOSTNAME"
+            nohup cloudflared tunnel --no-autoupdate run --token "$CLOUDFLARE_TUNNEL_TOKEN" \
+              > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+            echo $! > "$RUNNER_TEMP/cloudflared.pid"
+            TUNNEL_MODE="named"
+          else
+            nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 \
+              > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+            echo $! > "$RUNNER_TEMP/cloudflared.pid"
+            for attempt in $(seq 1 90); do
+              API_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\\.trycloudflare\\.com' \
+                "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+              if [ -n "$API_URL" ]; then break; fi
+              sleep 2
+            done
+            test -n "${API_URL:-}" || {
+              cat "$RUNNER_TEMP/cloudflared.log"
+              echo "::error::Cloudflare Quick Tunnel did not return a URL"
+              exit 1
+            }
+            TUNNEL_MODE="quick"
+          fi
           echo "MATRIXFLOW_PUBLIC_URL=$API_URL" >> "$GITHUB_ENV"
           {
             echo ""
             echo "## Live $MATRIXFLOW_AGENT_ID endpoint"
             echo ""
-            echo "- **OpenAI-compatible base URL:** \`$API_URL/v1\`"
+            echo "- **OpenAI-compatible base URL:** `$API_URL/v1`"
             echo "- Health: $API_URL/health"
             echo "- Models: $API_URL/v1/models (Bearer key required)"
             echo "- Chat: $API_URL/v1/chat/completions (Bearer key required)"
-            echo "- Model: \`$OLLAMA_MODEL\`"
-            echo "- Agent identity: \`$MATRIXFLOW_AGENT_ID\`"
+            echo "- Tunnel mode: `$TUNNEL_MODE`"
+            echo "- Model: `$OLLAMA_MODEL`"
+            echo "- Agent identity: `$MATRIXFLOW_AGENT_ID`"
             echo ""
-            echo "The endpoint is public but API requests require the bearer key above."
-            echo "This Quick Tunnel hostname is temporary and expires when the job stops."
+            if [ "$TUNNEL_MODE" = "quick" ]; then
+              echo "**Quick Tunnel limitation:** Cloudflare Quick Tunnels do not support SSE. Use this endpoint for authenticated non-streaming API smoke tests only; OpenCode requires a named tunnel for its streamed Chat Completions requests."
+              echo "Configure a named Cloudflare Tunnel token and hostname for this worker, then rerun."
+            else
+              echo "Named Cloudflare Tunnel selected; endpoint is ready for OpenCode streamed requests."
+            fi
+            echo ""
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "$MATRIXFLOW_AGENT_ID API: $API_URL"
+          echo "$MATRIXFLOW_AGENT_ID API: $API_URL ($TUNNEL_MODE)"
 
       - name: Verify public API authentication and model listing
         run: |
