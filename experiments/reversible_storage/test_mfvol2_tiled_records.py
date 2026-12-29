@@ -60,7 +60,7 @@ def main() -> None:
         for name, source in datasets:
             assert mounted.read_block(keys[name], generation=0) == source
         with path.open("ab") as f:
-            f.write(b"MFR2\\x02")
+            f.write(b"MFR2\x02")
         recovered = mounted.recover(truncate_incomplete_tail=True)
         assert not recovered["incomplete_tail"] and not recovered["errors"]
         assert mounted.verify()["valid"]
@@ -88,7 +88,7 @@ def main() -> None:
     }
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+        args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print("MFVOL2 Stage 3C tiled-record integration: PASS")
     print(json.dumps(report, sort_keys=True))
 
