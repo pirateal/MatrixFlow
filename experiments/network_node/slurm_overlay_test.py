@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Focused parser tests for MatrixFlow's Slurm benchmark output."""
-from slurm_overlay import parse
+from slurm_overlay import parsefrom unittest.mock import patch
+
+from slurm_overlay import benchmark_iterations_per_segment
+
 
 serial = """RESULT 0 0000000000000001
 RESULT 1 0000000000000002
@@ -34,3 +37,20 @@ else:
     raise AssertionError("parser accepted incomplete results")
 
 print("SLURM_OVERLAY_PARSER_TESTS_PASS")
+
+with patch.dict("os.environ", {}, clear=True):
+    assert benchmark_iterations_per_segment() == 30_000_000
+
+with patch.dict("os.environ", {"MATRIXFLOW_SLURM_ITERATIONS_PER_SEGMENT": "3000000000"}):
+    assert benchmark_iterations_per_segment() == 3_000_000_000
+
+for invalid in ("0", "-1", "10000000001", "not-a-number"):
+    with patch.dict("os.environ", {"MATRIXFLOW_SLURM_ITERATIONS_PER_SEGMENT": invalid}):
+        try:
+            benchmark_iterations_per_segment()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("accepted invalid benchmark iteration count: " + invalid)
+
+print("SLURM_OVERLAY_ITERATION_CONFIG_TESTS_PASS")
