@@ -77,6 +77,8 @@ def main():
         )
         assert response["task_id"] == TASK["task_id"]
         assert response["pixels"] == TASK["width"] * TASK["height"]
+        assert 0 < response["wire_bytes"] < response["pixels"]
+        assert response["compression_ratio"] > 1.0
         assert response["sha256"] == first["sha256"]
         for metric in (
             "connect_seconds", "request_send_seconds",
