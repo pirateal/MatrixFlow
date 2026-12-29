@@ -124,7 +124,7 @@ jobs:
             --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
-            --issue-number 526 --timeout 480 --max-generations 2 --recovery-timeout 540
+            --issue-number 526 --timeout 480 --max-generations 3 --recovery-timeout 540
 
           echo "MATRIXFLOW_PINGGY_WATCHDOG_LOG_TAIL"
           tail -n 120 "$WATCHDOG_LOG"
@@ -194,4 +194,4 @@ jobs:
             --virtual-ip "${{ matrix.virtual_ip }}" \
             --issue-number 526 --timeout 480 --test-timeout 50 \
             --probe-delay "${{ matrix.probe_delay }}" \
-            --max-generations 2 --recovery-timeout 540 --allow-plain-ws "${RECOVERY_ARGS[@]}"
+            --max-generations 3 --recovery-timeout 540 --allow-plain-ws "${RECOVERY_ARGS[@]}"
