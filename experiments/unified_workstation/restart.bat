@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-docker compose restart webtop code-server
+docker compose up -d --force-recreate webtop code-server
 if errorlevel 1 (
   echo Restart failed. Run start-local.bat or inspect Docker Desktop.
   pause
