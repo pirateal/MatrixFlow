@@ -1,3 +1,24 @@
+## 2026-12-30 network scenario review and dashboard ingress diagnosis
+
+The scenario matrix is now recorded in [NETWORK_SCENARIO_MATRIX.md](NETWORK_SCENARIO_MATRIX.md). It classifies each provider, transport, worker-recovery and workload scenario as hosted-passed, locally tested, failed, or not yet qualified.
+
+Confirmed hosted evidence reviewed for this update:
+- [Pinggy raw-TCP four-worker recovery, run 52461849617](https://github.com/pirateal/MatrixFlow/actions/runs/52461849617): all six jobs passed; four workers completed 12 directed routes in generations 1 and 2; each transfer carried 16,431 bytes with SHA-256; router dropped zero packets.
+- [Cloudflare four-worker worker-session recovery, run 52461849622](https://github.com/pirateal/MatrixFlow/actions/runs/52461849622): all six jobs passed; all four workers rejoined a fresh generation and restored all 12 directed routes.
+- [Cloudflare ingress restart / replacement hostname, run 52464302657](https://github.com/pirateal/MatrixFlow/actions/runs/52464302657): all six jobs passed. Controller logs show three generations; a worker disconnect caused generation 2, then an ingress-process interruption and new Quick Tunnel hostname caused generation 3. All four workers reauthenticated and all 12 routes passed in every generation; the logged router totals were 648, 652 and 650 packets, with zero drops.
+- [Direct UDP pair, run 52470056723](https://github.com/pirateal/MatrixFlow/actions/runs/52470056723) and [direct QUIC pair, run 52472462077](https://github.com/pirateal/MatrixFlow/actions/runs/52472462077): passed for one x64/ARM64 pair only; they do not establish a four-worker direct mesh.
+- [Standalone static Swarm dashboard attempt, run 52564825422](https://github.com/pirateal/MatrixFlow/actions/runs/52564825422): local HTTP origin worked and Cloudflare allocated a Quick Tunnel hostname, but public content verification failed. The step did not record the actual curl exit/error or HTTP status, so the root cause for that particular attempt remains undetermined. It bypassed MatrixFlow ingress watchdog, inner TLS, MuxTunnel and TUN routing; do not classify it as an overlay regression.
+
+The separate public-web qualifier provides concrete prior DNS/content failures: [run 52553744039](https://github.com/pirateal/MatrixFlow/actions/runs/52553744039) logged NXDOMAIN for the allocated Quick Tunnel hostname while Cloudflare's regional tunnel connections passed; [run 52555072180](https://github.com/pirateal/MatrixFlow/actions/runs/52555072180) again logged Quick Tunnel NXDOMAIN, then resolved the Pinggy HTTPS hostname but received HTTP 200 with the wrong page. The successful Pinggy worker-overlay test uses a raw TCP endpoint with MatrixFlow's pinned inner TLS; it is not evidence that Pinggy's HTTPS browser URL serves the dashboard.
+
+Outstanding gates:
+1. Public browser HTTP/API request through a controller HTTP gateway and a named Mux service to a worker.
+2. Hosted Pinggy-to-Cloudflare provider failover through the watchdog.
+3. Live relay/direct QUIC integration and four-worker direct mesh.
+4. Controller-process failover and durable/idempotent task replay.
+
+The static-dashboard workflow should log resolver answers, curl exit status, HTTP status, redirect target, a unique body marker, and whether the request reached the local origin on every attempt. Do not repeat a generic verification run that cannot identify its failure layer.
+
 ## Distributed FP4 108-case hosted qualification PASSED — 2026-12-29
 
 Hosted workflow [run 52551716939](https://github.com/pirateal/MatrixFlow/actions/runs/52551716939), commit \`38f74623aa41d06fcc37016f0a73c77ca8086e14\`, completed successfully. Preflight, controller, and all four worker jobs passed.
