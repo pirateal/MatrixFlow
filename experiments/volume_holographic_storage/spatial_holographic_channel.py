@@ -288,8 +288,13 @@ class SpatialVirtualHolographicVolume:
         expected = 1.0 - 2.0 * meta["pilot_bits"].astype(np.float64)
         pilot_samples = aligned.reshape(-1)[indices].mean(axis=1) * expected
         pilot_phase = np.angle(pilot_samples)
-        design = np.column_stack((np.ones(indices.size), xn.reshape(-1)[indices],
-                                  yn.reshape(-1)[indices]))
+        # Use one centre coordinate per 2x2 pilot cell, not four detector pixels.
+        top_left = indices[:, 0]
+        pilot_x = (top_left % size).astype(np.float64) + 0.5
+        pilot_y = (top_left // size).astype(np.float64) + 0.5
+        pilot_xn = (pilot_x - (size - 1) / 2.0) / ((size - 1) / 2.0)
+        pilot_yn = (pilot_y - (size - 1) / 2.0) / ((size - 1) / 2.0)
+        design = np.column_stack((np.ones(indices.shape[0]), pilot_xn, pilot_yn))
         phase_coeffs, *_ = np.linalg.lstsq(design, pilot_phase, rcond=None)
         phase_field = (phase_coeffs[0] + phase_coeffs[1] * xn +
                        phase_coeffs[2] * yn)
