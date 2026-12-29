@@ -23,56 +23,66 @@ Each job's Summary reports:
 
 Keep the run active while using the endpoints. Cancelling the workflow or reaching the hosted runner time limit stops both services. Quick Tunnel hostnames are temporary and change on a later run.
 
-## Cloudflare setup required for OpenCode
+## Free Cloudflare Quick Tunnel and OpenCode streaming
 
-Cloudflare Quick Tunnels are useful for a quick HTTP smoke test, but Cloudflare documents that Quick Tunnels do not support Server-Sent Events (SSE). OpenCode sends streamed Chat Completions requests, so the Quick Tunnel fallback is **not sufficient for OpenCode**. Use two named Cloudflare Tunnels for the actual OpenCode connection.
+No paid Cloudflare plan, named tunnel, custom domain, or Cloudflare account token is required. Each runner starts its own free Cloudflare Quick Tunnel and receives a temporary `https://....trycloudflare.com` URL.
 
-1. In the Cloudflare dashboard, create two separate named tunnels.
-2. For each tunnel, configure one public hostname and route it to `http://localhost:8080`. Use a different hostname for each worker, for example `agent-a.your-domain.example` and `agent-b.your-domain.example`.
-3. Copy each tunnel's run token.
-4. In GitHub → MatrixFlow → Settings → Secrets and variables → Actions, add these repository **secrets**:
-   - `CLOUDFLARE_AGENT_A_TUNNEL_TOKEN`
-   - `CLOUDFLARE_AGENT_B_TUNNEL_TOKEN`
-5. Add these repository **variables** (hostname only; no scheme):
-   - `MATRIXFLOW_AGENT_A_HOSTNAME`
-   - `MATRIXFLOW_AGENT_B_HOSTNAME`
-6. Rerun **MatrixFlow Two-Runner OpenCode Agent Network**.
+Cloudflare Quick Tunnels are used as ordinary request/response HTTPS transport. To keep OpenCode's streaming interface compatible, run `local_opencode_adapter.py` on the user's computer: it sends a non-streaming Chat Completions request to the remote worker, then converts the completed response into OpenAI-compatible SSE locally. This keeps SSE off the Quick Tunnel connection.
 
-The workflow selects the matching named tunnel token and hostname for each matrix worker. If the tunnel secrets are absent, it falls back to Quick Tunnels for non-streaming API smoke tests only. A Cloudflare tunnel run token is not the same as the MatrixFlow API bearer key.
+When the GitHub Actions jobs are live, copy each worker's URL and bearer key from its private Actions Summary. Keep the workflow run active while using the endpoints. URLs and keys are temporary and rotate on each new run.
 
 ## OpenCode configuration
 
-Set the two API keys as environment variables on the local computer. Do not put them in a committed config file.
+Start one local adapter per remote worker. Python 3 and `aiohttp` are required.
 
-Windows CMD:
-\`\`\`bat
-set MATRIXFLOW_AGENT_A_KEY=PASTE_AGENT_A_KEY
-set MATRIXFLOW_AGENT_B_KEY=PASTE_AGENT_B_KEY
-\`\`\`
+Windows CMD, in two separate terminal windows:
 
-Use the two exact base URLs printed in the two GitHub job summaries. Add providers to your local \`opencode.jsonc\` (replace the example URLs):
+Agent A:
+```bat
+set MATRIXFLOW_REMOTE_URL=https://AGENT-A-HOST.trycloudflare.com
+set MATRIXFLOW_REMOTE_KEY=PASTE_AGENT_A_KEY
+set MATRIXFLOW_LOCAL_KEY=matrixflow-a-local
+set MATRIXFLOW_LOCAL_PORT=8081
+python runner-agent/local_opencode_adapter.py
+```
 
-\`\`\`jsonc
+Agent B:
+```bat
+set MATRIXFLOW_REMOTE_URL=https://AGENT-B-HOST.trycloudflare.com
+set MATRIXFLOW_REMOTE_KEY=PASTE_AGENT_B_KEY
+set MATRIXFLOW_LOCAL_KEY=matrixflow-b-local
+set MATRIXFLOW_LOCAL_PORT=8082
+python runner-agent/local_opencode_adapter.py
+```
+
+Install the adapter dependency once:
+```bat
+py -m pip install aiohttp
+```
+
+Configure OpenCode to use the two local adapters. This keeps remote worker bearer keys out of OpenCode's config; the adapters hold them in their process environment.
+
+```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "providers": {
+  "provider": {
     "matrixflow-a": {
+      "npm": "@ai-sdk/openai-compatible",
       "name": "MatrixFlow Agent A",
-      "env": ["MATRIXFLOW_AGENT_A_KEY"],
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {
-        "baseURL": "https://AGENT-A-HOST.trycloudflare.com/v1"
+      "options": {
+        "baseURL": "http://127.0.0.1:8081/v1",
+        "apiKey": "matrixflow-a-local"
       },
       "models": {
         "lfm2.5:8b": { "name": "LFM2.5 Agent A" }
       }
     },
     "matrixflow-b": {
+      "npm": "@ai-sdk/openai-compatible",
       "name": "MatrixFlow Agent B",
-      "env": ["MATRIXFLOW_AGENT_B_KEY"],
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {
-        "baseURL": "https://AGENT-B-HOST.trycloudflare.com/v1"
+      "options": {
+        "baseURL": "http://127.0.0.1:8082/v1",
+        "apiKey": "matrixflow-b-local"
       },
       "models": {
         "lfm2.5:8b": { "name": "LFM2.5 Agent B" }
@@ -80,19 +90,7 @@ Use the two exact base URLs printed in the two GitHub job summaries. Add provide
     }
   }
 }
-\`\`\`
+```
 
-Select either \`matrixflow-a/lfm2.5:8b\` or \`matrixflow-b/lfm2.5:8b\` in OpenCode. Confirm the exact custom-provider field names against the installed OpenCode version if its config validator reports a schema difference.
+Select `matrixflow-a/lfm2.5:8b` or `matrixflow-b/lfm2.5:8b`. OpenCode's normal local tool permission prompts remain in force. The remote gateway returns structured tool calls but never executes tools or exposes a remote shell.
 
-The gateway returns structured tool calls to OpenCode. It does not execute them remotely. OpenCode must still enforce its normal local tool permissions and approval settings.
-
-## Security and scope
-
-- This is a development experiment, not a production service.
-- The bearer key is generated independently inside each job and masked from normal Actions logs. The key is shown in that job's private Actions Summary so the owner can configure OpenCode.
-- The public Cloudflare hostname alone is insufficient to call the model; a valid bearer key is required.
-- The Quick Tunnel is temporary and does not require a Cloudflare account API token or named-tunnel configuration. It is not a permanent Cloudflare hostname.
-- Do not submit secrets, private files or sensitive data. Use a fresh API key for every run and cancel the workflow when finished.
-- GitHub-hosted runners are ephemeral and resource-limited. This design deliberately avoids rented servers and persistent hosts.
-- Each runner has its own model copy; this is not yet distributed inference or shared memory. Cross-agent messaging and task delegation are the next test after both OpenCode providers work.
-- The first gateway version emits OpenAI-compatible SSE response chunks after Ollama completes inference; it does not stream individual generated tokens yet.
