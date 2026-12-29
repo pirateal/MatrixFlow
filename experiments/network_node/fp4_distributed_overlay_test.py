@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local C-library and persistent-stream tests for distributed FP4 shards."""
 import hashlib
+import json
 import socket
 import subprocess
 import tempfile
@@ -9,7 +10,8 @@ import unittest
 from pathlib import Path
 
 from fp4_distributed_overlay import (
-    FP4Kernel, FP4ShardServer, request_fp4_shard, _plan_fp4_shards
+    FP4Kernel, FP4ShardServer, request_fp4_shard, _plan_fp4_shards,
+    run_distributed_fp4, _close_rpc_sessions
 )
 
 
@@ -108,6 +110,63 @@ class FP4DistributedOverlayTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+    def test_case_report_aggregates_reconnect_attempts(self):
+        servers = {}
+        threads = []
+        for worker in ("worker-02", "worker-03", "worker-04"):
+            server = FP4ShardServer(("127.0.0.1", 0), worker, self.library_path)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            servers[worker] = server
+            threads.append(thread)
+
+        opener_lock = threading.Lock()
+        failed_once = {"value": False}
+
+        def opener_for(worker):
+            def open_stream(timeout):
+                with opener_lock:
+                    inject = worker == "worker-02" and not failed_once["value"]
+                    if inject:
+                        failed_once["value"] = True
+                if inject:
+                    dead, peer = socket.socketpair()
+                    peer.close()
+                    return dead
+                return socket.create_connection(servers[worker].server_address, timeout)
+            return open_stream
+
+        report = Path(self.temp.name) / "reconnect-report.json"
+        try:
+            cases = run_distributed_fp4(
+                "worker-01", ["worker-02", "worker-03", "worker-04"],
+                {worker: opener_for(worker)
+                 for worker in ("worker-02", "worker-03", "worker-04")},
+                self.library_path,
+                working_sets=(4096,), worker_counts=(2, 4),
+                modes=("alu4",), work_scales=(1,),
+                report_path=str(report),
+            )
+            self.assertEqual(len(cases), 2)
+            saved = json.loads(report.read_text(encoding="utf-8"))
+            self.assertTrue(saved["all_hashes_match"])
+            remote = [
+                worker for worker in saved["cases"][0]["workers"]
+                if worker["worker"] == "worker-02"
+            ][0]
+            self.assertGreaterEqual(remote["reconnect_attempts"], 1)
+            self.assertEqual(
+                sum(w["reconnect_attempts"] for w in saved["cases"][0]["workers"]),
+                1,
+            )
+        finally:
+            _close_rpc_sessions()
+            for server in servers.values():
+                server.shutdown()
+                server.server_close()
+            for thread in threads:
+                thread.join(timeout=2)
 
     def test_persistent_worker_rpc_returns_verified_payload(self):
         server = FP4ShardServer(("127.0.0.1", 0), "worker-02", self.library_path)
