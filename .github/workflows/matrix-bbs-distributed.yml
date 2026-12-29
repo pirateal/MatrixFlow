@@ -32,7 +32,7 @@ jobs:
           python-version: "3.12"
       - name: Validate BBS application
         run: |
-          python -m py_compile experiments/matrix_bbs/*.py
+          python -m py_compile *.py
           python -m unittest -v
           python smoke_test.py
         working-directory: experiments/matrix_bbs
