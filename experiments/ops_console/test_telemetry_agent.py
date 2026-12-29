@@ -32,3 +32,42 @@ class TelemetrySanitizationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_model_and_audio_capabilities_are_allowlisted(self):
+        result = MODULE.sanitize({
+            "models": [{
+                "id": "qwen-runner", "worker_id": "arm-01",
+                "provider": "openai-compatible", "model": "Qwen3",
+                "protocol": "chat-completions", "quantization": "Q4_K_M",
+                "modalities": ["text", "audio", "secret"],
+                "tool_calling": True, "context_tokens": 32768,
+                "state": "ONLINE", "endpoint": "http://10.0.0.1:8080",
+                "api_key": "never-export"
+            }],
+            "audio_services": [
+                {"id":"stt-a","worker_id":"x86-01","kind":"stt","model":"whisper",
+                 "languages":["en","fr"],"sample_rate_hz":16000,"state":"ONLINE",
+                 "private_path":"/secret"},
+                {"id":"bad","kind":"shell","model":"unsafe"}
+            ]
+        })
+        self.assertEqual(len(result["models"]), 1)
+        model = result["models"][0]
+        self.assertEqual(model["modalities"], ["text", "audio"])
+        self.assertTrue(model["tool_calling"])
+        self.assertEqual(model["context_tokens"], 32768)
+        self.assertNotIn("endpoint", model)
+        self.assertNotIn("api_key", model)
+        self.assertEqual(len(result["audio_services"]), 1)
+        self.assertEqual(result["audio_services"][0]["kind"], "stt")
+        self.assertNotIn("private_path", result["audio_services"][0])
+
+    def test_invalid_model_state_and_unbounded_values_are_clamped(self):
+        result = MODULE.sanitize({
+            "models":[{"state":"ROOT","context_tokens":999999999}],
+            "audio_services":[{"kind":"tts","state":"ROOT","sample_rate_hz":9999999}]
+        })
+        self.assertEqual(result["models"][0]["state"], "OFFLINE")
+        self.assertEqual(result["models"][0]["context_tokens"], 10000000)
+        self.assertEqual(result["audio_services"][0]["state"], "OFFLINE")
+        self.assertEqual(result["audio_services"][0]["sample_rate_hz"], 384000)
