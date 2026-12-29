@@ -3,10 +3,11 @@ import hashlib
 import hmac
 import json
 import unittest
+import asyncio
 
 from mfnf_protocol import (
     ACK, DATA, MAX_PAYLOAD, Frame, ProtocolError, decode_frame, encode_frame,
-    issue_worker_ticket, verify_worker_ticket,
+    issue_worker_ticket, verify_worker_ticket, read_frame, write_frame,
 )
 
 KEY = b"k" * 32
@@ -88,6 +89,61 @@ class TicketTests(unittest.TestCase):
         with self.assertRaises(ProtocolError):
             verify_worker_ticket("not a valid ticket!", self.secret, "run", {"worker"}, now=2)
 
+
+
+class StreamFramingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stream_round_trip_and_consecutive_frames(self):
+        received = []
+        async def handler(reader, writer):
+            received.append(await read_frame(reader, KEY))
+            received.append(await read_frame(reader, KEY))
+            writer.close()
+            await writer.wait_closed()
+        server = await asyncio.start_server(handler, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with server:
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            first, second = Frame(DATA, 1, b"first"), Frame(ACK, 2, b"second")
+            await write_frame(writer, first, KEY)
+            await write_frame(writer, second, KEY)
+            writer.close()
+            await writer.wait_closed()
+            for _ in range(100):
+                if len(received) == 2:
+                    break
+                await asyncio.sleep(0.01)
+        self.assertEqual(received, [first, second])
+
+    async def test_stream_rejects_oversized_header_before_body(self):
+        async def handler(reader, writer):
+            header = b"MFNF" + bytes([1, DATA]) + b"\\x00\\x00" + (1).to_bytes(4, "big") + (MAX_PAYLOAD + 1).to_bytes(4, "big")
+            writer.write(header)
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+        server = await asyncio.start_server(handler, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with server:
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            with self.assertRaises(ProtocolError):
+                await read_frame(reader, KEY)
+            writer.close()
+            await writer.wait_closed()
+
+    async def test_stream_rejects_truncated_frame(self):
+        async def handler(reader, writer):
+            writer.write(encode_frame(Frame(DATA, 9, b"payload"), KEY)[:-3])
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+        server = await asyncio.start_server(handler, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with server:
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            with self.assertRaises(ProtocolError):
+                await read_frame(reader, KEY)
+            writer.close()
+            await writer.wait_closed()
 
 if __name__ == "__main__":
     unittest.main()
