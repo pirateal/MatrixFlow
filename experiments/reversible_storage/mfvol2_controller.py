@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""MFVOL2 Stage 1: append-only logical-block tape controller.
+"""MFVOL2 append-only logical-block tape controller.
 
-Stage 1 stores raw blocks only. Computational representations are deliberately
-deferred until the logical addressing, commit, navigation and recovery layer
-has independent tests.
+Supports raw blocks and bounded seed/formula/residual blocks. Computational
+records use a closed formula registry and remain behind the same logical API.
 """
 from __future__ import annotations
 
@@ -13,6 +12,10 @@ import struct
 import zlib
 from pathlib import Path
 
+from mfvol2_computational_codec import (
+    FORMULA_LATTICE_V1, choose_representation, decode_candidate,
+)
+
 MAGIC = b"MFVOL2\0\0"
 VERSION = 2
 HEADER = struct.Struct("<8sII")
@@ -21,8 +24,9 @@ TRAILER = struct.Struct("<4sQ")
 RECORD_MAGIC = b"MFR2"
 COMMIT_MAGIC = b"CMIT"
 RAW_BLOCK = 1
+COMPUTED_BLOCK = 2
 MAX_BLOCK_BYTES = 256 * 1024
-MAX_RECORD_BYTES = 512 * 1024 * 1024
+MAX_RECORD_BYTES = MAX_BLOCK_BYTES * 2 + 4096
 
 
 def _header_bytes() -> bytes:
@@ -31,7 +35,7 @@ def _header_bytes() -> bytes:
 
 
 class MFVOL2Controller:
-    """Synchronous raw-block controller with 6D addressing and generation history."""
+    """Synchronous 6D logical-block controller with append-only generations."""
 
     def __init__(self, path: str | Path, create: bool = False):
         self.path = Path(path)
@@ -53,6 +57,7 @@ class MFVOL2Controller:
         errors = []
         incomplete_tail = False
         valid_end = HEADER.size
+        last_generation = {}
         with self.path.open("rb") as f:
             raw = f.read(HEADER.size)
             if len(raw) != HEADER.size:
@@ -79,8 +84,15 @@ class MFVOL2Controller:
                 if seq != len(records):
                     errors.append(f"non-monotonic sequence at offset {offset}")
                     break
+                if kind not in (RAW_BLOCK, COMPUTED_BLOCK):
+                    errors.append(f"unknown record kind {kind} at sequence {seq}")
+                    break
                 if payload_len > MAX_RECORD_BYTES or logical_len > MAX_BLOCK_BYTES:
                     errors.append(f"record length exceeds limit at sequence {seq}")
+                    break
+                expected_generation = last_generation.get(coords, -1) + 1
+                if generation != expected_generation:
+                    errors.append(f"invalid generation for {coords} at sequence {seq}")
                     break
                 payload_offset = f.tell()
                 payload = f.read(payload_len)
@@ -98,12 +110,16 @@ class MFVOL2Controller:
                 if kind == RAW_BLOCK and logical_len != payload_len:
                     errors.append(f"raw block length mismatch at sequence {seq}")
                     break
+                if kind == COMPUTED_BLOCK and payload_len < 11:
+                    errors.append(f"computed block envelope truncated at sequence {seq}")
+                    break
                 records.append({
                     "seq": seq, "kind": kind, "coords": coords,
                     "generation": generation, "logical_len": logical_len,
                     "payload_len": payload_len, "sha256": digest.hex(),
                     "offset": offset, "payload_offset": payload_offset,
                 })
+                last_generation[coords] = generation
                 valid_end = f.tell()
         self.records = records
         self.valid_end = valid_end
@@ -111,11 +127,8 @@ class MFVOL2Controller:
         self.errors = errors
         self.directory = {}
         for record in records:
-            if record["kind"] == RAW_BLOCK:
-                key = record["coords"]
-                self.directory.setdefault(key, []).append(record)
-        for versions in self.directory.values():
-            versions.sort(key=lambda r: r["generation"])
+            key = record["coords"]
+            self.directory.setdefault(key, []).append(record)
         return {
             "record_count": len(records), "valid_end": valid_end,
             "incomplete_tail": incomplete_tail, "errors": errors,
@@ -140,11 +153,29 @@ class MFVOL2Controller:
             raise ValueError("coords must contain six unsigned 32-bit integers")
         return tuple(coords)
 
-    def write_block(self, coords, data: bytes) -> int:
+    def write_block(
+        self, coords, data: bytes, representation: str = "raw",
+        seed: bytes | None = None,
+    ) -> int:
         coords = self._validate_coords(coords)
-        payload = bytes(data)
-        if len(payload) > MAX_BLOCK_BYTES:
+        logical = bytes(data)
+        if len(logical) > MAX_BLOCK_BYTES:
             raise ValueError("logical block exceeds 256 KiB")
+        if representation not in ("raw", "auto", "computed"):
+            raise ValueError("representation must be raw, auto, or computed")
+        kind = RAW_BLOCK
+        payload = logical
+        if representation != "raw":
+            if seed is None:
+                if representation == "computed":
+                    raise ValueError("computed representation requires an explicit 256-byte seed")
+            else:
+                candidate = choose_representation(logical, bytes(seed))
+                if representation == "computed" or candidate["representation"] == "seed-formula-residual":
+                    kind = COMPUTED_BLOCK
+                    payload = candidate["payload"]
+        if len(payload) > MAX_RECORD_BYTES:
+            raise ValueError("encoded record exceeds configured limit")
         state = self.scan()
         if state["errors"]:
             raise IOError("cannot write to a corrupt volume")
@@ -155,8 +186,8 @@ class MFVOL2Controller:
         seq = len(self.records)
         digest = hashlib.sha256(payload).digest()
         header = RECORD.pack(
-            RECORD_MAGIC, VERSION, RAW_BLOCK, seq, *coords,
-            generation, len(payload), len(payload), digest,
+            RECORD_MAGIC, VERSION, kind, seq, *coords,
+            generation, len(logical), len(payload), digest,
         )
         with self.path.open("ab") as f:
             f.write(header)
@@ -184,7 +215,15 @@ class MFVOL2Controller:
             payload = f.read(record["payload_len"])
         if hashlib.sha256(payload).hexdigest() != record["sha256"]:
             raise IOError("block changed after scan")
-        return payload
+        if record["kind"] == RAW_BLOCK:
+            logical = payload
+        elif record["kind"] == COMPUTED_BLOCK:
+            logical = decode_candidate(payload, record["logical_len"])
+        else:
+            raise IOError("unsupported record kind")
+        if len(logical) != record["logical_len"]:
+            raise IOError("reconstructed logical length mismatch")
+        return logical
 
     def logical_order(self) -> list[tuple[int, ...]]:
         return sorted(self.directory)
@@ -219,7 +258,10 @@ class MFVOL2Controller:
         state = self.scan()
         if state["errors"] or state["incomplete_tail"]:
             return {**state, "valid": False}
-        for coords, versions in self.directory.items():
-            for record in versions:
-                self.read_block(coords, record["generation"])
+        try:
+            for coords, versions in self.directory.items():
+                for record in versions:
+                    self.read_block(coords, record["generation"])
+        except (IOError, ValueError):
+            return {**state, "valid": False}
         return {**state, "valid": True}
