@@ -26,8 +26,10 @@ def main() -> None:
                 if a[key] != b[key]:
                     raise AssertionError("%s cross-architecture mismatch at %s: %r != %r" %
                                          (name, key, a[key], b[key]))
-        assert left["best"] == right["best"], name + " best configuration mismatch"
-    print("PASS: reversible 5/3 coefficient streams, exact reconstructions and best codecs match x86-64/ARM64")
+        for key in KEYS:
+            if left["best"][key] != right["best"][key]:
+                raise AssertionError("%s best deterministic field mismatch at %s" % (name, key))
+    print("PASS: reversible 5/3 coefficient streams, exact reconstructions and deterministic best codecs match x86-64/ARM64; timing is architecture-specific")
 
 if __name__ == "__main__":
     main()
