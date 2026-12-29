@@ -385,12 +385,23 @@ def verify_worker_github_token(token, repo, run_id, worker_id, branch, head_sha)
 
 
 def publish_rendezvous(public_url, github_token, repo, run_id, issue,
-                       workers, ttl, branch, head_sha, tls_fingerprint=None):
+                       workers, ttl, branch, head_sha, tls_fingerprint=None,
+                       generation=1, epoch=None):
     record = {
         "run_id": str(run_id), "repo": repo, "branch": branch,
         "head_sha": head_sha, "url": public_url,
         "workers": sorted(workers), "expires": int(time.time() + ttl),
     }
+    if type(generation) is not int or generation < 1:
+        raise ValueError("rendezvous generation must be a positive integer")
+    if not isinstance(epoch, str) or len(epoch) != 32:
+        raise ValueError("rendezvous epoch must be 128-bit hex text")
+    try:
+        bytes.fromhex(epoch)
+    except ValueError as exc:
+        raise ValueError("rendezvous epoch must be hexadecimal") from exc
+    record["generation"] = generation
+    record["epoch"] = epoch.lower()
     if tls_fingerprint is not None:
         if (not isinstance(tls_fingerprint, str) or len(tls_fingerprint) != 64
                 or any(ch not in "0123456789abcdef" for ch in tls_fingerprint)):
@@ -404,7 +415,8 @@ def publish_rendezvous(public_url, github_token, repo, run_id, issue,
 
 
 def find_rendezvous(github_token, repo, run_id, issue, timeout,
-                    require_tls=False, return_record=False):
+                    require_tls=False, return_record=False,
+                    require_generation=False):
     # The issue has accumulated many unrelated MatrixFlow runner reports.
     # Do not rely on comment sort order: query only comments updated since
     # this Actions run began, otherwise page one can contain only old records.
@@ -440,6 +452,17 @@ def find_rendezvous(github_token, repo, run_id, issue, timeout,
                     continue
                 if not str(record.get("url", "")).startswith("wss://"):
                     continue
+                generation = record.get("generation")
+                epoch = record.get("epoch")
+                if require_generation:
+                    if type(generation) is not int or generation < 1:
+                        continue
+                    if not isinstance(epoch, str) or len(epoch) != 32:
+                        continue
+                    try:
+                        bytes.fromhex(epoch)
+                    except ValueError:
+                        continue
                 fingerprint = record.get("tls_fingerprint")
                 if require_tls and (
                     not isinstance(fingerprint, str) or len(fingerprint) != 64
