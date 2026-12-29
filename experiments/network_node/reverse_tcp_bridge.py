@@ -394,6 +394,11 @@ def publish_rendezvous(public_url, github_token, repo, run_id, issue,
     }
     if type(generation) is not int or generation < 1:
         raise ValueError("rendezvous generation must be a positive integer")
+    # Legacy reverse-TCP workflows do not yet participate in the overlay
+    # generation handshake. Give their rendezvous record a unique epoch while
+    # preserving strict validation whenever a caller supplies one.
+    if epoch is None:
+        epoch = secrets.token_hex(16)
     if not isinstance(epoch, str) or len(epoch) != 32:
         raise ValueError("rendezvous epoch must be 128-bit hex text")
     try:
