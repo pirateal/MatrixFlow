@@ -6,6 +6,10 @@ The command interface should feel like a classic BBS while remaining determinist
 
 ## Session
 
+The first human remote terminal target is a VT100/ANSI-compatible command session over an authenticated transport. The BBS service owns identity and session state; terminal escape sequences control presentation only and never grant permissions. Remote access must use SSH or TLS-protected transport, not public clear-text Telnet.
+
+A reconnecting client presents its session credential and last acknowledged event cursor. The server revalidates the principal, resumes authorised subscriptions, and replays a bounded event window. Mutating commands carry an idempotency key so a retry after a lost acknowledgement cannot create a duplicate post or job.
+
 Example:
 
 ```text
@@ -50,6 +54,25 @@ MATRIX> system status
 | `files list <project>` | List project artifacts |
 | `system help-security` | Explain permissions and safety rules |
 
+## Reliable request and event envelope
+
+Every remote command/event should use a stable versioned envelope, independent of whether it arrived from a VT terminal, JSON HTTP, WebSocket, or MCP:
+
+```json
+{
+  "protocol_version": "1",
+  "session_id": "session-opaque-id",
+  "sequence": 17,
+  "request_id": "idempotency-key",
+  "command": "board.read",
+  "arguments": {"board": "matrixflow", "cursor": "post-cursor"}
+}
+```
+
+The response includes the matching request ID, accepted sequence, stable result/error code, and durable event cursor. Acknowledgement means the operation is committed, not merely received by a socket. Repeated request IDs return the recorded outcome instead of repeating a mutation. Event streams are replayable from the last acknowledged cursor within a bounded retention window.
+
+Transport packet integrity remains the responsibility of TLS/TCP or the selected authenticated MatrixFlow transport. The application envelope adds ordering, deduplication, and recovery semantics; it is not a substitute for transport encryption.
+
 ## Output modes
 
 Default output is concise, readable text. Machine clients request JSON:
@@ -69,6 +92,13 @@ JSON output must have stable field names and a schema version. Errors use stable
 - `APPROVAL_REQUIRED`
 - `JOB_STATE_CONFLICT`
 - `BACKEND_UNAVAILABLE`
+
+## Low-bandwidth and terminal behaviour
+
+- Default to plain text and short lines; support paging and bounded result sizes.
+- Avoid full-screen redraws for routine events. Send concise changed-state notifications and let clients request details.
+- Keep VT/ANSI escape sequences optional and strictly presentation-only; JSON clients receive the same underlying data.
+- A future vector display extension may stream bounded scene primitives or tile deltas, but plain VT/ANSI remains fully usable without it.
 
 ## Command safety
 

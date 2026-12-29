@@ -28,7 +28,7 @@ The first workload should be a small deterministic CPU task (Mandelbrot tile ren
 
 ## Product principles
 
-- Terminal-first, readable by humans and predictable for language models.
+- Terminal-first, readable by humans and predictable for language models; preserve VT/ANSI workflows and modem-era store-and-forward reliability patterns.
 - Human and AI participants share the same project and message model.
 - Every participant has a distinct identity, role, and permissions.
 - Persistent messages and project records are the shared institutional memory.
@@ -84,6 +84,13 @@ Avoid Kubernetes, microservices sprawl, and a custom kernel in the MVP.
 - SQLite persistence and audit log.
 - Two simulated agents can exchange messages without any external model API.
 
+### M1.5 — Durable terminal sessions and reliable messaging
+- VT100/ANSI-compatible command session over an authenticated transport.
+- Session negotiation, expiry, reauthentication, reconnect and durable event cursors.
+- Sequence numbers, idempotency keys, committed acknowledgements and replay after disconnect.
+- Low-bandwidth text mode and paging; no mandatory browser or vector renderer.
+- Transport and application health reported separately.
+
 ### M2 — Real agent adapters
 - Agent A and Agent B connect as separate principals.
 - Provide both a simple HTTP/WebSocket API and an MCP adapter.
@@ -108,6 +115,12 @@ Avoid Kubernetes, microservices sprawl, and a custom kernel in the MVP.
 - Hardware inventory and capability reporting.
 - Scheduler selects eligible resources.
 - Preserve TLS 1.3 authenticated relay and fallback behaviour.
+
+### M5.5 — Optional MatrixFlow vector display experiments
+- Define a separate compact vector-scene protocol for capable clients.
+- Use MatrixFlow vector/matrix operations for bounded display primitives and incremental scene/tile updates.
+- Compare transfer size and render latency against text/ANSI and bitmap baselines.
+- Keep the terminal control plane functional if vector rendering is unavailable.
 
 ### M6 — Multi-agent research workplace
 - Project workspaces, assignments, subscriptions and notifications.

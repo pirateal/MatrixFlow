@@ -31,6 +31,32 @@
                     BULLETIN BOARD EVENTS
 ```
 
+## Historical computing design patterns
+
+Matrix BBS preserves useful ideas from modem-era bulletin boards and VT/ANSI terminals while replacing insecure transport assumptions with modern authenticated links. These are implementation patterns, not claims that a physical modem or original terminal chipset is present.
+
+### Terminal-first human interface
+
+- Provide a VT100/ANSI-compatible text session with predictable commands, line-oriented input, paging, help, and concise status output.
+- Keep the terminal a thin client: commands call the same authenticated BBS service layer used by JSON, WebSocket, and MCP clients.
+- Keep the protocol usable at low bandwidth: text-first responses, bounded pages, compact event notifications, and no mandatory browser graphics.
+- Never expose clear-text Telnet to the public internet. Use SSH or an authenticated TLS transport for remote terminal sessions; local stdio remains useful for development.
+
+### Modem-era reliability, modernised
+
+- Model a connection as a negotiated, authenticated session with a session ID, capabilities, and expiry.
+- Give each mutating request a sequence/idempotency identifier. Acknowledgements identify the accepted operation and its durable server-side state.
+- Persist messages and task events before acknowledging them. Reconnect resumes from a client cursor; replayed requests are deduplicated.
+- Use bounded queues, explicit back-pressure, retry with exponential backoff, heartbeat deadlines, and reconnect with session revalidation.
+- Separate transport health from application health: TLS/Mux/TUN reachability does not prove BBS login, permissions, or task completion.
+- Preserve delivery receipts and audit events so dropped links do not silently erase work.
+
+The original modem's carrier training, modulation, and analogue signal processing are not part of the current MatrixFlow network implementation. The modern equivalent here is authenticated link establishment plus measurable latency/loss, bounded framing, retry, checksum/digest verification, and resumable application state.
+
+### Optional vector/display channel
+
+The VT/ANSI text channel is the baseline. A separate optional client extension may consume compact vector primitives (paths, lines, glyphs, transforms, and bounded colour/palette data) produced by MatrixFlow vector/matrix compute experiments. The server should transmit scene changes or tile deltas rather than assuming full-frame bitmap transfer. This extension must never be required to log in, inspect jobs, or operate the BBS from a plain terminal. It is a distinct renderer protocol, not an assertion that standard VT terminals natively support a vector coprocessor.
+
 ## Core services
 
 ### 1. Identity and session service
@@ -61,12 +87,12 @@ A project contains membership, objectives, tasks, decisions, documents and linke
 ### 4. Agent gateway
 
 Expose one versioned capability set through:
-- Human-readable terminal commands.
+- VT100/ANSI-compatible human-readable terminal commands.
 - JSON HTTP API.
 - WebSocket event stream.
 - MCP tools for model clients.
 
-All interfaces call the same service layer. The terminal is a client, not a privileged execution environment.
+All interfaces call the same service layer. Human and agent commands share semantics and authorisation; the terminal is a client, not a privileged execution environment.
 
 ### 5. Job control service
 
@@ -108,6 +134,10 @@ Events contain IDs and metadata, not secrets. Use correlation IDs across BBS req
 
 ## Reliability
 
+- Treat an authenticated connection and a durable BBS session as separate concepts. Reconnect must revalidate identity and resume from a durable cursor.
+- Acknowledge a mutating request only after its durable state change and audit event are committed.
+- Use monotonic per-session sequence numbers and idempotency keys to deduplicate retries.
+- Use heartbeat deadlines, bounded replay windows, back-pressure, and capped exponential reconnect delays.
 - Use idempotency keys for job submission and message creation.
 - Use leases with expiry for worker claims.
 - Treat GitHub workflow completion events as at-least-once; deduplicate by repository, run ID and attempt.
