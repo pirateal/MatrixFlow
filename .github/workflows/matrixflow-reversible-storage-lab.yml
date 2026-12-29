@@ -148,3 +148,6 @@ jobs:
           python experiments/reversible_storage/compare_fp4_lattice_cross_arch.py \
             artifacts/matrixflow-reversible-storage-ubuntu-x64/fp4-lattice/fp4-lattice-report-ubuntu-x64.json \
             artifacts/matrixflow-reversible-storage-ubuntu-arm64/fp4-lattice/fp4-lattice-report-ubuntu-arm64.json
+          python experiments/reversible_storage/compare_seed_lattice.py \
+            artifacts/matrixflow-reversible-storage-ubuntu-x64/seed-lattice/report.json \
+            artifacts/matrixflow-reversible-storage-ubuntu-arm64/seed-lattice/report.json
