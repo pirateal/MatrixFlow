@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare logical density and exact-file outcomes across x86-64 and ARM64."""
+"""Compare density, full-depth capacity and noise results across x86 and ARM."""
 from __future__ import annotations
 
 import json
@@ -39,6 +39,20 @@ KEYS = (
 )
 
 
+def compare_rows(left_rows: list[dict], right_rows: list[dict], label: str,
+                 extra_keys: tuple[str, ...] = ()) -> None:
+    assert len(left_rows) == len(right_rows), label
+    for left, right in zip(left_rows, right_rows, strict=True):
+        for key in (*KEYS, *extra_keys):
+            assert left[key] == right[key], (label, left["mode"], key, left[key], right[key])
+        left_pages = left["page_diagnostics"]
+        right_pages = right["page_diagnostics"]
+        assert len(left_pages) == len(right_pages), (label, left["mode"])
+        for a, b in zip(left_pages, right_pages, strict=True):
+            for key in ("page_id", "checksum_ok", "raw_bit_errors"):
+                assert a[key] == b[key], (label, left["mode"], key, a[key], b[key])
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         raise SystemExit("usage: validate_density_cross_arch.py X64.json ARM64.json")
@@ -47,17 +61,22 @@ def main() -> int:
     assert x64["schema"] == arm64["schema"]
     assert x64["source_sha256"] == arm64["source_sha256"]
     assert x64["configuration"] == arm64["configuration"]
-    assert len(x64["modes"]) == len(arm64["modes"]) == 3
-    for left, right in zip(x64["modes"], arm64["modes"]):
-        for key in KEYS:
-            assert left[key] == right[key], (left["mode"], key, left[key], right[key])
-        left_pages = left["page_diagnostics"]
-        right_pages = right["page_diagnostics"]
-        assert len(left_pages) == len(right_pages), left["mode"]
-        for a, b in zip(left_pages, right_pages, strict=True):
-            for key in ("page_id", "checksum_ok", "raw_bit_errors"):
-                assert a[key] == b[key], (left["mode"], key, a[key], b[key])
-    print("x86-64 and ARM64 density reports agree on all logical and file-reconstruction results.")
+    compare_rows(x64["modes"], arm64["modes"], "same-file sweep")
+    compare_rows(
+        x64["full_depth_capacity_sweep"],
+        arm64["full_depth_capacity_sweep"],
+        "full-depth capacity",
+    )
+    compare_rows(
+        x64["8psk_noise_robustness_sweep"],
+        arm64["8psk_noise_robustness_sweep"],
+        "8-PSK noise sweep",
+        extra_keys=("noise_sigma",),
+    )
+    print(
+        "x86-64 and ARM64 agree on same-file recovery, full-depth byte capacity, "
+        "8-PSK noise robustness and page diagnostics."
+    )
     return 0
 
 
