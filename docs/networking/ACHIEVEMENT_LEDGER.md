@@ -1,3 +1,15 @@
+## 2026-12-30 read-only NAT path comparison — x86-64 and ARM64
+
+[Run 52572571257](https://github.com/pirateal/MatrixFlow/actions/runs/52572571257) passed both `nat-path-diagnostic` jobs.
+- HTTPS public IPv4 detector reached 2-of-3 consensus on both runners.
+- STUN Binding Success response received on both runners.
+- HTTPS-observed and STUN-mapped address fingerprints matched.
+- Local UDP source interface classified as `private_lan` on both.
+- No raw address or mapped port was exposed in the report.
+- No DNS records were written and no inbound probe was attempted.
+
+Conclusion: the runners are using outbound NAT. The public address is an egress/NAT candidate, not a demonstrated inbound service address. Do not create DDNS records for ephemeral GitHub runners. Keep reverse tunnels or MatrixFlow's authenticated controller relay for those workers.
+
 ## 2026-12-30 Dynamic DNS and tunnel-package lab — passed with scope boundaries
 
 Combined hosted qualification [run 52571166013](https://github.com/pirateal/MatrixFlow/actions/runs/52571166013), workflow `.github/workflows/matrixflow-dynamic-dns-and-tunnel-lab.yml`, completed successfully.
