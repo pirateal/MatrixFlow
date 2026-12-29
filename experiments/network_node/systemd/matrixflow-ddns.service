@@ -1,0 +1,33 @@
+[Unit]
+Description=MatrixFlow Dynamic DNS Monitor
+Documentation=https://github.com/pirateal/MatrixFlow
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=matrixflow-ddns
+Group=matrixflow-ddns
+EnvironmentFile=/etc/matrixflow-ddns.env
+ExecStart=/usr/bin/python3 /opt/matrixflow/experiments/network_node/dynamic_dns_agent.py --provider ${MF_DDNS_PROVIDER} --hostname ${MF_DDNS_HOSTNAME} --version ${MF_DDNS_VERSION} --state-file /var/lib/matrixflow-ddns/state.json --interval 300 --confirm-observations 2 --min-update-interval 120
+Restart=on-failure
+RestartSec=30
+StateDirectory=matrixflow-ddns
+StateDirectoryMode=0700
+UMask=0077
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/matrixflow-ddns
+
+[Install]
+WantedBy=multi-user.target
