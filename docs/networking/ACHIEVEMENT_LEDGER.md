@@ -1,7 +1,7 @@
 # MatrixFlow Networking Achievement Ledger
 
 **Branch:** `matrixflow-internal-network-secure-v1`  
-**Last verified:** 2026-12-29 11:53 UTC
+**Last verified:** 2026-12-29 12:27 UTC
 
 **Purpose:** Durable engineering record. Read this before repeating networking work. Keep this file updated whenever a milestone is implemented, tested, regresses, or is superseded.
 
@@ -581,3 +581,35 @@ Next performance work:
 - Add a scheduling policy that prevents the local worker from draining the global queue while remote slots are still completing their first assignments, and record per-node work shares and per-slot connection reuse.
 - Benchmark native one-node and multi-node execution on the same runner cohort. Keep the Python scalar byte-exact reference, SHA verification, and secure overlay tests enabled. Do not claim linear or four-node scaling until the work share and timing demonstrate it.
 
+
+## Batched four-worker native 8K Mandelbrot — equal partition PASSED; throughput issue isolated — 2026-12-29
+
+Hosted workflow [run 52515903736](https://github.com/pirateal/MatrixFlow/actions/runs/52515903736) completed successfully with all six jobs. The new implementation introduced pipelined tile batches (four tiles per TCP write) over per-thread persistent tile sockets and switched the 8K qualification to equal initial static partitions.
+
+- Workload: 7680 × 4320, 33,177,600 grayscale pixels, max_iter 254, 128 tiles, native C11.
+- Every worker received 32 tiles and 8,294,400 pixels. This removed the previous local queue-drain skew.
+- Distributed wall time: **82.690889 s**; serial Python reference: **278.466240 s**; reported ratio: **3.368× versus Python**. Aggregate native worker compute time: **3.972254 s**.
+- Each remote worker used 8 batched RPC calls to deliver 32 tiles; four connections were opened and four reused. Compressed data sent: worker-02 524,635 bytes, worker-03 524,310 bytes, worker-04 298,704 bytes. Pixel SHA-256 exactly matched the Python reference: `3fc7dc44b5320fd7befbfa5d2b87902b3c361eec86efbaa67a29e9becf358dd0`.
+- The equal pixel split did not equalize Mandelbrot work: max/min aggregate worker compute-time ratio was 12.45 because contiguous vertical bands contain different iteration complexity.
+- Artifact ID: `18142651877`; name: `matrixflow-mandelbrot-52515903736`. Independently extracted and checked: PNG 7680 × 4320, mode L, 1,293,722 bytes; file SHA-256 `cb9f468b2ec0f59ac61500b4832a514f403b11800c5738e4445ee03e622fcd6a`.
+
+## Interleaved native 8K Mandelbrot and native serial baseline — PASS, overlay transport is bottleneck — 2026-12-29
+
+Hosted workflow [run 52518999306](https://github.com/pirateal/MatrixFlow/actions/runs/52518999306) completed successfully with all six jobs on commit `aaa868348a5c4bb4782f33219b3e1b6a0552d5b2`. The static partition now round-robins 34-row tiles across workers so each runner processes a representative mixture of the image's high- and low-iteration regions. The run also computes both Python and native serial references and requires both pixel buffers and SHA-256 digests to match the distributed result.
+
+Workload and integrity:
+- 7680 × 4320, 33,177,600 pixels, max_iter 254, 128 tiles, native C11 on all four Ubuntu 24.04 x86-64 runners.
+- Each worker received 32 tiles. Pixels: worker-01 8,355,840; worker-02 8,355,840; worker-03 8,355,840; worker-04 8,110,080 (the final 2-row remainder tile is assigned to worker-04).
+- Distributed wall time: **62.458039 s**.
+- Serial Python reference: **226.988064 s**. Ratio versus Python: **3.634×**.
+- Serial native reference: **4.945614 s**. Distributed/native-serial ratio: **0.079×**. In other words, this four-runner distributed execution was about **12.6× slower** than running the same native workload serially on worker-01. This is the relevant native-to-native comparison; do not present the 3.634× Python ratio as evidence of distributed speedup.
+- Aggregate native compute time across all workers: **5.035325 s**; per-worker compute: worker-01 1.332890 s, worker-02 1.021998 s, worker-03 1.430777 s, worker-04 1.249660 s. Max/min ratio **1.4**, demonstrating that tile interleaving corrected the computational-load imbalance.
+- Each remote worker made 8 pipelined RPC calls for 32 tiles and opened 4 persistent connections plus reused those 4 for subsequent batches. Compressed tile output bytes: worker-02 416,865; worker-03 416,847; worker-04 395,785 (1,229,497 bytes total).
+- Per-worker accumulated RPC round-trip timings were 201.503318 s, 207.332577 s, and 199.525131 s respectively. These are sums over concurrent RPC calls, not wall-time values. Together with the approximately 62.46 s critical-path wall time and roughly 5.04 s of aggregate compute, they indicate the remote transport path dominates.
+- Both reference SHA-256 values and distributed image SHA-256 are exactly `3fc7dc44b5320fd7befbfa5d2b87902b3c361eec86efbaa67a29e9becf358dd0`. Artifact ID: `18143338464`; name: `matrixflow-mandelbrot-52518999306`.
+
+Engineering interpretation and next test:
+- Equalizing pixel and compute work exposed, rather than solved, the bottleneck: all four nodes now compute in roughly 1.0–1.4 seconds, but end-to-end wall time remains 62.46 seconds.
+- The tile result path currently traverses worker TCP sockets over the routed user-space IPv4 TUN fabric. The next experiment should compare this to an authenticated worker-to-controller Mux stream proxy for tile RPC: keep the TLS-pinned, GitHub-authenticated worker sessions, have worker-01 open an allowlisted stream via the controller to a selected worker's loopback tile service, and carry the framed tile batch over that stream without the inner TCP-over-TUN path.
+- Keep the four-worker TUN peer-routing qualification enabled separately. Do not remove or weaken the established secure overlay. Retain tile length validation, per-tile SHA-256 checks, run/generation/epoch binding, source/target authorization, bounded streams, retry handling, and both serial reference checks.
+- Acceptance criteria for the direct-Mux experiment: all four workers perform 32 tiles each with max/min compute ratio near the interleaved baseline; at least four persistent Mux tile streams per remote worker are reused; all tile hashes and both serial reference hashes match; compare full wall time directly to the 4.945614 s native serial baseline; report Mux and TUN results separately.
