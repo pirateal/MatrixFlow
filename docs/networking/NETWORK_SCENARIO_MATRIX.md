@@ -55,7 +55,7 @@ The successful worker network test uses Pinggy's **raw TCP** endpoint and carrie
 
 The MatrixFlow ingress watchdog tests a WebSocket endpoint at /mfrpc and, when configured with the run certificate, verifies the pinned inner TLS handshake before marking the endpoint ready. The static dashboard workflow points a separate Quick Tunnel straight at python http.server. Success of the first path does not imply success of the second, and failure of the second does not invalidate the internal worker overlay.
 
-| HTTPS public-IP and STUN mapping comparison | **PUBLIC-IP comparison passed; local-interface classification withdrawn pending rerun** | [Run 52572571257](https://github.com/pirateal/MatrixFlow/actions/runs/52572571257): both runners obtained 2-of-3 HTTPS IPv4 consensus and valid STUN IPv4 mappings with matching address fingerprints. The reported `private_lan` source class was invalid because the probe sampled a wildcard-bound UDP socket before route selection. Fix: connect the socket to the STUN peer before reading its local address; rerun pending. No DNS writes or inbound probe. |
+| HTTPS public-IP and STUN mapping comparison | **Passed on x86-64 and ARM64 after diagnostic fix** | Run 52573892998: UDP socket connects to STUN peer before local source inspection; both report `private_lan`, HTTPS public IPv4 consensus (2-of-3), and matching HTTPS/STUN fingerprints. Inbound probe not performed; hosted runner egress IP is not a DDNS target. |
 
 ## 3. What is actually implemented
 
