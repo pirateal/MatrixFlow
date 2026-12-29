@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: matrix-bbs-distributed-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   preflight:
