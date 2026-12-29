@@ -35,7 +35,7 @@ class WorkerHeartbeat(BaseModel):
 
 
 class JobCreate(BaseModel):
-    job_type: Literal["matrixflow.sha256", "matrixflow.cpu_primes", "matrixflow.fp4_truth_table", "system.inventory"]
+    job_type: Literal["matrixflow.sha256", "matrixflow.cpu_primes", "matrixflow.fp4_truth_table", "matrixflow.fp4_shard", "system.inventory"]
     payload: dict = Field(default_factory=dict)
     max_attempts: int = Field(default=3, ge=1, le=10)
 
