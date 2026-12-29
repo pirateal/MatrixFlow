@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 type Worker = {
   worker_id: string;
@@ -56,7 +56,7 @@ export default function App() {
       .finally(() => setLoading(false));
   }, [loadWorkers]);
 
-  async function login(event: React.FormEvent) {
+  async function login(event: FormEvent) {
     event.preventDefault();
     setLoginError("");
     const response = await fetch("/api/v1/auth/login", {
