@@ -52,6 +52,22 @@ class TaskAPITest(unittest.TestCase):
             self.app.handle("POST", f"/api/v1/tasks/{task['id']}/submit", self.agent2,
                             {"lease_token": claimed["lease_token"], "result": {"stolen": True}})
 
+    def test_worker_registration_and_cache_aware_selection(self):
+        profile = {
+            "name": "AGENT-01", "architecture": "x86_64", "vendor": "AMD",
+            "cpu_model": "Test CPU", "llc_bytes": 512 * 1024**2,
+            "memory_bytes": 64 * 1024**3, "physical_cores": 32,
+            "benchmark_score": 123.4, "max_jobs": 2,
+            "capabilities": {"matrixflow_fp4": True}
+        }
+        registered = self.app.handle("POST", "/api/v1/workers/register", self.agent1, profile)
+        self.assertEqual(registered["state"], "standby")
+        selected = self.app.handle("POST", "/api/v1/workers/select", self.admin,
+                                   {"architecture": "amd64", "min_llc_bytes": 256 * 1024**2})
+        self.assertEqual(selected["worker"]["name"], "AGENT-01")
+        with self.assertRaises(PermissionError):
+            self.app.handle("GET", "/api/v1/workers", self.agent1, {})
+
     def test_agent_cannot_create_task(self):
         with self.assertRaises(PermissionError):
             self.app.handle("POST", "/api/v1/tasks", self.agent1,
