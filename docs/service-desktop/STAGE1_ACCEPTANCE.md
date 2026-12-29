@@ -54,4 +54,6 @@ Verified in that run:
 
 The earlier frontend/controller smoke run [#52585902558](https://github.com/pirateal/MatrixFlow/actions/runs/52585902558) also passed before PostgreSQL migration qualification was added.
 
-**Stage 1 status:** core controller API, operator session, worker enrollment, desktop shell, and PostgreSQL migration are implemented and CI-qualified. Docker Compose image build and full local browser smoke remain additional packaging checks. No persistent host has been provisioned, and no Cloudflare URL has been published.
+The full Compose qualification is [GitHub Actions run #52586347043](https://github.com/pirateal/MatrixFlow/actions/runs/52586347043), commit `28ce25be31c130a4bf3ba9aee99e8d2cfc540676`. It successfully built and started PostgreSQL, the FastAPI controller and the Nginx-served React desktop, then verified the browser gateway, operator login, cookie session, worker enrollment, authenticated inventory read and CSRF-protected logout. The Compose stack was shut down and its CI volume removed afterward.
+
+**Stage 1 status:** <strong>qualified in CI</strong> for controller API, operator session, worker enrollment, React build, PostgreSQL migration and full local Compose browser/API smoke. No persistent host has been provisioned, and no Cloudflare URL has been published.
