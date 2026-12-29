@@ -24,6 +24,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
+PROVIDER_ORDER = ("cloudflare", "pinggy", "localhost.run")
+
+
 PAGE_MARKER = b"MatrixFlow Operations Console"
 URL_PATTERNS = {
     "cloudflare": re.compile(r"https://[A-Za-z0-9-]+\.trycloudflare\.com"),
@@ -407,38 +410,55 @@ def qualify_ssh_provider(provider: str) -> tuple[subprocess.Popen[str], str] | N
     finally:
         if process is not None and not keep_process:
             stop_process(process)
-def publish_pointer(provider: str, url: str) -> None:
-    run_url = (
+def update_preview_pointer(content: str, message: str) -> None:
+    """Update the pointer branch using the current file SHA."""
+    sha = subprocess.check_output(
+        [
+            "gh", "api",
+            "repos/pirateal/MatrixFlow/contents/OPS_CONSOLE_PREVIEW.md?ref=matrixflow-ops-console-preview-pointer",
+            "--jq", ".sha",
+        ],
+        text=True,
+        timeout=20,
+    ).strip()
+    encoded = base64.b64encode(content.encode("utf-8")).decode("ascii")
+    subprocess.run(
+        [
+            "gh", "api", "--method", "PUT",
+            "repos/pirateal/MatrixFlow/contents/OPS_CONSOLE_PREVIEW.md",
+            "-f", "message=" + message,
+            "-f", "content=" + encoded,
+            "-f", "sha=" + sha,
+            "-f", "branch=matrixflow-ops-console-preview-pointer",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def _run_url() -> str:
+    return (
         os.environ.get("GITHUB_SERVER_URL", "https://github.com")
         + "/" + os.environ.get("GITHUB_REPOSITORY", "pirateal/MatrixFlow")
         + "/actions/runs/" + os.environ.get("GITHUB_RUN_ID", "unknown")
     )
+
+
+def publish_pointer(provider: str, url: str) -> None:
     content = (
-        "# MatrixFlow Operations Console — verified temporary preview\n\n"
-        f"- Provider: {provider}\n"
-        f"- URL: {url}\n"
-        "- Verification: external HTTPS GET returned HTTP 200 and the Operations Console page marker.\n"
-        "- DNS: diagnostic results are recorded in the linked GitHub Actions run logs.\n"
-        f"- GitHub Actions run: {run_url}\n"
-        "- Lifetime: only while this hosted runner and tunnel remain alive.\n"
-        "- Scope: static read-only dashboard; not routed through the MatrixFlow worker overlay.\n"
+        "# MatrixFlow Operations Console — verified temporary preview\\n\\n"
+        f"- Provider: {provider}\\n"
+        f"- URL: {url}\\n"
+        " - Verification: independent public DNS and external HTTPS returned the actual Operations Console page.\\n"
+        f"- GitHub Actions run: {_run_url()}\\n"
+        "- Lifetime: only while this hosted runner and tunnel remain alive.\\n"
+        "- Scope: static read-only dashboard; not routed through the MatrixFlow worker overlay.\\n"
     )
     try:
-        sha = subprocess.check_output(
-            ["gh", "api", "repos/pirateal/MatrixFlow/contents/OPS_CONSOLE_PREVIEW.md?ref=matrixflow-ops-console-preview-pointer",
-             "--jq", ".sha"],
-            text=True, timeout=20,
-        ).strip()
-        encoded = base64.b64encode(content.encode("utf-8")).decode("ascii")
-        subprocess.run([
-            "gh", "api", "--method", "PUT",
-            "repos/pirateal/MatrixFlow/contents/OPS_CONSOLE_PREVIEW.md",
-            "-f", "message=Publish externally verified Operations Console preview",
-            "-f", "content=" + encoded,
-            "-f", "sha=" + sha,
-            "-f", "branch=matrixflow-ops-console-preview-pointer",
-        ], check=True, capture_output=True, text=True, timeout=30)
-        print("PUBLISHED_VERIFIED_PREVIEW_POINTER", flush=True)
+        update_preview_pointer(content, "Publish externally verified Operations Console preview")
+        print("PUBLISHED_VERIFIED_PREVIEW_POINTER provider=" + provider, flush=True)
     except Exception as exc:
         print("WARNING: could not update preview pointer: " + str(exc)[:240], flush=True)
 
@@ -446,12 +466,28 @@ def publish_pointer(provider: str, url: str) -> None:
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as summary:
             summary.write(
-                "## Verified MatrixFlow Operations Console preview\n\n"
-                f"- Provider: **{provider}**\n"
-                f"- URL: {url}\n"
-                "- External HTTPS page-content check: **PASS**\n"
-                "- This URL is temporary and exists only while this runner and tunnel are alive.\n"
+                "## Verified MatrixFlow Operations Console preview\\n\\n"
+                f"- Provider: **{provider}**\\n"
+                f"- URL: {url}\\n"
+                "- External DNS and HTTPS page-content check: **PASS**\\n"
+                "- This URL is temporary and exists only while this runner and tunnel are alive.\\n"
             )
+
+
+def withdraw_pointer(reason: str) -> None:
+    content = (
+        "# MatrixFlow Operations Console — live preview status\\n\\n"
+        "**NO VERIFIED LIVE URL**\\n\\n"
+        "The previously verified temporary preview is withdrawn because its runner/tunnel is no longer active.\\n\\n"
+        f"- Reason: {reason}\\n"
+        f"- Last qualification run: {_run_url()}\\n"
+        "- A new URL will be published only after external DNS and HTTPS page-content checks pass.\\n"
+    )
+    try:
+        update_preview_pointer(content, "Withdraw inactive Operations Console preview")
+        print("WITHDREW_PREVIEW_POINTER reason=" + reason[:160], flush=True)
+    except Exception as exc:
+        print("WARNING: could not withdraw preview pointer: " + str(exc)[:240], flush=True)
 
 
 def self_test() -> None:
@@ -488,9 +524,47 @@ def self_test() -> None:
         "cloudflare_A": {"status": 3, "answers": []},
         "cloudflare_AAAA": {"status": 0, "answers": []},
     }, "cloudflare")
+    class FakeProcess:
+        def __init__(self, alive=True):
+            self.alive = alive
+        def poll(self):
+            return None if self.alive else 0
+
+    assert next_warm_standby(
+        "pinggy",
+        PROVIDER_ORDER,
+        {"cloudflare": FakeProcess(), "localhost.run": FakeProcess()},
+    ) == "localhost.run"
+    assert next_warm_standby(
+        "pinggy",
+        PROVIDER_ORDER,
+        {"cloudflare": FakeProcess(), "localhost.run": FakeProcess(False)},
+    ) is None
+    assert next_warm_standby(
+        "cloudflare",
+        PROVIDER_ORDER,
+        {"pinggy": FakeProcess(), "localhost.run": FakeProcess()},
+    ) == "pinggy"
     print("PUBLIC_INGRESS_QUALIFIER_SELF_TEST_PASS")
 def _handle_termination(_signum, _frame) -> None:
     raise KeyboardInterrupt
+
+
+def next_warm_standby(
+    current_provider: str,
+    provider_order: tuple[str, ...],
+    processes: dict[str, subprocess.Popen[str]],
+) -> str | None:
+    """Return the next already-qualified provider with a live tunnel process."""
+    if current_provider not in provider_order:
+        raise ValueError("current provider is not in provider order")
+    start = provider_order.index(current_provider)
+    for offset in range(1, len(provider_order)):
+        candidate = provider_order[(start + offset) % len(provider_order)]
+        process = processes.get(candidate)
+        if process is not None and process.poll() is None:
+            return candidate
+    return None
 
 
 def attempt_provider(provider: str, runner) -> tuple[subprocess.Popen[str], str] | None:
@@ -521,9 +595,11 @@ def main() -> int:
 
     processes: dict[str, subprocess.Popen[str]] = {}
     candidates: dict[str, str] = {}
+    selected: str | None = None
+    pointer_published = False
     try:
-        # Keep Cloudflare first, but never let one provider's exception block
-        # attempts of the later outbound SSH ingress providers.
+        # Acquire and qualify every available provider. Successful alternatives
+        # remain alive as warm standbys instead of being shut down immediately.
         tests = (
             ("cloudflare", qualify_cloudflare),
             ("pinggy", lambda: qualify_ssh_provider("pinggy")),
@@ -535,33 +611,119 @@ def main() -> int:
                 processes[provider] = result[0]
                 candidates[provider] = result[1]
 
-        selected = next((name for name in ("cloudflare", "pinggy", "localhost.run") if name in candidates), None)
+        selected = next(
+            (name for name in PROVIDER_ORDER if name in candidates),
+            None,
+        )
         if selected is None:
             raise RuntimeError("No tested provider passed external HTTPS page-content qualification")
 
         selected_url = candidates[selected]
-        for name, process in list(processes.items()):
-            if name != selected:
-                stop_process(process)
         print(f"SELECTED_PROVIDER={selected}", flush=True)
         print(f"VERIFIED_PREVIEW_URL={selected_url}", flush=True)
         publish_pointer(selected, selected_url)
+        pointer_published = True
 
         failures = 0
         while True:
-            process = processes[selected]
-            if process.poll() is not None:
-                raise RuntimeError(f"selected {selected} tunnel process exited")
-            ok, detail = probe_once(selected_url, timeout=8, provider=selected)
-            if ok:
-                failures = 0
-                print(f"KEEPALIVE_HTTPS_PASS provider={selected}", flush=True)
+            process = processes.get(selected)
+            if process is None or process.poll() is not None:
+                detail = "selected tunnel process exited"
+                failures = 3
             else:
-                failures += 1
-                print(f"KEEPALIVE_HTTPS_FAIL provider={selected} detail={detail} failures={failures}", flush=True)
-                if failures >= 3:
-                    raise RuntimeError("selected public HTTPS endpoint failed three consecutive keepalive checks")
+                ok, detail = probe_once(
+                    candidates[selected],
+                    timeout=8,
+                    provider=selected,
+                )
+                if ok:
+                    failures = 0
+                    print(f"KEEPALIVE_HTTPS_PASS provider={selected}", flush=True)
+                else:
+                    failures += 1
+                    print(
+                        f"KEEPALIVE_HTTPS_FAIL provider={selected} "
+                        f"detail={detail} failures={failures}",
+                        flush=True,
+                    )
+
+            if failures >= 3:
+                failed_provider = selected
+                failed_process = processes.pop(failed_provider, None)
+                stop_process(failed_process)
+                print(
+                    f"ACTIVE_PROVIDER_FAILED provider={failed_provider}; searching warm standbys",
+                    flush=True,
+                )
+
+                replacement = next_warm_standby(
+                    failed_provider,
+                    PROVIDER_ORDER,
+                    processes,
+                )
+                promoted = None
+                while replacement is not None:
+                    replacement_url = candidates[replacement]
+                    print(
+                        f"VERIFYING_WARM_STANDBY provider={replacement} url={replacement_url}",
+                        flush=True,
+                    )
+                    if verify_public(replacement_url, replacement, timeout=60):
+                        promoted = replacement
+                        break
+                    stop_process(processes.pop(replacement, None))
+                    candidates.pop(replacement, None)
+                    replacement = next_warm_standby(
+                        failed_provider,
+                        PROVIDER_ORDER,
+                        processes,
+                    )
+
+                if promoted is not None:
+                    selected = promoted
+                    failures = 0
+                    print(
+                        f"INGRESS_PROVIDER_FAILOVER from={failed_provider} to={selected}",
+                        flush=True,
+                    )
+                    publish_pointer(selected, candidates[selected])
+                    pointer_published = True
+                    continue
+
+                # No qualified warm standby remains. Withdraw the stale link,
+                # then reacquire providers. The loop continues instead of
+                # leaving a dead URL published.
+                withdraw_pointer(
+                    f"{failed_provider} failed and no warm standby passed verification"
+                )
+                pointer_published = False
+                for provider, runner in tests:
+                    if provider in processes and processes[provider].poll() is None:
+                        continue
+                    result = attempt_provider(provider, runner)
+                    if result:
+                        processes[provider] = result[0]
+                        candidates[provider] = result[1]
+                        if verify_public(result[1], provider, timeout=60):
+                            selected = provider
+                            publish_pointer(selected, result[1])
+                            pointer_published = True
+                            failures = 0
+                            print(
+                                f"INGRESS_PROVIDER_REACQUIRED provider={selected}",
+                                flush=True,
+                            )
+                            break
+                        stop_process(processes.pop(provider, None))
+                        candidates.pop(provider, None)
+                if not pointer_published:
+                    print("NO_QUALIFIED_INGRESS_AVAILABLE; retrying acquisition", flush=True)
+                    time.sleep(15)
+                    # Restart selection from the first provider next cycle.
+                    selected = PROVIDER_ORDER[-1]
+                    continue
             time.sleep(30)
+
     except KeyboardInterrupt:
         print("Ingress qualification interrupted.", flush=True)
         return 130
@@ -569,7 +731,9 @@ def main() -> int:
         print("PUBLIC_INGRESS_QUALIFICATION_FAILED: " + str(exc), flush=True)
         return 1
     finally:
-        for process in locals().get("processes", {}).values():
+        if pointer_published:
+            withdraw_pointer("GitHub Actions runner is stopping; temporary tunnel is being shut down")
+        for process in list(processes.values()):
             stop_process(process)
     return 0
 
