@@ -43,8 +43,8 @@ services:
       PUID: 1000
       PGID: 1000
       TZ: Australia/Sydney
-      CUSTOM_USER: ${WEBTOP_USER:?Set WEBTOP_USER in .env}
-      PASSWORD: ${WEBTOP_PASSWORD:?Set WEBTOP_PASSWORD in .env}
+      CUSTOM_USER: ${WEBTOP_USER:-operator}
+      PASSWORD: ${WEBTOP_PASSWORD:-}
       TITLE: MatrixFlow Linux Workspace
     volumes:
       - ./webtop-config:/config
