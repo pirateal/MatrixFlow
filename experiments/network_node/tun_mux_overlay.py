@@ -916,7 +916,7 @@ def establish_worker_session(url, github_token, repo, run_id, node_id,
     raise TimeoutError("worker could not complete authenticated handshake: " + str(last_error))
 
 
-def _worker_main_once(args):
+def _worker_main_once(args, tun_fd=None):
     node_id = args.node_id
     virtual_ip = NODE_IPS[node_id]
     supplied_ip = str(ipaddress.ip_interface(args.virtual_ip).ip)
@@ -945,7 +945,9 @@ def _worker_main_once(args):
         )
         dual_ic_thread.start()
         print("DUAL_IC_SERVER_READY " + virtual_ip + ":19091", flush=True)
-    tun_fd = open_tun(args.device)
+    owns_tun_fd = tun_fd is None
+    if owns_tun_fd:
+        tun_fd = open_tun(args.device)
     mux = None
     stream = None
     stop = threading.Event()
@@ -1385,7 +1387,8 @@ def _worker_main_once(args):
             mux.close(graceful=True)
         elif stream is not None:
             stream.close()
-        os.close(tun_fd)
+        if owns_tun_fd:
+            os.close(tun_fd)
         echo.shutdown()
         echo_thread.join(timeout=2)
         echo.server_close()
@@ -1408,51 +1411,58 @@ def worker_main(args):
     completed_generation = 0
     deadline = time.monotonic() + max(30, int(args.recovery_timeout))
     attempt = 0
-    while completed_generation < max_generations:
-        attempt += 1
-        try:
-            print(json.dumps({
-                "event": "WORKER_GENERATION_ATTEMPT",
-                "worker": args.node_id,
-                "generation_index": completed_generation + 1,
-                "attempt": attempt,
-            }), flush=True)
-            observed_generation = int(_worker_main_once(args))
-            if observed_generation <= completed_generation:
-                raise RuntimeError(
-                    f"stale controller generation {observed_generation}; "
-                    f"already completed {completed_generation}"
-                )
-            if observed_generation > max_generations:
-                raise RuntimeError(
-                    f"controller generation {observed_generation} exceeds "
-                    f"configured maximum {max_generations}"
-                )
-            completed_generation = observed_generation
-            print(json.dumps({
-                "event": "WORKER_GENERATION_SESSION_CLOSED",
-                "worker": args.node_id,
-                "generation_index": completed_generation,
-            }), flush=True)
-            deadline = time.monotonic() + max(30, int(args.recovery_timeout))
-            attempt = 0
-        except Exception as exc:
-            # Retry failed sessions against the newest rendezvous, but never
-            # count a failed connection attempt as a completed generation.
-            if time.monotonic() >= deadline:
-                raise TimeoutError(
-                    f"{args.node_id} could not join generation "
-                    f"{completed_generation + 1} before recovery deadline: {exc}"
-                ) from exc
-            print(json.dumps({
-                "event": "WORKER_REJOIN_RETRY",
-                "worker": args.node_id,
-                "generation_index": completed_generation + 1,
-                "attempt": attempt,
-                "error": type(exc).__name__,
-                "detail": str(exc)[:160],
-            }), flush=True)
-            time.sleep(min(3.0, 0.5 * attempt))
+    # Keep the same TUN queue attached across controller generations.
+    # Closing the last descriptor during a retry can detach the virtual IP
+    # from the device, making the next generation fail before it can rejoin.
+    tun_fd = open_tun(args.device)
+    try:
+        while completed_generation < max_generations:
+            attempt += 1
+            try:
+                print(json.dumps({
+                    "event": "WORKER_GENERATION_ATTEMPT",
+                    "worker": args.node_id,
+                    "generation_index": completed_generation + 1,
+                    "attempt": attempt,
+                }), flush=True)
+                observed_generation = int(_worker_main_once(args, tun_fd=tun_fd))
+                if observed_generation <= completed_generation:
+                    raise RuntimeError(
+                        f"stale controller generation {observed_generation}; "
+                        f"already completed {completed_generation}"
+                    )
+                if observed_generation > max_generations:
+                    raise RuntimeError(
+                        f"controller generation {observed_generation} exceeds "
+                        f"configured maximum {max_generations}"
+                    )
+                completed_generation = observed_generation
+                print(json.dumps({
+                    "event": "WORKER_GENERATION_SESSION_CLOSED",
+                    "worker": args.node_id,
+                    "generation_index": completed_generation,
+                }), flush=True)
+                deadline = time.monotonic() + max(30, int(args.recovery_timeout))
+                attempt = 0
+            except Exception as exc:
+                # Retry failed sessions against the newest rendezvous, but never
+                # count a failed connection attempt as a completed generation.
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"{args.node_id} could not join generation "
+                        f"{completed_generation + 1} before recovery deadline: {exc}"
+                    ) from exc
+                print(json.dumps({
+                    "event": "WORKER_REJOIN_RETRY",
+                    "worker": args.node_id,
+                    "generation_index": completed_generation + 1,
+                    "attempt": attempt,
+                    "error": type(exc).__name__,
+                    "detail": str(exc)[:160],
+                }), flush=True)
+                time.sleep(min(3.0, 0.5 * attempt))
+        finally:
+        os.close(tun_fd)
     print(json.dumps({
         "event": "WORKER_ALL_GENERATIONS_COMPLETE",
         "worker": args.node_id,
