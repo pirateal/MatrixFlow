@@ -41,6 +41,10 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Compile agent probe
+        working-directory: experiments/matrix_bbs
+        run: python -m py_compile ollama_agent_probe.py
+
       - name: Install Ollama
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
@@ -87,6 +91,7 @@ jobs:
           OLLAMA_URL: http://127.0.0.1:11434
           MATRIX_BBS_URL: http://127.0.0.1:8787
         run: |
+          set -o pipefail
           python ollama_agent_probe.py 2>&1 | tee "$RUNNER_TEMP/agent-probe.log"
 
       - name: Capture runner hardware
