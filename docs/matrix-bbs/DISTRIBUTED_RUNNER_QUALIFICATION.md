@@ -81,3 +81,18 @@ Both workflow jobs completed successfully:
 The unit suite includes the worker-pool concurrency test (12 simultaneous dispatch attempts against two available slots; exactly two leases may be issued), reservation protection against a heartbeat reporting zero active jobs, and recovery of a stale worker after its authenticated heartbeat.
 
 This is a local service/worker-pool regression qualification plus an ARM64 inventory check. It is **not** a new four-runner network-overlay run and does not qualify remote job execution or persistent warm-host provisioning.
+
+
+## Remote task execution qualification
+
+The distributed workflow now extends the four-runner topology with a real leased-task round trip:
+
+1. The BBS server on worker-01 creates one assigned task for each of AGENT-01, AGENT-02, and AGENT-03.
+2. Each agent process runs on its own separate runner and calls the allowlisted `task_worker.py` client over the private overlay.
+3. The worker claims its assigned task, renews its lease, executes the built-in operation, and submits the result to the BBS server.
+4. The controller checks the submitted worker identity and recomputes the expected result independently.
+5. The controller accepts the result through the authenticated task verification API. All three tasks must reach `completed` for the report to pass.
+
+The test covers two SHA-256 operations and one bounded signed-64-bit integer sum. It does not execute arbitrary code or shell commands. CI credentials are deterministic, run-scoped test identities only; they are not deployment credentials.
+
+Workflow push qualification was enabled for this path. The first run of this extension is [run 9](https://github.com/pirateal/MatrixFlow/actions/runs/52489001830). Its final task-execution result is pending; do not treat the design or preflight success as proof of the remote task round trip.
