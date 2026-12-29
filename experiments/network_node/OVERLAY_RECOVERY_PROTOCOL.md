@@ -1,6 +1,6 @@
 # MatrixFlow Overlay Recovery Protocol
 
-**Status:** design specification; implementation and hosted-runner fault-injection tests pending  
+**Status:** design specification plus isolated generation-fence primitive and unit tests; controller/worker integration and hosted-runner fault-injection tests pending  
 **Scope:** coordinated recovery after a worker, controller relay, or ingress connection fails after the IPv4 overlay has reached READY.
 
 ## 1. Recovery model
@@ -82,6 +82,12 @@ Record per-generation formation time, reconnect attempts, TLS/authentication out
 5. Add a short four-runner hosted fault-injection test; do not expose the service externally until it passes repeatedly.
 6. Add bounded multi-minute stability and traffic tests before describing the fabric as persistent.
 
-## 7. Current boundary
+## 7. Generation-fence implementation status
+
+`overlay_generation.py` now provides a thread-safe, socket-independent generation fence. It implements FORMING/READY/DEGRADED/DRAINING transitions, a fresh 128-bit epoch per generation, exact worker admission, duplicate rejection, and stale-generation callback rejection. `overlay_generation_test.py` covers readiness, unknown/duplicate worker rejection, full re-formation, old-epoch rejection and invalid transitions. These tests are part of the secure network preflight.
+
+This is a tested state primitive, **not yet the live network recovery implementation**. `OverlayController`, the rendezvous record, challenge proof, and worker session loop do not yet consume the generation/epoch fields. No established-session disconnect/reconnect claim should be made until those live paths are wired together and the hosted fault-injection acceptance test passes.
+
+## 8. Current boundary
 
 The current implementation supports bounded retries during initial formation and safe cleanup of a failed pre-READY worker slot. The four-runner IPv4 overlay has passed real cross-runner bidirectional traffic tests. Explicit MuxTunnel shutdown is being qualified separately. **Coordinated recovery after an established session drops is not implemented yet.** This document is the implementation contract for that next milestone.
