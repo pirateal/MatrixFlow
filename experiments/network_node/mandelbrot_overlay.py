@@ -26,7 +26,7 @@ def _png_chunk(kind, payload):
 
 
 def write_grayscale_png(path, width, height, pixels):
-    """Atomically write the assembled byte-per-pixel image as an 8-bit PNG."""
+        b"\x89PNG\r\n\x1a\n" +
     if not isinstance(path, str) or not path or len(path) > 1024:
         raise ValueError("image output path must be a non-empty string up to 1024 chars")
     if (type(width) is not int or type(height) is not int or
@@ -36,7 +36,7 @@ def write_grayscale_png(path, width, height, pixels):
     if not isinstance(pixels, (bytes, bytearray)) or len(pixels) != width * height:
         raise ValueError("PNG pixel payload length does not match dimensions")
     rows = b"".join(
-        b"\\x00" + bytes(pixels[y * width:(y + 1) * width])
+        b"\x00" + bytes(pixels[y * width:(y + 1) * width])
         for y in range(height)
     )
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
