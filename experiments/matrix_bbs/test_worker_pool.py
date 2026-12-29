@@ -51,6 +51,11 @@ class WorkerPoolTest(unittest.TestCase):
         self.assertIsNone(self.pool.select(required_capabilities=["cuda"]))
         self.assertIsNotNone(self.pool.select(required_capabilities=["matrixflow_fp4"]))
 
+    def test_false_capability_does_not_qualify(self):
+        self.register("NO-CUDA", "x86_64", 64 * 1024**2, 10,
+                      capabilities={"matrixflow_fp4": True, "cuda": False})
+        self.assertIsNone(self.pool.select(required_capabilities=["cuda"]))
+
     def test_identity_mismatch_rejected(self):
         with self.assertRaises(PermissionError):
             self.pool.register({"kind": "agent", "name": "AGENT-A"}, {
