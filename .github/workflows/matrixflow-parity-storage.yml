@@ -158,10 +158,8 @@ jobs:
           import hashlib, json
           m=json.load(open("b/manifest.json"))
           b=open("b/B.bin","rb").read()
-          p=bytes(x ^ y for x,y in zip(
-              open("a/A.bin","rb").read(),
-              open("p/P.bin","rb").read()))
-          recovered_a=bytes(x ^ y for x,y in zip(b,p))
+          parity=open("p/P.bin","rb").read()
+          recovered_a=bytes(x ^ y for x,y in zip(b,parity))
           assert hashlib.sha256(recovered_a).hexdigest()==m["shards"]["A"]
           assert hashlib.sha256(b).hexdigest()==m["shards"]["B"]
           print("RECOVERY PASS: missing A reconstructed from B + P")
