@@ -105,7 +105,7 @@ jobs:
             --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
-            --issue-number 544 --timeout 300 --hold-after-report 30
+            --issue-number 544 --timeout 300 --hold-after-report 120
 
   workers:
     needs: preflight
@@ -188,6 +188,23 @@ jobs:
             --issue-number 544 --timeout 300 --test-timeout 70 --probe-delay "${{ matrix.probe_delay }}" \
             > "$OVERLAY_LOG" 2>&1 &
           OVERLAY_PID=$!
+          # Keep application HTTP traffic out of the overlay's own all-to-all
+          # TCP qualification window. Every VM must publish its local pass
+          # marker before the BBS worker/dispatcher starts exchanging payloads.
+          for attempt in $(seq 1 120); do
+            if grep -q "OVERLAY_TCP_REACHABILITY_PASS" "$OVERLAY_LOG"; then break; fi
+            if ! kill -0 "$OVERLAY_PID" 2>/dev/null; then
+              echo "Overlay worker exited before TCP reachability qualification completed."
+              tail -n 120 "$OVERLAY_LOG" || true
+              exit 1
+            fi
+            sleep 1
+          done
+          if ! grep -q "OVERLAY_TCP_REACHABILITY_PASS" "$OVERLAY_LOG"; then
+            echo "Timed out waiting for local overlay TCP reachability pass."
+            tail -n 120 "$OVERLAY_LOG" || true
+            exit 1
+          fi
           if [ "${{ matrix.node_id }}" != "worker-01" ]; then
             python experiments/matrix_bbs/ci_distributed.py agent \
               --agent "${{ matrix.agent }}" --runner "${{ matrix.node_id }}" \
