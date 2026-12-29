@@ -528,7 +528,7 @@ class OverlayController:
         """Fence a READY generation as soon as any established mux fails."""
         if self.generation_fence.degrade(
                 generation, epoch,
-                f"{worker}: {type(exc).__name__}: {str(exc)[:120]}):
+                f"{worker}: {type(exc).__name__}: {str(exc)[:120]}"):
             self.generation_failure = {
                 "worker": worker, "generation": generation, "epoch": epoch,
                 "error": type(exc).__name__, "detail": str(exc)[:160],
