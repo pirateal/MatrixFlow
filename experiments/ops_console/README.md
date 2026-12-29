@@ -101,3 +101,14 @@ addresses, environment variables, process arguments, or unredacted logs.
 4. Add a protected Linux desktop and operator authentication.
 5. Test multi-worker telemetry and service migration before labelling any
    topology as live.
+
+## Windows quick start
+
+With Docker Desktop running, double-click `start-local.bat` to start the local
+read-only dashboard at http://127.0.0.1:8080.
+
+If the Cloudflare Tunnel client (`cloudflared`) is installed, double-click
+`start-cloudflare-preview.bat` to create a temporary public Quick Tunnel URL.
+Keep its window open; closing it ends the public preview. Anyone with that URL
+can view the sanitized read-only dashboard. Do not point a public Quick Tunnel
+at Webtop or any administrative endpoint.
