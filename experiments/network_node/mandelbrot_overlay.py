@@ -291,6 +291,8 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
         "y0": task["y0"],
         "height": task["height"],
         "pixels": len(payload),
+        "wire_bytes": wire_length,
+        "compression_ratio": round(len(payload) / max(1, wire_length), 4),
         "sha256": digest,
         "compute_seconds": response["compute_seconds"],
         "connect_seconds": round(connected_at - connect_started, 6),
