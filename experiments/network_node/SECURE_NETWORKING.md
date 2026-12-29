@@ -50,6 +50,9 @@ The Cloudflare Quick Tunnel used by existing hosted-runner experiments is only a
 
 ## 5. Failure and recovery behaviour
 
+The multiplexed transport now has an explicit orderly-shutdown exchange. The closing endpoint sends a run-session `SHUTDOWN` frame, waits briefly for `SHUTDOWN_ACK`, and only then closes the underlying transport. A peer that receives the marker wakes its stream pumps and exits without classifying the planned close as a transport read failure. Abrupt EOF and missing acknowledgements remain detectable as failures; this handshake is not a substitute for reconnect/re-formation.
+
+
 The transport should fail closed:
 - A failed certificate pin, invalid HMAC, mismatched run identity, unknown worker, spoofed source address or unapproved route must reject the session or packet.
 - A dropped transport closes affected streams. It must not silently migrate an authenticated session to a different worker identity.
