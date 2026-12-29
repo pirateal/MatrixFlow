@@ -1,3 +1,23 @@
+## Authenticated four-runner Mux-stream native Mandelbrot PASSED — 2026-12-29
+
+Hosted workflow [run 52525808748](https://github.com/pirateal/MatrixFlow/actions/runs/52525808748) completed successfully: preflight, controller, and all four worker jobs passed. This is the first successful full compute qualification using the authenticated Mux-stream tile proxy rather than TCP-over-TUN tile RPC.
+
+Workload and integrity:
+- Four Ubuntu 24.04 x86-64 GitHub-hosted runners; secure IPv4 TUN overlay preflight passed all TLS, Mux, rendezvous, routing, and Mandelbrot tests.
+- Native C11 Mandelbrot, 7680 × 4320 (33,177,600 pixels), max_iter 254, 128 tiles, static interleaved scheduling, batch size 4, four configured local/remote slots per worker.
+- All four runners received exactly 32 tiles. worker-01 computed locally; workers 02–04 each served 32 remote tiles over `mux_stream`, using 8 batched RPC calls per worker. Each remote worker opened four Mux sessions and reused four sessions for the remaining batches.
+- Distributed wall time: **0.853967 s**; native single-runner reference: **5.687217 s**; measured end-to-end speedup versus native serial: **6.66×**. Throughput: **38,851,153 pixels/s**.
+- Aggregate worker compute time: **5.586152 s**; max/min worker compute-time ratio: **1.513**. This is the sum of compute durations across workers, not wall time.
+- Distributed, native serial, and Python serial pixel SHA-256 values all matched: `3fc7dc44b5320fd7befbfa5d2b87902b3c361eec86efbaa67a29e9becf358dd0`.
+- PNG artifact: [artifact ID 18147490880](https://api.github.com/repos/pirateal/MatrixFlow/actions/artifacts/18147490880), `matrixflow-mandelbrot-52525808748`, 1,293,722 bytes; decoded pixel hash above.
+- Controller diagnostics showed system DNS and DoH initially unavailable; the five-minute readiness window allowed DoH resolution and TCP readiness after approximately 211.5 seconds. The pinned TLS overlay then connected and the workload completed. No TLS pinning or worker authentication was relaxed.
+
+Interpretation:
+- This is a controlled native-to-native comparison on the same controller runner and workload, and demonstrates that the Mux-stream path removed the severe TCP-over-TUN tile transport bottleneck seen in run 52518999306 (62.458039 s distributed vs 4.945614 s native serial).
+- The 6.66× result is a single hosted cohort measurement, not a universal scaling guarantee. Repeat runs and explicit 1/2/4 compute-slot measurements are still required to characterize runner variance and CPU utilization.
+- Four equal tile counts do not mean equal pixel counts: the final partition differs slightly due to image-height remainder. The reported max/min worker compute ratio is 1.513.
+- Next: preserve this result, then measure 1, 2, and 4 compute slots per runner with per-core utilization, memory, queue wait, and throughput. Follow with distributed FP4 logic/ALU cache-working-set benchmarks before increasing the Mandelbrot workload to 8192 × 8192.
+
 # MatrixFlow Networking Achievement Ledger
 
 **Branch:** `matrixflow-internal-network-secure-v1`  
