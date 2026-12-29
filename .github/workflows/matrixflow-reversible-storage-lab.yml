@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - matrixflow-reversible-multidimensional-storage-v1
+      - matrixflow-mfvol2-tiled-controller-v1
     paths:
       - "experiments/fractal_storage/**"
       - "experiments/reversible_storage/**"
