@@ -102,17 +102,17 @@ jobs:
             local url="$1"
             local host="${url#https://}"
             local verified=0
-            for i in $(seq 1 90); do
+            for i in $(seq 1 30); do
               local cf_dns=0 google_dns=0 public_https=0
-              if curl --fail --silent --max-time 8 -H 'accept: application/dns-json' \
+              if curl --fail --silent --max-time 3 -H 'accept: application/dns-json' \
                 --get --data-urlencode "name=$host" --data-urlencode 'type=A' \
                 https://cloudflare-dns.com/dns-query \
                 | jq -e '[.Answer[]? | select(.type == 1 or .type == 28)] | length > 0' >/dev/null; then cf_dns=1; fi
-              if curl --fail --silent --max-time 8 \
+              if curl --fail --silent --max-time 3 \
                 --get --data-urlencode "name=$host" --data-urlencode 'type=A' \
                 https://dns.google/resolve \
                 | jq -e '[.Answer[]? | select(.type == 1 or .type == 28)] | length > 0' >/dev/null; then google_dns=1; fi
-              if curl --fail --silent --show-error --location --max-time 15 "$url/" \
+              if curl --fail --silent --show-error --location --max-time 5 "$url/" \
                 -o /tmp/matrixflow-public.html \
                 && grep -q 'MatrixFlow Operations Console' /tmp/matrixflow-public.html; then public_https=1; fi
               echo "External check $i for $host: Cloudflare_DoH=$cf_dns Google_DoH=$google_dns HTTPS_page=$public_https"
