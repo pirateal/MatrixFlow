@@ -19,7 +19,7 @@ type Summary = {
   reported_ram_total_mb: number;
 };
 
-type Service = { service_id: string; worker_id: string; worker_state: string; state: string; model_count: number; models: Array<{ name: string; size_bytes: number }>; heartbeat_age_seconds: number };
+type Service = { service_id: string; worker_id: string; worker_state: string; state: string; model_count: number; models: Array<{ name: string; size_bytes: number }>; heartbeat_age_seconds: number };\ntype Model = { model: string; worker_id: string; size_bytes: number; worker_state: string; ollama_state: string; available: boolean; mux_connected: boolean };
 
 type Job = {
   job_id: string;
@@ -37,7 +37,7 @@ type Job = {
 const apps = [
   ["⌂", "Home", "overview", "Available"],
   ["▦", "Machines", "machines", "Available"],
-  ["✧", "AI Laboratory", "planned-ai", "Planned · Stage 3"],
+  ["✧", "AI Laboratory", "planned-ai", "Available · Authenticated worker models"],
   ["◎", "Agent Swarm", "planned-agents", "Planned · Stage 3"],
   ["⌁", "Network Manager", "planned-network", "Stage 2 · In progress"],
   ["▣", "Remote Desktop", "planned-desktop", "Planned · Stage 6"],
@@ -60,7 +60,7 @@ export default function App() {
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [summary, setSummary] = useState<Summary>({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
   const [jobs, setJobs] = useState<Job[]>([]);
-  const [services, setServices] = useState<Service[]>([]);
+  const [services, setServices] = useState<Service[]>([]);\n  const [models, setModels] = useState<Model[]>([]);\n  const [selectedModel, setSelectedModel] = useState("");\n  const [prompt, setPrompt] = useState("");\n  const [chatResponse, setChatResponse] = useState("");\n  const [chatBusy, setChatBusy] = useState(false);
   const [jobType, setJobType] = useState("matrixflow.cpu_primes");
   const [jobInput, setJobInput] = useState("100000");
   const [fp4Mode, setFp4Mode] = useState("alu4");
@@ -77,7 +77,7 @@ export default function App() {
     if (metrics.ok) setSummary(await metrics.json());
   }, []);
 
-  const loadServices = useCallback(async () => {
+  const loadModels = useCallback(async () => {\n    const response = await fetch("/api/v1/models", { credentials: "same-origin" });\n    if (!response.ok) throw new Error("Could not load worker model inventory");\n    const data = await response.json();\n    const nextModels = data.models ?? [];\n    setModels(nextModels);\n    setSelectedModel((current) => current || nextModels.find((item: Model) => item.available)?.model || nextModels[0]?.model || "");\n  }, []);\n\n  const loadServices = useCallback(async () => {
     const response = await fetch("/api/v1/services", { credentials: "same-origin" });
     if (!response.ok) throw new Error("Could not load service inventory");
     const data = await response.json();
@@ -97,21 +97,21 @@ export default function App() {
       .then(async (data) => {
         setAuthenticated(Boolean(data.authenticated));
         setCsrf(data.csrf_token ?? "");
-        if (data.authenticated) { await loadWorkers(); await loadJobs(); await loadServices(); }
+        if (data.authenticated) { await loadWorkers(); await loadJobs(); await loadServices(); await loadModels(); }
       })
       .catch(() => setNotice("Controller API is not reachable. Check the local deployment."))
       .finally(() => setLoading(false));
-  }, [loadWorkers, loadJobs, loadServices]);
+  }, [loadWorkers, loadJobs, loadServices, loadModels]);
 
   useEffect(() => {
     if (!authenticated) return;
     const timer = window.setInterval(() => {
       loadWorkers().catch(() => setNotice("Live worker refresh failed."));
       loadJobs().catch(() => setNotice("Job list refresh failed."));
-      loadServices().catch(() => setNotice("Service inventory refresh failed."));
+      loadServices().catch(() => setNotice("Service inventory refresh failed."));\n      loadModels().catch(() => setNotice("Model inventory refresh failed."));
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [authenticated, loadWorkers, loadJobs, loadServices]);
+  }, [authenticated, loadWorkers, loadJobs, loadServices, loadModels]);
 
   async function login(event: FormEvent) {
     event.preventDefault();
@@ -172,6 +172,34 @@ export default function App() {
       setNotice(isFp4Batch ? "FP4 batch split into " + fp4ShardCount + " independent shards for distributed workers." : "Distributed job submitted to the persistent queue.");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Job submission failed.");
+    }
+  }
+
+
+  async function submitChat() {
+    if (!selectedModel || !prompt.trim()) return;
+    setChatBusy(true);
+    setChatResponse("");
+    try {
+      const response = await fetch("/api/v1/ai/chat/completions", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({
+          model: selectedModel,
+          messages: [{ role: "user", content: prompt }],
+          max_tokens: 512,
+          temperature: 0.7
+        })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail ?? "Model request failed");
+      setChatResponse(data.choices?.[0]?.message?.content ?? "The model returned no text.");
+      setNotice("Response received from " + (data.matrixflow_worker_id ?? "worker") + ".");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Model request failed.");
+    } finally {
+      setChatBusy(false);
     }
   }
 
@@ -254,9 +282,10 @@ export default function App() {
           {Object.entries(fp4Batches).length > 0 && <section className="panel"><div className="panel-heading"><div><h2>FP4 batch progress</h2><p className="muted">Independent shards are claimed by available workers.</p></div></div><div className="status-list">{Object.entries(fp4Batches).map(([batchId, batch]) => <div key={batchId}><span><b>Batch {batchId.slice(0, 8)}</b><small className="muted"> · {batch.total} shards · {batch.running} running</small></span><b>{batch.succeeded}/{batch.total} complete{batch.failed ? " · " + batch.failed + " failed" : ""}</b></div>)}</div></section>}
           <section className="panel"><div className="panel-heading"><div><h2>Distributed job queue</h2><p className="muted">{jobs.length} recent jobs · refreshes every 15 seconds</p></div></div>{jobs.length === 0 ? <p className="muted">No jobs submitted yet.</p> : <div className="status-list">{jobs.map((job) => <div key={job.job_id}><span><b>{job.job_type}</b><small className="muted"> · {job.job_id.slice(0, 8)}{job.payload?.batch_id ? " · batch " + String(job.payload.batch_id).slice(0, 8) + " shard " + (Number(job.payload.shard_index) + 1) + "/" + String(job.payload.shard_count) : ""} · {job.assigned_worker_id ?? "unassigned"}</small></span><b>{job.status} · {job.attempts}/{job.max_attempts}{job.result ? <small className="muted"> · {JSON.stringify(job.result).slice(0, 100)}</small> : job.error ? <small className="muted"> · {job.error}</small> : null}</b></div>)}</div>}</section>
         </>}
+        {page === "planned-ai" && <><div className="page-heading"><div><p className="eyebrow">HYBRID INFERENCE</p><h1>AI Laboratory</h1><p className="muted">Models stay on worker machines. Requests travel over authenticated MatrixFlow Mux streams; raw Ollama ports are never exposed.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div><section className="panel"><div className="panel-heading"><div><h2>Available worker models</h2><p className="muted">{models.filter((model) => model.available).length} model endpoint(s) currently reachable over Mux.</p></div></div>{models.length === 0 ? <p className="muted">No Ollama models have been discovered. Install Ollama and load a model on an enrolled worker.</p> : <div className="status-list">{models.map((model) => <div key={model.worker_id + model.model}><span><b>{model.model}</b><small className="muted"> · {model.worker_id} · {(model.size_bytes / (1024 ** 3)).toFixed(1)} GiB</small></span><b>{model.available ? "READY · Mux connected" : model.worker_state + " · " + model.ollama_state}</b></div>)}</div>}</section><section className="panel"><h2>Chat with a worker model</h2><div className="status-list"><div><label htmlFor="ai-model">Model</label><select id="ai-model" value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)}>{models.map((model) => <option key={model.worker_id + model.model} value={model.model}>{model.model} · {model.worker_id}{model.available ? "" : " (unavailable)"}</option>)}</select></div><div><label htmlFor="ai-prompt">Prompt</label><textarea id="ai-prompt" rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Ask a model running on one of your workers…" /></div></div><button className="primary" disabled={chatBusy || !selectedModel || !prompt.trim() || !models.some((model) => model.model === selectedModel && model.available)} onClick={submitChat}>{chatBusy ? "Waiting for worker…" : "Send to worker model"}</button>{chatResponse && <div className="chat-response"><p className="eyebrow">MODEL RESPONSE</p><p>{chatResponse}</p></div>}</section></>}
         {page === "planned-services" && <><div className="page-heading"><div><p className="eyebrow">SERVICE OPERATIONS</p><h1>Service Manager</h1><p className="muted">Worker-local service discovery. This view reports health; it does not yet start or stop services.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div><section className="panel"><div className="panel-heading"><div><h2>Discovered services</h2><p className="muted">Services are probed locally by each enrolled worker; raw service ports are not exposed.</p></div></div>{services.length === 0 ? <p className="muted">No service telemetry has been reported yet. Enroll a worker daemon to begin local Ollama discovery.</p> : <div className="status-list">{services.map((service) => <div key={service.worker_id + service.service_id}><span><b>{service.service_id === "native_fp4_fabric" ? "MatrixFlow FP4 Fabric" : service.service_id}</b><small className="muted"> · {service.worker_id} · worker {service.worker_state}</small>{service.models.length > 0 && <small className="muted"> · {service.models.map((model) => model.name).join(", ")}</small>}</span><b>{service.state}{service.service_id === "ollama" ? " · " + service.model_count + " model(s)" : ""}</b></div>)}</div>}</section></>}
         {page === "planned-monitoring" && <><div className="page-heading"><div><p className="eyebrow">OBSERVABILITY</p><h1>Monitoring</h1><p className="muted">Live inventory from authenticated worker heartbeats.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div><div className="metric-grid"><Metric label="Online workers" value={String(summary.online_workers)} detail="Heartbeat age ≤ 90 seconds" /><Metric label="Registered workers" value={String(summary.registered_workers)} detail="Persistent inventory" /><Metric label="CPU cores" value={String(summary.reported_cpu_count)} detail="Reported by online workers" /><Metric label="RAM" value={(summary.reported_ram_total_mb / 1024).toFixed(1) + " GiB"} detail="Total installed RAM reported" /></div><section className="panel"><h2>Worker telemetry</h2><p className="muted">Detailed per-worker measurements are available in Machines. Data refreshes every 15 seconds.</p><button className="secondary" onClick={() => setPage("machines")}>View machine details</button></section></>}
-        {selected && page !== "overview" && page !== "machines" && page !== "planned-monitoring" && page !== "planned-compute" && page !== "planned-services" && <div className="planned panel"><div className="empty-icon">{selected[0]}</div><p className="eyebrow">APPLICATION MODULE</p><h1>{selected[1]}</h1><p className="muted">{selected[3]}</p><p>This application is in the approved build specification. Its operational backend will be delivered in the corresponding implementation stage. This screen does not simulate a running service.</p><button className="secondary" onClick={() => setPage("overview")}>Return to Home</button></div>}
+        {selected && page !== "overview" && page !== "machines" && page !== "planned-ai" && page !== "planned-monitoring" && page !== "planned-compute" && page !== "planned-services" && <div className="planned panel"><div className="empty-icon">{selected[0]}</div><p className="eyebrow">APPLICATION MODULE</p><h1>{selected[1]}</h1><p className="muted">{selected[3]}</p><p>This application is in the approved build specification. Its operational backend will be delivered in the corresponding implementation stage. This screen does not simulate a running service.</p><button className="secondary" onClick={() => setPage("overview")}>Return to Home</button></div>}
       </main>
     </div>
     <footer className="taskbar"><span>MatrixFlow Service Desktop</span><span>{summary.online_workers}/{summary.registered_workers} worker(s) online · Private control plane</span><span>Stage 2</span></footer>
