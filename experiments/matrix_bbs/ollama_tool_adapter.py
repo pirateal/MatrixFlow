@@ -92,7 +92,21 @@ def extract_tool_calls(message: dict[str, Any],
         return []
     content = THINK_BLOCK.sub("", content).strip()
 
-    blocks = LFM2_BLOCK.findall(content)
+    # Use literal token boundaries rather than regex escaping for these
+    # special markers. This keeps the parser independent of regex metacharacters.
+    blocks: list[str] = []
+    start_token = "<|tool_call_start|>"
+    end_token = "<|tool_call_end|>"
+    cursor = 0
+    while True:
+        start = content.find(start_token, cursor)
+        if start < 0:
+            break
+        end = content.find(end_token, start + len(start_token))
+        if end < 0:
+            raise ValueError("LFM2_TOOL_CALL_END_MISSING")
+        blocks.append(content[start + len(start_token):end].strip())
+        cursor = end + len(end_token)
     if blocks:
         calls: list[dict[str, Any]] = []
         for block in blocks:
