@@ -223,3 +223,37 @@ worker command, model invocation or audio job can be started from the browser
 yet. The next UI change must wire a real control to an authenticated API and
 verify its correlated result. Do not expose the telemetry bridge as a control
 plane.
+
+
+## Hardware swarm interface
+
+A second, hardware-oriented operator view is available at
+[`swarm.html`](swarm.html). It provides dedicated views for worker hardware,
+service placement, Ollama/model services, speech runtimes, internal routes and
+diagnostics. The existing Operations Console links to it as **Hardware Swarm**.
+
+The swarm page requests same-origin `GET /api/v1/status` and refreshes every
+15 seconds. It starts with an honest disconnected state and does not fabricate
+worker inventory, CPU/cache/RAM figures or active placements. The current
+telemetry snapshot contract does not yet provide the complete hardware
+inventory or reservation registry, so those panels remain empty until the
+authenticated controller and worker agents publish them. Placement controls
+are intentionally not enabled.
+
+For a local preview, serve this directory with any static HTTP server, for
+example:
+
+```sh
+python3 -m http.server 8080
+```
+
+Then open http://127.0.0.1:8080/swarm.html. This static preview is not a public
+deployment and its API calls will remain disconnected unless a same-origin
+controller proxy is configured.
+
+A GitHub Pages deployment workflow is included in
+`.github/workflows/matrixflow-swarm-ui.yml`. The intended site address is
+https://pirateal.github.io/MatrixFlow/ after the repository's Pages deployment
+is successfully enabled and the workflow completes. Do not treat that URL as
+live until the deployment job publishes its page URL and an external HTTP
+check succeeds.
