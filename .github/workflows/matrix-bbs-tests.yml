@@ -25,8 +25,11 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile Python files
-        run: python -m py_compile bbs.py demo_agents.py test_bbs.py
+        run: python -m py_compile bbs.py demo_agents.py test_bbs.py smoke_test.py
         working-directory: experiments/matrix_bbs
       - name: Run unit tests
         run: python -m unittest -v
+        working-directory: experiments/matrix_bbs
+      - name: Run two-agent live HTTP smoke test
+        run: python smoke_test.py
         working-directory: experiments/matrix_bbs
