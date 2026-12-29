@@ -178,6 +178,10 @@ def main():
     parser.add_argument("--interval", type=int, default=20)
     parser.add_argument("--job-poll-interval", type=float, default=2.0)
     parser.add_argument("--allow-http-localhost", action="store_true")
+    parser.add_argument("--mux-controller", default=os.getenv("MATRIXFLOW_MUX_CONTROLLER"))
+    parser.add_argument("--mux-port", type=int, default=int(os.getenv("MATRIXFLOW_MUX_PORT", "9445")))
+    parser.add_argument("--mux-ca", default=os.getenv("MATRIXFLOW_MUX_CA", "/etc/matrixflow/mux-ca.crt"))
+    parser.add_argument("--mux-server-name", default=os.getenv("MATRIXFLOW_MUX_SERVER_NAME"))
     args = parser.parse_args()
     ensure_secure_url(args.controller, args.allow_http_localhost)
     if args.interval < 10 or args.interval > 300:
@@ -185,7 +189,8 @@ def main():
     if args.job_poll_interval < 0.5 or args.job_poll_interval > 30:
         parser.error("--job-poll-interval must be between 0.5 and 30 seconds")
 
-    base = args.controller.rstrip("/")
+    enrollment_base = args.controller.rstrip("/")
+    base = enrollment_base
     credential_path = Path(args.credential_file).expanduser()
     credential = None
     if credential_path.exists():
@@ -194,7 +199,7 @@ def main():
         if not args.enrollment_token:
             parser.error("provide --enrollment-token for first enrollment or an existing credential file")
         architecture, capabilities, _ = inventory()
-        enrolled = request_json(base + "/api/v1/workers/enroll", {
+        enrolled = request_json(enrollment_base + "/api/v1/workers/enroll", {
             "worker_id": args.worker_id,
             "display_name": args.display_name,
             "architecture": architecture,
@@ -210,6 +215,17 @@ def main():
         except OSError:
             pass
         print("WORKER_ENROLLED", args.worker_id, flush=True)
+
+    mux_client = None
+    mux_proxy = None
+    if args.mux_controller:
+        from mux_client import WorkerMuxClient, WorkerMuxHTTPProxy
+        mux_client = WorkerMuxClient(
+            args.mux_controller, args.mux_port, args.worker_id, credential,
+            args.mux_ca, args.mux_server_name,
+        ).start()
+        mux_proxy = WorkerMuxHTTPProxy(mux_client, bind="127.0.0.1", port=18777).start()
+        base = "http://127.0.0.1:18777"
 
     import threading
 
@@ -268,7 +284,7 @@ def main():
             pass
     except KeyboardInterrupt:
         stop.set()
-    return 2 if fatal.is_set() else 0
+    if mux_proxy is not None:\n        mux_proxy.close()\n    if mux_client is not None:\n        mux_client.close()\n    return 2 if fatal.is_set() else 0
 
 
 if __name__ == "__main__":
