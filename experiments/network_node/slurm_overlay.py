@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Disposable four-runner Slurm cluster over the MatrixFlow IPv4 TUN overlay."""
-import http.server, json, pathlib, re, secrets, statistics, subprocess, threading, time, urllib.parse, urllib.request
+import http.server, json, os, pathlib, re, secrets, statistics, subprocess, threading, time, urllib.parse, urllib.request
 IPS = {"worker-01":"10.239.0.11","worker-02":"10.239.0.12","worker-03":"10.239.0.13","worker-04":"10.239.0.14"}
 KEY_URL = "http://10.239.0.11:18080/munge.key"
 STATUS_URL = "http://10.239.0.11:18080/status"
@@ -111,8 +111,20 @@ def timed(args):
     critical_path_seconds = max(task_times_ns.values()) / 1_000_000_000
     return wall_seconds, hashes, task_times_ns, critical_path_seconds
 
+def benchmark_iterations_per_segment():
+    """Return a bounded per-rank CPU workload, configurable by the workflow."""
+    raw = os.getenv("MATRIXFLOW_SLURM_ITERATIONS_PER_SEGMENT", "30000000")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("MATRIXFLOW_SLURM_ITERATIONS_PER_SEGMENT must be an integer") from exc
+    if value < 1 or value > 10_000_000_000:
+        raise ValueError("MATRIXFLOW_SLURM_ITERATIONS_PER_SEGMENT must be in 1..10000000000")
+    return value
+
+
 def benchmark():
-    iterations_per_segment = 30_000_000
+    iterations_per_segment = benchmark_iterations_per_segment()
     total_iterations = 4 * iterations_per_segment
     end=time.monotonic()+150
     while time.monotonic()<end:
