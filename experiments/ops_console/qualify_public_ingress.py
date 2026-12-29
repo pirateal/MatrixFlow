@@ -32,7 +32,7 @@ URL_PATTERNS = {
     "pinggy": re.compile(r"https://(?:[A-Za-z0-9.-]*\.free\.pinggy\.net|[A-Za-z0-9.-]*\.run\.pinggy-free\.link)"),
     # localhost.run currently announces a rotating app.lhr.life tunnel hostname.
     # Do not mistake documentation links such as admin.localhost.run for a tunnel.
-    "localhost.run": re.compile(r"https://[A-Za-z0-9-]+\\.app\\.lhr\\.life"),
+    "localhost.run": re.compile(r"https://[A-Za-z0-9-]+\.app\.lhr\.life"),
 }
 
 
