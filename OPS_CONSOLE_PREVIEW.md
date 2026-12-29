@@ -9,6 +9,8 @@ A replacement URL will be published here only after the live-preview workflow ve
 - DNS independently through Google Public DNS-over-HTTPS;
 - an external HTTPS request returning the MatrixFlow Operations Console page.
 
-Current verification run: https://github.com/pirateal/MatrixFlow/actions/runs/52549973661
+Current qualification run: https://github.com/pirateal/MatrixFlow/actions/runs/52552177053
+
+The previous qualification (#52551707543) received a Quick Tunnel hostname but external DNS did not resolve it through either Cloudflare or Google DNS during the test window. A replacement URL is not published until a registration-gated run passes external DNS and HTTPS checks.
 
 Do not use or reuse the previous hostname.
