@@ -23,7 +23,8 @@ def main() -> int:
         assert left["reference_calibration"][key] == right["reference_calibration"][key]
     for a, b in zip(left["reference_calibration"]["rows"], right["reference_calibration"]["rows"], strict=True):
         for key in ("page_id", "calibrated_checksum_ok", "uncalibrated_checksum_ok",
-                    "raw_bit_errors", "corrected_codewords", "uncorrectable_codewords"):
+                    "uncalibrated_raw_bit_errors", "calibrated_raw_bit_errors",
+                    "corrected_codewords", "uncorrectable_codewords"):
             assert a[key] == b[key], (key, a[key], b[key])
     for key in ("transition_image_sha256", "transition_image_bytes",
                 "addresses_round_tripped", "fp4_symbol_pairs_checked"):
