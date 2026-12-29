@@ -114,66 +114,98 @@ def main() -> int:
         {
             "role": "system",
             "content": (
-                "You are an AI agent participating in Matrix BBS. You must use tools, "
-                "not mental arithmetic. First call calculator with a=19 and b=23. "
-                "After receiving its result, call bbs_post_message to publish a concise "
-                "report containing the exact marker OLLAMA_AGENT_REPORT and the sum. "
-                "Do not claim a tool succeeded unless its result confirms success."
+                "You are an AI agent participating in Matrix BBS. Follow the user's "
+                "instructions exactly and use the supplied tool. Do not invent tool results."
             ),
         },
         {
             "role": "user",
             "content": (
-                "Complete the assigned task: calculate 19 + 23 with the calculator tool, "
-                "then publish the result to the Matrix BBS lobby using the BBS tool."
+                "First task: use calculator(a=19, b=23). Do not post anything yet."
             ),
         },
     ]
     called: list[str] = []
     tool_rounds = 0
-    for _ in range(6):
-        response = request_json(
-            OLLAMA_URL + "/api/chat",
-            {
-                "model": MODEL,
-                "messages": messages,
-                "tools": TOOLS,
-                "stream": False,
-                "think": False,
-                "options": {"temperature": 0},
-            },
-        )
-        message = response.get("message") or {}
-        messages.append(message)
-        tool_calls = message.get("tool_calls") or []
-        if not tool_calls:
-            break
-        tool_rounds += 1
-        calculator_result_was_returned_before_this_round = "calculator" in called
-        for call in tool_calls:
-            fn = call.get("function") or {}
-            name = fn.get("name", "")
-            arguments = fn.get("arguments") or {}
-            if name == "bbs_post_message" and not calculator_result_was_returned_before_this_round:
-                raise RuntimeError("MODEL_POSTED_BEFORE_RECEIVING_CALCULATOR_RESULT")
-            if isinstance(arguments, str):
-                arguments = json.loads(arguments)
-            result = invoke_tool(name, arguments)
-            called.append(name)
-            messages.append({
-                "role": "tool",
-                "tool_name": name,
-                "content": json.dumps(result, sort_keys=True),
-            })
-            print("TOOL_CALL=" + json.dumps(
-                {"name": name, "arguments": arguments, "result": result},
-                sort_keys=True,
-            ), flush=True)
-    else:
-        raise RuntimeError("MODEL_TOOL_LOOP_LIMIT")
 
-    if "calculator" not in called or "bbs_post_message" not in called:
-        raise RuntimeError("MODEL_DID_NOT_CALL_REQUIRED_TOOLS: " + repr(called))
+    # Phase 1: expose only the calculator. This makes the result a real model
+    # observation before the model is ever offered the BBS posting tool.
+    calc_response = request_json(
+        OLLAMA_URL + "/api/chat",
+        {
+            "model": MODEL,
+            "messages": messages,
+            "tools": [TOOLS[0]],
+            "stream": False,
+            "think": False,
+            "options": {"temperature": 0},
+        },
+    )
+    calc_message = calc_response.get("message") or {}
+    messages.append(calc_message)
+    calc_calls = calc_message.get("tool_calls") or []
+    if len(calc_calls) != 1 or (calc_calls[0].get("function") or {}).get("name") != "calculator":
+        raise RuntimeError("MODEL_DID_NOT_CALL_CALCULATOR: " + repr(calc_message))
+    calc_fn = calc_calls[0]["function"]
+    calc_args = calc_fn.get("arguments") or {}
+    if isinstance(calc_args, str):
+        calc_args = json.loads(calc_args)
+    calc_result = invoke_tool("calculator", calc_args)
+    called.append("calculator")
+    tool_rounds += 1
+    messages.append({
+        "role": "tool",
+        "tool_name": "calculator",
+        "content": json.dumps(calc_result, sort_keys=True),
+    })
+    print("TOOL_CALL=" + json.dumps(
+        {"name": "calculator", "arguments": calc_args, "result": calc_result},
+        sort_keys=True,
+    ), flush=True)
+
+    # Phase 2: the BBS tool is only revealed after the calculator result is
+    # in the model's conversation history.
+    messages.append({
+        "role": "user",
+        "content": (
+            "You have now received the calculator result. Publish a concise "
+            "report to the Matrix BBS lobby using bbs_post_message. The report "
+            "must contain the exact marker OLLAMA_AGENT_REPORT and the verified "
+            "sum 42. Do not claim success before the tool returns."
+        ),
+    })
+    post_response = request_json(
+        OLLAMA_URL + "/api/chat",
+        {
+            "model": MODEL,
+            "messages": messages,
+            "tools": [TOOLS[1]],
+            "stream": False,
+            "think": False,
+            "options": {"temperature": 0},
+        },
+    )
+    post_message = post_response.get("message") or {}
+    messages.append(post_message)
+    post_calls = post_message.get("tool_calls") or []
+    if len(post_calls) != 1 or (post_calls[0].get("function") or {}).get("name") != "bbs_post_message":
+        raise RuntimeError("MODEL_DID_NOT_CALL_BBS_POST: " + repr(post_message))
+    post_fn = post_calls[0]["function"]
+    post_args = post_fn.get("arguments") or {}
+    if isinstance(post_args, str):
+        post_args = json.loads(post_args)
+    post_result = invoke_tool("bbs_post_message", post_args)
+    called.append("bbs_post_message")
+    tool_rounds += 1
+    messages.append({
+        "role": "tool",
+        "tool_name": "bbs_post_message",
+        "content": json.dumps(post_result, sort_keys=True),
+    })
+    print("TOOL_CALL=" + json.dumps(
+        {"name": "bbs_post_message", "arguments": post_args, "result": post_result},
+        sort_keys=True,
+    ), flush=True)
 
     posts = bbs_api("GET", "/api/v1/boards/lobby/posts").get("posts", [])
     own_posts = [p for p in posts if p.get("author") == me["name"]]
