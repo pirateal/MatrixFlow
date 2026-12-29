@@ -149,6 +149,13 @@ class WorkerPool:
             active = row["active_jobs"] if active_jobs is None else active_jobs
             if isinstance(active, bool) or not isinstance(active, int) or not 0 <= active <= row["max_jobs"]:
                 raise ValueError("INVALID_ACTIVE_JOB_COUNT")
+            # A worker heartbeat may report locally running work, but it must
+            # never erase reservations tracked by the controller's lease table.
+            leased = db.execute(
+                "SELECT COUNT(*) FROM worker_leases WHERE worker_name=? AND status='active' AND expires_at>=?",
+                (name, now)
+            ).fetchone()[0]
+            active = max(active, leased)
             state = "busy" if active else "standby"
             db.execute("UPDATE workers SET active_jobs=?,state=?,last_heartbeat=?,updated_at=? WHERE name=?",
                        (active,state,now,now,name))
