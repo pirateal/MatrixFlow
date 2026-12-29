@@ -174,7 +174,6 @@ jobs:
       MATRIXFLOW_MANDELBROT_WIDTH: "1024"
       MATRIXFLOW_MANDELBROT_HEIGHT: "1024"
       MATRIXFLOW_MANDELBROT_MAX_ITER: "254"
-      MATRIXFLOW_MANDELBROT_OUTPUT: ${{ runner.temp }}/matrixflow-mandelbrot.png
     steps:
       - uses: actions/checkout@v4
         with:
@@ -195,6 +194,7 @@ jobs:
           sudo ip link set dev "$DEVICE" mtu 1400 up
           sudo ip address add "${{ matrix.virtual_ip }}" dev "$DEVICE"
           PYTHON="$(command -v python)"
+          export MATRIXFLOW_MANDELBROT_OUTPUT="$RUNNER_TEMP/matrixflow-mandelbrot.png"
           sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_MANDELBROT_WIDTH,MATRIXFLOW_MANDELBROT_HEIGHT,MATRIXFLOW_MANDELBROT_MAX_ITER,MATRIXFLOW_MANDELBROT_OUTPUT \
             "$PYTHON" experiments/network_node/tun_capability_probe.py --device "$DEVICE" \
             --expected-address "${{ matrix.virtual_ip }}" --expected-mtu 1400
