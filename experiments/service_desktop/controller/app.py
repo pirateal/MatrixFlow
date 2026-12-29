@@ -333,8 +333,9 @@ def create_app(
                     or type(count) is not int or not 1 <= count <= 1_048_576
                     or start + count > (1 << 64) - 1
                     or type(seed) is not int or not 0 <= seed <= 0xFFFFFFFF
-                    or type(repetitions) is not int or not 1 <= repetitions <= 4096
-                    or mode not in ("alu4", "lut2")):
+                    or type(repetitions) is not int or not 1 <= repetitions <= 64
+                    or mode not in ("alu4", "lut2")
+                    or count * repetitions > (1_048_576 if mode == "lut2" else 4_194_304)):
                 raise HTTPException(status_code=422, detail="invalid native FP4 shard parameters")
         job = Job(
             job_id=str(uuid.uuid4()),
