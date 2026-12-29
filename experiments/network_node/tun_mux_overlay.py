@@ -534,7 +534,7 @@ class OverlayController:
         with self.lock:
             muxes = list(self.muxes.values())
         for mux in muxes:
-            mux.close()
+            mux.close(graceful=True)
         self.router.close()
         self.server.shutdown()
         self.server.server_close()
