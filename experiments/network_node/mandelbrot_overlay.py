@@ -594,8 +594,9 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
         int(os.getenv("MATRIXFLOW_MANDELBROT_BATCH_SIZE", "4"))
         if batch_size is None else batch_size
     )
+    nodes = list(node_ips)
     remote_stream_openers = dict(remote_stream_openers or {})
-    unknown_stream_nodes = set(remote_stream_openers) - set(node_ips)
+    unknown_stream_nodes = set(remote_stream_openers) - set(nodes)
     if unknown_stream_nodes:
         raise ValueError("remote stream openers reference unknown workers")
     if any(not callable(opener) for opener in remote_stream_openers.values()):
@@ -609,7 +610,6 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
         raise ValueError("Mux transport requires one authenticated opener for each remote worker")
     if remote_transport == "tcp_tun" and remote_stream_openers:
         raise ValueError("tcp_tun transport does not accept custom stream openers")
-    nodes = list(node_ips)
     if len(nodes) != 4 or len(set(nodes)) != 4 or "worker-01" not in nodes:
         raise ValueError("the qualification requires four unique nodes including worker-01")
     if image_height % len(nodes):
