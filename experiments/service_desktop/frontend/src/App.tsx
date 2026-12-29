@@ -1,0 +1,161 @@
+import { useCallback, useEffect, useState } from "react";
+
+type Worker = {
+  worker_id: string;
+  display_name: string;
+  architecture: string;
+  state: string;
+  capabilities: Record<string, unknown>;
+  registered_at: string;
+  last_seen_at: string;
+};
+
+const apps = [
+  ["⌂", "Home", "overview", "Available"],
+  ["▦", "Machines", "machines", "Available"],
+  ["✧", "AI Laboratory", "planned-ai", "Planned · Stage 3"],
+  ["◎", "Agent Swarm", "planned-agents", "Planned · Stage 3"],
+  ["⌁", "Network Manager", "planned-network", "Planned · Stage 2"],
+  ["▣", "Remote Desktop", "planned-desktop", "Planned · Stage 6"],
+  ["⌘", "Development Studio", "planned-development", "Planned · Stage 4"],
+  ["▤", "Compute Laboratory", "planned-compute", "Planned · Stage 5"],
+  ["⇄", "Automation", "planned-automation", "Planned · Stage 5"],
+  ["▧", "Shared Files", "planned-files", "Planned · Stage 4"],
+  ["⌕", "Search & Research", "planned-search", "Planned · Stage 6"],
+  ["▥", "Database Explorer", "planned-database", "Planned · Stage 1+"],
+  ["◷", "Monitoring", "planned-monitoring", "Planned · Stage 2"],
+  ["⚙", "Service Manager", "planned-services", "Planned · Stage 2"]
+];
+
+export default function App() {
+  const [page, setPage] = useState("overview");
+  const [authenticated, setAuthenticated] = useState(false);
+  const [csrf, setCsrf] = useState("");
+  const [password, setPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [workers, setWorkers] = useState<Worker[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState("");
+
+  const loadWorkers = useCallback(async () => {
+    const response = await fetch("/api/v1/workers", { credentials: "same-origin" });
+    if (!response.ok) throw new Error("Could not load worker inventory");
+    const data = await response.json();
+    setWorkers(data.workers ?? []);
+  }, []);
+
+  useEffect(() => {
+    fetch("/api/v1/session", { credentials: "same-origin" })
+      .then((r) => r.json())
+      .then(async (data) => {
+        setAuthenticated(Boolean(data.authenticated));
+        setCsrf(data.csrf_token ?? "");
+        if (data.authenticated) await loadWorkers();
+      })
+      .catch(() => setNotice("Controller API is not reachable. Check the local deployment."))
+      .finally(() => setLoading(false));
+  }, [loadWorkers]);
+
+  async function login(event: React.FormEvent) {
+    event.preventDefault();
+    setLoginError("");
+    const response = await fetch("/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ password })
+    });
+    if (!response.ok) {
+      setLoginError("Login failed. Check the operator password.");
+      return;
+    }
+    const data = await response.json();
+    setCsrf(data.csrf_token);
+    setAuthenticated(true);
+    setPassword("");
+    await loadWorkers();
+  }
+
+  async function logout() {
+    await fetch("/api/v1/auth/logout", {
+      method: "POST",
+      headers: { "X-CSRF-Token": csrf },
+      credentials: "same-origin"
+    });
+    setAuthenticated(false);
+    setCsrf("");
+    setWorkers([]);
+    setPage("overview");
+  }
+
+  async function refresh() {
+    try {
+      await loadWorkers();
+      setNotice("Worker inventory refreshed from the controller.");
+    } catch {
+      setNotice("Worker inventory refresh failed.");
+    }
+  }
+
+  if (loading) return <div className="loading">Starting MatrixFlow Service Desktop…</div>;
+
+  if (!authenticated) {
+    return <main className="login-screen">
+      <form className="login-card" onSubmit={login}>
+        <div className="brand-mark">MF</div>
+        <p className="eyebrow">MATRIXFLOW · SERVICE DESKTOP</p>
+        <h1>Welcome back</h1>
+        <p className="muted">Sign in to your private control plane.</p>
+        <label htmlFor="password">Operator password</label>
+        <input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+        {loginError && <p className="error">{loginError}</p>}
+        <button className="primary full" type="submit">Sign in</button>
+        <p className="tiny muted">Local Stage 1 development build · Cloudflare Access is configured separately.</p>
+      </form>
+    </main>;
+  }
+
+  const selected = apps.find((item) => item[2] === page);
+  return <div className="desktop">
+    <header className="topbar">
+      <div className="brand"><span className="brand-mark small-mark">MF</span><span>MATRIXFLOW <small>SERVICE DESKTOP</small></span></div>
+      <div className="top-actions"><span className="status-dot" /> Controller connected <button className="ghost" onClick={logout}>Sign out</button></div>
+    </header>
+    <div className="layout">
+      <aside className="sidebar">
+        <p className="eyebrow">WORKSPACE</p>
+        {apps.map(([icon, label, key, state]) => <button key={key} className={page === key ? "nav-item active" : "nav-item"} onClick={() => setPage(key)}>
+          <span className="nav-icon">{icon}</span><span>{label}</span>
+          {state !== "Available" && <span className="planned-dot" title={state}>·</span>}
+        </button>)}
+        <div className="sidebar-bottom"><span className="status-dot" /> Stage 1 · Foundation</div>
+      </aside>
+      <main className="content">
+        {notice && <div className="notice" onClick={() => setNotice("")}>{notice} <span>×</span></div>}
+        {page === "overview" && <>
+          <div className="page-heading"><div><p className="eyebrow">CONTROL CENTRE</p><h1>Good to see you.</h1><p className="muted">Your distributed workstation, ready to grow.</p></div><span className="tag">STAGE 1 · LIVE API</span></div>
+          <div className="metric-grid">
+            <Metric label="Registered machines" value={String(workers.length)} detail="Controller inventory" />
+            <Metric label="AI agents" value="—" detail="Integration planned · Stage 3" />
+            <Metric label="Active services" value="—" detail="Service manager · Stage 2" />
+            <Metric label="Controller mode" value="PRIMARY" detail="Warm standby planned" />
+          </div>
+          <section className="panel"><div className="panel-heading"><div><h2>Workspace applications</h2><p className="muted">Applications are enabled as their backend stages are completed.</p></div></div><div className="app-grid">
+            {apps.slice(0, 8).map(([icon, label, key, state]) => <button key={key} className="app-tile" onClick={() => setPage(key)}><span className="app-icon">{icon}</span><strong>{label}</strong><small>{state}</small></button>)}
+          </div></section>
+          <section className="panel"><div className="panel-heading"><div><h2>System status</h2><p className="muted">Stage 1 controller services</p></div></div><div className="status-list"><div><span>Operator session</span><b className="good">Authenticated</b></div><div><span>Controller API</span><b className="good">Connected</b></div><div><span>Persistent database</span><b>Configured by deployment</b></div><div><span>Worker fabric</span><b className="muted">Not connected in Stage 1</b></div></div></section>
+        </>}
+        {page === "machines" && <><div className="page-heading"><div><p className="eyebrow">INFRASTRUCTURE</p><h1>Machines</h1><p className="muted">Registered worker identities held by the controller.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div>
+          {workers.length === 0 ? <section className="empty panel"><div className="empty-icon">▦</div><h2>No workers registered yet</h2><p className="muted">The controller is ready to accept a Stage 1 enrollment request. Live heartbeats and remote service controls arrive in Stage 2.</p></section> :
+            <div className="worker-grid">{workers.map((worker) => <section className="panel worker-card" key={worker.worker_id}><div className="worker-head"><span className="app-icon">▣</span><span className="tag">{worker.state}</span></div><h2>{worker.display_name}</h2><p className="muted">{worker.worker_id}</p><div className="status-list"><div><span>Architecture</span><b>{worker.architecture}</b></div><div><span>Capabilities</span><b>{Object.keys(worker.capabilities).length} reported</b></div><div><span>Registered</span><b>{new Date(worker.registered_at).toLocaleString()}</b></div></div></section>)}</div>}
+        </>}
+        {selected && page !== "overview" && page !== "machines" && <div className="planned panel"><div className="empty-icon">{selected[0]}</div><p className="eyebrow">APPLICATION MODULE</p><h1>{selected[1]}</h1><p className="muted">{selected[3]}</p><p>This application is in the approved build specification. Its operational backend will be delivered in the corresponding implementation stage. This screen does not simulate a running service.</p><button className="secondary" onClick={() => setPage("overview")}>Return to Home</button></div>}
+      </main>
+    </div>
+    <footer className="taskbar"><span>MatrixFlow Service Desktop</span><span>{workers.length} registered machine(s) · Private control plane</span><span>Stage 1</span></footer>
+  </div>;
+}
+
+function Metric({ label, value, detail }: { label: string; value: string; detail: string }) {
+  return <section className="metric-card"><p className="eyebrow">{label}</p><strong>{value}</strong><small>{detail}</small></section>;
+}
