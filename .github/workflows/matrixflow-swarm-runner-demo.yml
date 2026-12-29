@@ -1,0 +1,85 @@
+name: MatrixFlow Swarm — Temporary Runner Demo
+on:
+  push:
+    branches: [matrixflow-swarm-web-clean-v1]
+    paths:
+      - 'docs/swarm/index.html'
+      - '.github/workflows/matrixflow-swarm-runner-demo.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: matrixflow-swarm-runner-demo
+  cancel-in-progress: true
+jobs:
+  serve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start dashboard web server
+        run: |
+          set -euo pipefail
+          test -s docs/swarm/index.html
+          mkdir -p /tmp/mf-swarm
+          cp docs/swarm/index.html /tmp/mf-swarm/index.html
+          nohup python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/mf-swarm >/tmp/mf-http.log 2>&1 &
+          echo $! >/tmp/mf-http.pid
+          for n in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8080/ >/tmp/mf-local.html; then break; fi
+            sleep 1
+          done
+          grep -q 'MatrixFlow Swarm Control' /tmp/mf-local.html
+      - name: Install Cloudflare Quick Tunnel client
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared --version
+      - name: Publish temporary browser URL
+        run: |
+          set -euo pipefail
+          nohup /tmp/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 >/tmp/mf-cloudflared.log 2>&1 &
+          echo $! >/tmp/mf-cloudflared.pid
+          URL=''
+          for n in $(seq 1 90); do
+            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/mf-cloudflared.log | head -n1 || true)
+            if [ -n "$URL" ]; then break; fi
+            sleep 2
+          done
+          if [ -z "$URL" ]; then
+            cat /tmp/mf-cloudflared.log
+            echo '::error::Cloudflare Quick Tunnel did not provide a public URL'
+            exit 1
+          fi
+          echo "## MatrixFlow Swarm temporary runner address" >> "$GITHUB_STEP_SUMMARY"
+          echo "**$URL**" >> "$GITHUB_STEP_SUMMARY"
+          echo '' >> "$GITHUB_STEP_SUMMARY"
+          echo 'This URL exists only while this GitHub-hosted runner job is active. It serves the static dashboard only; no private worker/Ollama API is exposed.' >> "$GITHUB_STEP_SUMMARY"
+          echo "SWARM_DEMO_URL=$URL" >> "$GITHUB_ENV"
+      - name: Verify public dashboard response
+        run: |
+          set -euo pipefail
+          URL="$SWARM_DEMO_URL"
+          OK=0
+          for n in $(seq 1 24); do
+            CODE=$(curl --location --silent --output /tmp/mf-public.html --write-out '%{http_code}' --max-time 15 "$URL/" || true)
+            if [ "$CODE" = '200' ] && grep -q 'MatrixFlow Swarm Control' /tmp/mf-public.html; then OK=1; break; fi
+            sleep 5
+          done
+          if [ "$OK" -ne 1 ]; then
+            echo 'Public tunnel URL was allocated but external content verification failed.'
+            echo 'Check DNS propagation / Quick Tunnel availability in the logs.'
+            exit 1
+          fi
+          echo 'Public HTTP check: 200; expected dashboard content verified.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep temporary runner online
+        run: |
+          echo 'Dashboard tunnel remains active until the runner job timeout or cancellation.'
+          sleep 1500
+      - name: Collect tunnel logs
+        if: always()
+        run: |
+          cat /tmp/mf-cloudflared.log 2>/dev/null || true
+          cat /tmp/mf-http.log 2>/dev/null || true
