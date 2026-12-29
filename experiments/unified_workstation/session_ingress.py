@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
-"""Launch authenticated public HTTP endpoints with free-provider fallback."""
+"""Allocate authenticated browser tunnels, publish an encrypted handoff, then keep alive."""
+from __future__ import annotations
+
 import argparse
 import base64
 import json
 import os
-import queue
 import re
+import signal
 import subprocess
-import sys
-import threading
 import time
+from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
-URL_RE = re.compile(r"https://(?:[A-Za-z0-9.-]+\.(?:free\.pinggy\.net|run\.pinggy-free\.link)|[A-Za-z0-9-]+\.app\.lhr\.life)")
+URL_RE = re.compile(
+    r"https://(?:[A-Za-z0-9.-]+\.(?:free\.pinggy\.net|run\.pinggy-free\.link)"
+    r"|[A-Za-z0-9-]+\.app\.lhr\.life)"
+)
 RESOLVERS = {
     "cloudflare": "https://cloudflare-dns.com/dns-query",
     "google": "https://dns.google/resolve",
@@ -25,18 +29,7 @@ SERVICES = {
 }
 
 
-def read_stream(pipe, output, name):
-    try:
-        for raw in iter(pipe.readline, ""):
-            line = raw.rstrip("\r\n")
-            print("[" + name + "] " + line, flush=True)
-            for match in URL_RE.findall(line):
-                output.put(match.rstrip(".,)"))
-    finally:
-        output.put(None)
-
-
-def launch_tunnel(name, port, provider):
+def launch_tunnel(name: str, port: int, provider: str, log_dir: Path):
     options = [
         "ssh", "-T", "-o", "BatchMode=yes",
         "-o", "StrictHostKeyChecking=accept-new",
@@ -50,56 +43,65 @@ def launch_tunnel(name, port, provider):
         command = options + ["-R", "80:127.0.0.1:" + str(port), "nokey@localhost.run"]
     else:
         raise ValueError("Unknown ingress provider.")
-    proc = subprocess.Popen(command, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, bufsize=1)
-    urls = queue.Queue()
-    threading.Thread(target=read_stream, args=(proc.stdout, urls, name + "/" + provider),
-                     daemon=True, name="ingress-" + name).start()
-    return proc, urls
+    log_path = log_dir / (name + "-" + provider.replace(".", "-") + ".log")
+    stream = open(log_path, "ab", buffering=0)
+    try:
+        process = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL,
+            stdout=stream, stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    finally:
+        stream.close()
+    return process, log_path
 
 
-def stop_process(proc):
-    if proc is not None and proc.poll() is None:
-        proc.terminate()
+def stop_process(process) -> None:
+    if process is not None and process.poll() is None:
+        process.terminate()
         try:
-            proc.wait(timeout=8)
+            process.wait(timeout=8)
         except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=5)
+            process.kill()
+            process.wait(timeout=5)
 
 
-def collect_urls(proc, output, timeout=120):
+def collect_urls(process, log_path: Path, timeout: int = 120) -> list[str]:
     deadline = time.monotonic() + timeout
-    urls = []
-    last_seen = None
+    urls: list[str] = []
+    last_new_url = None
     while time.monotonic() < deadline:
-        if proc.poll() is not None and output.empty():
-            break
-        wait = 0.5
-        if urls and last_seen is not None:
-            wait = min(wait, max(0.05, 3.0 - (time.monotonic() - last_seen)))
         try:
-            value = output.get(timeout=wait)
-        except queue.Empty:
-            if urls and last_seen is not None and time.monotonic() - last_seen >= 3:
-                break
-            continue
-        if value is None:
-            continue
-        if value not in urls:
-            urls.append(value)
-            last_seen = time.monotonic()
+            content = log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            content = ""
+        found = URL_RE.findall(content)
+        for url in found:
+            if url not in urls:
+                urls.append(url.rstrip(".,)"))
+                last_new_url = time.monotonic()
+                print("INGRESS_CANDIDATE " + urls[-1], flush=True)
+        if process.poll() is not None:
+            break
+        if urls and last_new_url is not None and time.monotonic() - last_new_url >= 3:
+            break
+        time.sleep(0.5)
     if not urls:
-        raise RuntimeError("Pinggy did not announce an HTTP URL.")
+        try:
+            diagnostic = log_path.read_text(encoding="utf-8", errors="replace")[-2500:]
+        except OSError:
+            diagnostic = "No tunnel log was created."
+        raise RuntimeError("Tunnel did not announce a URL: " + diagnostic[-800:])
     return urls
 
 
-def doh_has_address(host, endpoint):
+def doh_has_address(host: str, endpoint: str) -> bool:
     for record in ("A", "AAAA"):
         url = endpoint + "?" + urlencode({"name": host, "type": record})
-        request = Request(url, headers={"accept": "application/dns-json",
-                                        "user-agent": "MatrixFlow-Workstation-Session/1"})
+        request = Request(url, headers={
+            "accept": "application/dns-json",
+            "user-agent": "MatrixFlow-Workstation-Session/1",
+        })
         try:
             with urlopen(request, timeout=8) as response:
                 payload = json.loads(response.read(65536).decode("utf-8"))
@@ -112,11 +114,12 @@ def doh_has_address(host, endpoint):
     return False
 
 
-def public_probe(url, name, password):
+def public_probe(url: str, name: str, password: str) -> tuple[bool, str]:
+    import base64 as _base64
     headers = {
         "User-Agent": "MatrixFlow-Unified-Workstation/1.0",
         "X-Pinggy-No-Screen": "1",
-        "Authorization": "Basic " + base64.b64encode(
+        "Authorization": "Basic " + _base64.b64encode(
             ("operator:" + password).encode("utf-8")
         ).decode("ascii"),
     }
@@ -134,7 +137,7 @@ def public_probe(url, name, password):
         return False, type(exc).__name__ + ": " + str(exc)[:180]
 
 
-def qualify(urls, name, password, timeout=120):
+def qualify(urls: list[str], name: str, password: str, timeout: int = 120) -> str:
     last = "DNS or HTTPS not ready"
     for url in urls:
         host = urlsplit(url).hostname
@@ -144,8 +147,10 @@ def qualify(urls, name, password, timeout=120):
         attempt = 0
         while time.monotonic() < deadline:
             attempt += 1
-            dns = {provider: doh_has_address(host, endpoint)
-                   for provider, endpoint in RESOLVERS.items()}
+            dns = {
+                provider: doh_has_address(host, endpoint)
+                for provider, endpoint in RESOLVERS.items()
+            }
             if all(dns.values()):
                 ok, detail = public_probe(url, name, password)
                 if ok:
@@ -154,101 +159,183 @@ def qualify(urls, name, password, timeout=120):
                     return url
                 last = detail
             else:
-                last = "DNS_GATE cloudflare=" + str(int(dns["cloudflare"])) +                        " google=" + str(int(dns["google"]))
+                last = (
+                    "DNS_GATE cloudflare=" + str(int(dns["cloudflare"]))
+                    + " google=" + str(int(dns["google"]))
+                )
             if attempt in (1, 10, 20, 30):
-                print("SESSION_ENDPOINT_CHECK service=" + name +
-                      " attempt=" + str(attempt) + " result=" + last, flush=True)
+                print(
+                    "SESSION_ENDPOINT_CHECK service=" + name
+                    + " attempt=" + str(attempt) + " result=" + last,
+                    flush=True,
+                )
             time.sleep(2)
     raise RuntimeError(name + " public HTTPS qualification failed: " + last)
 
 
-def encrypted_password(password, public_key):
+def encrypted_password(password: str, public_key: str) -> str:
     result = subprocess.run([
         "openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey", public_key,
-        "-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256"
+        "-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256",
     ], input=password.encode("utf-8"), capture_output=True, check=True)
     return base64.b64encode(result.stdout).decode("ascii")
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--password", default=os.environ.get("SESSION_PASSWORD"))
-    parser.add_argument("--public-key", required=True)
-    parser.add_argument("--duration", type=int, default=2400)
-    args = parser.parse_args()
-    if not args.password or len(args.password) < 32:
-        parser.error("A 32-character session password is required.")
-    if not 60 <= args.duration <= 2700:
-        parser.error("duration must be between 60 and 2700 seconds.")
+def start_session(args) -> None:
+    password = args.password
+    if not password or len(password) < 32:
+        raise ValueError("A 32-character session password is required.")
+    log_dir = Path(args.log_dir)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    state_path = Path(args.state_file)
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    bundle_path = Path(args.bundle_file)
+    bundle_path.parent.mkdir(parents=True, exist_ok=True)
 
     processes = {}
+    preserve = False
     try:
-        # Qualify each endpoint with Pinggy first, then localhost.run fallback.
         urls = {}
         providers = {}
         for name, meta in SERVICES.items():
             last_error = None
             for provider in ("pinggy", "localhost.run"):
-                process, output = launch_tunnel(name, meta["port"], provider)
+                process, log_path = launch_tunnel(name, meta["port"], provider, log_dir)
                 processes[name] = process
                 try:
-                    candidates = collect_urls(process, output)
-                    print("SESSION_CANDIDATES service=" + name + " provider=" + provider +
-                          " count=" + str(len(candidates)), flush=True)
-                    urls[name] = qualify(candidates, name, args.password)
+                    candidates = collect_urls(process, log_path)
+                    print(
+                        "SESSION_CANDIDATES service=" + name + " provider=" + provider
+                        + " count=" + str(len(candidates)),
+                        flush=True,
+                    )
+                    urls[name] = qualify(candidates, name, password)
                     providers[name] = provider
                     break
                 except Exception as exc:
                     last_error = exc
                     stop_process(process)
-                    print("SESSION_PROVIDER_FALLBACK service=" + name +
-                          " provider=" + provider + " error=" + str(exc)[:220], flush=True)
+                    print(
+                        "SESSION_PROVIDER_FALLBACK service=" + name
+                        + " provider=" + provider + " error=" + str(exc)[:220],
+                        flush=True,
+                    )
             else:
                 raise RuntimeError("No public HTTPS ingress for " + name + ": " + str(last_error))
 
-        # Replace local-only links with the independently qualified remote endpoints.
-        from pathlib import Path
+        # Rewrite dashboard links on the runner to the external, qualified endpoints.
         index_path = Path(__file__).with_name("index.html")
         page = index_path.read_text(encoding="utf-8")
         page = page.replace("http://127.0.0.1:3001", urls["desktop"])
         page = page.replace("http://127.0.0.1:8443", urls["code"])
         index_path.write_text(page, encoding="utf-8")
-        ciphertext = encrypted_password(args.password, args.public_key)
-        print("ACCESS_PASSWORD_CIPHERTEXT=" + ciphertext, flush=True)
+
+        ciphertext = encrypted_password(password, args.public_key)
+        run_id = os.environ.get("GITHUB_RUN_ID", "unknown")
+        bundle = {
+            "service": "MatrixFlow Unified Workstation",
+            "run_id": run_id,
+            "username": "operator",
+            "password_ciphertext_rsa_oaep_sha256": ciphertext,
+            "endpoints": {
+                name: {"url": urls[name], "provider": providers[name]}
+                for name in SERVICES
+            },
+            "warning": "Temporary GitHub-hosted runner. Free ingress may expire after approximately 60 minutes.",
+        }
+        bundle_path.write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
+        os.chmod(bundle_path, 0o644)
+        state = {
+            "run_id": run_id,
+            "urls": urls,
+            "providers": providers,
+            "pids": {name: process.pid for name, process in processes.items()},
+        }
+        state_path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        os.chmod(state_path, 0o600)
+
         summary = os.environ.get("GITHUB_STEP_SUMMARY")
         if summary:
             with open(summary, "a", encoding="utf-8") as handle:
                 handle.write("# MatrixFlow Unified Workstation — live runner\n\n")
-                handle.write("| Service | Authenticated HTTPS URL |\n|---|---|\n")
-                for name, url in urls.items():
-                    handle.write("| " + name.capitalize() + " | " + url + " |\n")
-                handle.write("\n**Login:** operator. The shared session password is supplied separately in the private handoff.\n")
-                handle.write("All three endpoints passed Cloudflare DoH + Google DoH and HTTPS checks.\n")
-                handle.write("The dashboard, desktop and editor are protected by HTTP Basic Authentication; the desktop and editor also retain their application login.\n")
-                handle.write("This free runner session is temporary. Pinggy may impose a 60-minute session limit; the runner keepalive is bounded.\n")
-        print("SESSION_URL dashboard=" + urls["dashboard"], flush=True)
-        print("SESSION_URL desktop=" + urls["desktop"], flush=True)
-        print("SESSION_URL code=" + urls["code"], flush=True)
+                handle.write("| Service | Provider | Authenticated HTTPS URL |\n|---|---|---|\n")
+                for name in SERVICES:
+                    handle.write(
+                        "| " + name.capitalize() + " | " + providers[name]
+                        + " | " + urls[name] + " |\n"
+                    )
+                handle.write(
+                    "\n**Login:** operator. A password handoff artifact is available for this run.\n"
+                )
+                handle.write(
+                    "All endpoints passed Cloudflare DoH + Google DoH and external HTTPS checks.\n"
+                )
+                handle.write(
+                    "This temporary runner is not a permanent worker node or stable hostname.\n"
+                )
+        for name in SERVICES:
+            print("SESSION_URL " + name + "=" + urls[name], flush=True)
         print("SESSION_LOGIN username=operator", flush=True)
-
-        until = time.monotonic() + args.duration
-        count = 0
-        while time.monotonic() < until:
-            time.sleep(min(60, max(1, until - time.monotonic())))
-            count += 1
-            for name, process in processes.items():
-                if process.poll() is not None:
-                    raise RuntimeError("Ingress process exited for " + name)
-                ok, detail = public_probe(urls[name], name, args.password)
-                if not ok:
-                    raise RuntimeError("Public keepalive failed for " + name + ": " + detail)
-            if count % 5 == 0:
-                print("SESSION_KEEPALIVE_PASS checks=" + str(count * 3),
-                      "services=dashboard,desktop,code", flush=True)
-        print("SESSION_DURATION_COMPLETE", flush=True)
+        print("ACCESS_PASSWORD_CIPHERTEXT=" + ciphertext, flush=True)
+        print("SESSION_HANDOFF_ARTIFACT=" + str(bundle_path), flush=True)
+        preserve = True
     finally:
-        for process in processes.values():
-            stop_process(process)
+        if not preserve:
+            for process in processes.values():
+                stop_process(process)
+
+
+def keepalive_session(args) -> None:
+    password = args.password
+    if not password or len(password) < 32:
+        raise ValueError("Session password is missing.")
+    state = json.loads(Path(args.state_file).read_text(encoding="utf-8"))
+    pids = state["pids"]
+    urls = state["urls"]
+    until = time.monotonic() + args.duration
+    count = 0
+    while time.monotonic() < until:
+        time.sleep(min(60, max(1, until - time.monotonic())))
+        count += 1
+        for name in SERVICES:
+            pid = int(pids[name])
+            try:
+                os.kill(pid, 0)
+            except OSError as exc:
+                raise RuntimeError("Ingress process exited for " + name) from exc
+            ok, detail = public_probe(urls[name], name, password)
+            if not ok:
+                raise RuntimeError("Public keepalive failed for " + name + ": " + detail)
+        if count % 5 == 0:
+            print(
+                "SESSION_KEEPALIVE_PASS checks=" + str(count * 3)
+                + " services=dashboard,desktop,code",
+                flush=True,
+            )
+    print("SESSION_DURATION_COMPLETE", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--start-only", action="store_true")
+    group.add_argument("--keepalive", action="store_true")
+    parser.add_argument("--password", default=os.environ.get("SESSION_PASSWORD"))
+    parser.add_argument("--public-key")
+    parser.add_argument("--state-file", required=True)
+    parser.add_argument("--bundle-file")
+    parser.add_argument("--log-dir", default="/tmp/matrixflow-unified-tunnels")
+    parser.add_argument("--duration", type=int, default=2400)
+    args = parser.parse_args()
+
+    if args.start_only:
+        if not args.public_key or not args.bundle_file:
+            parser.error("--start-only requires --public-key and --bundle-file")
+        start_session(args)
+    else:
+        if not 60 <= args.duration <= 2700:
+            parser.error("duration must be between 60 and 2700 seconds")
+        keepalive_session(args)
 
 
 if __name__ == "__main__":
