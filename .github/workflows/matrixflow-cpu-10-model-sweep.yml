@@ -1,0 +1,141 @@
+name: MatrixFlow 10-Model CPU Agent Sweep
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/matrixflow-cpu-10-model-sweep.yml"
+      - "runner-chat/model_sweep.py"
+      - "runner-chat/server.py"
+      - "runner-machine/probe.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-cpu-10-model-sweep
+  cancel-in-progress: true
+
+jobs:
+  model-sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_NUM_THREADS: "4"
+      OLLAMA_NUM_CTX: "4096"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Inventory and enforce target profile
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-aiohttp jq
+          python3 runner-machine/probe.py --model qwen3.5:4b --output runner-inventory
+          echo "OLLAMA_NUM_THREADS=4" >> "$GITHUB_ENV"
+          echo "OLLAMA_NUM_CTX=4096" >> "$GITHUB_ENV"
+          {
+            echo "## Fixed model-sweep profile"
+            echo ""
+            echo "- CPU inference threads: 4"
+            echo "- Context: 4096 tokens"
+            echo "- Target RAM class: 16 GiB"
+            echo "- CPU-only; one model loaded at a time"
+          } >> "$GITHUB_STEP_SUMMARY"
+          free -h | tee runner-inventory/memory-before-sweep.txt
+          df -h . | tee runner-inventory/disk-before-sweep.txt
+
+      - name: Install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl enable ollama
+          sudo systemctl start ollama
+          for i in $(seq 1 40); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags
+
+      - name: Run ten-model repeated tool-calling sweep
+        run: python3 runner-chat/model_sweep.py
+
+      - name: Start MatrixFlow OpenAI-compatible gateway on selected model
+        run: |
+          export OLLAMA_MODEL="$MODEL"
+          export OLLAMA_NUM_THREADS=4
+          export OLLAMA_NUM_CTX=4096
+          nohup python3 runner-chat/server.py > "$RUNNER_TEMP/matrixflow-gateway.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/matrixflow-gateway.pid"
+          for i in $(seq 1 40); do
+            curl -fsS http://127.0.0.1:8080/health && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/v1/models
+
+      - name: Start Cloudflare Quick Tunnel and publish live API
+        run: |
+          curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o "$RUNNER_TEMP/cloudflared.deb"
+          sudo dpkg -i "$RUNNER_TEMP/cloudflared.deb"
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/cloudflared.pid"
+          for i in $(seq 1 90); do
+            API_URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)
+            if [ -n "$API_URL" ] && grep -q "Registered tunnel connection" "$RUNNER_TEMP/cloudflared.log"; then break; fi
+            sleep 2
+          done
+          test -n "${API_URL:-}" || { cat "$RUNNER_TEMP/cloudflared.log"; exit 1; }
+          echo "$API_URL" > runner-inventory/live-api-url.txt
+          {
+            echo "## MatrixFlow selected-model external API"
+            echo ""
+            echo "- **Selected model:** $MODEL"
+            echo "- **Base URL:** $API_URL/v1"
+            echo "- **Chat completions:** $API_URL/v1/chat/completions"
+            echo "- **Models:** $API_URL/v1/models"
+            echo "- **Health:** $API_URL/health"
+            echo "- **WebSocket:** wss://${API_URL#https://}/ws"
+            echo "- **Benchmark:** download the `matrixflow-10-model-cpu-sweep` artifact"
+            echo ""
+            echo "**Warning:** temporary public unauthenticated API. Do not send private data or secrets."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "MATRIXFLOW_API_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "API URL: $API_URL"
+          echo "Cloudflare tunnel connection registered."
+
+      - name: Upload model comparison and hardware evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-10-model-cpu-sweep
+          path: runner-inventory/
+          retention-days: 30
+
+      - name: Verify local API gateway and tunnel process
+        run: |
+          curl -fsS http://127.0.0.1:8080/health
+          curl -fsS http://127.0.0.1:8080/v1/models
+          grep -q "Registered tunnel connection" "$RUNNER_TEMP/cloudflared.log"
+          kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")"
+          echo "Local API and Cloudflare tunnel registration verified."
+
+      - name: Keep selected model API online
+        run: |
+          echo "Selected model $MODEL is live. Cancel this workflow to stop the runner and public API."
+          while true; do
+            curl -fsS http://127.0.0.1:8080/health >/dev/null
+            kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")"
+            sleep 30
+          done
+
+      - name: Upload gateway and tunnel diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-10-model-cpu-diagnostics
+          path: |
+            runner-inventory/
+            ${{ runner.temp }}/matrixflow-gateway.log
+            ${{ runner.temp }}/cloudflared.log
+          retention-days: 7
