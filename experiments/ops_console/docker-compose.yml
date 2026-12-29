@@ -1,0 +1,32 @@
+services:
+  dashboard:
+    image: nginx:1.27-alpine
+    container_name: matrixflow-dashboard
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - ./index.html:/usr/share/nginx/html/index.html:ro
+    depends_on:
+      - telemetry
+  telemetry:
+    image: python:3.12-alpine
+    container_name: matrixflow-telemetry
+    restart: unless-stopped
+    command: ["python", "/app/telemetry_agent.py", "--host", "0.0.0.0", "--port", "8765"]
+    environment:
+      MATRIXFLOW_STATUS_FILE: /state/status.json
+    volumes:
+      - ./telemetry_agent.py:/app/telemetry_agent.py:ro
+      - ./state:/state:ro
+    # Internal compose network only; no host port published.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: matrixflow-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    environment:
+      CLOUDFLARE_TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    profiles: ["tunnel"]
+    depends_on:
+      - dashboard
