@@ -102,14 +102,12 @@ def convert_tools(tools):
         for x in (tools or []) if x.get("type")=="function"]
 
 async def openai_chat(req):
-    if not authorized(req): return auth_error()
     body=await req.json(); messages=body.get("messages",[])
     if not isinstance(messages,list) or not messages: return out({"error":{"message":"messages must be a non-empty array"}},400)
     tag=body.get("model") or ACTIVE
     if tag not in SELECTABLE: return out({"error":{"message":"unknown/non-selectable model","selectable_models":list(SELECTABLE)}},400)
     async with LOCK:
         if tag!=ACTIVE:
-            if not authorized(req): return auth_error()
             try: await switch_locked(tag)
             except Exception as e: return out({"error":{"message":"model switch failed","detail":str(e)}},502)
         if LOADED!=ACTIVE: return out({"error":"no model loaded"},503)
