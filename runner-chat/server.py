@@ -102,6 +102,7 @@ def convert_tools(tools):
         for x in (tools or []) if x.get("type")=="function"]
 
 async def openai_chat(req):
+    if not authorized(req): return auth_error()
     body=await req.json(); messages=body.get("messages",[])
     if not isinstance(messages,list) or not messages: return out({"error":{"message":"messages must be a non-empty array"}},400)
     tag=body.get("model") or ACTIVE
@@ -122,7 +123,7 @@ async def openai_chat(req):
             if msg.get("tool_calls"):
                 message["tool_calls"]=[{"id":"call_"+uuid.uuid4().hex[:12],"type":"function",
                   "function":{"name":t.get("function",{}).get("name"),
-                  "arguments":json.dumps(t.get("function",{}).get("arguments",{}))}} for t in msg["tool_calls"]]
+                  "arguments":(t.get("function",{}).get("arguments") if isinstance(t.get("function",{}).get("arguments"),str) else json.dumps(t.get("function",{}).get("arguments",{})))}} for t in msg["tool_calls"]]
             pn=data.get("prompt_eval_count",0); cn=data.get("eval_count",0)
             return out({"id":"chatcmpl-"+uuid.uuid4().hex,"object":"chat.completion","created":int(time.time()),
               "model":ACTIVE,"choices":[{"index":0,"message":message,
@@ -133,6 +134,7 @@ async def openai_chat(req):
         except Exception as e: return out({"error":{"message":str(e),"type":"server_error"}},502)
 
 async def browser_chat(req):
+    if not authorized(req): return auth_error()
     body=await req.json(); messages=body.get("messages",[])
     if not messages: return out({"error":"messages required"},400)
     async with LOCK:
@@ -153,6 +155,7 @@ async def browser_chat(req):
         return resp
 
 async def websocket_api(req):
+    if not authorized(req): return auth_error()
     ws=web.WebSocketResponse(heartbeat=30,max_msg_size=8*1024*1024); await ws.prepare(req)
     await ws.send_json({"type":"ready","model":ACTIVE,"protocol":"ollama-chat-json-stream"})
     async for m in ws:
