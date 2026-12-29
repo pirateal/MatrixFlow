@@ -1,17 +1,11 @@
-"""Matrix BBS task queue v0.1: leased, auditable work items over SQLite.
-
-This module is deliberately transport-independent. The BBS HTTP API will call
-these methods; workers never receive arbitrary shell execution through this API.
-"""
+"""Matrix BBS task queue v0.2: leased, auditable work items over SQLite."""
 from __future__ import annotations
-
 import hashlib
 import json
 import secrets
 import sqlite3
 import time
 from pathlib import Path
-
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -30,14 +24,11 @@ CREATE TABLE IF NOT EXISTS tasks (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
-CREATE INDEX IF NOT EXISTS tasks_claim_idx
-ON tasks(status, assigned_to, created_at);
+CREATE INDEX IF NOT EXISTS tasks_claim_idx ON tasks(status, assigned_to, created_at);
 """
-
 
 def _hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
 
 class TaskQueue:
     def __init__(self, db_path: str):
@@ -84,19 +75,14 @@ class TaskQueue:
             cur = db.execute(
                 """INSERT INTO tasks(project,title,payload_json,created_by,assigned_to,status,created_at,updated_at)
                    VALUES(?,?,?,?,?,?,?,?)""",
-                (project, title, encoded, actor["name"], assigned_to, status, now, now),
-            )
-            row = db.execute("SELECT * FROM tasks WHERE id=?", (cur.lastrowid,)).fetchone()
-            return self._task(row)
+                (project, title, encoded, actor["name"], assigned_to, status, now, now))
+            return self._task(db.execute("SELECT * FROM tasks WHERE id=?", (cur.lastrowid,)).fetchone())
 
     def list(self, project: str | None = None, limit: int = 50) -> list[dict]:
         limit = min(max(int(limit), 1), 100)
         with self._connect() as db:
             if project:
-                rows = db.execute(
-                    "SELECT * FROM tasks WHERE project=? ORDER BY id DESC LIMIT ?",
-                    (project, limit),
-                ).fetchall()
+                rows = db.execute("SELECT * FROM tasks WHERE project=? ORDER BY id DESC LIMIT ?", (project, limit)).fetchall()
             else:
                 rows = db.execute("SELECT * FROM tasks ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
             return [self._task(row) for row in reversed(rows)]
@@ -106,8 +92,7 @@ class TaskQueue:
         if not worker or len(worker) > 80:
             raise ValueError("INVALID_WORKER")
         lease_seconds = min(max(int(lease_seconds), 15), 600)
-        now = time.time()
-        token = secrets.token_urlsafe(32)
+        now, token = time.time(), secrets.token_urlsafe(32)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
@@ -115,25 +100,21 @@ class TaskQueue:
                    WHERE status IN ('created','assigned','leased','executing')
                      AND (assigned_to IS NULL OR assigned_to=?)
                      AND (status IN ('created','assigned') OR lease_expires_at IS NULL OR lease_expires_at<?)
-                   ORDER BY CASE status WHEN 'assigned' THEN 0 WHEN 'created' THEN 1 ELSE 2 END, id
-                   LIMIT 1""",
-                (worker, now),
-            ).fetchone()
+                   ORDER BY CASE status WHEN 'assigned' THEN 0 WHEN 'created' THEN 1 ELSE 2 END, id LIMIT 1""",
+                (worker, now)).fetchone()
             if row is None:
                 db.commit()
                 return None
             db.execute(
                 """UPDATE tasks SET status='leased',assigned_to=?,lease_token_hash=?,
                    lease_expires_at=?,attempts=attempts+1,updated_at=? WHERE id=?""",
-                (worker, _hash(token), now + lease_seconds, now, row["id"]),
-            )
-            claimed = db.execute("SELECT * FROM tasks WHERE id=?", (row["id"],)).fetchone()
+                (worker, _hash(token), now + lease_seconds, now, row["id"]))
+            claimed = self._task(db.execute("SELECT * FROM tasks WHERE id=?", (row["id"],)).fetchone())
             db.commit()
-            result = self._task(claimed)
-            result["lease_token"] = token
-            return result
+            claimed["lease_token"] = token
+            return claimed
 
-    def _leased(self, db, task_id: int, token: str):
+    def _leased(self, db, task_id: int, token: str, worker: str | None = None):
         row = db.execute("SELECT * FROM tasks WHERE id=?", (int(task_id),)).fetchone()
         if not row:
             raise KeyError("TASK_NOT_FOUND")
@@ -141,15 +122,18 @@ class TaskQueue:
             raise PermissionError("LEASE_NOT_ACTIVE")
         if row["lease_expires_at"] is None or row["lease_expires_at"] < time.time():
             raise PermissionError("LEASE_EXPIRED")
+        if worker is not None and row["assigned_to"] != worker:
+            raise PermissionError("TASK_OWNED_BY_ANOTHER_WORKER")
         if not secrets.compare_digest(row["lease_token_hash"], _hash(token)):
             raise PermissionError("INVALID_LEASE_TOKEN")
         return row
 
-    def heartbeat(self, task_id: int, token: str, lease_seconds: int = 90) -> dict:
+    def heartbeat(self, task_id: int, token: str, lease_seconds: int = 90,
+                  worker: str | None = None) -> dict:
         lease_seconds = min(max(int(lease_seconds), 15), 600)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = self._leased(db, task_id, token)
+            self._leased(db, task_id, token, worker)
             now = time.time()
             db.execute("UPDATE tasks SET status='executing',lease_expires_at=?,updated_at=? WHERE id=?",
                        (now + lease_seconds, now, task_id))
@@ -157,7 +141,8 @@ class TaskQueue:
             db.commit()
             return result
 
-    def submit(self, task_id: int, token: str, result: dict) -> dict:
+    def submit(self, task_id: int, token: str, result: dict,
+               worker: str | None = None) -> dict:
         if not isinstance(result, dict):
             raise ValueError("RESULT_MUST_BE_OBJECT")
         encoded = json.dumps(result, sort_keys=True, separators=(",", ":"))
@@ -165,13 +150,10 @@ class TaskQueue:
             raise ValueError("RESULT_TOO_LARGE")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            self._leased(db, task_id, token)
+            self._leased(db, task_id, token, worker)
             now = time.time()
-            db.execute(
-                """UPDATE tasks SET status='submitted',result_json=?,lease_token_hash=NULL,
-                   lease_expires_at=NULL,updated_at=? WHERE id=?""",
-                (encoded, now, task_id),
-            )
+            db.execute("""UPDATE tasks SET status='submitted',result_json=?,lease_token_hash=NULL,
+                          lease_expires_at=NULL,updated_at=? WHERE id=?""", (encoded, now, task_id))
             item = self._task(db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone())
             db.commit()
             return item
