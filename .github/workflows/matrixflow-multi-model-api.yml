@@ -31,6 +31,10 @@ jobs:
             echo "::error::Add repository secret MATRIXFLOW_ADMIN_TOKEN before running this workflow."
             exit 1
           fi
+      - name: Validate gateway source and model registry
+        run: |
+          python3 -m py_compile runner-chat/server.py runner-chat/provision_models.py
+          python3 -m json.tool runner-chat/model_registry.json >/dev/null
       - name: Inventory runner
         run: |
           lscpu
