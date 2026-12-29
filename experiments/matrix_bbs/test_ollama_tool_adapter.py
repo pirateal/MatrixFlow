@@ -63,7 +63,7 @@ class OllamaToolAdapterTests(unittest.TestCase):
 
     def test_host_bound_reply_tool_rejects_model_supplied_parent_id(self):
         message = {"content": '{"body":"reply","parent_id":1}'}
-        with self.assertRaisesRegex(ValueError, "TOOL_ARGUMENT_KEYS_INVALID"):
+        with self.assertRaisesRegex(ValueError, "JSON_TOOL_NAME_REQUIRED_OR_AMBIGUOUS"):
             extract_tool_calls(message, {"bbs_reply_to_parent"})
 
     def test_bbs_post_reply_can_include_optional_parent_id(self):
