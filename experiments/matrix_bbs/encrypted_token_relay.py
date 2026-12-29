@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import json
 import os
 import tempfile
 import time
@@ -17,6 +18,16 @@ from urllib.parse import urlsplit
 AGENTS = {"AGENT-01", "AGENT-02"}
 OVERLAY_NETWORK = ipaddress.ip_network("10.239.0.0/24")
 CIPHERTEXT_BYTES = 256
+
+
+def emit_event(event: str, peer: str, endpoint: str, status: int) -> None:
+    """Emit safe relay diagnostics; never include payloads, headers, or credentials."""
+    print(json.dumps({
+        "event": event,
+        "peer": peer,
+        "endpoint": endpoint,
+        "status": status,
+    }, sort_keys=True), flush=True)
 
 
 def validate_agent(agent: str) -> str:
@@ -48,31 +59,40 @@ class TokenRelayHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
+        peer = str(self.client_address[0])
         if not self._peer_allowed():
             self._send(403, b"private overlay peers only\n")
+            emit_event("TOKEN_RELAY_REQUEST", peer, "denied", 403)
             return
         path = urlsplit(self.path).path
         if path == "/health":
             self._send(200, b"ready\n")
+            emit_event("TOKEN_RELAY_REQUEST", peer, "/health", 200)
             return
         prefix = "/v1/tokens/"
         if not path.startswith(prefix):
             self._send(404, b"not found\n")
+            emit_event("TOKEN_RELAY_REQUEST", peer, "unknown", 404)
             return
         agent = path[len(prefix):]
         if agent not in AGENTS or "/" in agent:
             self._send(404, b"not found\n")
+            emit_event("TOKEN_RELAY_REQUEST", peer, "unknown-agent", 404)
             return
+        endpoint = "/v1/tokens/" + agent
         token_path = self.directory / (agent + ".enc")
         try:
             ciphertext = token_path.read_bytes()
         except OSError:
             self._send(404, b"encrypted token not ready\n")
+            emit_event("TOKEN_RELAY_REQUEST", peer, endpoint, 404)
             return
         if len(ciphertext) != CIPHERTEXT_BYTES:
             self._send(503, b"encrypted token has invalid size\n")
+            emit_event("TOKEN_RELAY_REQUEST", peer, endpoint, 503)
             return
         self._send(200, ciphertext, "application/octet-stream")
+        emit_event("TOKEN_RELAY_REQUEST", peer, endpoint, 200)
 
     def log_message(self, fmt: str, *args) -> None:
         # Do not log request headers or credential material.
