@@ -47,7 +47,7 @@ class FakeAPIHandler(socketserver.BaseRequestHandler):
 def _request_through_proxy(proxy, timeout=15):
     with socket.create_connection(proxy.address, timeout=timeout) as connection:
         connection.settimeout(timeout)
-        connection.sendall(b"GET /healthz HTTP/1.0\\r\\nHost: controller\\r\\n\\r\\n")
+        connection.sendall(b"GET /healthz HTTP/1.0\r\nHost: controller\r\n\r\n")
         response = b""
         while True:
             part = connection.recv(4096)
