@@ -6,6 +6,7 @@ import os
 import socket
 import socketserver
 import struct
+import threading
 import time
 import zlib
 from pathlib import Path
@@ -160,6 +161,70 @@ def compute_tile(task):
     }
 
 
+_TILE_RPC_LOCAL = threading.local()
+_TILE_RPC_SESSIONS = set()
+_TILE_RPC_SESSIONS_LOCK = threading.Lock()
+
+
+def _tile_rpc_session(address, port, timeout):
+    """Return this thread's persistent TCP session to one tile worker."""
+    sessions = getattr(_TILE_RPC_LOCAL, "sessions", None)
+    if sessions is None:
+        sessions = {}
+        _TILE_RPC_LOCAL.sessions = sessions
+    key = (address, int(port))
+    sock = sessions.get(key)
+    if sock is not None and sock.fileno() >= 0:
+        return sock, 0.0, True
+    if sock is not None:
+        sessions.pop(key, None)
+    started = time.perf_counter()
+    sock = socket.create_connection((address, port), timeout=timeout)
+    sock.settimeout(timeout)
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    sessions[key] = sock
+    with _TILE_RPC_SESSIONS_LOCK:
+        _TILE_RPC_SESSIONS.add(sock)
+    return sock, time.perf_counter() - started, False
+
+
+def _close_tile_rpc_session(address, port):
+    """Drop the calling thread's session after a broken or rejected exchange."""
+    key = (address, int(port))
+    sessions = getattr(_TILE_RPC_LOCAL, "sessions", {})
+    sock = sessions.pop(key, None)
+    if sock is not None:
+        with _TILE_RPC_SESSIONS_LOCK:
+            _TILE_RPC_SESSIONS.discard(sock)
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def close_tile_rpc_sessions():
+    """Close all persistent tile sockets after a benchmark or test finishes."""
+    with _TILE_RPC_SESSIONS_LOCK:
+        sockets = list(_TILE_RPC_SESSIONS)
+        _TILE_RPC_SESSIONS.clear()
+    for sock in sockets:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            sock.close()
+        except OSError:
+            pass
+    sessions = getattr(_TILE_RPC_LOCAL, "sessions", None)
+    if sessions is not None:
+        sessions.clear()
+
+
 def _recv_line(sock, limit=MAX_HEADER_BYTES):
     data = bytearray()
     while len(data) < limit:
@@ -188,57 +253,61 @@ class _TileHandler(socketserver.BaseRequestHandler):
     def handle(self):
         self.request.settimeout(120)
         self.request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        try:
-            request = json.loads(_recv_line(self.request).decode("utf-8"))
-            if request.get("op") != "mandelbrot_tile":
-                raise PermissionError("unsupported tile operation")
-            result = compute_tile(request)
-            payload = result.pop("payload")
-            # Mandelbrot byte planes contain repeated runs and are much
-            # smaller on the wire when compressed before entering the overlay.
-            # Keep the digest over original pixels for end-to-end verification.
-            compression_started = time.perf_counter()
-            wire_payload = zlib.compress(payload, level=1)
-            compression_seconds = time.perf_counter() - compression_started
-            response = {
-                "status": "ok",
-                "worker_id": self.server.worker_id,
-                "task_id": result["task_id"],
-                "payload_length": len(payload),
-                "wire_payload_length": len(wire_payload),
-                "encoding": "zlib",
-                "sha256": result["sha256"],
-                "compute_seconds": round(result["compute_seconds"], 6),
-                "compression_seconds": round(compression_seconds, 6),
-            }
-            # Send the response header and compressed tile bytes together.
-            header = json.dumps(
-                response, sort_keys=True, separators=(",", ":")
-            ).encode() + b"\n"
-            self.request.sendall(header + wire_payload)
-            print("MANDELBROT_TILE_SERVED " + json.dumps({
-                "worker": self.server.worker_id,
-                "task_id": result["task_id"],
-                "pixels": len(payload),
-                "wire_bytes": len(wire_payload),
-                "compression_ratio": round(len(payload) / max(1, len(wire_payload)), 4),
-                "sha256": result["sha256"],
-                "compute_seconds": response["compute_seconds"],
-                "compression_seconds": response["compression_seconds"],
-            }, sort_keys=True), flush=True)
-        except Exception as exc:
+        # One authenticated overlay TCP stream can carry many sequential
+        # idempotent tile requests. This avoids a fresh TCP connect for every
+        # tile while keeping each worker thread's stream independent.
+        while True:
             try:
+                request_line = _recv_line(self.request)
+            except (ConnectionError, OSError, TimeoutError):
+                break
+            try:
+                request = json.loads(request_line.decode("utf-8"))
+                if request.get("op") != "mandelbrot_tile":
+                    raise PermissionError("unsupported tile operation")
+                result = compute_tile(request)
+                payload = result.pop("payload")
+                compression_started = time.perf_counter()
+                wire_payload = zlib.compress(payload, level=1)
+                compression_seconds = time.perf_counter() - compression_started
                 response = {
-                    "status": "error",
-                    "error": type(exc).__name__,
-                    "detail": str(exc)[:240],
+                    "status": "ok",
+                    "worker_id": self.server.worker_id,
+                    "task_id": result["task_id"],
+                    "payload_length": len(payload),
+                    "wire_payload_length": len(wire_payload),
+                    "encoding": "zlib",
+                    "sha256": result["sha256"],
+                    "compute_seconds": round(result["compute_seconds"], 6),
+                    "compression_seconds": round(compression_seconds, 6),
                 }
-                self.request.sendall(
-                    json.dumps(response, sort_keys=True).encode() + b"\n"
-                )
-            except OSError:
-                pass
-
+                header = json.dumps(
+                    response, sort_keys=True, separators=(",", ":")
+                ).encode() + b"\n"
+                self.request.sendall(header + wire_payload)
+                print("MANDELBROT_TILE_SERVED " + json.dumps({
+                    "worker": self.server.worker_id,
+                    "task_id": result["task_id"],
+                    "pixels": len(payload),
+                    "wire_bytes": len(wire_payload),
+                    "compression_ratio": round(len(payload) / max(1, len(wire_payload)), 4),
+                    "sha256": result["sha256"],
+                    "compute_seconds": response["compute_seconds"],
+                    "compression_seconds": response["compression_seconds"],
+                }, sort_keys=True), flush=True)
+            except Exception as exc:
+                try:
+                    response = {
+                        "status": "error",
+                        "error": type(exc).__name__,
+                        "detail": str(exc)[:240],
+                    }
+                    self.request.sendall(
+                        json.dumps(response, sort_keys=True).encode() + b"\n"
+                    )
+                except OSError:
+                    pass
+                break
 
 class MandelbrotTileServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
@@ -250,13 +319,10 @@ class MandelbrotTileServer(socketserver.ThreadingTCPServer):
 
 
 def _request_tile_once(worker_id, address, task, port=PORT, timeout=120):
-    """Request one tile and verify task identity, byte count, and SHA-256."""
+    """Request one tile over a reusable worker-thread TCP session."""
     started = time.perf_counter()
-    connect_started = time.perf_counter()
-    with socket.create_connection((address, port), timeout=timeout) as sock:
-        connected_at = time.perf_counter()
-        sock.settimeout(timeout)
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    sock, connect_seconds, connection_reused = _tile_rpc_session(address, port, timeout)
+    try:
         request = {"op": "mandelbrot_tile", **task}
         send_started = time.perf_counter()
         sock.sendall(
@@ -291,6 +357,9 @@ def _request_tile_once(worker_id, address, task, port=PORT, timeout=120):
         digest = hashlib.sha256(payload).hexdigest()
         if digest != response.get("sha256"):
             raise ValueError("tile payload SHA-256 verification failed")
+    except Exception:
+        _close_tile_rpc_session(address, port)
+        raise
     finished_at = time.perf_counter()
     return {
         "worker": worker_id,
@@ -304,13 +373,15 @@ def _request_tile_once(worker_id, address, task, port=PORT, timeout=120):
         "compute_seconds": response["compute_seconds"],
         "compression_seconds": response.get("compression_seconds", 0.0),
         "decompression_seconds": round(decompression_seconds, 6),
-        "connect_seconds": round(connected_at - connect_started, 6),
+        "connect_seconds": round(connect_seconds, 6),
+        "connection_reused": connection_reused,
         "request_send_seconds": round(sent_at - send_started, 6),
         "response_header_seconds": round(header_at - sent_at, 6),
         "payload_receive_seconds": round(payload_at - header_at, 6),
         "round_trip_seconds": round(finished_at - started, 6),
         "payload": payload,
     }
+
 
 def request_tile(worker_id, address, task, port=PORT, timeout=120):
     """Retry idempotent tile RPCs after transient overlay socket failures."""
@@ -325,6 +396,7 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
             return result
         except (ConnectionError, TimeoutError, OSError) as exc:
             last_error = exc
+            _close_tile_rpc_session(address, port)
             print("MANDELBROT_TILE_RETRY " + json.dumps({
                 "worker": worker_id,
                 "task_id": task["task_id"],
@@ -530,3 +602,4 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
         "image_file": image_file, "tiles": worker_reports,
     }
     return report
+

@@ -10,6 +10,7 @@ from mandelbrot_overlay import (
     MandelbrotTileServer,
     compute_tile,
     request_tile,
+    close_tile_rpc_sessions,
     run_distributed_mandelbrot,
     _compute_reference_image,
     _validate_task,
@@ -110,6 +111,13 @@ def main():
         assert response["compression_seconds"] >= 0.0
         assert response["decompression_seconds"] >= 0.0
         assert response["sha256"] == first["sha256"]
+        reused = request_tile(
+            "worker-02", "127.0.0.1", dict(TASK, task_id="tile-test-02"),
+            port=server.server_address[1], timeout=5,
+        )
+        assert reused["connection_reused"] is True
+        assert reused["connect_seconds"] == 0.0
+        assert reused["sha256"] == first["sha256"]
         for metric in (
             "connect_seconds", "request_send_seconds",
             "response_header_seconds", "payload_receive_seconds",
@@ -118,6 +126,7 @@ def main():
         ):
             assert response[metric] >= 0.0
     finally:
+        close_tile_rpc_sessions()
         server.shutdown()
         server.server_close()
         thread.join(1)
@@ -202,3 +211,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
