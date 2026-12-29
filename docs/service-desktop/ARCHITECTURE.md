@@ -20,7 +20,7 @@ The browser gateway and worker ingress are separate endpoints and trust domains.
 - **Primary:** sole writer for controller state.
 - **Warm standby:** receives/maintains the recovery copy and health state; read-only until a fenced promotion.
 - **Fencing:** a monotonically increasing controller generation and exclusive lease prevent split-brain writes.
-- **Stage 1:** models the topology and stores controller identity/configuration; no automatic promotion is enabled.
+- **Stage 1:** documents the topology and validates the single-controller application foundation; it does not yet persist standby identity or implement replication/promotion.
 - **Later qualification:** replication lag, backup restore, lease expiry, fencing, promotion, failback and recovery-point tests.
 
 ## Persistence
