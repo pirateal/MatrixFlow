@@ -1,6 +1,6 @@
 # MatrixFlow Secure Internal Network Design
 
-**Status:** staged implementation and local integration validation  
+**Status:** four-independent-runner overlay validated; production ingress not yet deployed  
 **Branch:** `matrixflow-internal-network-secure-v1`  
 **Scope:** authenticated worker-to-worker transport, constrained routing, and a later external ingress boundary.
 
@@ -70,7 +70,7 @@ The GitHub Actions workflow `.github/workflows/matrixflow-secure-network-preflig
 - Four-client local overlay integration.
 - Slurm port-direction policy and benchmark parser tests.
 
-A passing local integration test proves the protocol and routing logic across separate processes on one runner. It does **not** prove that separate GitHub-hosted runners can currently join the fabric. That requires a separate multi-runner workflow and a reachable rendezvous/relay endpoint.
+The four-worker hosted-runner qualification is now complete. Run `52442409071` used one controller and four separate `ubuntu-24.04` GitHub-hosted worker jobs. All four workers authenticated using the run-scoped rendezvous and pinned TLS certificate, then each worker successfully exchanged test traffic with all three peers. The controller reported `OVERLAY_IPV4_ALL_TO_ALL_PASS`; each peer transfer carried 16,431 bytes with a SHA-256 digest, and aggregate router counters reported 650 packets, 429,696 bytes and zero drops. This is genuine cross-runner connectivity evidence, not merely a local multi-process test.
 
 ## 7. Deployment stages
 
@@ -78,7 +78,9 @@ A passing local integration test proves the protocol and routing logic across se
 Complete compile, TLS, mux, routing, policy and local integration tests. Keep the test workflow short and CPU-only.
 
 ### Stage B — hosted-runner connectivity
-Use a small two-worker experiment first, then four workers only after the two-worker path is stable. Measure authenticated join time, reconnect behaviour, bidirectional byte counts, integrity hashes, per-worker throughput and controller resource use. Do not run broad worker sweeps by default.
+**Initial four-worker qualification passed** on 2026-12-29. The controller's startup no longer treats public DNS propagation as a hard prerequisite: it publishes rendezvous once the Quick Tunnel URL is available, while workers retain bounded system-DNS/DoH connection retries. Run-scoped TLS pinning and GitHub-token worker authentication remain mandatory.
+
+Next, add targeted failure/recovery tests: delayed DNS propagation, transient relay loss, worker reconnect and stale rendezvous rejection. Measure throughput and latency under small controlled payloads before increasing load. Do not run broad worker sweeps by default.
 
 ### Stage C — production ingress
 Only after the internal fabric is verified, place a stable Cloudflare-managed ingress in front of the controller. Restrict the hostname/path, enforce TLS, apply rate limits and access policy, and keep MatrixFlow's own TLS pinning and worker authentication in place. Do not expose a generic proxy or unrestricted IP gateway.
@@ -86,9 +88,32 @@ Only after the internal fabric is verified, place a stable Cloudflare-managed in
 ### Stage D — distributed compute
 Add Slurm or MatrixFlow-native scheduling only after every required control and data path has passed bidirectional reachability and integrity tests. Treat RDMA/RoCE as a separate transport capability that must be measured and verified; the WebSocket relay is not RDMA.
 
-## 8. Current validation result
+## 8. Current validation results
 
-On 2026-12-29, GitHub Actions run 52441885983 completed successfully for commit
-`81301a145fd22d435c6dbb6d4f59f5da78eb74be`. All preflight steps passed.
+### Independent hosted-runner overlay
 
-The preceding run, 52441832344, exposed a stale integration test that did not supply the controller TLS certificate and key. The test was corrected to generate a temporary certificate, pin its SHA-256 fingerprint on both workers, and pass the credentials to the controller. The security requirement was retained; it was not disabled to make the test pass.
+On 2026-12-29, GitHub Actions run [52442409071](https://github.com/pirateal/MatrixFlow/actions/runs/52442409071) completed successfully for commit
+`b9902c69ae51e2dd9c33700fde2d6e2c13136a95`.
+
+- Preflight: passed.
+- Controller: passed; temporary ingress started, diagnostic DNS probe completed, and run-scoped rendezvous was published.
+- Workers: all four passed TUN setup, authenticated controller connection and peer reachability tests.
+- Authentication: four of four workers authenticated.
+- Peer coverage: 12 directed worker-to-peer tests passed (each of four workers reached the other three).
+- Payload integrity: every peer test exchanged 16,431 bytes and reported a SHA-256 digest.
+- Router counters: 650 packets, 429,696 bytes, zero dropped packets.
+- Controller emitted `OVERLAY_IPV4_ALL_TO_ALL_PASS`.
+
+The run validates the four-runner IPv4 overlay over the temporary Cloudflare Quick Tunnel ingress. It does not yet establish production-grade availability, long-duration stability, high-throughput performance, RDMA, or production Cloudflare access controls.
+
+### Earlier preflight correction
+
+The earlier local preflight run `52441941519` passed all 12 steps. A preceding integration test had failed because it did not supply the controller TLS certificate and key. The test was corrected to generate a temporary certificate and pin its SHA-256 fingerprint on both workers. The security requirement was retained, not disabled.
+
+### Remaining work
+
+1. Test delayed DNS propagation and transient ingress failure without weakening TLS pinning or worker authentication.
+2. Add explicit reconnection and stale-run rendezvous rejection tests.
+3. Benchmark small, medium and sustained bidirectional transfers; record throughput, latency, CPU and relay overhead.
+4. Design stable Cloudflare ingress/access policy separately from the temporary Quick Tunnel used for qualification.
+5. Only then progress to production external exposure and distributed compute scheduling.
