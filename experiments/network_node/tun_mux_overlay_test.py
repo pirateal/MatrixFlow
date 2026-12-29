@@ -7,7 +7,8 @@ import struct
 import unittest
 
 from tun_mux_overlay import (
-    MTU, OverlayRouter, await_worker_welcome, recv_ip_packet, validate_ipv4,
+    MTU, OverlayRouter, await_worker_welcome, recv_ip_packet,
+    recv_ip_packet_or_shutdown, validate_ipv4,
 )
 
 
@@ -36,6 +37,33 @@ class FakeFrameSocket:
         result = bytes(self.buffer[:size])
         del self.buffer[:size]
         return result
+
+
+class WorkerShutdownTests(unittest.TestCase):
+    def test_expected_mux_shutdown_turns_stream_eof_into_clean_exit(self):
+        sender, receiver = socket.socketpair()
+        sender.close()
+        class ClosedMux:
+            _closed = __import__("threading").Event()
+        mux = ClosedMux()
+        mux._closed.set()
+        try:
+            packet, closed = recv_ip_packet_or_shutdown(receiver, mux)
+            self.assertIsNone(packet)
+            self.assertTrue(closed)
+        finally:
+            receiver.close()
+
+    def test_unexpected_stream_eof_remains_a_connection_error(self):
+        sender, receiver = socket.socketpair()
+        sender.close()
+        class LiveMux:
+            _closed = __import__("threading").Event()
+        try:
+            with self.assertRaises(ConnectionError):
+                recv_ip_packet_or_shutdown(receiver, LiveMux(), shutdown_grace=0.01)
+        finally:
+            receiver.close()
 
 
 class WorkerHandshakeTests(unittest.TestCase):
