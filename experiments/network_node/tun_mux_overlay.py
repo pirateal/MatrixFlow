@@ -749,10 +749,9 @@ def worker_main(args):
             except Exception as exc:
                 failures.append(exc)
             finally:
-                # In Slurm mode, keep the packet pump alive after this node's
-                # own probes: peers may still be probing this node.
-                if not args.slurm_test and not args.dual_ic_test:
-                    stop.set()
+                # Keep both packet directions alive after this node's own
+                # probes: peers may still be probing it and need TCP replies.
+                pass
 
         test_thread = threading.Thread(target=run_tests, daemon=True)
         test_thread.start()
@@ -971,19 +970,22 @@ def worker_main(args):
             if slurm_done.is_set() and not slurm_errors:
                 print("SLURM_OVERLAY_WORKER_CLOSE_PASS " + node_id, flush=True)
         else:
-            # Keep the TUN and multiplexed link alive until the controller has
-            # received all four reports and closes the fabric.
+            # Keep both TUN TX and RX active until the controller closes the
+            # fabric. A worker that finishes its own probes early must still
+            # answer probes initiated later by the other workers.
             while not mux._closed.wait(0.25):
-                if stop.is_set():
-                    readable, _, _ = select.select([stream], [], [], 0.1)
-                    if readable:
-                        packet, link_closed = recv_ip_packet_or_shutdown(stream, mux)
-                        if link_closed:
-                            break
-                        if packet is not None:
-                            _, destination_ip = validate_ipv4(packet)
-                            if destination_ip == virtual_ip:
-                                os.write(tun_fd, packet)
+                readable, _, _ = select.select([stream], [], [], 0.1)
+                if readable:
+                    packet, link_closed = recv_ip_packet_or_shutdown(stream, mux)
+                    if link_closed:
+                        break
+                    if packet is not None:
+                        _, destination_ip = validate_ipv4(packet)
+                        if destination_ip != virtual_ip:
+                            raise PermissionError(
+                                f"packet for {destination_ip} arrived at {virtual_ip}"
+                            )
+                        os.write(tun_fd, packet)
         tx_thread.join(timeout=1)
     finally:
         stop.set()
