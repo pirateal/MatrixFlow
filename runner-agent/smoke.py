@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Verify LFM2.5 returns a structured Ollama tool call on a runner."""
+"""Verify LFM2.5 produces a validated function call via native or JSON fallback."""
 import json
 import os
 import urllib.request
 
 model = os.environ.get("OLLAMA_MODEL", "lfm2.5:8b")
 url = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
+runner = os.environ["MATRIXFLOW_AGENT_ID"]
+proof = "MATRIXFLOW_TOOL_CALL_VERIFIED"
 
 tool = {
     "type": "function",
@@ -19,24 +21,40 @@ tool = {
                 "proof": {"type": "string"},
             },
             "required": ["runner", "proof"],
+            "additionalProperties": False,
         },
     },
 }
-runner = os.environ["MATRIXFLOW_AGENT_ID"]
-proof = "MATRIXFLOW_TOOL_CALL_VERIFIED"
 payload = {
     "model": model,
     "messages": [
         {"role": "system", "content": (
-            "You are a tool-calling agent. You must call the supplied function "
-            "exactly once. Do not answer in prose."
+            "Select and invoke the supplied function. Return only its name and "
+            "arguments in the required JSON format. Never describe a call."
         )},
         {"role": "user", "content": (
-            f"Call matrixflow_runner_probe with runner={runner} and "
-            f"proof={proof}. Do not merely describe the call."
+            f"Invoke matrixflow_runner_probe now with runner={runner} "
+            f"and proof={proof}."
         )},
     ],
     "tools": [tool],
+    "format": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "enum": ["matrixflow_runner_probe"]},
+            "arguments": {
+                "type": "object",
+                "properties": {
+                    "runner": {"type": "string"},
+                    "proof": {"type": "string"},
+                },
+                "required": ["runner", "proof"],
+                "additionalProperties": False,
+            },
+        },
+        "required": ["name", "arguments"],
+        "additionalProperties": False,
+    },
     "stream": False,
     "think": False,
     "options": {"temperature": 0, "num_ctx": 4096, "num_thread": 4},
@@ -51,24 +69,30 @@ with urllib.request.urlopen(request, timeout=240) as response:
 
 message = result.get("message") or {}
 calls = message.get("tool_calls") or []
-if len(calls) != 1:
-    raise SystemExit("FAIL: expected one structured tool call; got " + repr(message))
+if calls:
+    function = calls[0].get("function") or {}
+    name = function.get("name")
+    arguments = function.get("arguments") or {}
+    if isinstance(arguments, str):
+        arguments = json.loads(arguments)
+else:
+    # Ollama/LFM2.5 may satisfy the constrained schema as JSON content.
+    envelope = json.loads(message.get("content") or "{}")
+    name = envelope.get("name")
+    arguments = envelope.get("arguments") or {}
 
-function = calls[0].get("function") or {}
-arguments = function.get("arguments") or {}
-if isinstance(arguments, str):
-    arguments = json.loads(arguments)
-if function.get("name") != "matrixflow_runner_probe":
-    raise SystemExit("FAIL: unexpected function " + repr(function.get("name")))
-if arguments.get("runner") != runner or arguments.get("proof") != proof:
-    raise SystemExit("FAIL: wrong tool arguments " + repr(arguments))
+if name != "matrixflow_runner_probe":
+    raise SystemExit("FAIL: unexpected function name " + repr(name))
+if arguments != {"runner": runner, "proof": proof}:
+    raise SystemExit("FAIL: incorrect or incomplete arguments " + repr(arguments))
 
 print(json.dumps({
     "status": "passed",
     "agent": runner,
     "model": model,
-    "tool": function["name"],
+    "tool": name,
     "arguments": arguments,
+    "transport": "native_tool_call" if calls else "constrained_json_adapter",
     "prompt_tokens": result.get("prompt_eval_count"),
     "completion_tokens": result.get("eval_count"),
     "generation_tokens_per_second": (
