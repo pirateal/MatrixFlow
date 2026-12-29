@@ -60,9 +60,9 @@ jobs:
           python experiments/reversible_storage/test_tape_volume.py
           python experiments/reversible_storage/test_mfvol2_controller.py
           python experiments/reversible_storage/test_mfvol2_computational_codec.py
+          mkdir -p "reversible-results/${{ matrix.profile }}/mfvol2"
           python experiments/reversible_storage/test_mfvol2_tiled_record.py \\
             --output "reversible-results/${{ matrix.profile }}/mfvol2/tiled-record-report.json"
-          mkdir -p "reversible-results/${{ matrix.profile }}/mfvol2"
           python experiments/reversible_storage/test_mfvol2_computed_records.py \
             --output "reversible-results/${{ matrix.profile }}/mfvol2/computed-record-report.json"
           python experiments/reversible_storage/mfvol2_adaptive_tiles.py \
