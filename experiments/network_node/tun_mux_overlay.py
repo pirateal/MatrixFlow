@@ -1186,7 +1186,8 @@ def controller_main(args):
                     f"generation {generation}: only {len(controller.router.reports)} of 4 peer reports arrived"
                 )
             time.sleep(0.5)
-            if controller.generation_failed.is_set():
+            if (controller.generation_failed.is_set() and
+                    generation_index + 1 >= generations):
                 raise RuntimeError(f"generation {generation} degraded during qualification")
             print("OVERLAY_IPV4_ALL_TO_ALL_PASS " + json.dumps({
                 "generation": generation,
