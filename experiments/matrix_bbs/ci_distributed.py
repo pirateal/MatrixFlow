@@ -273,7 +273,7 @@ def agent(args) -> None:
         raise AssertionError(f"remote task returned an incorrect result: {result}")
     print(json.dumps({"event": "BBS_REMOTE_TASK_SUBMITTED", "agent": args.agent,
                       "runner": args.runner, "task_id": submitted["id"],
-                      "operation": TASK_PAYLOADS[args.agent]["operation"]}), flush=True)
+                      "operation": submitted["payload"]["operation"]}), flush=True)
 
 
 def verify(db: str, report: str, run_id: str, sha: str, url: str, lease_file: str) -> None:
