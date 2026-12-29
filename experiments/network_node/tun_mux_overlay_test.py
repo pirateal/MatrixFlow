@@ -9,7 +9,7 @@ import time
 import unittest
 
 from tun_mux_overlay import (
-    MTU, OverlayRouter, await_worker_welcome, recv_ip_packet,
+    MTU, OverlayController, OverlayRouter, await_worker_welcome, recv_ip_packet,
     recv_ip_packet_or_shutdown, validate_ipv4, wait_for_generation_drain,
     wait_for_generation_ready,
 )
@@ -114,6 +114,80 @@ class GenerationOpenReadinessTests(unittest.TestCase):
                 fence, snapshot.generation - 1, snapshot.epoch,
                 timeout=1.0,
             )
+
+    def test_worker01_completion_open_is_allowed_after_peer_degrades_generation(self):
+        from overlay_generation import OverlayGenerationFence
+        workers = ("worker-01", "worker-02", "worker-03", "worker-04")
+        fence = OverlayGenerationFence(workers)
+        snapshot = fence.snapshot()
+        for worker in workers:
+            self.assertTrue(fence.admit(worker, snapshot.generation, snapshot.epoch))
+        self.assertTrue(fence.mark_ready(snapshot.generation, snapshot.epoch))
+        self.assertTrue(fence.degrade(
+            snapshot.generation, snapshot.epoch, "worker-04 transport closed"
+        ))
+
+        controller = OverlayController.__new__(OverlayController)
+        controller.generation_fence = fence
+        controller.router = OverlayRouter()
+        digest = "a" * 64
+        report = {
+            "image_sha256": digest,
+            "reference_sha256": digest,
+            "workers": list(workers),
+            "total_pixels": 7680 * 4320,
+            "tiles": {
+                worker: {"sha256": (str(index) * 64)[:64]}
+                for index, worker in enumerate(workers, start=1)
+            },
+        }
+        try:
+            stream = controller._handle_generation_open(
+                "worker-01", {
+                    "kind": "mandelbrot_complete", "node_id": "worker-01",
+                    "status": "done", "detail": "", "report": report,
+                }, snapshot.generation, snapshot.epoch,
+            )
+            stream.sendall(b"ACK")
+            stream.close()
+            self.assertTrue(controller.router.mandelbrot_done.wait(1))
+            self.assertEqual(
+                controller.router.mandelbrot_completion["report"]["image_sha256"],
+                digest,
+            )
+        finally:
+            controller.router.close()
+
+    def test_degraded_generation_rejects_non_completion_and_other_workers(self):
+        from overlay_generation import OverlayGenerationFence
+        workers = ("worker-01", "worker-02", "worker-03", "worker-04")
+        fence = OverlayGenerationFence(workers)
+        snapshot = fence.snapshot()
+        for worker in workers:
+            self.assertTrue(fence.admit(worker, snapshot.generation, snapshot.epoch))
+        self.assertTrue(fence.mark_ready(snapshot.generation, snapshot.epoch))
+        self.assertTrue(fence.degrade(
+            snapshot.generation, snapshot.epoch, "worker-04 transport closed"
+        ))
+        controller = OverlayController.__new__(OverlayController)
+        controller.generation_fence = fence
+        controller.router = OverlayRouter()
+        try:
+            with self.assertRaises(PermissionError):
+                controller._handle_generation_open(
+                    "worker-01", {
+                        "kind": "fabric_ready", "node_id": "worker-01",
+                    }, snapshot.generation, snapshot.epoch,
+                )
+            with self.assertRaises(PermissionError):
+                controller._handle_generation_open(
+                    "worker-02", {
+                        "kind": "mandelbrot_complete", "node_id": "worker-02",
+                        "status": "done", "detail": "", "report": {},
+                    }, snapshot.generation, snapshot.epoch,
+                )
+        finally:
+            controller.router.close()
 
 
 class WorkerShutdownTests(unittest.TestCase):
