@@ -71,6 +71,16 @@ probe = probe_endpoint(
 assert probe == {"attempts": 3, "status": "websocket_upgrade_pass"}
 assert len(attempts) == 3
 
+try:
+    probe_endpoint(
+        "wss://example.trycloudflare.com/mfrpc",
+        timeout=1, connector=flaky_connector, expected_fingerprint="not-a-pin",
+    )
+except ValueError:
+    pass
+else:
+    raise AssertionError("probe accepted a malformed TLS certificate pin")
+
 def dead_connector(url, timeout=5):
     raise ConnectionError("origin unavailable")
 try:
