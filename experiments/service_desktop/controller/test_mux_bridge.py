@@ -108,6 +108,7 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
         api_host="127.0.0.1", api_port=api_server.server_address[1],
         enrollment_token="test-worker-enrollment-token-123456",
     ).start()
+    client.app.state.mux_bridge = bridge
     clients = []
     proxies = []
     try:
@@ -175,6 +176,7 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
         for mux_client in clients:
             mux_client.close()
         bridge.close()
+        client.app.state.mux_bridge = None
         api_server.shutdown()
         api_server.server_close()
         ollama_server.shutdown()
