@@ -525,6 +525,7 @@ class BridgeController:
 
     def handle_client(self, conn):
         ws = None
+        node_id = None
         try:
             conn.settimeout(10)
             raw_ws = accept_websocket(conn)
@@ -570,6 +571,12 @@ class BridgeController:
         except Exception as exc:
             print(json.dumps({"event": "worker_connection_error", "error": str(exc)[:240]}), flush=True)
             if ws is not None and not self.ready.is_set():
+                # A failed pre-formation session must not reserve the worker ID.
+                # Only remove the slot if it still belongs to this exact stream;
+                # never let a late handler tear down a replacement connection.
+                with self.lock:
+                    if node_id is not None and self.pending.get(node_id) is ws:
+                        self.pending.pop(node_id, None)
                 ws.close()
             else:
                 try:
