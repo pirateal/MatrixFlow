@@ -30,6 +30,7 @@ from spatial_holographic_channel import (
     distort_page,
     impairment_for_page,
     marker_layout,
+    warp_image,
 )
 from virtual_holographic_channel import decode_secded_13_8, encode_secded_13_8, sha256
 
@@ -175,6 +176,52 @@ class DensityVirtualVolume(SpatialVirtualHolographicVolume):
         )
         self.pages[page_id] = meta
 
+    def register_page(self, page_id: int, observed: np.ndarray) -> tuple[np.ndarray, dict]:
+        """Coarse geometry search followed by half-step local refinement.
+
+        The mild test pages include 0.5-degree rotations. The legacy read head
+        searched only integer degrees, so this local pass tests +/-0.5 degree
+        and half-pixel offsets around the best coarse candidate.
+        """
+        meta = self.pages[page_id]
+        marker_mask = meta["marker_mask"]
+        marker_values = meta["marker_values"]
+        references = marker_values[marker_mask]
+        best = (-1.0, 0.0, 0.0, 0.0, observed)
+
+        def consider(angle: float, dx: float, dy: float) -> None:
+            nonlocal best
+            candidate = warp_image(observed, angle, dx, dy)
+            samples = candidate[marker_mask]
+            correlation = np.sum(samples * references)
+            score = float(np.abs(correlation) / (np.sum(np.abs(samples)) + 1e-9))
+            if score > best[0]:
+                best = (score, angle, dx, dy, candidate)
+
+        for angle in (-2.0, -1.0, 0.0, 1.0, 2.0):
+            for dx in (-2.0, -1.0, 0.0, 1.0, 2.0):
+                for dy in (-2.0, -1.0, 0.0, 1.0, 2.0):
+                    consider(angle, dx, dy)
+
+        _, coarse_angle, coarse_dx, coarse_dy, _ = best
+        for angle_offset in (-0.5, 0.0, 0.5):
+            for dx_offset in (-0.5, 0.0, 0.5):
+                for dy_offset in (-0.5, 0.0, 0.5):
+                    consider(
+                        coarse_angle + angle_offset,
+                        coarse_dx + dx_offset,
+                        coarse_dy + dy_offset,
+                    )
+
+        score, angle, dx, dy, aligned = best
+        return aligned, {
+            "fiducial_score": score,
+            "correction_angle_deg": angle,
+            "correction_dx": dx,
+            "correction_dy": dy,
+            "registration_refinement": "0.5-degree / half-pixel local search",
+        }
+
     def read_density_page(self, page_id: int) -> dict:
         meta = self.pages[page_id]
         observed = self.demodulate(page_id)
@@ -303,6 +350,7 @@ def run_experiment(output_dir: Path, label: str, severity: str,
             "ecc": "extended Hamming SECDED (13,8)",
             "pilot_cells_per_page": PILOT_BITS,
             "spatial_profile": severity,
+            "registration_search": "integer coarse grid plus 0.5-degree / half-pixel local refinement",
             "detector_noise_sigma": noise_sigma,
             "quantization_bits_per_complex_component": 12,
             "constellations": ["BPSK", "Gray-coded QPSK", "Gray-coded 8-PSK"],
