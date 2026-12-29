@@ -32,7 +32,7 @@ jobs:
           assert 'MatrixFlow Swarm Control' in s
           assert 'Ollama inference' in s
           assert 'Service placement' in s
-          assert 'fetch('/api/v1/status' in s
+          assert '/api/v1/status' in s
           scripts=re.findall(r'<script>(.*?)</script>',s,re.S)
           assert len(scripts)==1
           print(scripts[0])
