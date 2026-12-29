@@ -1,16 +1,21 @@
-# MatrixFlow live preview status
+# MatrixFlow Operations Console — live preview status
 
-<status>NO VERIFIED LIVE URL</status>
+**NO VERIFIED LIVE URL**
 
-The previous temporary Cloudflare Quick Tunnel preview is withdrawn because its GitHub-hosted runner stopped and its hostname no longer resolves.
+The previous temporary Cloudflare Quick Tunnel preview has been withdrawn because its GitHub-hosted runner stopped and its hostname no longer resolves.
 
-A replacement URL will be published here only after the live-preview workflow verifies:
-- DNS through Cloudflare DNS-over-HTTPS;
-- DNS independently through Google Public DNS-over-HTTPS;
-- an external HTTPS request returning the MatrixFlow Operations Console page.
+A replacement link is not published until a test from the public internet verifies that HTTPS returns HTTP 200 and the actual MatrixFlow Operations Console page marker.
 
-Current qualification run: https://github.com/pirateal/MatrixFlow/actions/runs/52552177053
+Current multi-provider qualification:
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52553744039
+- Branch: `matrixflow-ops-ingress-reliability-v1`
+- Providers tested in order: Cloudflare Quick Tunnel (including replacement generation if generation 1 passes), Pinggy HTTP mode, then localhost.run.
+- The preflight passed; public ingress testing is still in progress.
 
-The previous qualification (#52551707543) received a Quick Tunnel hostname but external DNS did not resolve it through either Cloudflare or Google DNS during the test window. A replacement URL is not published until a registration-gated run passes external DNS and HTTPS checks.
+Confirmed prior Cloudflare failure:
+- Run #52552177053 allocated a Quick Tunnel hostname and logged `Registered tunnel connection`, but neither Cloudflare nor Google DNS-over-HTTPS returned an A/AAAA answer in 30 checks. External HTTPS failed with `Could not resolve host`.
 
-Do not use or reuse the previous hostname.
+Confirmed Pinggy capability:
+- Run #52541205539 passed authenticated MatrixFlow worker WebSocket and pinned-TLS checks through Pinggy TCP mode. This is not a public website test.
+
+Do not use the old temporary hostname or infer that an announced tunnel URL is ready.
