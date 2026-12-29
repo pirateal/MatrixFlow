@@ -20,7 +20,6 @@ The controller now supports:
 - A browser Compute Laboratory view for submitting jobs and monitoring queue results.
 - Worker-local Ollama health/model discovery and a browser Service Manager view.
 - Controller-side persistent shared-storage mount and existing-domain Cloudflare Tunnel configuration templates.
-- Worker-local Ollama health/model discovery with an operator Service Manager view.
 
 The worker daemon exposes telemetry and a bounded allowlist of typed jobs. It has no remote shell, arbitrary command execution, unrestricted job endpoint or service-control API.
 
