@@ -7,7 +7,7 @@ This experiment adds a sampled complex-wave model alongside the existing virtual
 - **Scalar angular-spectrum propagation:** wavelength, pixel pitch and propagation distance explicitly determine the transfer function. This is a sampled scalar-wave approximation, not a full vector Maxwell solver.
 - **Interference recording:** object and reference complex fields form an intensity hologram.
 - **Twin-image removal:** four phase-shifted intensity captures (0°, 90°, 180°, 270°) recover the complex object field. A one-shot reconstruction retains the conjugate/twin contribution.
-- **Fragment reconstruction:** only a centred fraction of the recorded plane is read; the reconstructed field is compared with the full object field. This first test measures spatial truncation, not viewpoint-dependent parallax.
+- **Fragment reconstruction:** propagate a 2D object field to the hologram plane, crop the recording aperture, recover the field from four phase captures, and back-propagate to the object plane. A fragment still reconstructs a scene across the sampled plane, but fidelity degrades with aperture area. This does not yet model viewpoint-dependent parallax.
 - **Holographic optical element:** a phase-only thin lens is encoded as a mask; propagation transforms an incident plane wave.
 - **Optical correlation analogue:** a matched-filter inner product compares a query field against a stored complex template.
 - **Interferometer routing:** a balanced Mach-Zehnder model moves output power between ports as the phase in one arm changes.
