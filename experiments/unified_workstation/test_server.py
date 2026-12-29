@@ -39,6 +39,22 @@ class WorkstationSafetyTests(unittest.TestCase):
             server.dispatch_tool("coder","workspace_write",{"path":"payload.exe","content":"no"})
         with self.assertRaises(ValueError):
             server.dispatch_tool("coder","workspace_write",{"path":"large.py","content":"x"*(server.MAX_FILE+1)})
+    def test_sandbox_command_is_offline_read_only_and_resource_limited(self):
+        server.dispatch_tool("coder", "workspace_write",
+                             {"path": "smoke.py", "content": "print('sandbox ok')"})
+        command = server._sandbox_command("coder", "smoke.py")
+        self.assertIn("--network", command)
+        self.assertEqual(command[command.index("--network") + 1], "none")
+        self.assertIn("--read-only", command)
+        self.assertIn("--cap-drop", command)
+        self.assertIn("--pids-limit", command)
+        self.assertIn("--cpus", command)
+        self.assertIn("--memory", command)
+        self.assertIn("python:3.12-alpine", command)
+        self.assertTrue(any("readonly" in item for item in command))
+        with self.assertRaises(ValueError):
+            server._sandbox_command("reviewer", "../smoke.py")
+
     def test_project_reader_rejects_traversal(self):
         with self.assertRaises(ValueError): server.project_path("../../outside.py")
     def test_benchmark_is_deterministic_and_bounded(self):
