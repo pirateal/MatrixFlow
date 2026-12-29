@@ -167,6 +167,79 @@ jobs:
           echo "WORKSPACE_FILES:"
           find "$WORKSPACE" -maxdepth 1 -type f -printf '%f\n' | sort
 
+
+      - name: Run one allowlisted MatrixFlow test through the OpenCode MCP tool
+        shell: bash
+        working-directory: \${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          WORKSPACE="$RUNNER_TEMP/opencode-terminal-workspace"
+          mkdir -p "$WORKSPACE"
+          cd "$WORKSPACE"
+          MCP_SERVER="$GITHUB_WORKSPACE/experiments/matrix_bbs/opencode_safe_tools_mcp.py"
+          python3 - "$MCP_SERVER" "$WORKSPACE" <<'PY'
+          import json, sys
+          server_path, workspace = sys.argv[1], sys.argv[2]
+          config = {
+              "$schema": "https://opencode.ai/config.json",
+              "model": "ollama/lfm2.5:8b",
+              "default_agent": "matrixflow-terminal",
+              "mcp": {
+                  "matrixflow": {
+                      "type": "local",
+                      "command": ["python3", server_path],
+                      "cwd": workspace,
+                      "enabled": True,
+                      "codemode": False,
+                      "timeout": 120000
+                  }
+              },
+              "permissions": [
+                  {"action": "*", "resource": "*", "effect": "deny"},
+                  {"action": "matrixflow_run_allowed_matrixflow_tests", "resource": "*", "effect": "allow"}
+              ],
+              "agents": {
+                  "matrixflow-terminal": {
+                      "mode": "primary",
+                      "description": "Execute one fixed MatrixFlow test suite through the restricted MCP tool",
+                      "system": (
+                          "Use only the matrixflow MCP tool run_allowed_matrixflow_tests. "
+                          "Run the test_task_queue suite exactly once. Wait for its tool result. "
+                          "Report its actual status and test count. Do not use shell or any other tool."
+                      ),
+                      "steps": 4,
+                      "permissions": [
+                          {"action": "*", "resource": "*", "effect": "deny"},
+                          {"action": "matrixflow_run_allowed_matrixflow_tests", "resource": "*", "effect": "allow"}
+                      ]
+                  }
+              }
+          }
+          with open("opencode.json", "w", encoding="utf-8") as output:
+              json.dump(config, output, indent=2)
+          PY
+
+          python3 "$GITHUB_WORKSPACE/experiments/matrix_bbs/test_opencode_safe_tools_mcp.py" -v 2>&1 | tee "$RUNNER_TEMP/opencode-safe-tool-unit-tests.log"
+
+          set +e
+          opencode run --standalone --agent matrixflow-terminal --model ollama/lfm2.5:8b --format json "Use matrixflow.run_allowed_matrixflow_tests with suite test_task_queue. Run it exactly once. Wait for the result and report the suite's actual status." 2>&1 | tee "$RUNNER_TEMP/opencode-terminal-output.jsonl"
+          RESULT=\${PIPESTATUS[0]}
+          set -e
+          if [ "$RESULT" -ne 0 ]; then
+            echo "OPENCODE_TERMINAL_RUN_EXIT=$RESULT"
+            exit "$RESULT"
+          fi
+          if ! grep -F "MATRIXFLOW_SAFE_TEST_TOOL_PASS" "$RUNNER_TEMP/opencode-terminal-output.jsonl" >/dev/null; then
+            echo "OPENCODE_DID_NOT_EXECUTE_MATRIXFLOW_TEST_TOOL"
+            exit 1
+          fi
+          if ! grep -F '"suite": "test_task_queue"' "$RUNNER_TEMP/opencode-terminal-output.jsonl" >/dev/null; then
+            echo "OPENCODE_TERMINAL_RESULT_MISSING_EXPECTED_SUITE"
+            exit 1
+          fi
+          echo "OPENCODE_TERMINAL_MCP_TOOL_VERIFIED=true"
+          ollama ps | tee "$RUNNER_TEMP/opencode-terminal-ollama-ps.txt"
+
       - name: Capture service and runner evidence
         if: always()
         shell: bash
@@ -182,6 +255,9 @@ jobs:
           name: matrix-bbs-opencode-lfm2-5-8b-readonly-${{ runner.arch }}
           path: |
             ${{ runner.temp }}/opencode-output.jsonl
+            ${{ runner.temp }}/opencode-terminal-output.jsonl
+            ${{ runner.temp }}/opencode-safe-tool-unit-tests.log
+            ${{ runner.temp }}/opencode-terminal-ollama-ps.txt
             ${{ runner.temp }}/opencode-models.txt
             ${{ runner.temp }}/ollama-api-tags.json
             ${{ runner.temp }}/ollama-api-show.json
