@@ -31,6 +31,11 @@ class WorkerPoolTest(unittest.TestCase):
         selected = self.pool.select("amd64", min_llc_bytes=256 * 1024**2)
         self.assertEqual(selected["name"], "AMD-CACHE")
 
+    def test_cache_capacity_is_primary_selection_key(self):
+        self.register("LARGE-CACHE", "x86_64", 768 * 1024**2, 40)
+        self.register("FAST-SMALL", "x86_64", 128 * 1024**2, 900)
+        self.assertEqual(self.pool.select("x86_64")["name"], "LARGE-CACHE")
+
     def test_architecture_aliases(self):
         self.register("ARM-01", "aarch64", 64 * 1024**2, 50)
         self.assertEqual(self.pool.select("arm64")["name"], "ARM-01")
