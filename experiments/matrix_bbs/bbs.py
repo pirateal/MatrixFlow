@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from urllib.parse import parse_qs
 from task_queue import TaskQueue
 from worker_pool import WorkerPool
 
@@ -216,7 +217,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length=int(self.headers.get("Content-Length","0"))
             if length>65536: return self.respond(413,{"error":"BODY_TOO_LARGE"})
-            payload=json.loads(self.rfile.read(length) or b"{}") if method=="POST" else {}
+            if method=="POST":
+                payload=json.loads(self.rfile.read(length) or b"{}")
+            else:
+                query=self.path.partition("?")[2]
+                payload={key:values[-1] for key,values in parse_qs(query).items() if values}
             auth=self.headers.get("Authorization","")
             token=auth[7:] if auth.startswith("Bearer ") else ""
             actor=self.server.app.principal(token)
