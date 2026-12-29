@@ -83,9 +83,10 @@ class TLSByteStream:
         raw_socket = self._raw_socket()
         if raw_socket is not None:
             # The outer TCP connection carries latency-sensitive TLS records
-            # and multiplexed frames. Disable Nagle so small control/ACK frames
-            # are not delayed behind an aggregation timer.
-            raw_socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            # and multiplexed frames. AF_UNIX socketpairs used in local tests
+            # do not support TCP options, so only tune IP sockets.
+            if raw_socket.family in (socket.AF_INET, socket.AF_INET6):
+                raw_socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             raw_socket.settimeout(handshake_timeout)
         try:
             self._handshake()
