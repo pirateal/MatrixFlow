@@ -227,11 +227,12 @@ jobs:
             > "$RUNNER_TEMP/probe.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/probe.pid"
           for n in $(seq 1 20); do
-            if curl --silent --fail --cacert "$RUNNER_TEMP/probe.crt" \
-              https://127.0.0.1:8443/health | grep -q MATRIXFLOW_TUNNEL_PROBE_V1; then break; fi
+            if curl --silent --show-error --fail --cacert "$RUNNER_TEMP/probe.crt" \
+              --resolve bore.pub:8443:127.0.0.1 \
+              https://bore.pub:8443/health | grep -q MATRIXFLOW_TUNNEL_PROBE_V1; then break; fi
             sleep 1
           done
-          curl --fail --cacert "$RUNNER_TEMP/probe.crt" https://127.0.0.1:8443/health
+          curl --fail --show-error --cacert "$RUNNER_TEMP/probe.crt" --resolve bore.pub:8443:127.0.0.1 https://bore.pub:8443/health
       - name: Open a Bore public TCP relay and verify browser-style HTTPS
         shell: bash
         run: |
