@@ -40,3 +40,7 @@ The first iteration uses same-origin HTTP requests and polling, not WebSockets. 
 ## Security boundary
 
 The browser accepts only the human admin bearer token issued by BBS initialisation. It does not store that token persistently. The server exposes only the fixed `mainframe/index.html` file at `/` and `/mainframe`; it does not accept arbitrary file paths. API calls remain authenticated by the existing BBS bearer-token and role checks. Do not treat this prototype as a production internet-facing login system.
+
+## AI operator direction
+
+The next interface increment is an ordinary-language AI operator alongside the VT command line. The operator will translate requests into visible, typed, allowlisted BBS actions; narrate actual progress; and require host-enforced approval for privileged or externally visible operations. It will not have unrestricted shell, arbitrary Python, or direct access to runner credentials. See [AI operator design](mainframe/AI_OPERATOR_DESIGN.md) for the staged architecture and acceptance criteria. This is a design target, not a feature currently implemented in the browser page.
